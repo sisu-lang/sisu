@@ -26,9 +26,9 @@ Started <date> on origin/main <sha>. Build: <path of the origin/main sisu>.
 
 ## Tasks
 
-| Group | Task | Issues | Base | Head | Mutation (commit, last line) | Review run | Rulings | Verdict |
+| Group | Task | Issues | Base | Head | Mutation (commit, last line, tally) | Review run | Rulings | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A | 1 | #<N> | <sha> | <sha> | <sha>: <line> / light | <RUN path> | rulings-1.md: <n> accepted | approve / round <n> |
+| A | 1 | #<N> | <sha> | <sha> | <sha>: <line>; mutants: <n> gaps, <n> redundant, <n> equiv, <n> bugs / light | <RUN path> | rulings-1.md: <n> accepted | approve / round <n> |
 
 ## After the merge
 

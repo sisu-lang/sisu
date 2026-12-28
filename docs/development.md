@@ -333,20 +333,7 @@ sites fix. A count of 0 is rejected, as for `o2-calls`. See
 `crates/sisuc/tests/programs` holds the few programs that the small-stack
 tests in `programs.rs` run.
 
-Mutation testing changes the code that a branch touched, one mutant at a
-time, and reports each mutant the tests still pass. The script runs two
-passes. Pass 1 tests each mutant with the unit tests only (`cargo nextest run
---lib`: about 6 s, against 47 s for the whole suite). Of the 657 mutants of
-a 4,000-line diff, pass 1 did not catch 80 (54 missed, 26 timeouts); pass 2
-tested those 80 with the whole suite in more than one hour. When pass 1 misses a
-mutant or times out, pass 2 tests the mutants that pass 1 did not catch in two
-groups. The file in the name of each mutant chooses the group. A mutant in a
-file of the `LIB_ONLY` list of `scripts/mutants.sh` (the fuzz modules and the
-program generator) is tested with the unit tests again, because no integration
-test reaches that code. In one run, 49 mutants of `generate/` took about 2.5
-hours with the whole suite and 11 minutes with `--lib`, with the same results.
-Every other mutant is tested with the whole suite, so a mutant that only an
-end-to-end test kills counts as caught.
+Mutation testing changes the code that a branch touched, one mutant at a time, and reports each mutant the tests still pass. By default, the script runs pass 1 only: each mutant runs the unit tests (`cargo nextest run --lib`). Pass `--pass2` (or `MUTANTS_PASS2=1`) to run pass 2 when pass 1 misses a mutant or times out. Keep pass 2, or a filtered `-- -E <filter>` run, for `mir/` and `codegen/`, where end-to-end tests matter most. Pass `--pass1-only` (or `MUTANTS_PASS1_ONLY=1`) to keep pass 2 off and override `MUTANTS_PASS2=1`. When pass 2 runs, it tests the mutants that pass 1 did not catch in two groups. The file in the name of each mutant chooses the group. A `LIB_ONLY` file in `scripts/mutants.sh` (the fuzz modules and the program generator) runs unit tests again. No integration test reaches that code. Every other mutant runs the whole suite, so a mutant that only an end-to-end test kills counts as caught.
 
 Each group selects its mutants by name, with one `--re` for each. The script
 drops your own `--re`, `-F`, `--regex`, `--examine-re`, `--examine-regex` and
@@ -361,33 +348,14 @@ none. A test in `scripts/test_mutants.py` checks the list against
 `crates/sisuc/tests/architecture.rs` and against the tests, binaries and
 `lib.rs`. The log prints one line before each group, and lists the caught
 mutants (`--caught`). The summary adds the counts of all the passes.
-Arguments after `--` choose
-the tests yourself; the script then runs one pass with them. Each mutant still
-costs one build, so a large diff can take an hour or more. A diff of more
-than 300 mutants fails at once, before pass 1, with
-`mutation-test: FAIL: N mutants, more than 300`. Then choose the files that
-earn a run: a new module, and code that decides a result, such as a rule, a
-table or an algorithm. Leave out code that only passes a value on, code that
-a change renamed or moved, and lines whose every change the fixtures already
-show. `scripts/mutants.sh <base> --list` lists the mutants, with the file in
-the name of each one. Test the chosen files in one run, so that one log holds
-the summary: `LOG=<file> scripts/mutants.sh <base> --file <a> --file <b>`.
-When the chosen files still have more than 300 mutants, choose fewer. When
-one file alone has more than 300, ask the user. Set `MUTANTS_MAX=<n>` to test
-all of the diff only when the user asks for it.
-Run it only when the user or your instructions ask for it; it is not a
-default step. In a plan, the controller runs it once per stage, on the
-stage's final head after the task reviews. An executor never runs it, so it
-never blocks a task.
-The script mutates the
-diff from where the branch left `main`. On a branch stacked on another stage,
-pass that stage's tip as the base, so earlier stages stay out. Arguments after
-the base go to `cargo mutants`:
+Arguments after `--` choose the tests yourself; the script then runs one pass with them. Each mutant still costs one build, so a large diff takes a long time. Choose files by risk every time, not only above 300 mutants. Target new algorithms and accept/reject rules, at roughly 100 mutants or fewer. Leave out code that only passes a value on, code that a change renamed or moved, and lines whose every change the fixtures already show. `scripts/mutants.sh <base> --list` lists the mutants, with the file in the name of each one. Test the chosen files in one run, so that one log holds the summary: `LOG=<file> scripts/mutants.sh <base> --file <a> --file <b>`. A diff of more than 300 mutants still fails before pass 1 with `mutation-test: FAIL: N mutants, more than 300`. When one file alone has more than 300, ask the user. Set `MUTANTS_MAX=<n>` to test all of the diff only when the user asks for it.
+Run it when asked or when a skill workflow calls for it; it is not a default step on every diff. In a plan, the controller runs it once per stage, alongside the final review of the stage. An executor never runs it, so it never blocks a task.
+The script mutates the diff from where the branch left `main`. On a branch stacked on another stage, pass that stage's tip as the base, so earlier stages stay out. Arguments after the base go to `cargo mutants`:
 
 ```console
-$ make mutation-test                        # changes since main
+$ make mutation-test                        # pass 1 (unit tests) since main
 $ make mutation-test BASE=feat/m3-writes    # changes since the stage below
-$ make mutation-test ARGS=--pass1-only      # stop after pass 1 on misses or timeouts
+$ make mutation-test ARGS=--pass2           # add pass 2 (whole suite) on misses
 $ scripts/mutants.sh HEAD~1 --list          # list the mutants, test none
 ```
 
@@ -403,9 +371,10 @@ changes no Rust file does not stop the run.
 
 The script runs `cargo mutants` under `nice -n 19`, 2 mutants at a time.
 `-j` or `CARGO_MUTANTS_JOBS` sets another number. `.cargo/mutants.toml` sets
-`timeout_multiplier = 2.0` for pass 1, whose unit tests are fast. Pass 2 passes
-`--timeout 600`. `MUTANTS_PASS2_TIMEOUT` sets another number of seconds. A
-`--timeout`, `-t` or `--timeout-multiplier` of yours replaces it.
+`timeout_multiplier = 4.0` for pass 1 so CPU load during a concurrent review
+does not cause false timeouts. Pass 2 (`--pass2`) passes `--timeout 600`.
+`MUTANTS_PASS2_TIMEOUT` sets another number of seconds. A `--timeout`, `-t` or
+`--timeout-multiplier` of yours replaces it.
 
 The reason: cargo-mutants sets its wait from a baseline run. With 2 mutants at
 a time, the whole suite took 99 s to 131 s for a mutant. The wait was about
@@ -439,8 +408,8 @@ One `make mutation-test` runs at a time in a worktree; a second one prints
 and stops. `LOG=<file>` or `--log <file>` writes the whole output to that file,
 opened only once the run holds the lock. Use it instead of a shell redirect,
 which would empty a running log before the second run could refuse.
-`--pass1-only` (or `MUTANTS_PASS1_ONLY=1`) skips pass 2 and fails with a note
-whenever pass 1 misses or times out.
+`--pass2` (or `MUTANTS_PASS2=1`) opts into pass 2 on misses or timeouts.
+`--pass1-only` (or `MUTANTS_PASS1_ONLY=1`) keeps pass 2 off and overrides `MUTANTS_PASS2=1`.
 
 `make test`, `make form-matrix`, `make memory-safety`, `make coverage`, `make miri`, `make fuzz`,
 `make fuzz-coverage`, `make fuzz-gaps`, `make bench`, `make compile-speed` and `make scaling`

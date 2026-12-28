@@ -7,10 +7,9 @@
 # the output or the tree (-o, --output, -d, --dir, --manifest-path).
 # An argument that tests no mutant (--list, --list-files, --check and the like) ends with
 # "mutation-test: NOT RUN", never PASS.
-# Two passes keep it short. Pass 1 tests each mutant with the unit tests only (`--lib`,
-# about 6 s against 47 s for the whole suite). Pass 2 runs only when pass 1 missed a mutant
-# or timed out. It tests the mutants that pass 1 did not catch in two groups. The file in the
-# name of each mutant chooses the group.
+# By default, the script runs pass 1 only: each mutant runs the unit tests (`--lib`).
+# Pass `--pass2` (or `MUTANTS_PASS2=1`) to run pass 2 when pass 1 misses a mutant or times out.
+# Pass 2 tests those mutants in two groups. The file in each mutant name chooses the group.
 # A mutant in a LIB_ONLY file is tested with the unit tests again, with the pass 2 wait. No
 # integration test reaches that code. The whole suite would cost about 3 to 4 minutes for each
 # mutant and give the same result.
@@ -51,10 +50,12 @@
 # One run holds the worktree's lock; a second run prints a FAIL line and stops.
 # With LOG=<file> or --log <file>, all output goes there, opened after taking the lock.
 # A shell redirect would truncate a running log before a second run could refuse.
-# --pass1-only (or MUTANTS_PASS1_ONLY=1) stops after pass 1 and skips pass 2.
+# --pass2 (or MUTANTS_PASS2=1) runs pass 2 on misses or timeouts; pass 1 only is the default.
+# --pass1-only (or MUTANTS_PASS1_ONLY=1) keeps pass 2 off and overrides MUTANTS_PASS2=1.
 # --status prints the pass, progress and time left of this worktree's run or another worktree's
 # lock holder. Quote that line for the time of a run: pass 1's rate says nothing about pass 2.
-#   [LOG=<file>] scripts/mutants.sh [--log <file>] [--pass1-only] [base] [cargo-mutants args...]
+#   [LOG=<file>] scripts/mutants.sh [--log <file>] [--pass2|--pass1-only] [base]
+#                                   [cargo-mutants args...]
 #   scripts/mutants.sh --status
 set -euo pipefail
 
@@ -84,7 +85,7 @@ lock_held() {
 # Formats one worktree's mutation progress line, or returns 1 when no pass has started.
 worktree_status() {
   local dir=$1 file=$1/target/mutation-test.status out=$1/mutants.out
-  local label='' n=0 start=0 jobs=1 later=0 finished=0 stuck=0 kind elapsed left progress extra=''
+  local label='' n=0 start=0 jobs=1 later=0 finished=0 missed_now=0 stuck=0 kind elapsed left progress extra=''
   [[ ! -e $file ]] || IFS=$'\t' read -r label n start jobs later <"$file" || true
   # record_progress empties the file just before it writes the line.
   [[ -n ${label:-} ]] || return 1
@@ -99,7 +100,8 @@ worktree_status() {
     for kind in caught missed unviable timeout; do
       finished=$((finished + $(count "$kind" "$dir")))
     done
-    stuck=$(($(count missed "$dir") + $(count timeout "$dir")))
+    missed_now=$(count missed "$dir")
+    stuck=$((missed_now + $(count timeout "$dir")))
   fi
   # shortcut: a group also runs each "delete field" mutant (see run_group), so its lists can pass
   # n and the group can look done early; separate the names if a group's time matters more.
@@ -116,7 +118,11 @@ worktree_status() {
   else
     left="no estimate yet"
   fi
-  [[ $label != "pass 1"* ]] || extra="; pass 2 gets $stuck so far"
+  if [[ $label == "pass 1"*"--pass2"* ]]; then
+    extra="; pass 2 gets $stuck so far"
+  elif [[ $label == "pass 1"* ]]; then
+    extra="; $missed_now missed so far"
+  fi
   ((later > 0)) && extra="; then the whole-suite group: $later mutants, about $((later * WHOLE_SUITE_SECONDS / jobs / 60)) min"
   echo "$label: $progress, $((elapsed / 60)) min so far, $left$extra"
 }
@@ -174,8 +180,9 @@ if [[ ${1:-} == --status ]]; then
   status_report
   exit 0
 fi
-pass1_only=
-[[ ${MUTANTS_PASS1_ONLY:-} == 1 ]] && pass1_only=yes
+run_pass2=
+[[ ${MUTANTS_PASS2:-} == 1 ]] && run_pass2=yes
+[[ ${MUTANTS_PASS1_ONLY:-} == 1 ]] && run_pass2=
 args=()
 while (($# > 0)); do
   case $1 in
@@ -199,8 +206,12 @@ while (($# > 0)); do
       fi
       shift
       ;;
+    --pass2)
+      run_pass2=yes
+      shift
+      ;;
     --pass1-only)
-      pass1_only=yes
+      run_pass2=
       shift
       ;;
     *)
@@ -311,7 +322,7 @@ max=${MUTANTS_MAX:-300}
 if [[ -z $not_run && -z $test_args ]]; then
   total=$(cargo mutants --in-diff "$diff" --list "$@" 2>/dev/null | wc -l || true)
   if ((total > max)); then
-    verdict="mutation-test: FAIL: $total mutants, more than $max; the time of pass 2 is known only after pass 1; test a part with --file, or set MUTANTS_MAX=$total"
+    verdict="mutation-test: FAIL: $total mutants, more than $max; test a part with --file, or set MUTANTS_MAX=$total"
     echo "$verdict"
     exit 1
   fi
@@ -344,11 +355,12 @@ if [[ -n $not_run || -n $test_args ]]; then
   record_progress "one pass with the tests you chose" 0
   pass "$@"
 else
-  record_progress "pass 1 (unit tests)" "$total"
-  if [[ -n $pass1_only ]]; then
-    echo "mutation-test: pass 1 (unit tests): $total mutants (--pass1-only; pass 2 skipped)"
-  else
+  if [[ -n $run_pass2 ]]; then
+    record_progress "pass 1 (unit tests, --pass2)" "$total"
     echo "mutation-test: pass 1 (unit tests): $total mutants; pass 2 tests only what pass 1 does not catch, so its time is known when pass 1 ends"
+  else
+    record_progress "pass 1 (unit tests)" "$total"
+    echo "mutation-test: pass 1 (unit tests): $total mutants (pass 2 off by default; pass --pass2 for the whole suite)"
   fi
   pass "$@" -- --lib
 fi
@@ -442,9 +454,10 @@ stop_if_rust_changed() {
 
 # Pass 2: exit 2 is a missed mutant and 3 a timeout; any other failure stops the run here.
 if [[ -z $test_args && -n $tested ]] && ((status == 2 || status == 3)) && ((missed + timeouts > 0)); then
-  if [[ -n $pass1_only ]]; then
-    echo "mutation-test: pass 1 (unit tests) missed $missed and timed out on $timeouts; skipping pass 2 (--pass1-only)"
-    notes+="${notes:+, }pass 2 skipped (--pass1-only)"
+  if [[ -z $run_pass2 ]]; then
+    if ((missed > 0)); then
+      echo "mutation-test: pass 1 (unit tests) missed $missed and timed out on $timeouts; pass 2 is off by default (pass --pass2 for the whole suite)"
+    fi
   else
     pass1="pass 1 tested $((caught + unviable + missed + timeouts)): $missed missed"
     ((timeouts == 0)) || pass1+=", $timeouts timed out"

@@ -1,10 +1,10 @@
 # cargo-mutants (https://mutants.rs). Run it as `AGENTS.md` shows.
 test_tool = "nextest"
-# Pass 1 of `scripts/mutants.sh` waits 2x its baseline.
-# Pass 2 sets `--timeout 600` for both of its groups, which beats this.
-# The whole suite, 2 mutants at a time, can be slower than 2x its baseline.
+# Pass 1 of `scripts/mutants.sh` waits 4x its baseline.
+# That keeps CPU load during a concurrent review from causing false timeouts.
+# Pass 2 (`--pass2`) sets `--timeout 600` for both groups, which beats this.
 # A timeout counts as caught, so a short wait would hide a missed mutant.
-timeout_multiplier = 2.0
+timeout_multiplier = 4.0
 # Skip ignored files when copying the tree, above all the 12G `.llvm/`.
 # The copy then lacks `.llvm/`, so the command sets an absolute
 # LLVM_SYS_231_PREFIX.

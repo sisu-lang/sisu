@@ -30,6 +30,7 @@ ENV = {
         "CARGO_MUTANTS_JOBS",
         "NEXTEST_TEST_THREADS",
         "MUTANTS_PASS2_TIMEOUT",
+        "MUTANTS_PASS2",
         "MUTANTS_PASS1_ONLY",
     )
 }
@@ -270,6 +271,7 @@ class Mutants(unittest.TestCase):
         self.rust_commit()
         run = self.mutate(caught=3, timeout=1, exit=3)
         self.assertEqual(run.returncode, 0)
+        self.assertFalse(self.seen("args2"))
         self.assertEqual(
             self.last_line(),
             f"mutation-test: PASS: 3 caught, 0 unviable, 0 missed, 1 timeouts (HEAD {self.head()})",
@@ -278,7 +280,7 @@ class Mutants(unittest.TestCase):
     def test_a_timeout_of_the_first_pass_should_be_tested_again_in_the_second_pass(self) -> None:
         self.rust_commit()
         run = self.mutate(
-            caught=3, timeout=1, exit=3, pass2_caught=1, pass2_timeout=0, pass2_exit=0
+            "--pass2", caught=3, timeout=1, exit=3, pass2_caught=1, pass2_timeout=0, pass2_exit=0
         )
         self.assertEqual(run.returncode, 0)
         with (self.repo / "args2").open(encoding="utf-8") as f:
@@ -292,7 +294,7 @@ class Mutants(unittest.TestCase):
     def test_a_timeout_of_the_second_pass_should_still_count_as_caught(self) -> None:
         self.rust_commit()
         run = self.mutate(
-            caught=3, timeout=2, exit=3, pass2_caught=1, pass2_timeout=1, pass2_exit=3
+            "--pass2", caught=3, timeout=2, exit=3, pass2_caught=1, pass2_timeout=1, pass2_exit=3
         )
         self.assertEqual(run.returncode, 0)
         self.assertTrue(self.seen("args2"))
@@ -304,7 +306,13 @@ class Mutants(unittest.TestCase):
     def test_a_missed_mutant_should_fail_even_with_a_timeout(self) -> None:
         self.rust_commit()
         run = self.mutate(
-            caught=1, missed=2, timeout=1, exit=3, missed_names="a\nb", timeout_names="c"
+            "--pass2",
+            caught=1,
+            missed=2,
+            timeout=1,
+            exit=3,
+            missed_names="a\nb",
+            timeout_names="c",
         )
         self.assertEqual(run.returncode, 1)
         self.assertEqual(
@@ -414,7 +422,14 @@ class Mutants(unittest.TestCase):
     ) -> None:
         self.rust_commit()
         run = self.mutate(
-            caught=5, unviable=1, missed=2, exit=2, pass2_caught=2, pass2_missed=0, pass2_exit=0
+            "--pass2",
+            caught=5,
+            unviable=1,
+            missed=2,
+            exit=2,
+            pass2_caught=2,
+            pass2_missed=0,
+            pass2_exit=0,
         )
         self.assertEqual(run.returncode, 0)
         with (self.repo / "args2").open(encoding="utf-8") as f:
@@ -429,7 +444,7 @@ class Mutants(unittest.TestCase):
 
     def test_a_mutant_that_survives_both_passes_should_fail(self) -> None:
         self.rust_commit()
-        run = self.mutate(caught=5, missed=2, exit=2, pass2_caught=1, pass2_missed=1)
+        run = self.mutate("--pass2", caught=5, missed=2, exit=2, pass2_caught=1, pass2_missed=1)
         self.assertEqual(run.returncode, 1)
         self.assertEqual(
             self.last_line(),
@@ -439,7 +454,7 @@ class Mutants(unittest.TestCase):
     def test_a_commit_of_a_rust_file_during_the_first_pass_should_stop_the_run(self) -> None:
         self.rust_commit()
         old = self.head()
-        run = self.mutate(caught=5, missed=2, exit=2, pass2_caught=2, commit_in_pass1=1)
+        run = self.mutate("--pass2", caught=5, missed=2, exit=2, pass2_caught=2, commit_in_pass1=1)
         self.assertEqual(run.returncode, 1)
         self.assertFalse(self.seen("args2"))
         self.assertEqual(
@@ -452,7 +467,7 @@ class Mutants(unittest.TestCase):
 
     def test_an_edit_of_a_rust_file_during_the_first_pass_should_stop_the_run(self) -> None:
         self.rust_commit()
-        run = self.mutate(caught=5, timeout=1, exit=3, pass2_caught=1, edit_in_pass1=1)
+        run = self.mutate("--pass2", caught=5, timeout=1, exit=3, pass2_caught=1, edit_in_pass1=1)
         self.assertEqual(run.returncode, 1)
         self.assertFalse(self.seen("args2"))
         self.assertEqual(
@@ -465,7 +480,7 @@ class Mutants(unittest.TestCase):
 
     def test_a_commit_of_no_rust_file_during_the_first_pass_should_not_stop_the_run(self) -> None:
         self.rust_commit()
-        run = self.mutate(caught=5, missed=2, exit=2, pass2_caught=2, notes_in_pass1=1)
+        run = self.mutate("--pass2", caught=5, missed=2, exit=2, pass2_caught=2, notes_in_pass1=1)
         self.assertEqual(run.returncode, 0)
         self.assertTrue(self.seen("args2"))
 
@@ -486,7 +501,7 @@ class Mutants(unittest.TestCase):
 
     def test_a_failed_first_pass_should_not_start_the_second(self) -> None:
         self.rust_commit()
-        run = self.mutate(missed=1, exit=4)
+        run = self.mutate("--pass2", missed=1, exit=4)
         self.assertEqual(run.returncode, 1)
         self.assertFalse(self.seen("args2"))
         self.assertTrue(
@@ -495,7 +510,16 @@ class Mutants(unittest.TestCase):
 
     def pass2_args(self, *args: str, env: dict[str, str] | None = None) -> list[str]:
         self.rust_commit()
-        self.mutate(*args, env=env, missed=1, exit=2, pass2_caught=1, pass2_missed=0, pass2_exit=0)
+        self.mutate(
+            "--pass2",
+            *args,
+            env=env,
+            missed=1,
+            exit=2,
+            pass2_caught=1,
+            pass2_missed=0,
+            pass2_exit=0,
+        )
         with (self.repo / "args2").open(encoding="utf-8") as f:
             return f.read().split()
 
@@ -536,7 +560,7 @@ class Mutants(unittest.TestCase):
         self.rust_commit()
         fake = {"missed_names": f"{self.LIB}\n{self.SUITE}", "missed": 2, "exit": 2, **fake}
         # pyrefly: ignore[bad-argument-type]  `fake` holds only fake-cargo settings, never log, env or limit
-        return self.mutate(*args, **fake)
+        return self.mutate("--pass2", *args, **fake)
 
     def test_a_missed_mutant_of_a_lib_only_file_should_be_tested_again_with_the_unit_tests_only(
         self,
@@ -583,7 +607,13 @@ class Mutants(unittest.TestCase):
     def test_a_second_pass_with_lib_only_mutants_alone_should_not_run_the_whole_suite(self) -> None:
         self.rust_commit()
         run = self.mutate(
-            missed_names=self.LIB, missed=1, exit=2, lib_caught=1, lib_missed=0, lib_exit=0
+            "--pass2",
+            missed_names=self.LIB,
+            missed=1,
+            exit=2,
+            lib_caught=1,
+            lib_missed=0,
+            lib_exit=0,
         )
         self.assertEqual(run.returncode, 0)
         self.assertTrue(self.seen("args_lib"))
@@ -595,7 +625,13 @@ class Mutants(unittest.TestCase):
     ) -> None:
         self.rust_commit()
         run = self.mutate(
-            missed_names=self.SUITE, missed=1, exit=2, pass2_caught=1, pass2_missed=0, pass2_exit=0
+            "--pass2",
+            missed_names=self.SUITE,
+            missed=1,
+            exit=2,
+            pass2_caught=1,
+            pass2_missed=0,
+            pass2_exit=0,
         )
         self.assertEqual(run.returncode, 0)
         self.assertTrue(self.seen("args2"))
@@ -605,7 +641,13 @@ class Mutants(unittest.TestCase):
     def test_a_timeout_of_the_first_pass_should_go_to_the_group_of_its_file(self) -> None:
         self.rust_commit()
         self.mutate(
-            timeout_names=self.LIB, timeout=1, exit=3, lib_caught=1, lib_timeout=0, lib_exit=0
+            "--pass2",
+            timeout_names=self.LIB,
+            timeout=1,
+            exit=3,
+            lib_caught=1,
+            lib_timeout=0,
+            lib_exit=0,
         )
         self.assertTrue(self.seen("args_lib"))
         self.assertFalse(self.seen("args2"))
@@ -771,7 +813,7 @@ class Mutants(unittest.TestCase):
     def test_a_name_with_regex_characters_should_be_escaped_and_anchored(self) -> None:
         name = r"crates/sisuc/src/generate/expr.rs:12:5: replace a.b|c[d]{1}(e)+f*g?h^i$j\k with <T>::new()"
         self.rust_commit()
-        self.mutate(missed_names=name, missed=1, exit=2, lib_missed=0, lib_exit=0)
+        self.mutate("--pass2", missed_names=name, missed=1, exit=2, lib_missed=0, lib_exit=0)
         pattern = [w for w in self.lines("lines_lib") if w.startswith("^")]
         self.assertEqual(len(pattern), 1)
         self.assertEqual(pattern[0], f"^{escaped(name)}$")
@@ -856,7 +898,6 @@ class Mutants(unittest.TestCase):
         self.assertEqual(
             self.last_line(),
             "mutation-test: FAIL: 301 mutants, more than 300; "
-            "the time of pass 2 is known only after pass 1; "
             "test a part with --file, or set MUTANTS_MAX=301",
         )
         self.assertFalse(self.seen("seen"))
@@ -914,6 +955,13 @@ class Mutants(unittest.TestCase):
         self.assertEqual(
             self.status("pass 1 (unit tests)", n=30, age=600, caught=8, missed=1, timeout=1),
             "mutation-test: pass 1 (unit tests): 10 of 30 done, 10 min so far, "
+            "about 20 min left; 1 missed so far\n",
+        )
+        self.assertEqual(
+            self.status(
+                "pass 1 (unit tests, --pass2)", n=30, age=600, caught=8, missed=1, timeout=1
+            ),
+            "mutation-test: pass 1 (unit tests, --pass2): 10 of 30 done, 10 min so far, "
             "about 20 min left; pass 2 gets 2 so far\n",
         )
 
@@ -935,7 +983,7 @@ class Mutants(unittest.TestCase):
         line = self.status("pass 1 (unit tests)", n=30, replaced=False, caught=40, missed=7)
         self.assertIn("0 of 30 done", line)
         self.assertIn("no estimate yet", line)
-        self.assertIn("pass 2 gets 0 so far", line)
+        self.assertIn("0 missed so far", line)
 
     def test_status_of_the_lib_only_group_should_give_the_whole_suite_group_after_it(self) -> None:
         self.assertIn(
@@ -946,7 +994,7 @@ class Mutants(unittest.TestCase):
     def test_a_lib_only_group_should_record_the_size_of_the_whole_suite_group(self) -> None:
         self.rust_commit()
         names = "crates/sisuc/src/generate/a.rs:1:1: x\ncrates/sisuc/src/check/b.rs:1:1: y"
-        self.mutate(list=2, exit=2, missed_names=names, lib_caught=1, pass2_caught=1)
+        self.mutate("--pass2", list=2, exit=2, missed_names=names, lib_caught=1, pass2_caught=1)
         fields = (self.repo / "status_lib").read_text().rstrip("\n").split("\t")
         self.assertEqual((fields[0], fields[1], fields[4]), ("pass 2, lib-only group", "1", "1"))
         fields = (self.repo / "status2").read_text().rstrip("\n").split("\t")
@@ -956,7 +1004,12 @@ class Mutants(unittest.TestCase):
         self.rust_commit()
         names = "crates/sisuc/src/check/b.rs:1:1: y"
         run = self.mutate(
-            list=1, exit=2, missed_names=names, pass2_caught=1, env={"CARGO_MUTANTS_JOBS": "0"}
+            "--pass2",
+            list=1,
+            exit=2,
+            missed_names=names,
+            pass2_caught=1,
+            env={"CARGO_MUTANTS_JOBS": "0"},
         )
         self.assertIn("mutation-test: pass 2, whole-suite group: about", self.log.read_text())
         fields = (self.repo / "status2").read_text().split("\t")
@@ -984,9 +1037,15 @@ class Mutants(unittest.TestCase):
         self.rust_commit()
         self.mutate(list=3, caught=1)
         log = self.log.read_text()
-        self.assertIn("mutation-test: pass 1 (unit tests): 3 mutants;", log)
+        self.assertIn("mutation-test: pass 1 (unit tests): 3 mutants (pass 2 off by default;", log)
         label, n, *_ = (self.repo / "target/mutation-test.status").read_text().split("\t")
         self.assertEqual((label, n), ("pass 1 (unit tests)", "3"))
+
+        self.mutate("--pass2", list=3, caught=1)
+        log = self.log.read_text()
+        self.assertIn("mutation-test: pass 1 (unit tests): 3 mutants;", log)
+        label, n, *_ = (self.repo / "target/mutation-test.status").read_text().split("\t")
+        self.assertEqual((label, n), ("pass 1 (unit tests, --pass2)", "3"))
 
     def test_a_diff_at_the_limit_should_run(self) -> None:
         self.rust_commit()
@@ -1059,67 +1118,85 @@ class Mutants(unittest.TestCase):
                 self.assertFalse(self.seen("seen"))
                 self.assertFalse(self.seen("--pass1-only"))
 
-    def test_pass1_only_should_skip_pass2_when_pass1_misses(self) -> None:
+    def test_default_run_should_skip_pass2_when_pass1_misses(self) -> None:
         self.rust_commit()
-        run = self.mutate("--pass1-only", caught=2, missed=1, timeout=1, exit=3)
+        run = self.mutate(caught=2, missed=1, timeout=1, exit=3)
         self.assertEqual(run.returncode, 1)
         self.assertFalse(self.seen("args2"))
         self.assertFalse(self.seen("args_lib"))
-        self.assertNotIn("--pass1-only", (self.repo / "args").read_text(encoding="utf-8"))
-        self.assertIn("--pass1-only; pass 2 skipped", self.log_text())
+        self.assertIn("pass 2 off by default", self.log_text())
         self.assertNotIn("pass 2 tests only what pass 1 does not catch", self.log_text())
         self.assertIn(
-            "mutation-test: pass 1 (unit tests) missed 1 and timed out on 1; skipping pass 2 (--pass1-only)",
+            "mutation-test: pass 1 (unit tests) missed 1 and timed out on 1; "
+            "pass 2 is off by default (pass --pass2 for the whole suite)",
             self.log_text(),
         )
         self.assertEqual(
             self.last_line(),
-            "mutation-test: FAIL: 2 caught, 0 unviable, 1 missed, 1 timeouts "
-            f"(pass 2 skipped (--pass1-only)) (HEAD {self.head()})",
+            f"mutation-test: FAIL: 2 caught, 0 unviable, 1 missed, 1 timeouts (HEAD {self.head()})",
         )
 
-    def test_pass1_only_should_fail_when_pass1_times_out(self) -> None:
+    def test_pass2_flag_and_env_should_run_pass2_and_not_reach_cargo(self) -> None:
         self.rust_commit()
-        run = self.mutate("--pass1-only", caught=2, missed=0, timeout=1, exit=3)
-        self.assertNotEqual(run.returncode, 0)
-        self.assertFalse(self.seen("args2"))
-        last = self.last_line()
-        self.assertTrue(last.startswith("mutation-test: FAIL:"), last)
-        self.assertIn("pass 2 skipped (--pass1-only)", last)
-        self.assertTrue(last.endswith(f"(HEAD {self.head()})"), last)
-
-    def test_pass1_only_should_pass_when_pass1_catches_all_mutants(self) -> None:
-        self.rust_commit()
-        run = self.mutate("--pass1-only", caught=3)
+        run = self.mutate(
+            env={"MUTANTS_PASS2": "1"},
+            caught=1,
+            missed=1,
+            exit=2,
+            pass2_caught=1,
+            pass2_missed=0,
+            pass2_exit=0,
+        )
         self.assertEqual(run.returncode, 0)
-        self.assertFalse(self.seen("args2"))
-        self.assertIn("--pass1-only; pass 2 skipped", self.log_text())
-        self.assertNotIn("pass 2 tests only what pass 1 does not catch", self.log_text())
+        self.assertTrue(self.seen("args2"))
         self.assertEqual(
             self.last_line(),
-            f"mutation-test: PASS: 3 caught, 0 unviable, 0 missed, 0 timeouts (HEAD {self.head()})",
+            f"mutation-test: PASS: 2 caught, 0 unviable, 0 missed, 0 timeouts (HEAD {self.head()})",
         )
 
-    def test_mutants_pass1_only_env_should_skip_pass2_on_misses(self) -> None:
+        (self.repo / "args2").unlink()
+        run = self.mutate(
+            "--pass2", caught=1, missed=1, exit=2, pass2_caught=1, pass2_missed=0, pass2_exit=0
+        )
+        self.assertEqual(run.returncode, 0)
+        self.assertTrue(self.seen("args2"))
+        self.assertNotIn("--pass2", (self.repo / "args").read_text(encoding="utf-8"))
+
+    def test_pass1_only_should_override_pass2_env_and_skip_pass2(self) -> None:
         self.rust_commit()
-        run = self.mutate(env={"MUTANTS_PASS1_ONLY": "1"}, caught=1, missed=1, exit=2)
+        run = self.mutate("--pass1-only", env={"MUTANTS_PASS2": "1"}, caught=2, missed=1, exit=2)
         self.assertEqual(run.returncode, 1)
         self.assertFalse(self.seen("args2"))
-        self.assertIn("skipping pass 2 (--pass1-only)", self.log_text())
+        self.assertNotIn("--pass1-only", (self.repo / "args").read_text(encoding="utf-8"))
 
-    def test_empty_base_with_pass1_only_should_default_to_merge_base(self) -> None:
+        run = self.mutate(
+            env={"MUTANTS_PASS2": "1", "MUTANTS_PASS1_ONLY": "1"}, caught=2, missed=1, exit=2
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertFalse(self.seen("args2"))
+
+    def test_empty_base_with_pass2_should_default_to_merge_base(self) -> None:
         subprocess.run(
             [*self.git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True, env=ENV
         )
         self.rust_commit()
-        run = self.run_raw("", "--pass1-only", "--log", str(self.log), caught=1, missed=1, exit=2)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertFalse(self.seen("args2"))
-        self.assertIn("skipping pass 2 (--pass1-only)", self.log_text())
+        run = self.run_raw(
+            "",
+            "--pass2",
+            "--log",
+            str(self.log),
+            caught=1,
+            missed=1,
+            exit=2,
+            pass2_caught=1,
+            pass2_missed=0,
+            pass2_exit=0,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertTrue(self.seen("args2"))
         self.assertEqual(
             self.last_line(),
-            "mutation-test: FAIL: 1 caught, 0 unviable, 1 missed, 0 timeouts "
-            f"(pass 2 skipped (--pass1-only)) (HEAD {self.head()})",
+            f"mutation-test: PASS: 2 caught, 0 unviable, 0 missed, 0 timeouts (HEAD {self.head()})",
         )
 
 
@@ -1188,7 +1265,7 @@ class TestMutantsStatus(unittest.TestCase):
             self.assertEqual(
                 idle_out,
                 f"mutation-test: in {self.other}: pass 1 (unit tests): 10 of 30 done, "
-                "10 min so far, about 20 min left; pass 2 gets 2 so far\n",
+                "10 min so far, about 20 min left; 1 missed so far\n",
             )
 
             # Waiting locally (local lock held, no local pass started) also reports the remote run.

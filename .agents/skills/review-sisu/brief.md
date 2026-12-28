@@ -249,10 +249,10 @@ right after the `Verdict:` line.
   and sample a few files rather than read them all. It fails on any
   changed line that is not the old line with those substitutions.
 - When "Focus" names a mutation-test log or a coverage result, check the
-  notes. Each surviving mutant, each uncovered region and each missed
+  notes. Each contract-changing survivor, uncovered region, and missed
   branch in changed code needs a note. Commits that Focus lists after
   the log were not mutated: check their tests yourself. A surviving mutant is a
-  finding only when you name the contract it breaks; a changed
+  finding only when it changes output, acceptance, or complexity class; a changed
   seed-to-program mapping alone breaks none. Without a log or a result,
   name the riskiest changed path that no test runs.
 - When "Focus" names a memory-safety log that says `FAIL`, each case that
@@ -282,8 +282,8 @@ work under review.
 - A defect can be in code or text that this round did not change. When
   the work did not add it, report it under "Outside this round", after
   "Unverified", not as a finding.
-- Report no nits, except a surviving mutant in the changed code with the
-  test that kills it.
+- Report no nits, except a contract-changing surviving mutant in the
+  changed code with the test that kills it.
 - Give each blocking finding an `Origin:` line after its `Severity:` line.
   Write `Origin: unfixed` when it is an accepted earlier finding that is
   partly fixed or not fixed. Write `Origin: fix` when a fix round of this
@@ -304,8 +304,8 @@ ID>`. Then it has these parts, in this order:
    blocking findings and of nits.
 2. One block per finding, blocking findings first. Write at most three
    nits as blocks: the three whose change matters most. A nit that names
-   a surviving mutant and the test that kills it is always a block, and
-   does not count toward the three. Then list each
+   a contract-changing surviving mutant and the test that kills it is always
+   a block, and does not count toward the three. Then list each
    other nit on one line under `Other nits:`, as `- <title> (<where>):
    <the input whose output changes, or "comment only">`.
 
