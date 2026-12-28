@@ -1590,3 +1590,27 @@ fn place_should_skip_joined_abort_for_inner_scoped_local() {
     }
     assert_eq!(crate::mir::certify::certify(&f), Ok(()));
 }
+
+#[test]
+fn place_should_not_release_root_read_in_block_that_borrow_crosses() {
+    // GIVEN a root `x` borrowed by `bind` in `bb0`.
+    // AND `bb2` reads `x` while `bind` stays open across all of `bb2` until `bb3`.
+    let mut b = Builder::new("f");
+    let cond = b.param("cond", Type::BOOL);
+    let x = b.local("x", Type::STRING);
+    let bind = b.local("bind", Type::STRING);
+    let n = b.local("n", Type::I64);
+    b.owner(bind, x);
+    b.block(vec![fresh(x), borrow(bind, x)], branch(cond, 1, 2));
+    b.block(vec![Statement::End(bind)], ret());
+    b.block(vec![len_read(n, x)], goto(3));
+    b.block(vec![len_read(n, bind)], goto(3));
+    let mut function = b.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut function);
+
+    // THEN `bb2` does not release `x` and `certify` passes.
+    assert_eq!(release_locals(&function.blocks[2]), []);
+    assert_eq!(crate::mir::certify::certify(&function), Ok(()));
+}

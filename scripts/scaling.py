@@ -104,8 +104,9 @@ KNOWN: list[tuple[str, str, int | str]] = [
     ("mut exits", "codegen", 502),
     ("mut exits", "object", 502),
     # `k` locals stay live across `k` panics or matches, so `sum_x |live_blocks(x)|` is O(k^2) in
-    # `mir::liveness::walk` (called by `drops::place` and `ownership::place`). `always_aborts`
-    # keeps `codegen`, `optimize`, and `object` linear (r3 <= 2.04).
+    # `mir::liveness::walk` (called by `drops::place` and `ownership::place`). Skipping
+    # scope-dominated always-aborting blocks keeps `codegen`, `optimize`, and `object` linear
+    # (r3 <= 2.04).
     ("live locals panics", "mir", "docs/register.md"),
     ("live locals matches", "mir", "docs/register.md"),
     # The next two rows are LLVM's cost, not Sisu's. Clang at -O0 grows the same way on a C
@@ -900,19 +901,25 @@ def owned_exits(k: int) -> str:
 
 
 def live_locals_panics(k: int) -> str:
-    """Return a program with `k` live locals across `k` panicking branches."""
-    # Each local stays live past all `k` panics. Without `always_aborts`, each panic block gets
+    """Return a program with `k` inner-scoped live locals across `k` joined panics."""
+    # Each local sits after an early `return`, so its scope is not `bb0`.
+    # Each panic message has a `??` join. Without dominator-span skipping, each panic path gets
     # `k` releases, so `codegen`, `optimize` and `object` grow with k squared.
-    locals_ = "".join(f"    let live{tag(i)} = [0]\n" for i in range(k))
+    locals_ = "".join(f"    let live{tag(i)} = [stop]\n" for i in range(k))
     panics = "".join(
-        f'    if stop == {1000 + i} {{\n        panic("stop")\n    }}\n' for i in range(k)
+        f'    if stop == {1000 + i} {{\n        panic("stop {{name ?? "none"}}")\n    }}\n'
+        for i in range(k)
     )
     uses = "".join(f"    total += live{tag(i)}.len()\n" for i in range(k))
     return (
         "fn main(args: [string]) {\n"
         "    let stop = args.len()\n"
+        "    let name = args.get(0)\n"
         "    let mut total = 0\n"
-        "    total += stop\n" + locals_ + panics + uses + '    print("{total}")\n}\n'
+        '    total += (name ?? "").len()\n'
+        "    if stop == 77 {\n"
+        "        return\n"
+        "    }\n" + locals_ + panics + uses + '    print("{total}")\n}\n'
     )
 
 

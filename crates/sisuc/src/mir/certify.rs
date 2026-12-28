@@ -27,12 +27,11 @@ use std::collections::{BTreeMap, BinaryHeap};
 use std::fmt;
 
 use crate::tir;
-use crate::types::Type;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use self::graph::Graph;
+pub(super) use self::graph::Graph;
 use self::range::RangeMin;
-use self::tree::Tree;
+pub(super) use self::tree::Tree;
 use self::wavelet::Wavelet;
 use super::{
     BinaryOp, BlockId, Const, Function, LocalId, Operand, Place, Projection, Rvalue, Statement,
@@ -481,7 +480,7 @@ fn count(n: usize) {
 mod graph {
     use super::Function;
 
-    pub(super) struct Graph {
+    pub(in crate::mir) struct Graph {
         succs: Vec<Vec<usize>>,
         preds: Vec<Vec<usize>>,
     }
@@ -493,7 +492,7 @@ mod graph {
     }
 
     impl Graph {
-        pub(super) fn new(function: &Function) -> Self {
+        pub(in crate::mir) fn new(function: &Function) -> Self {
             let succs: Vec<Vec<usize>> = function
                 .blocks
                 .iter()
@@ -528,7 +527,7 @@ mod graph {
 mod tree {
     use super::{Graph, NONE, count, dominators};
 
-    pub(super) struct Tree {
+    pub(in crate::mir) struct Tree {
         idom: Vec<usize>,
         pre: Vec<usize>,
         /// The largest pre-order number in each block's subtree.
@@ -539,7 +538,7 @@ mod tree {
     }
 
     impl Tree {
-        pub(super) fn new(graph: &Graph) -> Self {
+        pub(in crate::mir) fn new(graph: &Graph) -> Self {
             let n = graph.len();
             let idom = dominators(graph);
             let mut children = vec![Vec::new(); n];
@@ -585,13 +584,13 @@ mod tree {
             self.idom[block]
         }
 
-        pub(super) fn pre(&self, block: usize) -> usize {
+        pub(in crate::mir) fn pre(&self, block: usize) -> usize {
             count(1);
             self.pre[block]
         }
 
         /// The largest pre-order number in `block`'s subtree.
-        pub(super) fn last(&self, block: usize) -> usize {
+        pub(in crate::mir) fn last(&self, block: usize) -> usize {
             count(1);
             self.last[block]
         }
@@ -607,7 +606,7 @@ mod tree {
             self.at[pre]
         }
 
-        pub(super) fn reachable(&self, block: usize) -> bool {
+        pub(in crate::mir) fn reachable(&self, block: usize) -> bool {
             self.pre(block) != NONE
         }
 
@@ -1099,14 +1098,17 @@ fn same_projections(a: &[Projection], b: &[Projection]) -> bool {
         })
 }
 
-/// Whether `stmt` cannot change whether the optionals of `write`'s path hold a value, so a chain
-/// of proofs runs through it. A `check` only panics. A `cover` writes only the coverage bitmap.
-/// A `make_unique` copies a shared block and changes no value; its own `Some`s have their own
-/// proofs. An assignment of a copy or a use changes only its own local, which is neither the root
-/// of the path nor an index local of it.
+/// Whether `stmt` keeps every optional proof along `write`'s path. A `check` only panics. A
+/// `cover` writes only the coverage bitmap. A `make_unique` copies a shared block and changes no
+/// value; its own `Some`s have their own proofs. A `release` or `free` of another local cannot
+/// change `write`'s root or index locals. An assignment of a copy or a use changes only its
+/// destination local. That local is neither the root of the path nor an index local of it.
 fn keeps_proofs(stmt: &Statement, write: &Place, last: usize) -> bool {
     match stmt {
         Statement::Check(_) | Statement::MakeUnique { .. } | Statement::Cover(_) => true,
+        Statement::Release(local) | Statement::Free(local) => {
+            *local != write.local && !indexed_by(write, *local)
+        }
         Statement::Assign {
             dest: Some(dest),
             value:
@@ -1132,13 +1134,8 @@ fn keeps_proofs(stmt: &Statement, write: &Place, last: usize) -> bool {
 
 /// Whether the access to `write` at statement `at` of block `b` proves each `Some` of its path.
 /// Each level walks back over empty single-entry `TestPresent` blocks to the matching test.
-/// Intervening statements must satisfy `keeps_proofs`. A string `Release(old)` is also allowed
-/// when matched to an earlier `Take` from `write`. A `make_unique` matching `write` up to its
+/// Intervening statements must satisfy `keeps_proofs`. A `make_unique` matching `write` up to its
 /// last `Some` stops the walk, because it checks its own proof.
-#[expect(
-    clippy::too_many_lines,
-    reason = "backward proof walk keeps statement filtering and predecessor matching together"
-)]
 fn proves(
     function: &Function,
     entries: &[(usize, usize)],
@@ -1164,13 +1161,11 @@ fn proves(
     }
     for k in levels {
         count(1);
-        let mut pending_takes: Vec<LocalId> = Vec::new();
         for stmt in function.blocks[block].stmts[..end].iter().rev() {
             count(1);
             match stmt {
                 Statement::MakeUnique { place, .. }
-                    if pending_takes.is_empty()
-                        && place.local == write.local
+                    if place.local == write.local
                         && place.projections.len() > last
                         && same_projections(
                             &place.projections[..=last],
@@ -1179,29 +1174,9 @@ fn proves(
                 {
                     return true;
                 }
-                Statement::Release(local)
-                    if function.locals[local.0].ty == Type::STRING
-                        && *local != write.local
-                        && !indexed_by(write, *local) =>
-                {
-                    pending_takes.push(*local);
-                }
-                Statement::Take { dest, place }
-                    if *dest != write.local
-                        && !indexed_by(write, *dest)
-                        && place.local == write.local
-                        && same_projections(&place.projections, &write.projections) =>
-                {
-                    if let Some(pos) = pending_takes.iter().position(|id| id == dest) {
-                        pending_takes.swap_remove(pos);
-                    }
-                }
                 stmt if keeps_proofs(stmt, write, last) => {}
                 _ => return false,
             }
-        }
-        if !pending_takes.is_empty() {
-            return false;
         }
         loop {
             // The entry block is also entered from outside, so no edge proves anything there.

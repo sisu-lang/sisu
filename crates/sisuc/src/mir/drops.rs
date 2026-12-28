@@ -133,8 +133,24 @@ mod entries {
 }
 
 struct AbortInfo {
-    always: Vec<bool>,
-    single_entry: Vec<bool>,
+    /// For an always-aborting block, the least and greatest pre-order numbers it reaches.
+    span: Vec<Option<(usize, usize)>>,
+    tree: certify::Tree,
+}
+
+impl AbortInfo {
+    /// Whether every path from `block` ends in `Panic` or `Unreachable`.
+    fn is_always(&self, block: BlockId) -> bool {
+        self.span[block.0].is_some()
+    }
+
+    /// Whether every path from `block` aborts inside the region that `scope` dominates.
+    fn inside(&self, block: BlockId, scope: BlockId) -> bool {
+        self.tree.reachable(scope.0)
+            && self.span[block.0].is_some_and(|(lo, hi)| {
+                self.tree.pre(scope.0) <= lo && hi <= self.tree.last(scope.0)
+            })
+    }
 }
 
 /// Per-local data collected in one pass over `function` via `certify`.
@@ -207,12 +223,16 @@ pub(super) fn place(function: &mut Function) {
             after_rev.len(),
             "liveness and certify should record the same statements for each precise-drop local"
         );
+        let mut redefined_in_abort = false;
         for (mi, (m, &((lb, la), live_after))) in
             mentions.iter().zip(after_rev.iter().rev()).enumerate()
         {
             let block = m.block();
             let at = m.at();
             let flags = m.flags();
+            if flags & (OWNED_DEF | BORROW_DEF) != 0 && aborts.is_always(block) {
+                redefined_in_abort = true;
+            }
             debug_assert_eq!(
                 (block, at),
                 (lb, la),
@@ -242,6 +262,7 @@ pub(super) fn place(function: &mut Function) {
             live,
             &data.term_reads[idx],
             &aborts,
+            redefined_in_abort,
             needs_owned.then_some(&owned_walk),
             has_borrows.then_some(&borrow_walk),
             &mut cand_stamp,
@@ -276,6 +297,7 @@ fn record_edge_drops(
     live: &liveness::LocalLive<'_>,
     term_reads: &[BlockId],
     aborts: &AbortInfo,
+    redefined_in_abort: bool,
     owned_walk: Option<&OwnedWalk>,
     borrow_walk: Option<&BorrowWalk>,
     cand_stamp: &mut Stamps,
@@ -289,7 +311,7 @@ fn record_edge_drops(
             candidates.push(block);
         }
     }
-    let scope_is_entry = function.locals[local.0].scope == BlockId(0);
+    let scope = function.locals[local.0].scope;
     for &block in candidates.iter() {
         if let Some(walk) = owned_walk
             && !walk.owned_at_term(block, stamp)
@@ -304,8 +326,7 @@ fn record_edge_drops(
         let term = &function.blocks[block.0].term;
         for (edge_index, succ) in term.successors().enumerate() {
             step();
-            let abort_skips =
-                (scope_is_entry && aborts.always[succ.0]) || aborts.single_entry[succ.0];
+            let abort_skips = !redefined_in_abort && aborts.inside(succ, scope);
             if live.live_in(succ) || abort_skips {
                 continue;
             }
@@ -524,79 +545,39 @@ const fn effect_flag(effect: Effect) -> Option<u8> {
     }
 }
 
-fn has_at_most_one_pred(preds: &[BlockId]) -> bool {
-    let Some((&first, rest)) = preds.split_first() else {
-        return true;
-    };
-    rest.iter().all(|&pred| {
-        step();
-        pred == first
-    })
-}
-
-/// Backward worklists marking blocks that always end in `Panic` or `Unreachable`,
-/// and the subset whose aborting subgraph has at most one distinct predecessor per block.
-/// Endless loops retain a non-aborting successor and are never marked.
+/// Marks, by one backward worklist, the blocks whose every path aborts.
 fn compute_abort_info(function: &Function, preds: &[Vec<BlockId>]) -> AbortInfo {
-    let one_pred: Vec<bool> = preds
-        .iter()
-        .map(|block_preds| {
-            step();
-            has_at_most_one_pred(block_preds)
-        })
-        .collect();
-    let always = backward_abort_worklist(function, preds, None);
-    let single_entry = backward_abort_worklist(function, preds, Some(&one_pred));
-    AbortInfo {
-        always,
-        single_entry,
-    }
-}
-
-fn backward_abort_worklist(
-    function: &Function,
-    preds: &[Vec<BlockId>],
-    one_pred: Option<&[bool]>,
-) -> Vec<bool> {
-    let n = function.blocks.len();
-    let mut aborts = vec![false; n];
-    let mut remaining = vec![0usize; n];
+    let tree = certify::Tree::new(&certify::Graph::new(function));
+    let mut span = vec![None; function.blocks.len()];
+    let mut remaining: Vec<usize> = Vec::with_capacity(function.blocks.len());
     let mut work = Vec::new();
     for (b, block) in function.blocks.iter().enumerate() {
         step();
-        match block.term {
-            Terminator::Panic { .. } | Terminator::Unreachable => {
-                if one_pred.is_none_or(|flags| flags[b]) {
-                    aborts[b] = true;
-                    work.push(BlockId(b));
-                }
-            }
-            Terminator::Return(_) => {}
-            Terminator::Goto(_)
-            | Terminator::Branch { .. }
-            | Terminator::IfPresent { .. }
-            | Terminator::SwitchTag { .. }
-            | Terminator::TestPresent { .. }
-            | Terminator::TestPresentChain { .. }
-            | Terminator::SwitchValue { .. } => {
-                remaining[b] = block.term.successors().count();
-            }
+        remaining.push(block.term.successors().count());
+        if matches!(
+            block.term,
+            Terminator::Panic { .. } | Terminator::Unreachable
+        ) {
+            work.push(BlockId(b));
         }
     }
     while let Some(block) = work.pop() {
+        let pre = tree.pre(block.0);
+        let reached = function.blocks[block.0].term.successors();
+        span[block.0] = Some(reached.fold((pre, pre), |(lo, hi), to| {
+            step();
+            let (l, h) = span[to.0].expect("a block should abort after its successors do");
+            (lo.min(l), hi.max(h))
+        }));
         for &pred in &preds[block.0] {
             step();
-            if aborts[pred.0] || remaining[pred.0] == 0 {
-                continue;
-            }
             remaining[pred.0] -= 1;
-            if remaining[pred.0] == 0 && one_pred.is_none_or(|flags| flags[pred.0]) {
-                aborts[pred.0] = true;
+            if remaining[pred.0] == 0 {
                 work.push(pred);
             }
         }
     }
-    aborts
+    AbortInfo { span, tree }
 }
 
 /// Sparse forward ownedness walk for a local that has any `BorrowDef`.
@@ -621,6 +602,9 @@ impl OwnedWalk {
         }
     }
 
+    /// Runs one sparse forward walk per borrow child.
+    /// Recorded exception (`docs/register.md`): `k` open bindings across `k` guard branches cost
+    /// `k * k`. Kept by user ruling (2026-12-28).
     fn compute(
         &mut self,
         owned_param: bool,
@@ -673,7 +657,7 @@ impl OwnedWalk {
             if has_def {
                 self.allowed.set(block, stamp);
             }
-            if owned && !self.owned_term.has(block, stamp) {
+            if owned {
                 self.owned_term.set(block, stamp);
                 self.propagate_from(block, function, stamp);
             }
@@ -685,7 +669,7 @@ impl OwnedWalk {
             "ownedness chunk walk should visit every mention"
         );
 
-        if owned_param && !bb0_mentioned && !self.owned_term.has(BlockId(0), stamp) {
+        if owned_param && !bb0_mentioned {
             self.owned_term.set(BlockId(0), stamp);
             self.propagate_from(BlockId(0), function, stamp);
         }
@@ -776,6 +760,9 @@ impl BorrowWalk {
         }
     }
 
+    /// Runs one sparse forward walk per borrow child.
+    /// Recorded exception (`docs/register.md`): `k` open bindings across `k` guard branches cost
+    /// `k * k`. Kept by user ruling (2026-12-28).
     fn compute(
         &mut self,
         children: &[LocalId],
@@ -847,10 +834,8 @@ impl BorrowWalk {
             if let Some(entered) = self.open_at_entry.get(&block) {
                 for &child in entered {
                     step();
-                    if self.child_open_stamp[child.0] != entry_stamp {
-                        self.child_open_stamp[child.0] = entry_stamp;
-                        open_count += 1;
-                    }
+                    self.child_open_stamp[child.0] = entry_stamp;
+                    open_count += 1;
                 }
             }
             let mut ti = 0usize;

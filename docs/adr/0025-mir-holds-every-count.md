@@ -71,6 +71,7 @@ temporaries keep lexical `ScopeRelease` statements.
 After `hoist::hoist` and before `elaborate::elaborate`, `mir::drops` runs a
 shared per-local liveness walk (`mir/liveness.rs`). It inserts plain `release`
 and `free` statements at dead owned parameters, dead definitions, last
-non-consuming reads, and branch entries. It skips `always_aborts` blocks
-(`Panic` and `Unreachable`) and the `none` edge of `IfPresent`. It splits
-critical edges when a branch-entry drop has no unique target block.
+non-consuming reads, and branch entries. It skips edges into always-aborting
+subgraphs dominated by the local's scope when no aborting block redefines the
+local. It also skips the `none` edge of `IfPresent`. It splits critical edges
+when a branch-entry drop has no unique target block.

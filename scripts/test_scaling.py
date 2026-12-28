@@ -788,7 +788,7 @@ class ScalingTest(unittest.TestCase):
             "mut self chain": (lambda t: t.count(".m()"), 1),
             "mut exits": (lambda t: t.count("return"), 1),
             "owned exits": (lambda t: t.count("return x"), 0),
-            "live locals panics": (lambda t: t.count('panic("stop")'), 0),
+            "live locals panics": (lambda t: t.count('panic("stop {name ?? "none"}")'), 0),
             "live locals matches": (lambda t: t.count("match t {"), 1),
             "alias chain": (lambda t: t.count("type A"), 1),
             "optional depth": (lambda t: line(t, "xs:").count("?"), 1),

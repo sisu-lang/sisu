@@ -47,7 +47,8 @@
 //! Precise drops (`drops.rs`) insert `release` for copyable counted locals and `free` for reuse
 //! tokens at exact liveness points. It drops dead owned parameters at entry, unused definitions
 //! and last non-consuming reads after their statements, and dead values on branch edges. It skips
-//! open-borrow regions and `always_aborts` targets that stay inside the local's scope.
+//! open-borrow regions. It also skips edges into always-aborting subgraphs dominated by the
+//! local's scope when no aborting block redefines the local.
 //!
 //! Elaboration (`elaborate.rs`) decides each remaining scope release (move-only locals and
 //! explicit guarded temporaries) from the states that reach it. It removes any release where the

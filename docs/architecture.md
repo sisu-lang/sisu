@@ -384,8 +384,9 @@ Precise drops (`drops.rs`) runs after the hoist and shares the per-local
 liveness walk in `liveness.rs`. It inserts plain `release` and `free` statements
 for copyable counted locals and reuse tokens. It places them at dead owned
 parameters, dead definitions, last non-consuming reads, and branch entries. It
-skips `always_aborts` blocks (`Panic` and `Unreachable`) and `IfPresent`'s
-`none` edge, and splits critical edges when needed. This moves dead drops
+skips edges into always-aborting subgraphs dominated by the local's scope when
+no aborting block redefines the local. It also skips `IfPresent`'s `none` edge,
+and splits critical edges when needed. This moves dead drops
 before recursive tail calls so LLVM `-O2` eliminates them.
 An array `push` is a statement of its own. It decides on the block's count
 itself, so the hoist neither moves it nor bars its array. It also counts as a
