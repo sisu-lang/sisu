@@ -1124,20 +1124,20 @@ Each is small once its milestone's main feature exists:
   `==` and `print`, and `Hash` and `Ord` when every element has them; it
   declares no interfaces and has no methods. Use a record once the value
   has a meaning of its own, or once a public API passes it around.
-- Milestone 10: newtypes, as in Rust. A one-field record such as
-  `record UserId { value: i64 }` is a distinct type: passing an `OrderId` or a
-  plain `i64` where a `UserId` is expected is a compile error. Because
-  records are values (ADR 0007), the compiler guarantees it costs nothing at
-  run time: no heap object of its own and no extra reference count, and it
-  is passed and stored exactly as its field is, as Rust's
-  `#[repr(transparent)]` promises.
-  Generics are monomorphized (milestone 8), so unlike Kotlin's `value class`
-  it is never boxed. It gets `==` and `print` like any record, but not its
-  field's operators: `Meters * Meters` is not `Meters`, so arithmetic is
-  written as methods. With milestone 11's opaque types, a newtype whose
-  constructor is private holds only checked values, such as
-  `Email.parse(s) -> Email?`. A newtype over a class or an array still
-  counts that reference, as the field alone would.
+- Milestone 10: newtypes, as in Rust. A single-field struct such as
+  `struct UserId(i64)` is a distinct type. Passing an `OrderId` or a plain
+  `i64` where a `UserId` is expected is a compile error. Because structs are
+  values ([ADR 0046](adr/0046-structs-replace-classes.md)), it has zero
+  run-time cost: no heap allocation and no extra reference count. The compiler
+  passes and stores it as its inner field, as Rust's `#[repr(transparent)]`
+  does. Generics are monomorphized (milestone 8), so it is never boxed. It
+  gets `==` and `print` like any struct, and supports opt-in forwarding for
+  `Ord`, `Hash`, and fixed arithmetic operators (see "Operators on newtypes").
+  With milestone 11's opaque types, a private field keeps construction inside
+  the module, such as `Email.parse(s) -> Email?`. After milestone 12, struct
+  `where` invariants enforce value rules across the whole program. A newtype
+  over an array or string still counts that reference, as the field alone
+  would.
 - Milestone 11: opaque types. The type is `pub`, but a private field makes
   it impossible to build or take apart in other modules, so they must build
   it through a function that checks the value.
@@ -1475,6 +1475,20 @@ These do not make code nicer to write, so they wait:
 - Self-hosting: the Sisu lexer and parser written in Sisu. They start as
   the growing proof program from milestone 8 (see "The growing proof
   program"); a compiler written in Sisu stays a stretch goal.
+- Struct `where` invariants (decided 2026-12-28; after milestone 12, once
+  `T | E` and `const` evaluation exist). A single-field newtype or multi-field
+  struct can declare a `where` invariant, such as `self.0 <= 100` or
+  `self.start <= self.end`. Constant arguments check at compile time and
+  reject invalid literals. Dynamic inputs return `T?` or `T | E`. Direct
+  field writes are rejected, so `let mut` keeps the invariant intact. There
+  is no SMT solver and no implicit subtyping. The spec settles the exact
+  syntax, the dynamic return type (`T?` or `T | E`), allowed expressions, and
+  whether `mut self` methods can re-check the invariant at exit.
+- Function `requires` and `ensures` contracts (post-1.0, open; 2026-12-28).
+  Keep function preconditions and postconditions as an optional offline
+  verifier (`sisu verify` with Z3) to evaluate after 1.0. They are never
+  toggleable run-time checks. Normal `sisu build` and `sisu check` do not
+  depend on Z3.
 
 ## Gaps before production
 
@@ -1603,6 +1617,17 @@ accepted.
   and Kotlin ergonomic camp. Inferring lifetimes without annotations does not
   remove the cost: it moves it into the compiler, whose analysis grows a new
   rule for each correct program it wrongly rejects.
+- Full refinement types and loop `invariant` clauses (decided 2026-12-28). An
+  SMT solver in the type checker and proof annotations on every loop add
+  complexity and obscure errors. They hurt simplicity and verifiability
+  ([ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md)),
+  for the same reason Sisu avoids inferred lifetimes and index types.
+- Toggleable run-time contracts, such as C++26 `ignore`, `observe`, and
+  `enforce` (decided 2026-12-28). Changing check behavior across build modes
+  breaks the rule that optimizations never change program meaning
+  ([ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md)).
+  Panicking preconditions also push against value-based failures
+  ([ADR 0040](adr/0040-a-failure-the-caller-can-handle-is-a-value-not-a-panic.md)).
 - Header files.
 - Unrestricted operator overloading.
 - Function overloading. A closure variant gets its own name, such as `sum_of`
@@ -1736,14 +1761,11 @@ accepted.
     `Trait::method(x)` does (decided 2026-10-29). Scoped extension
     methods, found only where their module is imported as in C# and
     Kotlin, stay a later option.
-- **Operators on newtypes.** Without them, `Meters` arithmetic needs
-  `a.plus(b)` or `a.value + b.value`, the same boilerplate Rust newtypes
-  carry. An opt-in such as Haskell's `deriving` would let a newtype keep its
-  field's `+` and `<`. One candidate reuses the generated conformances on request
-  (milestone 10): `record Meters: Add, Ord { value: f64 }` forwards
-  `+` and `<` to the field. The operators come from a fixed list and the
-  compiler writes them, so this is not unrestricted operator overloading.
-  Decide in milestone 10.
+- **Operators on newtypes.** Resolved 2026-12-28 for milestone 10. A
+  single-field struct such as `struct Meters(f64): Add, Sub, Ord` forwards
+  `Ord`, `Hash`, and operators from a fixed compiler list on request. The
+  compiler writes the forwarded methods, so this is not unrestricted operator
+  overloading.
 - **Attribute syntax.** Resolved by [ADR 0055](adr/0055-attributes.md): `@name`
   or `@name(label: value)` on its own line above a declaration, as in Swift and
   Kotlin. Tests use the `@test` attribute, not `test` blocks.
