@@ -1647,3 +1647,147 @@ fn boom() {
         );
     }
 }
+
+/// GIVEN `?.` `mut self` calls, chained `?.` calls, and a diff-edited indexed `?.` write.
+/// WHEN `sisu verify --no-asan --format json` runs.
+/// THEN partial suites report the exact missed points, and full suites pass cleanly.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies end-to-end runtime coverage for safe mut calls, ReadParked chains, and indexed ?. diff scope"
+)]
+fn verify_should_enforce_coverage_on_safe_mut_call_read_parked_and_indexed_qdot_diff() {
+    let base = "\
+interface Inc {
+    fn inc(mut self)
+}
+struct Counter: Inc {
+    n: i64
+    fn add(mut self, d: i64) { self.n += d }
+    fn inc(mut self) { self.n += 1 }
+}
+struct Other {
+    v: i64
+    fn m(mut self) { self.v += 1 }
+}
+struct B {
+    v: i64
+    fn m(self) -> i64 { self.v }
+}
+struct C { b: B? }
+fn bump(mut x: Counter?, b: bool) -> i64 {
+    x?.add(if b { 1 } else { 2 })
+    x?.n ?? 0
+}
+fn bump_any(mut x: (any Inc)?) {
+    x?.inc()
+}
+fn run_chain(c: C?) -> i64? {
+    c?.b?.m()
+}
+";
+    let partial = format!(
+        "{base}\
+@test
+fn partial_only() {{
+    let mut o = Other(v: 0)
+    o.m()
+    let mut c: Counter? = Counter(n: 0)
+    assert(bump(mut c, true) == 1)
+    let mut a: (any Inc)? = Counter(n: 0)
+    bump_any(mut a)
+    assert(run_chain(C(b: B(v: 7))) == Some(7))
+    assert(run_chain(C(b: None)) == None)
+}}
+"
+    );
+    let full = format!(
+        "{base}\
+@test
+fn covers_all() {{
+    let mut o = Other(v: 0)
+    o.m()
+    let mut c: Counter? = Counter(n: 0)
+    assert(bump(mut c, true) == 1)
+    assert(bump(mut c, false) == 3)
+    let mut no_c: Counter? = None
+    assert(bump(mut no_c, true) == 0)
+    let mut a: (any Inc)? = Counter(n: 0)
+    bump_any(mut a)
+    let mut no_a: (any Inc)? = None
+    bump_any(mut no_a)
+    assert(run_chain(C(b: B(v: 7))) == Some(7))
+    assert(run_chain(C(b: None)) == None)
+    assert(run_chain(None) == None)
+}}
+"
+    );
+    let dir = TempDir::new(
+        "safe_mut_verify",
+        &[("partial.sisu", &partial), ("full.sisu", &full)],
+    );
+    let p_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "partial.sisu"],
+    );
+    assert_eq!(p_out.status.code(), Some(1), "{p_out:?}");
+    let p_lines = parse_json_lines(&p_out.stdout);
+    let p_misses = misses(&p_lines);
+    assert!(
+        p_misses.contains(&("optional_chain_none".to_owned(), 19, 6)),
+        "missing struct ?. mut self optional_chain_none: {p_misses:?}"
+    );
+    assert!(
+        p_misses.contains(&("if_else".to_owned(), 19, 23)),
+        "missing if_else inside safe.lets: {p_misses:?}"
+    );
+    assert!(
+        p_misses.contains(&("optional_chain_none".to_owned(), 23, 6)),
+        "missing (any Inc)? ?. mut self optional_chain_none: {p_misses:?}"
+    );
+    assert!(
+        p_misses.contains(&("optional_chain_none".to_owned(), 26, 6)),
+        "missing outer c?.b optional_chain_none in ReadParked chain: {p_misses:?}"
+    );
+
+    let f_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "full.sisu"],
+    );
+    assert_eq!(f_out.status.code(), Some(0), "{f_out:?}");
+
+    // Git diff-scope regression: `a[\n    k?.n ?? 0\n]?.n = 4` edited from `3` to `4` on line 6.
+    let before = "\
+struct Box { n: i64 }
+struct Key { n: i64 }
+fn set_at(mut a: [Box?], k: Key?) {
+    a[
+        k?.n ?? 0
+    ]?.n = 3
+}
+@test
+fn hits_some() {
+    let mut a: [Box?] = [Box(n: 0)]
+    set_at(mut a, Key(n: 0))
+    set_at(mut a, None)
+    assert(a[0]?.n == 3)
+}
+";
+    let after = before.replace("= 3", "= 4").replace("== 3", "== 4");
+    let repo = TempDir::new("qdot_diff_scope", &[]);
+    init_git_repo(repo.path());
+    commit_file(repo.path(), "app.sisu", before, "init");
+    fs::write(repo.path().join("app.sisu"), &after).expect("updates app.sisu");
+    let d_out = run_sisu(
+        repo.path(),
+        &["verify", "--no-asan", "--format", "json", "app.sisu"],
+    );
+    assert_eq!(d_out.status.code(), Some(1), "{d_out:?}");
+    let d_lines = parse_json_lines(&d_out.stdout);
+    let d_misses = misses(&d_lines);
+    assert_eq!(
+        d_misses,
+        vec![("optional_chain_none".to_owned(), 6, 6)],
+        "expected diff-scoped optional_chain_none on line 6: {d_lines:?}"
+    );
+}

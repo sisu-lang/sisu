@@ -4044,6 +4044,36 @@ fn main() {
     }
 
     #[test]
+    fn broken_test_function_should_not_report_no_main_in_check_mode() {
+        let check_codes = |src: &str| -> Vec<(Code, (usize, usize))> {
+            checked_timed_with_mode(
+                PRELUDE_SOURCE,
+                src,
+                &mut Timings::off(),
+                tir::CompileMode::Check,
+            )
+            .1
+            .iter()
+            .map(|d| (d.code(), line_col(src, d.span().start())))
+            .collect()
+        };
+        let test_src = "fn add(a: i64, b: i64) -> i64 { a + b }\n@test\nfn adds() {\n    let x = = add(1, 2)\n}\n";
+        let got = check_codes(test_src);
+        assert!(
+            !got.iter().any(|(code, _)| *code == Code::NoMain),
+            "broken @test should not report E0028: {got:?}"
+        );
+        assert_eq!(got, [(Code::Expected, (4, 13))]);
+
+        let non_test_src = "fn add(a: i64, b: i64) -> i64 { a + b }\nfn bad() {\n    let = 1\n}\n";
+        let got = check_codes(non_test_src);
+        assert!(
+            got.iter().any(|(code, _)| *code == Code::NoMain),
+            "non-test file without main should still report E0028: {got:?}"
+        );
+    }
+
+    #[test]
     fn broken_field_type_should_not_report_never_constructed() {
         let src = "struct A {\n    b: B\n}\nstruct B {\n    a A\n}\nfn main() {}\n";
         assert_eq!(codes(src), [(Code::Expected, (5, 7))]);

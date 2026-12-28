@@ -2223,4 +2223,89 @@ fn walk_forms(mut xs: [i64], opt: i64?) -> i64 {
             "expected loop_exit for for-array/while-let: {map:?}"
         );
     }
+
+    #[test]
+    fn coverage_numbering_should_cover_safe_mut_call_read_parked_and_exact_qdot_spans() {
+        // 1. `?.` `mut self` call on a struct must walk `safe.lets` and emit optional_chain pair.
+        let src = "\
+struct Counter {
+    n: i64
+    fn add(mut self, d: i64) { self.n += d }
+}
+fn bump(mut x: Counter?, b: bool) {
+    x?.add(if b { 1 } else { 2 })
+}
+";
+        let (_, map) = numbered(src);
+        let opt_some = find_kind(&map, CoverageKind::OptionalChainSome);
+        let opt_none = find_kind(&map, CoverageKind::OptionalChainNone);
+        assert_eq!(pos(src, opt_some.span), "6:6");
+        assert_eq!(pos(src, opt_none.span), "6:6");
+        assert_eq!(slice(src, opt_some.span), "?.");
+        let if_then = find_kind(&map, CoverageKind::IfThen);
+        let if_else = find_kind(&map, CoverageKind::IfElse);
+        assert_eq!(pos(src, if_then.span), "6:12");
+        assert_eq!(pos(src, if_else.span), "6:23");
+
+        // 2. `?.` `mut self` call on `(any I)?` must emit optional_chain pair.
+        let src = "\
+interface Inc {
+    fn inc(mut self)
+}
+fn bump_any(mut x: (any Inc)?) {
+    x?.inc()
+}
+";
+        let (_, map) = numbered(src);
+        let opt_some = find_kind(&map, CoverageKind::OptionalChainSome);
+        let opt_none = find_kind(&map, CoverageKind::OptionalChainNone);
+        assert_eq!(pos(src, opt_some.span), "5:6");
+        assert_eq!(pos(src, opt_none.span), "5:6");
+
+        // 3. Chained `?.` call routed through `ReadParked` beside unrelated `mut self` method.
+        let src = "\
+struct Other {
+    v: i64
+    fn m(mut self) { self.v += 1 }
+}
+struct B {
+    v: i64
+    fn m(self) -> i64 { self.v }
+}
+struct C { b: B? }
+fn run_chain(c: C?) -> i64? {
+    c?.b?.m()
+}
+";
+        let (_, map) = numbered(src);
+        let some_positions: Vec<_> = map
+            .points
+            .iter()
+            .filter(|p| p.kind == CoverageKind::OptionalChainSome)
+            .map(|p| pos(src, p.span))
+            .collect();
+        let none_positions: Vec<_> = map
+            .points
+            .iter()
+            .filter(|p| p.kind == CoverageKind::OptionalChainNone)
+            .map(|p| pos(src, p.span))
+            .collect();
+        assert_eq!(some_positions, vec!["11:6", "11:9"]);
+        assert_eq!(none_positions, vec!["11:6", "11:9"]);
+
+        // 4. Optional-chain write with `?.` inside a string literal before the real `?.`.
+        let src = "\
+struct Box { n: i64 }
+fn idx(s: string) -> i64 { s.len() - 2 }
+fn set_str(mut a: [Box?]) {
+    a[idx(\"?.\")]?.n = 2
+}
+";
+        let (_, map) = numbered(src);
+        let opt_some = find_kind(&map, CoverageKind::OptionalChainSome);
+        let opt_none = find_kind(&map, CoverageKind::OptionalChainNone);
+        assert_eq!(pos(src, opt_some.span), "4:17");
+        assert_eq!(pos(src, opt_none.span), "4:17");
+        assert_eq!(slice(src, opt_some.span), "?.");
+    }
 }

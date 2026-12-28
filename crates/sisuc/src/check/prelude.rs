@@ -541,7 +541,16 @@ mod tests {
         assert_eq!(&*normalize_assert_text("(a == 1"), "(a == 1");
         assert_eq!(
             &*normalize_assert_text("(a // don't )\n == \"(\\\")\")"),
-            "a // don't ) == \"(\\\")\""
+            "a == \"(\\\")\""
         );
+        assert_eq!(
+            &*normalize_assert_text("(\"a // ) b\" // c ) == x\n == mk(4))"),
+            "\"a // ) b\" == mk(4)"
+        );
+        assert_eq!(
+            &*normalize_assert_text("// lead\n a == 1 // tail"),
+            "a == 1"
+        );
+        assert_eq!(&*normalize_assert_text("a // c1\n // c2\n == 1"), "a == 1");
     }
 }

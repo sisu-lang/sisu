@@ -2413,4 +2413,49 @@ mod tests {
         let max = std::hint::black_box(u8::MAX);
         assert!(std::panic::catch_unwind(|| max + 1).is_err());
     }
+
+    #[test]
+    fn format_verify_text_should_floor_coverage_percentage() {
+        let mut outcome = empty_verify_outcome(
+            "app.sisu",
+            VerifyGatesState {
+                check: GateState::Pass,
+                tests_present: GateState::Pass,
+                no_skipped: GateState::Pass,
+                tests: GateState::Pass,
+                assertions: GateState::Pass,
+                coverage: GateState::Fail,
+            },
+        );
+        outcome.coverage = Some(coverage::CoverageReport {
+            scope: coverage::CoverageScope::File,
+            since: None,
+            covered: 2499,
+            required: 2500,
+            pct: 99.96,
+            passed: false,
+            misses: Vec::new(),
+        });
+        let failing = format_verify_text(&outcome, 100.0, "off", 10);
+        assert!(
+            failing.contains("FAIL (99.9% — 2499/2500 coverage points, need 100%)"),
+            "expected floored 99.9%, got:\n{failing}"
+        );
+
+        outcome.gates.coverage = GateState::Pass;
+        outcome.coverage = Some(coverage::CoverageReport {
+            scope: coverage::CoverageScope::File,
+            since: None,
+            covered: 2500,
+            required: 2500,
+            pct: 100.0,
+            passed: true,
+            misses: Vec::new(),
+        });
+        let passing = format_verify_text(&outcome, 100.0, "off", 10);
+        assert!(
+            passing.contains("PASS (100.0% — 2500/2500 coverage points, need 100%)"),
+            "expected 100.0%, got:\n{passing}"
+        );
+    }
 }

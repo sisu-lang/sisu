@@ -2762,3 +2762,32 @@ fn main() {
         "{ds:?}"
     );
 }
+
+#[test]
+fn assert_compare_and_coalesce_should_skip_comments_in_operator_span() {
+    let src = "\
+fn main() {
+    let a = 1
+    assert(a // <
+        < \"bad\")
+}
+";
+    let ds = diags(src);
+    let found: Vec<(Code, (usize, usize))> =
+        ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+    assert_eq!(found, vec![(Code::Mismatch, (4, 9))], "{ds:?}");
+
+    let coalesce = "\
+fn main() {
+    let a: i64? = 1
+    let _ = a // ??
+        ?? \"bad\"
+}
+";
+    let ds = diags(coalesce);
+    let found: Vec<(Code, (usize, usize))> = ds
+        .iter()
+        .map(|d| (d.code(), at(coalesce, d.span())))
+        .collect();
+    assert_eq!(found, vec![(Code::Mismatch, (4, 9))], "{ds:?}");
+}

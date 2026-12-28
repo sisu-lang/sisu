@@ -1399,3 +1399,34 @@ fn skipped_helper() -> i64 { 3 }\n\
         assert!(ds.is_empty(), "mode `{mode:?}`: {ds:?}");
     }
 }
+
+#[test]
+fn function_not_found_should_not_suggest_test_functions() {
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let src = "\
+@test
+fn my_test() {}
+fn my_helper() {}
+fn main() {
+    my_tst()
+    my_hlpr()
+}
+";
+    let (_, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::FunctionNotFound);
+    assert!(
+        ds[0].fixes().is_empty() && ds[0].help().is_none(),
+        "E0052 must not suggest uncallable @test function: {:?}",
+        ds[0]
+    );
+    assert_eq!(ds[1].code(), Code::FunctionNotFound);
+    assert!(
+        ds[1]
+            .fixes()
+            .iter()
+            .any(|f| f.edits().iter().any(|e| e.replacement() == "my_helper")),
+        "E0052 should still suggest ordinary functions: {:?}",
+        ds[1]
+    );
+}
