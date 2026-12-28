@@ -3,11 +3,9 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
-
 use super::any::Conversion;
 use super::generic::{Site, mismatch_poison};
-use super::infer::{Kind, LiteralCheck, Table};
+use super::infer::{Kind, LiteralCheck};
 use super::names::{self, Resolved};
 use super::reports::Reported;
 use super::stmt::optional_unit;
@@ -1425,6 +1423,26 @@ enum ValueWalk {
     Lifted,
 }
 
+/// First valueless and unlifted no-`else` `if` spans carried by a `loop`'s `break` values.
+#[derive(Clone, Copy, Default)]
+pub(super) struct LoopBranches {
+    pub(super) valueless: Option<(Span, bool)>,
+    pub(super) unlifted: Option<(Span, bool)>,
+}
+
+impl LoopBranches {
+    fn for_mode(self, mode: ValueWalk) -> Option<(Span, bool)> {
+        match mode {
+            ValueWalk::Valued => self.valueless,
+            ValueWalk::Lifted => self.unlifted,
+        }
+    }
+
+    pub(super) fn is_empty(self) -> bool {
+        self.valueless.is_none() && self.unlifted.is_none()
+    }
+}
+
 impl Checker<'_> {
     /// `valueless` of `checked`, or the failed valueless `if` it is (see `Poisoned::valueless`).
     fn valueless_value(&self, checked: &Checked) -> Option<(Span, bool)> {
@@ -1439,9 +1457,9 @@ impl Checker<'_> {
     }
 
     /// The span of the no-`else` `if` whose branch has a value, when `e` gives it through a
-    /// block, branch, arm, wrap, or array. Such an `if` has no value. Only `unit`, `unit?`, or an
-    /// array can give one; the walk stops at other types, nested `dbg`, and settled `??`. The
-    /// second part says whether the `if` is an `if let`. A nested join leaves an inference
+    /// block, branch, arm, wrap, loop, or array. Such an `if` has no value. Only `unit`, `unit?`,
+    /// or an array can give one. The walk stops at other types, nested `dbg`, and settled `??`.
+    /// The second part says whether the `if` is an `if let`. A nested join leaves an inference
     /// variable in its nodes, so each type is read through the table.
     pub(super) fn valueless(&self, e: &tir::Expr) -> Option<(Span, bool)> {
         without_value(e, ValueWalk::Valued, self)
@@ -1457,9 +1475,9 @@ impl Checker<'_> {
 /// The walk of `valueless`; under `ValueWalk::Lifted`, an `if` without an `else` has no value by
 /// itself. Under `ValueWalk::Valued`, the walk stops at nested `Dbg` and settled `??` nodes
 /// because each checks its own operand or sides. The table of `checker` gives the type of an
-/// inference variable, and its body caches the branch status of each array (see `array_branches`).
-/// Walks the same join and wrapper forms as `generic::member_walk` and
-/// `join::{settle_at_span_in, value_positions}`.
+/// inference variable. Its body caches array branch status (see `array_branches`) and loop break
+/// branches (see `LoopBranches`). Walks the same join and wrapper forms as `generic::member_walk`
+/// and `join::{settle_at_span_in, value_positions}`.
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive match over TIR expression kinds in one walk"
@@ -1537,13 +1555,14 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         tir::ExprKind::Block(block) => tail(block),
         tir::ExprKind::Wrap(inner) => without_value(inner, mode, checker),
         tir::ExprKind::Dbg { operand, .. } if lifted => without_value(operand, mode, checker),
-        tir::ExprKind::Loop { .. } if lifted => {
-            checker.body.memos.loop_unlifted.get(&e.span).copied()
-        }
-        // Each of these gives its own value, which no `if` gives. A loop that no optional lifts
-        // keeps its `break` values, which its own join checked.
-        tir::ExprKind::Loop { .. }
-        | tir::ExprKind::Int(_)
+        tir::ExprKind::Loop { .. } => checker
+            .body
+            .memos
+            .loop_branches
+            .get(&e.span)
+            .and_then(|branches| branches.for_mode(mode)),
+        // Each of these gives its own value, which no `if` gives.
+        tir::ExprKind::Int(_)
         | tir::ExprKind::Float(_)
         | tir::ExprKind::Bool(_)
         | tir::ExprKind::Char(_)
@@ -1601,31 +1620,24 @@ pub(super) enum ArrayBranches {
     NeedsWalk,
 }
 
-fn block_branches(
-    block: &tir::Block,
-    table: &Table,
-    known: &FxHashMap<Span, ArrayBranches>,
-) -> ArrayBranches {
+fn block_branches(block: &tir::Block, checker: &Checker<'_>) -> ArrayBranches {
     if block.ty == Type::NEVER {
         ArrayBranches::Clean
     } else {
-        (block.value.as_deref()).map_or(ArrayBranches::Clean, |value| {
-            array_branches(value, table, known)
-        })
+        (block.value.as_deref()).map_or(ArrayBranches::Clean, |value| checker.array_branches(value))
     }
 }
 
 fn no_else_branches<'a>(
     blocks: impl IntoIterator<Item = &'a tir::Block>,
-    table: &Table,
-    known: &FxHashMap<Span, ArrayBranches>,
+    checker: &Checker<'_>,
 ) -> ArrayBranches {
     let mut status = ArrayBranches::Clean;
     for block in blocks {
-        if !matches!(table.resolve(block.ty), Type::UNIT | Type::NEVER) {
+        if !matches!(checker.table.resolve(block.ty), Type::UNIT | Type::NEVER) {
             return ArrayBranches::NeedsWalk;
         }
-        status = status.max(block_branches(block, table, known));
+        status = status.max(block_branches(block, checker));
     }
     status
 }
@@ -1633,108 +1645,133 @@ fn no_else_branches<'a>(
 fn joined_branches<'a>(
     raw_ty: Type,
     blocks: impl IntoIterator<Item = &'a tir::Block>,
-    table: &Table,
-    known: &FxHashMap<Span, ArrayBranches>,
+    checker: &Checker<'_>,
 ) -> ArrayBranches {
-    let ty = table.resolve(raw_ty);
+    let ty = checker.table.resolve(raw_ty);
     if ty.holds_infer() {
         ArrayBranches::Open
     } else if ty != Type::UNIT && !optional_unit(ty) && !matches!(ty.kind(), TypeKind::Array(_)) {
         ArrayBranches::Clean
     } else {
         blocks.into_iter().fold(ArrayBranches::Clean, |acc, block| {
-            acc.max(block_branches(block, table, known))
+            acc.max(block_branches(block, checker))
         })
     }
 }
 
-/// Branch status of `e` for `without_value` in `Valued` mode. Reads cached child arrays in
-/// `known` in constant time so nested arrays stay linear.
-pub(super) fn array_branches(
-    e: &tir::Expr,
-    table: &Table,
-    known: &FxHashMap<Span, ArrayBranches>,
-) -> ArrayBranches {
-    ensure_stack(|| {
-        #[cfg(test)]
-        super::BRANCH_FREE_STEPS.set(super::BRANCH_FREE_STEPS.get() + 1);
-        match &e.kind {
-            tir::ExprKind::ArrayLit(elements) => known.get(&e.span).copied().unwrap_or_else(|| {
-                elements.iter().fold(ArrayBranches::Clean, |acc, element| {
-                    acc.max(array_branches(element, table, known))
-                })
-            }),
-            tir::ExprKind::ArrayFill { value, .. } => known
-                .get(&e.span)
-                .copied()
-                .unwrap_or_else(|| array_branches(value, table, known)),
-            tir::ExprKind::Wrap(value) | tir::ExprKind::Dbg { operand: value, .. } => {
-                array_branches(value, table, known)
-            }
-            tir::ExprKind::Block(block) => block_branches(block, table, known),
-            tir::ExprKind::If {
-                then_block,
-                else_block,
-                ..
-            }
-            | tir::ExprKind::IfSome {
-                then_block,
-                else_block,
-                ..
-            } => match else_block {
-                None => no_else_branches([then_block], table, known),
-                Some(else_block) => joined_branches(e.ty, [then_block, else_block], table, known),
-            },
-            tir::ExprKind::Match { arms, .. } => {
-                if arms.iter().any(|arm| arm.made) {
-                    no_else_branches(arms.iter().map(|arm| &arm.body), table, known)
-                } else {
-                    joined_branches(e.ty, arms.iter().map(|arm| &arm.body), table, known)
+impl Checker<'_> {
+    /// Branch status of `e` for `without_value` in `Valued` mode. Reads cached child arrays and
+    /// loop branches in constant time so nested arrays stay linear.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over TIR expression kinds in one walk"
+    )]
+    pub(super) fn array_branches(&self, e: &tir::Expr) -> ArrayBranches {
+        ensure_stack(|| {
+            #[cfg(test)]
+            super::BRANCH_FREE_STEPS.set(super::BRANCH_FREE_STEPS.get() + 1);
+            match &e.kind {
+                tir::ExprKind::ArrayLit(elements) => self
+                    .body
+                    .memos
+                    .array_branches
+                    .get(&e.span)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        elements.iter().fold(ArrayBranches::Clean, |acc, element| {
+                            acc.max(self.array_branches(element))
+                        })
+                    }),
+                tir::ExprKind::ArrayFill { value, .. } => self
+                    .body
+                    .memos
+                    .array_branches
+                    .get(&e.span)
+                    .copied()
+                    .unwrap_or_else(|| self.array_branches(value)),
+                tir::ExprKind::Wrap(value) | tir::ExprKind::Dbg { operand: value, .. } => {
+                    self.array_branches(value)
                 }
+                tir::ExprKind::Block(block) => block_branches(block, self),
+                tir::ExprKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                }
+                | tir::ExprKind::IfSome {
+                    then_block,
+                    else_block,
+                    ..
+                } => match else_block {
+                    None => no_else_branches([then_block], self),
+                    Some(else_block) => joined_branches(e.ty, [then_block, else_block], self),
+                },
+                tir::ExprKind::Match { arms, .. } => {
+                    if arms.iter().any(|arm| arm.made) {
+                        no_else_branches(arms.iter().map(|arm| &arm.body), self)
+                    } else {
+                        joined_branches(e.ty, arms.iter().map(|arm| &arm.body), self)
+                    }
+                }
+                tir::ExprKind::Loop { .. } => {
+                    let ty = self.table.resolve(e.ty);
+                    if ty.holds_infer() {
+                        ArrayBranches::Open
+                    } else if self
+                        .body
+                        .memos
+                        .loop_branches
+                        .get(&e.span)
+                        .is_some_and(|branches| branches.valueless.is_some())
+                    {
+                        ArrayBranches::NeedsWalk
+                    } else {
+                        ArrayBranches::Clean
+                    }
+                }
+                // The nodes that `without_value` does not enter: each gives its own value.
+                tir::ExprKind::Int(_)
+                | tir::ExprKind::Float(_)
+                | tir::ExprKind::Bool(_)
+                | tir::ExprKind::Char(_)
+                | tir::ExprKind::Str(_)
+                | tir::ExprKind::None
+                | tir::ExprKind::Unit
+                | tir::ExprKind::Local(_)
+                | tir::ExprKind::Call { .. }
+                | tir::ExprKind::InterfaceCall { .. }
+                | tir::ExprKind::Variant { .. }
+                | tir::ExprKind::Struct { .. }
+                | tir::ExprKind::StructField { .. }
+                | tir::ExprKind::ToAny(_)
+                | tir::ExprKind::DynCall { .. }
+                | tir::ExprKind::Convert { .. }
+                | tir::ExprKind::Print { .. }
+                | tir::ExprKind::Panic(_)
+                | tir::ExprKind::ReadLine
+                | tir::ExprKind::Index { .. }
+                | tir::ExprKind::Slice { .. }
+                | tir::ExprKind::Len(_)
+                | tir::ExprKind::Chars(_)
+                | tir::ExprKind::Bytes(_)
+                | tir::ExprKind::Words(_)
+                | tir::ExprKind::FromChars(_)
+                | tir::ExprKind::Math { .. }
+                | tir::ExprKind::Unary { .. }
+                | tir::ExprKind::Move { .. }
+                | tir::ExprKind::Pop { .. }
+                | tir::ExprKind::Binary { .. }
+                | tir::ExprKind::Interpolate { .. }
+                | tir::ExprKind::Concat { .. }
+                | tir::ExprKind::Compare { .. }
+                | tir::ExprKind::Equal { .. }
+                | tir::ExprKind::Break { .. }
+                | tir::ExprKind::Continue { .. }
+                | tir::ExprKind::Return(_)
+                | tir::ExprKind::MutCall { .. } => ArrayBranches::Clean,
             }
-            // The nodes that `without_value` does not enter: each gives its own value.
-            tir::ExprKind::Int(_)
-            | tir::ExprKind::Float(_)
-            | tir::ExprKind::Bool(_)
-            | tir::ExprKind::Char(_)
-            | tir::ExprKind::Str(_)
-            | tir::ExprKind::None
-            | tir::ExprKind::Unit
-            | tir::ExprKind::Local(_)
-            | tir::ExprKind::Call { .. }
-            | tir::ExprKind::InterfaceCall { .. }
-            | tir::ExprKind::Variant { .. }
-            | tir::ExprKind::Struct { .. }
-            | tir::ExprKind::StructField { .. }
-            | tir::ExprKind::ToAny(_)
-            | tir::ExprKind::DynCall { .. }
-            | tir::ExprKind::Convert { .. }
-            | tir::ExprKind::Print { .. }
-            | tir::ExprKind::Panic(_)
-            | tir::ExprKind::ReadLine
-            | tir::ExprKind::Index { .. }
-            | tir::ExprKind::Slice { .. }
-            | tir::ExprKind::Len(_)
-            | tir::ExprKind::Chars(_)
-            | tir::ExprKind::Bytes(_)
-            | tir::ExprKind::Words(_)
-            | tir::ExprKind::FromChars(_)
-            | tir::ExprKind::Math { .. }
-            | tir::ExprKind::Unary { .. }
-            | tir::ExprKind::Move { .. }
-            | tir::ExprKind::Pop { .. }
-            | tir::ExprKind::Binary { .. }
-            | tir::ExprKind::Interpolate { .. }
-            | tir::ExprKind::Concat { .. }
-            | tir::ExprKind::Compare { .. }
-            | tir::ExprKind::Equal { .. }
-            | tir::ExprKind::Loop { .. }
-            | tir::ExprKind::Break { .. }
-            | tir::ExprKind::Continue { .. }
-            | tir::ExprKind::Return(_)
-            | tir::ExprKind::MutCall { .. } => ArrayBranches::Clean,
-        }
-    })
+        })
+    }
 }
 
 /// Whether a branch of type `ty` fits the expected `want`: as is, or as its payload.

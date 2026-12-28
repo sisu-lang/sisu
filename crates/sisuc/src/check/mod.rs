@@ -778,6 +778,10 @@ pub(crate) fn reached(point: &'static str) {
     clippy::zero_sized_map_values,
     reason = "the map holds the proof of a report for each key, and a set cannot hold it"
 )]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent checker-wide flags"
+)]
 struct Checker<'src> {
     /// The program's text and the positions found in it.
     source: Source<'src>,
@@ -928,8 +932,10 @@ struct Checker<'src> {
     const_infos: Vec<ConstInfo>,
     /// The type aliases, which share the namespace of the items above.
     aliases: Aliases,
-    /// What a value of each enum and class may hold, for W0011.
+    /// What a value of each enum and struct may hold, for W0011.
     holds_table: HoldsTable,
+    /// Whether any type parameter in the program writes a `NoCopy` bound.
+    has_no_copy_bounds: bool,
     diagnostics: Diagnostics,
     /// The non-empty spans of the parser's errors, sorted by start.
     parse_errors: Vec<Span>,
@@ -1361,10 +1367,9 @@ pub(super) struct SpanMemos {
     /// What `int_literal` answered for each unary `-` and operator, by its span. The answer
     /// depends only on the node, and no two operator nodes have one span.
     int_literals: FxHashMap<Span, bool>,
-    /// For a loop, by its span: the first `if` without an `else` that one of its `break` values
-    /// gives. It is read when the loop's `unit` lifts to `unit?` (see `unlifted`). The values are
-    /// in the loop's body, where `without_value` does not walk.
-    loop_unlifted: FxHashMap<Span, (Span, bool)>,
+    /// For a loop, by its span: the first valueless and unlifted no-`else` `if` spans carried by
+    /// its `break` values. The values stay in the loop body, where `without_value` does not walk.
+    loop_branches: FxHashMap<Span, expr::LoopBranches>,
     /// Branch status of each array literal and array fill (see `array_branches`). `without_value`
     /// skips `Clean` and `Open` arrays; `settle_at_span_in` refreshes `Open` ones.
     array_branches: FxHashMap<Span, expr::ArrayBranches>,
@@ -1787,6 +1792,7 @@ impl<'src> Checker<'src> {
             const_infos: Vec::new(),
             aliases: Aliases::default(),
             holds_table: HoldsTable::default(),
+            has_no_copy_bounds: false,
             diagnostics: Diagnostics::default(),
             parse_errors: Vec::new(),
             body: Body::default(),
@@ -2102,7 +2108,7 @@ impl Checker<'_> {
     ) -> (Vec<(&'a ast::Function, SelfType)>, bool) {
         self.collect_names(items, user_items, broken);
         self.lang = self.language_interfaces();
-        self.mark_no_copy_structs(items);
+        self.mark_no_copy_structs(items, user_items);
         self.resolve_aliases();
         self.interface_signatures(items);
         let declared = self.collect_signatures(items);
@@ -2193,30 +2199,54 @@ impl Checker<'_> {
             })
     }
 
-    /// Marks every struct whose conformance list names `NoCopy`, unless a type parameter of that
-    /// struct shadows the name. Running this before `collect_signatures` lets out-of-order
-    /// `extend S: NoCopy` diagnostics know whether `S` already carries the mark.
-    fn mark_no_copy_structs(&mut self, items: &[&ast::Item]) {
+    /// Marks every struct whose conformance list names `NoCopy`, unless a type parameter shadows
+    /// it. Also notes whether any user item writes a `NoCopy` bound on a type parameter.
+    fn mark_no_copy_structs(&mut self, items: &[&ast::Item], user_items: usize) {
         let mut next = 0;
-        for item in items {
-            let ast::Item::Struct(s) = item else {
-                continue;
+        for (idx, item) in items.iter().enumerate() {
+            let user = idx < user_items;
+            let item_has_bound = match item {
+                ast::Item::Struct(s) => {
+                    let id = next;
+                    next += 1;
+                    let shadowed = s
+                        .type_params
+                        .iter()
+                        .any(|p| p.name.name.as_str() == "NoCopy");
+                    if !shadowed && s.conforms.iter().any(is_no_copy_name) {
+                        self.structs[id].no_copy = true;
+                        self.holds_table.has_no_copy_structs = true;
+                    }
+                    user && (type_params_have_no_copy(&s.type_params)
+                        || s.members.iter().any(|m| {
+                            matches!(
+                                m,
+                                ast::Member::Method(f) if type_params_have_no_copy(&f.type_params)
+                            )
+                        }))
+                }
+                ast::Item::Enum(e) => {
+                    user && (type_params_have_no_copy(&e.type_params)
+                        || e.methods
+                            .iter()
+                            .any(|f| type_params_have_no_copy(&f.type_params)))
+                }
+                ast::Item::Interface(i) => {
+                    user && i
+                        .methods
+                        .iter()
+                        .any(|r| type_params_have_no_copy(&r.type_params))
+                }
+                ast::Item::Extend(e) => {
+                    user && (type_params_have_no_copy(&e.type_params)
+                        || e.methods
+                            .iter()
+                            .any(|f| type_params_have_no_copy(&f.type_params)))
+                }
+                ast::Item::Function(f) => user && type_params_have_no_copy(&f.type_params),
+                ast::Item::Const(_) | ast::Item::Alias(_) => false,
             };
-            let id = next;
-            next += 1;
-            let shadowed = s
-                .type_params
-                .iter()
-                .any(|p| p.name.name.as_str() == "NoCopy");
-            if !shadowed
-                && s.conforms.iter().any(|ty| {
-                    ty.optional == 0
-                        && matches!(&ty.kind, ast::TypeKind::Name(n) if n.as_str() == "NoCopy")
-                })
-            {
-                self.structs[id].no_copy = true;
-                self.holds_table.has_no_copy_structs = true;
-            }
+            self.has_no_copy_bounds |= item_has_bound;
         }
     }
 
@@ -3023,14 +3053,16 @@ impl Checker<'_> {
         self.holds_table.has_no_copy_structs || self.body.types.bounds.iter().any(|b| b.no_copy)
     }
 
-    /// Whether the applied type `ty` meets the bounds of its class, struct or enum, including
+    /// Whether the applied type `ty` meets the bounds of its struct or enum, including
     /// implicit copy requirements on plain type parameters. `written` are its arguments as written.
     fn bounded(&mut self, bounded: bool, ty: Type, written: &[ast::TypeExpr]) -> bool {
         if written.is_empty() {
             return true;
         }
-        // In an alias body, a type that names a parameter waits for each use of the alias, even
-        // when the program declares no `NoCopy` struct.
+        if !bounded && !self.holds_table.has_no_copy_structs && !self.has_no_copy_bounds {
+            return true;
+        }
+        // In an alias body, a type that names a parameter waits for each use of the alias.
         if self.body.types.alias.is_some() && ty.has_param() {
             return self
                 .make_check(UseCheck::Applied(ty), Span::new(0, 0))
@@ -3695,6 +3727,16 @@ pub(crate) fn prelude_function_names<'a>(
             _ => None,
         })
         .collect()
+}
+
+/// Whether `ty` is a plain reference to the name `NoCopy`.
+fn is_no_copy_name(ty: &ast::TypeExpr) -> bool {
+    ty.optional == 0 && matches!(&ty.kind, ast::TypeKind::Name(n) if n.as_str() == "NoCopy")
+}
+
+/// Whether any type parameter in `params` writes a `NoCopy` bound.
+fn type_params_have_no_copy(params: &[ast::TypeParam]) -> bool {
+    params.iter().any(|p| p.bounds.iter().any(is_no_copy_name))
 }
 
 /// `kind` is the second definition's; `first` is the earlier one.

@@ -2888,7 +2888,7 @@ impl Checker<'_> {
                     Descent::Forward => demand,
                 };
                 let is_loop = matches!(e.kind, ExprKind::Loop { .. });
-                let mut loop_unlifted = None;
+                let mut loop_branches = super::expr::LoopBranches::default();
                 let mut first_child: Option<Type> = None;
                 let mut failed = Ok(());
                 self.with_expr_flags(
@@ -2905,8 +2905,15 @@ impl Checker<'_> {
                                     first_child = Some(child.ty);
                                 }
                             }
-                            if is_loop && failed.is_ok() && loop_unlifted.is_none() {
-                                loop_unlifted = c.unlifted(child);
+                            if is_loop && failed.is_ok() {
+                                if child_demand == SettleDemand::Dropped
+                                    && loop_branches.valueless.is_none()
+                                {
+                                    loop_branches.valueless = c.valueless(child);
+                                }
+                                if loop_branches.unlifted.is_none() {
+                                    loop_branches.unlifted = c.unlifted(child);
+                                }
                             }
                         });
                     },
@@ -2921,19 +2928,15 @@ impl Checker<'_> {
                 );
                 e.ty = own_ty;
                 failed?;
-                if let Some(found) = loop_unlifted {
-                    self.body.memos.loop_unlifted.entry(e.span).or_insert(found);
+                if !loop_branches.is_empty() {
+                    self.body.memos.loop_branches.insert(e.span, loop_branches);
                 }
                 if matches!(descent, Descent::ArrayElement)
                     && self.body.memos.array_branches.get(&e.span)
                         == Some(&super::expr::ArrayBranches::Open)
                 {
                     self.body.memos.array_branches.remove(&e.span);
-                    let status = super::expr::array_branches(
-                        e,
-                        &self.table,
-                        &self.body.memos.array_branches,
-                    );
+                    let status = self.array_branches(e);
                     self.body.memos.array_branches.insert(e.span, status);
                 }
                 if wrapped {
