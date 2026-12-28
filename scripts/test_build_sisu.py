@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import override
@@ -15,12 +16,14 @@ from typing import override
 SCRIPT = Path(__file__).resolve().parents[1] / ".agents/skills/review-sisu/scripts/build_sisu.sh"
 # A pre-commit hook runs these tests with GIT_DIR and its kin set to the outer repository.
 ENV = {
-    k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "LLVM_SYS_231_PREFIX"
+    k: v
+    for k, v in os.environ.items()
+    if not k.startswith("GIT_") and k not in {"LLVM_SYS_231_PREFIX", "SISU_BUILD_CACHE"}
 }
-# The fake cargo counts its runs and writes a sisu and the two runtime archives that name the
-# exported source, so a test sees which commit each build came from.
+# The fake cargo counts runs and records its env.
+# It writes sisu and both archives from the exported source.
 FAKE_CARGO = """#!/usr/bin/env bash
-echo run >>"$COUNT"
+printf '%s\t%s\n' "$CARGO_TARGET_DIR" "${LLVM_SYS_231_PREFIX:-}" >>"$COUNT"
 mkdir -p "$CARGO_TARGET_DIR/debug"
 for f in sisu libsisu_runtime_mimalloc.a libsisu_runtime_system.a; do cp version "$CARGO_TARGET_DIR/debug/$f"; done
 chmod +x "$CARGO_TARGET_DIR/debug/sisu"
@@ -47,19 +50,26 @@ class BuildSisu(unittest.TestCase):
         )
         self.git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t"]
         subprocess.run([*self.git[:3], "init", "-q"], check=True, env=ENV)
-        (self.repo / ".gitignore").write_text(".llvm\nfake-bin\nrun\ncount\n")
+        (self.repo / ".gitignore").write_text(".llvm\nfake-bin\nrun\ncount\n.scratch\n")
         for version in ("one", "two"):
             (self.repo / "version").write_text(f"{version}\n")
             subprocess.run([*self.git, "add", "-A"], check=True, env=ENV)
             subprocess.run([*self.git, "commit", "-q", "-m", version], check=True, env=self.env)
 
-    def build(self, *refs: str) -> list[str]:
+    def build(
+        self,
+        *refs: str,
+        run_dir: Path | None = None,
+        extra_env: dict[str, str] | None = None,
+    ) -> list[str]:
+        env = dict(self.env, **(extra_env or {}))
+        target_run = run_dir or self.run_dir
         return subprocess.run(
-            ["bash", str(SCRIPT), str(self.repo), str(self.run_dir), *refs],
+            ["bash", str(SCRIPT), str(self.repo), str(target_run), *refs],
             capture_output=True,
             text=True,
             check=True,
-            env=self.env,
+            env=env,
         ).stdout.split()
 
     def sha(self, ref: str) -> str:
@@ -67,8 +77,18 @@ class BuildSisu(unittest.TestCase):
             [*self.git[:3], "rev-parse", ref], capture_output=True, text=True, check=True, env=ENV
         ).stdout.strip()
 
+    def cargo_calls(self) -> list[tuple[str, str]]:
+        count = self.repo / "count"
+        if not count.exists():
+            return []
+        rows: list[tuple[str, str]] = []
+        for line in count.read_text().splitlines():
+            target, _, prefix = line.partition("\t")
+            rows.append((target, prefix))
+        return rows
+
     def runs(self) -> int:
-        return len((self.repo / "count").read_text().splitlines())
+        return len(self.cargo_calls())
 
     def test_each_commit_should_get_its_own_sisu_and_archives(self) -> None:
         paths = self.build("HEAD~1", "HEAD")
@@ -82,6 +102,107 @@ class BuildSisu(unittest.TestCase):
     def test_a_commit_built_before_should_not_build_again(self) -> None:
         self.build("HEAD")
         self.build("HEAD", "HEAD")
+        self.assertEqual(self.runs(), 1)
+
+    def test_separate_runs_should_reuse_cached_binaries_and_target_dir(self) -> None:
+        run1 = self.repo / "run1"
+        run2 = self.repo / "run2"
+        paths1 = self.build("HEAD", run_dir=run1)
+        paths2 = self.build("HEAD", run_dir=run2)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(
+            Path(self.cargo_calls()[0][0]).resolve(),
+            (self.repo / ".scratch/review-build-cache/target").resolve(),
+        )
+        self.assertEqual(paths1, [str(run1 / "bin" / self.sha("HEAD") / "sisu")])
+        self.assertEqual(paths2, [str(run2 / "bin" / self.sha("HEAD") / "sisu")])
+        # Copies stay inside RUN so sandboxed reviewers can read and execute them.
+        for name in ("sisu", "libsisu_runtime_mimalloc.a", "libsisu_runtime_system.a"):
+            artifact = Path(paths2[0]).parent / name
+            self.assertFalse(artifact.is_symlink())
+            self.assertEqual(artifact.read_text(), "two\n")
+
+    def test_build_cache_env_should_override_or_disable_shared_cache(self) -> None:
+        custom = self.repo / "custom-cache"
+        self.build("HEAD", run_dir=self.repo / "r1", extra_env={"SISU_BUILD_CACHE": str(custom)})
+        self.build("HEAD", run_dir=self.repo / "r2", extra_env={"SISU_BUILD_CACHE": str(custom)})
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(Path(self.cargo_calls()[0][0]).resolve(), (custom / "target").resolve())
+
+        r3 = self.repo / "r3"
+        r4 = self.repo / "r4"
+        self.build("HEAD", run_dir=r3, extra_env={"SISU_BUILD_CACHE": "none"})
+        self.build("HEAD", run_dir=r4, extra_env={"SISU_BUILD_CACHE": "none"})
+        self.assertEqual(self.runs(), 3)
+        self.assertEqual(Path(self.cargo_calls()[1][0]).resolve(), (r3 / "target").resolve())
+        self.assertEqual(Path(self.cargo_calls()[2][0]).resolve(), (r4 / "target").resolve())
+
+    def test_different_llvm_prefix_should_not_reuse_cached_binary(self) -> None:
+        self.build(
+            "HEAD",
+            run_dir=self.repo / "r1",
+            extra_env={"LLVM_SYS_231_PREFIX": "/opt/llvm-a"},
+        )
+        self.build(
+            "HEAD",
+            run_dir=self.repo / "r2",
+            extra_env={"LLVM_SYS_231_PREFIX": "/opt/llvm-a"},
+        )
+        self.assertEqual(self.runs(), 1)
+        self.build(
+            "HEAD",
+            run_dir=self.repo / "r3",
+            extra_env={"LLVM_SYS_231_PREFIX": "/opt/llvm-b"},
+        )
+        self.assertEqual(self.runs(), 2)
+        self.assertEqual(
+            [prefix for _, prefix in self.cargo_calls()],
+            ["/opt/llvm-a", "/opt/llvm-b"],
+        )
+
+    def test_local_llvm_23_should_export_canonical_prefix_to_cargo(self) -> None:
+        llvm_23 = self.repo / ".llvm/23"
+        llvm_23.mkdir()
+        self.build("HEAD")
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(self.cargo_calls()[0][1], str(llvm_23.resolve()))
+
+    def test_stale_cache_entries_should_be_pruned_and_hits_refreshed(self) -> None:
+        cache = self.repo / "prune-cache"
+        self.build("HEAD~1", run_dir=self.repo / "r1", extra_env={"SISU_BUILD_CACHE": str(cache)})
+        entries = list((cache / "bin").iterdir())
+        self.assertEqual(len(entries), 1)
+        entry_one = entries[0]
+        old = time.time() - 8 * 86400
+        os.utime(entry_one, (old, old))
+        # A cache hit refreshes mtime, so a later miss keeps entry_one alive.
+        self.build("HEAD~1", run_dir=self.repo / "r2", extra_env={"SISU_BUILD_CACHE": str(cache)})
+        self.build("HEAD", run_dir=self.repo / "r3", extra_env={"SISU_BUILD_CACHE": str(cache)})
+        self.assertTrue(entry_one.exists())
+        # Aging entry_one without hitting it lets the next build prune it.
+        os.utime(entry_one, (old, old))
+        self.build(
+            "HEAD",
+            run_dir=self.repo / "r4",
+            extra_env={"SISU_BUILD_CACHE": str(cache), "LLVM_SYS_231_PREFIX": "/opt/llvm-other"},
+        )
+        self.assertFalse(entry_one.exists())
+
+    def test_piped_bash_invocation_should_build_and_cache(self) -> None:
+        script_bytes = SCRIPT.read_bytes()
+        run1 = self.repo / "pipe1"
+        run2 = self.repo / "pipe2"
+        for run_dir in (run1, run2):
+            res = subprocess.run(
+                ["bash", "-s", "--", str(self.repo), str(run_dir), "HEAD"],
+                input=script_bytes,
+                capture_output=True,
+                check=True,
+                env=self.env,
+            )
+            self.assertEqual(
+                res.stdout.decode().split(), [str(run_dir / "bin" / self.sha("HEAD") / "sisu")]
+            )
         self.assertEqual(self.runs(), 1)
 
     def test_the_export_should_be_newer_than_the_commit(self) -> None:
