@@ -3597,6 +3597,69 @@ impl Checker<'_> {
         if failed.is_none() && met.is_none() {
             met = self.meet_context(&call, sig, &decided, (expected, false));
         }
+        let mut failed = failed.or(call.failed);
+        if failed.is_none() {
+            for &(i, param) in &late_joins {
+                let target = self.table.resolve(param.subst(&listed_all(&call)));
+                let target = self.normalize_open(target).unwrap_or(target);
+                if !self.table.holds_open_any(target) {
+                    continue;
+                }
+                let at = args[i].value.span;
+                let (form, head) = self
+                    .own_join(&args[i].value)
+                    .unwrap_or((JoinForm::Array, at));
+                let heading = Heading {
+                    head,
+                    whole: at,
+                    returns: None,
+                };
+                let slot = call.slots[i]
+                    .as_mut()
+                    .expect("a late-join argument of a non-failed call should be checked");
+                let mut member = [JoinMember {
+                    value: slot,
+                    at: Place::Whole,
+                    label: at,
+                }];
+                let mark = self.candidate_snapshot();
+                let needs_target = self
+                    .join_type(&mut member, None, None)
+                    .is_some_and(|own| !self.unify(target, own));
+                self.rollback_candidate(mark);
+                let join_expected = if needs_target {
+                    Expectation::Required(target, call.declarer.origin(i))
+                } else {
+                    Expectation::None
+                };
+                match self.join_form(form, heading, &mut member, join_expected, None) {
+                    Ok(settled) => {
+                        if let Some(reported) = self.refuse_settled_valueless(slot) {
+                            failed = Some(reported);
+                            break;
+                        }
+                        let _ = self.unify(target, settled);
+                        if expected == Expectation::Member
+                            && !needs_target
+                            && !late_wrapped[i]
+                            && let Some(ret) = sig.ret
+                        {
+                            for t in index.decided_at(i) {
+                                if names_outside_assoc(ret, t)
+                                    && !openable.iter().any(|&(k, _, _)| k == t)
+                                {
+                                    openable.push((t, sig.declared[t], index.members[t].clone()));
+                                }
+                            }
+                        }
+                    }
+                    Err(poisoned) => {
+                        failed = Some(poisoned.reported());
+                        break;
+                    }
+                }
+            }
+        }
         // A broken parameter that nothing decided poisons the call, as on `main`: the arguments
         // and the context are checked first, so a call that decides each parameter does not look
         // at the names.
@@ -3617,7 +3680,6 @@ impl Checker<'_> {
             }
             decided.retain(|&(t, _)| !poisoned(t));
         }
-        let mut failed = failed.or(call.failed);
         // A broken parameter fails the call, but another one that nothing decides is still E0050.
         if failed.is_none() {
             match self.close_call(

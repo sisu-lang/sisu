@@ -8832,3 +8832,36 @@ fn inner_generic_late_join_should_reject_closed_and_invalid_arguments() {
         );
     }
 }
+
+#[test]
+fn inner_generic_late_join_controls_should_stay_unchanged() {
+    with_prelude();
+    let body_line = coalesce_lhs_pick_program(INNER_GENERIC_SETTLE_EXTRA, "")
+        .lines()
+        .count()
+        - 1;
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "late-wrapped take_opt argument stays closed in array join, unchanged",
+            "let _ = [take_opt([s.val(), 1]), Some([Some(2)])][0]",
+            &[(Code::Mismatch, (body_line, 13))],
+        ),
+        (
+            "bounded id_bad over Some array keeps E0154, unchanged",
+            "let _ = [id_bad(Some([s.val(), 1])), Some([Some(2)])]",
+            &[(Code::NotConform, (body_line, 21))],
+        ),
+        (
+            "needs-target late join stays closed in outer array join, unchanged",
+            "let _ = [first(Some([take_i64(s.val()), 1]), Some([opt_none(s.val())])), Some([Some(Some(2))])][0] ?? []",
+            &[(Code::Mismatch, (body_line, 13))],
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        codes_row(
+            row,
+            &coalesce_lhs_pick_program(INNER_GENERIC_SETTLE_EXTRA, body),
+            expected,
+        );
+    }
+}
