@@ -8537,3 +8537,298 @@ fn coalesce_rhs_should_keep_prefer_optional_when_lhs_payload_is_open_any() {
         .collect();
     assert_pick_clean_rows(&built);
 }
+
+const INNER_GENERIC_SETTLE_EXTRA: &str = "\
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { \"c\" + \"d\" }
+    fn sopt_nest(self) -> string? { Some(\"c\") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some(\"x\" + \"y\")) }
+    fn sopt_nest(self) -> string?? { Some(Some(\"x\")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+";
+
+const INNER_GENERIC_SETTLE_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "id over Some array of val and literal wraps elements in array join",
+        "let _r: [i64?] = [id(Some([s.val(), 1])), Some([Some(2)])][0] ?? []",
+        "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
+    ),
+    (
+        "Some Boxed of val and literal array wraps elements in array join",
+        "let _r: Boxed<[i64?]> = [Some(Boxed(v: [s.val(), 1])), Some(Boxed(v: [Some(2)]))][0] ?? Boxed(v: [])",
+        "(array (wrap (call S.A.val s#0)) (wrap 1))",
+    ),
+    (
+        "id over Some array of sopt and string wraps elements in array join",
+        "let _r: [string??] = [id(Some([s.sopt(), Some(\"e\" + \"f\")])), Some([Some(Some(\"z\"))])][0] ?? []",
+        "(wrap (call S.A.sopt s#0))",
+    ),
+    (
+        "Some over id array of sopt and string wraps elements in array join",
+        "let _r: [string??] = [Some(id([s.sopt(), Some(\"e\" + \"f\")])), Some([Some(Some(\"z\"))])][0] ?? []",
+        "(wrap (call S.A.sopt s#0))",
+    ),
+    (
+        "id over Some if of val and literal wraps branches in array join",
+        "let _r: i64? = [id(Some(if c { s.val() } else { 1 })), Some(Some(2))][0] ?? None",
+        "(wrap (call id<i64?> (wrap (if ",
+    ),
+    (
+        "if join over id Some array and Some opt array wraps elements",
+        "let _r: [i64?] = (if c { id(Some([s.val(), 1])) } else { Some([s.opt()]) }) ?? []",
+        "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
+    ),
+    (
+        "array join with Some opt array before id Some array wraps elements",
+        "let _r: [i64?] = [Some([s.opt()]), id(Some([s.val(), 1]))][1] ?? []",
+        "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
+    ),
+    (
+        "id over Some if coalesced with Some wraps branches",
+        "let _r: i64? = id(Some(if c { s.val() } else { 1 })) ?? Some(2)",
+        "(call id<i64?> (wrap (if ",
+    ),
+    (
+        "id over Some if coalesced with None wraps branches",
+        "let _r: i64? = id(Some(if c { s.val() } else { 1 })) ?? None",
+        "(call id<i64?> (wrap (if ",
+    ),
+    (
+        "Some Boxed string array read through safe field wraps elements",
+        "let _r: [string??] = [Some(Boxed(v: [s.sopt(), Some(\"e\" + \"f\")])), Some(Boxed(v: [Some(Some(\"z\"))]))][0]?.v ?? []",
+        "(wrap (call S.A.sopt s#0))",
+    ),
+    (
+        "Some Wrap enum over val and literal array wraps elements",
+        "let _r: Wrap<[i64?]> = [Some(Wrap.One([s.val(), 1])), Some(Wrap.One([Some(2)]))][0] ?? Wrap.One([])",
+        "(array (wrap (call S.A.val s#0)) (wrap 1))",
+    ),
+    (
+        "Some Wrap enum over sopt and string array wraps elements",
+        "let _r: Wrap<[string??]> = [Some(Wrap.One([s.sopt(), Some(\"e\" + \"f\")])), Some(Wrap.One([Some(Some(\"z\"))]))][0] ?? Wrap.One([])",
+        "(wrap (call S.A.sopt s#0))",
+    ),
+    (
+        "Eq-bounded id over Some array wraps elements in array join",
+        "let _r: [i64?] = [id_eq(Some([s.val(), 1])), Some([Some(2)])][0] ?? []",
+        "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
+    ),
+    (
+        "id over Some array with u8 sibling selects u8 val_iu and wraps",
+        "let _r: [u8?] = [id(Some([s.val_iu(), 1])), Some([Some(u)])][0] ?? []",
+        "(wrap (array (wrap (call S.ValIuB.val_iu s#0)) (wrap 1u8)))",
+    ),
+    (
+        "unannotated let binding over id Some array settles as i64 array",
+        "let x = id(Some([s.val(), 1]))\nlet _ = (x ?? [])[0]",
+        "(call S.A.val s#0)",
+    ),
+    (
+        "id over Some array fill of if wraps branches in array join",
+        "let _r: [i64?] = [id(Some([if c { s.val() } else { 1 }; 2])), Some([Some(2)])][0] ?? []",
+        "(block (wrap (call S.A.val s#0))) (block (wrap 1))",
+    ),
+    (
+        "first with string array and open double-optional sibling wraps elements",
+        "let _r: [string??] = first(Some([s.sopt(), Some(\"e\" + \"f\")]), Some([Some(opt_none(s.val()))])) ?? []",
+        "(wrap (call S.A.sopt s#0))",
+    ),
+    (
+        "first with val array and open optional sibling wraps elements",
+        "let _r: [i64?] = first(Some([s.val(), 1]), Some([opt_none(s.val())])) ?? []",
+        "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
+    ),
+    (
+        "id over Some array mixing val and Some literal wraps val",
+        "let _r: [i64?] = [id(Some([s.val(), Some(1)])), None][0] ?? []",
+        "(wrap (call S.A.val s#0))",
+    ),
+    (
+        "unit-returning generic call settles late array argument in array join",
+        "let _ = [drop_it(Some([s.val(), 1])), drop_it(Some([1]))]",
+        "(call S.A.val s#0)",
+    ),
+    (
+        "generic call whose parameter is absent from return settles late argument",
+        "let _ = [to_i64(Some([s.val(), 1])), 1][0]",
+        "(call S.A.val s#0)",
+    ),
+    (
+        "fst opens returned parameter while keeping unreturned parameter closed",
+        "let _r: i64? = [fst(Some(if c { Pair(x: take_i64(s.val()), y: \"a\") } else { Pair(x: 2, y: \"b\") })), Some(Some(3))][0] ?? None",
+        "(wrap (call fst<i64, string> ",
+    ),
+    (
+        "pair builder opens late second parameter when first is already open",
+        "let _r: Pair<i64, [i64?]?> = [f_pair2(1, Some([s.val(), 1])), Pair(x: 1, y: Some([Some(2)]))][0]",
+        "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
+    ),
+    (
+        "associated-type pair builder opens returned array element parameter",
+        "let _r: [i64?] = [with_assoc_ret(s, Some(if c { Pair(x: [s.val(), 1], y: 1) } else { Pair(x: [2], y: 1) })), Some([Some(3)])][0] ?? []",
+        "(array (wrap (call S.A.val s#0)) (wrap 1))",
+    ),
+    (
+        "id over Some dbg of if wraps branches in array join",
+        "let _r: i64? = [id(Some(dbg(if c { s.val() } else { 1 }))), Some(Some(2))][0] ?? None",
+        "(wrap (call id<i64?> (wrap (dbg ",
+    ),
+    (
+        "id over Some match wraps arms in array join",
+        "let _r: i64? = [id(Some(match k { 0 => s.val(); _ => 1 })), Some(Some(2))][0] ?? None",
+        "(wrap (call id<i64?> (wrap (match ",
+    ),
+    (
+        "id over Some if-let wraps branches in array join",
+        "let _r: i64? = [id(Some(if let Some(_) = os { s.val() } else { 1 })), Some(Some(2))][0] ?? None",
+        "(wrap (call id<i64?> (wrap (match ",
+    ),
+    (
+        "id over Some array with loop break wraps elements in array join",
+        "let _r: [i64?] = [id(Some([s.val(), loop { break 1 }])), Some([Some(2)])][0] ?? []",
+        "(wrap (array (wrap (call S.A.val s#0)) ",
+    ),
+];
+
+#[test]
+fn inner_generic_late_join_should_settle_and_wrap_open_arguments() {
+    with_prelude();
+    let built: Vec<(&str, String, &str)> = INNER_GENERIC_SETTLE_ROWS
+        .iter()
+        .map(|&(row, body, call)| {
+            (
+                row,
+                coalesce_lhs_pick_program(INNER_GENERIC_SETTLE_EXTRA, body),
+                call,
+            )
+        })
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn inner_generic_late_join_should_reject_closed_and_invalid_arguments() {
+    with_prelude();
+    let body_line = coalesce_lhs_pick_program(INNER_GENERIC_SETTLE_EXTRA, "")
+        .lines()
+        .count()
+        - 1;
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "first over id Some string array and sval_dbl rejects with E0032",
+            "let _r: [string??] = first(id(Some([s.sopt(), Some(\"e\" + \"f\")])), Some([s.sval_dbl()])) ?? []",
+            &[(Code::Mismatch, (body_line, 26))],
+        ),
+        (
+            "first over Some id string array and sopt_nest rejects with E0032",
+            "let _r: [string??] = first(Some(id([s.sopt(), Some(\"e\" + \"f\")])), Some([s.sopt_nest()])) ?? []",
+            &[(Code::Mismatch, (body_line, 26))],
+        ),
+        (
+            "first over id Some if and Some opt rejects with E0156",
+            "let _r: i64? = first(id(Some(if c { s.val() } else { 1 })), Some(s.opt())) ?? None",
+            &[(Code::Ambiguous, (body_line, 72))],
+        ),
+        (
+            "first over id Some array and Some opt array rejects with E0156",
+            "let _r: [i64?] = first(id(Some([s.val(), 1])), Some([s.opt()])) ?? []",
+            &[(Code::Ambiguous, (body_line, 60))],
+        ),
+        (
+            "first over Some Boxed array and Some Boxed opt array rejects with E0156",
+            "let _r: Boxed<[i64?]> = first(Some(Boxed(v: [s.val(), 1])), Some(Boxed(v: [s.opt()]))) ?? Boxed(v: [])",
+            &[(Code::Ambiguous, (body_line, 82))],
+        ),
+        (
+            "id Some array coalesced with optional array rejects with E0032",
+            "let _r: [i64?] = id(Some([s.val(), 1])) ?? [Some(2)]",
+            &[(Code::Mismatch, (body_line, 22))],
+        ),
+        (
+            "first with Some opt array before id Some array rejects with E0156",
+            "let _r: [i64?] = first(Some([s.opt()]), id(Some([s.val(), 1]))) ?? []",
+            &[(Code::Ambiguous, (body_line, 36))],
+        ),
+        (
+            "first over nested id id Some array and Some opt array rejects with E0156",
+            "let _r: [i64?] = first(id(id(Some([s.val(), 1]))), Some([s.opt()])) ?? []",
+            &[(Code::Ambiguous, (body_line, 64))],
+        ),
+        (
+            "array join over nested id id Some array and optional array rejects with E0032",
+            "let _r: [i64?] = [id(id(Some([s.val(), 1]))), Some([Some(2)])][0] ?? []",
+            &[(Code::Mismatch, (body_line, 22))],
+        ),
+        (
+            "unannotated let binding over id Some array does not widen to optional elements",
+            "let x = id(Some([s.val(), 1]))\nlet _y: [i64?]? = x",
+            &[(Code::Mismatch, (body_line + 1, 23))],
+        ),
+        (
+            "id Some array with mismatched take_i64 and bool reports E0032",
+            "let _ = [id(Some([take_i64(s.val()), true])), None]",
+            &[(Code::Mismatch, (body_line, 22))],
+        ),
+        (
+            "id Some if with valueless branch reports E0043",
+            "let d = [1].len() == 2\nlet _ = [id(Some(if c { if d { 1 } } else { noop_arg(s.val()) })), None]",
+            &[(Code::NoValue, (body_line + 1, 29))],
+        ),
+        (
+            "first with val array and Boxed optional sibling reports E0032 on both elements",
+            "let _r = first(Some([s.val(), 1]), Some([Boxed(v: opt_none(s.val()))])) ?? [Boxed(v: Some(2))]",
+            &[
+                (Code::Mismatch, (body_line, 26)),
+                (Code::Mismatch, (body_line, 35)),
+            ],
+        ),
+        (
+            "pair builder with early first parameter and late optional second rejects with E0032",
+            "let _r: Pair<i64, i64?> = f_pair(1, Some(if c { Pair(x: 1, y: s.val()) } else { Pair(x: 1, y: 2) })) ?? Pair(x: 0, y: None)",
+            &[(Code::Mismatch, (body_line, 31))],
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        codes_row(
+            row,
+            &coalesce_lhs_pick_program(INNER_GENERIC_SETTLE_EXTRA, body),
+            expected,
+        );
+    }
+}
