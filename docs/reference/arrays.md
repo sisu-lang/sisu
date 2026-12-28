@@ -31,7 +31,7 @@ fn main() {
 **Element types**
 
 - The elements are the members of a [join](expressions.md#joins). The array has the type of one of them, and each other element converts to it. [E0032](../diagnostics/E0032.md)
-- The other elements decide the type of an integer literal, so `[1, 2.5]` is an `[f64]` ([Literals](literals.md#the-type-of-an-integer-literal)).
+- The other elements decide the type of an integer or float literal, so `[1, 2.5]` is an `[f64]` ([Literals](literals.md#the-type-of-an-integer-literal)).
 - A `None` element makes the type of the other elements optional. So `[4, None, 6]` is an `[i64?]`.
 - `[]` takes its element type from the context, a join, or a later use on its `let` binding, such as `xs.push(1)`.
 - When nothing settles the element type, `[]` is an error. [E0050](../diagnostics/E0050.md)
@@ -203,13 +203,13 @@ fn main() {
 
 **Where the methods come from**
 
-- The prelude writes `sum` in Sisu for every integer array type and for `[f64]`. It writes `contains` in an `extend<T: Eq> [T]` block, and `first`, `last` and `get` in an `extend<T> [T]` block.
+- The prelude writes `sum` in Sisu for every integer array type, `[f32]` and `[f64]`. It writes `contains` in an `extend<T: Eq> [T]` block, and `first`, `last` and `get` in an `extend<T> [T]` block.
 - The compiler writes `len`.
 - A program cannot write an `extend` block for an array. Only the prelude can.
 
 **sum**
 
-- `sum` takes any array of integers (`[i8]` through `[u64]`) or `[f64]`. [E0069](../diagnostics/E0069.md)
+- `sum` takes any array of integers (`[i8]` through `[u64]`), `[f32]` or `[f64]`. [E0069](../diagnostics/E0069.md)
 - It adds the elements in order. The sum of an empty array is zero.
 - On an integer array, a sum outside the range of its element type stops the program with a panic ([Overflow](operators.md#overflow)).
 - So `s.bytes().sum()` panics above 255. To sum bytes into an `i64`, loop over them:
@@ -231,7 +231,7 @@ fn main() {
 - The argument of `contains` has the element type. So `None` is valid only when the elements are optional. [E0032](../diagnostics/E0032.md)
 - `contains` needs `==` on the element type. An array of objects has it only when the class conforms to `Eq`. An array of a type parameter `T` has it only with the bound `T: Eq`. [E0154](../diagnostics/E0154.md)
 - The error stands at the call, and no line of the prelude shows in it.
-- `contains` uses `==`, so `contains(f64.nan)` is always `false` ([Types](types.md#floating-point-numbers)).
+- `contains` uses `==`, so `contains(f32.nan)` and `contains(f64.nan)` are always `false` ([Types](types.md#floating-point-numbers)).
 
 **first, last and get**
 

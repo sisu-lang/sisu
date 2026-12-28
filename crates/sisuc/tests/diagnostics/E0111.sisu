@@ -1,4 +1,4 @@
-// r[verify strings.spec.precision-type@9d4d]
+// r[verify strings.spec.precision-type@0de8]
 fn main() {
     let n = 7
     print("{n:.2}")

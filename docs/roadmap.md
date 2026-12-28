@@ -27,9 +27,8 @@ before milestone 9.
 
 `sisu` compiles:
 
-- `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` and `bool`, with `let` for
-  immutable bindings, `let mut` for variables, and inferred types. `f32`
-  follows in Part 3 of number types
+- `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` and `bool`, with `let` for
+  immutable bindings, `let mut` for variables, and inferred types
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - functions and recursion
 - statements, fields, variants and arms that end at a line break, or at a `;`
@@ -202,10 +201,12 @@ before milestone 9.
   width in code points, and a precision of decimals on an `f64`; a spec is
   `[align][width][.precision]`, and the interpolation still allocates once
 - all eight integer widths (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`,
-  `u64`). Their arithmetic panics on overflow like `i64`'s. They have
-  `min`/`max` constants, `min`/`max`/`clamp` methods and signed `abs`. They
-  also have direct conversions, wrapping conversions (`T(wrapping: x)`), and
-  typed literal arguments (`u32(5)`). `f32` follows in Part 3
+  `u64`) and both float types (`f32`, `f64`). Integer arithmetic panics on
+  overflow like `i64`'s. Integers have `min`/`max` constants,
+  `min`/`max`/`clamp` methods and signed `abs`. `f32` and `f64` have all 25
+  methods and 8 constants, IEEE 754 arithmetic, and `[f32].sum()`/`[f64].sum()`.
+  Number types have direct conversions, wrapping conversions (`T(wrapping: x)`),
+  and typed literal arguments (`u32(5)`, `f32(0.1)`)
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - arrays such as `[i64]` and `[[bool]]`, built with `[1, 2, 3]` or `[0; n]`,
   read and written by index, compared with `==`, and walked with `for x in xs`
@@ -521,7 +522,7 @@ how to avoid it. Each milestone keeps the table current.
 | `panic(msg)`, `todo` | always | they are the deliberate panics |
 | `print`, `eprint`, `read_line` | the write or read fails | none for these; file functions return results (milestone 12) |
 | Conversions | never | they return an optional |
-| `f64` arithmetic, methods, comparisons | never | IEEE 754 ([ADR 0017](adr/0017-floats-follow-ieee-754.md)) |
+| `f32` and `f64` arithmetic, methods, comparisons | never | IEEE 754 ([ADR 0017](adr/0017-floats-follow-ieee-754.md)) |
 | `x.clamp`, `x.min`, `x.max` | never | |
 
 Out-of-memory aborts and stack overflow are not panics.
@@ -1609,10 +1610,10 @@ stretch goals" with no date. Each gap gets a milestone once a definition of
     FFI.
   - Before libraries ship: re-exports, project-level visibility, and enums
     that may gain variants without breaking users. Workspaces are open.
-- **Number types.** Done for all eight integer widths (`i8`, `i16`, `i32`,
-  `i64`, `u8`, `u16`, `u32`, `u64`) and `f64`
-  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md)). `f32`
-  follows in Part 3. A size type moves to the C FFI design.
+- **Number types.** Done for all ten number types (`i8`, `i16`, `i32`, `i64`,
+  `u8`, `u16`, `u32`, `u64`, `f32`, `f64`)
+  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md)). A size type
+  moves to the C FFI design.
 - **Distributing `sisu`.** One line installs the newest nightly build on x86-64
   and ARM64 Linux and ARM64 macOS ([The nightly
   build](development.md#the-nightly-build)). The tarball holds `sisu`, the two
@@ -1955,8 +1956,8 @@ accepted.
     record or class that holds one gets.
 - **Integer widths and wrapping.** Closed by
   [ADR 0056](adr/0056-number-types-convert-only-when-written.md). All eight
-  integer widths are implemented, with explicit direct conversions and
-  `T(wrapping: x)` wrapping conversions. `f32` follows in Part 3.
+  integer widths, `f32` and `f64` are implemented, with explicit direct
+  conversions and `T(wrapping: x)` wrapping conversions.
   `wrapping_add`, `wrapping_sub` and `wrapping_mul` wait for the bitwise
   operators spec.
 - **Comprehensions.** Open again (the user's decision, 2026-10-27);

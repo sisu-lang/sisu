@@ -273,7 +273,7 @@ fn main() {
 **What a `match` takes**
 
 - `match` takes an enum, an optional, any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), a `bool`, a `char` or a `string`.
-- `match` does not take a class, an array or an `f64`. [E0124](../diagnostics/E0124.md)
+- `match` does not take a class, an array, an `f32` or an `f64`. [E0124](../diagnostics/E0124.md)
 - [Patterns on an optional](#patterns-on-an-optional) tells how a pattern matches an optional.
 
 **Where an arm ends**
@@ -447,7 +447,7 @@ fn main() {
 
 **A payload that takes only a name**
 
-- A payload of the type `f64`, an array or a class takes only a name or `_` as its pattern.
+- A payload of the type `f32`, `f64`, an array or a class takes only a name or `_` as its pattern.
 - So does a payload of a type parameter such as `T`, in generic code ([Generics](generics.md#values-of-a-type-parameter)).
 - In such a place, a bare upper-case name is an error. [E0125](../diagnostics/E0125.md)
 - In such a place, a variant pattern is an error, with parentheses or with the enum written. [E0127](../diagnostics/E0127.md)

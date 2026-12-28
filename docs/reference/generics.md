@@ -689,7 +689,7 @@ fn main() {
 - An enum has `==` when all its payloads have it. It has `<` only when it names `Ord`.
 - A struct has `==` when all its fields have it. It has `<` only when it names `Ord`.
 - All eight integer types, `char` and `string` have `Eq` and `Ord` with no declaration.
-- `f64` has `Eq` and `Ord` with the rules of IEEE 754. `nan` is not equal to `nan`, also in generic code.
+- `f32` and `f64` have `Eq` and `Ord` with the rules of IEEE 754. `nan` is not equal to `nan`, also in generic code.
 
 **Writing a conformance**
 

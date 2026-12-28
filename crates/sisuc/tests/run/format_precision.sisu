@@ -1,11 +1,15 @@
 // A precision prints that many decimals, rounded half to even from the exact binary value, and
 // never in exponent form; `inf`, `-inf` and `nan` ignore it. Each value reaches the
 // interpolation through a parameter, so it is a run-time value.
-// r[verify strings.spec.round-even@631d]
+// r[verify strings.spec.round-even@0e1e]
 // r[verify strings.spec.no-exponent@06c0]
 // r[verify strings.spec.precision-zero@d3df]
 // r[verify strings.spec.special-no-decimals@2ea5]
 fn show(x: f64) {
+    print("{x:.2} {x:.0}")
+}
+
+fn show_f32(x: f32) {
     print("{x:.2} {x:.0}")
 }
 
@@ -19,4 +23,13 @@ fn main() {
     show(f64.infinity)    // inf inf
     show(-f64.infinity)   // -inf -inf
     show(f64.nan)         // nan nan
+    show_f32(2.675)       // 2.67 3: f32(2.675) is 2.6749999523162841796875
+    show_f32(0.5)         // 0.50 0
+    show_f32(1.5)         // 1.50 2
+    show_f32(2.5)         // 2.50 2
+    show_f32(-0.004)      // -0.00 -0
+    show_f32(1e20)        // 100000002004087734272.00 100000002004087734272
+    show_f32(f32.infinity)  // inf inf
+    show_f32(-f32.infinity) // -inf -inf
+    show_f32(f32.nan)     // nan nan
 }

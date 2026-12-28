@@ -167,12 +167,12 @@ Interpolation and `print` write a value as text in the same way. They take a val
 | Type | Text |
 | --- | --- |
 | `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` | The decimal digits, with a `-` for a negative number |
-| `f64` | The shortest decimal text that reads back as the same number |
+| `f32`, `f64` | The shortest decimal text that reads back as the same number |
 | `bool` | `true` or `false` |
 | `char` | The character |
 | `string` | The string, as it is |
 
-The text of an `f64` has at least one digit after the point, such as `100.0`. A number with an absolute value of 1e16 or more has an exponent instead, such as `1e21`. So has a number whose absolute value is below 1e-4 but not 0, such as `1.5e-7`. The exponent has no `+` sign and no leading zero. The text of the special values is `inf`, `-inf` and `nan`, and `-0.0` keeps its sign.
+The text of an `f32` or `f64` has at least one digit after the point, such as `100.0`. A number with an absolute value of 1e16 or more has an exponent instead, such as `1e21`. So has a number whose absolute value is below 1e-4 but not 0, such as `1.5e-7`. The exponent has no `+` sign and no leading zero. The text of the special values is `inf`, `-inf` and `nan`, and `-0.0` keeps its sign.
 
 ```sisu
 fn main() {
@@ -249,7 +249,7 @@ part 3
 
 ## Format specs
 
-A *format spec* sets the width of the text of a part, how it aligns, and how many decimals an `f64` has. It follows the expression and a `:`, as in `{x:>8.2}`.
+A *format spec* sets the width of the text of a part, how it aligns, and how many decimals an `f32` or `f64` has. It follows the expression and a `:`, as in `{x:>8.2}`.
 
 ```sisu
 fn main() {
@@ -268,26 +268,26 @@ A spec is `#`, or `[align][width][.precision]`. The next section explains `#`. A
 | --- | --- | --- |
 | align | `<`, `>` or `^` | Left, right or centre |
 | width | 1 to 1000 | The least width of the text, in characters |
-| precision | `.` and 0 to 30 | The number of decimals of an `f64` |
+| precision | `.` and 0 to 30 | The number of decimals of an `f32` or `f64` |
 
 **Width and align**
 
 - {#strings.spec.pad} A part that is shorter than its width gets spaces. A part that is longer is not cut.
-- {#strings.spec.number-right} Without an align, a number (any integer type or `f64`) is on the right, with the spaces on its left.
+- {#strings.spec.number-right} Without an align, a number (any integer type, `f32` or `f64`) is on the right, with the spaces on its left.
 - {#strings.spec.other-left} Without an align, every other type is on the left, with the spaces on its right.
 - {#strings.spec.characters} The width counts characters, not bytes. `ä` and `😀` are each one column.
 - {#strings.spec.centre} `^` puts half of the spaces on each side. When the number of spaces is odd, the extra space is on the right.
 
 **Precision**
 
-- {#strings.spec.round-even} A precision rounds half to even from the exact value of the `f64`.
+- {#strings.spec.round-even} A precision rounds half to even from the exact value of the `f32` or `f64`.
 - {#strings.spec.no-exponent} A precision never uses an exponent.
 - {#strings.spec.precision-zero} A precision of 0 writes no point.
 - {#strings.spec.special-no-decimals} `inf`, `-inf` and `nan` have no decimals.
 
 **Errors**
 
-- {#strings.spec.precision-type} A precision on a value that is not a float (`f64`) is an error. [E0111](../diagnostics/E0111.md)
+- {#strings.spec.precision-type} A precision on a value that is not a float (`f32` or `f64`) is an error. [E0111](../diagnostics/E0111.md)
 - {#strings.spec.limits} A width above 1000, or a precision above 30, is an error. [E0110](../diagnostics/E0110.md)
 - {#strings.spec.empty} A spec that is not `#` must hold a width or a precision, and a `.` needs digits. If not, it is an error. [E0108](../diagnostics/E0108.md)
 - {#strings.spec.other-parts} Other parts, such as zero padding, a sign, a fill character, a type letter, or a width from a variable, are errors. [E0109](../diagnostics/E0109.md)
@@ -359,4 +359,4 @@ Add(
 **Limits**
 
 - {#strings.flag.alone} `#` does not combine with a width, an alignment or a precision. `{x:#>8}` is an error. [E0109](../diagnostics/E0109.md)
-- {#strings.flag.scalars} `#` on any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), an `f64`, a `bool`, a `char` or a `string` changes nothing.
+- {#strings.flag.scalars} `#` on any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f32`, `f64`, a `bool`, a `char` or a `string` changes nothing.

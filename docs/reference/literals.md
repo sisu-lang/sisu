@@ -14,8 +14,8 @@ fn main() {
 
 | Literal | Examples | Type |
 | --- | --- | --- |
-| Integer | `42`, `1_000_000`, `0xff`, `0b1010`, `0o17` | `i64`, or another integer type or `f64` when the context expects one |
-| Float | `2.5`, `1e-3`, `6.674e-11` | `f64` |
+| Integer | `42`, `1_000_000`, `0xff`, `0b1010`, `0o17` | `i64`, or another integer type, `f32` or `f64` when the context expects one |
+| Float | `2.5`, `1e-3`, `6.674e-11` | `f64`, or `f32` when the context expects one |
 | Character | `'a'`, `'ä'`, `'\n'`, `'\u{1F600}'` | `char` |
 | String | `"sauna"`, `"n = {n}"` | `string` |
 | Boolean | `true`, `false` | `bool` |
@@ -108,13 +108,13 @@ fn main() {
 
 After `-`, a literal in any base is a magnitude. So `let x: i8 = -0x80` is `-128`, and `let x: i8 = -0xFF` is E0040.
 
-A negative literal where an unsigned type is expected is an error ([E0042](../diagnostics/E0042.md)). That includes `-0`. An integer `-0` that settles to `f64` produces `+0.0`. The float literal `-0.0` produces `-0.0`.
+A negative literal where an unsigned type is expected is an error ([E0042](../diagnostics/E0042.md)). That includes `-0`. An integer `-0` that settles to `f32` or `f64` produces `+0.0`. The float literal `-0.0` produces `-0.0`.
 
 A `.`, `?.` or `[` after the literal applies before the `-` does ([Precedence](operators.md#precedence)). So `-9223372036854775808.max(0)` is an error.
 
 ### The type of an integer literal
 
-An integer literal defaults to `i64`, unless its context or a later use settles it to another integer type or `f64`.
+An integer literal defaults to `i64`, unless its context or a later use settles it to another integer type, `f32` or `f64`.
 
 ```sisu
 fn main() {
@@ -131,14 +131,15 @@ fn main() {
 **Step 1: an expected type**
 
 - When the context expects an integer type `T` or `T?`, the literal is a `T`.
-- When the context expects an `f64` or an `f64?`, the literal is an `f64`.
+- When the context expects `f32`, `f32?`, `f64` or `f64?`, the literal is that float type.
 
 **Step 2: a group of operands**
 
 In a group of operands, the operands that are not integer literals decide the type of its integer literals.
 
 - If one of them is an integer type `T` or `T?`, the literals in the group are `T`s.
-- If one is an `f64`, an `f64?` or a float literal, the literals in the group are `f64`s.
+- If one is `f32` or `f32?`, the literals in the group are `f32`s. If one is `f64` or `f64?`, they are `f64`s.
+- If one is an open float literal, the join stays an open float. It settles from later uses or defaults to `f64`.
 
 **The groups of step 2**
 
@@ -183,7 +184,7 @@ fn main() {
 **Step 3: nothing else applies**
 
 - An integer literal with no expected type and no group is an open integer.
-- On a `let` without a type name, a later use can settle it to any integer type, never an `f64`.
+- On a `let` without a type name, a later use can settle it to any integer type, never an `f32` or `f64`.
 - The range check runs when the variable settles. So `let x = 9223372036854775808; let y: u64 = x` is valid.
 - With no settling use, it defaults to `i64`.
 
@@ -228,7 +229,7 @@ fn main() {
 }
 ```
 
-A literal must fit in its settled integer type `T` ([E0040](../diagnostics/E0040.md)). An integer literal that becomes an `f64` must have a value that an `f64` holds exactly ([E0104](../diagnostics/E0104.md)). Every integer up to 2^53 is such a value. `0x8000_0000_0000_0000` is exact 2^63 in `f64`.
+A literal must fit in its settled integer type `T` ([E0040](../diagnostics/E0040.md)). An integer literal that becomes an `f32` or `f64` must be exact in that float ([E0104](../diagnostics/E0104.md)). Every integer up to 2^24 is exact in `f32`, and every integer up to 2^53 is exact in `f64`. `0x8000_0000_0000_0000` is exact 2^63 in `f64`.
 
 ```sisu
 fn main() {
@@ -242,14 +243,21 @@ A float literal never becomes an integer.
 
 ## Float literals
 
-A float literal has a fraction, an exponent or both. Its type is always [`f64`](types.md#floating-point-numbers).
+A float literal has a fraction, an exponent or both. It defaults to `f64`, unless its context or a later use settles it to [`f32`](types.md#floating-point-numbers) or [`f64`](types.md#floating-point-numbers).
 
 ```sisu
 fn main() {
+    let x: f32 = 0.1
+    let y = 0.1
+    let z: f32 = y
     print(2.5)          // 2.5
     print(3.0e8)        // 300000000.0
     print(1e-3)         // 0.001
     print(1_000.000_1)  // 1000.0001
+    print(f64(x))       // 0.10000000149011612
+    print(f64(z))       // 0.10000000149011612
+    print([1.5, x])     // [1.5, 0.1]
+    print([x, 1.5])     // [0.1, 1.5]
 }
 ```
 
@@ -261,9 +269,21 @@ fn main() {
 
 **The value**
 
-- The value is the `f64` nearest to the literal.
-- A literal so large that it rounds to infinity is an error. [E0103](../diagnostics/E0103.md)
-- A literal too small for an `f64`, such as `1e-400`, becomes `0.0`.
+- An `f32` literal rounds once from its decimal text to the nearest `f32`. It never rounds through `f64`.
+- An `f64` literal rounds to the nearest `f64`.
+- A literal so large that it rounds to infinity in its settled float type is an error. [E0103](../diagnostics/E0103.md)
+- A literal too small for `f32` (such as `1e-46`) or `f64` (such as `1e-400`) becomes `0.0`.
+
+**Open float inference**
+
+- A float literal with no expected type starts as an open float. A later use or join can settle it to `f32` or `f64`.
+- A binary arithmetic operation on open floats stays open. For example, `let z = 0.1 / 0.3; let w: f32 = z` computes `0.3333333`.
+- Comparisons and compound assignments keep an open float open.
+- Mixing an open integer literal and an open float literal narrows to an open float. An integer closed at a `let` never joins with a float.
+- Any use that settles an open integer to `i64` settles an open float to `f64`. This includes receivers, conversion arguments and boxing to `any I`.
+- Range checks ([E0103](../diagnostics/E0103.md), [E0104](../diagnostics/E0104.md)) run when the open float settles.
+- In any join, a non-literal `f32` or `f32?` settles open float literals to `f32` in either order.
+- A settled `f32` or `f64` variable never converts to the other without a written conversion.
 
 ```sisu
 fn main() {

@@ -28,7 +28,7 @@ When the program binds a value, passes it, stores it or returns it, the value is
 
 | Value | Binding, passing, storing or returning it |
 | --- | --- |
-| `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f64`, `bool`, `char` | Copies it |
+| `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool`, `char` | Copies it |
 | `string` | Behaves as a copy |
 | An array | Behaves as a copy. The objects in it stay shared |
 | An [enum](enums.md#enum-values) value | Behaves as a copy. The objects in its payload stay shared |

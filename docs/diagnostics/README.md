@@ -110,8 +110,8 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0100](E0100.md) | error | conversion that can fail, in a constant |
 | [E0101](E0101.md) | error | float without digits on both sides of `.` |
 | [E0102](E0102.md) | error | exponent without digits |
-| [E0103](E0103.md) | error | float literal out of range for `f64` |
-| [E0104](E0104.md) | error | integer literal not exactly an `f64` |
+| [E0103](E0103.md) | error | float literal out of range for a float type |
+| [E0104](E0104.md) | error | integer literal not exact in a float type |
 | [E0105](E0105.md) | error | a type, an interface or a function used as a value |
 | [E0106](E0106.md) | error | math written another way |
 | [E0107](E0107.md) | error | `**` |
@@ -194,7 +194,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |
 | [W0004](W0004.md) | warning | unused value |
-| [W0005](W0005.md) | warning | comparison with `f64.nan` |
+| [W0005](W0005.md) | warning | comparison with `f32.nan` or `f64.nan` |
 | [W0006](W0006.md) | warning | unreachable arm |
 | [W0007](W0007.md) | warning | unnecessary `;` |
 | [W0008](W0008.md) | warning | loop label that is never used |
