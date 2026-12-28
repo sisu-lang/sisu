@@ -452,10 +452,23 @@ fn normalize_assert_text(raw: &str) -> Arc<str> {
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            out.push_str(&s[seg_start..i]);
+            while out.ends_with([' ', '\t']) {
+                out.pop();
+            }
             i += 2;
             while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
                 i += 1;
             }
+            if i < bytes.len() {
+                while i < bytes.len() && matches!(bytes[i], b'\n' | b'\r' | b' ' | b'\t') {
+                    i += 1;
+                }
+                if !out.is_empty() && i < bytes.len() {
+                    out.push(' ');
+                }
+            }
+            seg_start = i;
             continue;
         }
         if b == b'"' || b == b'\'' {

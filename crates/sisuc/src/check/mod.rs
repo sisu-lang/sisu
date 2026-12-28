@@ -1588,7 +1588,7 @@ pub(crate) fn check_with_mode<'src>(
     if normalized {
         checker.holds_table = checker.holds_table();
     }
-    checker.check_main(&declared, mode);
+    checker.check_main(&declared, &program.broken, mode);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let functions: Vec<_> = (declared.iter().enumerate())
         .map(|(i, &(f, owner))| checker.method_or_function(f, tir::FuncId(i), owner))
@@ -2992,10 +2992,16 @@ impl Checker<'_> {
     /// Reports a missing `main`, or one that takes anything but nothing or one `[string]`, or
     /// that returns a value. A `main` rejected as defined twice is not missing, and a type in
     /// its signature that did not resolve is not wrong: each error is reported already.
-    fn check_main(&mut self, declared: &[(&ast::Function, SelfType)], mode: tir::CompileMode) {
+    fn check_main(
+        &mut self,
+        declared: &[(&ast::Function, SelfType)],
+        broken: &[ast::Broken],
+        mode: tir::CompileMode,
+    ) {
         let has_test = self.signatures[..self.prelude.funcs]
             .iter()
-            .any(|sig| sig.facts.test.is_some());
+            .any(|sig| sig.facts.test.is_some())
+            || broken.iter().any(|item| item.has_test);
         match self.names.function(Symbol::intern("main")) {
             None => {
                 let needed = match mode {

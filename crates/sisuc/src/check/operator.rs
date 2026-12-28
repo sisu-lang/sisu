@@ -1507,17 +1507,6 @@ impl Checker<'_> {
         .into()
     }
 
-    /// `lhs == rhs`, or `!=`, its token at `head`. Each side is a member of one join (ADR 0052),
-    /// so neither side is checked against the other. Before the join, these rules read the own
-    /// type of each side.
-    /// - A `unit` beside a value of another type has no value to compare.
-    /// - A side can be the other's type with two or more `?` layers taken off. It is held to that
-    ///   type, as a value converts through one `?` only.
-    /// - A `None` beside a value that is not optional is reported, as the answer is fixed.
-    /// - A number beside a `char` is reported against `char`.
-    ///
-    /// Sides that do not join report at `head` when both are numbers, else E0047. A side that is
-    /// `f64.nan` is warned about.
     /// Checks a 2-operand comparison inside `assert`, returning `AssertKind::Compare` without
     /// emitting `W0015` on optional comparisons.
     pub(super) fn compare_for_assert(
@@ -1532,11 +1521,7 @@ impl Checker<'_> {
         let op = ops[0];
         let refs = [lhs_ast, rhs_ast];
         let op_text = |_: usize| op.text();
-        let gap = Span::new(lhs_ast.span.end(), rhs_ast.span.start());
-        let text = op.text();
-        let head = (self.source.text(gap).find(text)).map_or(gap, |at| {
-            Span::new(gap.start() + at, gap.start() + at + text.len())
-        });
+        let head = operator_head(&self.source, [lhs_ast.span, rhs_ast.span], op.text());
         let (checked, ty, mismatched) = self.integers(
             &refs,
             (span, head, Expectation::None),
@@ -1644,6 +1629,17 @@ impl Checker<'_> {
         })
     }
 
+    /// `lhs == rhs`, or `!=`, its token at `head`. Each side is a member of one join (ADR 0052),
+    /// so neither side is checked against the other. Before the join, these rules read the own
+    /// type of each side.
+    /// - A `unit` beside a value of another type has no value to compare.
+    /// - A side can be the other's type with two or more `?` layers taken off. It is held to that
+    ///   type, as a value converts through one `?` only.
+    /// - A `None` beside a value that is not optional is reported, as the answer is fixed.
+    /// - A number beside a `char` is reported against `char`.
+    ///
+    /// Sides that do not join report at `head` when both are numbers, else E0047. A side that is
+    /// `f64.nan` is warned about.
     fn equal(
         &mut self,
         span: Span,
@@ -2648,12 +2644,9 @@ const NEGATABLE_TYPES: [Type; NEGATABLE_COUNT] = {
 pub(super) const NEGATABLE: &[Type] = &NEGATABLE_TYPES;
 
 /// The span of the operator token `text` between the operands at `left` and `right`: the head of
-/// their join. The gap holds no other token, but it can hold a comment after the token.
+/// their join. Skips whitespace and `//` comments so comment text cannot take the span.
 fn operator_head(source: &super::Source<'_>, [left, right]: [Span; 2], text: &str) -> Span {
-    let gap = Span::new(left.end(), right.start());
-    (source.text(gap).find(text)).map_or(gap, |at| {
-        Span::new(gap.start() + at, gap.start() + at + text.len())
-    })
+    source.token_in_gap(Span::new(left.end(), right.start()), text)
 }
 
 /// A `unit` value at `span`, in the place of a value that is not checked yet.

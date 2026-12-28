@@ -2780,8 +2780,8 @@ fn main() {
     let coalesce = "\
 fn main() {
     let a: i64? = 1
-    let _ = a // ??
-        ?? \"bad\"
+    let _ = (a // ??
+        ?? \"bad\")
 }
 ";
     let ds = diags(coalesce);

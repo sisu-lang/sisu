@@ -1134,6 +1134,8 @@ pub(crate) struct SafeReceiver {
     pub(crate) lets: Block,
     /// The local holding the copied receiver when `mono::plain_receiver` removes `muts[0]`.
     pub(crate) plain: Option<LocalId>,
+    /// Optional-chain coverage points for this `?.` `mut self` call.
+    pub(crate) cover: Option<Box<BranchCover>>,
 }
 
 /// One run-time index test between the `mut` parts at `first` and `second` in `MutCall::muts`.

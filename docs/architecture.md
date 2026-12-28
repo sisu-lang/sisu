@@ -44,10 +44,10 @@ with `--no-take`. It runs each build and judges the runs
 stop the pipeline early, as
 [Developing Sisu](development.md#look-inside-the-compiler) lists.
 `--format json` switches the diagnostics to JSON Lines, and `sisu explain <code>`
-prints the explanation of a code and runs no stage. `test_runner.rs` builds one
-test binary and runs each `@test` function in a child process for `sisu test`
-and `sisu verify`. `coverage.rs` numbers user coverage points before `mono` and
-computes git diff scope.
+prints the explanation of a code and runs no stage. `lib.rs` builds one test
+binary and `test_runner.rs` runs each `@test` function in a child process for
+`sisu test` and `sisu verify`. `coverage.rs` numbers user coverage points before
+`mono` and computes git diff scope.
 `--timings` on `sisu build` and `sisu check` makes `timings.rs` record the
 wall time of each stage that runs, and `report.rs` prints it to stderr.
 

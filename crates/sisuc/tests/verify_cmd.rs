@@ -1659,12 +1659,21 @@ fn boom() {
 fn verify_should_enforce_coverage_on_safe_mut_call_read_parked_and_indexed_qdot_diff() {
     let base = "\
 interface Inc {
-    fn inc(mut self)
+    fn inc(mut self) -> i64
 }
 struct Counter: Inc {
     n: i64
     fn add(mut self, d: i64) { self.n += d }
-    fn inc(mut self) { self.n += 1 }
+    fn inc(mut self) -> i64 {
+        self.n += 1
+        self.n
+    }
+    fn swap_pair(mut self, mut a: string, mut b: string) {
+        let tmp = a
+        a = b
+        b = tmp
+        self.n += 1
+    }
 }
 struct Other {
     v: i64
@@ -1679,7 +1688,11 @@ fn bump(mut x: Counter?, b: bool) -> i64 {
     x?.add(if b { 1 } else { 2 })
     x?.n ?? 0
 }
-fn bump_any(mut x: (any Inc)?) {
+fn swap_through(mut x: Counter?, mut xs: [string], i: i64, j: i64) -> string {
+    x?.swap_pair(mut xs[i], mut xs[j])
+    xs[0] + xs[1]
+}
+fn bump_any(mut x: (any Inc)?) -> i64? {
     x?.inc()
 }
 fn run_chain(c: C?) -> i64? {
@@ -1692,10 +1705,14 @@ fn run_chain(c: C?) -> i64? {
 fn partial_only() {{
     let mut o = Other(v: 0)
     o.m()
+    assert(o.v == 1)
     let mut c: Counter? = Counter(n: 0)
     assert(bump(mut c, true) == 1)
+    let mut xs = [\"left\", \"right\"]
+    assert(swap_through(mut c, mut xs, 0, 1) == \"rightleft\")
+    assert(swap_through(mut c, mut xs, 0, 0) == \"rightleft\")
     let mut a: (any Inc)? = Counter(n: 0)
-    bump_any(mut a)
+    assert(bump_any(mut a) == Some(1))
     assert(run_chain(C(b: B(v: 7))) == Some(7))
     assert(run_chain(C(b: None)) == None)
 }}
@@ -1707,15 +1724,20 @@ fn partial_only() {{
 fn covers_all() {{
     let mut o = Other(v: 0)
     o.m()
+    assert(o.v == 1)
     let mut c: Counter? = Counter(n: 0)
     assert(bump(mut c, true) == 1)
     assert(bump(mut c, false) == 3)
+    let mut xs = [\"left\", \"right\"]
+    assert(swap_through(mut c, mut xs, 0, 1) == \"rightleft\")
+    assert(swap_through(mut c, mut xs, 0, 0) == \"rightleft\")
     let mut no_c: Counter? = None
     assert(bump(mut no_c, true) == 0)
+    assert(swap_through(mut no_c, mut xs, 0, 1) == \"rightleft\")
     let mut a: (any Inc)? = Counter(n: 0)
-    bump_any(mut a)
+    assert(bump_any(mut a) == Some(1))
     let mut no_a: (any Inc)? = None
-    bump_any(mut no_a)
+    assert(bump_any(mut no_a) == None)
     assert(run_chain(C(b: B(v: 7))) == Some(7))
     assert(run_chain(C(b: None)) == None)
     assert(run_chain(None) == None)
@@ -1734,19 +1756,23 @@ fn covers_all() {{
     let p_lines = parse_json_lines(&p_out.stdout);
     let p_misses = misses(&p_lines);
     assert!(
-        p_misses.contains(&("optional_chain_none".to_owned(), 19, 6)),
+        p_misses.contains(&("optional_chain_none".to_owned(), 28, 6)),
         "missing struct ?. mut self optional_chain_none: {p_misses:?}"
     );
     assert!(
-        p_misses.contains(&("if_else".to_owned(), 19, 23)),
+        p_misses.contains(&("if_else".to_owned(), 28, 23)),
         "missing if_else inside safe.lets: {p_misses:?}"
     );
     assert!(
-        p_misses.contains(&("optional_chain_none".to_owned(), 23, 6)),
+        p_misses.contains(&("optional_chain_none".to_owned(), 32, 6)),
+        "missing apart ?. mut self optional_chain_none: {p_misses:?}"
+    );
+    assert!(
+        p_misses.contains(&("optional_chain_none".to_owned(), 36, 6)),
         "missing (any Inc)? ?. mut self optional_chain_none: {p_misses:?}"
     );
     assert!(
-        p_misses.contains(&("optional_chain_none".to_owned(), 26, 6)),
+        p_misses.contains(&("optional_chain_none".to_owned(), 39, 6)),
         "missing outer c?.b optional_chain_none in ReadParked chain: {p_misses:?}"
     );
 

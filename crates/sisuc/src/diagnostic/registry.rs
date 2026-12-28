@@ -1095,7 +1095,6 @@ pub(crate) enum DiagnosticKind {
         name: String,
         at: Span,
         suggestion: Option<Suggestion>,
-        hint: Option<&'static str>,
     },
     /// A call at `at` of `name`, which is `what` and no function: a binding, a constant, a type
     /// parameter or an associated type.
@@ -6505,16 +6504,20 @@ impl From<DiagnosticKind> for Diagnostic {
                 name,
                 at,
                 suggestion,
-                hint,
             } => {
                 let d = similar(
                     Diagnostic::coded(code, at, format!("cannot find function `{name}`")),
                     at,
                     suggestion,
                 );
-                match hint {
-                    Some(help) => d.with_help(help),
-                    None => d,
+                match name.as_str() {
+                    "assert_eq" => d.with_help(
+                        "Sisu uses `assert(a == b)` and prints both values on failure",
+                    ),
+                    "assert_ne" => d.with_help(
+                        "Sisu uses `assert(a != b)` and prints both values on failure",
+                    ),
+                    _ => d,
                 }
             }
             DiagnosticKind::NotAFunction { name, what, at } => {

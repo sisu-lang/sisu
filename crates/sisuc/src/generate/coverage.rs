@@ -85,6 +85,14 @@ const EXCLUDED: &[(&str, &str)] = &[
         "only an item with a syntax error is broken",
     ),
     (
+        "ast::Broken.has_test = false",
+        "only an item with a syntax error is broken",
+    ),
+    (
+        "ast::Broken.has_test = true",
+        "only an item with a syntax error is broken",
+    ),
+    (
         "ast::Bound::Name",
         "a named range bound is an error (E0126)",
     ),
@@ -1498,6 +1506,11 @@ impl Walk {
                 ast::BrokenKind::Alias => "ast::BrokenKind::Alias",
                 ast::BrokenKind::Interface => "ast::BrokenKind::Interface",
                 ast::BrokenKind::Extend => "ast::BrokenKind::Extend",
+            });
+            self.mark(if broken.has_test {
+                "ast::Broken.has_test = true"
+            } else {
+                "ast::Broken.has_test = false"
             });
         }
         for item in &program.items {

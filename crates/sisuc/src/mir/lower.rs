@@ -719,8 +719,10 @@ impl<'a> Lowering<'a> {
                 _ => None,
             })
             .unwrap_or(call);
+        let cover = safe.cover.as_deref();
         let (root, steps, temp) = self.written_root(&safe.place, Some(marker))?;
         self.if_present_all(&root, &steps, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release(temp);
             write_none(lowering);
         });
@@ -775,6 +777,7 @@ impl<'a> Lowering<'a> {
         }
         // Re-test the receiver path before `apart_test` so a `None` step 3 never evaluates it.
         self.if_present_all(&root, &steps, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release_scope(step2_mark);
             lowering.release(temp);
             write_none(lowering);
@@ -873,15 +876,18 @@ impl<'a> Lowering<'a> {
             }
             lowering.goto(join);
         };
+        let cover = safe.cover.as_deref();
         let take_receiver = safe.plain.is_none() && take_flags[0];
         let walked_receiver = if take_receiver {
             // Take the receiver right after `rewalk_optional_place` so sibling `copy_in_part`
             // releases cannot sit between `TestPresent` and `Take`.
             let place = self.rewalk_optional_place(root, steps, |lowering| {
+                lowering.cover(cover.and_then(|c| c.else_id));
                 lowering.release_scope(step2_mark);
                 lowering.release(temp);
                 write_none(lowering);
             });
+            self.cover(cover.and_then(|c| c.then_id));
             let m0 = &muts[0];
             let ty = self.locals[m0.temp.0].ty;
             self.locals[m0.temp.0].scope = self.here();
@@ -893,10 +899,12 @@ impl<'a> Lowering<'a> {
             Some(place)
         } else {
             self.if_present_all(root, steps, |lowering| {
+                lowering.cover(cover.and_then(|c| c.else_id));
                 lowering.release_scope(step2_mark);
                 lowering.release(temp);
                 write_none(lowering);
             });
+            self.cover(cover.and_then(|c| c.then_id));
             let read_place = Self::indexed(root, steps);
             if let Some(plain_temp) = safe.plain {
                 let ty = self.locals[plain_temp.0].ty;

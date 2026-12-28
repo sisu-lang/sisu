@@ -57,15 +57,6 @@ enum Idiom {
     Method(tir::FuncId, TypeArgs),
 }
 
-/// Help text for unresolved `assert_eq` and `assert_ne` calls.
-fn assert_hint(name: &str) -> Option<&'static str> {
-    match name {
-        "assert_eq" => Some("Sisu uses `assert(a == b)` and prints both values on failure"),
-        "assert_ne" => Some("Sisu uses `assert(a != b)` and prints both values on failure"),
-        _ => None,
-    }
-}
-
 impl Checker<'_> {
     /// `callee(args)`, which `site` writes with its type arguments.
     pub(super) fn call(&mut self, span: Span, site: Site<'_>, args: &[ast::Arg]) -> Checked {
@@ -286,15 +277,13 @@ impl Checker<'_> {
         let kind = self
             .wrong_kind(callee.name, callee.span, at, answer)
             .unwrap_or_else(|| {
-                let hint = assert_hint(callee.name.as_str());
+                let skip_suggestion = matches!(callee.name.as_str(), "assert_eq" | "assert_ne");
                 DiagnosticKind::FunctionNotFound {
                     name: callee.name.to_string(),
                     at: callee.span,
-                    suggestion: hint
-                        .is_none()
+                    suggestion: (!skip_suggestion)
                         .then(|| self.function_suggestion(callee))
                         .flatten(),
-                    hint,
                 }
             });
         let reported = self.error(kind);
@@ -309,6 +298,12 @@ impl Checker<'_> {
         let name = callee.name.as_str();
         let at_start = self.starts_break_value(callee.span);
         let functions = (self.names.function_names())
+            .filter(|&sym| {
+                !matches!(
+                    self.names.function(sym),
+                    Some(Declared::Known(id)) if self.signatures[id.0].facts.test.is_some()
+                )
+            })
             .map(Symbol::as_str)
             .chain(PRELUDE.iter().copied())
             .chain(
@@ -1349,7 +1344,11 @@ impl Checker<'_> {
                         .expect("the place that `method_expr` kept should read as its path")
                 });
                 if is_opt {
-                    path.push_some();
+                    let op_span = self.source.token_in_gap(
+                        Span::new(receiver_expr.span.end(), method.span.start()),
+                        "?.",
+                    );
+                    path.push_some(op_span);
                 }
                 (path, true)
             }

@@ -850,8 +850,21 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             muts,
             apart,
             back,
-            ..
+            safe,
         } => {
+            if let Some(safe) = safe {
+                let tir::SafeReceiver {
+                    place,
+                    lets,
+                    plain: _,
+                    cover,
+                } = &mut **safe;
+                walk_place(map, place);
+                if let Some(cover) = cover {
+                    number_branch(map, cover);
+                }
+                walk_block(map, lets);
+            }
             for m in muts {
                 for stmt in &mut m.setup {
                     walk_stmt(map, stmt);

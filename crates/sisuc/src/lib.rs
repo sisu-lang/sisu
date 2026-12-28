@@ -1226,6 +1226,10 @@ fn format_pct_limit(pct: f64) -> String {
     }
 }
 
+fn format_coverage_pct(pct: f64) -> String {
+    format!("{:.1}%", (pct * 10.0).floor() / 10.0)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "formats all 6 verification gates and their details sequentially"
@@ -1351,9 +1355,9 @@ fn format_verify_text(
             };
             let _ = writeln!(
                 out,
-                "  coverage       {} ({:.1}% — {}/{} {scope_label}, need {min_text})",
+                "  coverage       {} ({} — {}/{} {scope_label}, need {min_text})",
                 outcome.gates.coverage.text_label(),
-                cov.pct,
+                format_coverage_pct(cov.pct),
                 cov.covered,
                 cov.required
             );
