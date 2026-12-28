@@ -514,31 +514,20 @@ impl Checker<'_> {
             ExprKind::Unary { op, operand } => {
                 let (want, (operand, mismatched)) = match op {
                     UnaryOp::Neg => self.negated(e.span, operand, expected)?,
-                    UnaryOp::Not => (
-                        Type::BOOL,
-                        self.operand(operand, Expectation::Required(Type::BOOL, Origin::None)),
-                    ),
-                    UnaryOp::BitNot => {
-                        drop(self.expr(operand, Expectation::Poisoned));
-                        let reported = self.error(DiagnosticKind::NoOperator {
-                            ty: "integer".to_string(),
-                            op: "~".to_string(),
-                            at: e.span,
-                            leaf: None,
-                            form: crate::diagnostic::NoOperatorForm::Operator { make: None },
-                            needs: None,
-                        });
-                        return Err(Poisoned::untyped(reported));
+                    UnaryOp::BitNot => self.bit_not(e.span, operand, expected)?,
+                    UnaryOp::Not => {
+                        let checked = self.logical_not_operand(operand, expected);
+                        (Type::BOOL, checked)
                     }
                 };
-                // `-` of a value that kept its E0050 keeps it, as an operator does.
+                // `-` and `~` of a value that kept its E0050 keep it, as an operator does.
                 if let Err(failed) = &operand
-                    && *op == UnaryOp::Neg
+                    && matches!(op, UnaryOp::Neg | UnaryOp::BitNot)
                 {
                     if failed.kept {
                         return Err(Poisoned::kept_error(failed.reported()));
                     }
-                    // The operand of `-` decides its type, so a failed operand gives no type.
+                    // The operand of `-` or `~` decides its type; a failed one gives no type.
                     if failed.ty.is_none() {
                         return Err(Poisoned::untyped(failed.reported()));
                     }
@@ -551,14 +540,18 @@ impl Checker<'_> {
                         .map_err(|failed| failed.reported())
                         .map(|operand| match operand.kind {
                             // `-1.5` is one literal, as it reads.
-                            tir::ExprKind::Float(x) => tir::ExprKind::Float(-x),
+                            tir::ExprKind::Float(x) if *op == UnaryOp::Neg => {
+                                tir::ExprKind::Float(-x)
+                            }
                             // An integer literal that the context types `f64` is one too, as the
                             // write-back makes it (see `float_literals`).
                             #[expect(
                                 clippy::cast_precision_loss,
                                 reason = "E0104 has checked that the literal is exact"
                             )]
-                            tir::ExprKind::Int(x) if operand.ty == Type::F64 => {
+                            tir::ExprKind::Int(x)
+                                if *op == UnaryOp::Neg && operand.ty == Type::F64 =>
+                            {
                                 tir::ExprKind::Float(-(x as f64))
                             }
                             _ => tir::ExprKind::Unary {
@@ -937,6 +930,58 @@ impl Checker<'_> {
     /// `want` is a `T?` is wrapped.
     pub(super) fn expect(&mut self, e: &ast::Expr, want: Expectation) -> Checked {
         self.operand(e, want).0
+    }
+
+    /// Checks the operand of unary `!`, emitting tailored `E0032` label and help for integers.
+    fn logical_not_operand(
+        &mut self,
+        operand: &ast::Expr,
+        expected: Expectation,
+    ) -> (Checked, bool) {
+        let close_mark = self.table.enter_close();
+        let checked = self.value(operand, Expectation::Required(Type::BOOL, Origin::None));
+        if let Some(got) = type_of(&checked)
+            .map(|ty| self.table.default_open(ty))
+            .filter(|ty| ty.is_int())
+        {
+            if let Some(open) = type_of(&checked) {
+                self.table.poison(open);
+            }
+            let expected_ty = expected.ty().map(|ty| self.table.default_open(ty));
+            let help = if expected_ty == Some(Type::BOOL) {
+                Some(match self.source.quote(operand.span) {
+                    Some(quoted) => format!("to test for zero, write `{quoted} == 0`"),
+                    None => "to test for zero, compare with `0`".to_string(),
+                })
+            } else if expected_ty.is_none() || expected_ty == Some(got) {
+                Some(match self.source.quote(operand.span) {
+                    Some(quoted) => {
+                        format!("use `~` to invert the bits of an integer: `~{quoted}`")
+                    }
+                    None => "use `~` to invert the bits of an integer".to_string(),
+                })
+            } else {
+                None
+            };
+            let reported = self.error(DiagnosticKind::Mismatch {
+                want: Expected::Types(vec!["bool".to_string()]),
+                got: self.type_name(got),
+                at: operand.span,
+                origin: Some(crate::diagnostic::MismatchOrigin::LogicalNot { help }),
+                fix: None,
+                conversion: false,
+                layers: false,
+            });
+            self.table.close_held(close_mark);
+            return (Err(Poisoned::untyped(reported)), true);
+        }
+        let settled = self.settled(
+            operand,
+            checked,
+            Expectation::Required(Type::BOOL, Origin::None),
+        );
+        self.table.close_held(close_mark);
+        settled
     }
 
     /// `expect`, and whether it reported a mismatch. A mismatch is the failure of the rule

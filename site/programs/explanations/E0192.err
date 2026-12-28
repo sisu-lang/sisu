@@ -1,0 +1,12 @@
+error[E0192]: `<<` and `+` need parentheses
+ --> E0192.sisu:4:17
+  |
+4 |     print(a + b << 2)
+  |             -   ^^ this `<<` and the `+` next to it can group in two ways
+  |             |
+  |             mixed with this `+`
+  |
+  = help: add parentheses to show which runs first
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0192

@@ -1,0 +1,13 @@
+error[E0192]: `<<` and the operators on each side of it need parentheses
+ --> E0192-both-sides.sisu:9:17
+  |
+9 |     print(a + b << c + d)
+  |             -   ^^   - mixed with this `+`
+  |             |   |
+  |             |   this `<<` and the operators on each side can group in more than one way
+  |             mixed with this `+`
+  |
+  = help: add parentheses to show which runs first
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0192

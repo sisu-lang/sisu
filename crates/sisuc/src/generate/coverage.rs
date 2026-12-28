@@ -172,6 +172,74 @@ const EXCLUDED: &[(&str, &str)] = &[
         "ast::BinaryOp::Shr",
         "Task 4 adds bitwise generator coverage",
     ),
+    (
+        "tir::BinaryOp::BitAnd",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::BinaryOp::BitOr",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::BinaryOp::BitXor",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::BinaryOp::Shl",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::BinaryOp::ShlUnchecked",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::BinaryOp::Shr",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::BinaryOp::ShrUnchecked",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::BinaryOp::ShrZero",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::BinaryOp::ShrZeroUnchecked",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::MathOp::CountOnes",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::MathOp::LeadingZeros",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::MathOp::TrailingZeros",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::MathOp::RotateLeft",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::MathOp::RotateRight",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::MathOp::WrappingAdd",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::MathOp::WrappingSub",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "tir::MathOp::WrappingMul",
+        "Task 4 adds bitwise generator coverage",
+    ),
 ];
 
 /// The receivers of the built-in methods `check/number.rs` does not list, by their typed
@@ -882,7 +950,9 @@ fn universe() -> FxHashSet<String> {
     let number =
         syn::parse_file(include_str!("../check/number.rs")).expect("number.rs should parse");
     for row in const_rows(&number, "METHODS") {
-        universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+        if row.get(1).is_some_and(|class| class == "Float") {
+            universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+        }
     }
     // The prelude's methods of a built-in type, as the typed tree names them.
     for item in &prelude_program(PRELUDE_SOURCE).program.items {
@@ -4182,6 +4252,15 @@ impl Walk {
                     tir::BinaryOp::Rem => "tir::BinaryOp::Rem",
                     tir::BinaryOp::And => "tir::BinaryOp::And",
                     tir::BinaryOp::Or => "tir::BinaryOp::Or",
+                    tir::BinaryOp::BitAnd => "tir::BinaryOp::BitAnd",
+                    tir::BinaryOp::BitOr => "tir::BinaryOp::BitOr",
+                    tir::BinaryOp::BitXor => "tir::BinaryOp::BitXor",
+                    tir::BinaryOp::Shl => "tir::BinaryOp::Shl",
+                    tir::BinaryOp::ShlUnchecked => "tir::BinaryOp::ShlUnchecked",
+                    tir::BinaryOp::Shr => "tir::BinaryOp::Shr",
+                    tir::BinaryOp::ShrUnchecked => "tir::BinaryOp::ShrUnchecked",
+                    tir::BinaryOp::ShrZero => "tir::BinaryOp::ShrZero",
+                    tir::BinaryOp::ShrZeroUnchecked => "tir::BinaryOp::ShrZeroUnchecked",
                 });
                 self.operands(e, lhs, rhs);
                 self.tir_expr(lhs, Parent::Other);
@@ -4895,7 +4974,15 @@ fn kind(op: tir::MathOp) -> Parent {
         | tir::MathOp::Round
         | tir::MathOp::Min
         | tir::MathOp::Max
-        | tir::MathOp::Clamp => Parent::Other,
+        | tir::MathOp::Clamp
+        | tir::MathOp::CountOnes
+        | tir::MathOp::LeadingZeros
+        | tir::MathOp::TrailingZeros
+        | tir::MathOp::RotateLeft
+        | tir::MathOp::RotateRight
+        | tir::MathOp::WrappingAdd
+        | tir::MathOp::WrappingSub
+        | tir::MathOp::WrappingMul => Parent::Other,
     }
 }
 
@@ -10931,7 +11018,17 @@ impl<'f> Lets<'f> {
                 tir::BinaryOp::Mul => l.checked_mul(r),
                 tir::BinaryOp::Div => l.checked_div(r),
                 tir::BinaryOp::Rem => l.checked_rem(r),
-                tir::BinaryOp::And | tir::BinaryOp::Or => None,
+                tir::BinaryOp::And
+                | tir::BinaryOp::Or
+                | tir::BinaryOp::BitAnd
+                | tir::BinaryOp::BitOr
+                | tir::BinaryOp::BitXor
+                | tir::BinaryOp::Shl
+                | tir::BinaryOp::ShlUnchecked
+                | tir::BinaryOp::Shr
+                | tir::BinaryOp::ShrUnchecked
+                | tir::BinaryOp::ShrZero
+                | tir::BinaryOp::ShrZeroUnchecked => None,
             }
         } else if let tir::ExprKind::Block(block) = &e.kind
             && block.stmts.is_empty()

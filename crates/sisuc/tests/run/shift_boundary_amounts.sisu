@@ -1,0 +1,21 @@
+// GIVEN dynamic zero and max in-range shift amounts for each integer width
+// WHEN each shift executes at run time
+// THEN each prints its exact boundary result without panicking
+fn main() {
+    let n63 = 63
+    print(1 << n63)
+    print((-1) >> n63)
+    let n0 = 0
+    print(42 << n0)
+    let b: u8 = 1
+    let n7 = 7
+    print(b << n7)
+    let x16: i16 = 1
+    let n15 = 15
+    print(x16 << n15)
+    let x32: u32 = 1
+    let n31 = 31
+    print(x32 << n31)
+    let x64: u64 = 1
+    print(x64 << n63)
+}

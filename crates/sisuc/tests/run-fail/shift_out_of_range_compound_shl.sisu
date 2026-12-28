@@ -1,0 +1,9 @@
+// GIVEN mutable x = 1 and dynamic shift amount 64
+// WHEN running `x <<= n`
+// THEN it panics at the start of the place naming amount 64 and type i64
+fn main() {
+    let mut x = 1
+    let n = 64
+    x <<= n
+    print(x)
+}

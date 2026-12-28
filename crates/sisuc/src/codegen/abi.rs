@@ -329,6 +329,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         attrs: NORETURN,
     },
     RuntimeFn {
+        name: "sisu_panic_shift",
+        params: &[Abi::Ptr, Abi::I64, Abi::I64, Abi::Ptr, Abi::I64],
+        ret: None,
+        attrs: NORETURN,
+    },
+    RuntimeFn {
         name: "sisu_print_bool",
         params: &[Abi::Bool],
         ret: None,

@@ -370,6 +370,36 @@ pub unsafe extern "C" fn sisu_panic_bounds(
     ))
 }
 
+/// Formats the panic message for an out-of-range shift amount.
+fn shift_panic_text(msg: &str, amount: i64, ty: &str) -> String {
+    format!("sisu: panic at {msg}: shift amount {amount} is out of range for {ty}")
+}
+
+/// Prints `sisu: panic at <msg>: shift amount <amount> is out of range for <ty>` to standard error
+/// and exits with code 101.
+///
+/// # Safety
+///
+/// `msg`/`len` and `ty`/`ty_len` must point to valid UTF-8 bytes as required by [`sisu_panic`].
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_panic_shift(
+    msg: *const u8,
+    len: usize,
+    amount: i64,
+    ty: *const u8,
+    ty_len: usize,
+) -> ! {
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
+    let msg = unsafe { raw_text(msg, len) };
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
+    let ty = unsafe { raw_text(ty, ty_len) };
+    exit_with_panic(format_args!("{}", shift_panic_text(&msg, amount, &ty)))
+}
+
 // The `kind` of `sisu_panic_range` is a bit set. Bits 0 and 1 are the check that failed. Codegen
 // has a copy of each number (`codegen/abi.rs`), and a test compares them.
 /// The check that failed: a negative start.
@@ -1571,5 +1601,31 @@ mod tests {
         }
         let invalid = invalid.wait_with_output().expect("child should finish");
         assert_eq!(invalid.status.signal(), Some(6), "{:?}", invalid.status);
+    }
+
+    #[test]
+    fn format_shift_panic_should_handle_all_widths_and_extreme_amounts() {
+        // GIVEN every integer width name and extreme signed shift amounts
+        // WHEN `shift_panic_text` formats the panic message
+        // THEN each message names the location, decimal amount, and type without overflow
+        let cases = [
+            ("i8", 8_i64),
+            ("i16", 16),
+            ("i32", 32),
+            ("i64", 64),
+            ("u8", -1),
+            ("u16", i64::MIN),
+            ("u32", i64::MAX),
+            ("u64", 0),
+        ];
+        for (ty, amount) in cases {
+            let text = super::shift_panic_text("f.sisu:3:11", amount, ty);
+            assert_eq!(
+                text,
+                format!(
+                    "sisu: panic at f.sisu:3:11: shift amount {amount} is out of range for {ty}"
+                )
+            );
+        }
     }
 }

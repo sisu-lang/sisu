@@ -1,0 +1,7 @@
+// GIVEN an i64 binding
+// WHEN `!` is applied to it
+// THEN it reports E0032 suggesting `~n` with no autofix
+fn main() {
+    let n: i64 = 5
+    let _m = !n
+}

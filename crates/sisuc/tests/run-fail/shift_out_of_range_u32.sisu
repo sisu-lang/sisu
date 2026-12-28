@@ -1,0 +1,8 @@
+// GIVEN a u32 and dynamic shift amount 32
+// WHEN shifting right by 32
+// THEN it panics with exit code 101 naming amount 32 and type u32
+fn main() {
+    let x: u32 = 1
+    let n = 32
+    print(x >> n)
+}

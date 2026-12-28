@@ -11,40 +11,301 @@ use super::reports::Reported;
 use super::{Checked, Checker, Expectation, Origin, Poisoned};
 use crate::ast;
 use crate::diagnostic::{Definition, DiagnosticKind, MathFix, NanFix};
-use crate::number::NumberType;
+use crate::number::{IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, MathOp, Type, TypeKind};
 
-/// Each method of `f64`: its operation and its parameter count. Every parameter is an `f64`. The
-/// result is `bool` for the `is_` methods and `f64` for the rest. `i64`'s `min`, `max` and
-/// `clamp` are the prelude's.
-const METHODS: &[(MathOp, usize)] = &[
-    (MathOp::Abs, 0),
-    (MathOp::Sqrt, 0),
-    (MathOp::Floor, 0),
-    (MathOp::Ceil, 0),
-    (MathOp::Trunc, 0),
-    (MathOp::Round, 0),
-    (MathOp::Sin, 0),
-    (MathOp::Cos, 0),
-    (MathOp::Tan, 0),
-    (MathOp::Asin, 0),
-    (MathOp::Acos, 0),
-    (MathOp::Atan, 0),
-    (MathOp::Atan2, 1),
-    (MathOp::Exp, 0),
-    (MathOp::Ln, 0),
-    (MathOp::Log10, 0),
-    (MathOp::Log2, 0),
-    (MathOp::Pow, 1),
-    (MathOp::Hypot, 1),
-    (MathOp::Min, 1),
-    (MathOp::Max, 1),
-    (MathOp::Clamp, 2),
-    (MathOp::IsNan, 0),
-    (MathOp::IsFinite, 0),
-    (MathOp::IsInfinite, 0),
+/// Which numeric receiver types support a compiler-provided method.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReceiverClass {
+    Float,
+    AnyInt,
+}
+
+impl ReceiverClass {
+    fn matches(self, ty: Type) -> bool {
+        match self {
+            ReceiverClass::Float => ty == Type::F64,
+            ReceiverClass::AnyInt => ty.is_int(),
+        }
+    }
+}
+
+/// Expected type of each argument passed to a compiler-provided method.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ParamType {
+    Receiver,
+    I64,
+}
+
+impl ParamType {
+    fn resolve(self, receiver: Type) -> Type {
+        match self {
+            ParamType::Receiver => receiver,
+            ParamType::I64 => Type::I64,
+        }
+    }
+}
+
+/// Result type of a compiler-provided method.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResultType {
+    Receiver,
+    I64,
+    Bool,
+}
+
+impl ResultType {
+    fn resolve(self, receiver: Type) -> Type {
+        match self {
+            ResultType::Receiver => receiver,
+            ResultType::I64 => Type::I64,
+            ResultType::Bool => Type::BOOL,
+        }
+    }
+}
+
+/// Compiler-provided `MathOp` methods for floats and integers. `shift_right_zero` is handled
+/// alongside this table because it lowers to `tir::BinaryOp::ShrZero`.
+const METHODS: &[(MathOp, ReceiverClass, usize, ParamType, ResultType)] = &[
+    (
+        MathOp::Abs,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Sqrt,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Floor,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Ceil,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Trunc,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Round,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Sin,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Cos,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Tan,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Asin,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Acos,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Atan,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Atan2,
+        ReceiverClass::Float,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Exp,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Ln,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Log10,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Log2,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Pow,
+        ReceiverClass::Float,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Hypot,
+        ReceiverClass::Float,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Min,
+        ReceiverClass::Float,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Max,
+        ReceiverClass::Float,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::Clamp,
+        ReceiverClass::Float,
+        2,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::IsNan,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Bool,
+    ),
+    (
+        MathOp::IsFinite,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Bool,
+    ),
+    (
+        MathOp::IsInfinite,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::Bool,
+    ),
+    (
+        MathOp::CountOnes,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::I64,
+    ),
+    (
+        MathOp::LeadingZeros,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::I64,
+    ),
+    (
+        MathOp::TrailingZeros,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::I64,
+    ),
+    (
+        MathOp::RotateLeft,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::I64,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::RotateRight,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::I64,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::WrappingAdd,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::WrappingSub,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::WrappingMul,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
 ];
+
+const SHIFT_RIGHT_ZERO: &str = "shift_right_zero";
+
+fn is_shift_right_zero(ty: Type, name: &str) -> bool {
+    name == SHIFT_RIGHT_ZERO && ty.int_type().is_some_and(IntType::is_signed)
+}
 
 /// The constants on `f64`: `f64.pi` is `PI`.
 const CONSTANTS: &[(&str, f64)] = &[
@@ -58,21 +319,33 @@ const CONSTANTS: &[(&str, f64)] = &[
     ("epsilon", f64::EPSILON),
 ];
 
-/// The name of the method `name` that `f64` has.
+/// The name of the float method `name` for `math.` and `Math.` idioms.
 pub(super) fn method_name(name: &str) -> Option<&'static str> {
     METHODS
         .iter()
-        .map(|(op, _)| op.name())
+        .filter(|(_, class, ..)| *class == ReceiverClass::Float)
+        .map(|(op, ..)| op.name())
         .find(|op| *op == name)
 }
 
-/// The operation and parameter count of the method `name` of a receiver of type `ty`, if the
-/// compiler writes one: only `f64` has any.
+/// The `MathOp` and parameter count of the method `name` on a receiver of type `ty`.
 pub(super) fn method(ty: Type, name: &str) -> Option<(MathOp, usize)> {
     METHODS
         .iter()
-        .find(|(op, _)| ty == Type::F64 && op.name() == name)
-        .copied()
+        .find(|(op, class, ..)| class.matches(ty) && op.name() == name)
+        .map(|&(op, _, params, ..)| (op, params))
+}
+
+/// The parameter count and parameter type of any compiler-provided method on `ty`, including
+/// `shift_right_zero` on signed integers.
+pub(super) fn has_method(ty: Type, name: &str) -> Option<(usize, ParamType)> {
+    if is_shift_right_zero(ty, name) {
+        return Some((1, ParamType::I64));
+    }
+    METHODS
+        .iter()
+        .find(|(op, class, ..)| class.matches(ty) && op.name() == name)
+        .map(|&(_, _, params, param_ty, _)| (params, param_ty))
 }
 
 /// The constant that another language's name means: `PI`, `Infinity` and `inf` are `pi` and
@@ -278,7 +551,20 @@ impl Checker<'_> {
         args: &[ast::Arg],
         target: Option<Type>,
     ) -> Option<Checked> {
-        let name = method_name(member.name.as_str())?;
+        let name = match target {
+            Some(ty) => {
+                if is_shift_right_zero(ty, member.name.as_str()) {
+                    SHIFT_RIGHT_ZERO
+                } else if let Some((op, _)) = method(ty, member.name.as_str()) {
+                    op.name()
+                } else if self.built_in_arity(ty, member.name.as_str()).is_some() {
+                    member.name.as_str()
+                } else {
+                    return None;
+                }
+            }
+            None => method_name(member.name.as_str())?,
+        };
         let fix = self.method_fix(name, args, target);
         Some(Err(Poisoned::untyped(self.report_math(written, fix))))
     }
@@ -287,7 +573,7 @@ impl Checker<'_> {
     /// Checks each argument once.
     fn method_fix(
         &mut self,
-        name: &'static str,
+        name: &str,
         args: &[ast::Arg],
         target: Option<Type>,
     ) -> Option<MathFix> {
@@ -307,7 +593,12 @@ impl Checker<'_> {
             return None;
         };
         let receiver = first.value.span;
-        if !self.number_arguments(ty, params, rest) {
+        if !self.number_arguments(
+            ty,
+            params,
+            has_method(ty, name).map_or(ParamType::Receiver, |(_, p)| p),
+            rest,
+        ) {
             return None;
         }
         let wrap = !postfix(&first.value);
@@ -325,17 +616,23 @@ impl Checker<'_> {
     }
 
     /// Checks `rest`, the arguments after a receiver of type `ty` of a method with `params`
-    /// parameters, each once. Whether the method takes them: as many as it has, each of type `ty`
-    /// (an integer literal for an `f64`), and none failed.
-    pub(super) fn number_arguments(&mut self, ty: Type, params: usize, rest: &[ast::Arg]) -> bool {
+    /// parameters of type `param_ty`, each once.
+    pub(super) fn number_arguments(
+        &mut self,
+        ty: Type,
+        params: usize,
+        param_ty: ParamType,
+        rest: &[ast::Arg],
+    ) -> bool {
+        let want = param_ty.resolve(ty);
         let checked: Vec<_> = rest
             .iter()
-            .map(|arg| self.expr(&arg.value, Expectation::Required(ty, Origin::None)))
+            .map(|arg| self.expr(&arg.value, Expectation::Required(want, Origin::None)))
             .collect();
         rest.len() == params
             && checked
                 .iter()
-                .all(|checked| checked.as_ref().is_ok_and(|checked| checked.ty == ty))
+                .all(|checked| checked.as_ref().is_ok_and(|checked| checked.ty == want))
     }
 
     /// Warns about `lhs == rhs`, or `!=` when `negated`, when a side is `f64.nan`: no number
@@ -378,9 +675,8 @@ impl Checker<'_> {
             .warn(DiagnosticKind::NanComparison { at, negated, fix });
     }
 
-    /// `receiver.method(args)` on an `f64`, or on an `i64` that the prelude gives no method of
-    /// that name (see `method_call`), `ty`. Each argument is checked with `ty` as its expected
-    /// type, so `x.pow(2)` makes the `2` an `f64`.
+    /// `receiver.method(args)` on a float or integer type that the prelude gives no method of that
+    /// name.
     pub(super) fn number_method(
         &mut self,
         span: Span,
@@ -389,24 +685,55 @@ impl Checker<'_> {
         method: &ast::Ident,
         args: &[ast::Arg],
     ) -> Checked {
-        // An `i64` reaches here when the prelude gives it no method of the name.
-        let Some((op, params)) = self::method(ty, method.name.as_str()) else {
+        if is_shift_right_zero(ty, method.name.as_str()) {
+            if args.len() != 1 {
+                let d = DiagnosticKind::ArgumentCount {
+                    name: self.method_name(ty, method.name.as_str()),
+                    want: 1,
+                    found: args.len(),
+                    at: span,
+                };
+                return self.rejected(d.into(), args, Some(ty));
+            }
+            let labeled = self.labels(args);
+            let (rhs, mismatched) = self.operand(
+                &args[0].value,
+                Expectation::Required(Type::I64, Origin::ShiftAmount),
+            );
+            let kind =
+                unlabeled(receiver.and_then(|l| rhs.map(|r| (l, r))), labeled).map(|(lhs, rhs)| {
+                    let op = self.check_shift_amount(tir::BinaryOp::ShrZero, span, ty, &rhs);
+                    tir::ExprKind::Binary {
+                        op,
+                        lhs: Box::new(lhs),
+                        rhs: Box::new(rhs),
+                    }
+                });
+            return typed(span, ty, mismatched, kind);
+        }
+        let Some(&(op, _, params, param_ty, result_ty)) = METHODS
+            .iter()
+            .find(|(op, class, ..)| class.matches(ty) && op.name() == method.name.as_str())
+        else {
             if let Some(&reported) = self.rejected_methods.get(&method.name) {
                 return self.call_of_rejected_method(method, args, reported);
             }
             let owner = self.type_name(ty);
-            let names: Vec<&str> = if ty == Type::F64 {
-                METHODS.iter().map(|(op, _)| op.name()).collect()
-            } else {
-                self.prelude_method_names(ty)
-            };
+            let mut names: Vec<&str> = METHODS
+                .iter()
+                .filter(|(_, class, ..)| class.matches(ty))
+                .map(|(op, ..)| op.name())
+                .collect();
+            if ty.int_type().is_some_and(IntType::is_signed) {
+                names.push(SHIFT_RIGHT_ZERO);
+            }
+            if ty.is_int() {
+                names.extend(self.prelude_method_names(ty));
+            }
             let d = no_member(Definition::Method, owner, method, names);
             return self.rejected_lookup(d, method, args);
         };
-        let result = match op {
-            MathOp::IsNan | MathOp::IsFinite | MathOp::IsInfinite => Type::BOOL,
-            _ => Type::F64,
-        };
+        let result = result_ty.resolve(ty);
         if args.len() != params {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, method.name.as_str()),
@@ -417,11 +744,12 @@ impl Checker<'_> {
             return self.rejected(d.into(), args, Some(result));
         }
         let labeled = self.labels(args);
+        let want = param_ty.resolve(ty);
         // A mismatched operand is a failed one.
         let checked: Vec<_> = args
             .iter()
             .map(|arg| {
-                self.operand(&arg.value, Expectation::Required(ty, Origin::None))
+                self.operand(&arg.value, Expectation::Required(want, Origin::None))
                     .0
             })
             .collect();

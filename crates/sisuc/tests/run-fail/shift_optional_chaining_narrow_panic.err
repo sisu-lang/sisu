@@ -1,0 +1,1 @@
+sisu: panic at shift_optional_chaining_narrow_panic.sisu:11:5: shift amount 8 is out of range for u8

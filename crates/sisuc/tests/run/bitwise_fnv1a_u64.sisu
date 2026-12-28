@@ -1,0 +1,14 @@
+// GIVEN a 64-bit FNV-1a hash function over bytes using u64 wrapping_mul and xor
+// WHEN it hashes "a"
+// THEN it prints 12638187200555641996
+fn fnv1a(s: string) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325
+    for b in s.bytes() {
+        h = (h ^ u64(b)).wrapping_mul(0x100000001b3)
+    }
+    h
+}
+
+fn main() {
+    print(fnv1a("a"))
+}

@@ -1,0 +1,8 @@
+// GIVEN an i64 and a u8 shift amount
+// WHEN shifting left by the u8 value
+// THEN it reports E0032 naming i64 shift amount and exact widening help
+fn main() {
+    let n: i64 = 1
+    let b: u8 = 2
+    print(n << b)
+}

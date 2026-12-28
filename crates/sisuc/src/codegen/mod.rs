@@ -677,9 +677,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.checked("llvm.ssub.with.overflow", zero, operand, span)
             }
             UnaryOp::Not => self.builder.build_not(operand, "not").expect(POSITIONED),
-            UnaryOp::BitNot => {
-                unreachable!("bitwise operators are rejected by the checker until Task 2")
-            }
+            UnaryOp::BitNot => self.builder.build_not(operand, "bnot").expect(POSITIONED),
         }
         .into()
     }

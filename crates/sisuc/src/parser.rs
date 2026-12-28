@@ -376,6 +376,48 @@ fn infix_op(kind: &TokenKind) -> Option<(u8, Infix)> {
 /// The level of `**`, which binds as `*` does.
 const POWER_LEVEL: u8 = 8;
 
+/// Whether `e` has outer parentheses around its full operator span.
+fn is_parenthesized(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Coalesce { lhs, rhs, .. } => {
+            e.span != lhs.span.to(rhs.span)
+        }
+        ExprKind::Compare { operands, .. } => operands
+            .last()
+            .is_some_and(|last| e.span != operands[0].span.to(last.span)),
+        _ => false,
+    }
+}
+
+/// Whether `op` is a shift operator (`<<` or `>>`).
+fn is_shift(op: BinaryOp) -> bool {
+    matches!(op, BinaryOp::Shl | BinaryOp::Shr)
+}
+
+/// Whether `op` is an arithmetic binary operator (`+`, `-`, `*`, `/`, or `%`).
+fn is_arithmetic(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem
+    )
+}
+
+/// Whether an unparenthesized `inner` directly inside `outer` (`None` means `??`) requires
+/// parentheses.
+fn bitwise_mix_needs_parens(outer: Option<BinaryOp>, inner: Option<BinaryOp>) -> bool {
+    match (outer, inner) {
+        (Some(o), Some(i)) if o.is_bitwise() && i.is_bitwise() => {
+            (is_shift(o) && is_shift(i)) || o != i
+        }
+        (Some(o), Some(i)) => {
+            (o.is_bitwise() && is_arithmetic(i)) || (is_arithmetic(o) && i.is_bitwise())
+        }
+        (Some(o), None) => o.is_bitwise(),
+        (None, Some(i)) => i.is_bitwise(),
+        (None, None) => false,
+    }
+}
+
 /// Whether `e`, whose tokens are `tokens`, is a plain operand of a `**` that `.pow` can replace:
 /// a name, a float literal, a call, a field, a method call, an index, or anything in
 /// parentheses. The right side may be any literal too.
@@ -5029,16 +5071,15 @@ impl<'a> Parser<'a> {
         parsed
     }
 
-    /// An expression, or a range `a..b`, `a..=b`, `a..`, `..b`, `..=b` or `..`, which binds looser
-    /// than every operator. The checker reports a range where it is not allowed. `source` is the
-    /// source of a `for`: only there does another language's range, such as `0..<n`, have a fix.
+    /// Parses an expression, or a range `a..b`, `a..=b`, `a..`, `..b`, `..=b` or `..`, which
+    /// binds looser than every operator.
     fn range_expr(&mut self, source: bool) -> Result<Expr, Diagnostic> {
         self.descend()?;
         let base = self.depth;
         let start = if self.at_range_op() {
             None
         } else {
-            let start = self.binary(1)?;
+            let start = self.binary_top()?;
             if !self.at_range_op() {
                 return Ok(start);
             }
@@ -5053,9 +5094,9 @@ impl<'a> Parser<'a> {
             let Some(start) = start else {
                 // Nothing to write the fix from: the error is the operand that is missing.
                 self.pos = pos;
-                return self.binary(1);
+                return self.binary_top();
             };
-            let end = self.binary(1).ok().map(|end| end.span);
+            let end = self.binary_top().ok().map(|end| end.span);
             return Err(self.foreign_range(at, lt, Some(start.span), end, source));
         }
         // The range is the parent of its bounds: one level more, as an operator is.
@@ -5063,7 +5104,7 @@ impl<'a> Parser<'a> {
         self.reach(wrapped)?;
         self.depth = base.link();
         let end = if range_end_starts(&self.peek().kind, self.header) {
-            Some(self.binary(1)?)
+            Some(self.binary_top()?)
         } else {
             None
         };
@@ -5089,7 +5130,14 @@ impl<'a> Parser<'a> {
         matches!(self.peek().kind, TokenKind::DotDot | TokenKind::DotDotEq)
     }
 
-    /// Precedence climbing over levels 1 to 7; `min` is the lowest level to accept.
+    /// Runs `self.binary(1)` and checks its unparenthesized bitwise mixes once.
+    fn binary_top(&mut self) -> Result<Expr, Diagnostic> {
+        let expr = self.binary(1)?;
+        self.check_bitwise_mixes(&expr);
+        Ok(expr)
+    }
+
+    /// Precedence climbing over levels 1 to 8; `min` is the lowest level to accept.
     /// Each operator adds a level: `1 + 1 + 1` builds a tree that is as deep as it is long.
     fn binary(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         let base = self.depth;
@@ -5115,6 +5163,16 @@ impl<'a> Parser<'a> {
                 let wrapped = self.depth.link();
                 self.reach(wrapped)?;
                 let op_span = self.bump().span;
+                if level == 3
+                    && !is_parenthesized(&lhs)
+                    && let ExprKind::Compare {
+                        operands, op_spans, ..
+                    } = &lhs.kind
+                    && let (Some(last), Some(&left_cmp)) = (operands.last(), op_spans.last())
+                    && let Some(err) = self.comparison_bracket_error(last, left_cmp, op_span)
+                {
+                    return Err(err);
+                }
                 self.depth = base.link();
                 // `??` is right-associative: its right side starts at its own level.
                 let rhs = if matches!(op, Infix::Coalesce) {
@@ -5122,6 +5180,29 @@ impl<'a> Parser<'a> {
                 } else {
                     self.binary(level + 1)?
                 };
+                if level == 3 {
+                    if !is_parenthesized(&rhs)
+                        && let ExprKind::Compare {
+                            operands, op_spans, ..
+                        } = &rhs.kind
+                        && let (Some(first), Some(&right_cmp)) =
+                            (operands.first(), op_spans.first())
+                        && let Some(err) = self.comparison_bracket_error(first, op_span, right_cmp)
+                    {
+                        return Err(err);
+                    }
+                    if matches!(self.peek().kind, TokenKind::EqEq | TokenKind::NotEq) {
+                        if let Some(err) =
+                            self.comparison_bracket_error(&rhs, op_span, self.peek().span)
+                        {
+                            return Err(err);
+                        }
+                        return Err(DiagnosticKind::EqualityChain {
+                            at: self.peek().span,
+                        }
+                        .into());
+                    }
+                }
                 self.depth = self.depth.max(wrapped);
                 let span = lhs.span.to(rhs.span);
                 let (lhs_box, rhs_box) = (Box::new(lhs), Box::new(rhs));
@@ -5141,13 +5222,6 @@ impl<'a> Parser<'a> {
                         },
                     },
                 };
-                // Level 3 is non-associative: a second `==`/`!=` is an error, not a chain.
-                if level == 3 && matches!(self.peek().kind, TokenKind::EqEq | TokenKind::NotEq) {
-                    return Err(DiagnosticKind::EqualityChain {
-                        at: self.peek().span,
-                    }
-                    .into());
-                }
             } else {
                 return Ok(lhs);
             }
@@ -5177,7 +5251,7 @@ impl<'a> Parser<'a> {
         };
         // Not `expr`: `xs[0:1..2]` reads `1` and meets the `..` where the `]` should be.
         let end = if range_end_starts(&self.peek().kind, false) {
-            Some(self.binary(1)?)
+            Some(self.binary_top()?)
         } else {
             None
         };
@@ -5271,6 +5345,11 @@ impl<'a> Parser<'a> {
         let mut ops: Vec<CompareOp> = Vec::new();
         let mut op_spans: Vec<Span> = Vec::new();
         while let Some(op) = compare_op(&self.peek().kind) {
+            if let (Some(middle), Some(&left_cmp)) = (operands.last(), op_spans.last())
+                && let Some(err) = self.comparison_bracket_error(middle, left_cmp, self.peek().span)
+            {
+                return Err(err);
+            }
             if ops
                 .first()
                 .is_some_and(|first| first.is_less() != op.is_less())
@@ -5295,6 +5374,141 @@ impl<'a> Parser<'a> {
                 op_spans,
             },
         })
+    }
+
+    /// Returns `E0192` when `expr` is an unparenthesized bitwise binary operator flanked by
+    /// comparisons at `left_cmp` and `right_cmp`.
+    fn comparison_bracket_error(
+        &self,
+        expr: &Expr,
+        left_cmp: Span,
+        right_cmp: Span,
+    ) -> Option<Diagnostic> {
+        if is_parenthesized(expr) {
+            return None;
+        }
+        let ExprKind::Binary {
+            op,
+            op_span,
+            lhs,
+            rhs,
+        } = &expr.kind
+        else {
+            return None;
+        };
+        if !op.is_bitwise() {
+            return None;
+        }
+        let chained = matches!(
+            &lhs.kind,
+            ExprKind::Binary { op, .. } if op.is_bitwise() && !is_parenthesized(lhs)
+        ) || matches!(
+            &rhs.kind,
+            ExprKind::Binary { op, .. } if op.is_bitwise() && !is_parenthesized(rhs)
+        );
+        let detail =
+            if matches!(op, BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor) && !chained {
+                let lhs_text = self.line_text(lhs.span);
+                let rhs_text = self.line_text(rhs.span);
+                (!lhs_text.contains('\n') && !rhs_text.contains('\n'))
+                    .then(|| (lhs_text.into_owned(), rhs_text.into_owned()))
+            } else {
+                None
+            };
+        Some(
+            DiagnosticKind::NeedsParentheses {
+                at: *op_span,
+                form: diagnostic::NeedsParenthesesForm::BetweenComparisons {
+                    op: op.text(),
+                    left_cmp,
+                    right_cmp,
+                    detail,
+                },
+            }
+            .into(),
+        )
+    }
+
+    /// Checks every unparenthesized `Binary`, `Coalesce`, and `Compare` node under `expr` in one
+    /// linear pass, stopping at parenthesized subexpressions that `range_expr` already checked.
+    fn check_bitwise_mixes(&mut self, expr: &Expr) {
+        let mut stack = vec![expr];
+        while let Some(node) = stack.pop() {
+            match &node.kind {
+                ExprKind::Binary {
+                    op,
+                    op_span,
+                    lhs,
+                    rhs,
+                } => {
+                    self.record_bitwise_mix(Some(*op), *op_span, lhs, rhs);
+                    if !is_parenthesized(rhs) {
+                        stack.push(rhs);
+                    }
+                    if !is_parenthesized(lhs) {
+                        stack.push(lhs);
+                    }
+                }
+                ExprKind::Coalesce { op_span, lhs, rhs } => {
+                    self.record_bitwise_mix(None, *op_span, lhs, rhs);
+                    if !is_parenthesized(rhs) {
+                        stack.push(rhs);
+                    }
+                    if !is_parenthesized(lhs) {
+                        stack.push(lhs);
+                    }
+                }
+                ExprKind::Compare { operands, .. } => {
+                    for operand in operands.iter().rev() {
+                        if !is_parenthesized(operand) {
+                            stack.push(operand);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Records at most one `E0192` mix diagnostic for an outer `Binary` or `Coalesce` node.
+    fn record_bitwise_mix(
+        &mut self,
+        outer_op: Option<BinaryOp>,
+        outer_span: Span,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) {
+        let mut inner = Vec::new();
+        let mut two_shifts = false;
+        for child in [lhs, rhs] {
+            if is_parenthesized(child) {
+                continue;
+            }
+            let (inner_op, inner_span) = match &child.kind {
+                ExprKind::Binary { op, op_span, .. } => (Some(*op), *op_span),
+                ExprKind::Coalesce { op_span, .. } => (None, *op_span),
+                _ => continue,
+            };
+            if bitwise_mix_needs_parens(outer_op, inner_op) {
+                if outer_op.is_some_and(is_shift) && inner_op.is_some_and(is_shift) {
+                    two_shifts = true;
+                }
+                inner.push((inner_op.map_or("??", BinaryOp::text), inner_span));
+            }
+        }
+        if !inner.is_empty() {
+            self.recovered.push(
+                DiagnosticKind::NeedsParentheses {
+                    at: outer_span,
+                    form: diagnostic::NeedsParenthesesForm::Mix {
+                        outer: outer_op.map_or("??", BinaryOp::text),
+                        inner,
+                        two_shifts,
+                    },
+                }
+                .into(),
+            );
+        }
     }
 
     fn unary(&mut self) -> Result<Expr, Diagnostic> {
@@ -7894,7 +8108,7 @@ mod tests {
             "fn main() {\n    if a & b {}\n}",
             "fn main() {\n    return a | b\n}",
             "fn main() {\n    let c = a < b & !c\n}",
-            "fn main() {\n    let c = a + b | -c\n}",
+            "fn main() {\n    let c = (a + b) | -c\n}",
             "fn main() {\n    let c = a &\n        b\n}",
         ] {
             assert!(parsed(src).diagnostics.is_empty(), "{src}");

@@ -1,0 +1,24 @@
+// GIVEN top-level constants using every bitwise operator across widths
+// WHEN the program builds and prints each constant
+// THEN every constant matches run-time bitwise semantics
+const MASK = (1 << 40) - 1
+const AND = 0b1100 & 0b1010
+const OR = 0b01 | 0b10
+const XOR = 0b1100 ^ 0b1010
+const B: u8 = ~0b1010_0000
+const S: i8 = 1 << 7
+const SR: i8 = -16 >> 2
+const UR: u8 = 0b1010_0000 >> 4
+const U: u64 = 1 << 63
+
+fn main() {
+    print(MASK)
+    print(AND)
+    print(OR)
+    print(XOR)
+    print(B)
+    print(S)
+    print(SR)
+    print(UR)
+    print(U)
+}

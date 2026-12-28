@@ -194,6 +194,8 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0189](E0189.md) | error | `move self` in an interface requirement |
 | [E0190](E0190.md) | error | `NoCopy` where it has no meaning |
 | [E0191](E0191.md) | error | move-only type without `Display` |
+| [E0192](E0192.md) | error | bitwise operator needs parentheses |
+| [E0193](E0193.md) | error | shift amount out of range |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

@@ -463,7 +463,11 @@ fn evaluate(
             match op {
                 UnaryOp::Not => Constant::Bool(!operand.bool()),
                 UnaryOp::BitNot => {
-                    unreachable!("bitwise operators are rejected by the checker until Task 2")
+                    let int_ty =
+                        e.ty.int_type()
+                            .or_else(|| e.ty.holds_infer().then_some(IntType::I64))
+                            .expect("the checker should give `~` an integer type");
+                    Constant::Int(bit_not_int(operand.int(), int_ty), int_ty)
                 }
                 UnaryOp::Neg => match e.ty.float_type() {
                     Some(FloatType::F64) => Constant::Float(-operand.float(), FloatType::F64),
@@ -495,12 +499,38 @@ fn evaluate(
         },
         tir::ExprKind::Binary { op, lhs, rhs } => {
             let (l, r) = (evaluate(lhs, locals)?.int(), evaluate(rhs, locals)?.int());
-            if matches!(op, BinaryOp::Div | BinaryOp::Rem) && r == 0 {
-                return Err(panic(Panic::DivisionByZero));
-            }
             let int_ty =
                 e.ty.int_type()
                     .or_else(|| e.ty.holds_infer().then_some(IntType::I64));
+            if matches!(
+                op,
+                BinaryOp::Shl
+                    | BinaryOp::ShlUnchecked
+                    | BinaryOp::Shr
+                    | BinaryOp::ShrUnchecked
+                    | BinaryOp::ShrZero
+                    | BinaryOp::ShrZeroUnchecked
+            ) {
+                let int_ty = int_ty.expect("a shift should have an integer type");
+                let width = i128::from(int_ty.bytes() * 8);
+                if r < 0 || r >= width {
+                    return Err(DiagnosticKind::ShiftOutOfRange {
+                        at: rhs.span,
+                        amount: r,
+                        ty: int_ty.name(),
+                        max: u8::try_from(width - 1).expect("bit width should fit in u8"),
+                    }
+                    .into());
+                }
+                return Ok(Constant::Int(
+                    fold_int_binary(*op, l, r, int_ty)
+                        .expect("an in-range shift should always fold"),
+                    int_ty,
+                ));
+            }
+            if matches!(op, BinaryOp::Div | BinaryOp::Rem) && r == 0 {
+                return Err(panic(Panic::DivisionByZero));
+            }
             if let Some(int_ty) = int_ty
                 && int_ty.is_signed()
                 && matches!(op, BinaryOp::Div | BinaryOp::Rem)
@@ -515,6 +545,10 @@ fn evaluate(
                 BinaryOp::Mul => l.checked_mul(r),
                 BinaryOp::Div => l.checked_div(r),
                 BinaryOp::Rem => l.checked_rem(r),
+                BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
+                    let int_ty = int_ty.expect("a bitwise operator should have an integer type");
+                    fold_int_binary(*op, l, r, int_ty)
+                }
                 BinaryOp::AddUnchecked => {
                     unreachable!(
                         "the checker should step only a for loop's counter, never a constant"
@@ -522,6 +556,14 @@ fn evaluate(
                 }
                 BinaryOp::And | BinaryOp::Or => {
                     unreachable!("`&&` and `||` should take the arms above")
+                }
+                BinaryOp::Shl
+                | BinaryOp::ShlUnchecked
+                | BinaryOp::Shr
+                | BinaryOp::ShrUnchecked
+                | BinaryOp::ShrZero
+                | BinaryOp::ShrZeroUnchecked => {
+                    unreachable!("shifts should take the arm above")
                 }
             })?
         }
@@ -587,14 +629,86 @@ fn float_binary(op: BinaryOp, l: f64, r: f64) -> f64 {
         // The remainder has the sign of `l`, as LLVM's `frem` and C's `fmod`.
         BinaryOp::Rem => l % r,
         BinaryOp::AddUnchecked => unreachable!("the checker should step only `i64` counters"),
-        BinaryOp::And | BinaryOp::Or => {
-            unreachable!("`&&` and `||` should take the `bool` arms of `evaluate`")
+        BinaryOp::And
+        | BinaryOp::Or
+        | BinaryOp::BitAnd
+        | BinaryOp::BitOr
+        | BinaryOp::BitXor
+        | BinaryOp::Shl
+        | BinaryOp::ShlUnchecked
+        | BinaryOp::Shr
+        | BinaryOp::ShrUnchecked
+        | BinaryOp::ShrZero
+        | BinaryOp::ShrZeroUnchecked => {
+            unreachable!("non-float binary operators should not reach `float_binary`")
         }
     }
 }
 
+/// Inverts the bits of `value` within `int_ty`'s width.
+pub(super) fn bit_not_int(value: i128, int_ty: IntType) -> i128 {
+    wrap_int(!value, int_ty)
+}
+
+/// Folds a binary integer operation at `int_ty`'s exact width, returning `None` on overflow,
+/// division by zero, or an out-of-range shift amount.
+pub(super) fn fold_int_binary(op: BinaryOp, l: i128, r: i128, int_ty: IntType) -> Option<i128> {
+    let bits = int_ty.bytes() * 8;
+    let width = i128::from(bits);
+    let contains = |v: i128| int_ty.contains(v).then_some(v);
+    match op {
+        BinaryOp::Add | BinaryOp::AddUnchecked => l.checked_add(r).and_then(contains),
+        BinaryOp::Sub => l.checked_sub(r).and_then(contains),
+        BinaryOp::Mul => l.checked_mul(r).and_then(contains),
+        BinaryOp::Div => {
+            if r == 0 || (int_ty.is_signed() && l == int_ty.min() && r == -1) {
+                return None;
+            }
+            l.checked_div(r).and_then(contains)
+        }
+        BinaryOp::Rem => {
+            if r == 0 || (int_ty.is_signed() && l == int_ty.min() && r == -1) {
+                return None;
+            }
+            l.checked_rem(r).and_then(contains)
+        }
+        BinaryOp::BitAnd => Some(wrap_int(l & r, int_ty)),
+        BinaryOp::BitOr => Some(wrap_int(l | r, int_ty)),
+        BinaryOp::BitXor => Some(wrap_int(l ^ r, int_ty)),
+        BinaryOp::Shl | BinaryOp::ShlUnchecked => {
+            if r < 0 || r >= width {
+                return None;
+            }
+            Some(wrap_int(l << r, int_ty))
+        }
+        BinaryOp::Shr | BinaryOp::ShrUnchecked => {
+            if r < 0 || r >= width {
+                return None;
+            }
+            Some(wrap_int(wrap_int(l, int_ty) >> r, int_ty))
+        }
+        BinaryOp::ShrZero | BinaryOp::ShrZeroUnchecked => {
+            if r < 0 || r >= width {
+                return None;
+            }
+            let mask = (1_u128 << bits) - 1;
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "logical shift right operates on masked two's-complement bits"
+            )]
+            let low = (l as u128) & mask;
+            #[expect(
+                clippy::cast_possible_wrap,
+                reason = "target width is at most 64 bits, fitting in i128"
+            )]
+            Some(wrap_int((low >> r) as i128, int_ty))
+        }
+        BinaryOp::And | BinaryOp::Or => None,
+    }
+}
+
 /// Keeps the low bits of `value` for `to`, sign-extending when `to` is signed.
-fn wrap_int(value: i128, to: IntType) -> i128 {
+pub(super) fn wrap_int(value: i128, to: IntType) -> i128 {
     let bits = to.bytes() * 8;
     let mask = (1_u128 << bits) - 1;
     #[expect(

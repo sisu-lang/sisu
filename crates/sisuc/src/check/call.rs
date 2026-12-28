@@ -379,7 +379,7 @@ impl Checker<'_> {
             TypeKind::Array(_) if name.as_str() == "len" => {
                 return Some(Idiom::Built);
             }
-            _ if number::method(ty, name.as_str()).is_some() => return Some(Idiom::Built),
+            _ if number::has_method(ty, name.as_str()).is_some() => return Some(Idiom::Built),
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Array(_) | TypeKind::Int(_) => {}
             _ => return None,
         }
@@ -533,8 +533,8 @@ impl Checker<'_> {
     /// `receiver` is the receiver's type. For a number, whether the method takes them (see
     /// `number_arguments`). For an array: `len` takes none.
     fn idiom_arguments(&mut self, name: &str, receiver: Type, rest: &[ast::Arg]) -> bool {
-        if let Some((_, params)) = number::method(receiver, name) {
-            return self.number_arguments(receiver, params, rest);
+        if let Some((params, param_ty)) = number::has_method(receiver, name) {
+            return self.number_arguments(receiver, params, param_ty, rest);
         }
         self.stray(rest);
         rest.is_empty()
@@ -649,7 +649,9 @@ impl Checker<'_> {
             TypeKind::String => (string::METHODS.iter())
                 .find(|(method, _)| *method == name)
                 .map(|&(_, params)| params),
-            TypeKind::Float(_) => number::method(ty, name).map(|(_, params)| params),
+            TypeKind::Int(_) | TypeKind::Float(_) => {
+                number::has_method(ty, name).map(|(params, _)| params)
+            }
             _ => None,
         }
     }
@@ -1421,7 +1423,7 @@ impl Checker<'_> {
         };
         let arity = arity
             .map(|&(_, arity)| arity)
-            .or_else(|| number::method(ty, name).map(|(_, arity)| arity));
+            .or_else(|| number::has_method(ty, name).map(|(arity, _)| arity));
         self.refuse_method(receiver, (Some(ty), method), args, arity);
     }
 

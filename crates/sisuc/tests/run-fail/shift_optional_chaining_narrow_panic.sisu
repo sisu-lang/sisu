@@ -1,0 +1,13 @@
+// GIVEN an optional struct holding a `u8` field and dynamic amount 8
+// WHEN `p?.bits <<= n` runs
+// THEN it panics naming amount 8 and type u8 at the start of the place
+struct ByteBox {
+    bits: u8
+}
+
+fn main() {
+    let mut p: ByteBox? = ByteBox(bits: 1)
+    let n = 8
+    p?.bits <<= n
+    print(p?.bits ?? u8(0))
+}

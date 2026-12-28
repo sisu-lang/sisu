@@ -85,7 +85,7 @@ impl Checker<'_> {
             }
         }
         if let Some(ty) = type_of(&checked)
-            && (matches!(ty.kind(), TypeKind::Infer(_)) || self.is_open_local_assoc(ty))
+            && (self.table.is_open_var(ty) || self.is_open_local_assoc(ty))
         {
             let open_assoc = self.is_open_local_assoc(ty);
             let number = (!open_assoc)
@@ -556,17 +556,15 @@ impl Checker<'_> {
         (compound, read): (bool, Option<Checked>),
     ) -> Checked {
         if op.is_bitwise() {
-            drop(self.expr(lhs, Expectation::Poisoned));
-            drop(self.expr(rhs, Expectation::Poisoned));
-            let reported = self.error(DiagnosticKind::NoOperator {
-                ty: "integer".to_string(),
-                op: op.text().to_string(),
-                at: op_span,
-                leaf: None,
-                form: crate::diagnostic::NoOperatorForm::Operator { make: None },
-                needs: None,
-            });
-            return Err(Poisoned::untyped(reported));
+            return match op {
+                ast::BinaryOp::Shl | ast::BinaryOp::Shr => {
+                    self.shift_binary(span, (op, op_span), lhs, rhs, (compound, read))
+                }
+                ast::BinaryOp::BitAnd | ast::BinaryOp::BitOr | ast::BinaryOp::BitXor => {
+                    self.bitwise_binary(span, (op, op_span), lhs, rhs, expected, (compound, read))
+                }
+                _ => unreachable!("`is_bitwise` covers `&`, `|`, `^`, `<<`, and `>>`"),
+            };
         }
         let Some((tir_op, want)) = operator(op) else {
             return self.equal(span, (op == ast::BinaryOp::Ne, op_span), lhs, rhs);
@@ -2053,8 +2051,8 @@ pub(super) struct DeferredBinaryOp {
     pub(super) pending: super::infer::PendingWatches,
 }
 
-/// An arithmetic operator or unary `-` on open `Any` local operands whose type check and `+`
-/// string lowering wait for `with_table` write-back.
+/// An operator on open `Any` local operands. Type checking and `+` string lowering wait for
+/// `with_table` write-back.
 #[derive(Clone, Copy)]
 pub(super) enum DeferredOp {
     Binary {
@@ -2068,6 +2066,31 @@ pub(super) enum DeferredOp {
         operand_span: Span,
         ty: Type,
     },
+    BitNot {
+        operand_span: Span,
+        ty: Type,
+    },
+    Bitwise {
+        op: &'static str,
+        lhs_span: Span,
+        ty: Type,
+    },
+}
+
+/// Shift bound waiting for an open integer left operand to settle.
+#[derive(Clone, Copy)]
+enum ShiftBound {
+    Exact(i128),
+    Mask(i128),
+}
+
+/// Deferred shift range check or masked-shift elision queued for `with_table` write-back.
+#[derive(Clone, Copy)]
+pub(super) struct DeferredShift {
+    lhs_ty: Type,
+    shift_span: Span,
+    amount_span: Span,
+    bound: ShiftBound,
 }
 
 impl Checker<'_> {
@@ -2242,6 +2265,10 @@ impl Checker<'_> {
 
     /// Validates deferred arithmetic operators after `write_back_with_locals` and rewrites
     /// `Binary::Add` on settled `string` operands to `Concat`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates each deferred operator kind in one loop"
+    )]
     pub(super) fn finish_deferred_ops(
         &mut self,
         table: &super::infer::Table,
@@ -2314,6 +2341,54 @@ impl Checker<'_> {
                         self.diagnostics.error(d);
                     }
                 }
+                DeferredOp::BitNot { operand_span, ty } => {
+                    let resolved = self.normalize_concrete(table.default_open(ty));
+                    if resolved.holds_infer()
+                        || table.reported_open(ty)
+                        || table.first_conflict_in(ty).is_some()
+                    {
+                        continue;
+                    }
+                    if resolved.int_type().is_none() {
+                        let form = if resolved == Type::BOOL {
+                            crate::diagnostic::NoOperatorForm::BoolBitNot
+                        } else {
+                            crate::diagnostic::NoOperatorForm::Operator { make: None }
+                        };
+                        self.error(DiagnosticKind::NoOperator {
+                            ty: self.type_name(resolved),
+                            op: "~".to_string(),
+                            at: operand_span,
+                            leaf: None,
+                            form,
+                            needs: None,
+                        });
+                    }
+                }
+                DeferredOp::Bitwise { op, lhs_span, ty } => {
+                    let resolved = self.normalize_concrete(table.default_open(ty));
+                    if resolved.holds_infer()
+                        || table.reported_open(ty)
+                        || table.first_conflict_in(ty).is_some()
+                    {
+                        continue;
+                    }
+                    if resolved.int_type().is_none() {
+                        let form = if resolved == Type::BOOL && matches!(op, "&" | "|" | "^") {
+                            crate::diagnostic::NoOperatorForm::BoolBitwise { op }
+                        } else {
+                            crate::diagnostic::NoOperatorForm::Operator { make: None }
+                        };
+                        self.error(DiagnosticKind::NoOperator {
+                            ty: self.type_name(resolved),
+                            op: op.to_string(),
+                            at: lhs_span,
+                            leaf: None,
+                            form,
+                            needs: None,
+                        });
+                    }
+                }
             }
         }
         if need_concat {
@@ -2321,6 +2396,748 @@ impl Checker<'_> {
             super::reached("finish_deferred_ops");
             rewrite(&mut rewrite_string_add, &mut rewrite_string_compound);
         }
+    }
+
+    /// Evaluates `expr` as a compile-time integer constant using settled `IntType`s, memoized per
+    /// `Span` in `TableState::known_ints`.
+    pub(super) fn known_int(&mut self, expr: &tir::Expr) -> Option<(i128, IntType)> {
+        if let Some(&cached) = self.table_state.known_ints.get(&expr.span) {
+            return cached;
+        }
+        #[cfg(test)]
+        super::SHIFT_FOLD_STEPS.set(super::SHIFT_FOLD_STEPS.get() + 1);
+        let result = self.compute_known_int(expr);
+        if self
+            .table_state
+            .known_ints
+            .insert(expr.span, result)
+            .is_none()
+        {
+            self.table_state.known_int_log.push(expr.span);
+        }
+        result
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "lists every tir::ExprKind variant explicitly with no wildcard"
+    )]
+    fn compute_known_int(&mut self, expr: &tir::Expr) -> Option<(i128, IntType)> {
+        let int_ty = self.resolved(expr.ty).int_type()?;
+        match &expr.kind {
+            tir::ExprKind::Int(n) => int_ty.contains(*n).then_some((*n, int_ty)),
+            tir::ExprKind::Unary { op, operand } => {
+                let (v, _) = self.known_int(operand)?;
+                match op {
+                    tir::UnaryOp::Neg => {
+                        let neg = v.checked_neg()?;
+                        int_ty.contains(neg).then_some((neg, int_ty))
+                    }
+                    tir::UnaryOp::BitNot => Some((super::constant::bit_not_int(v, int_ty), int_ty)),
+                    tir::UnaryOp::Not => None,
+                }
+            }
+            tir::ExprKind::Binary { op, lhs, rhs } => {
+                let (l, _) = self.known_int(lhs)?;
+                let (r, _) = self.known_int(rhs)?;
+                super::constant::fold_int_binary(*op, l, r, int_ty).map(|v| (v, int_ty))
+            }
+            tir::ExprKind::Convert { operand, wrapping } => {
+                let v = match &operand.kind {
+                    tir::ExprKind::Char(c) => i128::from(u32::from(*c)),
+                    tir::ExprKind::Int(_)
+                    | tir::ExprKind::Float(_)
+                    | tir::ExprKind::Bool(_)
+                    | tir::ExprKind::Str(_)
+                    | tir::ExprKind::None
+                    | tir::ExprKind::Unit
+                    | tir::ExprKind::Local(_)
+                    | tir::ExprKind::Call { .. }
+                    | tir::ExprKind::InterfaceCall { .. }
+                    | tir::ExprKind::Variant { .. }
+                    | tir::ExprKind::Struct { .. }
+                    | tir::ExprKind::StructField { .. }
+                    | tir::ExprKind::Wrap(_)
+                    | tir::ExprKind::ToAny(_)
+                    | tir::ExprKind::DynCall { .. }
+                    | tir::ExprKind::Convert { .. }
+                    | tir::ExprKind::Print { .. }
+                    | tir::ExprKind::Dbg { .. }
+                    | tir::ExprKind::Panic(_)
+                    | tir::ExprKind::ReadLine
+                    | tir::ExprKind::ArrayLit(_)
+                    | tir::ExprKind::ArrayFill { .. }
+                    | tir::ExprKind::Index { .. }
+                    | tir::ExprKind::Slice { .. }
+                    | tir::ExprKind::Len(_)
+                    | tir::ExprKind::Chars(_)
+                    | tir::ExprKind::Bytes(_)
+                    | tir::ExprKind::Words(_)
+                    | tir::ExprKind::FromChars(_)
+                    | tir::ExprKind::Math { .. }
+                    | tir::ExprKind::Unary { .. }
+                    | tir::ExprKind::Move { .. }
+                    | tir::ExprKind::Binary { .. }
+                    | tir::ExprKind::Interpolate { .. }
+                    | tir::ExprKind::Concat { .. }
+                    | tir::ExprKind::Compare { .. }
+                    | tir::ExprKind::Equal { .. }
+                    | tir::ExprKind::If { .. }
+                    | tir::ExprKind::IfSome { .. }
+                    | tir::ExprKind::Match { .. }
+                    | tir::ExprKind::Loop { .. }
+                    | tir::ExprKind::Break { .. }
+                    | tir::ExprKind::Continue { .. }
+                    | tir::ExprKind::Return(_)
+                    | tir::ExprKind::Block(_)
+                    | tir::ExprKind::Pop { .. }
+                    | tir::ExprKind::MutCall { .. } => self.known_int(operand)?.0,
+                };
+                if *wrapping {
+                    Some((super::constant::wrap_int(v, int_ty), int_ty))
+                } else {
+                    int_ty.contains(v).then_some((v, int_ty))
+                }
+            }
+            tir::ExprKind::Float(_)
+            | tir::ExprKind::Bool(_)
+            | tir::ExprKind::Char(_)
+            | tir::ExprKind::Str(_)
+            | tir::ExprKind::None
+            | tir::ExprKind::Unit
+            | tir::ExprKind::Local(_)
+            | tir::ExprKind::Call { .. }
+            | tir::ExprKind::InterfaceCall { .. }
+            | tir::ExprKind::Variant { .. }
+            | tir::ExprKind::Struct { .. }
+            | tir::ExprKind::StructField { .. }
+            | tir::ExprKind::Wrap(_)
+            | tir::ExprKind::ToAny(_)
+            | tir::ExprKind::DynCall { .. }
+            | tir::ExprKind::Print { .. }
+            | tir::ExprKind::Dbg { .. }
+            | tir::ExprKind::Panic(_)
+            | tir::ExprKind::ReadLine
+            | tir::ExprKind::ArrayLit(_)
+            | tir::ExprKind::ArrayFill { .. }
+            | tir::ExprKind::Index { .. }
+            | tir::ExprKind::Slice { .. }
+            | tir::ExprKind::Len(_)
+            | tir::ExprKind::Chars(_)
+            | tir::ExprKind::Bytes(_)
+            | tir::ExprKind::Words(_)
+            | tir::ExprKind::FromChars(_)
+            | tir::ExprKind::Math { .. }
+            | tir::ExprKind::Move { .. }
+            | tir::ExprKind::Interpolate { .. }
+            | tir::ExprKind::Concat { .. }
+            | tir::ExprKind::Compare { .. }
+            | tir::ExprKind::Equal { .. }
+            | tir::ExprKind::If { .. }
+            | tir::ExprKind::IfSome { .. }
+            | tir::ExprKind::Match { .. }
+            | tir::ExprKind::Loop { .. }
+            | tir::ExprKind::Break { .. }
+            | tir::ExprKind::Continue { .. }
+            | tir::ExprKind::Return(_)
+            | tir::ExprKind::Block(_)
+            | tir::ExprKind::Pop { .. }
+            | tir::ExprKind::MutCall { .. } => None,
+        }
+    }
+
+    /// Returns the known constant mask `c` when `expr` is `e & c` or `c & e`.
+    fn known_mask(&mut self, expr: &tir::Expr) -> Option<i128> {
+        let tir::ExprKind::Binary {
+            op: tir::BinaryOp::BitAnd,
+            lhs,
+            rhs,
+        } = &expr.kind
+        else {
+            return None;
+        };
+        if let Some((c, _)) = self.known_int(rhs) {
+            return Some(c);
+        }
+        self.known_int(lhs).map(|(c, _)| c)
+    }
+
+    /// Checks a shift amount against `lhs_ty` and returns the unchecked shift variant when the
+    /// amount or mask is proven in range. Defers the decision when `lhs_ty` is still open.
+    pub(super) fn check_shift_amount(
+        &mut self,
+        base_op: tir::BinaryOp,
+        shift_span: Span,
+        lhs_ty: Type,
+        rhs: &tir::Expr,
+    ) -> tir::BinaryOp {
+        let unchecked = unchecked_shift(base_op);
+        let resolved_lhs = self.resolved(lhs_ty);
+        if let Some((amount, _)) = self.known_int(rhs) {
+            if let Some(int_ty) = resolved_lhs.int_type() {
+                let width = i128::from(int_ty.bytes() * 8);
+                if amount < 0 || amount >= width {
+                    self.error(DiagnosticKind::ShiftOutOfRange {
+                        at: rhs.span,
+                        amount,
+                        ty: int_ty.name(),
+                        max: u8::try_from(width - 1).expect("bit width should fit in u8"),
+                    });
+                    return base_op;
+                }
+                return unchecked;
+            }
+            if resolved_lhs.holds_infer() || self.is_open_local_assoc(resolved_lhs) {
+                self.table_state.deferred_shifts.push(DeferredShift {
+                    lhs_ty,
+                    shift_span,
+                    amount_span: rhs.span,
+                    bound: ShiftBound::Exact(amount),
+                });
+            }
+            return base_op;
+        }
+        if let Some(mask) = self.known_mask(rhs) {
+            if let Some(int_ty) = resolved_lhs.int_type() {
+                let width = i128::from(int_ty.bytes() * 8);
+                return if mask >= 0 && mask < width {
+                    unchecked
+                } else {
+                    base_op
+                };
+            }
+            if resolved_lhs.holds_infer() || self.is_open_local_assoc(resolved_lhs) {
+                self.table_state.deferred_shifts.push(DeferredShift {
+                    lhs_ty,
+                    shift_span,
+                    amount_span: rhs.span,
+                    bound: ShiftBound::Mask(mask),
+                });
+            }
+        }
+        base_op
+    }
+
+    /// Resolves deferred shift range checks and upgrades in-range open shifts to unchecked ops
+    /// across both `ExprKind::Binary` and `Stmt::Compound`.
+    pub(super) fn finish_deferred_shifts(
+        &mut self,
+        table: &super::infer::Table,
+        shifts: Vec<DeferredShift>,
+        rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr), &mut dyn FnMut(&mut tir::Stmt)),
+    ) {
+        let mut to_unchecked = rustc_hash::FxHashSet::default();
+        for entry in shifts {
+            if table.reported_open(entry.lhs_ty) || table.first_conflict_in(entry.lhs_ty).is_some()
+            {
+                continue;
+            }
+            let Some(int_ty) = self
+                .normalize_concrete(table.default_open(entry.lhs_ty))
+                .int_type()
+            else {
+                continue;
+            };
+            let width = i128::from(int_ty.bytes() * 8);
+            match entry.bound {
+                ShiftBound::Exact(amount) => {
+                    if amount < 0 || amount >= width {
+                        self.error(DiagnosticKind::ShiftOutOfRange {
+                            at: entry.amount_span,
+                            amount,
+                            ty: int_ty.name(),
+                            max: u8::try_from(width - 1).expect("bit width should fit in u8"),
+                        });
+                    } else {
+                        to_unchecked.insert(entry.shift_span);
+                    }
+                }
+                ShiftBound::Mask(mask) => {
+                    if mask >= 0 && mask < width {
+                        to_unchecked.insert(entry.shift_span);
+                    }
+                }
+            }
+        }
+        if !to_unchecked.is_empty() {
+            rewrite(
+                &mut |expr| upgrade_shift_expr(expr, &to_unchecked),
+                &mut |stmt| upgrade_shift_stmt(stmt, &to_unchecked),
+            );
+        }
+    }
+
+    /// Checks unary bitwise `~`.
+    pub(super) fn bit_not(
+        &mut self,
+        span: Span,
+        operand: &ast::Expr,
+        expected: Expectation,
+    ) -> Result<(Type, (Checked, bool)), Poisoned> {
+        let given = match expected.ty().and_then(Type::int_type) {
+            Some(int_ty) if matches!(operand.kind, ExprKind::Int { .. }) => {
+                Expectation::Required(int_ty.ty(), Origin::None)
+            }
+            _ => Expectation::Member,
+        };
+        let guide = expected
+            .ty()
+            .and_then(Type::int_type)
+            .map(|int_ty| (operand.span, int_ty.ty(), false));
+        let checked = self.with_pick_guide(guide, |c| c.value(operand, given));
+        let mut checked = self.refuse_unit(operand, checked);
+        match &mut checked {
+            Ok(value) => value.ty = self.resolved(value.ty),
+            Err(failed) => failed.ty = failed.ty.map(|ty| self.resolved(ty)),
+        }
+        if let Err(ref failed) = checked
+            && failed.ty.is_none()
+        {
+            return Err(checked.expect_err("matched Err above"));
+        }
+        if let Some(ty) = type_of(&checked)
+            && (self.table.is_open_var(ty) || self.is_open_local_assoc(ty))
+        {
+            let open_assoc = self.is_open_local_assoc(ty);
+            if self.table.first_conflict_in(ty).is_some() {
+                return Err(Poisoned::untyped(self.proof(span)));
+            }
+            let target = expected
+                .ty()
+                .filter(|_| !open_assoc)
+                .and_then(Type::int_type);
+            if let Some(int_ty) = target
+                && self.unify_use(ty, int_ty.ty(), operand.span).is_ok()
+            {
+                let ty = int_ty.ty();
+                match &mut checked {
+                    Ok(value) => value.ty = ty,
+                    Err(failed) => failed.ty = Some(ty),
+                }
+                return Ok((ty, (checked, false)));
+            }
+            let ty = if !open_assoc && self.table.default_open(ty) == Type::I64 {
+                self.table.narrow_to_integer(ty);
+                ty
+            } else if self.table.holds_local(ty) {
+                self.table_state.deferred_ops.push(DeferredOp::BitNot {
+                    operand_span: operand.span,
+                    ty,
+                });
+                ty
+            } else {
+                let int = self.table.fresh(Kind::Integer, span);
+                self.unify(ty, int);
+                int
+            };
+            let ty = self.close_number(ty, (span, span), expected)?;
+            return Ok((ty, (checked, false)));
+        }
+        let checked = self.close_open(checked, Expectation::None);
+        let Some(ty) = type_of(&checked) else {
+            return Err(checked.expect_err("failed operand should carry error"));
+        };
+        if ty.has_param() {
+            return Err(Poisoned::untyped(self.param_lacks(operand.span, ty, "~")));
+        }
+        if ty.int_type().is_some() {
+            return Ok((ty, (checked, false)));
+        }
+        let form = if ty == Type::BOOL
+            && !expected
+                .ty()
+                .is_some_and(|t| self.table.default_open(t).is_int())
+        {
+            crate::diagnostic::NoOperatorForm::BoolBitNot
+        } else {
+            crate::diagnostic::NoOperatorForm::Operator { make: None }
+        };
+        let reported = self.error(DiagnosticKind::NoOperator {
+            ty: self.type_name(ty),
+            op: "~".to_string(),
+            at: operand.span,
+            leaf: None,
+            form,
+            needs: None,
+        });
+        Err(Poisoned::untyped(reported))
+    }
+
+    /// Checks binary `&`, `|`, `^`, and compound `&=`, `|=`, `^=`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "implements the numbered operand precedence rules for bitwise ops in one place"
+    )]
+    fn bitwise_binary(
+        &mut self,
+        span: Span,
+        (op, op_span): (ast::BinaryOp, Span),
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        expected: Expectation,
+        (compound, read): (bool, Option<Checked>),
+    ) -> Checked {
+        let tir_op = match op {
+            ast::BinaryOp::BitAnd => tir::BinaryOp::BitAnd,
+            ast::BinaryOp::BitOr => tir::BinaryOp::BitOr,
+            ast::BinaryOp::BitXor => tir::BinaryOp::BitXor,
+            _ => unreachable!("only `&`, `|`, and `^` call `bitwise_binary`"),
+        };
+        let op_text = op.text();
+        let shown_op = if compound {
+            format!("{op_text}=")
+        } else {
+            op_text.to_string()
+        };
+        let l = match read {
+            Some(r) => r,
+            None => self.value(lhs, Expectation::Member),
+        };
+        let l = self.refuse_unit(lhs, l);
+        let l_ty_opt = type_of(&l).map(|t| self.resolved(t));
+        if compound
+            && let Some(l_ty) = l_ty_opt
+            && !l_ty.holds_infer()
+            && !self.is_open_local_assoc(l_ty)
+        {
+            if l_ty.has_param() {
+                drop(self.expr(rhs, Expectation::Poisoned));
+                return Err(Poisoned::untyped(
+                    self.param_lacks(lhs.span, l_ty, &shown_op),
+                ));
+            }
+            if l_ty.int_type().is_none() {
+                let r = self.value(rhs, Expectation::Poisoned);
+                let r = self.refuse_unit(rhs, r);
+                if let Err(ref failed) = r
+                    && failed.ty.is_none()
+                {
+                    return r;
+                }
+                if let Some(r_ty) = type_of(&r).filter(|t| t.has_param()) {
+                    return Err(Poisoned::untyped(
+                        self.param_lacks(rhs.span, r_ty, &shown_op),
+                    ));
+                }
+                let form = if l_ty == Type::BOOL {
+                    match op {
+                        ast::BinaryOp::BitAnd => crate::diagnostic::NoOperatorForm::BoolCompound {
+                            logical: "&&",
+                            place: self.source.quote(lhs.span),
+                        },
+                        ast::BinaryOp::BitOr => crate::diagnostic::NoOperatorForm::BoolCompound {
+                            logical: "||",
+                            place: self.source.quote(lhs.span),
+                        },
+                        ast::BinaryOp::BitXor => crate::diagnostic::NoOperatorForm::BoolCompoundXor,
+                        _ => unreachable!("only `&`, `|`, `^` call `bitwise_binary`"),
+                    }
+                } else {
+                    crate::diagnostic::NoOperatorForm::Operator { make: None }
+                };
+                let reported = self.error(DiagnosticKind::NoOperator {
+                    ty: self.type_name(l_ty),
+                    op: shown_op,
+                    at: lhs.span,
+                    leaf: None,
+                    form,
+                    needs: None,
+                });
+                return Err(Poisoned::untyped(reported));
+            }
+            let (r, r_mismatch) = self.operand(rhs, Expectation::Required(l_ty, Origin::None));
+            let kind = l
+                .and_then(|l| {
+                    r.map(|r| tir::ExprKind::Binary {
+                        op: tir_op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                    })
+                })
+                .map_err(|failed| failed.reported());
+            return typed(span, l_ty, r_mismatch, kind);
+        }
+        let r_expect = self.beside_closed(rhs, l_ty_opt);
+        let r = self.value(rhs, r_expect);
+        let r = self.refuse_unit(rhs, r);
+        let mut checked = [l, r];
+        if let Some(reported) = checked.iter().find_map(untyped) {
+            self.poison_open(&checked);
+            return Err(Poisoned::untyped(reported));
+        }
+        let pre: [Type; 2] = [
+            type_of(&checked[0]).map_or(Type::UNIT, |t| self.resolved(t)),
+            type_of(&checked[1]).map_or(Type::UNIT, |t| self.resolved(t)),
+        ];
+        if let Some((err_span, ty)) = [(lhs.span, pre[0]), (rhs.span, pre[1])]
+            .into_iter()
+            .find(|(_, ty)| ty.has_param())
+        {
+            self.poison_open(&checked);
+            return Err(Poisoned::untyped(self.param_lacks(err_span, ty, &shown_op)));
+        }
+        let pre_is_open_int: [bool; 2] = [
+            self.table.is_open_var(pre[0]) && self.table.default_open(pre[0]) == Type::I64,
+            self.table.is_open_var(pre[1]) && self.table.default_open(pre[1]) == Type::I64,
+        ];
+        if let Some(bool_span) = if pre[0] == Type::BOOL
+            && (pre[1] == Type::BOOL || pre[1].is_int() || pre_is_open_int[1])
+        {
+            Some(lhs.span)
+        } else if pre[1] == Type::BOOL && (pre[0].is_int() || pre_is_open_int[0]) {
+            Some(rhs.span)
+        } else {
+            None
+        } {
+            self.poison_open(&checked);
+            let form = if compound {
+                crate::diagnostic::NoOperatorForm::Operator { make: None }
+            } else {
+                crate::diagnostic::NoOperatorForm::BoolBitwise { op: op_text }
+            };
+            let reported = self.error(DiagnosticKind::NoOperator {
+                ty: "bool".to_string(),
+                op: shown_op,
+                at: bool_span,
+                leaf: None,
+                form,
+                needs: None,
+            });
+            return Err(Poisoned::untyped(reported));
+        }
+        let number = match expected {
+            Expectation::Required(ty, origin) if !compound && payload(ty).is_int() => {
+                Some((payload(ty), origin))
+            }
+            _ => None,
+        };
+        let form = if compound {
+            JoinForm::Compound { assigned: 0 }
+        } else {
+            JoinForm::Operator
+        };
+        let joined = self.join_operands(
+            form,
+            op_span,
+            (&[lhs, rhs], &mut checked),
+            number,
+            |c, _, own| {
+                if let Some((bad_span, bad_ty)) =
+                    if pre_is_open_int[0] && own[1].is_some_and(|t| !t.is_int()) {
+                        Some((rhs.span, own[1]?))
+                    } else if pre_is_open_int[1] && own[0].is_some_and(|t| !t.is_int()) {
+                        Some((lhs.span, own[0]?))
+                    } else {
+                        None
+                    }
+                {
+                    return Some(c.error(DiagnosticKind::NoOperator {
+                        ty: c.type_name(bad_ty),
+                        op: shown_op.clone(),
+                        at: bad_span,
+                        leaf: None,
+                        form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+                        needs: None,
+                    }));
+                }
+                None
+            },
+        );
+        let ty = match joined {
+            Ok(ty) => self.table.resolve(ty),
+            Err(reported) => {
+                self.poison_open(&checked);
+                return Err(Poisoned::untyped(reported));
+            }
+        };
+        let open_assoc = self.is_open_local_assoc(ty);
+        let ty = if open_assoc || self.table.is_open_var(ty) {
+            if self.table.first_conflict_in(ty).is_some() {
+                return Err(Poisoned::untyped(self.proof(op_span)));
+            }
+            if !open_assoc && self.table.default_open(ty) == Type::I64 {
+                self.table.narrow_to_integer(ty);
+                ty
+            } else if self.table.holds_local(ty) {
+                self.table_state.deferred_ops.push(DeferredOp::Bitwise {
+                    op: op_text,
+                    lhs_span: lhs.span,
+                    ty,
+                });
+                ty
+            } else {
+                let int = self.table.fresh(Kind::Integer, op_span);
+                let _ = self.unify(ty, int);
+                self.table.resolve(ty)
+            }
+        } else {
+            let closed = self.normalize_concrete(self.table.default_open(ty));
+            if closed.int_type().is_none() {
+                let bad_span = if !pre[0].is_int() && !pre_is_open_int[0] {
+                    lhs.span
+                } else if !pre[1].is_int() && !pre_is_open_int[1] {
+                    rhs.span
+                } else {
+                    lhs.span
+                };
+                self.poison_open(&checked);
+                let reported = self.error(DiagnosticKind::NoOperator {
+                    ty: self.type_name(closed),
+                    op: shown_op,
+                    at: bad_span,
+                    leaf: None,
+                    form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+                    needs: None,
+                });
+                return Err(Poisoned::untyped(reported));
+            }
+            closed
+        };
+        let out_ty = if open_assoc || ty.holds_infer() {
+            self.close_number(ty, (op_span, span), expected)?
+        } else {
+            ty
+        };
+        let [l, r] = checked;
+        let kind = l
+            .and_then(|l| {
+                r.map(|r| tir::ExprKind::Binary {
+                    op: tir_op,
+                    lhs: Box::new(l),
+                    rhs: Box::new(r),
+                })
+            })
+            .map_err(|failed| failed.reported());
+        typed(span, out_ty, false, kind)
+    }
+
+    /// Checks shift operators `<<`, `>>`, and compound `<<=`, `>>=`.
+    fn shift_binary(
+        &mut self,
+        span: Span,
+        (op, op_span): (ast::BinaryOp, Span),
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        (compound, read): (bool, Option<Checked>),
+    ) -> Checked {
+        let base_op = match op {
+            ast::BinaryOp::Shl => tir::BinaryOp::Shl,
+            ast::BinaryOp::Shr => tir::BinaryOp::Shr,
+            _ => unreachable!("only `<<` and `>>` call `shift_binary`"),
+        };
+        let shown_op = if compound {
+            format!("{}=", op.text())
+        } else {
+            op.text().to_string()
+        };
+        let l = match read {
+            Some(r) => r,
+            None => self.value(lhs, Expectation::Member),
+        };
+        let l = self.refuse_unit(lhs, l);
+        let l_ty_opt = type_of(&l).map(|t| self.resolved(t));
+        if let Some(l_ty) = l_ty_opt {
+            if l_ty.has_param() {
+                drop(self.expr(rhs, Expectation::Poisoned));
+                return Err(Poisoned::untyped(
+                    self.param_lacks(lhs.span, l_ty, &shown_op),
+                ));
+            }
+            if !l_ty.holds_infer() && !self.is_open_local_assoc(l_ty) && l_ty.int_type().is_none() {
+                let r = self.value(rhs, Expectation::Poisoned);
+                let r = self.refuse_unit(rhs, r);
+                if let Err(ref failed) = r
+                    && failed.ty.is_none()
+                {
+                    return r;
+                }
+                let reported = self.error(DiagnosticKind::NoOperator {
+                    ty: self.type_name(l_ty),
+                    op: shown_op,
+                    at: lhs.span,
+                    leaf: None,
+                    form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+                    needs: None,
+                });
+                return Err(Poisoned::untyped(reported));
+            }
+        }
+        let l_ty = l_ty_opt.map(|ty| {
+            let open_assoc = self.is_open_local_assoc(ty);
+            if open_assoc || self.table.is_open_var(ty) {
+                if !open_assoc && self.table.default_open(ty) == Type::I64 {
+                    self.table.narrow_to_integer(ty);
+                    ty
+                } else if self.table.holds_local(ty) {
+                    self.table_state.deferred_ops.push(DeferredOp::Bitwise {
+                        op: op.text(),
+                        lhs_span: lhs.span,
+                        ty,
+                    });
+                    ty
+                } else {
+                    let int = self.table.fresh(Kind::Integer, op_span);
+                    let _ = self.unify(ty, int);
+                    self.table.resolve(ty)
+                }
+            } else {
+                ty
+            }
+        });
+        let r = self.value(rhs, Expectation::Required(Type::I64, Origin::ShiftAmount));
+        let r = self.refuse_unit(rhs, r);
+        let (r, r_mismatch) = self.settled(
+            rhs,
+            r,
+            Expectation::Required(Type::I64, Origin::ShiftAmount),
+        );
+        if let Err(ref failed) = l
+            && failed.ty.is_none()
+        {
+            return l;
+        }
+        let Some(out_ty) = l_ty else {
+            return Err(l.expect_err("failed left operand should carry error"));
+        };
+        let kind = l
+            .and_then(|l| {
+                r.map(|r| {
+                    let final_op = self.check_shift_amount(base_op, span, l.ty, &r);
+                    tir::ExprKind::Binary {
+                        op: final_op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                    }
+                })
+            })
+            .map_err(|failed| failed.reported());
+        typed(span, out_ty, r_mismatch, kind)
+    }
+}
+
+fn unchecked_shift(op: tir::BinaryOp) -> tir::BinaryOp {
+    match op {
+        tir::BinaryOp::Shl => tir::BinaryOp::ShlUnchecked,
+        tir::BinaryOp::Shr => tir::BinaryOp::ShrUnchecked,
+        tir::BinaryOp::ShrZero => tir::BinaryOp::ShrZeroUnchecked,
+        other => other,
+    }
+}
+
+fn upgrade_shift_expr(expr: &mut tir::Expr, to_unchecked: &rustc_hash::FxHashSet<Span>) {
+    expr.each_child_mut(&mut |child| upgrade_shift_expr(child, to_unchecked));
+    if to_unchecked.contains(&expr.span)
+        && let tir::ExprKind::Binary { op, .. } = &mut expr.kind
+    {
+        *op = unchecked_shift(*op);
+    }
+}
+
+fn upgrade_shift_stmt(stmt: &mut tir::Stmt, to_unchecked: &rustc_hash::FxHashSet<Span>) {
+    if let tir::Stmt::Compound { op, span, .. } = stmt
+        && to_unchecked.contains(span)
+    {
+        *op = unchecked_shift(*op);
     }
 }
 

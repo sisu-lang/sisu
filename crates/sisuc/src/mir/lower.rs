@@ -2561,7 +2561,16 @@ impl<'a> Lowering<'a> {
                 | tir::BinaryOp::Sub
                 | tir::BinaryOp::Mul
                 | tir::BinaryOp::Div
-                | tir::BinaryOp::Rem => {
+                | tir::BinaryOp::Rem
+                | tir::BinaryOp::BitAnd
+                | tir::BinaryOp::BitOr
+                | tir::BinaryOp::BitXor
+                | tir::BinaryOp::Shl
+                | tir::BinaryOp::ShlUnchecked
+                | tir::BinaryOp::Shr
+                | tir::BinaryOp::ShrUnchecked
+                | tir::BinaryOp::ShrZero
+                | tir::BinaryOp::ShrZeroUnchecked => {
                     let [lhs, rhs] = self.pair(lhs, rhs)?;
                     Rvalue::Binary {
                         op: *op,
@@ -3739,7 +3748,12 @@ impl<'a> Lowering<'a> {
             lowering.goto(join);
         });
         let read = Self::indexed(&root, &steps);
-        let elem_ty = value.ty;
+        let elem_ty = read
+            .projections
+            .iter()
+            .fold(self.locals[read.local.0].ty, |ty, p| {
+                p.projected(self.program, ty)
+            });
         debug_assert!(
             !self.counted(elem_ty),
             "arithmetic compound write should hold an uncounted type"

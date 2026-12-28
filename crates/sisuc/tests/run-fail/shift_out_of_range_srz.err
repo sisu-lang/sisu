@@ -1,0 +1,1 @@
+sisu: panic at shift_out_of_range_srz.sisu:6:11: shift amount 64 is out of range for i64

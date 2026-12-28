@@ -1,0 +1,11 @@
+// GIVEN an unparenthesized bitwise expression with a multiline operand between comparisons
+// WHEN checked
+// THEN it reports E0192 with the fallback label
+fn main() {
+    let a = 1
+    let b = 2
+    print(a > {
+        let x = 0
+        x
+    } & b > 0)
+}

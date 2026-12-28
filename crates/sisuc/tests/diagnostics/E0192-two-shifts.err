@@ -1,0 +1,12 @@
+error[E0192]: two shifts need parentheses
+ --> E0192-two-shifts.sisu:8:18
+  |
+8 |     print(a << b >> c)
+  |             --   ^^ two shifts can group in two ways
+  |             |
+  |             shifted again after this `<<`
+  |
+  = help: add parentheses to show which runs first
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0192

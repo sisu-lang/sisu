@@ -708,6 +708,8 @@ thread_local! {
     /// How many steps of a struct path `try_unread`, `is_path`, `read_pushed`, `struct_walk` and
     /// `first_safe` have walked on this thread.
     pub(super) static PATH_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many `known_int` evaluations missed the per-table cache on this thread.
+    pub(super) static SHIFT_FOLD_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times `pushed_value` has been called on this thread.
     pub(crate) static PUSHED_VALUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many type parameter names have been indexed or looked up on this thread.
@@ -1017,6 +1019,13 @@ struct TableState {
     /// Arithmetic operators on open `Any` locals deferred until `write_back_with_locals` settles
     /// them.
     deferred_ops: Vec<operator::DeferredOp>,
+    /// Deferred shift-amount range checks and mask elisions waiting for an open integer receiver
+    /// to settle.
+    deferred_shifts: Vec<operator::DeferredShift>,
+    /// Memoized known integer constant evaluations keyed by expression span.
+    known_ints: FxHashMap<Span, Option<(i128, crate::number::IntType)>>,
+    /// Insertion log for `known_ints` so speculative rollbacks undo new entries in O(1) each.
+    known_int_log: Vec<Span>,
     /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
     /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
     /// it when it settles no type for the parameter (see `report_waiting_calls`). The key is
@@ -1061,6 +1070,8 @@ struct TableStateMark {
     deferred_prints: usize,
     deferred_formats: usize,
     deferred_ops: usize,
+    deferred_shifts: usize,
+    known_int_log: usize,
     use_conflicts: usize,
     conflict_appends: usize,
     write_targets: usize,
@@ -1084,6 +1095,8 @@ impl TableState {
             deferred_prints: self.deferred_prints.len(),
             deferred_formats: self.deferred_formats.len(),
             deferred_ops: self.deferred_ops.len(),
+            deferred_shifts: self.deferred_shifts.len(),
+            known_int_log: self.known_int_log.len(),
             use_conflicts: self.use_conflicts.len(),
             conflict_appends: self.conflict_appends.len(),
             write_targets: self.write_targets.len(),
@@ -1106,6 +1119,12 @@ impl TableState {
         self.deferred_prints.truncate(mark.deferred_prints);
         self.deferred_formats.truncate(mark.deferred_formats);
         self.deferred_ops.truncate(mark.deferred_ops);
+        self.deferred_shifts.truncate(mark.deferred_shifts);
+        while self.known_int_log.len() > mark.known_int_log {
+            if let Some(span) = self.known_int_log.pop() {
+                self.known_ints.remove(&span);
+            }
+        }
         while self.conflict_appends.len() > mark.conflict_appends {
             if let Some(id) = self.conflict_appends.pop()
                 && id < mark.use_conflicts
@@ -1853,6 +1872,10 @@ impl<'src> Checker<'src> {
     /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
     /// value of a constant call it. No other code takes the table, and each of them has its own
     /// variables.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "runs table write-back and deferred passes together"
+    )]
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_state = std::mem::take(&mut self.table_state);
@@ -1893,6 +1916,7 @@ impl<'src> Checker<'src> {
         let deferred_prints = std::mem::take(&mut self.table_state.deferred_prints);
         let deferred_formats = std::mem::take(&mut self.table_state.deferred_formats);
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
+        let deferred_shifts = std::mem::take(&mut self.table_state.deferred_shifts);
         if !table.is_empty() {
             let written = result.write_back_with_locals(&mut table, &mut self.body.state.locals);
             self.drain_waiting(written.waiting);
@@ -1914,6 +1938,12 @@ impl<'src> Checker<'src> {
             }
             if !deferred_ops.is_empty() {
                 self.finish_deferred_ops(&table, deferred_ops, |walk_expr, walk_stmt| {
+                    result.each_root_mut(&mut |e| walk_expr(e));
+                    result.each_stmt_mut(&mut |s| walk_stmt(s));
+                });
+            }
+            if !deferred_shifts.is_empty() {
+                self.finish_deferred_shifts(&table, deferred_shifts, |walk_expr, walk_stmt| {
                     result.each_root_mut(&mut |e| walk_expr(e));
                     result.each_stmt_mut(&mut |s| walk_stmt(s));
                 });
