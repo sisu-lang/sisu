@@ -56,6 +56,15 @@ enum Idiom {
 /// Failed `mut self` receiver check, boxed to keep `Result::Err` under clippy's size limit.
 pub(super) type FailedReceiver = Box<(Checked, Option<Reported>)>;
 
+/// Help text for unresolved `assert_eq` and `assert_ne` calls.
+fn assert_hint(name: &str) -> Option<&'static str> {
+    match name {
+        "assert_eq" => Some("Sisu uses `assert(a == b)` and prints both values on failure"),
+        "assert_ne" => Some("Sisu uses `assert(a != b)` and prints both values on failure"),
+        _ => None,
+    }
+}
+
 impl Checker<'_> {
     /// `callee(args)`, which `site` writes with its type arguments.
     pub(super) fn call(&mut self, span: Span, site: Site<'_>, args: &[ast::Arg]) -> Checked {
@@ -274,10 +283,17 @@ impl Checker<'_> {
         let at = names::Site::new(Position::Callee, false);
         let kind = self
             .wrong_kind(callee.name, callee.span, at, answer)
-            .unwrap_or_else(|| DiagnosticKind::FunctionNotFound {
-                name: callee.name.to_string(),
-                at: callee.span,
-                suggestion: self.function_suggestion(callee),
+            .unwrap_or_else(|| {
+                let hint = assert_hint(callee.name.as_str());
+                DiagnosticKind::FunctionNotFound {
+                    name: callee.name.to_string(),
+                    at: callee.span,
+                    suggestion: hint
+                        .is_none()
+                        .then(|| self.function_suggestion(callee))
+                        .flatten(),
+                    hint,
+                }
             });
         let reported = self.error(kind);
         // No `labels`: the name may have meant a class, whose constructor takes them.
@@ -1302,6 +1318,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, "to_string"),
                 want: 0,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
@@ -1367,6 +1384,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, method.name.as_str()),
                 want: 1,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
@@ -1629,6 +1647,7 @@ impl Checker<'_> {
             None => self.error(DiagnosticKind::ArgumentCount {
                 name,
                 want,
+                want_max: None,
                 found: args.len(),
                 at: span,
             }),

@@ -662,6 +662,13 @@ pub(crate) enum Terminator {
         message: Operand,
         span: Span,
     },
+    /// Fails an `assert` (or comparison `assert` when `sides` is `Some`). Never returns.
+    AssertPanic {
+        at: Span,
+        text: Arc<str>,
+        message: Option<Operand>,
+        sides: Option<(Operand, Operand)>,
+    },
     Unreachable,
 }
 
@@ -681,9 +688,10 @@ impl Terminator {
             Terminator::SwitchValue {
                 arms, otherwise, ..
             } => ([None, None], &[], arms.as_slice(), *otherwise),
-            Terminator::Return(_) | Terminator::Panic { .. } | Terminator::Unreachable => {
-                ([None, None], &[], &[], None)
-            }
+            Terminator::Return(_)
+            | Terminator::Panic { .. }
+            | Terminator::AssertPanic { .. }
+            | Terminator::Unreachable => ([None, None], &[], &[], None),
         };
         fixed
             .into_iter()

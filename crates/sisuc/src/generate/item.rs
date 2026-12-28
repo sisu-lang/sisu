@@ -1946,6 +1946,17 @@ impl Gen<'_> {
             "let _ = Choice.One(rank_a) == Choice.One(rank_b)",
             "let _ = [rank_a].contains(rank_b)",
             "let _ = rank_a.eq(rank_b) || rank_a.less(rank_b)",
+            "assert(true)",
+            "assert(true, \"ok\")",
+            "assert(1 == 1)",
+            "assert(1 != 2)",
+            "assert(1 < 2)",
+            "assert(1 <= 1)",
+            "assert(2 > 1)",
+            "assert(2 >= 2)",
+            "assert(rank_m != None)",
+            "assert(rank_a == rank_a)",
+            "assert(rank_a < rank_b)",
         ] {
             calls.push(line);
         }

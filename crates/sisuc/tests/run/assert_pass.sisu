@@ -1,0 +1,32 @@
+// GIVEN a passing `assert` with a panicking message, a `unit` comparison, and written `Eq` and `Ord`
+// WHEN the program runs
+// THEN it exits 0 without panicking and prints `ok`
+class Tag: Eq, Ord {
+    text: string
+    fn eq(self, other: Tag) -> bool {
+        self.text == other.text
+    }
+    fn less(self, other: Tag) -> bool {
+        self.text < other.text
+    }
+}
+
+fn boom() -> string {
+    panic("evaluated")
+}
+
+fn nothing() {}
+
+fn main() {
+    assert(true, boom())
+    assert(nothing() == nothing())
+    let a = Tag(text: "alpha")
+    let b = Tag(text: "beta")
+    assert(a == Tag(text: "alpha"))
+    assert(a < b)
+    assert(b > a)
+    assert(a <= b)
+    assert(b >= a)
+    assert(a != b)
+    print("ok")
+}

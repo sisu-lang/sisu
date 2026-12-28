@@ -1537,6 +1537,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Print { .. }
         | tir::ExprKind::Dbg { .. }
         | tir::ExprKind::Panic(_)
+        | tir::ExprKind::Assert { .. }
         | tir::ExprKind::ReadLine
         | tir::ExprKind::ArrayLit(_)
         | tir::ExprKind::ArrayFill { .. }
@@ -1707,7 +1708,8 @@ pub(super) fn array_branches(
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
-            | tir::ExprKind::MutCall { .. } => ArrayBranches::Clean,
+            | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Assert { .. } => ArrayBranches::Clean,
         }
     })
 }

@@ -289,6 +289,15 @@ fn terminator(term: &Terminator, read: &mut impl FnMut(LocalId)) {
         | Terminator::SwitchValue { operand: op, .. }
         | Terminator::Return(Some(op))
         | Terminator::Panic { message: op, .. } => operand(op, read),
+        Terminator::AssertPanic { message, sides, .. } => {
+            if let Some(op) = message {
+                operand(op, read);
+            }
+            if let Some((lhs, rhs)) = sides {
+                operand(lhs, read);
+                operand(rhs, read);
+            }
+        }
         Terminator::IfPresent { optional, .. } => read(*optional),
         Terminator::SwitchTag { place, .. } | Terminator::TestPresent { place, .. } => {
             self::place(place, read);

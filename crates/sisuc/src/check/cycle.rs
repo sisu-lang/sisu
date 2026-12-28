@@ -1526,6 +1526,13 @@ impl Checker<'_> {
                         let shown = shown.get_or_insert_with(|| self.shown_params());
                         self.dbg_show(&mut graph, shown, holder, operand.ty, e.span);
                     }
+                    tir::ExprKind::Assert {
+                        kind: tir::AssertKind::Compare { ref lhs, .. },
+                        ..
+                    } => {
+                        let shown = shown.get_or_insert_with(|| self.shown_params());
+                        self.dbg_show(&mut graph, shown, holder, lhs.ty, e.span);
+                    }
                     tir::ExprKind::ToAny(ref operand) => {
                         #[cfg(test)]
                         super::reached("an any conversion in a generic function");
@@ -1649,6 +1656,26 @@ impl Checker<'_> {
                     (e.span, e.span),
                     Some(Written::Op("dbg")),
                 );
+            }
+            tir::ExprKind::Assert {
+                kind: tir::AssertKind::Compare { op, ref lhs, .. },
+                ..
+            } => {
+                graph.operator(
+                    holder,
+                    lhs.ty,
+                    self.lang.display,
+                    (e.span, e.span),
+                    Some(Written::Op("assert")),
+                );
+                let iface = match op {
+                    tir::AssertCompareOp::Eq | tir::AssertCompareOp::Ne => self.lang.eq,
+                    tir::AssertCompareOp::Lt
+                    | tir::AssertCompareOp::Le
+                    | tir::AssertCompareOp::Gt
+                    | tir::AssertCompareOp::Ge => self.lang.ord,
+                };
+                graph.operator(holder, lhs.ty, iface, (e.span, e.span), None);
             }
             _ => {}
         }

@@ -1,0 +1,10 @@
+error[E0052]: cannot find function `assert_eq`
+ --> E0052-assert-eq.sisu:5:5
+  |
+5 |     assert_eq(1, 2)
+  |     ^^^^^^^^^
+  |
+  = help: Sisu uses `assert(a == b)` and prints both values on failure
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0052

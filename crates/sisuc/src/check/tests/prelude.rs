@@ -2542,3 +2542,108 @@ fn integer_constant_before_less_than_should_report_e0137() {
         "fn h(_b: bool) {}\nfn main() {\n    let x: i32 = 1\n    h(i32.max < x, x > (1))\n}\n";
     codes(src, &[(Code::TypeArguments, (4, 7))]);
 }
+
+#[test]
+fn assert_should_check_arguments_never_const_and_hints() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        ("one bool", "fn main() { assert(true) }", &[]),
+        ("two args", "fn main() { assert(1 < 2, \"ordered\") }", &[]),
+        (
+            "optional no W0015",
+            "fn main() { let o: i64? = None; assert(o == None) }",
+            &[],
+        ),
+        (
+            "zero args",
+            "fn main() { assert() }",
+            &[(Code::ArgumentCount, (1, 13))],
+        ),
+        (
+            "three args",
+            "fn main() { assert(true, \"a\", \"b\") }",
+            &[(Code::ArgumentCount, (1, 13))],
+        ),
+        (
+            "labeled arg",
+            "fn main() { assert(cond: true) }",
+            &[(Code::LabeledArgument, (1, 20))],
+        ),
+        (
+            "mut arg",
+            "fn main() { let mut b = true; assert(mut b) }",
+            &[(Code::MutMarkerNotMut, (1, 38))],
+        ),
+        (
+            "non-bool condition",
+            "fn main() { assert(1) }",
+            &[(Code::Mismatch, (1, 20))],
+        ),
+        (
+            "non-string message",
+            "fn main() { assert(true, 42) }",
+            &[(Code::Mismatch, (1, 26))],
+        ),
+        (
+            "never condition",
+            "fn main() { assert(panic(\"x\")) }",
+            &[(Code::NoValue, (1, 20))],
+        ),
+        (
+            "never message",
+            "fn main() { assert(false, panic(\"x\")) }",
+            &[(Code::NoValue, (1, 27))],
+        ),
+        (
+            "in const",
+            "const X = assert(true)\nfn main() {}",
+            &[(Code::ConstantNotKnown, (1, 11))],
+        ),
+        (
+            "assert_eq hint",
+            "fn main() { assert_eq(1, 2) }",
+            &[(Code::FunctionNotFound, (1, 13))],
+        ),
+        (
+            "assert_ne hint",
+            "fn main() { assert_ne(1, 2) }",
+            &[(Code::FunctionNotFound, (1, 13))],
+        ),
+    ];
+    for &(row, src, expected) in rows {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+fn assert_name_should_reject_top_level_shadowing_and_allow_locals() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "top-level fn",
+            "fn assert(x: bool) {}\nfn main() {}",
+            &[(Code::DefinedTwice, (1, 4))],
+        ),
+        (
+            "top-level struct",
+            "struct assert { x: i64 }\nfn main() {}",
+            &[(Code::DefinedTwice, (1, 8))],
+        ),
+        (
+            "top-level enum",
+            "enum assert { A }\nfn main() {}",
+            &[(Code::DefinedTwice, (1, 6))],
+        ),
+        (
+            "top-level const",
+            "const assert = 1\nfn main() {}",
+            &[(Code::DefinedTwice, (1, 7))],
+        ),
+        (
+            "local and field",
+            "struct S { assert: i64 }\nfn main() { let assert = S(assert: 1); print(assert.assert) }",
+            &[],
+        ),
+    ];
+    for &(row, src, expected) in rows {
+        codes_row(row, src, expected);
+    }
+}

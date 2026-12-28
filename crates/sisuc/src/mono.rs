@@ -22,10 +22,10 @@ use crate::lang::{self, Cx, Dispatch};
 use crate::payload_limit;
 use crate::source::Span;
 use crate::tir::{
-    Align, AnyLayout, AnyTable, Arm, Block, ChoicePlace, Class, ClassId, CompareOp, Conformance,
-    Conformances, Enum, EnumId, Expr, ExprKind, Field, FuncId, Function, InterfaceId, Local, Node,
-    PatternKind, Place, Program, Stmt, Struct, StructId, Type, TypeArgs, TypeKind, head_of,
-    layout_types,
+    Align, AnyLayout, AnyTable, Arm, AssertCompareDispatch, AssertCompareOp, AssertKind, Block,
+    ChoicePlace, Class, ClassId, CompareOp, Conformance, Conformances, Enum, EnumId, Expr,
+    ExprKind, Field, FuncId, Function, InterfaceId, Local, Node, PatternKind, Place, Program, Stmt,
+    Struct, StructId, Type, TypeArgs, TypeKind, head_of, layout_types,
 };
 use crate::types::{Head, SharedMemo, write_args_with, write_method_with, write_type};
 
@@ -1935,6 +1935,51 @@ impl Mono {
                     self.walk(ty, self.out.lang.display, true);
                 }
             }
+            K::Assert {
+                kind:
+                    AssertKind::Compare {
+                        op,
+                        dispatch,
+                        lhs,
+                        rhs,
+                    },
+                ..
+            } => {
+                let ty = self.subst(lhs.ty, args);
+                if self.failed() {
+                    return;
+                }
+                let none_presence = matches!(lhs.kind, K::None) || matches!(rhs.kind, K::None);
+                if none_presence {
+                    let none_on_left = matches!(lhs.kind, K::None);
+                    let negated = *op == AssertCompareOp::Ne;
+                    *dispatch = AssertCompareDispatch::NonePresence {
+                        negated,
+                        none_on_left,
+                    };
+                } else {
+                    let is_eq = matches!(op, AssertCompareOp::Eq | AssertCompareOp::Ne);
+                    let iface = if is_eq {
+                        self.out.lang.eq
+                    } else {
+                        self.out.lang.ord
+                    };
+                    match self.dispatch(ty, iface) {
+                        Some(Dispatch::Method { func, types }) => {
+                            *dispatch = AssertCompareDispatch::Method { func, types };
+                        }
+                        Some(Dispatch::Generated) | None => {
+                            *dispatch = AssertCompareDispatch::Generated;
+                            if is_eq {
+                                self.walk(ty, self.out.lang.eq, false);
+                            }
+                        }
+                    }
+                }
+                if prints_by_helper(ty) {
+                    self.walk(ty, self.out.lang.display, true);
+                }
+            }
             K::Interpolate { parts, formats } => {
                 for format in &mut *formats {
                     if self.failed() {
@@ -2168,6 +2213,31 @@ impl Mono {
                 ..
             }
             | K::Return(Some(operand)) => self.expr(operand, args),
+            K::Assert { kind, message, .. } => {
+                match kind {
+                    AssertKind::Bool(cond) => self.expr(cond, args),
+                    AssertKind::Compare {
+                        dispatch, lhs, rhs, ..
+                    } => {
+                        if let AssertCompareDispatch::Method { func, types } = dispatch {
+                            let resolved = self.subst_args(*types, args);
+                            if self.failed() {
+                                return;
+                            }
+                            *func = self.function_id(*func, resolved);
+                            *types = TypeArgs::NONE;
+                            if self.failed() {
+                                return;
+                            }
+                        }
+                        self.expr(lhs, args);
+                        self.expr(rhs, args);
+                    }
+                }
+                if let Some(message) = message {
+                    self.expr(message, args);
+                }
+            }
             K::ArrayFill { value: a, len: b }
             | K::Index { base: a, index: b }
             | K::Binary { lhs: a, rhs: b, .. }

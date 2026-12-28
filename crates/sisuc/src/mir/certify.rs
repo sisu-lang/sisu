@@ -943,6 +943,15 @@ pub(super) fn terminator<'a>(
         Terminator::Return(Some(op)) | Terminator::Panic { message: op, .. } => {
             consumed(op, lowered, f);
         }
+        Terminator::AssertPanic { message, sides, .. } => {
+            if let Some(op) = message {
+                consumed(op, lowered, f);
+            }
+            if let Some((lhs, rhs)) = sides {
+                operand(lhs, lowered, f);
+                operand(rhs, lowered, f);
+            }
+        }
         Terminator::IfPresent { optional, .. } => f(*optional, Effect::Read, None),
         // A presence test reads in place too, and sets no state on either edge.
         Terminator::SwitchTag { place, .. } | Terminator::TestPresent { place, .. } => {

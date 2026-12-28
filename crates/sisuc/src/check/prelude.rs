@@ -16,7 +16,7 @@ use crate::symbol::Symbol;
 use crate::tir::{self, Stream, Type, TypeKind};
 
 /// The prelude's names.
-pub(super) const PRELUDE: &[&str] = &["print", "eprint", "panic", "read_line", "dbg"];
+pub(super) const PRELUDE: &[&str] = &["print", "eprint", "panic", "read_line", "dbg", "assert"];
 
 /// Whether the prelude function `name` takes arguments: only `read_line` takes none.
 pub(super) fn takes_arguments(name: &str) -> bool {
@@ -43,6 +43,7 @@ impl Checker<'_> {
             "dbg" => Some(self.dbg(span, args, expected)),
             // The panic is the callee's, not the parentheses' around the call.
             "panic" => Some(self.panic(Span::new(callee.span.start(), span.end()), args)),
+            "assert" => Some(self.assert_call(Span::new(callee.span.start(), span.end()), args)),
             "read_line" => Some(self.read_line(span, args)),
             _ => None,
         }
@@ -241,6 +242,62 @@ impl Checker<'_> {
         }
     }
 
+    /// `assert(condition)` or `assert(condition, message)`, of type `unit`.
+    fn assert_call(&mut self, span: Span, args: &[ast::Arg]) -> Checked {
+        let labeled = self.labels(args);
+        if !matches!(args.len(), 1 | 2) {
+            let reported = self.error(DiagnosticKind::ArgumentCount {
+                name: "assert".to_string(),
+                want: 1,
+                want_max: Some(2),
+                found: args.len(),
+                at: span,
+            });
+            self.stray(args);
+            return Err(Poisoned::typed(Type::UNIT, reported));
+        }
+        self.refuse_mut(args, Callee::Unnamed(&"assert"));
+        let cond_arg = &args[0].value;
+        let kind = match &cond_arg.kind {
+            ast::ExprKind::Binary {
+                op: op @ (ast::BinaryOp::Eq | ast::BinaryOp::Ne),
+                op_span,
+                lhs,
+                rhs,
+            } => self.equal_for_assert(
+                cond_arg.span,
+                (*op == ast::BinaryOp::Ne, *op_span),
+                lhs,
+                rhs,
+            ),
+            ast::ExprKind::Compare { operands, ops } if operands.len() == 2 && ops.len() == 1 => {
+                self.compare_for_assert(cond_arg.span, operands, ops)
+            }
+            _ => self
+                .expect(cond_arg, Expectation::Required(Type::BOOL, Origin::None))
+                .map(|expr| tir::AssertKind::Bool(Box::new(expr))),
+        };
+        let message = match args.get(1) {
+            Some(arg) => match self.message(&arg.value) {
+                Ok(msg) => Ok(Some(Box::new(msg))),
+                Err(failed) => Err(failed),
+            },
+            None => Ok(None),
+        };
+        let text = normalize_assert_text(self.source.text(cond_arg.span));
+        let checked = match (kind, message, labeled) {
+            (Ok(kind), Ok(message), None) => Ok(tir::ExprKind::Assert {
+                at: span,
+                text,
+                kind,
+                message,
+            }),
+            (Err(failed), _, _) | (_, Err(failed), _) => Err(failed.reported()),
+            (_, _, Some(reported)) => Err(reported),
+        };
+        typed(span, Type::UNIT, false, checked)
+    }
+
     /// `panic(message)`, which never finishes.
     fn panic(&mut self, span: Span, args: &[ast::Arg]) -> Checked {
         self.body.exits += 1;
@@ -302,6 +359,7 @@ impl Checker<'_> {
         let reported = self.error(DiagnosticKind::ArgumentCount {
             name: name.to_string(),
             want,
+            want_max: None,
             found: args.len(),
             at: span,
         });
@@ -337,4 +395,86 @@ impl Checker<'_> {
 fn panics(span: Span, labeled: Option<Reported>, message: Checked) -> Checked {
     let kind = unlabeled(message, labeled).map(|message| tir::ExprKind::Panic(Box::new(message)));
     typed(span, Type::NEVER, false, kind)
+}
+
+/// Peels outer balanced grouping parentheses from `raw` and collapses line breaks outside string
+/// and character literals (with adjacent horizontal whitespace) into one space.
+fn normalize_assert_text(raw: &str) -> Arc<str> {
+    let mut s = raw.trim();
+    while s.starts_with('(') && s.ends_with(')') && wrapped_in_parens(s) {
+        s = s[1..s.len() - 1].trim();
+    }
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut seg_start = 0;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            i += 1;
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'\n' || b == b'\r' {
+            out.push_str(&s[seg_start..i]);
+            // Trim horizontal whitespace already emitted immediately before the line break.
+            while out.ends_with([' ', '\t']) {
+                out.pop();
+            }
+            out.push(' ');
+            while i < bytes.len() && matches!(bytes[i], b'\n' | b'\r' | b' ' | b'\t') {
+                i += 1;
+            }
+            seg_start = i;
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&s[seg_start..]);
+    Arc::from(out)
+}
+
+/// Whether the opening `(` at byte 0 of `s` matches the closing `)` at the end of `s`.
+fn wrapped_in_parens(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i + 1 == bytes.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }

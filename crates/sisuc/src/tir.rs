@@ -712,6 +712,50 @@ impl fmt::Display for Format {
     }
 }
 
+/// A comparison operator in a 2-operand `assert` condition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssertCompareOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl AssertCompareOp {
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            AssertCompareOp::Eq => "==",
+            AssertCompareOp::Ne => "!=",
+            AssertCompareOp::Lt => "<",
+            AssertCompareOp::Le => "<=",
+            AssertCompareOp::Gt => ">",
+            AssertCompareOp::Ge => ">=",
+        }
+    }
+}
+
+/// How a 2-operand comparison inside `assert` is dispatched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssertCompareDispatch {
+    Generated,
+    NonePresence { negated: bool, none_on_left: bool },
+    Method { func: FuncId, types: TypeArgs },
+}
+
+/// The condition inside `ExprKind::Assert`.
+#[derive(Clone, Debug)]
+pub(crate) enum AssertKind {
+    Bool(Box<Expr>),
+    Compare {
+        op: AssertCompareOp,
+        dispatch: AssertCompareDispatch,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum ExprKind {
     Int(i128),
@@ -807,6 +851,14 @@ pub(crate) enum ExprKind {
     },
     /// `panic(message)`, of type `never`; its span starts where the panic reports.
     Panic(Box<Expr>),
+    /// `assert(cond)` or `assert(cond, message)`, of type `unit`. `at` is the call span and
+    /// `text` is the normalized condition source.
+    Assert {
+        at: Span,
+        text: Arc<str>,
+        kind: AssertKind,
+        message: Option<Box<Expr>>,
+    },
     /// `read_line()`, of type `string?`.
     ReadLine,
     /// `[a, b]`.
@@ -1254,6 +1306,13 @@ impl ExprKind {
             // A panic ends the process, so nothing before it needs binding for a release.
             | ExprKind::Panic(operand)
             | ExprKind::Unary { operand, .. } => operand.exits(),
+            ExprKind::Assert { kind, message, .. } => {
+                let cond_exits = match kind {
+                    AssertKind::Bool(cond) => cond.exits(),
+                    AssertKind::Compare { lhs, rhs, .. } => lhs.exits() || rhs.exits(),
+                };
+                cond_exits || message.as_ref().is_some_and(|m| m.exits())
+            }
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
@@ -1355,6 +1414,18 @@ impl Expr {
                 ..
             }
             | ExprKind::Return(Some(operand)) => f(operand),
+            ExprKind::Assert { kind, message, .. } => {
+                match kind {
+                    AssertKind::Bool(cond) => f(cond),
+                    AssertKind::Compare { lhs, rhs, .. } => {
+                        f(lhs);
+                        f(rhs);
+                    }
+                }
+                if let Some(message) = message {
+                    f(message);
+                }
+            }
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
@@ -1535,6 +1606,7 @@ impl Expr {
             | ExprKind::Print { .. }
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
+            | ExprKind::Assert { .. }
             | ExprKind::ReadLine
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }
@@ -1659,6 +1731,10 @@ pub(crate) enum Node<'a> {
 
 impl Expr {
     /// Visits `self` and every nested statement, expression and pattern, outermost first.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per node kind keeps the visitor in one place"
+    )]
     pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         use ExprKind as K;
         f(Node::Expr(self));
@@ -1701,6 +1777,18 @@ impl Expr {
             | K::Unary { operand: e, .. }
             | K::Break { value: Some(e), .. }
             | K::Return(Some(e)) => e.visit_nodes(f),
+            K::Assert { kind, message, .. } => {
+                match kind {
+                    AssertKind::Bool(cond) => cond.visit_nodes(f),
+                    AssertKind::Compare { lhs, rhs, .. } => {
+                        lhs.visit_nodes(f);
+                        rhs.visit_nodes(f);
+                    }
+                }
+                if let Some(message) = message {
+                    message.visit_nodes(f);
+                }
+            }
             K::ArrayFill { value: a, len: b }
             | K::Index { base: a, index: b }
             | K::Binary { lhs: a, rhs: b, .. }
@@ -2044,6 +2132,30 @@ impl Printer<'_> {
             ExprKind::Print { stream, operand } => self.unary(f, stream.name(), operand),
             ExprKind::Dbg { text, operand, .. } => self.unary(f, &format!("dbg {text:?}"), operand),
             ExprKind::Panic(message) => self.unary(f, "panic", message),
+            ExprKind::Assert {
+                text,
+                kind,
+                message,
+                ..
+            } => {
+                match kind {
+                    AssertKind::Bool(cond) => {
+                        write!(f, "(assert {text:?} ")?;
+                        self.expr(f, cond)?;
+                    }
+                    AssertKind::Compare { op, lhs, rhs, .. } => {
+                        write!(f, "(assert-cmp {} {text:?} ", op.text())?;
+                        self.expr(f, lhs)?;
+                        f.write_str(" ")?;
+                        self.expr(f, rhs)?;
+                    }
+                }
+                if let Some(message) = message {
+                    f.write_str(" ")?;
+                    self.expr(f, message)?;
+                }
+                f.write_str(")")
+            }
             ExprKind::ReadLine => f.write_str("(read_line)"),
             ExprKind::ArrayLit(elements) => self.list(f, format_args!("array"), elements),
             ExprKind::ArrayFill { value, len } => self.binary(f, "array-fill", value, len),
@@ -4085,6 +4197,29 @@ mod tests {
                 1,
             ),
             (ExprKind::Panic(n(1)), 1),
+            (
+                ExprKind::Assert {
+                    at: Span::new(0, 0),
+                    text: "x".into(),
+                    kind: AssertKind::Bool(n(1)),
+                    message: None,
+                },
+                1,
+            ),
+            (
+                ExprKind::Assert {
+                    at: Span::new(0, 0),
+                    text: "x".into(),
+                    kind: AssertKind::Compare {
+                        op: AssertCompareOp::Eq,
+                        dispatch: AssertCompareDispatch::Generated,
+                        lhs: n(1),
+                        rhs: n(2),
+                    },
+                    message: Some(n(3)),
+                },
+                3,
+            ),
             (
                 ExprKind::Unary {
                     op: UnaryOp::Neg,

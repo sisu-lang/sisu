@@ -103,6 +103,7 @@ impl Checker<'_> {
             let error = self.error(DiagnosticKind::ArgumentCount {
                 name: self.method_name(array, "get"),
                 want: 1,
+                want_max: None,
                 found: args.len(),
                 at: span,
             });
@@ -232,6 +233,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(Type::STRING, "get"),
                 want: 1,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };

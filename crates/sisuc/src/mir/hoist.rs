@@ -364,6 +364,15 @@ impl Walk {
             | Terminator::Panic {
                 message: operand, ..
             } => self.operand(operand),
+            Terminator::AssertPanic { message, sides, .. } => {
+                if let Some(op) = message {
+                    self.operand(op);
+                }
+                if let Some((lhs, rhs)) = sides {
+                    self.operand(lhs);
+                    self.operand(rhs);
+                }
+            }
             Terminator::Goto(_)
             | Terminator::IfPresent { .. }
             | Terminator::SwitchTag { .. }

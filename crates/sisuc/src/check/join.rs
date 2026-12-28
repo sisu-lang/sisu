@@ -3193,7 +3193,8 @@ impl Checker<'_> {
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
-            | ExprKind::MutCall { .. } => None,
+            | ExprKind::MutCall { .. }
+            | ExprKind::Assert { .. } => None,
         }
     }
 
@@ -3522,6 +3523,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::Compare { .. }
         | ExprKind::Equal { .. }
         | ExprKind::Is { .. }
+        | ExprKind::Assert { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. }
         | ExprKind::Return(_)

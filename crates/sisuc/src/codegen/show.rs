@@ -173,6 +173,75 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.release(text, Type::STRING);
     }
 
+    /// Formats a value for an assertion failure using `quoted = true` and `Mode::Dbg`, with
+    /// 80-column pretty layout when `prints_by_helper(ty)` holds.
+    fn format_assert_value(&self, ty: Type, value: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
+        let sink = self.buffer_sink();
+        if prints_by_helper(ty) {
+            let pretty = self.sink_slot();
+            self.show_call("sisu_show_pretty", &[pretty.into(), sink.into()]);
+            self.show_value(pretty, ty, value, true, Mode::Dbg);
+            self.show_call("sisu_show_pretty_finish", &[pretty.into()]);
+        } else {
+            self.show_value(sink, ty, value, true, Mode::Dbg);
+        }
+        self.finish_buffer_sink(sink)
+    }
+
+    /// Emits a call to `sisu_panic_assert` or `sisu_panic_assert_cmp`, followed by `unreachable`.
+    pub(super) fn panic_assert(
+        &self,
+        at: Span,
+        text: &str,
+        message: Option<BasicValueEnum<'ctx>>,
+        sides: Option<((BasicValueEnum<'ctx>, Type), (BasicValueEnum<'ctx>, Type))>,
+    ) {
+        let (at_ptr, at_len) = self.report_site(at);
+        let (expr_ptr, expr_len) = self.text(text);
+        let (msg_ptr, msg_len) = match message {
+            Some(msg) => (self.value_data(msg), self.value_len(msg)),
+            None => (
+                self.context.ptr_type(AddressSpace::default()).const_null(),
+                self.context.i64_type().const_zero(),
+            ),
+        };
+        match sides {
+            None => {
+                self.call(
+                    self.panic_assert,
+                    &[
+                        at_ptr.into(),
+                        at_len.into(),
+                        expr_ptr.into(),
+                        expr_len.into(),
+                        msg_ptr.into(),
+                        msg_len.into(),
+                    ],
+                );
+            }
+            Some(((lhs, lhs_ty), (rhs, rhs_ty))) => {
+                let left = self.format_assert_value(lhs_ty, lhs);
+                let right = self.format_assert_value(rhs_ty, rhs);
+                self.call(
+                    self.panic_assert_cmp,
+                    &[
+                        at_ptr.into(),
+                        at_len.into(),
+                        expr_ptr.into(),
+                        expr_len.into(),
+                        msg_ptr.into(),
+                        msg_len.into(),
+                        self.value_data(left).into(),
+                        self.value_len(left).into(),
+                        self.value_data(right).into(),
+                        self.value_len(right).into(),
+                    ],
+                );
+            }
+        }
+        self.builder.build_unreachable().expect(POSITIONED);
+    }
+
     /// Whether a value of `ty` holds a class with no written `to_string`: `ty` is one, or an
     /// array, an optional or an enum payload, at any depth, is. Only such a type is written
     /// differently by `dbg`.

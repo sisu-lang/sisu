@@ -1038,6 +1038,7 @@ pub(crate) enum DiagnosticKind {
         name: String,
         at: Span,
         suggestion: Option<Suggestion>,
+        hint: Option<&'static str>,
     },
     /// A call at `at` of `name`, which is `what` and no function: a binding, a constant, a type
     /// parameter or an associated type.
@@ -1046,10 +1047,12 @@ pub(crate) enum DiagnosticKind {
         what: &'static str,
         at: Span,
     },
-    /// A call at `at` of `name`, which takes `want` arguments, with `found`.
+    /// A call at `at` of `name`, which takes `want` arguments (or `want..=want_max` when
+    /// `want_max` is `Some`), with `found`.
     ArgumentCount {
         name: String,
         want: usize,
+        want_max: Option<usize>,
         found: usize,
         at: Span,
     },
@@ -6120,26 +6123,35 @@ impl From<DiagnosticKind> for Diagnostic {
                 name,
                 at,
                 suggestion,
-            } => similar(
-                Diagnostic::coded(code, at, format!("cannot find function `{name}`")),
-                at,
-                suggestion,
-            ),
+                hint,
+            } => {
+                let d = similar(
+                    Diagnostic::coded(code, at, format!("cannot find function `{name}`")),
+                    at,
+                    suggestion,
+                );
+                match hint {
+                    Some(help) => d.with_help(help),
+                    None => d,
+                }
+            }
             DiagnosticKind::NotAFunction { name, what, at } => {
                 Diagnostic::coded(code, at, format!("`{name}` is {what}, not a function"))
             }
             DiagnosticKind::ArgumentCount {
                 name,
                 want,
+                want_max,
                 found,
                 at,
             } => {
-                let plural = if want == 1 { "" } else { "s" };
-                Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`{name}` takes {want} argument{plural}, found {found}"),
-                )
+                let message = if let Some(max) = want_max {
+                    format!("`{name}` takes {want} or {max} arguments, found {found}")
+                } else {
+                    let plural = if want == 1 { "" } else { "s" };
+                    format!("`{name}` takes {want} argument{plural}, found {found}")
+                };
+                Diagnostic::coded(code, at, message)
             }
             DiagnosticKind::AlreadyConverted {
                 value,

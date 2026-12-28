@@ -481,6 +481,7 @@ fn exits_of(function: &Function) -> Vec<Exit> {
                 | Terminator::TestPresent { .. }
                 | Terminator::SwitchValue { .. }
                 | Terminator::Panic { .. }
+                | Terminator::AssertPanic { .. }
                 | Terminator::Unreachable => break Exit::Other,
             }
         };

@@ -150,6 +150,8 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         let panic_bounds = abi::declare(&module, abi::row("sisu_panic_bounds"));
         let panic_range = abi::declare(&module, abi::row("sisu_panic_range"));
         let panic_message = abi::declare(&module, abi::row("sisu_panic_message"));
+        let panic_assert = abi::declare(&module, abi::row("sisu_panic_assert"));
+        let panic_assert_cmp = abi::declare(&module, abi::row("sisu_panic_assert_cmp"));
         // Declared only with the checks, so that a plain build's module stays as it was.
         let rc_fault = rc_checks.then(|| abi::declare(&module, abi::row("sisu_rc_fault")));
         let tbaa_root = context.metadata_node(&[context.metadata_string("sisu").into()]);
@@ -164,6 +166,8 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             panic_bounds,
             panic_range,
             panic_message,
+            panic_assert,
+            panic_assert_cmp,
             rc_retain,
             rc_fault,
             tbaa_kind: context.get_kind_id("tbaa"),
@@ -433,6 +437,8 @@ struct Codegen<'ctx, 'src> {
     panic_bounds: FunctionValue<'ctx>,
     panic_range: FunctionValue<'ctx>,
     panic_message: FunctionValue<'ctx>,
+    panic_assert: FunctionValue<'ctx>,
+    panic_assert_cmp: FunctionValue<'ctx>,
     /// `@sisu_rc.retain`, shared by every counted object type except `string`.
     rc_retain: FunctionValue<'ctx>,
     /// `sisu_rc_fault(kind)`, declared only with the RC checks: `Some` turns them on.
@@ -1156,6 +1162,18 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             Terminator::Panic { message, span } => {
                 self.panic_value(self.operand(message).0, *span);
+            }
+            Terminator::AssertPanic {
+                at,
+                text,
+                message,
+                sides,
+            } => {
+                let message = message.as_ref().map(|op| self.operand(op).0);
+                let sides = sides
+                    .as_ref()
+                    .map(|(lhs, rhs)| (self.operand(lhs), self.operand(rhs)));
+                self.panic_assert(*at, text, message, sides);
             }
             Terminator::Unreachable => self.trap(),
         }

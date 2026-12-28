@@ -345,6 +345,95 @@ pub unsafe extern "C" fn sisu_panic_message(
     exit_with_panic(format_args!("sisu: panic at {at}: {msg}"))
 }
 
+/// Indents continuation lines after `\n` by 9 spaces so they align under `  left:  ` / `  right: `.
+fn indent_after_newlines(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\n') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(text.replace('\n', "\n         "))
+}
+
+/// Prints a plain assertion failure panic to standard error and exits with code 101.
+///
+/// # Safety
+///
+/// - `at`/`at_len` and `expr`/`expr_len` each meet the contract of [`sisu_panic`].
+/// - `msg` is either null (meaning no custom message) or meets the contract of [`sisu_panic`]
+///   with `msg_len`.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_panic_assert(
+    at: *const u8,
+    at_len: usize,
+    expr: *const u8,
+    expr_len: usize,
+    msg: *const u8,
+    msg_len: usize,
+) -> ! {
+    // SAFETY: the caller upholds the `# Safety` contract above for `at` and `expr`.
+    let at = unsafe { raw_text(at, at_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above for `expr`.
+    let expr = unsafe { raw_text(expr, expr_len) };
+    if msg.is_null() {
+        exit_with_panic(format_args!(
+            "sisu: panic at {at}: assertion failed: {expr}"
+        ))
+    }
+    // SAFETY: `msg` is non-null, so the caller upholds the `# Safety` contract for `msg`.
+    let msg = unsafe { raw_text(msg, msg_len) };
+    exit_with_panic(format_args!("sisu: panic at {at}: assertion failed: {msg}"))
+}
+
+/// Prints a comparison assertion failure panic to standard error and exits with code 101.
+///
+/// # Safety
+///
+/// - `at`/`at_len`, `expr`/`expr_len`, `left`/`left_len`, and `right`/`right_len` each meet the
+///   contract of [`sisu_panic`].
+/// - `msg` is either null (meaning no custom message) or meets the contract of [`sisu_panic`]
+///   with `msg_len`.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_panic_assert_cmp(
+    at: *const u8,
+    at_len: usize,
+    expr: *const u8,
+    expr_len: usize,
+    msg: *const u8,
+    msg_len: usize,
+    left: *const u8,
+    left_len: usize,
+    right: *const u8,
+    right_len: usize,
+) -> ! {
+    // SAFETY: the caller upholds the `# Safety` contract above for `at`, `expr`, `left`, `right`.
+    let at = unsafe { raw_text(at, at_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above for `expr`.
+    let expr = unsafe { raw_text(expr, expr_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above for `left`.
+    let left = unsafe { raw_text(left, left_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above for `right`.
+    let right = unsafe { raw_text(right, right_len) };
+    let left = indent_after_newlines(&left);
+    let right = indent_after_newlines(&right);
+    if msg.is_null() {
+        exit_with_panic(format_args!(
+            "sisu: panic at {at}: assertion failed: {expr}\n  left:  {left}\n  right: {right}"
+        ))
+    }
+    // SAFETY: `msg` is non-null, so the caller upholds the `# Safety` contract for `msg`.
+    let msg = unsafe { raw_text(msg, msg_len) };
+    exit_with_panic(format_args!(
+        "sisu: panic at {at}: assertion failed: {msg} ({expr})\n  left:  {left}\n  right: {right}"
+    ))
+}
+
 /// Prints `sisu: panic at <msg>: index <index> out of bounds for length <length>` to
 /// standard error and exits with code 101. Generated code calls this for a failed array
 /// index check; `msg` is the source location of the index expression.
@@ -1571,5 +1660,14 @@ mod tests {
         }
         let invalid = invalid.wait_with_output().expect("child should finish");
         assert_eq!(invalid.status.signal(), Some(6), "{:?}", invalid.status);
+    }
+
+    #[test]
+    fn indent_after_newlines_should_indent_continuations_by_nine_spaces() {
+        assert_eq!(super::indent_after_newlines("single"), "single");
+        assert_eq!(
+            super::indent_after_newlines("a\nb\nc"),
+            "a\n         b\n         c"
+        );
     }
 }

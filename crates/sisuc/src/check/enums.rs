@@ -622,6 +622,7 @@ impl Checker<'_> {
                 None => self.error(DiagnosticKind::ArgumentCount {
                     name: path.to_string(),
                     want,
+                    want_max: None,
                     found: args.len(),
                     at: span,
                 }),

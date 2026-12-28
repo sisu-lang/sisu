@@ -5005,7 +5005,8 @@ impl Checker<'_> {
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
-            | tir::ExprKind::MutCall { .. } => false,
+            | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Assert { .. } => false,
         })
     }
 
@@ -6070,7 +6071,8 @@ impl Checker<'_> {
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
-            | tir::ExprKind::MutCall { .. } => {}
+            | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Assert { .. } => {}
         });
     }
 

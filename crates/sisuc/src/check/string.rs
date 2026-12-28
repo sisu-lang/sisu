@@ -514,6 +514,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(Type::STRING, method.name.as_str()),
                 want: 0,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
@@ -577,6 +578,7 @@ impl Checker<'_> {
             let reported = self.error(DiagnosticKind::ArgumentCount {
                 name: to.to_string(),
                 want: 1,
+                want_max: None,
                 found: args.len(),
                 at: span,
             });

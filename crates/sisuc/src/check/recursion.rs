@@ -111,6 +111,33 @@ impl Walk {
             | ExprKind::Words(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Unary { operand, .. } => self.walk(operand, open, calls),
+            ExprKind::Assert { kind, message, .. } => {
+                let cond = match kind {
+                    tir::AssertKind::Bool(cond) => self.walk(cond, open, calls),
+                    tir::AssertKind::Compare {
+                        dispatch, lhs, rhs, ..
+                    } => {
+                        let first = self.walk(lhs, open, calls);
+                        let second = self.walk(rhs, open, calls);
+                        let cmp = first.then(second);
+                        match dispatch {
+                            tir::AssertCompareDispatch::Method { func, .. } => {
+                                if *func == self.id {
+                                    cmp.then(Flow::RECURSE)
+                                } else {
+                                    cmp
+                                }
+                            }
+                            tir::AssertCompareDispatch::Generated
+                            | tir::AssertCompareDispatch::NonePresence { .. } => cmp,
+                        }
+                    }
+                };
+                match message {
+                    Some(msg) => cond.then(self.walk(msg, open, calls).or(Flow::PASS)),
+                    None => cond,
+                }
+            }
             ExprKind::Binary {
                 op: BinaryOp::And | BinaryOp::Or,
                 lhs,

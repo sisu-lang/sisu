@@ -691,6 +691,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, name),
                 want: arity,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };

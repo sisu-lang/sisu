@@ -6186,7 +6186,8 @@ impl Checker<'_> {
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
-            | ExprKind::MutCall { .. } => {
+            | ExprKind::MutCall { .. }
+            | ExprKind::Assert { .. } => {
                 let resolved = self.table.resolve(expr.ty);
                 if seen.insert(resolved) {
                     out.push(resolved);

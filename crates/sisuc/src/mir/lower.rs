@@ -1083,6 +1083,14 @@ impl<'a> Lowering<'a> {
                 });
                 return None;
             }
+            ExprKind::Assert {
+                at,
+                text,
+                kind,
+                message,
+            } => {
+                return self.assert_expr(*at, text, kind, message.as_deref());
+            }
             ExprKind::ReadLine => Rvalue::ReadLine,
             ExprKind::ArrayLit(elements) => {
                 Rvalue::ArrayLit(self.placed_operands(&elements.iter().collect::<Vec<_>>())?)
@@ -1352,6 +1360,173 @@ impl<'a> Lowering<'a> {
             )),
             None => Some(Some(result)),
         }
+    }
+
+    /// Lowers `assert(cond)` or `assert(cond, message)` with a cold failure block and lazy
+    /// message evaluation.
+    fn assert_expr(
+        &mut self,
+        at: Span,
+        text: &Arc<str>,
+        kind: &tir::AssertKind,
+        message: Option<&Expr>,
+    ) -> Lowered {
+        let (cond, sides, drop_temps) = match kind {
+            tir::AssertKind::Bool(cond_expr) => {
+                let cond = self.operand(cond_expr)?;
+                (cond, None, None)
+            }
+            tir::AssertKind::Compare {
+                op,
+                dispatch,
+                lhs,
+                rhs,
+            } => {
+                let l = self
+                    .into(lhs, None)?
+                    .unwrap_or_else(|| self.unit_temp(lhs.ty));
+                let r = self
+                    .into(rhs, None)?
+                    .unwrap_or_else(|| self.unit_temp(rhs.ty));
+                let cond_local = self.eval_assert_compare(*op, *dispatch, lhs.ty, l, r, at);
+                (
+                    Operand::Read(whole(cond_local)),
+                    Some((Operand::Read(whole(l)), Operand::Read(whole(r)))),
+                    Some((l, r)),
+                )
+            }
+        };
+        let ok_bb = self.new_block();
+        let fail_bb = self.new_block();
+        self.terminate(Terminator::Branch {
+            cond,
+            then: ok_bb,
+            else_: fail_bb,
+        });
+        self.current = Some(fail_bb);
+        let msg = match message {
+            Some(msg) => self.operand(msg).map(Some),
+            None => Some(None),
+        };
+        if let Some(msg) = msg {
+            self.terminate(Terminator::AssertPanic {
+                at,
+                text: Arc::clone(text),
+                message: msg,
+                sides,
+            });
+        }
+        self.current = Some(ok_bb);
+        if let Some((l, r)) = drop_temps {
+            self.discard(Some(r));
+            self.discard(Some(l));
+        }
+        Some(None)
+    }
+
+    /// Evaluates a 2-operand comparison inside `assert` from already-bound temporaries `l` and
+    /// `r`, leaving both owned for the cold failure block and hot-path drop.
+    fn eval_assert_compare(
+        &mut self,
+        op: tir::AssertCompareOp,
+        dispatch: tir::AssertCompareDispatch,
+        ty: Type,
+        l: LocalId,
+        r: LocalId,
+        at: Span,
+    ) -> LocalId {
+        let cond = self.temp(Type::BOOL);
+        match dispatch {
+            tir::AssertCompareDispatch::NonePresence {
+                negated,
+                none_on_left,
+            } => {
+                self.push(Statement::Assign {
+                    dest: Some(cond),
+                    value: Rvalue::Equal {
+                        negated,
+                        lhs: Operand::Read(whole(l)),
+                        rhs: Operand::Read(whole(r)),
+                        calls: false,
+                        none: Some(if none_on_left { Side::Lhs } else { Side::Rhs }),
+                    },
+                });
+            }
+            tir::AssertCompareDispatch::Generated => {
+                let value = match op {
+                    tir::AssertCompareOp::Eq | tir::AssertCompareOp::Ne => Rvalue::Equal {
+                        negated: op == tir::AssertCompareOp::Ne,
+                        lhs: Operand::Read(whole(l)),
+                        rhs: Operand::Read(whole(r)),
+                        calls: self.calls_eq(ty),
+                        none: None,
+                    },
+                    tir::AssertCompareOp::Lt
+                    | tir::AssertCompareOp::Le
+                    | tir::AssertCompareOp::Gt
+                    | tir::AssertCompareOp::Ge => Rvalue::Compare {
+                        op: match op {
+                            tir::AssertCompareOp::Lt => CompareOp::Lt,
+                            tir::AssertCompareOp::Le => CompareOp::Le,
+                            tir::AssertCompareOp::Gt => CompareOp::Gt,
+                            tir::AssertCompareOp::Ge => CompareOp::Ge,
+                            tir::AssertCompareOp::Eq | tir::AssertCompareOp::Ne => {
+                                unreachable!("equality ops should take the arm above")
+                            }
+                        },
+                        lhs: Operand::Read(whole(l)),
+                        rhs: Operand::Read(whole(r)),
+                    },
+                };
+                self.push(Statement::Assign {
+                    dest: Some(cond),
+                    value,
+                });
+            }
+            tir::AssertCompareDispatch::Method { func, .. } => {
+                let (first, second, negate) = match op {
+                    tir::AssertCompareOp::Eq | tir::AssertCompareOp::Lt => (l, r, false),
+                    tir::AssertCompareOp::Ne | tir::AssertCompareOp::Ge => (l, r, true),
+                    tir::AssertCompareOp::Gt => (r, l, false),
+                    tir::AssertCompareOp::Le => (r, l, true),
+                };
+                let arg_of = |this: &mut Self, local: LocalId| {
+                    if this.locals[local.0].counted {
+                        let copy = this.temp(this.locals[local.0].ty);
+                        this.push(Statement::Assign {
+                            dest: Some(copy),
+                            value: Rvalue::Copy(whole(local)),
+                        });
+                        Operand::Move(copy)
+                    } else {
+                        Operand::Read(whole(local))
+                    }
+                };
+                let args = vec![arg_of(self, first), arg_of(self, second)];
+                let call_dest = if negate { self.temp(Type::BOOL) } else { cond };
+                self.push(Statement::Assign {
+                    dest: Some(call_dest),
+                    value: Rvalue::Call {
+                        func,
+                        args,
+                        span: at,
+                        quiet: false,
+                        borrowed: vec![false; 2],
+                    },
+                });
+                if negate {
+                    self.push(Statement::Assign {
+                        dest: Some(cond),
+                        value: Rvalue::Unary {
+                            op: tir::UnaryOp::Not,
+                            operand: Operand::Read(whole(call_dest)),
+                            span: at,
+                        },
+                    });
+                }
+            }
+        }
+        cond
     }
 
     /// A comparison chain `a < b <= c`: each step goes to one `bool` temporary, and a step
@@ -1841,6 +2016,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Print { .. }
         | ExprKind::Dbg { .. }
         | ExprKind::Panic(_)
+        | ExprKind::Assert { .. }
         | ExprKind::ReadLine
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
@@ -2074,6 +2250,18 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             ..
         }
         | ExprKind::Return(Some(operand)) => mentions(operand, found),
+        ExprKind::Assert { kind, message, .. } => {
+            match kind {
+                tir::AssertKind::Bool(cond) => mentions(cond, found),
+                tir::AssertKind::Compare { lhs, rhs, .. } => {
+                    mentions(lhs, found);
+                    mentions(rhs, found);
+                }
+            }
+            if let Some(message) = message {
+                mentions(message, found);
+            }
+        }
         ExprKind::Binary { lhs, rhs, .. }
         | ExprKind::Concat { lhs, rhs }
         | ExprKind::Equal { lhs, rhs, .. }

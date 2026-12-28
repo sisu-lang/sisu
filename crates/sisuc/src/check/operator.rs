@@ -1478,10 +1478,107 @@ impl Checker<'_> {
     ///
     /// Sides that do not join report at `head` when both are numbers, else E0047. A side that is
     /// `f64.nan` is warned about.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the checks of one operator, in the order that they report"
-    )]
+    /// Checks a 2-operand comparison inside `assert`, returning `AssertKind::Compare` without
+    /// emitting `W0015` on optional comparisons.
+    pub(super) fn compare_for_assert(
+        &mut self,
+        span: Span,
+        operands: &[ast::Expr],
+        ops: &[CompareOp],
+    ) -> Result<tir::AssertKind, Poisoned> {
+        let [lhs_ast, rhs_ast] = operands else {
+            unreachable!("`assert_call` should pass two operands to `compare_for_assert`")
+        };
+        let op = ops[0];
+        let refs = [lhs_ast, rhs_ast];
+        let op_text = |_: usize| op.text();
+        let gap = Span::new(lhs_ast.span.end(), rhs_ast.span.start());
+        let text = op.text();
+        let head = (self.source.text(gap).find(text)).map_or(gap, |at| {
+            Span::new(gap.start() + at, gap.start() + at + text.len())
+        });
+        let (checked, ty, mismatched) = self.integers(
+            &refs,
+            (span, head, Expectation::None),
+            Operator::Compare,
+            (&op_text, None),
+        );
+        let operands = checked
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|failed| Poisoned::typed(Type::BOOL, failed.reported()))?;
+        let Some(ty) = ty.filter(|_| !mismatched) else {
+            return Err(Poisoned::typed(Type::BOOL, self.proof(span))); // proof: mismatch reported by `integers`
+        };
+        let dispatch = if ty == Type::STRING {
+            tir::AssertCompareDispatch::Generated
+        } else {
+            let Operation::Run(dispatch) = self.operator_dispatch(ty, self.lang.ord, span) else {
+                return Err(Poisoned::untyped(self.proof(span))); // proof: declaration
+            };
+            match dispatch {
+                Dispatch::Generated => tir::AssertCompareDispatch::Generated,
+                Dispatch::Method { func, types } => {
+                    let written = Lowered::Operator(self.lang.ord, op.text());
+                    self.spellings.insert(span, written);
+                    tir::AssertCompareDispatch::Method { func, types }
+                }
+            }
+        };
+        let [lhs, rhs]: [tir::Expr; 2] = operands
+            .try_into()
+            .expect("`compare_for_assert` should check two operands");
+        let assert_op = match op {
+            CompareOp::Lt => tir::AssertCompareOp::Lt,
+            CompareOp::Le => tir::AssertCompareOp::Le,
+            CompareOp::Gt => tir::AssertCompareOp::Gt,
+            CompareOp::Ge => tir::AssertCompareOp::Ge,
+        };
+        self.dbg_shown.push((self.body.owner, lhs.ty, span));
+        Ok(tir::AssertKind::Compare {
+            op: assert_op,
+            dispatch,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        })
+    }
+
+    /// Checks `lhs == rhs` or `lhs != rhs` inside `assert`, returning `AssertKind::Compare`
+    /// without emitting `W0015` on optional comparisons.
+    pub(super) fn equal_for_assert(
+        &mut self,
+        span: Span,
+        (negated, head): (bool, Span),
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+    ) -> Result<tir::AssertKind, Poisoned> {
+        let (dispatch, none, lhs, rhs) = self.equal_parts(span, (negated, head), lhs, rhs)?;
+        let dispatch = match none {
+            Some(i) => tir::AssertCompareDispatch::NonePresence {
+                negated,
+                none_on_left: i == 0,
+            },
+            None => match dispatch {
+                Dispatch::Generated => tir::AssertCompareDispatch::Generated,
+                Dispatch::Method { func, types } => {
+                    tir::AssertCompareDispatch::Method { func, types }
+                }
+            },
+        };
+        let op = if negated {
+            tir::AssertCompareOp::Ne
+        } else {
+            tir::AssertCompareOp::Eq
+        };
+        self.dbg_shown.push((self.body.owner, lhs.ty, span));
+        Ok(tir::AssertKind::Compare {
+            op,
+            dispatch,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        })
+    }
+
     fn equal(
         &mut self,
         span: Span,
@@ -1489,6 +1586,26 @@ impl Checker<'_> {
         lhs: &ast::Expr,
         rhs: &ast::Expr,
     ) -> Checked {
+        let (dispatch, _, lhs, rhs) = self.equal_parts(span, (negated, head), lhs, rhs)?;
+        Ok(self.spilled(span, Type::BOOL, vec![lhs, rhs], |operands| {
+            let [lhs, rhs]: [tir::Expr; 2] = operands.try_into().expect(
+                "`spilled` should hand its closure one operand per input, and there are two",
+            );
+            lang::equal(dispatch, negated, Box::new(lhs), Box::new(rhs), span)
+        }))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the checks of one operator, in the order that they report"
+    )]
+    fn equal_parts(
+        &mut self,
+        span: Span,
+        (negated, head): (bool, Span),
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+    ) -> Result<(Dispatch, Option<usize>, tir::Expr, tir::Expr), Poisoned> {
         let sides = [lhs, rhs];
         // Each side is checked once, as a member: a call that cannot infer its parameter there
         // stays open, and the join of the two sides gives it the type of the other. A side that
@@ -1701,9 +1818,8 @@ impl Checker<'_> {
         if let (Ok(a), Ok(b)) = (&mut l, &mut r) {
             (a.ty, b.ty) = (ty, ty);
         }
-        self.compared(span, l, r, |lhs, rhs| {
-            lang::equal(dispatch, negated, lhs, rhs, span)
-        })
+        let (l, r) = self.align_compared(span, l, r)?;
+        Ok((dispatch, none, l, r))
     }
 
     /// Records that `==` reads the values of the two sides of types `types`, which are
@@ -1854,6 +1970,23 @@ impl Checker<'_> {
         r: Checked,
         kind: impl FnOnce(Box<tir::Expr>, Box<tir::Expr>) -> tir::ExprKind,
     ) -> Checked {
+        let (l, r) = self.align_compared(span, l, r)?;
+        Ok(self.spilled(span, Type::BOOL, vec![l, r], |operands| {
+            let [lhs, rhs]: [tir::Expr; 2] = operands.try_into().expect(
+                "`spilled` should hand its closure one operand per input, and there are two",
+            );
+            kind(Box::new(lhs), Box::new(rhs))
+        }))
+    }
+
+    /// Aligns the two sides of a comparison to one type, wrapping a `T` beside a `T?` or
+    /// converting to `any`.
+    fn align_compared(
+        &mut self,
+        span: Span,
+        l: Checked,
+        r: Checked,
+    ) -> Result<(tir::Expr, tir::Expr), Poisoned> {
         let l_span = l.as_ref().ok().map_or(span, |e| e.span);
         let r_span = r.as_ref().ok().map_or(span, |e| e.span);
         let (l, r) = match (type_of(&l), type_of(&r)) {
@@ -1915,12 +2048,7 @@ impl Checker<'_> {
             _ => (l, r),
         };
         match (l, r) {
-            (Ok(l), Ok(r)) => Ok(self.spilled(span, Type::BOOL, vec![l, r], |operands| {
-                let [lhs, rhs]: [tir::Expr; 2] = operands.try_into().expect(
-                    "`spilled` should hand its closure one operand per input, and there are two",
-                );
-                kind(Box::new(lhs), Box::new(rhs))
-            })),
+            (Ok(l), Ok(r)) => Ok((l, r)),
             (Err(failed), _) | (_, Err(failed)) => {
                 Err(Poisoned::typed(Type::BOOL, failed.reported()))
             }

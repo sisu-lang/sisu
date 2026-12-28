@@ -3750,6 +3750,50 @@ impl Walk {
                 self.mark("tir::ExprKind::Dbg");
                 self.tir_expr(operand, Parent::Other);
             }
+            tir::ExprKind::Assert { kind, message, .. } => {
+                self.mark("tir::ExprKind::Assert");
+                self.mark("prelude assert");
+                match kind {
+                    tir::AssertKind::Bool(cond) => {
+                        self.mark("tir::AssertKind::Bool");
+                        self.tir_expr(cond, Parent::Other);
+                    }
+                    tir::AssertKind::Compare {
+                        op,
+                        dispatch,
+                        lhs,
+                        rhs,
+                    } => {
+                        self.mark("tir::AssertKind::Compare");
+                        let op_key = match op {
+                            tir::AssertCompareOp::Eq => "tir::AssertCompareOp::Eq",
+                            tir::AssertCompareOp::Ne => "tir::AssertCompareOp::Ne",
+                            tir::AssertCompareOp::Lt => "tir::AssertCompareOp::Lt",
+                            tir::AssertCompareOp::Le => "tir::AssertCompareOp::Le",
+                            tir::AssertCompareOp::Gt => "tir::AssertCompareOp::Gt",
+                            tir::AssertCompareOp::Ge => "tir::AssertCompareOp::Ge",
+                        };
+                        self.mark(op_key);
+                        let disp_key = match dispatch {
+                            tir::AssertCompareDispatch::Generated => {
+                                "tir::AssertCompareDispatch::Generated"
+                            }
+                            tir::AssertCompareDispatch::NonePresence { .. } => {
+                                "tir::AssertCompareDispatch::NonePresence"
+                            }
+                            tir::AssertCompareDispatch::Method { .. } => {
+                                "tir::AssertCompareDispatch::Method"
+                            }
+                        };
+                        self.mark(disp_key);
+                        self.tir_expr(lhs, Parent::Other);
+                        self.tir_expr(rhs, Parent::Other);
+                    }
+                }
+                if let Some(message) = message {
+                    self.tir_expr(message, Parent::Other);
+                }
+            }
             tir::ExprKind::Panic(message) => {
                 self.mark("tir::ExprKind::Panic");
                 self.tir_expr(message, Parent::Other);
@@ -10630,6 +10674,18 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Words(x)
             | tir::ExprKind::FromChars(x)
             | tir::ExprKind::Unary { operand: x, .. } => self.expr(x),
+            tir::ExprKind::Assert { kind, message, .. } => {
+                match kind {
+                    tir::AssertKind::Bool(cond) => self.expr(cond),
+                    tir::AssertKind::Compare { lhs, rhs, .. } => {
+                        self.expr(lhs);
+                        self.expr(rhs);
+                    }
+                }
+                if let Some(message) = message {
+                    self.expr(message);
+                }
+            }
             tir::ExprKind::ArrayFill { value: a, len: b }
             | tir::ExprKind::Index { base: a, index: b }
             | tir::ExprKind::Concat { lhs: a, rhs: b }
@@ -10745,6 +10801,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Dbg { .. }
             | tir::ExprKind::Panic(_)
+            | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }

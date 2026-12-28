@@ -52,6 +52,7 @@ impl Abi {
 pub(super) struct Attrs {
     pub(super) nounwind: bool,
     pub(super) noreturn: bool,
+    pub(super) cold: bool,
     pub(super) willreturn: bool,
     pub(super) memory: Option<u64>,
     pub(super) allocator: Allocator,
@@ -91,6 +92,7 @@ pub(super) struct RuntimeFn {
 const NONE: Attrs = Attrs {
     nounwind: false,
     noreturn: false,
+    cold: false,
     willreturn: false,
     memory: None,
     allocator: Allocator::None,
@@ -102,6 +104,11 @@ const NOUNWIND: Attrs = Attrs {
     ..NONE
 };
 const NORETURN: Attrs = Attrs {
+    noreturn: true,
+    ..NONE
+};
+const COLD_NORETURN: Attrs = Attrs {
+    cold: true,
     noreturn: true,
     ..NONE
 };
@@ -322,6 +329,29 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         params: &[Abi::Ptr, Abi::I64, Abi::Ptr, Abi::I64],
         ret: None,
         attrs: NORETURN,
+    },
+    RuntimeFn {
+        name: "sisu_panic_assert",
+        params: &[Abi::Ptr, Abi::I64, Abi::Ptr, Abi::I64, Abi::Ptr, Abi::I64],
+        ret: None,
+        attrs: COLD_NORETURN,
+    },
+    RuntimeFn {
+        name: "sisu_panic_assert_cmp",
+        params: &[
+            Abi::Ptr,
+            Abi::I64,
+            Abi::Ptr,
+            Abi::I64,
+            Abi::Ptr,
+            Abi::I64,
+            Abi::Ptr,
+            Abi::I64,
+            Abi::Ptr,
+            Abi::I64,
+        ],
+        ret: None,
+        attrs: COLD_NORETURN,
     },
     RuntimeFn {
         name: "sisu_print_bool",
@@ -866,6 +896,9 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
     }
     if row.attrs.noreturn {
         function.add_attribute(AttributeLoc::Function, attribute("noreturn", 0));
+    }
+    if row.attrs.cold {
+        function.add_attribute(AttributeLoc::Function, attribute("cold", 0));
     }
     if row.attrs.willreturn {
         function.add_attribute(AttributeLoc::Function, attribute("willreturn", 0));

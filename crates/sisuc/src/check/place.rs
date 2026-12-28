@@ -756,6 +756,7 @@ impl Checker<'_> {
                     "push",
                 ),
                 want: 1,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
