@@ -3579,7 +3579,7 @@ impl Walk {
         let (left, right) = (!literal(text(lhs)), !literal(text(rhs)));
         if written || self.compounds.contains(&e.span.start()) {
             match e.ty.kind() {
-                TypeKind::Float(FloatType::F32 | FloatType::F64) => {
+                TypeKind::Float(FloatType::F64) => {
                     self.f64_rights[usize::from(right)] += 1;
                     if right {
                         self.mark(
@@ -3591,6 +3591,7 @@ impl Walk {
                     "reach: `i64` arithmetic or `op=` takes a right operand that is not a literal",
                 ),
                 TypeKind::Int(_)
+                | TypeKind::Float(FloatType::F32)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
