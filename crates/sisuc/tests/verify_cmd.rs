@@ -1817,3 +1817,161 @@ fn hits_some() {
         "expected diff-scoped optional_chain_none on line 6: {d_lines:?}"
     );
 }
+
+/// GIVEN a file with 29 of 50 coverage points hit (exact 58.0%)
+/// WHEN `sisu verify --no-asan --min-coverage 58` runs
+/// THEN the coverage gate passes and prints `58.0% — 29/50`.
+#[test]
+fn verify_should_pass_exact_min_coverage_threshold_without_double_rounding() {
+    use std::fmt::Write as _;
+
+    let mut src = String::new();
+    for i in 0..29 {
+        let _ = writeln!(src, "fn f{i:02}() -> i64 {{ 1 }}");
+    }
+    for i in 29..50 {
+        let _ = writeln!(src, "fn _f{i:02}() -> i64 {{ 1 }}");
+    }
+    src.push_str("@test\nfn hit_29_of_50() {\n    let mut sum = 0\n");
+    for i in 0..29 {
+        let _ = writeln!(src, "    sum += f{i:02}()");
+    }
+    src.push_str("    assert(sum == 29)\n}\n");
+
+    let dir = TempDir::new("exact_min_cov_29_50", &[("app.sisu", &src)]);
+    let out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--min-coverage", "58", "app.sisu"],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\n{out:?}");
+    assert!(
+        stdout.contains("coverage       PASS (58.0% — 29/50 coverage points, need 58%)"),
+        "expected exact 58.0% pass:\n{stdout}"
+    );
+}
+
+/// GIVEN `?.` `mut self` calls and `?.` writes whose arguments exit or clear the receiver
+/// WHEN `sisu verify --no-asan --format json` runs
+/// THEN `optional_chain_some` is covered whenever the receiver starts as `Some`.
+/// AND `optional_chain_none` stays missed until the receiver starts as `None`, with clean
+/// `--rc-checks` on loop-break exits.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies early return, clear, loop break, and element write ?. coverage end to end"
+)]
+fn verify_should_cover_safe_mut_call_some_before_exiting_or_clearing_args() {
+    let base = "\
+struct Counter {
+    n: i64
+    label: string
+    fn add(mut self, d: i64) { self.n += d }
+}
+fn clear(mut x: Counter?) -> i64 {
+    x = None
+    1
+}
+fn early_ret(mut x: Counter?, early: bool) -> i64 {
+    x?.add(if early { return 99 } else { 1 })
+    x?.n ?? 0
+}
+fn clear_arg(mut x: Counter?) -> i64 {
+    x?.add(clear(mut x))
+    x?.n ?? 0
+}
+fn loop_break(mut x: Counter?, flag: bool) -> i64 {
+    let mut i = 0
+    while i < 2 {
+        i += 1
+        x?.add(if flag { break } else { 1 })
+    }
+    x?.n ?? 0
+}
+fn write_early_or_clear(mut x: Counter?, early: bool) -> i64 {
+    x?.n = if early { return 77 } else { clear(mut x) }
+    x?.n ?? 0
+}
+";
+    let some_only = format!(
+        "{base}\
+@test
+fn some_only_paths() {{
+    let mut c1: Counter? = Counter(n: 0, label: \"a\")
+    assert(early_ret(mut c1, true) == 99)
+    let mut c2: Counter? = Counter(n: 0, label: \"b\")
+    assert(clear_arg(mut c2) == 0)
+    let mut c3: Counter? = Counter(n: 0, label: \"c\")
+    assert(loop_break(mut c3, true) == 0)
+    let mut c4: Counter? = Counter(n: 0, label: \"d\")
+    assert(write_early_or_clear(mut c4, true) == 77)
+    let mut c5: Counter? = Counter(n: 0, label: \"e\")
+    assert(write_early_or_clear(mut c5, false) == 0)
+}}
+"
+    );
+    let full = format!(
+        "{base}\
+@test
+fn all_paths() {{
+    let mut c1: Counter? = Counter(n: 0, label: \"a\")
+    assert(early_ret(mut c1, true) == 99)
+    assert(early_ret(mut c1, false) == 1)
+    let mut none1: Counter? = None
+    assert(early_ret(mut none1, false) == 0)
+
+    let mut c2: Counter? = Counter(n: 0, label: \"b\")
+    assert(clear_arg(mut c2) == 0)
+    let mut none2: Counter? = None
+    assert(clear_arg(mut none2) == 0)
+
+    let mut c3: Counter? = Counter(n: 0, label: \"c\")
+    assert(loop_break(mut c3, true) == 0)
+    assert(loop_break(mut c3, false) == 2)
+    let mut none3: Counter? = None
+    assert(loop_break(mut none3, false) == 0)
+
+    let mut c4: Counter? = Counter(n: 0, label: \"d\")
+    assert(write_early_or_clear(mut c4, true) == 77)
+    let mut c5: Counter? = Counter(n: 0, label: \"e\")
+    assert(write_early_or_clear(mut c5, false) == 0)
+    let mut none4: Counter? = None
+    assert(write_early_or_clear(mut none4, false) == 0)
+}}
+"
+    );
+    let dir = TempDir::new(
+        "safe_mut_cover_early_clear",
+        &[("some_only.sisu", &some_only), ("full.sisu", &full)],
+    );
+    let s_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "some_only.sisu"],
+    );
+    assert_eq!(s_out.status.code(), Some(1), "{s_out:?}");
+    let s_lines = parse_json_lines(&s_out.stdout);
+    let s_misses = misses(&s_lines);
+    // Every `?.` site started with `Some`, so none of their `optional_chain_some` points may miss.
+    for (line, col) in [(11, 6), (15, 6), (22, 10), (27, 6)] {
+        assert!(
+            !s_misses.contains(&("optional_chain_some".to_owned(), line, col)),
+            "line {line} optional_chain_some must be covered: {s_misses:?}"
+        );
+        assert!(
+            s_misses.contains(&("optional_chain_none".to_owned(), line, col)),
+            "line {line} optional_chain_none must stay missed until receiver starts as None: {s_misses:?}"
+        );
+    }
+
+    // Full suite exercises every branch and must pass cleanly under `--rc-checks`.
+    let f_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "full.sisu"],
+    );
+    assert_eq!(
+        f_out.status.code(),
+        Some(0),
+        "expected full suite to pass under rc-checks:\n{}",
+        String::from_utf8_lossy(&f_out.stdout)
+    );
+}

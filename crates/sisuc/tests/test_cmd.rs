@@ -816,3 +816,75 @@ fn sisu_test_should_handle_missing_file_all_skipped_timeout_text_and_bad_linker(
         );
     }
 }
+
+/// GIVEN failing assertions with interpolated strings, nested quotes, `//`, outer parens,
+/// escaped braces, char literals, and real `//` comments
+/// WHEN `sisu test` runs
+/// THEN each failure prints the full normalized condition without truncating string text.
+#[test]
+fn sisu_test_should_format_interpolated_assert_text_and_strip_only_real_comments() {
+    let src = "\
+fn get(s: string) -> string { s }
+fn mk(n: i64) -> string { \"{n}\" }
+
+@test
+fn interp_url() {
+    assert(\"{get(\"https://example.com\")}\" == \"nope\")
+}
+
+@test
+fn interp_paren() {
+    assert((\"{get(\"a)b\")}\" == \"nope\"))
+}
+
+@test
+fn interp_multiline() {
+    assert(\"{get(\"a\\nb\")}\"
+        == \"nope\")
+}
+
+@test
+fn comment_and_slash_in_string() {
+    assert((\"a // ) b\" // c ) == x
+        == mk(4)))
+}
+
+@test
+fn escaped_braces_in_string() {
+    assert(\"\\{ // \\}\" == \"x\")
+}
+
+@test
+fn char_quotes_and_parens() {
+    assert(('\\'' == ')'))
+}
+";
+    let dir = fixture("assert_text_interp_round2", &[("app.sisu", src)]);
+    let out = run_sisu(&dir, &["test", "app.sisu"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("assertion failed: \"{get(\"https://example.com\")}\" == \"nope\""),
+        "expected full URL interpolation:\n{text}"
+    );
+    assert!(
+        text.contains("assertion failed: \"{get(\"a)b\")}\" == \"nope\"\n"),
+        "expected outer parens peeled around interpolated ')':\n{text}"
+    );
+    assert!(
+        text.contains("assertion failed: \"{get(\"a\\nb\")}\" == \"nope\""),
+        "expected multiline outer assert collapsed:\n{text}"
+    );
+    assert!(
+        text.contains("assertion failed: \"a // ) b\" == mk(4)"),
+        "expected real comment stripped while keeping string '//':\n{text}"
+    );
+    assert!(
+        text.contains("assertion failed: \"\\{ // \\}\" == \"x\""),
+        "expected escaped braces string preserved:\n{text}"
+    );
+    assert!(
+        text.contains("assertion failed: '\\'' == ')'\n"),
+        "expected outer parens peeled around char literals:\n{text}"
+    );
+}

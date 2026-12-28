@@ -2461,5 +2461,34 @@ mod tests {
             passing.contains("PASS (100.0% — 2500/2500 coverage points, need 100%)"),
             "expected 100.0%, got:\n{passing}"
         );
+
+        // Exact fractions must never underflow to a lower tenth via float double-rounding.
+        for (covered, required, pct, expected) in [
+            (0usize, 0usize, 100.0f64, "100.0%"),
+            (29, 50, (29.0 / 50.0) * 100.0, "58.0%"),
+            (23, 40, (23.0 / 40.0) * 100.0, "57.5%"),
+            (57, 100, (57.0 / 100.0) * 100.0, "57.0%"),
+            (58, 100, (58.0 / 100.0) * 100.0, "58.0%"),
+            (2499, 2500, (2499.0 / 2500.0) * 100.0, "99.9%"),
+            (0, 3, 0.0, "0.0%"),
+            (1, 3, (1.0 / 3.0) * 100.0, "33.3%"),
+            (2, 3, (2.0 / 3.0) * 100.0, "66.6%"),
+        ] {
+            outcome.coverage = Some(coverage::CoverageReport {
+                scope: coverage::CoverageScope::File,
+                since: None,
+                covered,
+                required,
+                pct,
+                passed: true,
+                misses: Vec::new(),
+            });
+            let rendered = format_verify_text(&outcome, 0.0, "off", 10);
+            let want = format!("PASS ({expected} — {covered}/{required} coverage points, need 0%)");
+            assert!(
+                rendered.contains(&want),
+                "expected {want} for {covered}/{required}, got:\n{rendered}"
+            );
+        }
     }
 }

@@ -2321,4 +2321,66 @@ fn set_str(mut a: [Box?]) {
         assert_eq!(pos(src, opt_none.span), "4:17");
         assert_eq!(slice(src, opt_some.span), "?.");
     }
+
+    /// GIVEN exact-fraction coverage counts such as `29/50`, `23/40`, `57/100`, `58/100`,
+    /// `0/0`, `2499/2500`, and thirds
+    /// WHEN `evaluate_coverage` evaluates each ratio against exact thresholds
+    /// THEN exact thresholds pass without IEEE 754 double-rounding underflow.
+    #[test]
+    fn evaluate_coverage_should_compute_exact_threshold_fractions_without_double_rounding() {
+        let scope = resolve_git_scope(None, None, true).unwrap();
+        let make_map = |n: usize| {
+            let mut map = CoverageMap::default();
+            for i in 0..n {
+                map.points.push(CoveragePoint {
+                    id: u32::try_from(i).unwrap(),
+                    span: Span::new(0, 0),
+                    body_span: None,
+                    header_span: None,
+                    kind: CoverageKind::FnEntry,
+                });
+            }
+            map
+        };
+        let eval = |covered: usize, required: usize, min_cov: f64| {
+            let map = make_map(required);
+            let mut hits = vec![0u8; required];
+            for hit in &mut hits[..covered] {
+                *hit = 1;
+            }
+            evaluate_coverage(&map, &hits, &scope, "", &LineIndex::new(""), min_cov)
+        };
+
+        let r0 = eval(0, 0, 100.0);
+        assert!(r0.passed);
+        assert_eq!(r0.pct.to_bits(), 100.0_f64.to_bits());
+
+        for (covered, required, threshold) in [
+            (29, 50, 58.0),
+            (23, 40, 57.5),
+            (57, 100, 57.0),
+            (58, 100, 58.0),
+        ] {
+            let r = eval(covered, required, threshold);
+            assert!(
+                r.passed,
+                "expected {covered}/{required} to pass min_coverage={threshold}, got pct={}",
+                r.pct
+            );
+            assert_eq!(
+                r.pct.to_bits(),
+                threshold.to_bits(),
+                "expected exact {threshold} for {covered}/{required}, got {}",
+                r.pct
+            );
+        }
+
+        let r_near = eval(2499, 2500, 100.0);
+        assert!(!r_near.passed);
+        assert!(r_near.pct < 100.0);
+
+        assert_eq!(eval(0, 3, 0.0).pct.to_bits(), 0.0_f64.to_bits());
+        assert!(eval(1, 3, 33.3).passed);
+        assert!(eval(2, 3, 66.6).passed);
+    }
 }

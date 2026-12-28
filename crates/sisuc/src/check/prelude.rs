@@ -566,4 +566,40 @@ mod tests {
         );
         assert_eq!(&*normalize_assert_text("a // c1\n // c2\n == 1"), "a == 1");
     }
+
+    /// GIVEN assert condition text with interpolated strings, escaped braces, and char literals
+    /// WHEN `normalize_assert_text` runs
+    /// THEN it keeps string contents intact and peels outer balanced parentheses.
+    #[test]
+    fn normalize_assert_text_should_preserve_interpolations_escaped_braces_and_char_literals() {
+        assert_eq!(
+            &*normalize_assert_text("\"{get(\"https://example.com\")}\" == \"nope\""),
+            "\"{get(\"https://example.com\")}\" == \"nope\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("(\"{get(\"a)b\")}\" == \"nope\")"),
+            "\"{get(\"a)b\")}\" == \"nope\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("\"{get(\"a\\nb\")}\"\n == \"nope\""),
+            "\"{get(\"a\\nb\")}\" == \"nope\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("\"{get(\"a\nb\")}\"\n == \"nope\""),
+            "\"{get(\"a\nb\")}\" == \"nope\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("(\"\\{ // ) \\}\" == \"x\")"),
+            "\"\\{ // ) \\}\" == \"x\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("\"{{ // }}\" == \"x\""),
+            "\"{{ // }}\" == \"x\""
+        );
+        assert_eq!(&*normalize_assert_text("('\\'' == ')')"), "'\\'' == ')'");
+        assert_eq!(
+            &*normalize_assert_text("(\"{x:)>4}\" == \"nope\")"),
+            "\"{x:)>4}\" == \"nope\""
+        );
+    }
 }
