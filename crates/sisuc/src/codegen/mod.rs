@@ -30,7 +30,6 @@ use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
-use inkwell::intrinsics::Intrinsic;
 use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
@@ -44,7 +43,7 @@ use inkwell::values::{
 };
 use inkwell::{AddressSpace, GlobalVisibility, IntPredicate, OptimizationLevel};
 
-use self::abi::{CallSig, OutArgs};
+use self::abi::{CallSig, CallTarget, OutArgs};
 use self::array::element_of;
 use self::enums::{Component, EnumLayout, boxed_type};
 use self::layout::{Niche, tbaa_tag};
@@ -599,102 +598,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .is_some_and(|a| a <= FAST_ALLOC_MAX_ALIGN)
     }
 
-    /// The out pointers of `function`, indexed by parameter: the parameters after its first
-    /// `values` ones (`out_param_types`) go to the `mut` parameters of `muts`.
-    fn out_pointers(
-        function: FunctionValue<'ctx>,
-        values: usize,
-        muts: &[bool],
-    ) -> Vec<Option<PointerValue<'ctx>>> {
-        let mut pointers = function.get_param_iter().skip(values);
-        (muts.iter())
-            .map(|&m| {
-                m.then(|| {
-                    pointers
-                        .next()
-                        .expect("a `mut` parameter should have an out pointer")
-                        .into_pointer_value()
-                })
-            })
-            .collect()
-    }
-
-    /// The out slots of a call whose parameters `muts` flags: one `alloca` in the entry block for
-    /// each `mut` parameter, indexed by parameter, of the type `ty` gives. Their pointers go onto
-    /// `args` after the value arguments and before the location of a prelude callee
-    /// (`out_param_types`).
-    fn push_out_slots(
-        &self,
-        muts: &[bool],
-        ty: impl Fn(usize) -> Type,
-        args: &mut Vec<BasicMetadataValueEnum<'ctx>>,
-    ) -> Vec<Option<PointerValue<'ctx>>> {
-        let slots: Vec<_> = (muts.iter().enumerate())
-            .map(|(index, &m)| {
-                m.then(|| {
-                    let ty = (self.llvm_type(ty(index)))
-                        .expect("a `mut` parameter should have a value type");
-                    self.entry_alloca(ty, "out")
-                })
-            })
-            .collect();
-        args.extend(
-            slots
-                .iter()
-                .flatten()
-                .map(|&slot| BasicMetadataValueEnum::from(slot)),
-        );
-        slots
-    }
-
-    /// `Call`: `func` applied to the evaluated `args`; `None` for a `unit` result. The caller
-    /// adds the two location arguments of a prelude function. The helpers of `to_string` and `eq`
-    /// call `call_written` instead. A result that stays in memory goes to a scratch slot, whose
-    /// pointer this adds as the last argument. The count of `args` is checked.
-    fn call_value(
-        &self,
-        func: FuncId,
-        args: &[BasicMetadataValueEnum<'ctx>],
-    ) -> Option<BasicValueEnum<'ctx>> {
-        let ret = self.mir.functions[func.0].ret;
-        let result_slot = self.result_slot(ret);
-        let with_slot;
-        let args = if let Some((slot, _)) = result_slot {
-            with_slot = [args, &[slot.into()]].concat();
-            &with_slot
-        } else {
-            args
-        };
-        debug_assert_eq!(
-            args.len(),
-            self.functions[func.0].count_params() as usize,
-            "a call should pass every parameter; a prelude function takes its caller's location too"
-        );
-        debug_assert!(
-            self.refers_only_to_exported(func),
-            "`{}` is not defined in unit {} and is not exported, so the link would fail",
-            self.mir.functions[func.0].name,
-            self.unit.index
-        );
-        let call = self
-            .builder
-            .build_call(self.functions[func.0], args, "call")
-            .expect(POSITIONED);
-        if let Some((slot, ty)) = result_slot {
-            return Some(self.in_memory(slot, ty));
-        }
-        let result = call.try_as_basic_value().basic()?;
-        self.assume_len(ret, result);
-        Some(result)
-    }
-
-    /// A scratch slot for the result of a call that returns a `ret`, and its LLVM type, when the
-    /// result stays in memory.
-    fn result_slot(&self, ret: Type) -> Option<(PointerValue<'ctx>, BasicTypeEnum<'ctx>)> {
-        let ty = self.llvm_type(ret).filter(|&ty| self.by_memory(ty))?;
-        Some((self.entry_alloca(ty, "result"), ty))
-    }
-
     /// Returns `value` from the current function: a value that stays in memory goes to the place
     /// that the last parameter points to.
     fn return_value(&self, value: Option<BasicValueEnum<'ctx>>) {
@@ -724,25 +627,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             || self.unit.exported[func.0]
     }
 
-    /// States to LLVM that the length of `value`, a value returned by a call, is not negative:
-    /// a callee's `range` attribute holds for a parameter and not for a returned struct, so the
-    /// caller asserts it. Does nothing unless `ty` is an array, a string, or the optional of one.
-    fn assume_len(&self, ty: Type, value: BasicValueEnum<'ctx>) {
-        if !layout::three_words(ty) {
-            return;
-        }
-        let len = self.value_len(value);
-        let not_negative =
-            self.int_compare(IntPredicate::SGE, len, self.context.i64_type().const_zero());
-        let assume = Intrinsic::find("llvm.assume")
-            .and_then(|assume| assume.get_declaration(&self.module, &[]))
-            .expect("LLVM should provide `llvm.assume`, which takes no type parameters");
-        self.call(assume, &[not_negative.into()]);
-    }
-
-    /// `call_value` for a helper of `to_string` or `eq`, which calls a written method with its
-    /// own parameters. A prelude method also takes the two location arguments, and a helper has
-    /// no caller to name, so it passes `<prelude>`.
+    /// Calls a written `to_string` or `eq` method for a helper, using its own parameters.
+    /// A prelude method also takes two location arguments. A helper has no caller to name,
+    /// so it passes `<prelude>`.
     // shortcut: a panic in a prelude `to_string` or `eq` names `<prelude>`, not the caller; give
     // the helpers a location parameter when the prelude writes such a method that can panic.
     fn call_written(
@@ -757,8 +644,15 @@ impl<'ctx> Codegen<'ctx, '_> {
             .collect();
         let sig = CallSig::for_function(callee, &param_tys);
         let site = callee.prelude.then(|| self.text("<prelude>"));
-        self.emit_direct_call(func, &sig, args, OutArgs::None, site)
-            .value
+        self.emit_call(
+            CallTarget::Direct(func),
+            &sig,
+            None,
+            args,
+            OutArgs::None,
+            site,
+        )
+        .value
     }
 
     /// `-x` or `!x` on an evaluated operand of type `ty`; negating an `i64` panics at `span` on
@@ -1143,7 +1037,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                 // The caller's own location when the caller is the prelude's too, and the
                 // call's when it is the user's.
                 let site = callee.prelude.then(|| self.report_site(*span));
-                let res = self.emit_direct_call(*func, &sig, &eval_args, OutArgs::AllocSlots, site);
+                let res = self.emit_call(
+                    CallTarget::Direct(*func),
+                    &sig,
+                    None,
+                    &eval_args,
+                    OutArgs::AllocSlots,
+                    site,
+                );
                 if !res.out_slots.is_empty() {
                     *self.last_outs.borrow_mut() = res.out_slots;
                 }
@@ -1661,7 +1562,14 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         // A `mut` parameter of `main` has an out slot too. Nothing reads the final value, so it
         // is released after the call.
-        let res = self.emit_direct_call(main_id, &sig, &passed, OutArgs::AllocSlots, None);
+        let res = self.emit_call(
+            CallTarget::Direct(main_id),
+            &sig,
+            None,
+            &passed,
+            OutArgs::AllocSlots,
+            None,
+        );
         for slot in res.out_slots.into_iter().flatten() {
             let ty = (self.llvm_type(args_type))
                 .expect("the arguments of `main` should have a value type");

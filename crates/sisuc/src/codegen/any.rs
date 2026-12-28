@@ -25,12 +25,10 @@
 use inkwell::AddressSpace;
 use inkwell::IntPredicate;
 use inkwell::module::Linkage;
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, StructType};
-use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, PointerValue,
-};
+use inkwell::types::{BasicType, StructType};
+use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue, PointerValue};
 
-use super::abi::RC_FAULT_RELEASE;
+use super::abi::{CallSig, CallTarget, OutArgs, RC_FAULT_RELEASE};
 use super::layout::HeapBlock;
 use super::{Codegen, POSITIONED};
 use crate::tir::{FuncId, InterfaceId, Type, TypeArgs, TypeKind};
@@ -338,30 +336,26 @@ impl<'ctx> Codegen<'ctx, '_> {
             "no table entry should call a method of the prelude"
         );
         // The receiver is the data, a pointer, whatever the method's `self` is.
-        let ptr = self.context.ptr_type(AddressSpace::default());
         let others: Vec<Type> = function.locals[1..function.params]
             .iter()
             .map(|param| param.ty)
             .collect();
-        let mut params: Vec<BasicMetadataTypeEnum<'ctx>> = std::iter::once(ptr.into())
-            .chain(others.iter().flat_map(|&ty| self.param_types(ty)))
-            .collect();
         // The out pointers follow the receiver and the value parameters; slot 0 is mutated inside
         // the unique box by this glue rather than passed by the caller.
-        let rest_muts = &function.muts[1..];
-        let values = params.len();
-        params.extend(self.out_param_types(rest_muts));
-        let fn_type = self.function_type(Some(function.ret), params);
-        let glue = self
-            .module
-            .add_function(&name, fn_type, Some(Linkage::Internal));
-        self.mark_len_params(glue, 1, &others);
-        let entry = self.context.append_basic_block(glue, "entry");
-        self.builder.position_at_end(entry);
-        let data = glue
-            .get_first_param()
-            .expect("an entry glue should have its receiver")
-            .into_pointer_value();
+        let entry_sig = CallSig {
+            raw_receiver: true,
+            params: &others,
+            muts: &function.muts[1..],
+            prelude_site: false,
+            ret: Some(function.ret),
+        };
+        let glue = self.declare_fn(&name, &entry_sig, Linkage::Internal);
+        let entry_block = self.context.append_basic_block(glue, "entry");
+        self.builder.position_at_end(entry_block);
+        let entry = self.unpack_entry(glue, &entry_sig);
+        let data = entry
+            .raw_receiver
+            .expect("an entry glue should have its receiver");
         let (receiver, boxed_ptr) = if function.muts[0] {
             // The caller made the box unique, so move the value out with no retain.
             // Pass the box field directly as the method's first out pointer.
@@ -380,24 +374,29 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             (receiver, None)
         };
-        let mut args = vec![receiver];
-        args.extend(self.joined_params(glue, 1, &others));
-        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = (std::iter::once(ty))
-            .chain(others.iter().copied())
-            .zip(&args)
-            .flat_map(|(ty, &arg)| self.split(ty, arg))
+        let mut method_tys = Vec::with_capacity(1 + others.len());
+        method_tys.push(ty);
+        method_tys.extend_from_slice(&others);
+        let method_sig = CallSig::for_function(function, &method_tys);
+        let method_args: Vec<(BasicValueEnum<'ctx>, Type)> = std::iter::once((receiver, ty))
+            .chain(entry.values.iter().copied().zip(others.iter().copied()))
             .collect();
+        let mut forwarded: Vec<PointerValue<'ctx>> = Vec::new();
         if let Some(boxed_ptr) = boxed_ptr {
-            call_args.push(boxed_ptr.into());
+            forwarded.push(boxed_ptr);
         }
         // The out pointers of the entry go on to the method, in the order they came.
-        call_args.extend(
-            (Self::out_pointers(glue, values, rest_muts)
-                .into_iter()
-                .flatten())
-            .map(BasicMetadataValueEnum::from),
-        );
-        let result = self.call_value(method, &call_args);
+        forwarded.extend(entry.out_ptrs.into_iter().flatten());
+        let result = self
+            .emit_call(
+                CallTarget::Direct(method),
+                &method_sig,
+                None,
+                &method_args,
+                OutArgs::Forward(&forwarded),
+                None,
+            )
+            .value;
         // An argument that the method borrows is the entry's to release, after the call.
         // Move-only arguments are never released here: read params are not retained by the caller,
         // and `move` params are owned and released by the callee.
@@ -415,7 +414,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     |id| self.program.enums[id.0].move_only,
                 )
             {
-                self.release(args[i], local.ty);
+                self.release(method_args[i].0, local.ty);
             }
         }
         self.return_value(result);
@@ -547,42 +546,38 @@ impl<'ctx> Codegen<'ctx, '_> {
         let rest_muts = muts
             .get(1..)
             .expect("a call through a table should flag its receiver");
-        let mut params: Vec<BasicMetadataTypeEnum<'ctx>> =
-            vec![self.context.ptr_type(AddressSpace::default()).into()];
-        params.extend(args.iter().flat_map(|&(_, ty)| self.param_types(ty)));
-        params.extend(self.out_param_types(rest_muts));
-        let fn_type = self.function_type(ret, params);
-        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![data.into()];
-        call_args.extend(args.iter().flat_map(|&(arg, ty)| self.split(ty, arg)));
+        let arg_tys: Vec<Type> = args.iter().map(|&(_, ty)| ty).collect();
+        let sig = CallSig {
+            raw_receiver: true,
+            params: &arg_tys,
+            muts: rest_muts,
+            prelude_site: false,
+            ret,
+        };
+        let self_slot = muts[0].then(|| {
+            let slot = self.entry_alloca(self.any_type().into(), "out");
+            self.store(slot, receiver);
+            slot
+        });
+        let res = self.emit_call(
+            CallTarget::Indirect(entry),
+            &sig,
+            Some(data),
+            args,
+            OutArgs::AllocSlots,
+            None,
+        );
         if muts.contains(&true) {
             let mut slots = Vec::with_capacity(muts.len());
-            slots.push(if muts[0] {
-                let self_slot = self.entry_alloca(self.any_type().into(), "out");
-                self.store(self_slot, receiver);
-                Some(self_slot)
+            slots.push(self_slot);
+            if res.out_slots.is_empty() {
+                slots.extend(std::iter::repeat_n(None, rest_muts.len()));
             } else {
-                None
-            });
-            slots.extend(self.push_out_slots(rest_muts, |i| args[i].1, &mut call_args));
+                slots.extend(res.out_slots);
+            }
             *self.last_outs.borrow_mut() = slots;
         }
-        let result_slot = ret.and_then(|ret| self.result_slot(ret));
-        if let Some((slot, _)) = result_slot {
-            call_args.push(slot.into());
-        }
-        let call = self
-            .builder
-            .build_indirect_call(fn_type, entry, &call_args, "dyn")
-            .expect(POSITIONED);
-        if let Some((slot, ty)) = result_slot {
-            return Some(self.in_memory(slot, ty));
-        }
-        let result = call.try_as_basic_value().basic()?;
-        self.assume_len(
-            ret.expect("a call with a basic return value should have a return type"),
-            result,
-        );
-        Some(result)
+        res.value
     }
 
     /// Writes the text of the `any` value `value`, of type `any`, through the show helper of its

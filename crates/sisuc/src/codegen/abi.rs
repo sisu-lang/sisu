@@ -4,8 +4,10 @@
 //! the Rust source.
 
 use inkwell::AddressSpace;
+use inkwell::IntPredicate;
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::context::{AsContextRef, ContextRef};
+use inkwell::intrinsics::Intrinsic;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
 use inkwell::values::{
@@ -668,19 +670,29 @@ impl<'a> CallSig<'a> {
 
 /// The unpacked entry parameters of a function matching a `CallSig`.
 pub(super) struct EntryParams<'ctx> {
+    pub(super) raw_receiver: Option<PointerValue<'ctx>>,
     pub(super) values: Vec<BasicValueEnum<'ctx>>,
     pub(super) out_ptrs: Vec<Option<PointerValue<'ctx>>>,
     pub(super) prelude_site: Option<(PointerValue<'ctx>, IntValue<'ctx>)>,
 }
 
-/// How a direct call supplies out pointers for `mut` parameters.
+/// The callee of an emitted Sisu call.
 #[derive(Clone, Copy)]
-pub(super) enum OutArgs {
-    None,
-    AllocSlots,
+pub(super) enum CallTarget<'ctx> {
+    Direct(FuncId),
+    Indirect(PointerValue<'ctx>),
 }
 
-/// The return value and allocated out slots of an emitted direct call.
+/// How a call supplies out pointers for `mut` parameters.
+#[derive(Clone, Copy)]
+pub(super) enum OutArgs<'a, 'ctx> {
+    None,
+    AllocSlots,
+    /// Appends the given out pointers in order without allocating stack slots.
+    Forward(&'a [PointerValue<'ctx>]),
+}
+
+/// The return value and allocated out slots of an emitted call.
 pub(super) struct CallResult<'ctx> {
     pub(super) value: Option<BasicValueEnum<'ctx>>,
     pub(super) out_slots: Vec<Option<PointerValue<'ctx>>>,
@@ -749,6 +761,12 @@ impl<'ctx> Codegen<'ctx, '_> {
             .sum();
         let out_start = first + value_slots;
         let prelude_start = out_start + sig.muts.iter().filter(|&&m| m).count();
+        let raw_receiver = sig.raw_receiver.then(|| {
+            function
+                .get_first_param()
+                .expect("a function with a raw receiver should have parameter 0")
+                .into_pointer_value()
+        });
         let values = self.joined_params(function, u32::from(sig.raw_receiver), sig.params);
         let out_ptrs = Self::out_pointers(function, out_start, sig.muts);
         let prelude_site = sig.prelude_site.then(|| {
@@ -765,25 +783,99 @@ impl<'ctx> Codegen<'ctx, '_> {
             (at, at_len)
         });
         EntryParams {
+            raw_receiver,
             values,
             out_ptrs,
             prelude_site,
         }
     }
 
-    /// Emits a direct call to `func` with `sig`, splitting `args` and appending out slots,
-    /// caller location, and `sret` when needed.
-    pub(super) fn emit_direct_call(
+    /// The out pointers of `function`, indexed by parameter: the parameters after its first
+    /// `values` ones (`out_param_types`) go to the `mut` parameters of `muts`.
+    fn out_pointers(
+        function: FunctionValue<'ctx>,
+        values: usize,
+        muts: &[bool],
+    ) -> Vec<Option<PointerValue<'ctx>>> {
+        let mut pointers = function.get_param_iter().skip(values);
+        (muts.iter())
+            .map(|&m| {
+                m.then(|| {
+                    pointers
+                        .next()
+                        .expect("a `mut` parameter should have an out pointer")
+                        .into_pointer_value()
+                })
+            })
+            .collect()
+    }
+
+    /// The out slots of a call whose parameters `muts` flags: one `alloca` in the entry block for
+    /// each `mut` parameter, indexed by parameter, of the type `ty` gives. Their pointers go onto
+    /// `args` after the value arguments and before the location of a prelude callee
+    /// (`out_param_types`).
+    fn push_out_slots(
         &self,
-        func: FuncId,
+        muts: &[bool],
+        ty: impl Fn(usize) -> Type,
+        args: &mut Vec<BasicMetadataValueEnum<'ctx>>,
+    ) -> Vec<Option<PointerValue<'ctx>>> {
+        let slots: Vec<_> = (muts.iter().enumerate())
+            .map(|(index, &m)| {
+                m.then(|| {
+                    let ty = (self.llvm_type(ty(index)))
+                        .expect("a `mut` parameter should have a value type");
+                    self.entry_alloca(ty, "out")
+                })
+            })
+            .collect();
+        args.extend(
+            slots
+                .iter()
+                .flatten()
+                .map(|&slot| BasicMetadataValueEnum::from(slot)),
+        );
+        slots
+    }
+
+    /// A scratch slot for the result of a call that returns a `ret`, and its LLVM type, when the
+    /// result stays in memory.
+    fn result_slot(&self, ret: Type) -> Option<(PointerValue<'ctx>, BasicTypeEnum<'ctx>)> {
+        let ty = self.llvm_type(ret).filter(|&ty| self.by_memory(ty))?;
+        Some((self.entry_alloca(ty, "result"), ty))
+    }
+
+    /// States to LLVM that the length of `value`, a value returned by a call, is not negative:
+    /// a callee's `range` attribute holds for a parameter and not for a returned struct, so the
+    /// caller asserts it. Does nothing unless `ty` is an array, a string, or the optional of one.
+    pub(super) fn assume_len(&self, ty: Type, value: BasicValueEnum<'ctx>) {
+        if !three_words(ty) {
+            return;
+        }
+        let len = self.value_len(value);
+        let not_negative =
+            self.int_compare(IntPredicate::SGE, len, self.context.i64_type().const_zero());
+        let assume = Intrinsic::find("llvm.assume")
+            .and_then(|assume| assume.get_declaration(&self.module, &[]))
+            .expect("LLVM should provide `llvm.assume`, which takes no type parameters");
+        self.call(assume, &[not_negative.into()]);
+    }
+
+    /// Emits a direct or indirect call to `target` with `sig`, splitting `args` and appending out
+    /// slots, caller location, and `sret` when needed.
+    pub(super) fn emit_call(
+        &self,
+        target: CallTarget<'ctx>,
         sig: &CallSig<'_>,
+        raw_receiver: Option<PointerValue<'ctx>>,
         args: &[(BasicValueEnum<'ctx>, Type)],
-        outs: OutArgs,
+        outs: OutArgs<'_, 'ctx>,
         site: Option<(PointerValue<'ctx>, IntValue<'ctx>)>,
     ) -> CallResult<'ctx> {
-        debug_assert!(
-            !sig.raw_receiver,
-            "a direct call should not take a raw receiver"
+        debug_assert_eq!(
+            sig.raw_receiver,
+            raw_receiver.is_some(),
+            "a raw receiver should be present only when `sig.raw_receiver` is true"
         );
         debug_assert_eq!(
             sig.params.len(),
@@ -793,17 +885,19 @@ impl<'ctx> Codegen<'ctx, '_> {
         debug_assert_eq!(
             args.len(),
             sig.params.len(),
-            "a direct call should pass one argument per signature parameter"
+            "a call should pass one argument per signature parameter"
         );
         debug_assert_eq!(
             sig.prelude_site,
             site.is_some(),
             "a prelude site should be present only when `sig.prelude_site` is true"
         );
-        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = args
-            .iter()
-            .flat_map(|&(value, ty)| self.split(ty, value))
-            .collect();
+        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
+            Vec::with_capacity(usize::from(raw_receiver.is_some()) + args.len());
+        if let Some(receiver) = raw_receiver {
+            call_args.push(receiver.into());
+        }
+        call_args.extend(args.iter().flat_map(|&(value, ty)| self.split(ty, value)));
         let out_slots = match outs {
             OutArgs::None => {
                 debug_assert!(
@@ -814,6 +908,15 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             OutArgs::AllocSlots if !sig.muts.contains(&true) => Vec::new(),
             OutArgs::AllocSlots => self.push_out_slots(sig.muts, |i| sig.params[i], &mut call_args),
+            OutArgs::Forward(ptrs) => {
+                debug_assert_eq!(
+                    ptrs.len(),
+                    sig.muts.iter().filter(|&&m| m).count(),
+                    "a call with `OutArgs::Forward` should pass one out pointer per `mut` parameter"
+                );
+                call_args.extend(ptrs.iter().copied().map(BasicMetadataValueEnum::from));
+                Vec::new()
+            }
         };
         if let Some((at, at_len)) = site {
             call_args.push(at.into());
@@ -823,22 +926,36 @@ impl<'ctx> Codegen<'ctx, '_> {
         if let Some((slot, _)) = result_slot {
             call_args.push(slot.into());
         }
-        let callee = self.functions[func.0];
-        debug_assert_eq!(
-            call_args.len(),
-            callee.count_params() as usize,
-            "a call should pass every parameter; a prelude function takes its caller's location too"
-        );
-        debug_assert!(
-            self.refers_only_to_exported(func),
-            "`{}` is not defined in unit {} and is not exported, so the link would fail",
-            self.mir.functions[func.0].name,
-            self.unit.index
-        );
-        let call = self
-            .builder
-            .build_call(callee, &call_args, "call")
-            .expect(POSITIONED);
+        let call = match target {
+            CallTarget::Direct(func) => {
+                let callee = self.functions[func.0];
+                debug_assert_eq!(
+                    call_args.len(),
+                    callee.count_params() as usize,
+                    "a call should pass every parameter; a prelude function takes its caller's location too"
+                );
+                debug_assert!(
+                    self.refers_only_to_exported(func),
+                    "`{}` is not defined in unit {} and is not exported, so the link would fail",
+                    self.mir.functions[func.0].name,
+                    self.unit.index
+                );
+                self.builder
+                    .build_call(callee, &call_args, "call")
+                    .expect(POSITIONED)
+            }
+            CallTarget::Indirect(entry) => {
+                let fn_type = self.call_fn_type(sig);
+                debug_assert_eq!(
+                    call_args.len(),
+                    fn_type.count_param_types() as usize,
+                    "an indirect call should pass every parameter"
+                );
+                self.builder
+                    .build_indirect_call(fn_type, entry, &call_args, "dyn")
+                    .expect(POSITIONED)
+            }
+        };
         let value = if let Some((slot, ty)) = result_slot {
             Some(self.in_memory(slot, ty))
         } else {
