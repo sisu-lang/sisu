@@ -1,0 +1,10 @@
+error[E0103]: literal out of range for `f32`
+ --> E0103-f32-open.sisu:5:13
+  |
+5 |     let x = 1e39
+  |             ^^^^
+6 |     let y: f32 = x
+  |                  - this use makes it an `f32`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0103

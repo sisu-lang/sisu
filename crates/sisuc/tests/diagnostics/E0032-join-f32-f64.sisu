@@ -1,0 +1,8 @@
+// GIVEN an `f32` value and an `f64` value added together
+// WHEN `sisu check` runs on the program
+// THEN E0032 reports at `+` with prose help `f64(a) + b` and no autofix
+fn main() {
+    let a: f32 = 5.0
+    let b: f64 = 10.0
+    print(a + b)
+}

@@ -7482,6 +7482,7 @@ impl Checker<'_> {
                 ..Ranked::WAITS
             },
             _ if self.int_literal(e) => Ranked::LITERAL,
+            K::Float(_) => Ranked::LITERAL,
             K::ArrayLit(elements) => {
                 let found = combine(elements.iter().map(|e| self.rank_value(e, fit)));
                 Ranked {
@@ -7579,7 +7580,6 @@ impl Checker<'_> {
             },
             K::Todo { .. } => Ranked::NEVER,
             K::Int { .. }
-            | K::Float(_)
             | K::Bool(_)
             | K::Char(_)
             | K::Str(_)

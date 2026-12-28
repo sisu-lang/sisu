@@ -1,0 +1,7 @@
+// GIVEN a float literal above the `f32` maximum where `f32` is expected
+// WHEN `sisu check` runs on the program
+// THEN E0103 reports that the literal is out of range for `f32`
+fn main() {
+    let x: f32 = 1e39
+    print(x)
+}

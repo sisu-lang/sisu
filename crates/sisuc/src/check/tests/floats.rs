@@ -993,3 +993,78 @@ fn closed_int_beside_f32_should_report_e0032() {
         codes(src, &[(Code::Mismatch, at)]);
     }
 }
+
+#[test]
+fn settled_f32_and_f64_should_report_e0032() {
+    // GIVEN settled `f32` and `f64` bindings
+    let src = "fn main() {\n    let x: f32 = 2.0\n    let y: f64 = 3.0\n    print(x * y)\n}";
+
+    // WHEN checked
+    // THEN multiplying them reports E0032 at `*` with no autofix
+    let d = diagnostic(src, Code::Mismatch, (4, 13, "*"), &[(4, 11), (4, 15)]);
+    assert_eq!(fixes(src, &d), []);
+}
+
+#[test]
+fn f32_conversion_literal_errors_should_report_e0104_and_e0103() {
+    // GIVEN `f32(16777217)`, `f32(1e39)`, and `f32(-1e39)`
+    let inexact = "fn main() {\n    let _ = f32(16777217)\n}";
+    let pos_overflow = "fn main() {\n    let _ = f32(1e39)\n}";
+    let neg_overflow = "fn main() {\n    let _ = f32(-1e39)\n}";
+
+    // WHEN checked
+    // THEN E0104 reports for the inexact integer and E0103 for both overflows
+    let d = diagnostic(inexact, Code::NotExactlyF64, (2, 17, "16777217"), &[]);
+    assert_eq!(
+        fixes(inexact, &d),
+        [(true, vec![(2, 17, "16777217", "16777216.0".to_string())])]
+    );
+    codes(pos_overflow, &[(Code::FloatOutOfRange, (2, 17))]);
+    codes(neg_overflow, &[(Code::FloatOutOfRange, (2, 18))]);
+}
+
+#[test]
+fn open_float_and_mixed_int_literals_should_delay_e0103_and_e0104() {
+    // GIVEN open float literals and mixed open int+float arithmetic settled later to `f32`
+    let delayed_e0103 = "fn main() {\n    let x = 1e39\n    let y: f32 = x\n    print(y)\n}";
+    let delayed_e0104 =
+        "fn main() {\n    let x = 16777217 + 0.5\n    let y: f32 = x\n    print(y)\n}";
+    let default_e0104 = "fn main() {\n    let x = 9007199254740993 + 0.5\n    print(x)\n}";
+    let ok_f64_default = "fn main() {\n    let x = 1e39\n    print(x)\n}";
+
+    // WHEN checked
+    // THEN E0103/E0104 wait for settlement at the literal token; default `f64` accepts `1e39`
+    codes(delayed_e0103, &[(Code::FloatOutOfRange, (2, 13))]);
+    codes(delayed_e0104, &[(Code::NotExactlyF64, (2, 13))]);
+    codes(default_e0104, &[(Code::NotExactlyF64, (2, 13))]);
+    clean(ok_f64_default);
+}
+
+#[test]
+fn open_float_dispatch_and_rule_j_isolation_should_hold() {
+    // GIVEN open floats, receivers, conversions, chained comparisons, and Rule-J closed integers
+    let receiver_settles =
+        "fn main() {\n    let x = 0.5\n    let _ = x.sqrt()\n    let y: f32 = x\n    print(y)\n}";
+    let f64_conv_settles =
+        "fn main() {\n    let x = 0.5\n    let _ = f64(x)\n    let y: f32 = x\n    print(y)\n}";
+    let i32_conv_settles =
+        "fn main() {\n    let x = 0.5\n    let _ = i32(x)\n    let y: f32 = x\n    print(y)\n}";
+    let chain_n_then_float = "fn main() {\n    let n = 5\n    print(1 < n < 0.5)\n}";
+    let chain_float_then_n = "fn main() {\n    let n = 5\n    print(1 < 0.5 < n)\n}";
+    let deferred_any_to_float = "fn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 0.5\n    let y = id(x)\n    print(y + 1.5)\n}";
+    let deferred_any_to_f32 = "fn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 0.5\n    let y = id(x)\n    let z: f32 = y\n    print(z)\n}";
+
+    // WHEN checked
+    // THEN receivers and conversions settle open float to `f64`, chains reject Rule-J mix,
+    // and deferred `Any` resolving to open `Float` settles cleanly
+    codes(receiver_settles, &[(Code::Mismatch, (4, 18))]);
+    codes(
+        f64_conv_settles,
+        &[(Code::AlreadyConverted, (3, 17)), (Code::Mismatch, (4, 18))],
+    );
+    codes(i32_conv_settles, &[(Code::Mismatch, (4, 18))]);
+    codes(chain_n_then_float, &[(Code::Mismatch, (3, 13))]);
+    codes(chain_float_then_n, &[(Code::Mismatch, (3, 13))]);
+    clean(deferred_any_to_float);
+    clean(deferred_any_to_f32);
+}

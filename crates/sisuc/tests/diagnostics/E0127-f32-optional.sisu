@@ -1,0 +1,7 @@
+// GIVEN an `if let` with a literal sub-pattern on an `f32?` value
+// WHEN `sisu check` runs on the program
+// THEN E0127 reports that an `f32` position takes only a name or `_`
+fn main() {
+    let x: f32? = 1.0
+    if let 1 = x { print(1) }
+}

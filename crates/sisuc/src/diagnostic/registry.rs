@@ -2622,7 +2622,11 @@ pub(crate) enum JoinFix {
     /// Write the type `ty` after the name of a `let` that is at `name`.
     Declare { name: Span, ty: String },
     /// Write the integer literal at `at` as the float literal `text`.
-    FloatLiteral { at: Span, text: String },
+    FloatLiteral {
+        at: Span,
+        ty: &'static str,
+        text: String,
+    },
 }
 
 /// A rewrite or help that would give a mismatched value the type expected.
@@ -5692,8 +5696,8 @@ impl From<DiagnosticKind> for Diagnostic {
                             replacement: format!(": {ty}"),
                         }],
                     }),
-                    Some(JoinFix::FloatLiteral { at, text }) => d.with_fix(Fix {
-                        message: format!("if this should be an `f64`, write `{text}`"),
+                    Some(JoinFix::FloatLiteral { at, ty, text }) => d.with_fix(Fix {
+                        message: format!("if this should be an `{ty}`, write `{text}`"),
                         safe: false,
                         edits: vec![Edit {
                             span: at,

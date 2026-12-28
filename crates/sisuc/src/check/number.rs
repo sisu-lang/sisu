@@ -318,10 +318,11 @@ impl Checker<'_> {
         };
         let receiver = self.expr(&first.value, Expectation::Poisoned);
         let Some((ty, params)) = receiver.ok().and_then(|r| {
-            if target.is_some_and(|want| r.ty != want) {
+            let ty = self.table.default_open(r.ty);
+            if target.is_some_and(|want| ty != want) {
                 return None;
             }
-            Some((r.ty, self.built_in_arity(r.ty, name)?))
+            Some((ty, self.built_in_arity(ty, name)?))
         }) else {
             self.stray(rest);
             return None;
@@ -353,9 +354,11 @@ impl Checker<'_> {
             .map(|arg| self.expr(&arg.value, Expectation::Required(ty, Origin::None)))
             .collect();
         rest.len() == params
-            && checked
-                .iter()
-                .all(|checked| checked.as_ref().is_ok_and(|checked| checked.ty == ty))
+            && checked.iter().all(|checked| {
+                checked
+                    .as_ref()
+                    .is_ok_and(|checked| self.table.default_open(checked.ty) == ty)
+            })
     }
 
     /// Warns about `lhs == rhs`, or `!=` when `negated`, when a side is `f32.nan` or `f64.nan`:

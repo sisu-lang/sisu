@@ -1,0 +1,12 @@
+error[E0032]: the two sides of `+` have different types
+ --> E0032-join-f32-f64.sisu:7:13
+  |
+7 |     print(a + b)
+  |           - ^ - `f64`
+  |           |
+  |           `f32`
+  |
+  = help: if the types are right, convert it with `f64(a) + b`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

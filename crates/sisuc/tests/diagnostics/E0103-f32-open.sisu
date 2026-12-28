@@ -1,0 +1,8 @@
+// GIVEN an open float literal above the `f32` maximum settled by a later `f32` binding
+// WHEN `sisu check` runs on the program
+// THEN E0103 reports at the literal with a secondary label on the `f32` use
+fn main() {
+    let x = 1e39
+    let y: f32 = x
+    print(y)
+}

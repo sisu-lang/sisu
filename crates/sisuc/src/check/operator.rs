@@ -16,7 +16,7 @@ use crate::diagnostic::{
     Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp, PeelIs, PeelLayers,
 };
 use crate::lang::{self, Dispatch};
-use crate::number::{FloatType, IntType, NumberType};
+use crate::number::{IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
@@ -45,11 +45,6 @@ impl Checker<'_> {
         // `None + 1`.
         let given = if self.none_written(operand) {
             Expectation::Required(Type::I64, Origin::None)
-        } else if matches!(operand.kind, ExprKind::Float(_))
-            && expected.ty().map(payload).and_then(Type::float_type) == Some(FloatType::F32)
-        {
-            // Temporary Task 1 bridge until Task 2 adds open `Kind::Float` inference.
-            Expectation::Required(Type::F32, Origin::None)
         } else {
             Expectation::Member
         };
@@ -122,6 +117,8 @@ impl Checker<'_> {
                     if !negation {
                         self.table.negation(ty, span);
                     }
+                    ty
+                } else if !open_assoc && self.table.default_open(ty) == Type::F64 {
                     ty
                 } else if self.table.holds_local(ty) {
                     self.table_state.deferred_ops.push(DeferredOp::Neg {
@@ -298,19 +295,32 @@ impl Checker<'_> {
         {
             return self.valued(values, *first);
         }
-        // Operands of one closed number type and open `Int`s, as `i + 1`, join as they unify. A
-        // literal that does not fit reports when its variable settles, as in the join.
+        // Operands of one closed number type, open `Int`s, and open `Float`s join as they unify.
+        // Never mix a Rule-J closed `Kind::Integer` with a float target or an open `Kind::Float`.
         let closed = |ty: &Option<Type>| ty.is_some_and(Type::is_number);
-        let int = |c: &Self, ty: &Option<Type>, target: Type| {
-            ty.is_some_and(|ty| {
-                matches!(ty.kind(), TypeKind::Infer(_))
-                    && c.table.default_open(ty) == Type::I64
-                    && (!target.is_float() || !c.table.closed_int(ty))
-            })
+        let is_open_int = |c: &Self, ty: &Option<Type>| {
+            ty.is_some_and(|ty| c.table.is_open_var(ty) && c.table.default_open(ty) == Type::I64)
         };
-        if let Some(Some(target)) = (types.iter().find(|ty| closed(ty))).or_else(|| types.first())
-            && (types.iter())
-                .all(|ty| (*ty == Some(*target) && closed(ty)) || int(self, ty, *target))
+        let is_open_float =
+            |c: &Self, ty: &Option<Type>| ty.is_some_and(|ty| c.table.is_open_float(ty));
+        let has_float = types
+            .iter()
+            .any(|ty| ty.is_some_and(Type::is_float) || is_open_float(self, ty));
+        let has_closed_int = has_float
+            && types.iter().any(|ty| {
+                ty.is_some_and(|ty| {
+                    !ty.is_number() && !self.table.is_open_float(ty) && self.table.closed_int(ty)
+                })
+            });
+        if !(has_float && has_closed_int)
+            && let Some(Some(target)) =
+                (types.iter().find(|ty| closed(ty))).or_else(|| types.first())
+            && (types.iter()).all(|ty| {
+                (*ty == Some(*target) && closed(ty))
+                    || (is_open_int(self, ty)
+                        && (!target.is_float() || !ty.is_some_and(|ty| self.table.closed_int(ty))))
+                    || (is_open_float(self, ty) && !target.is_int())
+            })
         {
             let target_span = types
                 .iter()
@@ -323,7 +333,10 @@ impl Checker<'_> {
                     continue;
                 }
                 let unified = self.unify_use(ty, *target, target_span).is_ok();
-                debug_assert!(unified, "an `Int` should unify with a number or an `Int`");
+                debug_assert!(
+                    unified,
+                    "a numeric variable should unify with a compatible number or numeric variable"
+                );
             }
             return self.valued(values, self.table.resolve(*target));
         }
@@ -706,13 +719,7 @@ impl Checker<'_> {
             Expectation::None => None,
             _ => number,
         };
-        // Temporary Task 1 bridge until Task 2 adds open `Kind::Float` inference.
-        let is_f32_target = literals.is_some_and(|(t, _)| t == Type::F32);
-        if literals.is_some()
-            && !operands.iter().all(|e| {
-                self.int_literal(e) || (is_f32_target && matches!(e.kind, ExprKind::Float(_)))
-            })
-        {
+        if literals.is_some() && !operands.iter().all(|e| self.int_literal(e)) {
             literals = None;
         }
         let required_pick = number.map(|(t, _)| t).or_else(|| match expected {
@@ -785,7 +792,14 @@ impl Checker<'_> {
                 joined = (self.join_operands(form, head, (&es, &mut values), None, |_, _, _| None))
                     .ok()
                     .map(|ty| self.table.resolve(ty))
-                    .filter(|ty| !ty.holds_infer() && typed.iter().any(|&i| own[i].is_some()));
+                    .filter(|ty| {
+                        (!ty.holds_infer() || self.table.is_open_float(*ty))
+                            && typed.iter().enumerate().any(|(pos, &i)| {
+                                own[i].is_some()
+                                    || type_of(&values[pos])
+                                        .is_some_and(|t| self.table.is_open_float(t))
+                            })
+                    });
                 for (&i, value) in typed.iter().zip(values) {
                     checked[i] = value;
                 }
@@ -811,7 +825,9 @@ impl Checker<'_> {
                 }
                 return (fail_all(checked, reported), None, none_failed);
             }
-            if let Some(ty) = joined.filter(|ty| operator.takes().contains(ty)) {
+            if let Some(ty) =
+                joined.filter(|ty| operator.takes().contains(&self.table.default_open(*ty)))
+            {
                 return (checked, Some(ty), false);
             }
             return (fail_all(checked, reported), None, none_failed);
@@ -954,7 +970,7 @@ impl Checker<'_> {
         let ty = if arithmetic
             && (open_assoc
                 || (matches!(ty.kind(), TypeKind::Infer(_))
-                    && self.table.default_open(ty) != Type::I64))
+                    && !self.table.default_open(ty).is_number()))
         {
             if self.table.holds_local(ty) {
                 self.table_state.deferred_ops.push(DeferredOp::Binary {
@@ -1040,7 +1056,7 @@ impl Checker<'_> {
             .or_else(|| (0..pre_pick.len()).find(|&i| pre_pick[i] == Some(ty_open)))
             .unwrap_or(0);
         let ord = self.lang.ord;
-        let d = self.missing_operator(operands[at].span, ty, op(at), ord);
+        let d = self.missing_operator(operands[at].span, ty_open, op(at), ord);
         let reported = self.diagnostics.error(d);
         checked[at] = Err(Poisoned::untyped(reported));
         (checked, None, true)
@@ -1065,10 +1081,6 @@ impl Checker<'_> {
             } else {
                 let expected = match (literals, &e.kind) {
                     (Some((ty, _)), ExprKind::Int { .. }) => self.beside_closed(e, Some(ty)),
-                    // Temporary Task 1 bridge until Task 2 adds open `Kind::Float` inference.
-                    (Some((Type::F32, origin)), ExprKind::Float(_)) => {
-                        Expectation::Required(Type::F32, origin)
-                    }
                     (Some((ty, origin)), ExprKind::Binary { .. }) => {
                         Expectation::Required(ty, origin)
                     }

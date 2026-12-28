@@ -1,0 +1,8 @@
+error[E0009]: `1000000000000000000000000000000000000000` is too large for any integer type
+ --> E0009-f32-overflow.sisu:5:18
+  |
+5 |     let x: f32 = 1000000000000000000000000000000000000000
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0009

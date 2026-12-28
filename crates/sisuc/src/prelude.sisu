@@ -238,7 +238,7 @@ extend [u64] {
 // `0.0`.
 extend [f32] {
     fn sum(self) -> f32 {
-        let mut total: f32 = 0.0
+        let mut total = 0.0
         for x in self {
             total += x
         }

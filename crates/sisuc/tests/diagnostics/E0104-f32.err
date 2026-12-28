@@ -1,0 +1,14 @@
+error[E0104]: `16777217` is not exactly an `f32`
+ --> E0104-f32.sisu:5:18
+  |
+5 |     let x: f32 = 16777217
+  |                  ^^^^^^^^
+  |
+help: write `16777216.0`
+  |
+5 -     let x: f32 = 16777217
+5 +     let x: f32 = 16777216.0
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0104
