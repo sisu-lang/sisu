@@ -1068,3 +1068,46 @@ fn open_float_dispatch_and_rule_j_isolation_should_hold() {
     clean(deferred_any_to_float);
     clean(deferred_any_to_f32);
 }
+
+#[test]
+fn e0100_mixed_int_float_and_single_rounded_f32_should_not_panic_or_double_round() {
+    // GIVEN fallible constant conversions over mixed int/float and single-rounded `f32` operands
+    let mixed_f64 = "const C = i64(1 + 1.0)\nfn main() {\n    print(C)\n}";
+    let mixed_f32 = "const C = i64(1 + f32(1.0))\nfn main() {\n    print(C)\n}";
+    let single_round = "const C = i64(1.0000000596046448 + f32(0.0))\nfn main() {\n    print(C)\n}";
+
+    // WHEN checked
+    // THEN each reports E0100 cleanly, and the non-whole `f32` expression emits no fix
+    codes(mixed_f64, &[(Code::ConversionInConstant, (1, 11))]);
+    codes(mixed_f32, &[(Code::ConversionInConstant, (1, 11))]);
+    let d = diagnostic(
+        single_round,
+        Code::ConversionInConstant,
+        (1, 11, "i64(1.0000000596046448 + f32(0.0))"),
+        &[],
+    );
+    assert_eq!(fixes(single_round, &d), []);
+}
+
+#[test]
+fn open_float_patterns_should_report_e0127_and_e0124() {
+    // GIVEN open `Some(0.5)` and `0.5` scrutinees in `if let` and `match` patterns
+    let if_let_lit =
+        "fn main() {\n    let x = Some(0.5)\n    if let 1 = x {\n        print(1)\n    }\n}";
+    let if_let_range =
+        "fn main() {\n    let x = Some(0.5)\n    if let 0..10 = x {\n        print(1)\n    }\n}";
+    let if_let_or =
+        "fn main() {\n    let x = Some(0.5)\n    if let 1 | 2 = x {\n        print(1)\n    }\n}";
+    let match_some_none = "fn main() {\n    let x = Some(0.5)\n    match x {\n        Some(None) => print(1)\n        _ => print(2)\n    }\n}";
+    let match_open_float = "fn main() {\n    let x = 0.5\n    match x {\n        1 => print(1)\n        _ => print(2)\n    }\n}";
+    let valid_bind = "fn main() {\n    let x = Some(0.5)\n    if let v = x {\n        let y: f32 = v\n        print(y)\n    }\n}";
+
+    // WHEN checked
+    // THEN non-name patterns report E0127, `match` reports only E0124, and binding stays open
+    codes(if_let_lit, &[(Code::OnlyNamePosition, (3, 12))]);
+    codes(if_let_range, &[(Code::OnlyNamePosition, (3, 12))]);
+    codes(if_let_or, &[(Code::OnlyNamePosition, (3, 12))]);
+    codes(match_some_none, &[(Code::OnlyNamePosition, (4, 14))]);
+    codes(match_open_float, &[(Code::CannotMatch, (3, 11))]);
+    clean(valid_bind);
+}
