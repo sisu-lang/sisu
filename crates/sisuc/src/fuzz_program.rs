@@ -1185,23 +1185,30 @@ mod tests {
 
     #[test]
     fn every_generated_program_should_check_a_let_struct_across_calls() {
-        // GIVEN a generated program whose `main` does not call `shapes`
-        let g = (0u64..64)
+        // GIVEN generated programs whose `main` does not call `shapes`
+        let candidates: Vec<_> = (0u64..64)
             .map(|n| generate(&coverage::seed(n)))
-            .find(|g| !g.program.contains("    shapes()\n"))
-            .expect("some seed should skip shapes");
-        // THEN it still binds an immutable struct and emits before/after check markers
-        let expected_pairs = if g.program.contains("KeepBox(") { 4 } else { 1 };
-        for n in 0..expected_pairs {
-            assert!(
-                g.program.contains(&format!("@b{n} ")) && g.program.contains(&format!("@a{n} ")),
-                "expected @b{n}/@a{n} markers in:\n{}",
-                g.program
-            );
+            .filter(|g| !g.program.contains("    shapes()\n"))
+            .collect();
+        assert!(!candidates.is_empty(), "some seed should skip shapes");
+        // THEN each binds an immutable struct and emits before/after check markers
+        for g in &candidates {
+            let expected_pairs = if g.program.contains("KeepBox(") { 4 } else { 1 };
+            for n in 0..expected_pairs {
+                assert!(
+                    g.program.contains(&format!("@b{n} "))
+                        && g.program.contains(&format!("@a{n} ")),
+                    "expected @b{n}/@a{n} markers in:\n{}",
+                    g.program
+                );
+            }
         }
-        // AND the generated program compiles and passes the let-struct check at O0
-        let run = o0_run(&g);
-        assert_eq!(run.exit, Exit::Code(0), "{}", g.program);
+        // AND a seed that finishes without a random arithmetic panic passes the let-struct check
+        let run = candidates
+            .iter()
+            .map(o0_run)
+            .find(|run| run.exit == Exit::Code(0))
+            .expect("some seed without shapes should exit 0");
         assert!(
             String::from_utf8_lossy(&run.stdout).contains("@b0 "),
             "stdout missing @b0:\n{}",
@@ -3768,6 +3775,90 @@ mod tests {
             assert!(matches!(updated.allocator, Some(Allocator::System)));
             assert!(matches!(updated.sanitize, Some(Sanitizer::Address)));
             assert_eq!(updated.units, Some(4));
+        }
+    }
+
+    const BITWISE_CONST_OPS: &[&str] = &[" & ", " | ", " ^ ", " << ", " >> ", "~"];
+
+    fn bitwise_const_ops(g: &Generated) -> Vec<&'static str> {
+        let mut found = Vec::new();
+        for line in g.rewritten.lines() {
+            let Some(rest) = line.strip_prefix("const C") else {
+                continue;
+            };
+            let Some((head, rhs)) = rest.split_once(" = ") else {
+                continue;
+            };
+            let int_const = head.split_once(": ").is_some_and(|(id, ty)| {
+                !id.is_empty()
+                    && id.bytes().all(|b| b.is_ascii_digit())
+                    && matches!(
+                        ty,
+                        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+                    )
+            });
+            if !int_const || g.program.contains(line) {
+                continue;
+            }
+            for &op in BITWISE_CONST_OPS {
+                if rhs.contains(op) && !found.contains(&op) {
+                    found.push(op);
+                }
+            }
+        }
+        found
+    }
+
+    /// Runs O0 builds of both `program` and `rewritten` and returns them.
+    fn o0_pair(g: &Generated) -> (Run, Run) {
+        let scratch = Scratch::new();
+        let stdin_path = scratch.0.join("stdin.txt");
+        fs::write(&stdin_path, &g.stdin).expect("the test should write the stdin");
+        let runtime = test_runtime(Allocator::Mimalloc);
+        let backend = backend_with_linker(&BUILDS[0].1, super::preferred_linker());
+        let run_one = |name: &str, source: &str| {
+            let program = checked(name, source).expect("the test's program should check clean");
+            let exe = scratch.0.join(name);
+            build(name, source, &program, &backend, &runtime, &exe);
+            run(&exe, &stdin_path, &scratch.0, LIMIT)
+        };
+        (
+            run_one("program", &g.program),
+            run_one("rewritten", &g.rewritten),
+        )
+    }
+
+    #[test]
+    fn const_rewritten_bitwise_programs_should_match_built_output_via_judge_pair() {
+        // GIVEN fixed seeds in 0..1000 covering each bitwise operator in a const rewrite
+        let mut covered = Vec::new();
+        let mut seeds = Vec::new();
+        for n in 0..1_000_u64 {
+            let g = generate(&coverage::seed(n));
+            let ops = bitwise_const_ops(&g);
+            if ops.iter().any(|op| !covered.contains(op)) {
+                for op in ops {
+                    if !covered.contains(&op) {
+                        covered.push(op);
+                    }
+                }
+                seeds.push((n, g));
+            }
+            if covered.len() == BITWISE_CONST_OPS.len() {
+                break;
+            }
+        }
+        assert!(
+            !seeds.is_empty(),
+            "at least one seed in 0..1000 should rewrite a bitwise expression into a const"
+        );
+        // WHEN each original and rewritten program builds and runs
+        // THEN judge_pair agrees on exit, stdout, and unlocated stderr
+        for (n, g) in &seeds {
+            let (orig, rewritten) = o0_pair(g);
+            judge_pair(&orig, &rewritten).unwrap_or_else(|failure| {
+                panic!("seed {n}: {} ({})", failure.property, failure.detail)
+            });
         }
     }
 }

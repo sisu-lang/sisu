@@ -147,99 +147,6 @@ const EXCLUDED: &[(&str, &str)] = &[
         "tir::Node::Pattern",
         "a visitor event of `tir::Block::visit_nodes`, not an IR node variant",
     ),
-    // Task 4 adds program generator rules and removes these exclusions.
-    (
-        "ast::UnaryOp::BitNot",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "ast::BinaryOp::BitAnd",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "ast::BinaryOp::BitOr",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "ast::BinaryOp::BitXor",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "ast::BinaryOp::Shl",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "ast::BinaryOp::Shr",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::BitAnd",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::BitOr",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::BitXor",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::Shl",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::ShlUnchecked",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::Shr",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::ShrUnchecked",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::ShrZero",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::BinaryOp::ShrZeroUnchecked",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::MathOp::CountOnes",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::MathOp::LeadingZeros",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::MathOp::TrailingZeros",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::MathOp::RotateLeft",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::MathOp::RotateRight",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::MathOp::WrappingAdd",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::MathOp::WrappingSub",
-        "Task 4 adds bitwise generator coverage",
-    ),
-    (
-        "tir::MathOp::WrappingMul",
-        "Task 4 adds bitwise generator coverage",
-    ),
 ];
 
 /// The receivers of the built-in methods `check/number.rs` does not list, by their typed
@@ -558,6 +465,11 @@ const REACH: &[&str] = &[
     "reach: a move-only value swaps through exchange",
     "reach: a move-only value crosses a dynamic call",
     "reach: a move-only value moves inside a branch and reassigns in a loop",
+    "reach: compound &=",
+    "reach: compound |=",
+    "reach: compound ^=",
+    "reach: compound <<=",
+    "reach: compound >>=",
 ];
 
 /// The keys that the forms of `Gen::gap_forms` mark. `Generated::plain` leaves the forms out, so
@@ -950,8 +862,31 @@ fn universe() -> FxHashSet<String> {
     let number =
         syn::parse_file(include_str!("../check/number.rs")).expect("number.rs should parse");
     for row in const_rows(&number, "METHODS") {
-        if row.get(1).is_some_and(|class| class == "Float") {
-            universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+        match row.get(1).map(String::as_str) {
+            Some("Float") => {
+                universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+            }
+            Some("AnyInt") => {
+                for num in NumberType::ACTIVE {
+                    if let NumberType::Int(int) = num {
+                        universe.insert(format!(
+                            "tir::MathOp::{} on {}",
+                            row[0],
+                            kind_name(int.ty())
+                        ));
+                    }
+                }
+            }
+            other => panic!("unexpected receiver class in METHODS: {other:?}"),
+        }
+    }
+    for num in NumberType::ACTIVE {
+        if let NumberType::Int(int) = num
+            && int.is_signed()
+        {
+            let kind = kind_name(int.ty());
+            universe.insert(format!("tir::BinaryOp::ShrZero on {kind}"));
+            universe.insert(format!("tir::BinaryOp::ShrZeroUnchecked on {kind}"));
         }
     }
     // The prelude's methods of a built-in type, as the typed tree names them.
@@ -2627,6 +2562,10 @@ impl Walk {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per statement kind keeps the AST walk in one place"
+    )]
     fn ast_stmt(&mut self, stmt: &ast::Stmt) {
         match &stmt.kind {
             ast::StmtKind::Let {
@@ -2698,6 +2637,22 @@ impl Walk {
                 }
                 if matches!(target.kind, ast::ExprKind::Field { .. }) {
                     self.mark("reach: a compound assignment targets a field");
+                }
+                match op {
+                    ast::BinaryOp::BitAnd => self.mark("reach: compound &="),
+                    ast::BinaryOp::BitOr => self.mark("reach: compound |="),
+                    ast::BinaryOp::BitXor => self.mark("reach: compound ^="),
+                    ast::BinaryOp::Shl => self.mark("reach: compound <<="),
+                    ast::BinaryOp::Shr => self.mark("reach: compound >>="),
+                    ast::BinaryOp::Add
+                    | ast::BinaryOp::Sub
+                    | ast::BinaryOp::Mul
+                    | ast::BinaryOp::Div
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::And
+                    | ast::BinaryOp::Or
+                    | ast::BinaryOp::Eq
+                    | ast::BinaryOp::Ne => {}
                 }
                 self.binary_op(*op);
                 self.target(target);
@@ -4243,7 +4198,7 @@ impl Walk {
             }
             tir::ExprKind::Binary { op, lhs, rhs } => {
                 self.mark("tir::ExprKind::Binary");
-                self.mark(match op {
+                let op_name = match op {
                     tir::BinaryOp::Add => "tir::BinaryOp::Add",
                     tir::BinaryOp::AddUnchecked => "tir::BinaryOp::AddUnchecked",
                     tir::BinaryOp::Sub => "tir::BinaryOp::Sub",
@@ -4261,7 +4216,11 @@ impl Walk {
                     tir::BinaryOp::ShrUnchecked => "tir::BinaryOp::ShrUnchecked",
                     tir::BinaryOp::ShrZero => "tir::BinaryOp::ShrZero",
                     tir::BinaryOp::ShrZeroUnchecked => "tir::BinaryOp::ShrZeroUnchecked",
-                });
+                };
+                self.mark(op_name);
+                if matches!(op, tir::BinaryOp::ShrZero | tir::BinaryOp::ShrZeroUnchecked) {
+                    self.receiver(op_name, lhs);
+                }
                 self.operands(e, lhs, rhs);
                 self.tir_expr(lhs, Parent::Other);
                 self.tir_expr(rhs, Parent::Other);
@@ -10882,6 +10841,10 @@ impl<'f> Lets<'f> {
 
     /// Whether `e` has no effect and cannot panic; and, unless `reads`, reads no field and no
     /// mutable local either.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per TIR expression kind keeps purity rules in one place"
+    )]
     fn pure(&self, e: &tir::Expr, reads: bool) -> bool {
         let int = matches!(e.ty.kind(), TypeKind::Int(_));
         let all = |parts: &[tir::Expr]| parts.iter().all(|part| self.pure(part, reads));
@@ -10912,12 +10875,24 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Move { .. }
             | tir::ExprKind::Pop { .. } => false,
             // An `i64` negation or arithmetic whose value is not known may overflow.
+            // Checked shifts may panic when the amount is out of range.
             tir::ExprKind::Unary { op, operand } => {
-                (!int || *op == tir::UnaryOp::Not || self.value(e).is_some())
+                (!int
+                    || matches!(op, tir::UnaryOp::Not | tir::UnaryOp::BitNot)
+                    || self.value(e).is_some())
                     && self.pure(operand, reads)
             }
             tir::ExprKind::Binary { op, lhs, rhs } => {
                 (!int
+                    || matches!(
+                        op,
+                        tir::BinaryOp::BitAnd
+                            | tir::BinaryOp::BitOr
+                            | tir::BinaryOp::BitXor
+                            | tir::BinaryOp::ShlUnchecked
+                            | tir::BinaryOp::ShrUnchecked
+                            | tir::BinaryOp::ShrZeroUnchecked
+                    )
                     || (*op == tir::BinaryOp::Add && matches!(lhs.kind, tir::ExprKind::Int(0)))
                     || self.value(e).is_some())
                     && self.pure(lhs, reads)

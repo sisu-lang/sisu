@@ -69,6 +69,84 @@ impl Info {
 /// The arithmetic operators, as written.
 pub(crate) const OPS: &[&str] = &[" + ", " - ", " * ", " / ", " % "];
 
+/// The bitwise binary operators, as written.
+const BITWISE_OPS: &[&str] = &[" & ", " | ", " ^ "];
+
+/// The shift operators, as written.
+const SHIFT_OPS: &[&str] = &[" << ", " >> "];
+
+/// Bit width of `int` (`8`, `16`, `32`, or `64`).
+fn bit_width(int: IntType) -> i64 {
+    match int {
+        IntType::I8 | IntType::U8 => 8,
+        IntType::I16 | IntType::U16 => 16,
+        IntType::I32 | IntType::U32 => 32,
+        IntType::I64 | IntType::U64 => 64,
+    }
+}
+
+/// Keeps the low bits of `value` for `int`, sign-extending when `int` is signed.
+fn wrap_int_width(value: i128, int: IntType) -> i128 {
+    let bits = bit_width(int);
+    let mask = (1_u128 << bits) - 1;
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "two's-complement bits are masked to the target width"
+    )]
+    let low = (value as u128) & mask;
+    if int.is_signed() {
+        let sign = 1_u128 << (bits - 1);
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "sign-extending into i128 fits the target signed width"
+        )]
+        if low & sign != 0 {
+            (low | !mask) as i128
+        } else {
+            low as i128
+        }
+    } else {
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "target unsigned width is at most 64 bits, fitting in i128"
+        )]
+        {
+            low as i128
+        }
+    }
+}
+
+/// Bitwise binary value on `int`, returning `None` when a shift amount is out of range.
+fn bitwise_value(int: IntType, op: &str, l: i128, r: i128) -> Option<i128> {
+    let width = i128::from(int.bytes() * 8);
+    match op {
+        " & " => Some(wrap_int_width(l & r, int)),
+        " | " => Some(wrap_int_width(l | r, int)),
+        " ^ " => Some(wrap_int_width(l ^ r, int)),
+        " << " => (0..width).contains(&r).then(|| {
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "left shift operates on two's-complement bits masked to target width"
+            )]
+            #[expect(
+                clippy::cast_possible_wrap,
+                reason = "low bits are wrapped to target width of at most 64 bits"
+            )]
+            let shifted = ((l as u128) << r) as i128;
+            wrap_int_width(shifted, int)
+        }),
+        " >> " => (0..width)
+            .contains(&r)
+            .then(|| wrap_int_width(wrap_int_width(l, int) >> r, int)),
+        _ => None,
+    }
+}
+
+/// Bitwise NOT value on `int`.
+fn bit_not_value(int: IntType, value: i128) -> i128 {
+    wrap_int_width(!value, int)
+}
+
 /// `l OPS[op] r` on an integer `ty`, as the run time has it: the value, or the message it panics
 /// with.
 pub(crate) fn arithmetic_value(ty: &Ty, op: usize, l: i128, r: i128) -> Result<i128, &'static str> {
@@ -123,8 +201,12 @@ enum Rule {
     /// bounds or not.
     SafeElement,
     Negate,
+    BitNot,
     Not,
     Arithmetic,
+    Bitwise,
+    Shift,
+    BitCount,
     Logic,
     Equal,
     Order,
@@ -183,6 +265,12 @@ enum Rule {
 const ROUNDING: &[&str] = &["abs", "sqrt", "floor", "ceil", "trunc", "round"];
 /// The methods of `i64` and `f64` that take arguments of the receiver's type.
 const BOUNDS: &[(&str, usize)] = &[("min", 1), ("max", 1), ("clamp", 2)];
+/// Bit-count methods on any integer width that return `i64`.
+const BIT_COUNT_METHODS: &[&str] = &["count_ones", "leading_zeros", "trailing_zeros"];
+/// Rotate methods on any integer width that take an `i64` amount.
+const INT_I64_METHODS: &[&str] = &["rotate_left", "rotate_right"];
+/// Wrapping arithmetic methods on any integer width.
+const INT_WRAPPING_METHODS: &[&str] = &["wrapping_add", "wrapping_sub", "wrapping_mul"];
 /// The libm methods, whose results are inexact (decision 11), and their argument counts.
 const LIBM: &[(&str, usize)] = &[
     ("sin", 0),
@@ -426,6 +514,13 @@ impl Gen<'_> {
                     rules.push(Rule::Negate);
                 }
                 rules.push(Rule::Arithmetic);
+                rules.extend([
+                    Rule::BitNot,
+                    Rule::Bitwise,
+                    Rule::Bitwise,
+                    Rule::Shift,
+                    Rule::Shift,
+                ]);
                 if has_conversion_source(ty, false) {
                     rules.extend([Rule::Convert, Rule::Convert]);
                 }
@@ -433,9 +528,10 @@ impl Gen<'_> {
                 if has_conversion_source(ty, true) {
                     rules.extend([Rule::Fallible, Rule::Fallible]);
                 }
-                rules.extend([Rule::Math, Rule::Math, Rule::Sum]);
+                rules.extend([Rule::Math, Rule::Math, Rule::Math, Rule::Math, Rule::Sum]);
                 if *int == IntType::I64 {
                     rules.push(Rule::Len);
+                    rules.extend([Rule::BitCount, Rule::BitCount, Rule::BitCount]);
                 }
                 &[]
             }
@@ -533,6 +629,10 @@ impl Gen<'_> {
     }
 
     /// `synth` passes on to the operand that gives the rule's type.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per expression rule keeps dispatch in one place"
+    )]
     fn rule(&mut self, rule: Rule, ty: &Ty, max: u64, synth: bool) -> Info {
         match rule {
             Rule::Literal => match ty {
@@ -561,7 +661,24 @@ impl Gen<'_> {
                     ..Info::folding(&[operand], 0, pure)
                 }
             }
+            Rule::BitNot => {
+                let Ty::Int(int) = *ty else {
+                    unreachable!("BitNot only targets integer types");
+                };
+                self.w.text("(~(");
+                self.ctx.synth = synth;
+                let operand = self.expr(ty, max);
+                self.w.text("))");
+                let value = operand.value.map(|v| bit_not_value(int, v));
+                Info {
+                    value,
+                    ..Info::folding(&[operand], 0, true)
+                }
+            }
             Rule::Arithmetic => self.arithmetic(ty, synth),
+            Rule::Bitwise => self.bitwise(ty, synth),
+            Rule::Shift => self.shift(ty, synth),
+            Rule::BitCount => self.bit_count(),
             Rule::Logic => {
                 self.w.text("(");
                 let lhs = self.expr(&Ty::Bool, 0);
@@ -1853,6 +1970,126 @@ impl Gen<'_> {
         self.expr(ty, 0)
     }
 
+    /// Writes an in-range `i64` shift amount for `int`: constant, masked, or clamped dynamic.
+    pub(crate) fn shift_amount(&mut self, int: IntType) -> Info {
+        let mask = bit_width(int) - 1;
+        match self.pick(3) {
+            0 => {
+                let n = self.int(0, mask);
+                self.w.text(&n.to_string());
+                Info::literal(0, Some(i128::from(n)))
+            }
+            1 => {
+                let commuted = self.pick(2) == 1;
+                self.w.text("(");
+                if commuted {
+                    self.w.text(&format!("{mask} & "));
+                }
+                let info = self.expr(&Ty::Int(IntType::I64), 0);
+                if !commuted {
+                    self.w.text(&format!(" & {mask}"));
+                }
+                self.w.text(")");
+                Info {
+                    value: info.value.map(|v| v & i128::from(mask)),
+                    ..Info::folding(&[info], 0, true)
+                }
+            }
+            _ => {
+                self.w.text("(");
+                let info = self.expr(&Ty::Int(IntType::I64), 0);
+                self.w.text(&format!(").clamp(0, {mask})"));
+                Info::of(&[info], 0, false)
+            }
+        }
+    }
+
+    fn bitwise(&mut self, ty: &Ty, synth: bool) -> Info {
+        let Ty::Int(int) = *ty else {
+            unreachable!("bitwise only targets integer types");
+        };
+        let operand = |g: &mut Self, first: bool| {
+            if g.pick(4) != 0 {
+                let (text, value) = g.int_literal_for(int, first && synth && int != IntType::I64);
+                g.w.text(&text);
+                Info::literal(0, Some(value))
+            } else {
+                g.ctx.synth = first && synth;
+                g.expr(ty, 0)
+            }
+        };
+        self.w.text("(");
+        let lhs = operand(self, true);
+        let op = BITWISE_OPS[self.pick(BITWISE_OPS.len())];
+        self.w.text(op);
+        let rhs = operand(self, false);
+        let mut value = lhs
+            .value
+            .zip(rhs.value)
+            .and_then(|(l, r)| bitwise_value(int, op, l, r));
+        let mut parts = vec![lhs, rhs];
+        // A same-operator chain needs no parentheses and exercises the parser's mix check.
+        if self.pick(4) == 0 {
+            self.w.text(op);
+            let third = operand(self, false);
+            value = value
+                .zip(third.value)
+                .and_then(|(lv, r)| bitwise_value(int, op, lv, r));
+            parts.push(third);
+        }
+        self.w.text(")");
+        Info {
+            value,
+            ..Info::folding(&parts, 0, true)
+        }
+    }
+
+    fn shift(&mut self, ty: &Ty, synth: bool) -> Info {
+        let Ty::Int(int) = *ty else {
+            unreachable!("shift only targets integer types");
+        };
+        self.w.text("(");
+        let lhs = if self.pick(4) != 0 {
+            let (text, value) = self.int_literal_for(int, synth && int != IntType::I64);
+            self.w.text(&text);
+            Info::literal(0, Some(value))
+        } else {
+            self.ctx.synth = synth;
+            self.expr(ty, 0)
+        };
+        let op = SHIFT_OPS[self.pick(SHIFT_OPS.len())];
+        self.w.text(op);
+        let rhs = self.shift_amount(int);
+        self.w.text(")");
+        let value = lhs
+            .value
+            .zip(rhs.value)
+            .and_then(|(l, r)| bitwise_value(int, op, l, r));
+        Info {
+            value,
+            ..Info::folding(&[lhs, rhs], 0, true)
+        }
+    }
+
+    fn bit_count(&mut self) -> Info {
+        let ints: Vec<IntType> = NumberType::ACTIVE
+            .iter()
+            .filter_map(|num| match num {
+                NumberType::Int(int) => Some(*int),
+                NumberType::Float(_) => None,
+            })
+            .collect();
+        let recv = ints[self.pick(ints.len())];
+        let method = BIT_COUNT_METHODS[self.pick(BIT_COUNT_METHODS.len())];
+        self.w.text("(");
+        if recv != IntType::I64 {
+            self.ctx.synth = true;
+        }
+        let operand = self.expr(&Ty::Int(recv), 0);
+        self.w.text(&format!(").{method}()"));
+        Info::of(&[operand], 0, true)
+    }
+
     /// A chain `a < b <= c` or `a > b >= c` of two or three operands of one ordered type.
     fn order(&mut self) -> Info {
         const ORDERED: &[Ty] = &[
@@ -1949,16 +2186,38 @@ impl Gen<'_> {
             Ty::Int(int) if int.is_signed() => &["abs"],
             _ => &[],
         };
-        let choice = self.pick(unary.len() + BOUNDS.len());
+        let int_ty = match *ty {
+            Ty::Int(int) => Some(int),
+            _ => None,
+        };
+        let i64_methods: &[&str] = if int_ty.is_some() {
+            INT_I64_METHODS
+        } else {
+            &[]
+        };
+        let wrapping: &[&str] = if int_ty.is_some() {
+            INT_WRAPPING_METHODS
+        } else {
+            &[]
+        };
+        let has_shr_zero = usize::from(int_ty.is_some_and(IntType::is_signed));
+        let total = unary.len() + BOUNDS.len() + i64_methods.len() + wrapping.len() + has_shr_zero;
+        let choice = self.pick(total);
         self.w.text("(");
         if matches!(ty, Ty::Int(int) if *int != IntType::I64) {
             // A receiver has no expected type, so a bare literal would default to `i64`.
             self.ctx.synth = true;
         }
         let mut parts = vec![self.expr(ty, 0)];
+        let mut pure = true;
+        let bounds_end = unary.len() + BOUNDS.len();
+        let i64_end = bounds_end + i64_methods.len();
+        let wrap_end = i64_end + wrapping.len();
         if choice < unary.len() {
             self.w.text(&format!(").{}()", unary[choice]));
-        } else {
+            // Signed `abs` can panic on `T.min`.
+            pure = int_ty.is_none();
+        } else if choice < bounds_end {
             let (method, args) = BOUNDS[choice - unary.len()];
             self.w.text(&format!(").{method}("));
             for arg in 0..args {
@@ -1968,10 +2227,25 @@ impl Gen<'_> {
                 parts.push(self.expr(ty, 0));
             }
             self.w.text(")");
+        } else if choice < i64_end {
+            let method = i64_methods[choice - bounds_end];
+            self.w.text(&format!(").{method}("));
+            parts.push(self.expr(&Ty::Int(IntType::I64), 0));
+            self.w.text(")");
+        } else if choice < wrap_end {
+            let method = wrapping[choice - i64_end];
+            self.w.text(&format!(").{method}("));
+            parts.push(self.expr(ty, 0));
+            self.w.text(")");
+        } else {
+            let int = int_ty.expect("shift_right_zero should only target signed integers");
+            self.w.text(").shift_right_zero(");
+            let amount = self.shift_amount(int);
+            pure = amount.pure;
+            parts.push(amount);
+            self.w.text(")");
         }
-        // Signed `abs` can panic on `T.min`.
-        let panics_on_min = matches!(ty, Ty::Int(int) if int.is_signed()) && choice < unary.len();
-        Info::of(&parts, 0, !panics_on_min)
+        Info::of(&parts, 0, pure)
     }
 
     /// An inexact `f64` (decision 11): a libm method of an exact `f64` or of another inexact
