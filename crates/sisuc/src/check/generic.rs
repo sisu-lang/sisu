@@ -3474,9 +3474,19 @@ impl Checker<'_> {
             let arg = &args[i];
             let param =
                 sig.params[i].expect("an argument with no parameter type should be checked");
-            let guided_arg = guided_with.as_ref().and_then(|(with, allow_opt)| {
+            let guided_arg = guided_with.as_ref().and_then(|(with, mode)| {
                 let ty = param.subst(with);
-                (!ty.holds_hole()).then_some((arg.value.span, ty, *allow_opt))
+                let arg_mode = if self.body.safe_call != Some(call.at)
+                    && sig.ret == Some(param)
+                    && let TypeKind::Param(_, t) = param.kind()
+                    && call.bindings.found[t as usize]
+                        .is_none_or(|bound| self.table.is_open_any(self.table.resolve(bound)))
+                {
+                    *mode
+                } else {
+                    mode.inside_container()
+                };
+                (!ty.holds_hole()).then_some((arg.value.span, ty, arg_mode))
             });
             // A method call that waits for its context to pick a method, at a bare parameter that
             // nothing decides: the call cannot infer that parameter, as on `main`. In a member or

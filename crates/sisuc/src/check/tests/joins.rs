@@ -7987,6 +7987,11 @@ const COALESCE_LHS_CLEAN_CONTROLS: &[(&str, &str, &str)] = &[
         "let _x = [Some(s.val_dbl()) ?? None, Some(Some(1))]",
         "(call S.A.val_dbl",
     ),
+    (
+        "unconstrained generic pass-through on val_dbl coalesce prefers double optional, unchanged",
+        "let _x: i64? = first(s.val_dbl(), s.val_dbl()) ?? None",
+        "(call S.B.val_dbl",
+    ),
 ];
 
 #[test]
