@@ -102,11 +102,12 @@ AS_AT_O0 = "as at -O0"
 KNOWN: list[tuple[str, str, int | str]] = [
     ("mut exits", "mir", 502),
     ("mut exits", "codegen", 502),
-    ("owned exits", "mir", 502),
-    ("owned exits", "codegen", 502),
     ("mut exits", "object", 502),
-    ("owned exits", "optimize", 502),
-    ("owned exits", "object", 502),
+    # `k` locals stay live across `k` panics or matches, so `sum_x |live_blocks(x)|` is O(k^2) in
+    # `mir::liveness::walk` (called by `drops::place` and `ownership::place`). `always_aborts`
+    # keeps `codegen`, `optimize`, and `object` linear (r3 <= 2.04).
+    ("live locals panics", "mir", "docs/register.md"),
+    ("live locals matches", "mir", "docs/register.md"),
     # The next two rows are LLVM's cost, not Sisu's. Clang at -O0 grows the same way on a C
     # function with n parameters: the list scheduler of the SelectionDAG. #612 is closed.
     ("mut call width", "object", 612),
@@ -885,8 +886,8 @@ def mut_exits(k: int) -> str:
 
 def owned_exits(k: int) -> str:
     """Return a program with a function that has `k` owned locals and an early return after each."""
-    # `owned` has k owned locals and an early return after each, and each return releases every
-    # local in scope, so `mir` and `codegen` grow with k squared (#502).
+    # `owned` has k copyable owned locals and an early return after each. This guards the #502 fix:
+    # `mir::drops` releases each local at its last use, so every stage stays linear.
     body = "".join(
         f"    let x{tag(i)} = [0]\n    if x{tag(i)}.len() == stop {{\n"
         f"        return x{tag(i)}.len()\n    }}\n"
@@ -895,6 +896,46 @@ def owned_exits(k: int) -> str:
     return (
         f"fn owned(stop: i64) -> i64 {{\n{body}    return stop\n}}\n\n"
         "fn main() {\n    print(owned(1))\n}\n"
+    )
+
+
+def live_locals_panics(k: int) -> str:
+    """Return a program with `k` live locals across `k` panicking branches."""
+    # Each local stays live past all `k` panics. Without `always_aborts`, each panic block gets
+    # `k` releases, so `codegen`, `optimize` and `object` grow with k squared.
+    locals_ = "".join(f"    let live{tag(i)} = [0]\n" for i in range(k))
+    panics = "".join(
+        f'    if stop == {1000 + i} {{\n        panic("stop")\n    }}\n' for i in range(k)
+    )
+    uses = "".join(f"    total += live{tag(i)}.len()\n" for i in range(k))
+    return (
+        "fn main(args: [string]) {\n"
+        "    let stop = args.len()\n"
+        "    let mut total = 0\n"
+        "    total += stop\n" + locals_ + panics + uses + '    print("{total}")\n}\n'
+    )
+
+
+def live_locals_matches(k: int) -> str:
+    """Return a program with `k` live locals across `k` exhaustive matches."""
+    # Each local stays live past all `k` matches. Each match ends in an `Unreachable` fail block.
+    locals_ = "".join(f"    let live{tag(i)} = [0]\n" for i in range(k))
+    one_match = (
+        "    match t {\n        Tag.A(v) => total += v\n        Tag.B(v) => total += v\n    }\n"
+    )
+    matches = one_match * k
+    uses = "".join(f"    total += live{tag(i)}.len()\n" for i in range(k))
+    return (
+        "enum Tag {\n    A(i64)\n    B(i64)\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let stop = args.len()\n"
+        "    let t = if stop == 0 { Tag.A(1) } else { Tag.B(2) }\n"
+        "    let mut total = stop\n"
+        + one_match
+        + locals_
+        + matches
+        + uses
+        + '    print("{total}")\n}\n'
     )
 
 
@@ -1204,6 +1245,8 @@ SHAPES = {
     "mut self chain": (10, mut_self_chain),
     "mut exits": (25, mut_exits),
     "owned exits": (25, owned_exits),
+    "live locals panics": (25, live_locals_panics),
+    "live locals matches": (25, live_locals_matches),
     "alias chain": (12, alias_chain),
     "optional depth": (24, optional_depth),
     "prints": (250, prints),

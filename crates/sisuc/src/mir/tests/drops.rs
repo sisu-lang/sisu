@@ -1363,3 +1363,85 @@ fn move_out_or_binding_should_release_on_dead_branch() {
         "`s` should release on the dead branch of `if use_s`:\n{printed}"
     );
 }
+
+#[test]
+fn place_should_handle_owned_param_with_later_borrow_def() {
+    // GIVEN an owned parameter `p` that is not mentioned in `bb0`.
+    // AND `bb1` consumes `p` while `bb2` redefines `p` as a borrow of `root`.
+    let mut b = Builder::new("owned_param_borrow_def");
+    let cond = b.param("cond", Type::BOOL);
+    let p = b.param("p", Type::STRING);
+    let root = b.local("root", Type::STRING);
+    b.owner(p, root);
+    b.block(vec![], branch(cond, 1, 2));
+    b.block(vec![consume(p)], ret());
+    b.block(vec![fresh(root), borrow(p, root), Statement::End(p)], ret());
+    let mut f = b.finish();
+
+    // WHEN `drops::place` runs.
+    place(&mut f);
+
+    // THEN `p` is released on entry to `bb2` before `root` is dropped after `End(p)`.
+    assert_eq!(release_locals(&f.blocks[2]), [p, root]);
+    assert_eq!(release_locals(&f.blocks[1]), []);
+}
+
+#[test]
+fn place_should_skip_if_present_none_edge_for_borrow_def_optional() {
+    // GIVEN an optional local `opt` with an `OwnedDef` in `bb0` and a `BorrowDef` in `bb3`.
+    // AND `bb0` tests `opt` with `IfPresent`.
+    let mut b = Builder::new("if_present_borrow_def_opt");
+    let cond = b.param("cond", Type::BOOL);
+    let opt = b.local("opt", Type::optional(Type::STRING));
+    let root = b.local("root", Type::optional(Type::STRING));
+    b.owner(opt, root);
+    b.block(
+        vec![fresh(opt)],
+        Terminator::IfPresent {
+            optional: opt,
+            some: BlockId(1),
+            none: BlockId(2),
+        },
+    );
+    b.block(vec![], branch(cond, 3, 4));
+    b.block(vec![], ret());
+    b.block(
+        vec![fresh(root), borrow(opt, root), Statement::End(opt)],
+        ret(),
+    );
+    b.block(vec![consume(opt)], ret());
+    let mut f = b.finish();
+
+    // WHEN `drops::place` runs.
+    place(&mut f);
+
+    // THEN the `none` edge (`bb2`) gets no release of `opt`.
+    assert_eq!(release_locals(&f.blocks[2]), []);
+}
+
+#[test]
+fn place_should_ignore_child_rebind_in_block_without_root_mention() {
+    // GIVEN a borrow child `child` opened from `root` in `bb0`.
+    // AND `bb1` redefines `child` as owned without mentioning `root`.
+    let mut b = Builder::new("child_rebind_no_root");
+    let cond = b.param("cond", Type::BOOL);
+    let root = b.local("root", Type::STRING);
+    let child = b.local("child", Type::STRING);
+    let out = b.local("out", Type::I64);
+    b.owner(child, root);
+    b.block(
+        vec![fresh(root), borrow(child, root), len_read(out, child)],
+        branch(cond, 1, 2),
+    );
+    b.block(vec![fresh(child), consume(child)], ret());
+    b.block(vec![Statement::End(child), consume(root)], ret());
+    let mut f = b.finish();
+
+    // WHEN `drops::place` runs.
+    place(&mut f);
+
+    // THEN `bb1` is skipped by `BorrowWalk` because `root` has no mention there.
+    // `bb2` consumes `root` after `End(child)`.
+    assert_eq!(release_locals(&f.blocks[1]), []);
+    assert_eq!(release_locals(&f.blocks[2]), []);
+}

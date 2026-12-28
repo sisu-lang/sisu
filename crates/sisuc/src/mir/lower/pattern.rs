@@ -8,12 +8,12 @@
 //! and guard hold commits. When `temp` is a counted enum and the arm binds a counted name or tests
 //! a box, the commit takes `temp` apart. An `|` that binds or tests stops it. Each binding moves
 //! its part out. A binding of a boxed `F?`, whose box may be `null`, or of a boxed struct copies
-//! its part. Each box the pattern tests becomes a reuse token, which the scope stack frees. The
-//! parts nothing moved are released. Otherwise each counted binding copies its value and `temp` is
-//! released. Either way `temp` leaves the scope stack, and the counted bindings, then the tokens,
-//! join it. Each edge that leaves a test or a guard before the commit ends the arm's bindings; the
-//! edges out of a committed body do not. The last arm's failure is `unreachable`: the checker
-//! proves some arm matches.
+//! its part. Each box the pattern tests becomes a reuse token. The parts nothing moved are
+//! released. Otherwise each counted binding copies its value and `temp` is released. Only
+//! move-only non-token locals leave or join the scope stack; `mir::drops` releases copyable
+//! bindings and temporaries and frees tokens at their last live points. Each edge that leaves a
+//! test or a guard before the commit ends the arm's bindings; the edges out of a committed body
+//! do not. The last arm's failure is `unreachable`: the checker proves some arm matches.
 //!
 //! A scrutinee that is a borrowed place, a borrowed parameter or a field without `mut` of one,
 //! is not copied. A `match` tests the place itself; its commit copies and releases nothing, and
@@ -620,12 +620,12 @@ impl Lowering<'_> {
     /// The commit of an arm whose pattern and guard held. With `parts`, it takes `temp` apart. Each
     /// boxed `F?` or struct binding copies its value, and each other counted binding's borrow ends.
     /// `take_apart` moves those bindings out, makes each tested box a token and releases each rest.
-    /// `temp` leaves the scope stack with no release, and the counted bindings, then the tokens,
-    /// join it. Otherwise each counted binding copies its borrowed value, then `temp`, when
-    /// `counted`, is released and leaves the scope stack, and the counted bindings join it. The
-    /// bindings are no longer borrowed. When the match `borrows` its scrutinee, the bindings copy
-    /// nothing: they stay borrowed through the body, and join the scope stack as borrowed, so each
-    /// edge that leaves the arm ends them.
+    /// A move-only `temp` leaves the scope stack with no release. Otherwise each counted binding
+    /// copies its borrowed value. When `counted`, a move-only `temp` emits `ScopeRelease` and
+    /// leaves the scope stack, and a copyable `temp` emits `Release`. Only move-only non-token
+    /// bindings join the scope stack; `mir::drops` drops copyable bindings and tokens. When the
+    /// match `borrows` its scrutinee, the bindings copy nothing: they stay borrowed through the
+    /// body, and join the scope stack as borrowed, so each edge that leaves the arm ends them.
     fn commit(
         &mut self,
         temp: LocalId,

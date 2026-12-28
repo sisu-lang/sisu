@@ -11,10 +11,10 @@
 //! - `If` and `IfSome` evaluate the condition or scrutinee, then one branch. `Match` evaluates
 //!   its scrutinee once, then tests the arms' patterns in order, a guard after its arm's test,
 //!   and runs the body of the first arm that holds.
-//! - Assigning a counted local evaluates the value, releases the old value, then assigns;
-//!   assigning a field evaluates the base, then the value, then stores. Assigning an element
-//!   evaluates a field root's base, then the indexes from the root outwards, then the value,
-//!   then per level the bounds check and `make_unique`, then stores. An `Append` follows the
+//! - Assigning a counted local evaluates the value, releases the old value when `tracks_scope`
+//!   holds, then assigns. Assigning a field evaluates the base, then the value, then stores.
+//!   Assigning an element evaluates a field root's base, then each index outwards, then the value.
+//!   It then runs bounds checks, `make_unique`, and the store per level. An `Append` follows the
 //!   element write, after a copy of its place.
 //! - `Return` evaluates its value, then releases the scope; `break` and `continue` release the
 //!   scope their loop's frame marks, then jump.
@@ -143,8 +143,8 @@ struct Lowering<'a> {
     loops: Vec<Loop>,
     /// The block statements go to; `None` after an expression that cannot fall through.
     current: Option<BlockId>,
-    /// The counted locals in scope, oldest first, each with whether it is borrowed: an edge that
-    /// leaves the scope ends a borrowed one, and scope-releases any other.
+    /// The borrowed counted locals and move-only non-token counted locals in scope, oldest first.
+    /// An edge that leaves the scope ends a borrowed one and scope-releases a move-only one.
     scope: Vec<(LocalId, bool)>,
     /// The loops around the code being lowered, innermost last.
     frames: Vec<Frame>,
