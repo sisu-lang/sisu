@@ -638,7 +638,7 @@ program links one of them. Generated code calls it to print values, to read
 lines, to panic and to allocate and free boxes, arrays and strings:
 `sisu_print_int`, `sisu_print_u64`, `sisu_print_f64`, `sisu_print_bool`,
 `sisu_eprint_int`, `sisu_eprint_u64`, `sisu_eprint_f64`, `sisu_eprint_bool`,
-`sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`,
+`sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`, `sisu_panic_shift`,
 `sisu_alloc`, `sisu_realloc` and `sisu_free`. Each allocator archive also
 exports `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast` for the
 default fast path: `sisu-runtime-mimalloc` forwards them to `mi_malloc_small`,
