@@ -1,5 +1,5 @@
 // Builds a 100 000-node owned recursive tree iteratively and walks it tail-recursively.
-// `Leaf(s)` moves `s` out so `t` is owned, and `Node(l, s, r)` drops siblings and frees reuse tokens
+// `Leaf(s)` moves `s` out so `t` is owned. `Node(l, _s, _r)` drops siblings and frees reuse tokens
 // before the tail call. At -O2 the recursion is a loop in a 256 KiB stack.
 enum Tree {
     Leaf(string)
@@ -19,7 +19,7 @@ fn make_tree(n: i64) -> Tree {
 fn walk(t: Tree) -> string {
     match t {
         Leaf(s) => s
-        Node(l, s, r) => walk(l)
+        Node(l, _s, _r) => walk(l)
     }
 }
 

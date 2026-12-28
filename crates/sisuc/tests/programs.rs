@@ -2362,7 +2362,7 @@ enum Msg {
 
 fn check_msg(move m: Msg) -> i64 {
     match m {
-        Text(s) if ({ if s.len() > 0 { panic(\"guard boom\") }; true }) => s.len()
+        Text(s) if ({ if s.len() > 0 { panic(\"guard boom: {s}\") }; true }) => s.len()
         _ => 0
     }
 }
@@ -2380,8 +2380,8 @@ fn main() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(101), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("guard boom"),
-        "expected panic message in stderr:\n{stderr}"
+        stderr.contains("guard boom: hello!"),
+        "expected panic message with borrowed value in stderr:\n{stderr}"
     );
     assert!(
         !stderr.contains("AddressSanitizer"),

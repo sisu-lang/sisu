@@ -1,11 +1,13 @@
-// GIVEN a `mut` call on two indexed elements with runtime indexes and a safe call with a `mut`
-// argument
-// WHEN `main` calls them with distinct indexes, equal indexes, and present/absent receivers
+// GIVEN a `mut` call on aliased elements, an out-of-range store-back skip, and a safe `mut` call.
+// AND the safe call receiver holds a counted heap `string`.
+// WHEN `main` calls them with runtime indexes and present or absent receivers
 // THEN each prints the updated arrays with no double free or leak
 
 struct Editor {
-    fn append(self, mut row: [i64], v: i64) {
-        row.push(v)
+    label: string
+    fn append(self, mut a: [i64], mut b: [i64], v: i64) {
+        a.push(v)
+        b.push(self.label.len())
     }
 }
 
@@ -14,8 +16,14 @@ fn push_two(mut a: [i64], mut b: [i64]) {
     b.push(2)
 }
 
+fn shrink_and_edit(mut outer: [[i64]], mut inner: [i64]) {
+    let _ = outer.pop()
+    inner.push(9)
+}
+
 fn main() {
-    let base = (read_line() ?? "").len()
+    let seed = read_line() ?? "ok"
+    let base = seed.len() - 2
     let mut distinct = [[0], [0]]
     push_two(mut distinct[base], mut distinct[base + 1])
     print(distinct) // [[0, 1], [0, 2]]
@@ -26,12 +34,20 @@ fn main() {
     push_two(mut aliased[i], mut aliased[j])
     print(aliased) // [[0, 2], [0]]
 
-    let mut row = [5]
-    let absent: Editor? = None
-    absent?.append(mut row, 6)
-    print(row) // [5]
+    let mut grid = [[[1, 2]]]
+    let gi = base
+    let gj = base
+    shrink_and_edit(mut grid[gi], mut grid[gj][0])
+    print(grid) // [[]]
 
-    let present: Editor? = Editor()
-    present?.append(mut row, 6)
-    print(row) // [5, 6]
+    let mut safe_rows = [[5]]
+    let si = base
+    let sj = base
+    let absent: Editor? = None
+    absent?.append(mut safe_rows[si], mut safe_rows[sj], 6)
+    print(safe_rows) // [[5]]
+
+    let present: Editor? = Editor(label: "{seed}_ed")
+    present?.append(mut safe_rows[si], mut safe_rows[sj], 6)
+    print(safe_rows) // [[5, 5]]
 }

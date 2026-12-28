@@ -1076,19 +1076,20 @@ fn match_binding_borrowed_in_guard_should_not_release_on_fail() {
             })
         })
         .expect("guard borrow block should exist");
-    if let Terminator::Branch { else_, .. } = guard_branch.term {
-        let s_locals: Vec<LocalId> = f
-            .locals
-            .iter()
-            .enumerate()
-            .filter_map(|(i, l)| (l.name.as_deref() == Some("s")).then_some(LocalId(i)))
-            .collect();
-        for rel in release_locals(&f.blocks[else_.0]) {
-            assert!(
-                !s_locals.contains(&rel),
-                "guard-fail block should not release `s`:\n{printed}"
-            );
-        }
+    let Terminator::Branch { else_, .. } = guard_branch.term else {
+        panic!("guard borrow block should end in Branch:\n{printed}");
+    };
+    let s_locals: Vec<LocalId> = f
+        .locals
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| (l.name.as_deref() == Some("s")).then_some(LocalId(i)))
+        .collect();
+    for rel in release_locals(&f.blocks[else_.0]) {
+        assert!(
+            !s_locals.contains(&rel),
+            "guard-fail block should not release `s`:\n{printed}"
+        );
     }
     for block in &f.blocks {
         let end_at = block.stmts.iter().position(
@@ -1184,11 +1185,15 @@ fn moved_out_take_temp_should_keep_guarded_scope_release() {
 
 #[test]
 fn mut_call_store_back_temp_should_keep_scope_release() {
-    // GIVEN a `mut` call on two indexed elements with runtime indexes.
-    let src = "fn push_two(mut a: [i64], mut b: [i64]) {\n    \
-         a.push(1)\n    b.push(2)\n}\n\
-         fn f(i: i64, j: i64) -> i64 {\n    let mut grid = [[1, 2], [3, 4]]\n    \
-         push_two(mut grid[i], mut grid[j])\n    grid[0].len()\n}";
+    // GIVEN a `mut` call with an out-of-range store-back skip and a counted safe `mut` call.
+    let src = "struct Editor {\n    label: string\n    \
+         fn append(self, mut a: [i64], mut b: [i64], v: i64) {\n        \
+         a.push(v)\n        b.push(self.label.len())\n    }\n}\n\
+         fn shrink_and_edit(mut outer: [[i64]], mut inner: [i64]) {\n    \
+         let _ = outer.pop()\n    inner.push(9)\n}\n\
+         fn f(i: i64, j: i64, ed: Editor?) -> i64 {\n    let mut grid = [[[1, 2]]]\n    \
+         shrink_and_edit(mut grid[i], mut grid[j][0])\n    let mut rows = [[5]]\n    \
+         ed?.append(mut rows[i], mut rows[j], 6)\n    grid.len() + rows[0].len()\n}";
 
     // WHEN `mir::build` runs on it.
     let program = checked(src);
@@ -1200,7 +1205,7 @@ fn mut_call_store_back_temp_should_keep_scope_release() {
         .expect("f should exist");
     let printed = function(&print(&mir, &program), "f");
 
-    // THEN the `mut` call store-back temporary keeps its `ScopeRelease`, and `f` certifies cleanly.
+    // THEN the store-back temporaries keep `ScopeRelease`, and `f` certifies cleanly.
     assert_eq!(crate::mir::certify::certify(f), Ok(()), "{printed}");
     assert!(printed.contains("release? _"), "{printed}");
 }
@@ -1210,7 +1215,7 @@ fn panicking_and_looping_guards_should_not_release_borrowed_scrutinee() {
     // GIVEN owned `match`es whose guards borrow a binding and panic or loop forever.
     let src = "enum Msg {\n    Text(string)\n    Empty\n}\n\
          fn panicking_guard(move m: Msg) -> i64 {\n    match m {\n        \
-         Text(s) if ({ if s.len() > 0 { panic(\"boom\") }; true }) => s.len()\n        \
+         Text(s) if ({ if s.len() > 0 { panic(\"boom: {s}\") }; true }) => s.len()\n        \
          _ => 0\n    }\n}\n\
          fn looping_guard(move m: Msg) -> i64 {\n    match m {\n        \
          Text(s) if ({ if s.len() > 0 { loop {} }; true }) => s.len()\n        \
@@ -1234,19 +1239,48 @@ fn panicking_and_looping_guards_should_not_release_borrowed_scrutinee() {
             Ok(()),
             "fn {name}:\n{text}"
         );
-        let m_local = LocalId(0);
-        for (i, block) in func.blocks.iter().enumerate() {
-            if matches!(block.term, Terminator::Panic { .. }) {
-                assert!(
-                    !release_locals(block).contains(&m_local),
-                    "panic block bb{i} in {name} should not release scrutinee:\n{text}"
-                );
-            }
-            if matches!(block.term, Terminator::Goto(target) if target.0 == i) {
-                assert!(
-                    !release_locals(block).contains(&m_local),
-                    "loop block bb{i} in {name} should not release scrutinee:\n{text}"
-                );
+        let (borrow_bb, scrutinee, binding) = func
+            .blocks
+            .iter()
+            .enumerate()
+            .find_map(|(i, block)| {
+                block.stmts.iter().find_map(|stmt| match stmt {
+                    Statement::Assign {
+                        dest: Some(dest),
+                        value: Rvalue::Borrow(place),
+                    } => Some((i, place.local, *dest)),
+                    Statement::Assign { .. }
+                    | Statement::Take { .. }
+                    | Statement::MoveOut { .. }
+                    | Statement::Store { .. }
+                    | Statement::Push { .. }
+                    | Statement::Pop { .. }
+                    | Statement::Release(_)
+                    | Statement::ScopeRelease(_)
+                    | Statement::MakeUnique { .. }
+                    | Statement::Check(_)
+                    | Statement::End(_)
+                    | Statement::TakeApart { .. }
+                    | Statement::Free(_) => None,
+                })
+            })
+            .unwrap_or_else(|| panic!("guard borrow should exist in {name}:\n{text}"));
+        let Terminator::Branch { then, .. } = func.blocks[borrow_bb].term else {
+            panic!("guard borrow block bb{borrow_bb} in {name} should end in Branch:\n{text}");
+        };
+        let mut cursor = then;
+        for _ in 0..=func.blocks.len() {
+            let block = &func.blocks[cursor.0];
+            let releases = release_locals(block);
+            assert!(
+                !releases.contains(&scrutinee) && !releases.contains(&binding),
+                "bb{} in {name} should not release borrowed scrutinee or binding:\n{text}",
+                cursor.0
+            );
+            match block.term {
+                Terminator::Goto(next) if next != cursor => cursor = next,
+                Terminator::Panic { .. } | Terminator::Goto(_) => break,
+                _ => panic!("expected Panic or loop Goto from guard branch in {name}:\n{text}"),
             }
         }
     }
