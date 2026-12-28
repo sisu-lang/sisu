@@ -45,6 +45,8 @@ are GitHub issues.
 | `T \| E` is `Result<T, E: Error>`; the parser keeps the chain, the checker rejects a second error type (ADR 0051). | 2026-11-14 | none | Milestone 12 stage 2 |
 | `read_file` and `write_file` return results, while the standard streams still panic (ADR 0051, and the note in ADR 0009). | 2026-11-14 | none | Milestone 12 stage 4 |
 | `Result.context` has one form: `string` before closures exist, replaced by `() -> string` once closures land (ADR 0051). | 2026-12-28 | none | Milestone 9 (or Milestone 12 stage 5 if closures land first) |
+| A newtype is a single-field struct, such as `struct UserId(i64)`. It supports opt-in forwarding for `Ord`, `Hash`, and fixed arithmetic operators. | 2026-12-28 | none | Milestone 10 |
+| A struct can declare a `where` invariant. Constant arguments check at compile time, and dynamic inputs return `T?` or `T \| E`. Raw field writes are rejected, with no SMT solver and no implicit subtyping. | 2026-12-28 | none | After Milestone 12 (`T \| E` and `const` eval) |
 
 ## Debt
 
