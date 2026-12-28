@@ -1,0 +1,5 @@
+// GIVEN `@test` placed above `fn main`
+// WHEN `sisu check` runs on it
+// THEN it reports E0183 at 5:4
+@test
+fn main() {}

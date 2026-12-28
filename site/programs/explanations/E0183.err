@@ -1,0 +1,12 @@
+error[E0183]: `main` cannot carry `@test`
+ --> E0183.sisu:2:4
+  |
+1 | @test
+  | ----- marked as a test here
+2 | fn main() {}
+  |    ^^^^ program entry point
+  |
+  = help: move the test into a separate `@test` function
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0183

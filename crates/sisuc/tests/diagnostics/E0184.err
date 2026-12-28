@@ -1,0 +1,32 @@
+error[E0184]: a `@test` function takes no type parameters
+ --> E0184.sisu:5:5
+  |
+4 | @test
+  | ----- marked as a test here
+5 | fn a<T>() {}
+  |     ^^^ type parameters not allowed
+  |
+  = help: call a generic helper function from a non-generic `@test` function
+
+error[E0184]: a `@test` function takes no parameters
+ --> E0184.sisu:7:5
+  |
+6 | @test
+  | ----- marked as a test here
+7 | fn b(x: i64) {}
+  |     ^^^^^^^^ parameters not allowed
+  |
+  = help: remove the parameters or move the logic into a helper function
+
+error[E0184]: a `@test` function must return `unit`
+ --> E0184.sisu:9:11
+  |
+8 | @test
+  | ----- marked as a test here
+9 | fn c() -> i64 { 1 }
+  |           ^^^ expected `unit`
+  |
+  = help: remove the return type
+
+sisu: 3 errors
+sisu: for more on a code, run `sisu explain <code>`: E0184

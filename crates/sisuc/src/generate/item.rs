@@ -877,6 +877,7 @@ impl Gen<'_> {
             items += 1;
         }
         self.mut_functions();
+        self.test_function();
         self.fuel += reserve;
         self.open_main(main_args);
         let sites: Vec<KnownSite> = (0..self.rewrite_pick(MAX_KNOWN + 1))
@@ -1110,6 +1111,30 @@ impl Gen<'_> {
         self.jumps = Jumps::default();
         self.jumps.ret = true;
         self.w.open();
+    }
+
+    /// Occasionally emits a `@test` function with no parameters and a `unit` body.
+    fn test_function(&mut self) {
+        let kind = self.unit_pick(5);
+        if kind == 0 {
+            return;
+        }
+        let name = self.scope.fresh("test");
+        let attr = match kind {
+            1 => "@test".to_string(),
+            2 => format!("@test(timeout: {})", self.unit_pick(60) + 1),
+            3 => "@test(panic: \"boom\")".to_string(),
+            _ => "@test(skip: \"generated\")".to_string(),
+        };
+        let body = if kind == 3 {
+            "panic(\"boom\")"
+        } else {
+            "assert(true)"
+        };
+        self.w.text(&attr);
+        self.w.line();
+        self.w.text(&format!("fn {name}() {{ {body} }}"));
+        self.w.line();
     }
 
     /// `fn f(depth: i64, params) -> R { if depth <= 0 { return default } ... value }`, or a

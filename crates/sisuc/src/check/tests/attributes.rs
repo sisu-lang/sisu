@@ -160,7 +160,7 @@ fn dotted_attribute_should_be_kept_for_later() {
 fn each_word_kind_should_be_an_unknown_attribute() {
     let rows = [
         ("dotted", "@json.derive\nfn _f() {}\nfn main() {}", (1, 2)),
-        ("reserved word", "@test\nfn _f() {}\nfn main() {}", (1, 2)),
+        ("reserved word", "@bench\nfn _f() {}\nfn main() {}", (1, 2)),
         ("keyword type", "@type\nfn _f() {}\nfn main() {}", (1, 2)),
         (
             "keyword struct",
@@ -751,7 +751,7 @@ fn semicolons_and_attributes_should_give_the_listed_diagnostics() {
         ),
         (
             "after reserved word",
-            "@test; fn _t() {} fn main() {}",
+            "@bench; fn _t() {} fn main() {}",
             vec![(Code::UnknownAttribute, (1, 2))],
         ),
         (
@@ -1202,4 +1202,200 @@ fn deprecated_f64_alias_in_math_idiom_should_warn() {
         src,
         &[(Code::MathIdiom, (3, 19)), (Code::Deprecated, (3, 19))],
     );
+}
+
+#[test]
+fn test_attribute_forms_should_pass_check_without_main() {
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let rows = [
+        ("bare", "@test\nfn t() {}"),
+        ("explicit unit", "@test\nfn t() -> unit {}"),
+        ("timeout", "@test(timeout: 5)\nfn t() {}"),
+        ("panic", "@test(panic: \"overflow\")\nfn t() {}"),
+        ("skip", "@test(skip: \"not ready\")\nfn t() {}"),
+        (
+            "multiple modifiers",
+            "@test(timeout: 3, panic: \"bounds\")\nfn t() {}",
+        ),
+    ];
+    for (row, src) in rows {
+        let (program, ds) =
+            check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+        assert!(program.is_some(), "row `{row}`: {ds:?}");
+        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn invalid_test_attribute_targets_and_args_should_report_errors() {
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let rows = [
+        (
+            "method",
+            "struct S {\n@test\nfn m(self) {}\n}\nfn main() {}",
+            Code::AttributeNotAllowed,
+            (2, 1),
+        ),
+        (
+            "constant",
+            "@test\nconst X = 1\nfn main() {}",
+            Code::AttributeNotAllowed,
+            (1, 1),
+        ),
+        (
+            "zero timeout",
+            "@test(timeout: 0)\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 16),
+        ),
+        (
+            "overflow timeout",
+            "@test(timeout: 4294967296)\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 16),
+        ),
+        (
+            "empty panic",
+            "@test(panic: \"\")\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 14),
+        ),
+        (
+            "line break panic",
+            "@test(panic: \"a\\nb\")\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 14),
+        ),
+        (
+            "control char panic",
+            "@test(panic: \"a\\t\")\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 14),
+        ),
+        (
+            "blank skip",
+            "@test(skip: \"  \")\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 13),
+        ),
+        (
+            "line break skip",
+            "@test(skip: \"a\\nb\")\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 13),
+        ),
+        (
+            "control char skip",
+            "@test(skip: \"a\\t\")\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 13),
+        ),
+        (
+            "unknown label",
+            "@test(unknown: 1)\nfn t() {}\nfn main() {}",
+            Code::AttributeArgument,
+            (1, 7),
+        ),
+    ];
+    for (row, src, code, pos) in rows {
+        let (_, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| (d.code(), at(src, d.span())))
+            .collect();
+        assert_eq!(got, vec![(code, pos)], "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn invalid_test_signatures_and_calls_should_report_errors() {
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let rows = [
+        (
+            "test on main",
+            "@test\nfn main() {}",
+            Code::TestOnMain,
+            (2, 4),
+            (1, 1),
+        ),
+        (
+            "generic test",
+            "@test\nfn t<T>() {}",
+            Code::TestSignature,
+            (2, 5),
+            (1, 1),
+        ),
+        (
+            "test with params",
+            "@test\nfn t(x: i64) {}",
+            Code::TestSignature,
+            (2, 5),
+            (1, 1),
+        ),
+        (
+            "non-unit return",
+            "@test\nfn t() -> i64 { 1 }",
+            Code::TestSignature,
+            (2, 11),
+            (1, 1),
+        ),
+        (
+            "call from main",
+            "@test\nfn t() {}\nfn main() { t() }",
+            Code::CallToTest,
+            (3, 13),
+            (1, 1),
+        ),
+        (
+            "call from test",
+            "@test\nfn a() {}\n@test\nfn b() { a() }",
+            Code::CallToTest,
+            (4, 10),
+            (1, 1),
+        ),
+    ];
+    for (row, src, code, pos, secondary) in rows {
+        let (_, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| {
+                (
+                    d.code(),
+                    at(src, d.span()),
+                    d.secondary()
+                        .iter()
+                        .map(|&(sp, _)| at(src, sp))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![(code, pos, vec![secondary])],
+            "row `{row}`: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn helpers_used_only_by_tests_should_stay_live_in_all_modes() {
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let src = "fn prod() -> i64 { 1 }\n\
+fn main() { print(prod()) }\n\
+fn helper() -> i64 { 2 }\n\
+fn skipped_helper() -> i64 { 3 }\n\
+@test\nfn t() { assert(helper() == 2) }\n\
+@test(skip: \"later\")\nfn s() { assert(skipped_helper() == 3) }\n";
+    for mode in [
+        tir::CompileMode::Check,
+        tir::CompileMode::Program,
+        tir::CompileMode::Test,
+        tir::CompileMode::Verify,
+    ] {
+        let (program, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], mode);
+        assert!(program.is_some(), "mode `{mode:?}`: {ds:?}");
+        assert!(ds.is_empty(), "mode `{mode:?}`: {ds:?}");
+    }
 }

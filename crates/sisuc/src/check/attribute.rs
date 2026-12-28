@@ -74,15 +74,8 @@ impl Target {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArgKind {
     Str,
-    #[expect(
-        dead_code,
-        reason = "no attribute takes an integer or bool argument yet"
-    )]
     Int,
-    #[expect(
-        dead_code,
-        reason = "no attribute takes an integer or bool argument yet"
-    )]
+    #[expect(dead_code, reason = "no attribute takes a bool argument yet")]
     Bool,
 }
 
@@ -113,7 +106,7 @@ pub(super) struct AttributeDef {
 
 /// Every attribute the compiler defines. Unknown-attribute help, near-miss candidates and target
 /// help are all built from this table.
-pub(super) static ATTRIBUTES: [AttributeDef; 3] = [
+pub(super) static ATTRIBUTES: [AttributeDef; 4] = [
     AttributeDef {
         name: "inline",
         targets: &[Target::Function, Target::Method],
@@ -145,6 +138,28 @@ pub(super) static ATTRIBUTES: [AttributeDef; 3] = [
         }],
         conflicts: &[],
     },
+    AttributeDef {
+        name: "test",
+        targets: &[Target::Function],
+        params: &[
+            Param {
+                label: "timeout",
+                kind: ArgKind::Int,
+                required: false,
+            },
+            Param {
+                label: "panic",
+                kind: ArgKind::Str,
+                required: false,
+            },
+            Param {
+                label: "skip",
+                kind: ArgKind::Str,
+                required: false,
+            },
+        ],
+        conflicts: &[],
+    },
 ];
 
 /// The reason and attribute span of a valid `@deprecated` marker.
@@ -171,6 +186,7 @@ pub(super) enum DeprecatedDecl {
 pub(super) struct Facts {
     pub(super) inlining: Inlining,
     pub(super) deprecated: Option<Deprecation>,
+    pub(super) test: Option<tir::TestAttr>,
 }
 
 fn can_fix_missing_label(only: Option<&Param>, arg_count: usize, value: &AttrValue) -> bool {
@@ -178,18 +194,18 @@ fn can_fix_missing_label(only: Option<&Param>, arg_count: usize, value: &AttrVal
         arg_count == 1
             && value_matches_kind(value, param.kind)
             && !(param.label == "reason"
-                && matches!(value, AttrValue::Str(s) if reason_problem(s).is_some()))
+                && matches!(value, AttrValue::Str(s) if string_problem(param.label, s).is_some()))
     })
 }
 
-/// The argument error for an invalid deprecation `reason`, if any.
-fn reason_problem(reason: &str) -> Option<AttributeArgumentKind> {
-    if reason.trim().is_empty() {
-        Some(AttributeArgumentKind::EmptyReason)
-    } else if reason.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
-        Some(AttributeArgumentKind::LineBreakInReason)
-    } else if reason.chars().any(char::is_control) {
-        Some(AttributeArgumentKind::ControlCharInReason)
+/// The argument error for an invalid single-line attribute string, if any.
+fn string_problem(label: &'static str, text: &str) -> Option<AttributeArgumentKind> {
+    if text.trim().is_empty() {
+        Some(AttributeArgumentKind::EmptyString { label })
+    } else if text.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        Some(AttributeArgumentKind::LineBreakInString { label })
+    } else if text.chars().any(char::is_control) {
+        Some(AttributeArgumentKind::ControlCharInString { label })
     } else {
         None
     }
@@ -424,6 +440,10 @@ impl Checker<'_> {
         facts
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks labels, kinds, ranges, and records attribute facts in one pass"
+    )]
     fn check_attribute_args(&mut self, attr: &Attribute, def: &AttributeDef, facts: &mut Facts) {
         if def.params.is_empty() {
             self.check_no_args(attr, def, facts);
@@ -489,12 +509,27 @@ impl Checker<'_> {
                 });
                 continue;
             }
-            if param.label == "reason"
-                && let AttrValue::Str(reason) = &arg.value
-                && let Some(kind) = reason_problem(reason)
+            if let AttrValue::Str(text) = &arg.value
+                && matches!(param.label, "reason" | "panic" | "skip")
+                && let Some(kind) = string_problem(param.label, text)
             {
                 any_error = true;
                 self.error(DiagnosticKind::AttributeArgument { at: val_span, kind });
+                continue;
+            }
+            if param.label == "timeout"
+                && let AttrValue::Int(secs) = arg.value
+                && !u32::try_from(secs).is_ok_and(|n| n >= 1)
+            {
+                any_error = true;
+                self.error(DiagnosticKind::AttributeArgument {
+                    at: val_span,
+                    kind: AttributeArgumentKind::IntOutOfRange {
+                        label: param.label,
+                        min: 1,
+                        max: u64::from(u32::MAX),
+                    },
+                });
                 continue;
             }
             values[param_idx] = Some(&arg.value);
@@ -513,14 +548,40 @@ impl Checker<'_> {
                 }
             }
         }
-        if !any_error
-            && let Some(param_idx) = def.params.iter().position(|p| p.label == "reason")
-            && let Some(AttrValue::Str(reason)) = values[param_idx]
-        {
-            facts.deprecated = Some(Deprecation {
-                reason: reason.as_str().into(),
-                attr: attr.span,
-            });
+        if !any_error {
+            if let Some(param_idx) = def.params.iter().position(|p| p.label == "reason")
+                && let Some(AttrValue::Str(reason)) = values[param_idx]
+            {
+                facts.deprecated = Some(Deprecation {
+                    reason: reason.as_str().into(),
+                    attr: attr.span,
+                });
+            }
+            if def.name == "test" {
+                let timeout_secs = def
+                    .params
+                    .iter()
+                    .position(|p| p.label == "timeout")
+                    .and_then(|i| match values[i] {
+                        Some(AttrValue::Int(n)) => u32::try_from(*n).ok(),
+                        _ => None,
+                    });
+                let str_arg = |label: &str| {
+                    def.params
+                        .iter()
+                        .position(|p| p.label == label)
+                        .and_then(|i| match values[i] {
+                            Some(AttrValue::Str(s)) => Some(s.as_str().into()),
+                            _ => None,
+                        })
+                };
+                facts.test = Some(tir::TestAttr {
+                    attr: attr.span,
+                    timeout_secs,
+                    panic: str_arg("panic"),
+                    skip: str_arg("skip"),
+                });
+            }
         }
     }
 

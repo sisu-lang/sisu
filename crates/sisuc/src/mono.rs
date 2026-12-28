@@ -23,9 +23,9 @@ use crate::payload_limit;
 use crate::source::Span;
 use crate::tir::{
     Align, AnyLayout, AnyTable, Arm, AssertCompareDispatch, AssertCompareOp, AssertKind, Block,
-    ChoicePlace, Class, ClassId, CompareOp, Conformance, Conformances, Enum, EnumId, Expr,
-    ExprKind, Field, FuncId, Function, InterfaceId, Local, Node, PatternKind, Place, Program, Stmt,
-    Struct, StructId, Type, TypeArgs, TypeKind, head_of, layout_types,
+    ChoicePlace, Class, ClassId, CompareOp, CompileMode, Conformance, Conformances, Enum, EnumId,
+    Expr, ExprKind, Field, FuncId, Function, InterfaceId, Local, Node, PatternKind, Place, Program,
+    Stmt, Struct, StructId, Type, TypeArgs, TypeKind, head_of, layout_types,
 };
 use crate::types::{Head, SharedMemo, write_args_with, write_method_with, write_type};
 
@@ -69,16 +69,36 @@ type EntryKey = (Type, InterfaceId, TypeArgs);
 /// that an instance meets (`probe_associated`): the diagnostics are the E0030 of each choice that
 /// an instance needs itself, or needs more steps than the limit, and then there is no program.
 // `scripts/scaling.py` reads this function's instruction count.
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[inline(never)]
-pub(crate) fn instantiate(mut program: Program) -> Result<Program, Vec<Diagnostic>> {
+pub(crate) fn instantiate(program: Program) -> Result<Program, Vec<Diagnostic>> {
+    instantiate_with_mode(program, CompileMode::Program)
+}
+
+/// `instantiate`, rooting functions according to `mode`: in `Program` mode, `@test` functions are
+/// omitted; in `Test` and `Verify` modes, only `@test` functions are rooted.
+#[inline(never)]
+pub(crate) fn instantiate_with_mode(
+    mut program: Program,
+    mode: CompileMode,
+) -> Result<Program, Vec<Diagnostic>> {
     let prelude = program.prelude;
+    let has_test = program.functions[..prelude.funcs]
+        .iter()
+        .any(|f| f.test.is_some());
     let generic = program.functions[..prelude.funcs]
         .iter()
         .any(|f| !f.type_params.is_empty())
         || (program.classes[..prelude.classes].iter()).any(|c| !c.type_params.is_empty())
         || (program.structs.iter()).any(|s| !s.type_params.is_empty())
         || (program.enums[..prelude.enums].iter()).any(|e| !e.type_params.is_empty());
-    if !generic && !program.instantiates && !prelude_method_of_outside_type(&program) {
+    if mode == CompileMode::Program
+        && !has_test
+        && !generic
+        && !program.instantiates
+        && !prelude_method_of_outside_type(&program)
+    {
         #[cfg(test)]
         FAST_PATHS.set(FAST_PATHS.get() + 1);
         program.fast_path = true;
@@ -107,7 +127,7 @@ pub(crate) fn instantiate(mut program: Program) -> Result<Program, Vec<Diagnosti
         }
         return Ok(program);
     }
-    let program = Mono::new(program).run()?;
+    let program = Mono::with_limits_and_mode(program, Limits::DEFAULT, mode).run()?;
     if cfg!(debug_assertions) {
         assert_concrete(&program);
     }
@@ -342,6 +362,8 @@ struct Mono {
 }
 
 impl Mono {
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     fn new(program: Program) -> Mono {
         Mono::with_limits(program, Limits::DEFAULT)
     }
@@ -359,12 +381,18 @@ impl Mono {
         )
     }
 
-    /// `new`, with `run` enforcing `limits`.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn with_limits(program: Program, limits: Limits) -> Mono {
+        Mono::with_limits_and_mode(program, limits, CompileMode::Program)
+    }
+
+    /// `new`, with `run` enforcing `limits` and rooting functions according to `mode`.
     #[expect(
         clippy::too_many_lines,
         reason = "initializes every Mono table and splits non-generic from generic declarations"
     )]
-    fn with_limits(program: Program, limits: Limits) -> Mono {
+    fn with_limits_and_mode(program: Program, limits: Limits, mode: CompileMode) -> Mono {
         // `out` takes the structs, so their checked field types are kept first.
         let input_structs = (program.structs.iter())
             .map(|s| s.fields.iter().map(|f| f.ty).collect())
@@ -430,8 +458,14 @@ impl Mono {
         };
         let user_funcs = program.prelude.funcs;
         for (i, f) in program.functions.into_iter().enumerate() {
+            let root = i < user_funcs
+                && f.type_params.is_empty()
+                && match mode {
+                    CompileMode::Test | CompileMode::Verify => f.test.is_some(),
+                    CompileMode::Program | CompileMode::Check => f.test.is_none(),
+                };
             // A function of the prelude joins the program when a body that is in it calls it.
-            if f.type_params.is_empty() && i < user_funcs {
+            if root {
                 let id = FuncId(mono.functions.len());
                 mono.function_ids.insert((FuncId(i), TypeArgs::NONE), id);
                 mono.first_mut.push(first_mut(&f));
@@ -6544,5 +6578,34 @@ mod tests {
             found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
             [crate::diagnostic::Code::TooManyInstances]
         );
+    }
+
+    #[test]
+    fn program_mode_should_leave_out_test_functions() {
+        let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+        let rows = [
+            (
+                "fast path bypass",
+                "@test\nfn t() { assert(false) }\nfn helper() -> string { \"ok\" }\nfn main() { print(helper()) }\n",
+            ),
+            (
+                "prelude call only in test",
+                "@test\nfn t() { assert((-1).abs() == 1) }\nfn helper() -> string { \"ok\" }\nfn main() { print(helper()) }\n",
+            ),
+        ];
+        for (row, src) in rows {
+            let (program, ds) = crate::check::check_with_mode(
+                &parse_ok(src),
+                &prelude,
+                src,
+                &[],
+                CompileMode::Program,
+            );
+            assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+            let program = program.expect("program should check");
+            let lowered = instantiate_with_mode(program, CompileMode::Program)
+                .unwrap_or_else(|e| panic!("row `{row}`: {e:?}"));
+            assert_eq!(function_names(&lowered), ["helper", "main"], "row `{row}`");
+        }
     }
 }

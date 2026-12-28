@@ -1,0 +1,12 @@
+error[E0184]: a `@test` function takes no parameters
+ --> E0184.sisu:2:15
+  |
+1 | @test
+  | ----- marked as a test here
+2 | fn check_value(x: i64) {}
+  |               ^^^^^^^^ parameters not allowed
+  |
+  = help: remove the parameters or move the logic into a helper function
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0184

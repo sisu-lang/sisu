@@ -30,6 +30,26 @@ pub(crate) struct StructId(pub(crate) usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct EnumId(pub(crate) usize);
 
+/// How the compiler runs on a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompileMode {
+    Check,
+    Program,
+    #[cfg_attr(not(test), expect(dead_code, reason = "wired by Tasks 4 and 7"))]
+    Test,
+    #[cfg_attr(not(test), expect(dead_code, reason = "wired by Tasks 4 and 7"))]
+    Verify,
+}
+
+/// What a valid `@test` attribute carries on a function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestAttr {
+    pub(crate) attr: Span,
+    pub(crate) timeout_secs: Option<u32>,
+    pub(crate) panic: Option<Box<str>>,
+    pub(crate) skip: Option<Box<str>>,
+}
+
 /// How an attribute asks codegen to inline a function or method.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Inlining {
@@ -465,6 +485,7 @@ pub(crate) struct Function {
     /// as two hidden parameters, so its run-time panics name the caller's line.
     pub(crate) prelude: bool,
     pub(crate) inlining: Inlining,
+    pub(crate) test: Option<TestAttr>,
     pub(crate) params: Vec<LocalId>,
     pub(crate) ret: Type,
     pub(crate) locals: Vec<Local>,
@@ -2739,6 +2760,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![],
                 ret: Type::I64,
                 locals: vec![],
@@ -2871,6 +2893,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0)],
                 ret: Type::I64,
                 locals,
@@ -2991,6 +3014,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0)],
                 ret: Type::I64,
                 locals: vec![
@@ -3080,6 +3104,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0)],
                 ret: Type::I64,
                 locals: vec![
@@ -3132,6 +3157,7 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
             params: vec![LocalId(0)],
             ret: Type::I64,
             locals: vec![param("self", class)],
@@ -3163,6 +3189,7 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
             params: vec![LocalId(0)],
             ret: Type::I64,
             locals: vec![param("c", class)],
@@ -3247,6 +3274,7 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
             params: vec![],
             ret: Type::UNIT,
             locals: vec![],
@@ -3287,6 +3315,7 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
             params: vec![LocalId(0), LocalId(1)],
             ret: Type::BOOL,
             locals: vec![param("a", Type::I64), param("ok", Type::BOOL)],
@@ -3342,6 +3371,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
@@ -3392,6 +3422,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("c", Type::CHAR)],
@@ -3428,6 +3459,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
@@ -3455,6 +3487,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
@@ -3483,6 +3516,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING)],
@@ -3519,6 +3553,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING)],
@@ -3561,6 +3596,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0), LocalId(1)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING), param("n", Type::I64)],
@@ -3627,6 +3663,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0), LocalId(1)],
                 ret: Type::UNIT,
                 locals: vec![param("n", Type::I64), param("x", Type::F64)],
@@ -3660,6 +3697,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![
@@ -3711,6 +3749,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![Local {
@@ -3756,6 +3795,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![Local {
@@ -3797,6 +3837,7 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
@@ -4484,6 +4525,7 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
             params: Vec::new(),
             ret: Type::UNIT,
             locals: Vec::new(),

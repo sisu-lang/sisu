@@ -1,0 +1,8 @@
+// GIVEN `@test(timeout: 0)` and `@test(timeout: 4294967296)` above functions
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at 4:16 and 6:16
+@test(timeout: 0)
+fn _a() {}
+@test(timeout: 4294967296)
+fn _b() {}
+fn main() {}

@@ -1,0 +1,6 @@
+// GIVEN `@test(panic: "")` with an empty panic text above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at 4:14
+@test(panic: "")
+fn _t() {}
+fn main() {}

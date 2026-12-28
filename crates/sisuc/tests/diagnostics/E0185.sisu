@@ -1,0 +1,6 @@
+// GIVEN a `@test` function called from `main`
+// WHEN `sisu check` runs on it
+// THEN it reports E0185 at 6:13
+@test
+fn t() {}
+fn main() { t() }

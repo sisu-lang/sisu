@@ -56,9 +56,19 @@ pub(crate) fn front_end_timed(
     source: &str,
     timings: &mut Timings,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
-    let (program, mut diagnostics) = checked_timed(prelude, source, timings);
+    front_end_timed_with_mode(prelude, source, timings, tir::CompileMode::Program)
+}
+
+/// `front_end_timed`, compiling in `mode`.
+pub(crate) fn front_end_timed_with_mode(
+    prelude: &str,
+    source: &str,
+    timings: &mut Timings,
+    mode: tir::CompileMode,
+) -> (Option<tir::Program>, Vec<Diagnostic>) {
+    let (program, mut diagnostics) = checked_timed_with_mode(prelude, source, timings, mode);
     match program
-        .map(|p| timings.time(Stage::Mono, || mono::instantiate(p)))
+        .map(|p| timings.time(Stage::Mono, || mono::instantiate_with_mode(p, mode)))
         .transpose()
     {
         Ok(program) => (program, diagnostics),
@@ -84,6 +94,16 @@ pub(crate) fn checked_timed(
     source: &str,
     timings: &mut Timings,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
+    checked_timed_with_mode(prelude, source, timings, tir::CompileMode::Check)
+}
+
+/// `checked_timed`, passing `mode` to the checker.
+pub(crate) fn checked_timed_with_mode(
+    prelude: &str,
+    source: &str,
+    timings: &mut Timings,
+    mode: tir::CompileMode,
+) -> (Option<tir::Program>, Vec<Diagnostic>) {
     let lexed = match timings.time(Stage::Lex, || lexer::lex(source)) {
         Ok(lexed) => lexed,
         Err(d) => return (None, vec![d]),
@@ -106,7 +126,7 @@ pub(crate) fn checked_timed(
         None => default_prelude(),
     };
     let (program, checked) = timings.time(Stage::Check, || {
-        check::check(&parsed.program, prelude, source, &parsed.diagnostics)
+        check::check_with_mode(&parsed.program, prelude, source, &parsed.diagnostics, mode)
     });
     if let Some(d) = checked.iter().find(|d| points_into_prelude(d)) {
         internal_error(d);

@@ -85,8 +85,23 @@ const EXCLUDED: &[(&str, &str)] = &[
         "a named range bound is an error (E0126)",
     ),
     ("ast::AttrValue::Word", "only a mistake has one"),
-    ("ast::AttrValue::Int", "no attribute takes one yet"),
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
+    (
+        "tir::CompileMode::Check",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Program",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Test",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Verify",
+        "a build mode, not a program construct",
+    ),
     (
         "ast::Part.bad_spec = true",
         "only a format spec with an error sets it",

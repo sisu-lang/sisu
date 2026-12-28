@@ -56,7 +56,7 @@ use crate::ast;
 use crate::conformance::{self, StuckChoices};
 use crate::diagnostic::{
     BuiltIn, Code, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
-    MismatchFix, Severity, Unbuilt, UnknownForm, suggestion,
+    MismatchFix, Severity, TestForm, Unbuilt, UnknownForm, suggestion,
 };
 use crate::front_end::PreludeProgram;
 use crate::payload_limit;
@@ -791,6 +791,8 @@ pub(crate) fn reached(point: &'static str) {
 struct Checker<'src> {
     /// The program's text and the positions found in it.
     source: Source<'src>,
+    /// Which compiler command checks this program.
+    mode: tir::CompileMode,
     /// The top-level names, and the items that they stand for.
     names: NameMaps,
     /// The names of the prelude's free functions, which no item of the user's may take
@@ -1501,13 +1503,33 @@ fn parser_marked(program: &ast::Program, items: &[&ast::Item]) -> bool {
 /// type, which has no enum.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) fn check<'src>(
     program: &'src ast::Program,
     prelude: &'src PreludeProgram,
     source: &'src str,
     parsed: &[Diagnostic],
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
+    check_with_mode(program, prelude, source, parsed, tir::CompileMode::Program)
+}
+
+/// `check`, applying `mode` to `main` presence requirements.
+// `scripts/scaling.py` reads this function's instruction count.
+#[expect(
+    clippy::too_many_lines,
+    reason = "runs every checking pass and assembles the program in one place"
+)]
+#[inline(never)]
+pub(crate) fn check_with_mode<'src>(
+    program: &'src ast::Program,
+    prelude: &'src PreludeProgram,
+    source: &'src str,
+    parsed: &[Diagnostic],
+    mode: tir::CompileMode,
+) -> (Option<tir::Program>, Vec<Diagnostic>) {
     let mut checker = Checker::new(program, source, &prelude.text);
+    checker.mode = mode;
     checker.parse_errors = error_spans(parsed);
     let option =
         |item: &&ast::Item| matches!(item, ast::Item::Enum(e) if e.name.name == Symbol::OPTION);
@@ -1742,6 +1764,7 @@ impl<'src> Checker<'src> {
                 newlines: &program.newlines,
                 parens: &program.parens,
             },
+            mode: tir::CompileMode::Program,
             names: NameMaps::default(),
             prelude_functions: FxHashSet::default(),
             signatures: Vec::new(),
@@ -2809,6 +2832,11 @@ impl Checker<'_> {
             .and_then(|ty| self.shown_text(ty, uses))
             .filter(|_| ret.is_some_and(|ty| !ty.has_param()));
         self.keep_at(from..self.queued(), Slot::Ret(func));
+        if target == Target::Function
+            && let Some(test) = &facts.test
+        {
+            self.check_test_signature(f, ret, test.attr);
+        }
         let anys = self.signature_anys.take().unwrap_or_default();
         self.body.clear_type_params();
         // A class method's `mut self` is E0018, and its `self` stays a value.
@@ -2904,13 +2932,96 @@ impl Checker<'_> {
         cyclic
     }
 
+    /// Validates a `@test` function's name, type parameters, parameters, and return type.
+    fn check_test_signature(&mut self, f: &ast::Function, ret: Option<Type>, attr: Span) {
+        if f.name.name.as_str() == "main" {
+            self.error(DiagnosticKind::TestOnMain {
+                at: f.name.span,
+                attr,
+            });
+            return;
+        }
+        if !f.type_params.is_empty() {
+            self.error(DiagnosticKind::TestSignature {
+                at: f.angles,
+                attr,
+                form: TestForm::TypeParams,
+            });
+        }
+        if !f.params.is_empty() {
+            let at = self.params_span(f);
+            self.error(DiagnosticKind::TestSignature {
+                at,
+                attr,
+                form: TestForm::Params,
+            });
+        }
+        if let Some(ret_expr) = &f.ret
+            && ret.is_some_and(|ty| ty != Type::UNIT)
+        {
+            self.error(DiagnosticKind::TestSignature {
+                at: ret_expr.span,
+                attr,
+                form: TestForm::ReturnType,
+            });
+        }
+    }
+
+    /// The `(...)` span of `f`'s parameter list, skipping whitespace and `//` comments.
+    fn params_span(&self, f: &ast::Function) -> Span {
+        let src = if f.angles.in_prelude() {
+            self.source.prelude
+        } else {
+            self.source.user
+        };
+        let skip_trivia = |mut at: usize| -> usize {
+            loop {
+                let rest = src.rest(at);
+                at += rest.bytes().take_while(u8::is_ascii_whitespace).count();
+                let rest = src.rest(at);
+                if rest.starts_with("//") {
+                    at += rest.find('\n').map_or(rest.len(), |n| n + 1);
+                } else {
+                    break;
+                }
+            }
+            at
+        };
+        let open = skip_trivia(f.angles.end());
+        if let Some(last) = f.params.last()
+            && src.rest(open).starts_with('(')
+        {
+            let mut at = skip_trivia(last.ty.span.end());
+            if src.rest(at).starts_with(',') {
+                at = skip_trivia(at + 1);
+            }
+            if src.rest(at).starts_with(')') {
+                return Span::new(open, at + 1);
+            }
+        }
+        match (f.params.first(), f.params.last()) {
+            (Some(first), Some(last)) => first.name.span.to(last.ty.span),
+            _ => f.name.span.end_point(),
+        }
+    }
+
     /// Reports a missing `main`, or one that takes anything but nothing or one `[string]`, or
     /// that returns a value. A `main` rejected as defined twice is not missing, and a type in
     /// its signature that did not resolve is not wrong: each error is reported already.
     fn check_main(&mut self, declared: &[(&ast::Function, SelfType)]) {
+        let has_test = self.signatures[..self.prelude.funcs]
+            .iter()
+            .any(|sig| sig.facts.test.is_some());
         match self.names.function(Symbol::intern("main")) {
             None => {
-                self.error(DiagnosticKind::NoMain);
+                let needed = match self.mode {
+                    tir::CompileMode::Program => true,
+                    tir::CompileMode::Check => !has_test,
+                    tir::CompileMode::Test | tir::CompileMode::Verify => false,
+                };
+                if needed {
+                    self.error(DiagnosticKind::NoMain);
+                }
             }
             Some(Declared::Poisoned(_)) => {}
             Some(Declared::Known(id)) => {
@@ -3148,6 +3259,7 @@ impl Checker<'_> {
         let anys = sig.anys.clone();
         let (conformance, prelude) = (sig.conformance, sig.span.in_prelude());
         let inlining = sig.facts.inlining;
+        let test = sig.facts.test.clone();
         // The parameters of a method's owner: its class's, or its `extend` block's.
         let owner_params = sig.type_params.len() - sig.own;
         let ret_shown = sig.ret_shown.clone();
@@ -3331,6 +3443,7 @@ impl Checker<'_> {
             owner_params,
             prelude,
             inlining,
+            test,
             params,
             ret: ret?,
             locals: state.locals,

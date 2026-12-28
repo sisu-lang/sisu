@@ -190,6 +190,9 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0180](E0180.md) | error | attribute that cannot go on its declaration |
 | [E0181](E0181.md) | error | attribute written twice |
 | [E0182](E0182.md) | error | attributes that conflict |
+| [E0183](E0183.md) | error | `@test` on `main` |
+| [E0184](E0184.md) | error | invalid `@test` signature |
+| [E0185](E0185.md) | error | direct call to a `@test` function |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

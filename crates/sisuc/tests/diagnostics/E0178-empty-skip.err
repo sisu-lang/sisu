@@ -1,0 +1,10 @@
+error[E0178]: `skip` is empty
+ --> E0178-empty-skip.sisu:4:13
+  |
+4 | @test(skip: "  ")
+  |             ^^^^ empty
+  |
+  = help: give a short reason why the test is skipped
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

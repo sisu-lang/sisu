@@ -1446,6 +1446,17 @@ impl Checker<'_> {
         args: &[ast::Arg],
         parts: MutParts,
     ) -> Checked {
+        if let Some(test) = &self.signatures[func.0].facts.test {
+            let name = self.signatures[func.0].name.clone();
+            let defined = test.attr;
+            let reported = self.error(DiagnosticKind::CallToTest {
+                name,
+                at: site.name.span,
+                defined,
+            });
+            self.stray(args);
+            return Err(Poisoned::untyped(reported));
+        }
         self.record(Used::Func(func), span);
         // A method that meets a requirement uses the interfaces that it meets.
         if let Some(interfaces) = self.meets.get(&func).cloned() {

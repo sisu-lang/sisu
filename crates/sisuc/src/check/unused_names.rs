@@ -980,6 +980,7 @@ impl Checker<'_> {
         let mut stack: Vec<usize> = (names.enumerate())
             .filter(|&(o, name)| {
                 Some(o) == main
+                    || (o < functions && self.signatures[o].facts.test.is_some())
                     || name
                         .is_some_and(|name| !name.in_prelude() && self.text(name).starts_with('_'))
             })

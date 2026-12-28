@@ -1,0 +1,9 @@
+// GIVEN `@test` functions with type parameters, parameters, and a non-unit return type
+// WHEN `sisu check` runs on it
+// THEN it reports E0184 at 5:5, 7:5, and 9:11
+@test
+fn a<T>() {}
+@test
+fn b(x: i64) {}
+@test
+fn c() -> i64 { 1 }
