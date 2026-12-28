@@ -73,6 +73,6 @@ same reason.
 - A function that does not meet the rule goes in a module, such as `os` and
   `io` in milestone 11.
 
-Note (2026-11-14, ADR 0051): `Error`, `Convert` and `AnyError` will be in `lang.sisu`, not in the prelude.
+Note (2026-11-14, ADR 0051; updated 2026-12-28): `Error`, `Convert` and `AnyError` will be in `lang.sisu`, not in the prelude. `ContextError` lives in `prelude.sisu` beside `Result.context`.
 `read_file`, `write_file` and `IoError` will be a temporary exception to
 "almost every program" until milestone 11 moves them into `io`.

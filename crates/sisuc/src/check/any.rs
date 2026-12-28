@@ -96,7 +96,7 @@ impl Checker<'_> {
         self.instantiates = true;
         if let ast::TypeKind::Applied(applied) = &written.kind {
             // In an alias body, an argument that names a parameter waits for each use of the alias.
-            if self.body.alias.is_some() && any.has_param() {
+            if self.body.types.alias.is_some() && any.has_param() {
                 // An `any` that names a parameter waits, so the check holds.
                 let _ = self.make_check(UseCheck::Applied(any), Span::new(0, 0));
             } else {
@@ -120,7 +120,7 @@ impl Checker<'_> {
         at: Span,
     ) {
         let written = self.source.type_text(ty.bare).into_owned();
-        let alias = self.body.alias.is_some();
+        let alias = self.body.types.alias.is_some();
         self.report_as_type(DeferredAsType {
             interface,
             name,

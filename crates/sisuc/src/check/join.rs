@@ -2690,7 +2690,7 @@ impl Checker<'_> {
         target: Type,
         at: Span,
     ) -> Result<(), Reported> {
-        let demand = SettleDemand::from_dropped(self.body.dropped_join);
+        let demand = SettleDemand::from_dropped(self.body.hints.flags.dropped_join);
         self.settle_at_span_in(e, target, at, demand, &mut SettleLeaf::Normal)
     }
 
@@ -2703,7 +2703,7 @@ impl Checker<'_> {
         origin: super::Origin,
         at: Span,
     ) -> Result<bool, Reported> {
-        let demand = SettleDemand::from_dropped(self.body.dropped_join);
+        let demand = SettleDemand::from_dropped(self.body.hints.flags.dropped_join);
         let mut deferred = false;
         let mut mode = SettleLeaf::DeferOpenAssoc {
             origin,
@@ -2894,32 +2894,33 @@ impl Checker<'_> {
                 let mut loop_branches = super::expr::LoopBranches::default();
                 let mut first_child: Option<Type> = None;
                 let mut failed = Ok(());
-                let outer_dropped = std::mem::replace(
-                    &mut self.body.dropped_join,
-                    child_demand == SettleDemand::Dropped,
+                self.with_expr_flags(
+                    |f| f.dropped_join = child_demand == SettleDemand::Dropped,
+                    |c| {
+                        value_positions(e, &mut |child| {
+                            let settled =
+                                c.settle_at_span_in(child, part, at, child_demand, leaf_mode);
+                            failed = failed.and(settled);
+                            if part.holds_assoc_wild() && child.ty != Type::NEVER {
+                                if let Some(prev) = first_child {
+                                    let _ = c.unify_use(prev, child.ty, at);
+                                } else {
+                                    first_child = Some(child.ty);
+                                }
+                            }
+                            if is_loop && failed.is_ok() {
+                                if child_demand == SettleDemand::Dropped
+                                    && loop_branches.valueless.is_none()
+                                {
+                                    loop_branches.valueless = c.valueless(child);
+                                }
+                                if loop_branches.unlifted.is_none() {
+                                    loop_branches.unlifted = c.unlifted(child);
+                                }
+                            }
+                        });
+                    },
                 );
-                value_positions(e, &mut |child| {
-                    let settled = self.settle_at_span_in(child, part, at, child_demand, leaf_mode);
-                    failed = failed.and(settled);
-                    if part.holds_assoc_wild() && child.ty != Type::NEVER {
-                        if let Some(prev) = first_child {
-                            let _ = self.unify_use(prev, child.ty, at);
-                        } else {
-                            first_child = Some(child.ty);
-                        }
-                    }
-                    if is_loop && failed.is_ok() {
-                        if child_demand == SettleDemand::Dropped
-                            && loop_branches.valueless.is_none()
-                        {
-                            loop_branches.valueless = self.valueless(child);
-                        }
-                        if loop_branches.unlifted.is_none() {
-                            loop_branches.unlifted = self.unlifted(child);
-                        }
-                    }
-                });
-                self.body.dropped_join = outer_dropped;
                 let own_ty = self.resolve_own_ty(own, e.ty, first_child, descent);
                 if !opened {
                     let _ = self.unify_use(e.ty, own_ty, at);
@@ -2931,15 +2932,15 @@ impl Checker<'_> {
                 e.ty = own_ty;
                 failed?;
                 if !loop_branches.is_empty() {
-                    self.body.loop_branches.insert(e.span, loop_branches);
+                    self.body.memos.loop_branches.insert(e.span, loop_branches);
                 }
                 if matches!(descent, Descent::ArrayElement)
-                    && self.body.array_branches.get(&e.span)
+                    && self.body.memos.array_branches.get(&e.span)
                         == Some(&super::expr::ArrayBranches::Open)
                 {
-                    self.body.array_branches.remove(&e.span);
+                    self.body.memos.array_branches.remove(&e.span);
                     let status = self.array_branches(e);
-                    self.body.array_branches.insert(e.span, status);
+                    self.body.memos.array_branches.insert(e.span, status);
                 }
                 if wrapped {
                     self.convert_in_place(e, &[Conversion::Wrap])?;
@@ -3020,7 +3021,7 @@ impl Checker<'_> {
         match mode {
             WrapWaitMode::Candidate => {
                 for wait in waits {
-                    self.body.candidate_bounds.push((wait.on, wait.bound));
+                    self.body.hints.candidate_bounds.push((wait.on, wait.bound));
                 }
             }
             WrapWaitMode::Settle => self.record_open_waits(waits),
@@ -3090,14 +3091,14 @@ impl Checker<'_> {
     pub(super) fn wraps_text(&self, e: &tir::Expr) -> bool {
         match e.kind {
             ExprKind::If { .. } | ExprKind::IfSome { .. } | ExprKind::Match { .. } => false,
-            ExprKind::Local(local) => self.body.locals[local.0].name.is_some(),
+            ExprKind::Local(local) => self.body.state.locals[local.0].name.is_some(),
             _ => true,
         }
     }
 
     /// Whether `e` is a `??` whose own join settled each side to its type.
     fn settled_coalesce(&self, e: &tir::Expr) -> bool {
-        matches!(e.kind, ExprKind::IfSome { .. }) && self.body.settled_joins.contains(&e.span)
+        matches!(e.kind, ExprKind::IfSome { .. }) && self.body.memos.settled_joins.contains(&e.span)
     }
 
     /// Applies `steps` to `e` in place.

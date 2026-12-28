@@ -402,7 +402,7 @@ impl Checker<'_> {
             _ => return,
         };
         let at = lhs.0.span.to(rhs.0.span);
-        self.body.nans += 1;
+        self.body.state.nans += 1;
         self.diagnostics.warn(DiagnosticKind::NanComparison {
             ty: nan_ty.name(),
             at,

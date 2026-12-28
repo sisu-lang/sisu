@@ -137,27 +137,32 @@ impl Checker<'_> {
         #[cfg(test)]
         super::EXPR_CHECKS.set(super::EXPR_CHECKS.get() + 1);
         let close_mark = (expected != Expectation::Member).then(|| self.table.enter_close());
-        // The chain that an index ends runs only through field bases, method receivers and
-        // indexed bases; any other expression inside it is an ordinary read.
-        let outer = self.body.indexed;
-        self.body.indexed |=
-            !self.body.mut_values.is_empty() && self.body.mut_values.contains(&e.span);
-        self.body.indexed &= matches!(
-            e.kind,
-            ExprKind::Field { .. } | ExprKind::MethodCall { .. } | ExprKind::Index { .. }
+        let is_mut_value =
+            !self.body.memos.mut_values.is_empty() && self.body.memos.mut_values.contains(&e.span);
+        let mut checked = self.with_expr_flags(
+            |f| {
+                // The chain that an index ends runs only through field bases, method receivers and
+                // indexed bases; any other expression inside it is an ordinary read.
+                f.indexed |= is_mut_value;
+                f.indexed &= matches!(
+                    e.kind,
+                    ExprKind::Field { .. } | ExprKind::MethodCall { .. } | ExprKind::Index { .. }
+                );
+                // The chain of a write runs only through field bases and indexed bases.
+                if !matches!(e.kind, ExprKind::Field { .. } | ExprKind::Index { .. }) {
+                    f.write_chain = None;
+                }
+            },
+            |c| {
+                // Deep expressions nest up to the parser's limit, so grow the stack before the
+                // dispatch.
+                let checked = ensure_stack(|| c.expr_kind(e, expected, use_));
+                if let Some(mark) = close_mark {
+                    c.table.close_held(mark);
+                }
+                checked
+            },
         );
-        // The chain of a write runs only through field bases and indexed bases.
-        let chain = self.body.write_chain;
-        if !matches!(e.kind, ExprKind::Field { .. } | ExprKind::Index { .. }) {
-            self.body.write_chain = None;
-        }
-        // Deep expressions nest up to the parser's limit, so grow the stack before the dispatch.
-        let mut checked = ensure_stack(|| self.expr_kind(e, expected, use_));
-        if let Some(mark) = close_mark {
-            self.table.close_held(mark);
-        }
-        self.body.indexed = outer;
-        self.body.write_chain = chain;
         match &mut checked {
             Ok(expr) => expr.ty = self.resolved(expr.ty),
             Err(poisoned) => {
@@ -175,8 +180,8 @@ impl Checker<'_> {
     }
 
     /// Whether `e` is an integer literal, or `+ - * / %` and unary `-` over such operands only
-    /// (spec rule 2). The answer for each operator is kept in `body.int_literals`, so the nested
-    /// operators of a chain walk their operands once, not once for each level.
+    /// (spec rule 2). The answer for each operator is kept in `body.memos.int_literals`, so the
+    /// nested operators of a chain walk their operands once, not once for each level.
     pub(super) fn int_literal(&mut self, e: &ast::Expr) -> bool {
         let (op, lhs, rhs) = match &e.kind {
             ExprKind::Int { .. } => return true,
@@ -187,7 +192,7 @@ impl Checker<'_> {
             ExprKind::Binary { op, lhs, rhs, .. } => (Some(*op), &**lhs, Some(&**rhs)),
             _ => return false,
         };
-        if let Some(&known) = self.body.int_literals.get(&e.span) {
+        if let Some(&known) = self.body.memos.int_literals.get(&e.span) {
             return known;
         }
         #[cfg(test)]
@@ -195,7 +200,7 @@ impl Checker<'_> {
         let found = op.is_none_or(|op| operator(op).is_some_and(|(_, ty)| ty == Type::I64))
             && self.int_literal(lhs)
             && rhs.is_none_or(|rhs| self.int_literal(rhs));
-        self.body.int_literals.insert(e.span, found);
+        self.body.memos.int_literals.insert(e.span, found);
         found
     }
 
@@ -494,7 +499,7 @@ impl Checker<'_> {
                 checked
             }
             ExprKind::Todo { keyword, args } => self.todo(e.span, *keyword, args),
-            ExprKind::SelfValue => match self.body.self_type {
+            ExprKind::SelfValue => match self.body.types.self_type {
                 SelfType::Known(ty) => node(tir::ExprKind::Local(tir::LocalId(0)), ty),
                 SelfType::Failed => {
                     Err(Poisoned::untyped(self.proof(e.span))) // proof: declaration
@@ -533,12 +538,14 @@ impl Checker<'_> {
                     expected,
                 };
                 // `report_unbound` reads it: the result of a safe call is optional.
-                let outer = self.body.safe_call;
-                if *safe {
-                    self.body.safe_call = Some(e.span);
-                }
-                let checked = self.method_expr(e.span, *safe, receiver, site, args, *parens);
-                self.body.safe_call = outer;
+                let checked = self.with_expr_flags(
+                    |f| {
+                        if *safe {
+                            f.safe_call = Some(e.span);
+                        }
+                    },
+                    |c| c.method_expr(e.span, *safe, receiver, site, args, *parens),
+                );
                 self.misread_unless_checked(e.span, types, &checked);
                 checked
             }
@@ -693,7 +700,7 @@ impl Checker<'_> {
 
     /// A read of `name`: a local, a constant, or an unknown name, which is reported.
     fn name(&mut self, span: Span, name: Symbol, written: &[ast::TypeExpr], use_: Use) -> Checked {
-        let quiet = self.body.quiet == Some(span);
+        let quiet = self.body.hints.flags.quiet == Some(span);
         match self.resolve_name(name, names::Site::value(quiet), use_.converted()) {
             Resolved::Local { local, ty, .. } => {
                 if let Some(ty) = ty {
@@ -742,10 +749,10 @@ impl Checker<'_> {
     /// Runs `f`, and tells whether it made a `break` or `continue` outside a loop, which has its
     /// own report. Nested blocks leave the flag set, so an enclosing check sees it too.
     pub(super) fn jumps<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, bool) {
-        let outer_jump = std::mem::take(&mut self.body.invalid_jump);
+        let outer_jump = std::mem::take(&mut self.body.state.invalid_jump);
         let result = f(self);
-        let invalid_jump = self.body.invalid_jump;
-        self.body.invalid_jump |= outer_jump;
+        let invalid_jump = self.body.state.invalid_jump;
+        self.body.state.invalid_jump |= outer_jump;
         (result, invalid_jump)
     }
 
@@ -753,6 +760,7 @@ impl Checker<'_> {
     /// `never` because of a part, else at `span`. A `unit` value has no such part.
     pub(super) fn never_at(&self, span: Span) -> Span {
         self.body
+            .state
             .never_part
             .filter(|&(literal, _)| literal == span)
             .map_or(span, |(_, at)| at)
@@ -944,9 +952,12 @@ impl Checker<'_> {
 
     /// `e`, a `T`, wrapped to `want`, its optional. A `unit` whose value an `if` without an
     /// `else` gives has no value to wrap: E0043 at that `if` (see `unlifted`), unless no code uses
-    /// the value of the join being settled (see `Body::dropped_join`).
+    /// the value of the join being settled (see `ExprFlags::dropped_join`).
     pub(super) fn lift(&mut self, e: tir::Expr, want: Type) -> Checked {
-        match self.unlifted(&e).filter(|_| !self.body.dropped_join) {
+        match self
+            .unlifted(&e)
+            .filter(|_| !self.body.hints.flags.dropped_join)
+        {
             Some((at, if_let)) => Err(Poisoned::typed(want, self.no_value(at, no_else(if_let)))),
             None => Ok(wrap(e, want)),
         }
@@ -1250,7 +1261,7 @@ impl Checker<'_> {
     /// What the `let` whose whole initializer is at `span` writes before its type, if any.
     /// Returns the name, after `mut ` when mutable, or `None`.
     pub(super) fn let_binding(&self, span: Span) -> Option<String> {
-        let (init, name, mutable, _) = self.body.let_init?;
+        let (init, name, mutable, _) = self.body.hints.flags.let_init?;
         (init == span && name.as_str() != "_")
             .then(|| format!("{}{name}", if mutable { "mut " } else { "" }))
     }
@@ -1258,7 +1269,7 @@ impl Checker<'_> {
     /// The name of a `let` without a type annotation whose whole initializer is at `span`, if any.
     /// A join fix writes its type after this span.
     pub(super) fn let_name(&self, span: Span) -> Option<Span> {
-        let (init, name, _, at) = self.body.let_init?;
+        let (init, name, _, at) = self.body.hints.flags.let_init?;
         at.filter(|_| init == span && name.as_str() != "_")
     }
 
@@ -1537,7 +1548,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
     match &e.kind {
         tir::ExprKind::ArrayLit(_) | tir::ExprKind::ArrayFill { .. }
             if matches!(
-                checker.body.array_branches.get(&e.span),
+                checker.body.memos.array_branches.get(&e.span),
                 Some(ArrayBranches::Clean | ArrayBranches::Open)
             ) =>
         {
@@ -1567,7 +1578,9 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
     let has_value =
         |block: &tir::Block| !matches!(table.resolve(block.ty), Type::UNIT | Type::NEVER);
     match &e.kind {
-        tir::ExprKind::IfSome { .. } if !lifted && checker.body.settled_joins.contains(&e.span) => {
+        tir::ExprKind::IfSome { .. }
+            if !lifted && checker.body.memos.settled_joins.contains(&e.span) =>
+        {
             None
         }
         tir::ExprKind::If {
@@ -1600,6 +1613,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         tir::ExprKind::Dbg { operand, .. } if lifted => without_value(operand, mode, checker),
         tir::ExprKind::Loop { .. } => checker
             .body
+            .memos
             .loop_branches
             .get(&e.span)
             .and_then(|branches| branches.for_mode(mode)),
@@ -1704,6 +1718,10 @@ fn joined_branches<'a>(
 impl Checker<'_> {
     /// Branch status of `e` for `without_value` in `Valued` mode. Reads cached child arrays and
     /// loop branches in constant time so nested arrays stay linear.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over TIR expression kinds in one walk"
+    )]
     pub(super) fn array_branches(&self, e: &tir::Expr) -> ArrayBranches {
         ensure_stack(|| {
             #[cfg(test)]
@@ -1711,6 +1729,7 @@ impl Checker<'_> {
             match &e.kind {
                 tir::ExprKind::ArrayLit(elements) => self
                     .body
+                    .memos
                     .array_branches
                     .get(&e.span)
                     .copied()
@@ -1721,6 +1740,7 @@ impl Checker<'_> {
                     }),
                 tir::ExprKind::ArrayFill { value, .. } => self
                     .body
+                    .memos
                     .array_branches
                     .get(&e.span)
                     .copied()
@@ -1755,6 +1775,7 @@ impl Checker<'_> {
                         ArrayBranches::Open
                     } else if self
                         .body
+                        .memos
                         .loop_branches
                         .get(&e.span)
                         .is_some_and(|branches| branches.valueless.is_some())

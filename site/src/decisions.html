@@ -32,14 +32,14 @@ The design decisions behind Sisu, each written down as a short record with its r
 
     <article class="prose">
       <h2 id="values">The values behind the choices</h2>
-      <p>Sisu's goal is that people are productive in it because things work. Four values serve that goal, and a choice that trades one for another follows this order.</p>
+      <p>Sisu's goal is reliable native software that is simple to write, pleasant to use, and easy to verify for people and agents. Four values serve that goal, in priority order.</p>
       <ol class="values">
-        <li><b>Correctness</b><p>The language makes wrong programs hard to write. Mistakes are caught early, at compile time where possible.</p></li>
-        <li><b>Simplicity</b><p>Few concepts, rules without special cases, every effect visible where it happens.</p></li>
-        <li><b>Readability</b><p>Code that reads top to bottom. Errors in plain words.</p></li>
-        <li><b>Performance</b><p>Native code with predictable memory. Optimizations never change what a program means.</p></li>
+        <li><b>Correctness</b><p>A program never gives a silent wrong answer. There is no null and no implicit numeric conversion, and run-time checks name the source line.</p></li>
+        <li><b>Verifiability</b><p>A reader can judge a line from that line and the signatures it uses. Value semantics prevent hidden aliasing, <code>mut</code> and <code>move</code> arguments show at the call site, and diagnostics carry structured fixes.</p></li>
+        <li><b>Simplicity</b><p>Few concepts, rules without special cases, and one obvious way. Code reads top to bottom with no borrow checker, classes, macros, or garbage collector.</p></li>
+        <li><b>Performance</b><p>Fast native LLVM binaries, fast compile-and-check loops, and predictable memory without user ceremony. Optimizations never change what a program means.</p></li>
       </ol>
-      <p>Simplicity ranks above readability because agents now write and read much of the code. Special cases and two ways to do one thing cause their mistakes, and slow a human reviewing their work.</p>
+      <p>Verifiability ranks above simplicity because people and coding agents now write and review code together. Adding one visible word at a call site makes code easier to verify locally.</p>
       <!-- source: docs/adr/0006-values-correctness-simplicity-readability-performance.md -->
 
       <h2 id="principles">Principles</h2>
@@ -47,7 +47,7 @@ The design decisions behind Sisu, each written down as a short record with its r
       <ul class="rows">
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0004-python-syntax-rust-semantics-swift-memory-model.md"><span class="num">0004</span><b>Python syntax, Rust semantics, Swift memory model</b><span>Surface syntax follows Python, semantics follow Rust, and memory management and everyday ergonomics follow Swift.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0027-what-sisu-is-for.md"><span class="num">0027</span><b>What Sisu is for<small>proposed, amended 2026-12-27</small></b><span>Long-term target: native software above the OS kernel, with code that is fast and easy to verify; three acceptance programs define 1.0.</span></a></li>
-        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0006-values-correctness-simplicity-readability-performance.md"><span class="num">0006</span><b>Correctness, then simplicity, then readability, then performance</b><span>A design choice that trades one value for another follows this order.</span></a></li>
+        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0006-values-correctness-simplicity-readability-performance.md"><span class="num">0006</span><b>Correctness, then verifiability, then simplicity, then performance<small>amended 2026-12-28</small></b><span>A design choice that trades one value for another follows this order.</span></a></li>
       </ul>
       <!-- source: docs/adr/0004-python-syntax-rust-semantics-swift-memory-model.md, docs/adr/0006-values-correctness-simplicity-readability-performance.md, docs/adr/0027-what-sisu-is-for.md -->
 

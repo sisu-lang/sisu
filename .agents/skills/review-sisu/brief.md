@@ -35,7 +35,7 @@ probe only inside the scratch directory your launch names.
 # Values
 
 Sisu is to become a compiler people can trust. ADR 0006 orders its values:
-correctness, simplicity, readability, performance. Sisu has no users yet,
+correctness, verifiability, simplicity, performance. Sisu has no users yet,
 so backward compatibility weighs nothing. Justify an idiom by what other
 languages do, not by what Sisu did before.
 

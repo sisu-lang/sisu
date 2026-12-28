@@ -64,7 +64,7 @@ impl<'a> Checker<'_> {
         declared: &mut Vec<(&'a ast::Function, SelfType)>,
     ) {
         let params = self.type_params(&[], &extend.type_params);
-        self.body.set_type_params(&params);
+        self.body.types.set_type_params(&params);
         // `Self` is the target in the bounds of the block's parameters, in the interface the block
         // names, and in its methods. A target that writes an associated type of a parameter is
         // reported, and needs the bounds of the parameters to find it, so it comes after them.
@@ -75,7 +75,7 @@ impl<'a> Checker<'_> {
         } else {
             self.extend_target(extend)
         };
-        self.body.self_type = early.map_or(SelfType::Failed, SelfType::Known);
+        self.body.types.self_type = early.map_or(SelfType::Failed, SelfType::Known);
         let bounds = self.declare_bounds(
             0,
             Vec::new(),
@@ -89,7 +89,7 @@ impl<'a> Checker<'_> {
             self.rescope(queued..self.queued());
             early
         };
-        self.body.self_type = target.map_or(SelfType::Failed, SelfType::Known);
+        self.body.types.self_type = target.map_or(SelfType::Failed, SelfType::Known);
         let interface = (extend.interface.as_ref()).map(|ty| {
             let bound = self.bound(ty, target)?;
             if self.is_no_copy(bound.interface) {
@@ -130,8 +130,8 @@ impl<'a> Checker<'_> {
         let usable = target.filter(|_| !failed);
         let receiver = usable.map_or(SelfType::Failed, SelfType::Known);
         let holder = usable.and_then(method_holder);
-        self.body.self_type = receiver;
-        self.body.assoc = std::rc::Rc::clone(&assoc);
+        self.body.types.self_type = receiver;
+        self.body.types.assoc = std::rc::Rc::clone(&assoc);
         let name = self.type_name(usable.unwrap_or(Type::NEVER));
         let at = self.extensions.len();
         let mut methods = FxHashMap::default();
@@ -182,9 +182,9 @@ impl<'a> Checker<'_> {
             }
             declared.push((method, receiver));
         }
-        self.body.clear_type_params();
-        self.body.self_type = SelfType::Absent;
-        self.body.assoc = std::rc::Rc::default();
+        self.body.types.clear_type_params();
+        self.body.types.self_type = SelfType::Absent;
+        self.body.types.assoc = std::rc::Rc::default();
         if let (Some(target), Some(holder)) = (usable, holder) {
             for method in &extend.broken_methods {
                 let reported = self.proof(method.span); // proof: parser mark

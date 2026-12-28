@@ -181,7 +181,7 @@ impl Checker<'_> {
     /// when it reads or projects an open local.
     pub(super) fn raw_expr_type(&self, e: &tir::Expr) -> Option<Type> {
         let ty = match &e.kind {
-            ExprKind::Local(id) => self.body.locals.get(id.0).map(|local| local.ty),
+            ExprKind::Local(id) => self.body.state.locals.get(id.0).map(|local| local.ty),
             ExprKind::Index { base, .. } => self
                 .raw_expr_type(base)
                 .and_then(|ty| self.table.peel_array_raw(ty)),

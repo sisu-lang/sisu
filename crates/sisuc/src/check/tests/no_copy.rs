@@ -399,7 +399,7 @@ fn with_move_only_probe<R>(
     let param_ty = probe.params[0].expect("probe param type should resolve");
     let (scope, bounds) = (probe.type_params.clone(), probe.bounds.clone());
     let (out, _) = checker.with_body(Body::default(), |c| {
-        c.body.set_type_scope(&scope, bounds);
+        c.body.types.set_type_scope(&scope, bounds);
         f(c, param_ty)
     });
     out
