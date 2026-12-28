@@ -572,6 +572,7 @@ pub(crate) enum Stmt {
         place: Place,
         value: Expr,
         span: Span,
+        cover: Option<Box<BranchCover>>,
     },
     /// `let pattern = scrutinee else { else_block }`: when `test` fails, `else_block` runs, and it
     /// does not finish. When it passes, the locals that `test` binds are in scope to the end of
@@ -3925,6 +3926,7 @@ mod tests {
             place: Place::Local(LocalId(0)),
             value: int(2),
             span: Span::new(0, 0),
+            cover: None,
         };
         let program = Program {
             classes: vec![],

@@ -148,10 +148,20 @@ fn walk_block(map: &mut CoverageMap, block: &mut tir::Block) {
     for stmt in &mut block.stmts {
         match stmt {
             tir::Stmt::Let { init, .. } | tir::Stmt::Expr(init) => walk_expr(map, init),
-            tir::Stmt::Assign { place, value }
-            | tir::Stmt::Append { place, value }
-            | tir::Stmt::Push { place, value, .. } => {
+            tir::Stmt::Assign { place, value } | tir::Stmt::Append { place, value } => {
                 walk_place(map, place);
+                walk_expr(map, value);
+            }
+            tir::Stmt::Push {
+                place,
+                value,
+                cover,
+                ..
+            } => {
+                walk_place(map, place);
+                if let Some(cover) = cover {
+                    number_branch(map, cover);
+                }
                 walk_expr(map, value);
             }
             tir::Stmt::LetElse {
@@ -501,7 +511,7 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
-    use crate::front_end::{checked_timed_with_mode, PRELUDE_SOURCE};
+    use crate::front_end::{PRELUDE_SOURCE, checked_timed_with_mode};
     use crate::source::line_col;
     use crate::timings::Timings;
 
@@ -696,6 +706,15 @@ mod tests {
             pos(src, find_kind(&map, CoverageKind::CoalesceFallback).span),
             "1:26"
         );
+        assert_eq!(
+            slice(
+                src,
+                find_kind(&map, CoverageKind::CoalesceSome)
+                    .body_span
+                    .unwrap()
+            ),
+            "o"
+        );
 
         let src = "class Box { mut n: i64 }\nfn f(c: Box?) -> i64? { c?.n }";
         let (_, map) = numbered(src);
@@ -703,12 +722,30 @@ mod tests {
             pos(src, find_kind(&map, CoverageKind::OptionalChainNone).span),
             "2:26"
         );
+        assert_eq!(
+            slice(
+                src,
+                find_kind(&map, CoverageKind::OptionalChainSome)
+                    .body_span
+                    .unwrap()
+            ),
+            "n"
+        );
 
         let src = "class Box { mut n: i64 }\nfn f(c: Box?) { c?.n = 2 }";
         let (_, map) = numbered(src);
         assert_eq!(
             pos(src, find_kind(&map, CoverageKind::OptionalChainNone).span),
             "2:18"
+        );
+        assert_eq!(
+            slice(
+                src,
+                find_kind(&map, CoverageKind::OptionalChainSome)
+                    .body_span
+                    .unwrap()
+            ),
+            "n = 2"
         );
 
         let src = "fn f(a: i64, b: i64, c: i64) -> bool { a < b < c }";
@@ -738,6 +775,33 @@ mod tests {
             ),
             "1:46"
         );
+
+        // Verify all 17 CoverageKind::as_str strings match the spec table.
+        let kind_names = [
+            (CoverageKind::FnEntry, "fn_entry"),
+            (CoverageKind::IfThen, "if_then"),
+            (CoverageKind::IfElse, "if_else"),
+            (CoverageKind::LetElseMatch, "let_else_match"),
+            (CoverageKind::LetElseDiverge, "let_else_diverge"),
+            (CoverageKind::MatchArm, "match_arm"),
+            (CoverageKind::MatchGuardFalse, "match_guard_false"),
+            (CoverageKind::LoopBody, "loop_body"),
+            (CoverageKind::LoopExit, "loop_exit"),
+            (CoverageKind::LogicalRhs, "logical_rhs"),
+            (CoverageKind::LogicalShortCircuit, "logical_short_circuit"),
+            (CoverageKind::CoalesceSome, "coalesce_some"),
+            (CoverageKind::CoalesceFallback, "coalesce_fallback"),
+            (CoverageKind::OptionalChainSome, "optional_chain_some"),
+            (CoverageKind::OptionalChainNone, "optional_chain_none"),
+            (CoverageKind::CompareChainContinue, "compare_chain_continue"),
+            (
+                CoverageKind::CompareChainShortCircuit,
+                "compare_chain_short_circuit",
+            ),
+        ];
+        for (kind, want) in kind_names {
+            assert_eq!(kind.as_str(), want);
+        }
 
         // Verify unique sequential IDs 0..K.
         for (idx, pt) in map.points.iter().enumerate() {
@@ -879,9 +943,11 @@ fn t() {
                 tir::CompileMode::Program,
             );
             assert!(cov.is_none());
-            assert!(diagnostics
-                .iter()
-                .all(|d| d.severity() != crate::diagnostic::Severity::Error));
+            assert!(
+                diagnostics
+                    .iter()
+                    .all(|d| d.severity() != crate::diagnostic::Severity::Error)
+            );
             let program = program.expect("program should compile");
             let mir = crate::mir::build_for_mode(&program, tir::CompileMode::Program);
             mir.functions
@@ -948,6 +1014,8 @@ fn t_two() {
                     .as_nanos()
             ));
             std::fs::create_dir_all(&dir).expect("temp dir should be created");
+            let dir_guard = crate::test_runner::TempDirGuard(dir);
+            let dir = &dir_guard.0;
             let mut objects = Vec::new();
             for unit in &units {
                 let context = inkwell::context::Context::create();
@@ -1002,7 +1070,6 @@ fn t_two() {
             };
             let r0 = run_idx("0");
             let r1 = run_idx("1");
-            drop(std::fs::remove_dir_all(&dir));
             (cov_map, r0, r1)
         });
         let parse_cov = |bytes: &[u8]| {
@@ -1077,83 +1144,215 @@ fn t() {
     assert(else_if_no_final(false, true) == 2)
 }
 ";
-        let (program, cov_map, diagnostics) = crate::on_compiler_stack(|| {
-            crate::front_end::front_end_with_coverage(
+        let (_, cov_map) = numbered(src);
+        let cov_bytes = run_verify_single_unit(src);
+        let hit_by_kind: Vec<_> = cov_map
+            .points
+            .iter()
+            .map(|pt| (pt.kind, pos(src, pt.span), cov_bytes[pt.id as usize]))
+            .collect();
+        assert!(
+            hit_by_kind
+                .iter()
+                .any(|(k, _, h)| *k == CoverageKind::IfElse && *h == 1),
+            "expected at least one implicit if_else hit: {hit_by_kind:?}"
+        );
+        assert!(
+            hit_by_kind
+                .iter()
+                .any(|(k, _, h)| *k == CoverageKind::IfThen && *h == 1),
+            "expected at least one if_then hit: {hit_by_kind:?}"
+        );
+    }
+
+    fn run_verify_single_unit(src: &str) -> Vec<u8> {
+        crate::on_compiler_stack(|| {
+            let (program, cov_map, diagnostics) = crate::front_end::front_end_with_coverage(
                 PRELUDE_SOURCE,
                 src,
                 &mut Timings::off(),
                 tir::CompileMode::Verify,
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .all(|d| d.severity() != crate::diagnostic::Severity::Error),
+                "unexpected errors: {diagnostics:?}"
+            );
+            let program = program.expect("program should compile");
+            let cov_map = cov_map.expect("verify mode should produce coverage map");
+            let mir = crate::mir::build_for_mode(&program, tir::CompileMode::Verify);
+            let units =
+                crate::codegen::units::split(&mir, &program, Some(1), crate::codegen::OptLevel::O0);
+            crate::codegen::initialize_native_target().expect("native target should init");
+            let machine = crate::codegen::create_target_machine(crate::codegen::OptLevel::O0)
+                .expect("target machine should build");
+            let analyses = crate::codegen::Analyses::new(&program, &mir, src);
+            let dir = std::env::temp_dir().join(format!(
+                "sisu-cov-run-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).expect("temp dir should be created");
+            let dir_guard = crate::test_runner::TempDirGuard(dir);
+            let dir = &dir_guard.0;
+            let context = inkwell::context::Context::create();
+            let module = crate::codegen::compile_unit(
+                &context,
+                &program,
+                &mir,
+                &analyses,
+                &units[0],
+                "cov.sisu",
+                src,
+                &machine,
+                crate::codegen::OptLevel::O0,
+                true,
+                tir::CompileMode::Verify,
+                cov_map.points.len(),
+            );
+            module.verify().unwrap_or_else(|e| {
+                panic!("IR invalid: {e}\n{}", module.print_to_string());
+            });
+            let obj = dir.join("u0.o");
+            machine
+                .write_to_file(&module, inkwell::targets::FileType::Object, &obj)
+                .expect("object should write");
+            let exe = dir.join("test_bin");
+            let runtime = crate::link::test_runtime(crate::Allocator::Mimalloc);
+            crate::link::link(
+                &[obj],
+                &crate::link::Linking {
+                    runtime: &runtime,
+                    output: &exe,
+                    linker: None,
+                    sanitize: None,
+                },
             )
-        });
-        assert!(
-            diagnostics
-                .iter()
-                .all(|d| d.severity() != crate::diagnostic::Severity::Error),
-            "unexpected errors: {diagnostics:?}"
-        );
-        let program = program.expect("program should compile");
-        let cov_map = cov_map.expect("verify mode should produce coverage map");
-        let mir = crate::mir::build_for_mode(&program, tir::CompileMode::Verify);
-        let cover_count = mir
-            .functions
+            .expect("binary should link");
+            let report = dir.join("report.bin");
+            let status = std::process::Command::new(&exe)
+                .args(["--sisu-test-index", "0", "--sisu-report-file"])
+                .arg(&report)
+                .status()
+                .expect("test binary should run");
+            assert!(status.success(), "test binary exited {status}");
+            let bytes = std::fs::read(&report).expect("report file should exist");
+            assert_eq!(&bytes[..4], b"SSRT");
+            let panic_len =
+                usize::try_from(u64::from_le_bytes(bytes[12..20].try_into().unwrap())).unwrap();
+            let cov_len =
+                usize::try_from(u64::from_le_bytes(bytes[20..28].try_into().unwrap())).unwrap();
+            assert_eq!(panic_len, 0);
+            assert_eq!(cov_len, cov_map.points.len());
+            bytes[28 + panic_len..28 + panic_len + cov_len].to_vec()
+        })
+    }
+
+    #[test]
+    fn optional_push_verify_binary_should_record_some_and_none_hits() {
+        let src = "\
+class C { mut xs: [i64]? }
+fn push_local(init: [i64]?, v: i64) -> i64 {
+    let mut xs = init
+    xs?.push(v)
+    if let arr = xs { arr.len() } else { -1 }
+}
+fn push_chain(c: C?, v: i64) -> i64 {
+    c?.xs?.push(v)
+    if let obj = c {
+        if let arr = obj.xs { arr.len() } else { -2 }
+    } else {
+        -1
+    }
+}
+@test
+fn t() {
+    assert(push_local(Some([1]), 2) == 2)
+    assert(push_local(None, 2) == -1)
+    assert(push_chain(Some(C(xs: Some([1]))), 2) == 2)
+    assert(push_chain(Some(C(xs: None)), 2) == -2)
+    assert(push_chain(None, 2) == -1)
+}
+";
+        let (_, map) = numbered(src);
+        let cov_bytes = run_verify_single_unit(src);
+        let chain_present: Vec<_> = map
+            .points
             .iter()
-            .flat_map(|f| &f.blocks)
-            .flat_map(|b| &b.stmts)
-            .filter(|s| matches!(s, crate::mir::Statement::Cover(_)))
-            .count();
-        assert!(cover_count >= cov_map.points.len());
+            .filter(|p| p.kind == CoverageKind::OptionalChainSome)
+            .collect();
+        let chain_absent: Vec<_> = map
+            .points
+            .iter()
+            .filter(|p| p.kind == CoverageKind::OptionalChainNone)
+            .collect();
+        assert_eq!(chain_present.len(), 3);
+        assert_eq!(chain_absent.len(), 3);
+        for pt in chain_present.into_iter().chain(chain_absent) {
+            assert_eq!(
+                cov_bytes[pt.id as usize],
+                1,
+                "expected {:?} at {} to be hit",
+                pt.kind,
+                pos(src, pt.span)
+            );
+        }
     }
 
     #[test]
     fn coverage_numbering_should_record_optional_push_and_full_chain_body_span() {
         let src = "fn f(mut xs: [i64]?) { xs?.push(1) }";
         let (_, map) = numbered(src);
-        let somes: Vec<_> = map
+        let present_pts: Vec<_> = map
             .points
             .iter()
             .filter(|p| p.kind == CoverageKind::OptionalChainSome)
             .collect();
-        let nones: Vec<_> = map
+        let absent_pts: Vec<_> = map
             .points
             .iter()
             .filter(|p| p.kind == CoverageKind::OptionalChainNone)
             .collect();
         assert_eq!(
-            somes.len(),
+            present_pts.len(),
             1,
             "xs?.push(1) should emit optional_chain_some"
         );
         assert_eq!(
-            nones.len(),
+            absent_pts.len(),
             1,
             "xs?.push(1) should emit optional_chain_none"
         );
-        assert_eq!(pos(src, nones[0].span), "1:26");
-        assert_eq!(slice(src, somes[0].body_span.unwrap()), "push(1)");
+        assert_eq!(pos(src, absent_pts[0].span), "1:26");
+        assert_eq!(slice(src, present_pts[0].body_span.unwrap()), "push(1)");
 
         let src = "class C { mut xs: [i64]? }\nfn f(c: C?) {\n  c?.xs?.push(\n    1\n  )\n}";
         let (_, map) = numbered(src);
-        let somes: Vec<_> = map
+        let present_pts: Vec<_> = map
             .points
             .iter()
             .filter(|p| p.kind == CoverageKind::OptionalChainSome)
             .collect();
-        let nones: Vec<_> = map
+        let absent_pts: Vec<_> = map
             .points
             .iter()
             .filter(|p| p.kind == CoverageKind::OptionalChainNone)
             .collect();
         assert_eq!(
-            somes.len(),
+            present_pts.len(),
             2,
             "c?.xs?.push should emit two optional_chain_some points"
         );
         assert_eq!(
-            nones.len(),
+            absent_pts.len(),
             2,
             "c?.xs?.push should emit two optional_chain_none points"
         );
-        let outer_some = somes
+        let outer_some = present_pts
             .iter()
             .find(|p| pos(src, p.span) == "3:4")
             .expect("outer ?. should be at 3:4");

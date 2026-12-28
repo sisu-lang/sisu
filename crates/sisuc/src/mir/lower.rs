@@ -701,7 +701,12 @@ impl<'a> Lowering<'a> {
                 ..
             } => unreachable!("only a `push` should write through `Some`"),
             Stmt::Append { place, value } => self.append(place, value)?,
-            Stmt::Push { place, value, span } => self.array_push(place, value, *span)?,
+            Stmt::Push {
+                place,
+                value,
+                span,
+                cover,
+            } => self.array_push(place, value, *span, cover.as_deref())?,
             Stmt::LetElse {
                 scrutinee,
                 test,
@@ -1670,12 +1675,6 @@ impl<'a> Lowering<'a> {
         let dest = valued(ty).then(|| dest.unwrap_or_else(|| self.temp(ty)));
         let (then, else_) = (self.new_block(), self.new_block());
         self.terminate(term(then, else_));
-        self.current = Some(then);
-        self.cover(cover.and_then(|c| c.then_id));
-        let mark = self.scope.len();
-        if let Some((bind, optional, borrowed)) = bind {
-            self.bind_payload(bind, optional, borrowed);
-        }
         let mut join = if else_block.is_none() {
             if self.verify
                 && let Some(else_id) = cover.and_then(|c| c.else_id)
@@ -1691,6 +1690,12 @@ impl<'a> Lowering<'a> {
         } else {
             None
         };
+        self.current = Some(then);
+        self.cover(cover.and_then(|c| c.then_id));
+        let mark = self.scope.len();
+        if let Some((bind, optional, borrowed)) = bind {
+            self.bind_payload(bind, optional, borrowed);
+        }
         self.arm(mark, then_block, dest, &mut join);
         if let Some((bind, _, true)) = bind {
             self.guarded[bind.0] = false;
@@ -2005,7 +2010,13 @@ impl<'a> Lowering<'a> {
     /// so an absent array runs nothing, and again after the value, which may have cleared it. The
     /// second test is the last step before the push: it proves the write (`certify`). When it
     /// finds `None`, the value is released and the base with it.
-    fn array_push(&mut self, place: &Place, value: &Expr, at: Span) -> Option<()> {
+    fn array_push(
+        &mut self,
+        place: &Place,
+        value: &Expr,
+        at: Span,
+        cover: Option<&tir::BranchCover>,
+    ) -> Option<()> {
         let (place, some) = match place {
             Place::Some(array) => (&**array, true),
             place => (place, false),
@@ -2023,18 +2034,21 @@ impl<'a> Lowering<'a> {
         let optional = Self::indexed(&root, &indexes);
         let join = self.new_block();
         self.if_present(&optional, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release(temp);
             lowering.goto(join);
         });
         // The checker rejects a value that never finishes (E0043), so the join stays reachable.
         let value = self.placed(value)?;
         self.if_present(&optional, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.discard_operand(&value);
             lowering.release(temp);
             lowering.goto(join);
         });
         let mut place = self.walk(root, &indexes);
         place.projections.push(Projection::Some);
+        self.cover(cover.and_then(|c| c.then_id));
         self.push(Statement::Push { place, value, at });
         self.release(temp);
         self.goto(join);

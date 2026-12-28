@@ -1048,12 +1048,13 @@ fn same_projections(a: &[Projection], b: &[Projection]) -> bool {
 }
 
 /// Whether `stmt` cannot change whether the optionals of `write`'s path hold a value, so a chain
-/// of proofs runs through it. A `check` only panics. A `make_unique` copies a shared block and
-/// changes no value; its own `Some`s have their own proofs. An assignment of a copy or a use
-/// changes only its own local, which is neither the root of the path nor an index local of it.
+/// of proofs runs through it. A `check` only panics. A `cover` writes only the coverage bitmap.
+/// A `make_unique` copies a shared block and changes no value; its own `Some`s have their own
+/// proofs. An assignment of a copy or a use changes only its own local. That local is neither the
+/// root of the path nor an index local of it.
 fn keeps_proofs(stmt: &Statement, write: &Place) -> bool {
     match stmt {
-        Statement::Check(_) | Statement::MakeUnique { .. } => true,
+        Statement::Check(_) | Statement::MakeUnique { .. } | Statement::Cover(_) => true,
         Statement::Assign {
             dest: Some(dest),
             value: Rvalue::Use(_) | Rvalue::Copy(_),

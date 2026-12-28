@@ -1801,10 +1801,15 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("coverage global should be declared when `Statement::Cover` is emitted");
         let i8_type = self.context.i8_type();
         let i64_type = self.context.i64_type();
+        let array_type = cov.get_value_type().into_array_type();
+        debug_assert!(
+            id < array_type.len(),
+            "coverage point id should be below `@__sisu_cov` length"
+        );
         // SAFETY: `id` is a numbered index strictly below `cov_len`, the length of `@__sisu_cov`.
         let slot = unsafe {
             self.builder.build_in_bounds_gep(
-                cov.get_value_type().into_array_type(),
+                array_type,
                 cov.as_pointer_value(),
                 &[
                     i64_type.const_zero(),

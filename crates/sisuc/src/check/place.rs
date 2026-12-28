@@ -786,7 +786,7 @@ impl Checker<'_> {
                     && place
                         .ty
                         .is_some_and(|ty| matches!(ty.kind(), TypeKind::Optional(_)));
-                Ok(self.pushed(span, path, (some, place.guard), value))
+                Ok(self.pushed(span, receiver_expr.span, path, (some, place.guard), value))
             }
             (value, read, place) => {
                 let reported = (value.err().map(|failed| failed.reported()))
@@ -806,6 +806,7 @@ impl Checker<'_> {
     fn pushed(
         &mut self,
         span: Span,
+        receiver_span: Span,
         path: Path,
         (some, guard): (bool, Option<Guard>),
         value: tir::Expr,
@@ -827,10 +828,30 @@ impl Checker<'_> {
                 .expect("`spill` should return one operand per input");
         }
         let mut place = build(shape.path(operands));
+        let cover = some.then(|| {
+            let op_span = self
+                .source
+                .token_in_gap(Span::new(receiver_span.end(), span.end()), "?.");
+            Box::new(tir::BranchCover {
+                origin: tir::CoverOrigin::OptionalChain,
+                then_span: op_span,
+                then_body: Some(Span::new(op_span.end(), span.end())),
+                else_span: op_span,
+                else_body: Some(receiver_span.to(op_span)),
+                header_span: Some(receiver_span.to(op_span)),
+                then_id: None,
+                else_id: None,
+            })
+        });
         if some {
             place = tir::Place::Some(Box::new(place));
         }
-        stmts.push(tir::Stmt::Push { place, value, span });
+        stmts.push(tir::Stmt::Push {
+            place,
+            value,
+            span,
+            cover,
+        });
         let block = block_expr(stmts, None, Type::UNIT, span);
         guarded(guard, block, span)
     }
@@ -2369,8 +2390,13 @@ fn guarded(guard: Option<Guard>, block: tir::Expr, span: Span) -> tir::Expr {
         Some(Guard {
             bind,
             scrutinee: Ok(scrutinee),
-            cover,
-        }) => if_some(bind, scrutinee, block, None, span, cover),
+            mut cover,
+        }) => {
+            if let Some(cover) = cover.as_deref_mut() {
+                cover.then_body = Some(Span::new(cover.then_span.end(), span.end()));
+            }
+            if_some(bind, scrutinee, block, None, span, cover)
+        }
         _ => block,
     }
 }
