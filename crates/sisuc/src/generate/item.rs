@@ -14,7 +14,7 @@ use super::writer::Piece;
 use super::{
     Answer, BoundSite, Cost, DEPTHS, Gen, Known, MAX_NESTING, MAX_SIZE, NO_BOUND, NOT_A_CLASS,
 };
-use crate::number::{IntType, NumberType};
+use crate::number::{FloatType, IntType, NumberType};
 
 /// The most items before `main`.
 const MAX_ITEMS: usize = 8;
@@ -2602,7 +2602,7 @@ impl Gen<'_> {
         DEFAULT_CALLS.set(DEFAULT_CALLS.get() + 1);
         match ty {
             Ty::Int(_) => "0".to_string(),
-            Ty::F64 => "0.0".to_string(),
+            Ty::Float(_) => "0.0".to_string(),
             Ty::Bool => "false".to_string(),
             Ty::Char => "'a'".to_string(),
             Ty::String => "\"\"".to_string(),
@@ -3010,7 +3010,10 @@ impl Gen<'_> {
         let ty = self.value_type();
         let name = self.scope.fresh("c");
         self.w.text(&format!("const {name}"));
-        if matches!(ty, Ty::Int(int) if int != IntType::I64) || self.pick(2) == 1 {
+        if matches!(ty, Ty::Int(int) if int != IntType::I64)
+            || matches!(ty, Ty::Float(FloatType::F32))
+            || self.pick(2) == 1
+        {
             self.w.text(&format!(": {ty}"));
         }
         self.w.text(" = ");
@@ -3067,7 +3070,7 @@ impl Gen<'_> {
                 let len = self.upto(max.min(8));
                 (format!("\"{}\"", self.string_text(len, 26)), 0, len)
             }
-            Ty::F64
+            Ty::Float(_)
             | Ty::Bool
             | Ty::Unit
             | Ty::Array(_)
@@ -3127,7 +3130,7 @@ impl Gen<'_> {
                 self.w.text(")");
                 operand
             }
-            (Ty::F64, 0) => {
+            (Ty::Float(_), 0) => {
                 const OPS: &[&str] = &[" + ", " - ", " * ", " / ", " % "];
                 self.w.text("(");
                 self.const_expr(ty, 0);
@@ -3136,15 +3139,15 @@ impl Gen<'_> {
                 self.w.text(")");
                 Folded { value: 0, size: 0 }
             }
-            (Ty::F64, 1) => {
+            (Ty::Float(_), 1) => {
                 self.w.text("(-(");
                 self.const_expr(ty, 0);
                 self.w.text("))");
                 Folded { value: 0, size: 0 }
             }
-            (Ty::F64, _) => {
+            (Ty::Float(float), _) => {
                 // Keep the argument non-literal so SE-0213 does not reject inexact `i64` literals.
-                self.w.text("f64(0 + ");
+                self.w.text(&format!("{}(0 + ", float.name()));
                 self.const_expr(&Ty::Int(IntType::I64), 0);
                 self.w.text(")");
                 Folded { value: 0, size: 0 }
@@ -3190,7 +3193,8 @@ impl Gen<'_> {
                     Ty::Int(IntType::U16),
                     Ty::Int(IntType::U32),
                     Ty::Int(IntType::U64),
-                    Ty::F64,
+                    Ty::Float(FloatType::F32),
+                    Ty::Float(FloatType::F64),
                     Ty::Char,
                     Ty::String,
                 ];

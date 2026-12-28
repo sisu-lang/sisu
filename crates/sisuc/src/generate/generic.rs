@@ -16,7 +16,7 @@ use super::item::MAX_FIELDS;
 use super::item::payload;
 use super::scope::{Applied, Class, Enum, Field, RESULT, Struct, Ty, Variant, generic_name};
 use super::stmt::MUT_FUEL;
-use crate::number::IntType;
+use crate::number::{FloatType, IntType};
 
 /// The names of a generic declaration's type parameters, by index.
 const PARAMS: [&str; 2] = ["T", "U"];
@@ -860,7 +860,7 @@ impl Gen<'_> {
         let GTy::Plain(ty) = target else { return None };
         let text = match ty {
             Ty::Int(int) => self.int_literal_for(*int, *int != IntType::I64).0,
-            Ty::F64 => self.float_literal(),
+            Ty::Float(float) => self.float_literal_for(*float, *float == FloatType::F32),
             Ty::Bool => if self.pick(2) == 0 { "false" } else { "true" }.to_string(),
             Ty::Char => CHARS[self.pick(CHARS.len())].0.to_string(),
             Ty::String => {

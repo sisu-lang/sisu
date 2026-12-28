@@ -5,7 +5,7 @@ use crate::generate::scope::{RESULT, Ty};
 use crate::generate::{
     BUDGET, FUEL, Gen, MAX_NESTING, MAX_SIZE, MUT_BUDGET, STATEMENT_MOST, generate,
 };
-use crate::number::IntType;
+use crate::number::{FloatType, IntType};
 use crate::tir::Rank;
 
 /// No generic function.
@@ -908,7 +908,7 @@ fn a_type_should_follow_the_choices_of_values_declared_types_instances_arrays_an
             let mut kinds = vec![
                 Ty::Int(IntType::I64),
                 Ty::Int(IntType::U8),
-                Ty::F64,
+                Ty::Float(FloatType::F64),
                 Ty::Bool,
                 Ty::Char,
                 Ty::String,
@@ -928,8 +928,11 @@ fn a_type_should_follow_the_choices_of_values_declared_types_instances_arrays_an
                 Some(_) if choice == 1 => {
                     assert!(
                         matches!(ty, Ty::Int(int) if int != IntType::I64),
-                        "choice {choice}: {ty}"
+                        "{ty} at choice {choice}"
                     );
+                }
+                Some(_) if choice == 2 => {
+                    assert!(matches!(ty, Ty::Float(_)), "{ty} at choice {choice}");
                 }
                 Some(kind) => assert_eq!(ty, *kind, "choice {choice}"),
                 None if choice == kinds.len() => assert!(matches!(ty, Ty::Array(_))),
@@ -1080,7 +1083,14 @@ fn a_scalar_should_be_written_as_its_literal() {
     assert_eq!(text(Ty::Bool, 0), "false");
     assert_eq!(text(Ty::Bool, 1), "true");
     assert_eq!(text(Ty::Char, 0), "'a'");
-    assert!(text(Ty::F64, 0).starts_with(|c: char| c.is_ascii_digit() || c == 'f'));
+    assert!(
+        text(Ty::Float(FloatType::F64), 0).starts_with(|c: char| c.is_ascii_digit() || c == 'f')
+    );
+    let f32_text = text(Ty::Float(FloatType::F32), 0);
+    assert!(
+        f32_text.starts_with("f32(") || f32_text.starts_with("f32."),
+        "{f32_text}"
+    );
     let string = text(Ty::String, 2);
     assert!(string.starts_with('"') && string.ends_with('"'), "{string}");
     assert!(string.len() - 2 <= 4, "{string}");

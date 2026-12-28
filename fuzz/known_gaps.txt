@@ -93,7 +93,7 @@ check/infer.rs	<sisuc::check::infer::Table>::find_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::held_watched_and_outside
 check/infer.rs	<sisuc::check::infer::Table>::holds_open_any
-check/infer.rs	<sisuc::check::infer::Table>::is_open_int
+check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
 check/infer.rs	<sisuc::check::infer::Table>::match_defaulting_type
 check/infer.rs	<sisuc::check::infer::Table>::matches_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::normalize_open_defaulting_with
@@ -155,7 +155,6 @@ check/infer.rs	<sisuc::check::infer::Table>::settled
 check/branch.rs	sisuc::check::branch::effective_pick_guide
 check/generic.rs	<sisuc::check::Checker>::block_is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::call_is_pure_pick_wait
-check/generic.rs	<sisuc::check::Checker>::guided_call_bindings
 check/generic.rs	<sisuc::check::Checker>::is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::meets_late
@@ -166,3 +165,5 @@ ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
 check/infer.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer.rs	<sisuc::check::infer::Table>::unify_speculative
+## The 128 fixed seeds do not hit a ranked generic call that returns `T` with `T` inside a composite parameter.
+check/generic.rs	sisuc::check::generic::holds_param

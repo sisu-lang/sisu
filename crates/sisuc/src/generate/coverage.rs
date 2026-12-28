@@ -705,10 +705,6 @@ fn universe() -> FxHashSet<String> {
         }
     }
     for num in NumberType::ACTIVE {
-        // Temporary Task 1 gate until Task 3 wires `f32` into `generate/`.
-        if *num == NumberType::Float(FloatType::F32) {
-            continue;
-        }
         let key = match num {
             NumberType::Int(int) => format!("types::TypeKind::Int({})", int.name()),
             NumberType::Float(float) => format!("types::TypeKind::Float({})", float.name()),
@@ -731,16 +727,12 @@ fn universe() -> FxHashSet<String> {
     let number =
         syn::parse_file(include_str!("../check/number.rs")).expect("number.rs should parse");
     for row in const_rows(&number, "METHODS") {
+        universe.insert(format!("tir::MathOp::{} on F32", row[0]));
         universe.insert(format!("tir::MathOp::{} on F64", row[0]));
     }
     // The prelude's methods of a built-in type, as the typed tree names them.
     for item in &prelude_program(PRELUDE_SOURCE).program.items {
         if let ast::Item::Extend(extend) = item {
-            // Temporary Task 1 gate until Task 3 wires `f32` into `generate/`.
-            if matches!(&extend.target.kind, ast::TypeKind::Array(elem) if matches!(&elem.kind, ast::TypeKind::Name(name) if name.as_str() == "f32"))
-            {
-                continue;
-            }
             for method in &extend.methods {
                 universe.insert(format!(
                     "prelude method {}.{}",
@@ -750,15 +742,22 @@ fn universe() -> FxHashSet<String> {
         }
     }
     for num in NumberType::ACTIVE {
-        if let NumberType::Int(int) = num {
-            let name = int.name();
-            universe.insert(format!("{name}.min"));
-            universe.insert(format!("{name}.max"));
-            universe.insert(format!("typed literal {name}"));
-            universe.insert(format!("wrapping conversion {name}"));
+        match num {
+            NumberType::Int(int) => {
+                let name = int.name();
+                universe.insert(format!("{name}.min"));
+                universe.insert(format!("{name}.max"));
+                universe.insert(format!("typed literal {name}"));
+                universe.insert(format!("wrapping conversion {name}"));
+            }
+            NumberType::Float(FloatType::F32) => {
+                universe.insert("typed literal f32".to_string());
+            }
+            NumberType::Float(FloatType::F64) => {}
         }
     }
     for row in const_rows(&number, "CONSTANTS") {
+        universe.insert(format!("f32.{}", row[0]));
         universe.insert(format!("f64.{}", row[0]));
     }
     let prelude =
@@ -777,10 +776,6 @@ fn universe() -> FxHashSet<String> {
         }
     }
     for rule in crate::number::CONVERSIONS {
-        // Temporary Task 1 gate until Task 3 wires `f32` into `generate/`.
-        if rule.from == Type::F32 || rule.to == Type::F32 {
-            continue;
-        }
         universe.insert(format!(
             "tir::ExprKind::Convert from {} to {}",
             kind_name(rule.from),
@@ -2612,19 +2607,41 @@ impl Walk {
                     self.mark("reach: an object is built through an alias");
                 }
                 if let [arg] = args.as_slice()
-                    && let Some(int) =
-                        crate::number::active_by_name(callee).and_then(Type::int_type)
+                    && let Some(num) = crate::number::active_by_name(callee)
                 {
-                    if arg
-                        .label
-                        .as_ref()
-                        .is_some_and(|l| l.name.as_str() == "wrapping")
-                    {
-                        self.mark(&format!("wrapping conversion {}", int.name()));
-                    } else if arg.label.is_none()
-                        && matches!(&arg.value.kind, ast::ExprKind::Int { .. })
-                    {
-                        self.mark(&format!("typed literal {}", int.name()));
+                    match num.number_type() {
+                        Some(NumberType::Int(int)) => {
+                            if arg
+                                .label
+                                .as_ref()
+                                .is_some_and(|l| l.name.as_str() == "wrapping")
+                            {
+                                self.mark(&format!("wrapping conversion {}", int.name()));
+                            } else if arg.label.is_none()
+                                && matches!(&arg.value.kind, ast::ExprKind::Int { .. })
+                            {
+                                self.mark(&format!("typed literal {}", int.name()));
+                            }
+                        }
+                        Some(NumberType::Float(FloatType::F32)) => {
+                            let is_lit = matches!(
+                                &arg.value.kind,
+                                ast::ExprKind::Float(_) | ast::ExprKind::Int { .. }
+                            ) || matches!(
+                                &arg.value.kind,
+                                ast::ExprKind::Unary {
+                                    op: ast::UnaryOp::Neg,
+                                    operand,
+                                } if matches!(
+                                    &operand.kind,
+                                    ast::ExprKind::Float(_) | ast::ExprKind::Int { .. }
+                                )
+                            );
+                            if arg.label.is_none() && is_lit {
+                                self.mark("typed literal f32");
+                            }
+                        }
+                        Some(NumberType::Float(FloatType::F64)) | None => {}
                     }
                 }
                 self.mark(&format!("prelude {callee}"));
@@ -2662,14 +2679,20 @@ impl Walk {
                 if enum_name(base) == Some("Option") && name.name.as_str() == "None" {
                     self.mark("reach: `Option.None` or `Option<..>.None`");
                 }
-                if matches!(&base.kind, ast::ExprKind::Name(n) if n.as_str() == "f64") {
-                    self.mark(&format!("f64.{}", name.name.as_str()));
-                } else if let ast::ExprKind::Name(n) = &base.kind
-                    && let Some(int) =
-                        crate::number::active_by_name(n.as_str()).and_then(Type::int_type)
-                    && matches!(name.name.as_str(), "min" | "max")
-                {
-                    self.mark(&format!("{}.{}", int.name(), name.name.as_str()));
+                if let ast::ExprKind::Name(n) = &base.kind {
+                    match n.as_str() {
+                        "f32" | "f64" => {
+                            self.mark(&format!("{}.{}", n.as_str(), name.name.as_str()));
+                        }
+                        name_str => {
+                            if let Some(int) =
+                                crate::number::active_by_name(name_str).and_then(Type::int_type)
+                                && matches!(name.name.as_str(), "min" | "max")
+                            {
+                                self.mark(&format!("{}.{}", int.name(), name.name.as_str()));
+                            }
+                        }
+                    }
                 }
                 self.ast_expr(base);
             }
@@ -3556,7 +3579,7 @@ impl Walk {
         let (left, right) = (!literal(text(lhs)), !literal(text(rhs)));
         if written || self.compounds.contains(&e.span.start()) {
             match e.ty.kind() {
-                TypeKind::Float(FloatType::F64) => {
+                TypeKind::Float(FloatType::F32 | FloatType::F64) => {
                     self.f64_rights[usize::from(right)] += 1;
                     if right {
                         self.mark(
@@ -3568,7 +3591,6 @@ impl Walk {
                     "reach: `i64` arithmetic or `op=` takes a right operand that is not a literal",
                 ),
                 TypeKind::Int(_)
-                | TypeKind::Float(FloatType::F32)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -5769,15 +5791,34 @@ fn printed_should_be_the_longest_text_of_a_scalar() {
     assert_eq!(Ty::Bool.printed(0, None, Nodes::default()), chars("false"));
     assert_eq!(Ty::Char.printed(0, None, Nodes::default()), 1);
     assert_eq!(Ty::String.printed(7, None, Nodes::default()), 7);
-    // `print` writes an `f64` as Rust's `{:?}`, and with a precision as `{:.p$}`
+    // `print` writes an `f32` or `f64` as Rust's `{:?}`, and with a precision as `{:.p$}`
     // (`crates/runtime/src/float.rs`).
     assert_eq!(
-        Ty::F64.printed(0, None, Nodes::default()),
+        Ty::Float(FloatType::F32).printed(0, None, Nodes::default()),
+        19
+    );
+    assert_eq!(
+        Ty::Float(FloatType::F32).printed(0, Some(0), Nodes::default()),
+        chars(&format!("{:.0}", f64::from(-f32::MAX))) + 1
+    );
+    for p in 1..=6 {
+        let longest = format!(
+            "{:.p$}",
+            f64::from(-f32::MAX),
+            p = usize::try_from(p).expect("a precision should fit a `usize`")
+        );
+        assert_eq!(
+            Ty::Float(FloatType::F32).printed(0, Some(p), Nodes::default()),
+            chars(&longest)
+        );
+    }
+    assert_eq!(
+        Ty::Float(FloatType::F64).printed(0, None, Nodes::default()),
         chars(&format!("{:?}", -2.225_073_858_507_201_4e-308))
     );
     // With no decimals, the point goes too: one char under the bound.
     assert_eq!(
-        Ty::F64.printed(0, Some(0), Nodes::default()),
+        Ty::Float(FloatType::F64).printed(0, Some(0), Nodes::default()),
         chars(&format!("{:.0}", -f64::MAX)) + 1
     );
     for p in 1..=6 {
@@ -5787,7 +5828,7 @@ fn printed_should_be_the_longest_text_of_a_scalar() {
             p = usize::try_from(p).expect("a precision should fit a `usize`")
         );
         assert_eq!(
-            Ty::F64.printed(0, Some(p), Nodes::default()),
+            Ty::Float(FloatType::F64).printed(0, Some(p), Nodes::default()),
             chars(&longest)
         );
     }
@@ -5936,7 +5977,13 @@ fn longest_values() -> Vec<Longest> {
             8,
             [110, 0],
         ),
-        entry("array of f64", array(Ty::F64), many(F64, 8), 8, [105, 105]),
+        entry(
+            "array of f64",
+            array(Ty::Float(FloatType::F64)),
+            many(F64, 8),
+            8,
+            [105, 105],
+        ),
         entry(
             "array of bool",
             array(Ty::Bool),
@@ -6122,11 +6169,20 @@ fn printed_should_bound_the_text_of_the_longest_values() {
 }
 
 #[test]
-fn a_part_whose_spec_does_not_fit_is_written_without_it() {
-    // One `f64` part, `0.0`, with 6 decimals: up to 317 chars, over a room of 30. The part is
-    // written without its spec and counts the 24 chars of the longest `f64`.
+fn a_part_whose_spec_does_not_fit_should_be_written_without_it() {
+    // An `f32` part, `f32(0.0)`, with 6 decimals: up to 47 chars, over a room of 30. The part is
+    // written without its spec and counts the 19 chars of the longest `f32`.
     let data = [0, 0, 2, 0, 0, 0, 1, 6];
     let mut g = Gen::new(&data);
+    let info = g.interpolate(30);
+    assert_eq!(
+        (g.w.out.program.as_str(), info.size),
+        ("\"{f32(0.0)}\"", 19)
+    );
+    // An `f64` part, `0.0`, with 6 decimals: up to 317 chars, over a room of 30. The part is
+    // written without its spec and counts the 24 chars of the longest `f64`.
+    let mut g = Gen::new(&data);
+    g.cu = Unstructured::new(&[0, 1]);
     let info = g.interpolate(30);
     assert_eq!((g.w.out.program.as_str(), info.size), ("\"{0.0}\"", 24));
 }
@@ -9130,10 +9186,10 @@ fn the_right_side_of_an_assignment_through_an_optional_should_stay_where_it_is()
     let optional = Ty::Optional(Box::new(object.clone()));
     let set = |g: &mut Gen<'_>| g.set_field();
     assert!(
-        lets_before(&Ty::F64, &object, set) > 0,
+        lets_before(&Ty::Float(FloatType::F64), &object, set) > 0,
         "no `let` goes before `v0.g0 = e`"
     );
-    assert_eq!(lets_before(&Ty::F64, &optional, set), 0);
+    assert_eq!(lets_before(&Ty::Float(FloatType::F64), &optional, set), 0);
 }
 
 /// A `string` field takes only `=` through `?.`, as it does without it.
@@ -9199,7 +9255,7 @@ fn a_type_should_nest_at_most_twice() {
         match ty {
             Ty::Array(inner) | Ty::Optional(inner) => 1 + depth(inner),
             Ty::Int(_)
-            | Ty::F64
+            | Ty::Float(_)
             | Ty::Bool
             | Ty::Char
             | Ty::String
@@ -13084,10 +13140,6 @@ fn open_let_coverage_keys_should_reject_non_matching_shapes() {
 fn coverage_should_track_each_active_number_type_independently() {
     let keys = universe();
     for num in NumberType::ACTIVE {
-        // Temporary Task 1 gate until Task 3 wires `f32` into `generate/`.
-        if *num == NumberType::Float(FloatType::F32) {
-            continue;
-        }
         let key = match num {
             NumberType::Int(int) => {
                 let name = int.name();
@@ -13100,7 +13152,14 @@ fn coverage_should_track_each_active_number_type_independently() {
                 );
                 format!("types::TypeKind::Int({name})")
             }
-            NumberType::Float(float) => format!("types::TypeKind::Float({})", float.name()),
+            NumberType::Float(FloatType::F32) => {
+                assert!(
+                    keys.contains("typed literal f32"),
+                    "missing coverage key `typed literal f32`"
+                );
+                "types::TypeKind::Float(f32)".to_string()
+            }
+            NumberType::Float(FloatType::F64) => "types::TypeKind::Float(f64)".to_string(),
         };
         assert!(keys.contains(&key), "missing coverage feature `{key}`");
     }

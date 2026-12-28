@@ -1327,7 +1327,7 @@ impl Gen<'_> {
             field.name
         ));
         let write = |g: &mut Self| {
-            if matches!(ty, Ty::Int(_) | Ty::F64) && g.pick(3) != 0 {
+            if matches!(ty, Ty::Int(_) | Ty::Float(_)) && g.pick(3) != 0 {
                 g.compound_by(&ty);
             } else {
                 g.w.text(" = ");
@@ -1475,7 +1475,9 @@ impl Gen<'_> {
             }
             _ => {
                 self.w.text(&text);
-                if matches!(ty, Ty::Int(_) | Ty::F64) && self.pick(3) != 0 {
+                if matches!(ty, Ty::Int(_) | Ty::Float(_)) && self.pick(3) != 0 {
+                    // The checker reads the element before the right operand, which may panic.
+                    self.ctx.effect |= path.element;
                     self.compound_by(&ty);
                 } else {
                     self.w.text(" = ");
@@ -2336,8 +2338,8 @@ fn has_elements(var: &Var) -> bool {
 /// it: a number, or a `string`.
 fn compoundable(ty: &Ty) -> bool {
     match ty {
-        Ty::Array(element) => matches!(**element, Ty::Int(_) | Ty::F64 | Ty::String),
-        _ => matches!(ty, Ty::Int(_) | Ty::F64 | Ty::String),
+        Ty::Array(element) => matches!(**element, Ty::Int(_) | Ty::Float(_) | Ty::String),
+        _ => matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::String),
     }
 }
 

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::DEPTHS;
 use super::generic::{GFunc, Generic};
 use crate::check::built_in_type;
-use crate::number::IntType;
+use crate::number::{FloatType, IntType};
 
 /// The generic that is the prelude's `Result<T, U>`, which no `Scope::generics` entry holds and
 /// no declaration writes.
@@ -33,7 +33,7 @@ pub(crate) struct Applied {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Ty {
     Int(IntType),
-    F64,
+    Float(FloatType),
     Bool,
     Char,
     String,
@@ -66,7 +66,7 @@ impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Ty::Int(int) => f.write_str(int.name()),
-            Ty::F64 => f.write_str("f64"),
+            Ty::Float(float) => f.write_str(float.name()),
             Ty::Bool => f.write_str("bool"),
             Ty::Char => f.write_str("char"),
             Ty::String => f.write_str("string"),
@@ -144,17 +144,21 @@ impl Ty {
         Ty::Int(IntType::U16),
         Ty::Int(IntType::U32),
         Ty::Int(IntType::U64),
-        Ty::F64,
+        Ty::Float(FloatType::F32),
+        Ty::Float(FloatType::F64),
         Ty::Bool,
         Ty::Char,
         Ty::String,
     ];
 
     /// Whether a value of it written with no expected type may take another type: an integer
-    /// literal is an `i64`, and `None` and `[]` cannot be inferred.
+    /// literal is an `i64`, a float literal is an `f64`, and `None` and `[]` cannot be inferred.
     pub(crate) fn inferred(&self) -> bool {
         matches!(self, Ty::Int(int) if *int != IntType::I64)
-            || matches!(self, Ty::Array(_) | Ty::Optional(_))
+            || matches!(
+                self,
+                Ty::Float(FloatType::F32) | Ty::Array(_) | Ty::Optional(_)
+            )
     }
 
     /// The size of its smallest value written with no expected type: an array holds an element.
@@ -166,7 +170,7 @@ impl Ty {
             Ty::Optional(payload) if matches!(**payload, Ty::Optional(_)) => u64::MAX,
             Ty::Optional(payload) => payload.least(),
             Ty::Class { .. } | Ty::Struct { .. } | Ty::Enum { .. } => self.floor(),
-            Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => 0,
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => 0,
         }
     }
 
@@ -194,7 +198,7 @@ impl Ty {
             Ty::Class { size, .. } | Ty::Struct { size, .. } => *size,
             Ty::Enum { least, .. } => *least,
             Ty::Int(_)
-            | Ty::F64
+            | Ty::Float(_)
             | Ty::Bool
             | Ty::Char
             | Ty::String
@@ -212,19 +216,25 @@ impl Ty {
                 true
             }
             Ty::Optional(payload) => payload.sized(),
-            Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::Unit => false,
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Unit => false,
         }
     }
 
     /// The most chars `print` or an interpolation writes for a value of this type that holds at
-    /// most `size`, with `precision` decimals for an `f64`: `-1.2345678901234568e-300` is the
-    /// longest `f64` without one, and `1e308` with one has 309 digits before the point. `nodes` is
-    /// `Scope::nodes`, which an enum value and a struct value need. An array, an optional, a class,
-    /// a struct and an enum take their bound from `Text`.
+    /// most `size`, with `precision` decimals for a float. `FloatType::shortest_bound` and
+    /// `FloatType::fixed_bound` give the float bounds. `nodes` is `Scope::nodes`, which an enum
+    /// value and a struct value need. An array, an optional, a class, a struct and an enum take
+    /// their bound from `Text`.
     pub(crate) fn printed(&self, size: u64, precision: Option<u64>, nodes: Nodes) -> u64 {
         match self {
             Ty::Int(int) => int.decimal_bound(),
-            Ty::F64 => precision.map_or(24, |p| 311 + p),
+            Ty::Float(float) => precision.map_or_else(
+                || float.shortest_bound(),
+                |p| {
+                    float
+                        .fixed_bound(u8::try_from(p).expect("a format precision should fit a `u8`"))
+                },
+            ),
             Ty::Bool => 5,
             Ty::Char => 1,
             Ty::String => size,
@@ -325,7 +335,7 @@ impl Text {
     fn of(ty: &Ty, nodes: Nodes) -> Text {
         match ty {
             Ty::Int(int) => Text::scalar(int.decimal_bound()),
-            Ty::F64 => Text::scalar(24),
+            Ty::Float(float) => Text::scalar(float.shortest_bound()),
             Ty::Bool => Text::scalar(5),
             Ty::Char => Text::scalar(10),
             Ty::String => Text {
@@ -715,7 +725,7 @@ impl Scope {
             Ty::Struct { id, .. } => self.structs[*id].has_class,
             Ty::Enum { id, .. } => self.enums[*id].has_class,
             Ty::Array(inner) | Ty::Optional(inner) => self.contains_class(inner),
-            Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => false,
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => false,
         }
     }
 
