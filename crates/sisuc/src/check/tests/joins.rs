@@ -8204,3 +8204,306 @@ fn coalesce_lhs_pick_wait_should_survive_small_stack() {
         "deep right-nested coalesce should stay PureWaiting"
     );
 }
+
+const FINAL_FIX1_OPEN_ASSOC_EXTRA: &str = "\
+interface Assoc {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct AI {}
+extend AI: Assoc {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+fn mk<T: Assoc>(a: T, _k: i64) -> T.Item { a.item() }
+fn mk_opt<T: Assoc>(a: T, _k: i64) -> T.Item? { Some(a.item()) }
+";
+
+#[test]
+fn coalesce_lhs_guided_generic_late_join_should_settle_closed_arguments() {
+    with_prelude();
+    let rows: &[(&str, &str, &str, &str)] = &[
+        (
+            "first with if branch and None under optional i64 picks first<i64?>",
+            "",
+            "let _x: i64? = first(if c { s.opt() } else { Some(1) }, None) ?? None",
+            "(call first<i64?> ",
+        ),
+        (
+            "array join over first with if branch and None picks first<i64?>",
+            "",
+            "let _ = [first(if c { s.opt() } else { Some(1) }, None) ?? None, 2]",
+            "(call first<i64?> ",
+        ),
+        (
+            "first with if branch and Some(Some(2)) wraps if expression",
+            "",
+            "let _x: i64? = first(if c { s.opt() } else { Some(1) }, Some(Some(2))) ?? None",
+            "(wrap (if ",
+        ),
+        (
+            "id with if branch and optional local under i64 picks id<i64?>",
+            "",
+            "let oi: i64? = Some(5)\nlet _y: i64 = id(if c { s.opt() } else { oi }) ?? 0",
+            "(call id<i64?> ",
+        ),
+        (
+            "first with plain if branch and Some(2) wraps if expression",
+            "",
+            "let _x: i64 = first(if c { s.val() } else { 1 }, Some(2)) ?? 0",
+            "(wrap (if ",
+        ),
+        (
+            "first with Some of if branch and Some of opt wraps both branches",
+            "",
+            "let _x: i64? = first(Some(if c { s.val() } else { 1 }), Some(s.opt())) ?? None",
+            "(block (wrap (call S.A.val s#0))) (block (wrap 1))",
+        ),
+        (
+            "first with Some of array and Some of opt array wraps both elements",
+            "",
+            "let _xs: [i64?] = first(Some([s.val(), 1]), Some([s.opt()])) ?? []",
+            "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
+        ),
+        (
+            "first with if branch and val_dbl selects A.val_dbl",
+            "",
+            "let _x: i64? = first(if c { s.opt() } else { Some(1) }, s.val_dbl()) ?? None",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "first with val_dbl first and if branch second selects A.val_dbl",
+            "",
+            "let _x: i64? = first(s.val_dbl(), if c { s.opt() } else { Some(1) }) ?? None",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "first with match branch and val_dbl selects A.val_dbl",
+            "",
+            "let _x: i64? = first(match k { 0 => s.opt(); _ => Some(1) }, s.val_dbl()) ?? None",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "array join over first with if branch and val_dbl selects A.val_dbl",
+            "",
+            "let _ = [first(if c { s.opt() } else { Some(1) }, s.val_dbl()) ?? 1, 2]",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "first with Some array of open-assoc mk_opt and plain val wraps val",
+            FINAL_FIX1_OPEN_ASSOC_EXTRA,
+            "let _xs: [i64?] = first(Some([mk_opt(AI(), 0), s.val()]), Some([s.opt()])) ?? []",
+            "(wrap (call S.A.val s#0))",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, extra, body, call)| (row, coalesce_lhs_pick_program(extra, body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn coalesce_lhs_guided_generic_late_join_should_reject_incompatible_arguments() {
+    with_prelude();
+    let body_line = coalesce_lhs_pick_program("", "").lines().count() - 1;
+    let assoc_body_line = coalesce_lhs_pick_program(FINAL_FIX1_OPEN_ASSOC_EXTRA, "")
+        .lines()
+        .count()
+        - 1;
+    let rows: &[(&str, &str, &str, &[Wanted])] = &[
+        (
+            "first with plain if branch and s.opt reports E0156",
+            "",
+            "let _x: i64 = first(if c { s.val() } else { 1 }, s.opt()) ?? 0",
+            &[(Code::Ambiguous, (body_line, 56))],
+        ),
+        (
+            "first with Some array of plain val and Some opt_dbl array reports E0032 inside array",
+            "",
+            "let _x: [i64?]? = first(Some([s.val(), 1]), Some([s.opt_dbl()])) ?? None",
+            &[
+                (Code::Mismatch, (body_line, 35)),
+                (Code::Mismatch, (body_line, 44)),
+            ],
+        ),
+        (
+            "first with Some if of plain val and Some opt_dbl reports E0032",
+            "",
+            "let _x: i64?? = first(Some(if c { s.val() } else { 1 }), Some(s.opt_dbl())) ?? None",
+            &[
+                (Code::Mismatch, (body_line, 39)),
+                (Code::Mismatch, (body_line, 56)),
+            ],
+        ),
+        (
+            "first with Some array of open-assoc plain mk and opt_dbl reports E0032",
+            FINAL_FIX1_OPEN_ASSOC_EXTRA,
+            "let _xs: [i64??] = first(Some([mk(AI(), 0), s.val()]), Some([s.opt_dbl()])) ?? []",
+            &[
+                (Code::Mismatch, (assoc_body_line, 36)),
+                (Code::Mismatch, (assoc_body_line, 49)),
+            ],
+        ),
+    ];
+    for &(row, extra, body, expected) in rows {
+        codes_row(row, &coalesce_lhs_pick_program(extra, body), expected);
+    }
+}
+
+#[test]
+fn generic_call_with_non_waiting_coalesce_lhs_should_stay_in_early_join() {
+    with_prelude();
+    let extra = "fn fi(x: i64) -> i64? { Some(x) }\n";
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "first with typed call coalesce lhs first",
+            "let oi: i64? = Some(5)\nlet _ = first(fi(s.val()) ?? oi, 2)",
+            "(call S.A.val",
+        ),
+        (
+            "first with typed call coalesce lhs second",
+            "let oi: i64? = Some(5)\nlet _ = first(2, fi(s.val()) ?? oi)",
+            "(call S.A.val",
+        ),
+        (
+            "first with Some arithmetic coalesce lhs first",
+            "let _ = first(Some(s.val() + 1) ?? None, 2)",
+            "(call S.A.val",
+        ),
+        (
+            "first with Some arithmetic coalesce lhs second",
+            "let _ = first(2, Some(s.val() + 1) ?? None)",
+            "(call S.A.val",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, coalesce_lhs_pick_program(extra, body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn coalesce_lhs_branch_with_open_early_member_should_respect_depth_and_downgrade_mode() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "if with val_dbl and Some(1) under optional i64 picks A.val_dbl",
+            "let _x: i64? = (if c { s.val_dbl() } else { Some(1) }) ?? None",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "if with Some(1) and val_dbl under optional i64 picks A.val_dbl",
+            "let _x: i64? = (if c { Some(1) } else { s.val_dbl() }) ?? None",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "if let with val_dbl and Some(1) under optional i64 picks A.val_dbl",
+            "let _x: i64? = (if let Some(_) = os { s.val_dbl() } else { Some(1) }) ?? None",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "match with val_dbl first and Some(1) second picks A.val_dbl",
+            "let _x: i64? = (match k { 0 => s.val_dbl(); _ => Some(1) }) ?? None",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "match with Some(1) first and val_dbl second picks A.val_dbl",
+            "let _x: i64? = (match k { 0 => Some(1); _ => s.val_dbl() }) ?? None",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "array join over if with val_dbl and Some(1) keeps plain i64",
+            "let ys = [(if c { s.val_dbl() } else { Some(1) }) ?? 1, 2]\nlet _ = ys[0] + 1",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "array join over swapped if with Some(1) and val_dbl keeps plain i64",
+            "let ys = [(if c { Some(1) } else { s.val_dbl() }) ?? 1, 2]\nlet _ = ys[0] + 1",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "array join over match with val_dbl and Some(1) keeps plain i64",
+            "let ys = [(match k { 0 => s.val_dbl(); _ => Some(1) }) ?? 1, 2]\nlet _ = ys[0] + 1",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "equality over if with val_dbl and Some(1) picks A.val_dbl",
+            "let _ = ((if c { s.val_dbl() } else { Some(1) }) ?? 1) == 2",
+            "(call S.A.val_dbl",
+        ),
+        (
+            "if with opt_nest and Some(Some(1)) under optional i64 picks B.opt_nest",
+            "let _y: i64? = (if c { s.opt_nest() } else { Some(Some(1)) }) ?? None",
+            "(call S.B.opt_nest",
+        ),
+        (
+            "if with Some(Some(1)) and opt_nest under optional i64 picks B.opt_nest",
+            "let _y: i64? = (if c { Some(Some(1)) } else { s.opt_nest() }) ?? None",
+            "(call S.B.opt_nest",
+        ),
+        (
+            "array join over if with opt_nest and Some(Some(1)) picks B.opt_nest",
+            "let _ = [(if c { s.opt_nest() } else { Some(Some(1)) }) ?? None, 2]",
+            "(call S.B.opt_nest",
+        ),
+        (
+            "match with opt_nest and Some(Some(1)) under optional i64 picks B.opt_nest",
+            "let _y: i64? = (match k { 0 => s.opt_nest(); _ => Some(Some(1)) }) ?? None",
+            "(call S.B.opt_nest",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, coalesce_lhs_pick_program("", body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+
+    let body_line = coalesce_lhs_pick_program("", "").lines().count() - 1;
+    codes_row(
+        "if with val_dbl and plain int under optional i64 coalesce reports E0048",
+        &coalesce_lhs_pick_program(
+            "",
+            "let _x: i64? = (if c { s.val_dbl() } else { 1 }) ?? None",
+        ),
+        &[(Code::CoalesceNotOptional, (body_line, 20))],
+    );
+}
+
+#[test]
+fn coalesce_rhs_should_keep_prefer_optional_when_lhs_payload_is_open_any() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "chained None coalesce with val_dbl under optional i64 and None",
+            "let _x: i64? = (None ?? s.val_dbl()) ?? None",
+            "(call S.B.val_dbl",
+        ),
+        (
+            "chained None coalesce with val_dbl under optional i64 and literal",
+            "let _x: i64? = (None ?? s.val_dbl()) ?? 1",
+            "(call S.B.val_dbl",
+        ),
+        (
+            "chained open_none coalesce with val_dbl under optional i64",
+            "let _x: i64? = (open_none() ?? s.val_dbl()) ?? None",
+            "(call S.B.val_dbl",
+        ),
+        (
+            "array join with chained None coalesce first",
+            "let _ = [(None ?? s.val_dbl()) ?? None, 2]",
+            "(call S.B.val_dbl",
+        ),
+        (
+            "array join with chained None coalesce second",
+            "let _ = [2, (None ?? s.val_dbl()) ?? None]",
+            "(call S.B.val_dbl",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, coalesce_lhs_pick_program("", body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
