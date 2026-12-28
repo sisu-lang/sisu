@@ -66,20 +66,26 @@ pub(crate) fn front_end_timed_with_mode(
     timings: &mut Timings,
     mode: tir::CompileMode,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
-    let (program, mut diagnostics) = checked_timed_with_mode(prelude, source, timings, mode);
+    let (program, diagnostics) = checked_timed_with_mode(prelude, source, timings, mode);
     match program
         .map(|p| timings.time(Stage::Mono, || mono::instantiate_with_mode(p, mode)))
         .transpose()
     {
         Ok(program) => (program, diagnostics),
-        Err(found) => {
-            // The checker judged liveness on a program that fails, as it does not for an error.
-            diagnostics.retain(|d| !check::is_judged(d));
-            diagnostics.extend(found);
-            diagnostics.sort_by_key(|d| d.span().start());
-            (None, diagnostics)
-        }
+        Err(found) => (None, merge_mono_errors(diagnostics, found)),
     }
+}
+
+/// Drops liveness warnings judged before `mono` failed, adds `found`, and sorts by span start.
+pub(crate) fn merge_mono_errors(
+    mut diagnostics: Vec<Diagnostic>,
+    found: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    // The checker judged liveness on a program that fails, as it does not for an error.
+    diagnostics.retain(|d| !check::is_judged(d));
+    diagnostics.extend(found);
+    diagnostics.sort_by_key(|d| d.span().start());
+    diagnostics
 }
 
 /// Lexes, parses and checks `source`, with `prelude` in place of `PRELUDE_SOURCE`, and records

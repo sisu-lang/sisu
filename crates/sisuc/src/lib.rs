@@ -803,8 +803,8 @@ fn run_test_with<W: Write>(
         &mut Timings::off(),
         tir::CompileMode::Test,
     );
-    reporter.diagnostics(&name, &text, &diagnostics);
     let Some(program) = program else {
+        reporter.diagnostics(&name, &text, &diagnostics);
         return finish_test_empty(reporter, json_mode, false, 0, start);
     };
 
@@ -820,19 +820,27 @@ fn run_test_with<W: Write>(
     if let Some(f) = filter
         && selected.is_empty()
     {
+        reporter.diagnostics(&name, &text, &diagnostics);
         reporter.tool_error(&format!("no tests matched filter \"{f}\""));
         release(program);
         return finish_test_empty(reporter, json_mode, false, filtered_out, start);
     }
 
     if args.list {
-        let stdout_ok = write_test_list(&mut reporter, &selected, json_mode);
+        reporter.diagnostics(&name, &text, &diagnostics);
         release(program);
-        return finish_test_empty(reporter, json_mode, stdout_ok, filtered_out, start);
+        return finish_test_list(reporter, &selected, json_mode, filtered_out, start);
     }
 
-    let Some(outcomes) = build_and_run_tests(&mut reporter, program, &selected, &name, &text, args)
-    else {
+    let Some(outcomes) = build_and_run_tests(
+        &mut reporter,
+        program,
+        diagnostics,
+        &selected,
+        &name,
+        &text,
+        args,
+    ) else {
         return finish_test_empty(reporter, json_mode, false, filtered_out, start);
     };
 
@@ -847,36 +855,47 @@ fn run_test_with<W: Write>(
     )
 }
 
-fn write_test_list<W: Write>(
-    reporter: &mut Reporter<W>,
+fn finish_test_list<W: Write>(
+    mut reporter: Reporter<W>,
     selected: &[test_runner::TestMeta],
     json_mode: bool,
-) -> bool {
+    filtered_out: usize,
+    start: std::time::Instant,
+) -> ExitCode {
     if json_mode {
         for t in selected {
             let line =
                 diagnostic::json::test_list(&t.name, &t.file, t.line, t.skip_reason.is_some());
             reporter.raw_line(&line);
         }
-        return true;
+        return finish_test_empty(reporter, true, true, filtered_out, start);
     }
     let mut text_list = String::new();
     for t in selected {
         text_list.push_str(&t.name);
         text_list.push('\n');
     }
-    write_stdout_text(&text_list)
+    // Finish the reporter before writing stdout so warnings and their summary stay together.
+    let report_ok = reporter.finish();
+    let stdout_ok = write_stdout_text(&text_list);
+    if report_ok && stdout_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn build_and_run_tests<W: Write>(
     reporter: &mut Reporter<W>,
     program: Program,
+    diagnostics: Vec<Diagnostic>,
     selected: &[test_runner::TestMeta],
     name: &str,
     text: &str,
     args: &args::TestArgs,
 ) -> Option<Vec<test_runner::TestOutcome>> {
     if selected.is_empty() || selected.iter().all(|t| t.skip_reason.is_some()) {
+        reporter.diagnostics(name, text, &diagnostics);
         release(program);
         return Some(
             selected
@@ -903,15 +922,20 @@ fn build_and_run_tests<W: Write>(
     ) {
         Ok(runtime) => runtime,
         Err(message) => {
+            reporter.diagnostics(name, text, &diagnostics);
             reporter.tool_error(&message);
             release(program);
             return None;
         }
     };
     let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Test) {
-        Ok(p) => p,
+        Ok(p) => {
+            reporter.diagnostics(name, text, &diagnostics);
+            p
+        }
         Err(found) => {
-            reporter.diagnostics(name, text, &found);
+            let merged = front_end::merge_mono_errors(diagnostics, found);
+            reporter.diagnostics(name, text, &merged);
             return None;
         }
     };

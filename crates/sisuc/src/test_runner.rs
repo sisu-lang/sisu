@@ -392,7 +392,10 @@ fn evaluate(
             Some(101) => {
                 let matched = report.is_some_and(|rep| {
                     !rep.panic_message.is_empty()
-                        && contains_bytes(&rep.panic_message, expected.as_bytes())
+                        && rep
+                            .panic_message
+                            .utf8_chunks()
+                            .any(|chunk| chunk.valid().contains(expected))
                 });
                 if matched {
                     (TestStatus::Pass, None)
@@ -425,10 +428,6 @@ fn crash_reason(status: ExitStatus, stderr: &str) -> String {
     } else {
         "crashed".to_owned()
     }
-}
-
-fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 fn elapsed_ms(start: Instant) -> u64 {

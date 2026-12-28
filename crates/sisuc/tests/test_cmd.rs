@@ -1,8 +1,9 @@
 //! End-to-end tests for the `sisu test` command.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -30,6 +31,25 @@ fn sisu_cmd() -> Command {
          `cargo nextest run` or `cargo build --workspace`"
     );
     Command::new(sisu)
+}
+
+fn run_sisu_with_stdin(dir: &Path, tmp: &Path, args: &[&str], input: &[u8]) -> Output {
+    let mut child = sisu_cmd()
+        .current_dir(dir)
+        .env("TMPDIR", tmp)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sisu starts");
+    child
+        .stdin
+        .take()
+        .expect("parent stdin should be piped")
+        .write_all(input)
+        .expect("writes parent stdin");
+    child.wait_with_output().expect("sisu finishes")
 }
 
 fn run_sisu(dir: &Path, args: &[&str]) -> Output {
@@ -81,12 +101,12 @@ fn eof_stdin() {
     let tmp = dir.join("tmp");
     fs::create_dir_all(&tmp).expect("creates tmpdir");
 
-    let text_out = sisu_cmd()
-        .current_dir(&dir)
-        .env("TMPDIR", &tmp)
-        .args(["test", "-j", "2", "--codegen-units", "2", "suite.sisu"])
-        .output()
-        .expect("sisu starts");
+    let text_out = run_sisu_with_stdin(
+        &dir,
+        &tmp,
+        &["test", "-j", "2", "--codegen-units", "2", "suite.sisu"],
+        b"parent stdin\n",
+    );
     assert_eq!(text_out.status.code(), Some(1), "{text_out:?}");
     let stdout = String::from_utf8_lossy(&text_out.stdout);
     let ok_pos = stdout
@@ -108,10 +128,10 @@ fn eof_stdin() {
         "temp build directory should be removed after exit"
     );
 
-    let json_out = sisu_cmd()
-        .current_dir(&dir)
-        .env("TMPDIR", &tmp)
-        .args([
+    let json_out = run_sisu_with_stdin(
+        &dir,
+        &tmp,
+        &[
             "test",
             "-j",
             "2",
@@ -120,9 +140,9 @@ fn eof_stdin() {
             "--format",
             "json",
             "suite.sisu",
-        ])
-        .output()
-        .expect("sisu starts");
+        ],
+        b"parent stdin\n",
+    );
     assert_eq!(json_out.status.code(), Some(1), "{json_out:?}");
     assert_eq!(
         String::from_utf8_lossy(&json_out.stderr),
@@ -276,6 +296,21 @@ fn fast() {
     assert_eq!(summary["counts"]["passed"], 1);
     assert_eq!(summary["counts"]["failed"], 1);
 
+    let default_hang = "@test\nfn default_hangs() {\n    loop {}\n}\n";
+    let default_dir = fixture("test_cli_timeout_default", &[("hang.sisu", default_hang)]);
+    let cli_timeout = run_sisu(
+        &default_dir,
+        &["test", "--timeout", "1", "--format", "json", "hang.sisu"],
+    );
+    assert_eq!(cli_timeout.status.code(), Some(1), "{cli_timeout:?}");
+    let cli_lines = parse_json_lines(&cli_timeout.stdout);
+    let cli_res = cli_lines
+        .iter()
+        .find(|v| v["kind"] == "test_result")
+        .expect("test_result line");
+    assert_eq!(cli_res["status"], "timeout", "{cli_res}");
+    assert_eq!(cli_lines.last().expect("summary")["counts"]["failed"], 1);
+
     for bad_args in [
         &["test", "--timeout", "0", "time.sisu"][..],
         &["test", "--timeout", "4294967296", "time.sisu"][..],
@@ -334,6 +369,8 @@ fn a() {
     let list_text = run_sisu(&dir, &["test", "--list", "warned.sisu"]);
     assert_eq!(list_text.status.code(), Some(0), "{list_text:?}");
     assert_eq!(String::from_utf8_lossy(&list_text.stdout), "s\na\n");
+
+    assert_list_merged_order(&dir);
 
     let list_json = run_sisu(&dir, &["test", "--list", "--format", "json", "warned.sisu"]);
     assert_eq!(list_json.status.code(), Some(0), "{list_json:?}");
@@ -404,6 +441,27 @@ fn a() {
     assert_eq!(zero.status.code(), Some(0), "{zero:?}");
 
     assert_type_error_json(&dir);
+}
+
+fn assert_list_merged_order(dir: &Path) {
+    let list_merged = Command::new("sh")
+        .current_dir(dir)
+        .env("SISU", env!("CARGO_BIN_EXE_sisu"))
+        .args(["-c", "\"$SISU\" test --list warned.sisu 2>&1"])
+        .output()
+        .expect("sh starts");
+    assert_eq!(list_merged.status.code(), Some(0), "{list_merged:?}");
+    let merged_text = String::from_utf8_lossy(&list_merged.stdout);
+    let summary_pos = merged_text
+        .find("sisu: 2 warnings")
+        .unwrap_or_else(|| panic!("missing warning summary in:\n{merged_text}"));
+    let list_pos = merged_text
+        .find("s\na\n")
+        .unwrap_or_else(|| panic!("missing test list in:\n{merged_text}"));
+    assert!(
+        summary_pos < list_pos,
+        "warning summary should precede --list output when streams merge:\n{merged_text}"
+    );
 }
 
 fn assert_type_error_json(dir: &Path) {
@@ -569,5 +627,105 @@ chmod +x \"$out\"
             .as_str()
             .is_some_and(|s| s.contains("err:\u{FFFD}\u{FFFD}")),
         "{result}"
+    );
+}
+
+/// GIVEN a passing `@test` that writes to stdout and stderr
+/// WHEN `sisu test` runs without and with `--nocapture`
+/// THEN the output is hidden without `--nocapture` and shown with `--nocapture`
+#[test]
+fn sisu_test_should_hide_or_show_passing_output_with_nocapture() {
+    let src = "\
+@test
+fn noisy_ok() {
+    print(\"hello out\")
+    eprint(\"hello err\")
+    assert(true)
+}
+";
+    let dir = fixture("test_nocapture", &[("noisy.sisu", src)]);
+
+    let hidden = run_sisu(&dir, &["test", "noisy.sisu"]);
+    assert_eq!(hidden.status.code(), Some(0), "{hidden:?}");
+    let hidden_text = String::from_utf8_lossy(&hidden.stdout);
+    assert!(!hidden_text.contains("hello out"), "{hidden_text}");
+    assert!(!hidden_text.contains("hello err"), "{hidden_text}");
+
+    let shown = run_sisu(&dir, &["test", "--nocapture", "noisy.sisu"]);
+    assert_eq!(shown.status.code(), Some(0), "{shown:?}");
+    let shown_text = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown_text.contains("hello out"), "{shown_text}");
+    assert!(shown_text.contains("hello err"), "{shown_text}");
+}
+
+/// GIVEN a test file that triggers a monomorphization error alongside a judged unused-variable
+/// warning and a later non-judged unused-`mut` warning
+/// WHEN `sisu test --format json` runs on it
+/// THEN it drops the judged warning and emits the remaining diagnostics sorted by span
+#[test]
+fn sisu_test_should_suppress_judged_warnings_and_sort_mono_errors() {
+    let src = "\
+class C1<T> { a: [T]; b: T? }
+class C2<T> { a: C1<[T]>; b: C1<T?> }
+class C3<T> { a: C2<[T]>; b: C2<T?> }
+class C4<T> { a: C3<[T]>; b: C3<T?> }
+class C5<T> { a: C4<[T]>; b: C4<T?> }
+class C6<T> { a: C5<[T]>; b: C5<T?> }
+class C7<T> { a: C6<[T]>; b: C6<T?> }
+class C8<T> { a: C7<[T]>; b: C7<T?> }
+class C9<T> { a: C8<[T]>; b: C8<T?> }
+class C10<T> { a: C9<[T]>; b: C9<T?> }
+class C11<T> { a: C10<[T]>; b: C10<T?> }
+class C12<T> { a: C11<[T]>; b: C11<T?> }
+class C13<T> { a: C12<[T]>; b: C12<T?> }
+class C14<T> { a: C13<[T]>; b: C13<T?> }
+class C15<T> { a: C14<[T]>; b: C14<T?> }
+class C16<T> { a: C15<[T]>; b: C15<T?> }
+class C17<T> { a: C16<[T]>; b: C16<T?> }
+@test
+fn boom() {
+    let unused = 1
+    let x: C17<i64>? = None
+    print(x == None)
+}
+@test
+fn later() {
+    let mut kept = 1
+    print(kept)
+}
+";
+    let dir = fixture("test_mono_error_sort", &[("mono_err.sisu", src)]);
+    let out = run_sisu(&dir, &["test", "--format", "json", "mono_err.sisu"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    let lines = parse_json_lines(&out.stdout);
+    let diags: Vec<(u64, &str)> = lines
+        .iter()
+        .filter(|v| v["kind"] == "diagnostic")
+        .map(|v| {
+            (
+                v["primary"]["start"].as_u64().expect("start offset"),
+                v["code"].as_str().expect("diagnostic code"),
+            )
+        })
+        .collect();
+    assert!(
+        diags.iter().all(|(_, code)| *code != "W0014"),
+        "expected judged warning W0014 to be suppressed: {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|(_, code)| *code == "E0163"),
+        "expected E0163: {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|(_, code)| *code == "W0002"),
+        "expected non-judged warning W0002: {diags:?}"
+    );
+    let starts: Vec<u64> = diags.iter().map(|(s, _)| *s).collect();
+    let mut sorted = starts.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        starts, sorted,
+        "diagnostics should be sorted by span start: {diags:?}"
     );
 }
