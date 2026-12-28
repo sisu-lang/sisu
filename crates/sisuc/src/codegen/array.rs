@@ -914,6 +914,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             | Helper::Drain
             | Helper::EqComponent
             | Helper::ShowComponent(_)
+            | Helper::AssertFormat
             | Helper::Unbox
             | Helper::Free
             | Helper::Reuse

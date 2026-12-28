@@ -188,6 +188,48 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.finish_buffer_sink(sink)
     }
 
+    /// Defines `@sisu_assert.format.<T>(value) -> string` out of line so comparison `assert`
+    /// cold blocks do not add formatting sink allocas and calls to the caller.
+    pub(super) fn define_assert_format(&self, function: FunctionValue<'ctx>, ty: Type) {
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+        let value = self.helper_params(function, 0, ty);
+        let value = if matches!(ty.kind(), TypeKind::Enum(..) | TypeKind::Struct(..)) {
+            self.load_value(ty, value.into_pointer_value())
+        } else {
+            value
+        };
+        let text = self.format_assert_value(ty, value);
+        self.builder.build_return(Some(&text)).expect(POSITIONED);
+    }
+
+    fn assert_side_text(
+        &self,
+        ty: Type,
+        value: BasicValueEnum<'ctx>,
+    ) -> (PointerValue<'ctx>, IntValue<'ctx>) {
+        if matches!(ty.kind(), TypeKind::Unit) {
+            return self.text("()");
+        }
+        let passed = if matches!(ty.kind(), TypeKind::Enum(..) | TypeKind::Struct(..)) {
+            self.value_slot(value).into()
+        } else {
+            value
+        };
+        let formatted = self
+            .builder
+            .build_call(
+                self.helper(Helper::AssertFormat, ty),
+                &self.helper_args(ty, passed),
+                "assert_text",
+            )
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("assert format helper should return a string value");
+        (self.value_data(formatted), self.value_len(formatted))
+    }
+
     /// Emits a call to `sisu_panic_assert` or `sisu_panic_assert_cmp`, followed by `unreachable`.
     pub(super) fn panic_assert(
         &self,
@@ -220,8 +262,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                 );
             }
             Some(((lhs, lhs_ty), (rhs, rhs_ty))) => {
-                let left = self.format_assert_value(lhs_ty, lhs);
-                let right = self.format_assert_value(rhs_ty, rhs);
+                let (left_ptr, left_len) = self.assert_side_text(lhs_ty, lhs);
+                let (right_ptr, right_len) = self.assert_side_text(rhs_ty, rhs);
                 self.call(
                     self.runtime("sisu_panic_assert_cmp"),
                     &[
@@ -231,10 +273,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                         expr_len.into(),
                         msg_ptr.into(),
                         msg_len.into(),
-                        self.value_data(left).into(),
-                        self.value_len(left).into(),
-                        self.value_data(right).into(),
-                        self.value_len(right).into(),
+                        left_ptr.into(),
+                        left_len.into(),
+                        right_ptr.into(),
+                        right_len.into(),
                     ],
                 );
             }

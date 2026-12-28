@@ -94,6 +94,9 @@ pub(super) enum Helper {
     /// `@sisu_show_component.<F0>(sink, kind, value)`: writes the text of a value of member
     /// `kind` of an enum component with boxes.
     ShowComponent(Mode),
+    /// `@sisu_assert.format.<T>(value) -> string`: formats one side of a failing comparison
+    /// `assert` out of line so functions with many assertions keep LLVM linear at `-O2`.
+    AssertFormat,
 }
 
 /// What a show helper writes of a class that has no written `to_string`.
@@ -309,6 +312,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     false,
                 ),
             ),
+            Helper::AssertFormat => ("", self.value_type().fn_type(&self.helper_value(ty), false)),
             Helper::EqComponent => (
                 "eq_component",
                 self.context.bool_type().fn_type(
@@ -327,6 +331,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Show(Mode::Dbg) => format!("sisu_show.dbg.{name}"),
             Helper::ShowComponent(Mode::Print) => format!("sisu_show_component.{name}"),
             Helper::ShowComponent(Mode::Dbg) => format!("sisu_show_component.dbg.{name}"),
+            Helper::AssertFormat => format!("sisu_assert.format.{name}"),
             _ => format!("sisu_rc.{prefix}.{name}"),
         };
         let function = self
@@ -337,6 +342,14 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Show(_) => self.mark_len_params(function, 1, &[ty]),
             Helper::Trim | Helper::Concat | Helper::Words => self.mark_out_of_line(function, ty),
             Helper::Fill => self.mark_out_of_line(function, super::array::element_of(ty)),
+            Helper::AssertFormat => {
+                self.mark_out_of_line(function, ty);
+                function.add_attribute(
+                    AttributeLoc::Function,
+                    self.context
+                        .create_enum_attribute(Attribute::get_named_enum_kind_id("cold"), 0),
+                );
+            }
             Helper::Retain
             | Helper::Release
             | Helper::Drop
@@ -450,6 +463,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             let function = self.helpers.borrow()[&(kind, ty)];
             match (kind, ty.kind()) {
                 (Helper::Show(mode), _) => self.define_show(function, ty, mode),
+                (Helper::AssertFormat, _) => self.define_assert_format(function, ty),
                 (Helper::ShowComponent(mode), _) => {
                     let id = ty
                         .inline_type()

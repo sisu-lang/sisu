@@ -1092,8 +1092,10 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                     "`helper` should queue for an enum or a struct only a helper that `define_inline_helper` defines"
                 )
             }
-            Helper::Show(_) | Helper::ShowComponent(_) => {
-                unreachable!("`define_helpers` should define every `show` helper itself")
+            Helper::Show(_) | Helper::ShowComponent(_) | Helper::AssertFormat => {
+                unreachable!(
+                    "`define_helpers` should define every `show` and `assert` helper itself"
+                )
             }
         }
     }
