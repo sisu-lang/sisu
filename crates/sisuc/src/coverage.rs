@@ -1,6 +1,9 @@
-//! Pre-monomorphization numbering of coverage points over the typed tree.
+//! Pre-monomorphization numbering, git diff scoping, and coverage evaluation.
 
-use crate::source::Span;
+use std::path::Path;
+use std::process::Command;
+
+use crate::source::{LineIndex, Span};
 use crate::tir::{self, Program};
 
 /// Every runtime outcome tracked by `sisu verify` coverage.
@@ -64,6 +67,333 @@ pub(crate) struct CoveragePoint {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CoverageMap {
     pub(crate) points: Vec<CoveragePoint>,
+}
+
+/// Scope checked by `sisu verify` coverage evaluation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
+pub(crate) enum CoverageScope {
+    Diff(String),
+    File,
+}
+
+/// Resolved git diff scope and sorted hunks for one source file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
+pub(crate) struct ResolvedScope {
+    pub(crate) scope: CoverageScope,
+    pub(crate) since: Option<String>,
+    modified: Vec<(usize, usize)>,
+    deleted: Vec<usize>,
+}
+
+impl ResolvedScope {
+    fn file() -> ResolvedScope {
+        ResolvedScope {
+            scope: CoverageScope::File,
+            since: None,
+            modified: Vec::new(),
+            deleted: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn is_empty_hunks(&self) -> bool {
+        self.modified.is_empty() && self.deleted.is_empty()
+    }
+
+    fn overlaps(&self, lo: usize, hi: usize) -> bool {
+        // Modified hunks are disjoint and sorted, so `end` grows with `start`.
+        let mod_idx = self.modified.partition_point(|&(_, end)| end < lo);
+        if self
+            .modified
+            .get(mod_idx)
+            .is_some_and(|&(start, _)| start <= hi)
+        {
+            return true;
+        }
+        // Pure deletion after `after` matches only when a span holds both `after` and `after + 1`.
+        let del_idx = self.deleted.partition_point(|&after| after < lo);
+        self.deleted
+            .get(del_idx)
+            .is_some_and(|&after| after >= 1 && after < hi)
+    }
+}
+
+/// One uncovered required coverage point in source order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
+pub(crate) struct CoverageMiss {
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+    pub(crate) kind: CoverageKind,
+    pub(crate) snippet: String,
+}
+
+/// Coverage evaluation result for `sisu verify`.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
+pub(crate) struct CoverageReport {
+    pub(crate) scope: CoverageScope,
+    pub(crate) since: Option<String>,
+    pub(crate) covered: usize,
+    pub(crate) required: usize,
+    pub(crate) pct: f64,
+    pub(crate) passed: bool,
+    pub(crate) misses: Vec<CoverageMiss>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hunk {
+    Modified { start: usize, end: usize },
+    Deleted { after: usize },
+}
+
+fn parse_hunk_header(line: &str) -> Option<Hunk> {
+    let rest = line.strip_prefix("@@ ")?;
+    let header = rest.split_once(" @@")?.0;
+    let plus = header.split(' ').find_map(|tok| tok.strip_prefix('+'))?;
+    let (start_str, count) = match plus.split_once(',') {
+        Some((s, c)) => (s, c.parse::<usize>().ok()?),
+        None => (plus, 1),
+    };
+    let start = start_str.parse::<usize>().ok()?;
+    if count == 0 {
+        Some(Hunk::Deleted { after: start })
+    } else {
+        let end = start.checked_add(count - 1)?;
+        Some(Hunk::Modified { start, end })
+    }
+}
+
+fn parse_hunks(diff: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
+    let mut modified = Vec::new();
+    let mut deleted = Vec::new();
+    for line in diff.lines() {
+        match parse_hunk_header(line) {
+            Some(Hunk::Modified { start, end }) => modified.push((start, end)),
+            Some(Hunk::Deleted { after }) => deleted.push(after),
+            None => {}
+        }
+    }
+    modified.sort_unstable();
+    deleted.sort_unstable();
+    (modified, deleted)
+}
+
+fn git_diff_command(dir: &Path, rev: &str, file_name: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--inter-hunk-context=0",
+        "--unified=0",
+        "--end-of-options",
+        rev,
+        "--",
+    ])
+    .arg(file_name)
+    .current_dir(dir)
+    .env_remove("GIT_DIFF_OPTS");
+    cmd
+}
+
+/// Resolves diff-scoped coverage against `explicit_since` or `HEAD`.
+///
+/// Always sets `since` to `None` when `scope` resolves to `CoverageScope::File`.
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
+pub(crate) fn resolve_git_scope(
+    file: Option<&Path>,
+    explicit_since: Option<&str>,
+    all_coverage: bool,
+) -> Result<ResolvedScope, String> {
+    let Some(file) = file.filter(|_| !all_coverage) else {
+        return Ok(ResolvedScope::file());
+    };
+    let dir = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = file.file_name().map_or(file, Path::new);
+    let rev = explicit_since.unwrap_or("HEAD");
+
+    let in_repo = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(dir)
+        .output();
+    match in_repo {
+        Ok(out) if out.status.success() => {}
+        _ if explicit_since.is_some() => {
+            return Err(format!(
+                "cannot resolve `--since {rev}`: not in a git repository"
+            ));
+        }
+        _ => return Ok(ResolvedScope::file()),
+    }
+
+    let commit_rev = format!("{rev}^{{commit}}");
+    let valid_rev = Command::new("git")
+        .args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &commit_rev,
+        ])
+        .current_dir(dir)
+        .output();
+    match valid_rev {
+        Ok(out) if out.status.success() => {}
+        _ if explicit_since.is_some() => {
+            return Err(format!("invalid git revision `{rev}`"));
+        }
+        _ => return Ok(ResolvedScope::file()),
+    }
+
+    let tracked = Command::new("git")
+        .args(["ls-files", "--error-unmatch", "--"])
+        .arg(file_name)
+        .current_dir(dir)
+        .output();
+    match tracked {
+        Ok(out) if out.status.success() => {}
+        _ => return Ok(ResolvedScope::file()),
+    }
+
+    let diff = git_diff_command(dir, rev, file_name)
+        .output()
+        .map_err(|err| format!("failed to run `git diff`: {err}"))?;
+    if !diff.status.success() {
+        let stderr = String::from_utf8_lossy(&diff.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("`git diff` failed with status {}", diff.status)
+        } else {
+            format!("`git diff` failed: {detail}")
+        });
+    }
+    let stdout = String::from_utf8_lossy(&diff.stdout);
+    let (modified, deleted) = parse_hunks(&stdout);
+    if modified.is_empty() && deleted.is_empty() {
+        return Ok(ResolvedScope::file());
+    }
+    Ok(ResolvedScope {
+        scope: CoverageScope::Diff(rev.to_owned()),
+        since: Some(rev.to_owned()),
+        modified,
+        deleted,
+    })
+}
+
+/// OR-merges per-test coverage bitmaps into one slice of length `len`.
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
+pub(crate) fn merge_bitmaps(len: usize, bitmaps: &[&[u8]]) -> Vec<u8> {
+    let mut merged = vec![0u8; len];
+    for bitmap in bitmaps {
+        for (dst, &src) in merged.iter_mut().zip(*bitmap) {
+            *dst |= src;
+        }
+    }
+    merged
+}
+
+fn span_lines(span: Span, source: &str, lines: &LineIndex) -> (usize, usize) {
+    let lo = lines.render_line(source, span.start());
+    let last = if span.end() > span.start() {
+        span.end() - 1
+    } else {
+        span.start()
+    };
+    let hi = lines.render_line(source, last);
+    (lo, hi.max(lo))
+}
+
+fn point_in_diff(
+    point: &CoveragePoint,
+    scope: &ResolvedScope,
+    source: &str,
+    lines: &LineIndex,
+) -> bool {
+    let matches = |span: Span| {
+        let (lo, hi) = span_lines(span, source, lines);
+        scope.overlaps(lo, hi)
+    };
+    point.body_span.is_some_and(matches)
+        || point.header_span.is_some_and(matches)
+        || matches(point.span)
+}
+
+fn line_snippet(source: &str, lines: &LineIndex, line: usize) -> String {
+    let Some(start) = lines.line_start(line) else {
+        return String::new();
+    };
+    let rest = &source[start..];
+    let end = rest.find('\n').unwrap_or(rest.len());
+    rest[..end].trim().to_owned()
+}
+
+/// Evaluates required coverage points in `scope` against `merged_hits`.
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
+pub(crate) fn evaluate_coverage(
+    map: &CoverageMap,
+    merged_hits: &[u8],
+    scope: &ResolvedScope,
+    source: &str,
+    lines: &LineIndex,
+    min_coverage: f64,
+) -> CoverageReport {
+    let in_file = matches!(scope.scope, CoverageScope::File);
+    let mut required = 0usize;
+    let mut covered = 0usize;
+    let mut misses: Vec<(usize, usize, u32, CoverageMiss)> = Vec::new();
+    for point in &map.points {
+        if !in_file && !point_in_diff(point, scope, source, lines) {
+            continue;
+        }
+        required += 1;
+        if merged_hits
+            .get(point.id as usize)
+            .is_some_and(|&hit| hit != 0)
+        {
+            covered += 1;
+        } else {
+            let (line, column) = lines.line_col(source, point.span.start());
+            misses.push((
+                line,
+                column,
+                point.id,
+                CoverageMiss {
+                    line,
+                    column,
+                    kind: point.kind,
+                    snippet: line_snippet(source, lines, line),
+                },
+            ));
+        }
+    }
+    misses.sort_unstable_by_key(|(line, column, id, _)| (*line, *column, *id));
+    let misses = misses.into_iter().map(|(_, _, _, miss)| miss).collect();
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "coverage point counts stay far below 2^53"
+    )]
+    let pct = if required == 0 {
+        100.0
+    } else {
+        (covered as f64 / required as f64) * 100.0
+    };
+    CoverageReport {
+        scope: scope.scope.clone(),
+        since: scope.since.clone(),
+        covered,
+        required,
+        pct,
+        passed: pct >= min_coverage,
+        misses,
+    }
 }
 
 /// Numbers every user coverage point in `program` before `mono` runs.
@@ -1060,7 +1390,7 @@ fn t_two() {
             .expect("binary should link");
             let run_idx = |idx: &str| {
                 let report = dir.join(format!("report-{idx}.bin"));
-                let status = std::process::Command::new(&exe)
+                let status = Command::new(&exe)
                     .args(["--sisu-test-index", idx, "--sisu-report-file"])
                     .arg(&report)
                     .status()
@@ -1234,7 +1564,7 @@ fn t() {
             )
             .expect("binary should link");
             let report = dir.join("report.bin");
-            let status = std::process::Command::new(&exe)
+            let status = Command::new(&exe)
                 .args(["--sisu-test-index", "0", "--sisu-report-file"])
                 .arg(&report)
                 .status()
@@ -1360,5 +1690,413 @@ fn t() {
             slice(src, outer_some.body_span.unwrap()),
             "xs?.push(\n    1\n  )"
         );
+    }
+
+    fn temp_dir(prefix: &str) -> crate::test_runner::TempDirGuard {
+        let dir = std::env::temp_dir().join(format!(
+            "sisu-cov-{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir should be created");
+        crate::test_runner::TempDirGuard(dir)
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "Sisu Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Sisu Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .expect("git command should spawn");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn init_repo(dir: &Path) {
+        run_git(dir, &["init"]);
+        run_git(dir, &["config", "commit.gpgsign", "false"]);
+    }
+
+    fn write_and_commit(dir: &Path, name: &str, content: &str, msg: &str) {
+        std::fs::write(dir.join(name), content).expect("source file should write");
+        run_git(dir, &["add", name]);
+        run_git(dir, &["commit", "-m", msg]);
+    }
+
+    #[test]
+    fn git_scope_should_handle_all_repo_states_and_custom_config() {
+        // Explicit --all-coverage and inline (-e) always resolve to File with since: None.
+        let inline = resolve_git_scope(None, None, false).expect("inline scope should succeed");
+        assert_eq!(inline.scope, CoverageScope::File);
+        assert_eq!(inline.since, None);
+
+        let all = resolve_git_scope(None, None, true).expect("all-coverage scope should succeed");
+        assert_eq!(all.scope, CoverageScope::File);
+        assert_eq!(all.since, None);
+
+        // Non-git directory: default falls back to File; explicit --since errors.
+        let non_git = temp_dir("non-git");
+        let non_git_file = non_git.0.join("a.sisu");
+        std::fs::write(&non_git_file, "fn f() -> i64 { 1 }\n").unwrap();
+        let res = resolve_git_scope(Some(&non_git_file), None, false)
+            .expect("non-git default should fall back to File");
+        assert_eq!(res.scope, CoverageScope::File);
+        assert_eq!(res.since, None);
+        assert!(
+            resolve_git_scope(Some(&non_git_file), Some("HEAD"), false).is_err(),
+            "explicit --since outside git repo should error"
+        );
+
+        // Zero-commit repo: default falls back to File; explicit --since errors.
+        let empty_repo = temp_dir("empty-repo");
+        init_repo(&empty_repo.0);
+        let empty_file = empty_repo.0.join("a.sisu");
+        std::fs::write(&empty_file, "fn f() -> i64 { 1 }\n").unwrap();
+        let res = resolve_git_scope(Some(&empty_file), None, false)
+            .expect("zero-commit default should fall back to File");
+        assert_eq!(res.scope, CoverageScope::File);
+        assert_eq!(res.since, None);
+        assert!(
+            resolve_git_scope(Some(&empty_file), Some("HEAD"), false).is_err(),
+            "explicit --since in zero-commit repo should error"
+        );
+
+        // Repo with a commit: untracked, clean, bad ref, option-like ref, and custom config.
+        let repo = temp_dir("states");
+        init_repo(&repo.0);
+        let tracked = repo.0.join("tracked.sisu");
+        write_and_commit(&repo.0, "tracked.sisu", "fn f() -> i64 { 1 }\n", "initial");
+
+        // Untracked file falls back to File with since: None even with explicit --since HEAD.
+        let untracked = repo.0.join("new.sisu");
+        std::fs::write(&untracked, "fn g() -> i64 { 2 }\n").unwrap();
+        for explicit in [None, Some("HEAD")] {
+            let res = resolve_git_scope(Some(&untracked), explicit, false)
+                .expect("untracked file should resolve to File");
+            assert_eq!(res.scope, CoverageScope::File);
+            assert_eq!(res.since, None);
+        }
+
+        // Clean committed file falls back to File with since: None.
+        for explicit in [None, Some("HEAD")] {
+            let res = resolve_git_scope(Some(&tracked), explicit, false)
+                .expect("clean file should resolve to File");
+            assert_eq!(res.scope, CoverageScope::File);
+            assert_eq!(res.since, None);
+        }
+
+        // Bad revision and option-like revision fail.
+        assert!(
+            resolve_git_scope(Some(&tracked), Some("nonexistent_ref"), false).is_err(),
+            "unknown revision should error"
+        );
+        assert!(
+            resolve_git_scope(Some(&tracked), Some("--no-index"), false).is_err(),
+            "option-like revision should error"
+        );
+
+        // Dirty file with external diff, forced color, and diff options in the command env.
+        run_git(&repo.0, &["config", "diff.external", "/bin/true"]);
+        run_git(&repo.0, &["config", "color.ui", "always"]);
+        std::fs::write(&tracked, "fn f() -> i64 { 42 }\n").unwrap();
+        let diff_cmd = git_diff_command(&repo.0, "HEAD", Path::new("tracked.sisu"));
+        assert!(
+            diff_cmd
+                .get_envs()
+                .any(|(k, v)| k == "GIT_DIFF_OPTS" && v.is_none()),
+            "git diff command should remove GIT_DIFF_OPTS"
+        );
+        let res = resolve_git_scope(Some(&tracked), None, false)
+            .expect("dirty file should ignore diff.external and color.ui");
+        assert_eq!(res.scope, CoverageScope::Diff("HEAD".to_owned()));
+        assert_eq!(res.since.as_deref(), Some("HEAD"));
+        assert!(
+            !res.is_empty_hunks(),
+            "dirty file should carry parsed hunks"
+        );
+
+        // Second commit lets --since HEAD~1 see the change while default HEAD falls back to File.
+        run_git(&repo.0, &["add", "tracked.sisu"]);
+        run_git(&repo.0, &["commit", "-m", "second"]);
+        let res_prev = resolve_git_scope(Some(&tracked), Some("HEAD~1"), false)
+            .expect("dirty relative to HEAD~1 should succeed");
+        assert_eq!(res_prev.scope, CoverageScope::Diff("HEAD~1".to_owned()));
+        assert_eq!(res_prev.since.as_deref(), Some("HEAD~1"));
+        let res_all = resolve_git_scope(Some(&tracked), None, true)
+            .expect("all-coverage overrides diff scope");
+        assert_eq!(res_all.scope, CoverageScope::File);
+        assert_eq!(res_all.since, None);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "tests header overlap, chain operand overlap, deletions, and comment-only diffs"
+    )]
+    fn hunk_overlap_should_match_headers_bodies_and_deletion_containment() {
+        // 1. Edited `if` condition with written `else` marks `if_else`.
+        let repo = temp_dir("hunk-if");
+        init_repo(&repo.0);
+        let file = repo.0.join("app.sisu");
+        let before = "\
+fn pick(a: i64) -> i64 {
+    if a > 0 {
+        1
+    } else {
+        2
+    }
+}
+";
+        let after = "\
+fn pick(a: i64) -> i64 {
+    if a >= 0 {
+        1
+    } else {
+        2
+    }
+}
+";
+        write_and_commit(&repo.0, "app.sisu", before, "initial");
+        std::fs::write(&file, after).unwrap();
+        let scope = resolve_git_scope(Some(&file), None, false).unwrap();
+        let (_, map) = numbered(after);
+        let lines = LineIndex::new(after);
+        let hits = vec![0u8; map.points.len()];
+        let report = evaluate_coverage(&map, &hits, &scope, after, &lines, 100.0);
+        assert!(
+            report.misses.iter().any(|m| m.kind == CoverageKind::IfElse),
+            "edited if condition should mark if_else: {:?}",
+            report.misses
+        );
+
+        // 2. Edited middle operand of multi-line comparison chain marks short-circuit.
+        let chain_before = "\
+fn mid(x: i64, y: i64) -> i64 { x + y }
+fn check(x: i64) -> bool {
+    0 <= mid(
+        x,
+        1
+    ) <= 100
+}
+";
+        let chain_after = "\
+fn mid(x: i64, y: i64) -> i64 { x + y }
+fn check(x: i64) -> bool {
+    0 <= mid(
+        x,
+        2
+    ) <= 100
+}
+";
+        write_and_commit(&repo.0, "chain.sisu", chain_before, "chain");
+        let chain_file = repo.0.join("chain.sisu");
+        std::fs::write(&chain_file, chain_after).unwrap();
+        let scope = resolve_git_scope(Some(&chain_file), None, false).unwrap();
+        let (_, map) = numbered(chain_after);
+        let lines = LineIndex::new(chain_after);
+        let hits = vec![0u8; map.points.len()];
+        let report = evaluate_coverage(&map, &hits, &scope, chain_after, &lines, 100.0);
+        assert!(
+            report
+                .misses
+                .iter()
+                .any(|m| m.kind == CoverageKind::CompareChainShortCircuit),
+            "edited middle operand should mark compare_chain_short_circuit: {:?}",
+            report.misses
+        );
+
+        // 3. Pure deletion inside `else` marks `if_else`, not `if_then`.
+        let del_else_before = "\
+fn f(b: bool) -> i64 {
+    if b {
+        1
+    } else {
+        let _tmp = 0
+        2
+    }
+}
+";
+        let del_else_after = "\
+fn f(b: bool) -> i64 {
+    if b {
+        1
+    } else {
+        2
+    }
+}
+";
+        write_and_commit(&repo.0, "del_else.sisu", del_else_before, "del_else");
+        let del_else_file = repo.0.join("del_else.sisu");
+        std::fs::write(&del_else_file, del_else_after).unwrap();
+        let scope = resolve_git_scope(Some(&del_else_file), None, false).unwrap();
+        let (_, map) = numbered(del_else_after);
+        let lines = LineIndex::new(del_else_after);
+        let hits = vec![0u8; map.points.len()];
+        let report = evaluate_coverage(&map, &hits, &scope, del_else_after, &lines, 100.0);
+        assert!(
+            report.misses.iter().any(|m| m.kind == CoverageKind::IfElse),
+            "pure deletion inside else should mark if_else: {:?}",
+            report.misses
+        );
+        assert!(
+            !report.misses.iter().any(|m| m.kind == CoverageKind::IfThen),
+            "pure deletion inside else should not mark if_then: {:?}",
+            report.misses
+        );
+
+        // 4. Pure deletion between two untouched one-line functions marks neither neighbour.
+        let del_mid_before = "\
+fn first() -> i64 { 1 }
+fn middle() -> i64 { 2 }
+fn last() -> i64 { 3 }
+";
+        let del_mid_after = "\
+fn first() -> i64 { 1 }
+fn last() -> i64 { 3 }
+";
+        write_and_commit(&repo.0, "del_mid.sisu", del_mid_before, "del_mid");
+        let del_mid_file = repo.0.join("del_mid.sisu");
+        std::fs::write(&del_mid_file, del_mid_after).unwrap();
+        let scope = resolve_git_scope(Some(&del_mid_file), None, false).unwrap();
+        assert_eq!(scope.scope, CoverageScope::Diff("HEAD".to_owned()));
+        let (_, map) = numbered(del_mid_after);
+        let lines = LineIndex::new(del_mid_after);
+        let hits = vec![0u8; map.points.len()];
+        let report = evaluate_coverage(&map, &hits, &scope, del_mid_after, &lines, 100.0);
+        assert_eq!(report.required, 0, "neither neighbour should be marked");
+        assert_eq!(report.covered, 0);
+        assert!((report.pct - 100.0).abs() < f64::EPSILON);
+        assert!(report.passed);
+        assert_eq!(report.misses, []);
+
+        // 5. Pure deletion before line 1 (+0,0) keeps Diff and matches no point.
+        let del_top_before = "// removed header\nfn only() -> i64 { 1 }\n";
+        let del_top_after = "fn only() -> i64 { 1 }\n";
+        write_and_commit(&repo.0, "del_top.sisu", del_top_before, "del_top");
+        let del_top_file = repo.0.join("del_top.sisu");
+        std::fs::write(&del_top_file, del_top_after).unwrap();
+        let scope = resolve_git_scope(Some(&del_top_file), None, false).unwrap();
+        assert_eq!(scope.scope, CoverageScope::Diff("HEAD".to_owned()));
+        let (_, map) = numbered(del_top_after);
+        let lines = LineIndex::new(del_top_after);
+        let hits = vec![0u8; map.points.len()];
+        let report = evaluate_coverage(&map, &hits, &scope, del_top_after, &lines, 100.0);
+        assert_eq!(report.required, 0);
+        assert!(report.passed);
+
+        // 6. Comment-only dirty diff keeps Diff with 0/0 = 100.0%.
+        let comment_before = "// old comment\nfn only() -> i64 { 1 }\n";
+        let comment_after = "// new comment\nfn only() -> i64 { 1 }\n";
+        write_and_commit(&repo.0, "comment.sisu", comment_before, "comment");
+        let comment_file = repo.0.join("comment.sisu");
+        std::fs::write(&comment_file, comment_after).unwrap();
+        let scope = resolve_git_scope(Some(&comment_file), None, false).unwrap();
+        assert_eq!(scope.scope, CoverageScope::Diff("HEAD".to_owned()));
+        assert_eq!(scope.since.as_deref(), Some("HEAD"));
+        let (_, map) = numbered(comment_after);
+        let lines = LineIndex::new(comment_after);
+        let hits = vec![0u8; map.points.len()];
+        let report = evaluate_coverage(&map, &hits, &scope, comment_after, &lines, 100.0);
+        assert_eq!(report.scope, CoverageScope::Diff("HEAD".to_owned()));
+        assert_eq!(report.since.as_deref(), Some("HEAD"));
+        assert_eq!(report.required, 0);
+        assert_eq!(report.covered, 0);
+        assert!((report.pct - 100.0).abs() < f64::EPSILON);
+        assert!(report.passed);
+    }
+
+    #[test]
+    fn merge_and_threshold_should_compute_coverage_and_source_order_misses() {
+        // Non-ASCII literal before `if` ensures column counts characters, not bytes.
+        let src = "\
+fn a(x: i64) -> i64 {
+    let _ = \"ä\"; if x > 0 { 1 } else { 2 }
+    match x {
+        n if n > 0 => n
+        _ => 0
+    }
+}
+fn b() -> i64 { 2 }
+";
+        let (_, map) = numbered(src);
+        let lines = LineIndex::new(src);
+        let scope = resolve_git_scope(None, None, true).unwrap();
+
+        let len = map.points.len();
+        assert!(len >= 4, "expected at least 4 coverage points, got {len}");
+        let mut a = vec![0u8; len];
+        let mut b = vec![0u8; len];
+        // Hit first two points across separate bitmaps; leave the rest uncovered.
+        a[0] = 1;
+        b[1] = 1;
+        let merged = merge_bitmaps(len, &[&a, &b]);
+        assert_eq!(&merged[..2], &[1, 1]);
+        assert!(merged[2..].iter().all(|&bit| bit == 0));
+
+        // Exact empty merge produces all zeroes.
+        assert_eq!(merge_bitmaps(3, &[]), vec![0, 0, 0]);
+
+        let expected_pct = (2.0 / f64::from(u32::try_from(len).unwrap())) * 100.0;
+        let pass_report = evaluate_coverage(&map, &merged, &scope, src, &lines, expected_pct);
+        assert_eq!(pass_report.scope, CoverageScope::File);
+        assert_eq!(pass_report.since, None);
+        assert_eq!(pass_report.covered, 2);
+        assert_eq!(pass_report.required, len);
+        assert!((pass_report.pct - expected_pct).abs() < f64::EPSILON);
+        assert!(pass_report.passed);
+
+        let fail_report =
+            evaluate_coverage(&map, &merged, &scope, src, &lines, expected_pct + 0.01);
+        assert!(!fail_report.passed);
+
+        // Verify misses are sorted in source order (line, column).
+        let positions: Vec<(usize, usize)> = fail_report
+            .misses
+            .iter()
+            .map(|m| (m.line, m.column))
+            .collect();
+        let mut sorted = positions.clone();
+        sorted.sort_unstable();
+        assert_eq!(positions, sorted, "misses should be in source order");
+        assert!(
+            fail_report
+                .misses
+                .iter()
+                .all(|m| !m.snippet.is_empty() && !m.snippet.starts_with(' ')),
+            "snippets should be trimmed non-empty source lines: {:?}",
+            fail_report.misses
+        );
+
+        let if_else_miss = fail_report
+            .misses
+            .iter()
+            .find(|m| m.kind == CoverageKind::IfElse)
+            .expect("if_else should be missed");
+        assert_eq!((if_else_miss.line, if_else_miss.column), (2, 33));
+
+        // Empty coverage map passes with 100.0% regardless of threshold <= 100.0.
+        let empty_report = evaluate_coverage(
+            &CoverageMap::default(),
+            &[],
+            &scope,
+            "",
+            &LineIndex::new(""),
+            100.0,
+        );
+        assert_eq!(empty_report.covered, 0);
+        assert_eq!(empty_report.required, 0);
+        assert!((empty_report.pct - 100.0).abs() < f64::EPSILON);
+        assert!(empty_report.passed);
     }
 }
