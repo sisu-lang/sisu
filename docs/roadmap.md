@@ -1335,14 +1335,20 @@ Later, each with its own design:
 
 These do not make code nicer to write, so they wait:
 
-- C FFI: `extern fn` to call libc or a C library. A C pointer is an opaque
-  `CPtr` that Sisu code passes back to C, with no arithmetic and no
-  dereference. Basic I/O does not need it: the runtime owns that (ADR 0009).
-  - A class's memory layout is unspecified: codegen orders its fields by
-    alignment, largest first, so that less padding sits between them. A class
-    that must match a C struct therefore asks for a C layout explicitly, in
-    declared order. That choice serves the FFI and costs the padding back,
-    the cost ADR 0006 asks a language-level choice to name.
+- C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md),
+  proposed): `extern fn` calls libc or a C library. Module-level
+  `import unsafe` and exact per-call `unsafe` gate every raw call, with no
+  `unsafe` blocks. A C pointer is a typed opaque `CPtr<T>` with no arithmetic
+  and no dereference. A standalone binding generator writes checked-in `.sisu`
+  bindings from C headers. Basic I/O does not need it: the runtime owns that
+  (ADR 0009).
+  - A struct's memory layout is unspecified: codegen orders its fields by
+    alignment, largest first, so that less padding sits between them. A value
+    struct that must match a C struct uses `extern struct` to keep fields in
+    declared C order. That preserves [ADR 0055](adr/0055-attributes.md), which
+    forbids attributes from changing layout. That choice serves the FFI and
+    costs the padding back, the cost ADR 0006 asks a language-level choice to
+    name.
 - Linking with `lld` (`-fuse-ld=lld`) when it is installed, because linking
   time grows with the program. `--linker lld` (or `bfd`, `gold`, `mold`)
   chooses the linker by hand; the default is still `cc`'s.
@@ -1429,11 +1435,12 @@ These do not make code nicer to write, so they wait:
   ([Benchmarks](benchmarks.md#quicksort-on-an-array-value)). `for j in lo..hi`
   indexes `a[j]` with no proof that `hi` is below the length. A first step is
   to find which checks LLVM keeps that a range fact about the loop would
-  remove. A flag can list them: each call to `sisu_panic_bounds` that is left
-  after `-O2` still passes the source location it would print, so the
-  compiler can report the lines whose checks survived. Later, an attribute
-  such as `@checkfree` on a function could make a surviving check a compile
-  error, so a hot loop keeps its proof. The attribute form
+  remove. A flag such as `--report-checks` can list them as an informational
+  report. Each call to `sisu_panic_bounds` left after `-O2` still passes its
+  source location. So `sisu` can report surviving lines without turning an LLVM
+  heuristic into a compile error. A hard `@checkfree` proof belongs in the
+  optional post-1.0 offline verifier over `--emit mir-json`. That keeps source
+  compatibility independent of LLVM versions. The attribute form
   is settled ([ADR 0055](adr/0055-attributes.md)). Index types, which carry the proof
   that an index fits a given array, are rejected: an array is a value that an
   assignment can replace with a shorter one, so no index stays in bounds by
