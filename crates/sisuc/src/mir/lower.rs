@@ -726,6 +726,7 @@ impl<'a> Lowering<'a> {
             lowering.release(temp);
             write_none(lowering);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         let step2_mark = self.scope.len();
         for stmt in &safe.lets.stmts {
             if self.stmt(stmt).is_none() {
@@ -777,7 +778,6 @@ impl<'a> Lowering<'a> {
         }
         // Re-test the receiver path before `apart_test` so a `None` step 3 never evaluates it.
         self.if_present_all(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release_scope(step2_mark);
             lowering.release(temp);
             write_none(lowering);
@@ -876,18 +876,15 @@ impl<'a> Lowering<'a> {
             }
             lowering.goto(join);
         };
-        let cover = safe.cover.as_deref();
         let take_receiver = safe.plain.is_none() && take_flags[0];
         let walked_receiver = if take_receiver {
             // Take the receiver right after `rewalk_optional_place` so sibling `copy_in_part`
             // releases cannot sit between `TestPresent` and `Take`.
             let place = self.rewalk_optional_place(root, steps, |lowering| {
-                lowering.cover(cover.and_then(|c| c.else_id));
                 lowering.release_scope(step2_mark);
                 lowering.release(temp);
                 write_none(lowering);
             });
-            self.cover(cover.and_then(|c| c.then_id));
             let m0 = &muts[0];
             let ty = self.locals[m0.temp.0].ty;
             self.locals[m0.temp.0].scope = self.here();
@@ -899,12 +896,10 @@ impl<'a> Lowering<'a> {
             Some(place)
         } else {
             self.if_present_all(root, steps, |lowering| {
-                lowering.cover(cover.and_then(|c| c.else_id));
                 lowering.release_scope(step2_mark);
                 lowering.release(temp);
                 write_none(lowering);
             });
-            self.cover(cover.and_then(|c| c.then_id));
             let read_place = Self::indexed(root, steps);
             if let Some(plain_temp) = safe.plain {
                 let ty = self.locals[plain_temp.0].ty;
@@ -3676,14 +3671,13 @@ impl<'a> Lowering<'a> {
             lowering.release(temp);
             lowering.goto(join);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         let value_op = self.placed(value)?;
         let place = self.rewalk_optional_place(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.discard_operand(&value_op);
             lowering.release(temp);
             lowering.goto(join);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         self.store(place, value_op, value.ty);
         self.release(temp);
         self.goto(join);
@@ -3717,15 +3711,14 @@ impl<'a> Lowering<'a> {
             lowering.release(temp);
             lowering.goto(join);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         // The checker rejects a value that never finishes (E0043), so the join stays reachable.
         let value = self.placed(value)?;
         let place = self.rewalk_optional_place(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.discard_operand(&value);
             lowering.release(temp);
             lowering.goto(join);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         self.push(Statement::Push { place, value, at });
         self.release(temp);
         self.goto(join);
@@ -4043,6 +4036,7 @@ impl<'a> Lowering<'a> {
             lowering.release(temp);
             lowering.goto(join);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         let read = Self::indexed(&root, &steps);
         let old_text = self
             .assign(Type::STRING, None, Rvalue::Copy(read))
@@ -4053,13 +4047,11 @@ impl<'a> Lowering<'a> {
         self.scope.truncate(mark);
         let value_op = value_op?;
         let place = self.rewalk_optional_place(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.push(Statement::Release(old_text));
             lowering.discard_operand(&value_op);
             lowering.release(temp);
             lowering.goto(join);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         let old = self.temp(Type::STRING);
         self.push(Statement::Take {
             dest: old,
@@ -4095,6 +4087,7 @@ impl<'a> Lowering<'a> {
             lowering.release(temp);
             lowering.goto(join);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         let read = Self::indexed(&root, &steps);
         let elem_ty = value.ty;
         debug_assert!(
@@ -4106,12 +4099,10 @@ impl<'a> Lowering<'a> {
             .expect("a compound write place should have a value");
         let value_op = self.operand(value)?;
         let place = self.rewalk_optional_place(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.discard_operand(&value_op);
             lowering.release(temp);
             lowering.goto(join);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         let result = self
             .assign(
                 elem_ty,

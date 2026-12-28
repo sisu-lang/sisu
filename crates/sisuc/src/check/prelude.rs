@@ -312,7 +312,11 @@ impl Checker<'_> {
             },
             None => Ok(None),
         };
-        let text = normalize_assert_text(self.source.text(cond_arg.span));
+        let text = normalize_assert_text(
+            self.source.text(cond_arg.span),
+            cond_arg.span.start(),
+            self.source.comments,
+        );
         let checked = match (kind, message, labeled) {
             (Ok(kind), Ok(message), None) => Ok(tir::ExprKind::Assert {
                 at: span,
@@ -425,33 +429,133 @@ fn panics(span: Span, labeled: Option<Reported>, message: Checked) -> Checked {
     typed(span, Type::NEVER, false, kind)
 }
 
-/// Peels outer balanced grouping parentheses from `raw` and collapses line breaks outside string
-/// and character literals (with adjacent horizontal whitespace) into one space.
-fn normalize_assert_text(raw: &str) -> Arc<str> {
-    let mut s = raw.trim();
-    while s.starts_with('(') && s.ends_with(')') && wrapped_in_parens(s) {
-        s = s[1..s.len() - 1].trim();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanMode {
+    Code,
+    String,
+    Char,
+    FormatSpec,
+}
+
+/// Tracks nested string literals, interpolations, format specs, char literals, and brackets
+/// while scanning assert condition text.
+struct AssertTextScan {
+    mode: ScanMode,
+    escaped: bool,
+    open: Vec<u8>,
+    interp_frames: Vec<usize>,
+    spec_braces: usize,
+}
+
+impl AssertTextScan {
+    fn new() -> Self {
+        Self {
+            mode: ScanMode::Code,
+            escaped: false,
+            open: Vec::new(),
+            interp_frames: Vec::new(),
+            spec_braces: 0,
+        }
     }
+
+    fn in_code(&self) -> bool {
+        self.mode == ScanMode::Code
+    }
+
+    fn at_interp_end(&self) -> bool {
+        self.interp_frames
+            .last()
+            .is_some_and(|&base| base + 1 == self.open.len())
+    }
+
+    fn step(&mut self, b: u8) {
+        match self.mode {
+            ScanMode::String => {
+                if self.escaped {
+                    self.escaped = false;
+                } else if b == b'\\' {
+                    self.escaped = true;
+                } else if b == b'"' {
+                    self.mode = ScanMode::Code;
+                } else if b == b'{' {
+                    self.interp_frames.push(self.open.len());
+                    self.open.push(b'{');
+                    self.mode = ScanMode::Code;
+                }
+            }
+            ScanMode::Char => {
+                if self.escaped {
+                    self.escaped = false;
+                } else if b == b'\\' {
+                    self.escaped = true;
+                } else if b == b'\'' {
+                    self.mode = ScanMode::Code;
+                }
+            }
+            ScanMode::FormatSpec => {
+                if b == b'{' {
+                    self.spec_braces += 1;
+                } else if b == b'}' {
+                    if self.spec_braces > 0 {
+                        self.spec_braces -= 1;
+                    } else {
+                        self.interp_frames.pop();
+                        self.open.pop();
+                        self.mode = ScanMode::String;
+                    }
+                }
+            }
+            ScanMode::Code => match b {
+                b'"' => self.mode = ScanMode::String,
+                b'\'' => self.mode = ScanMode::Char,
+                b'(' | b'[' | b'{' => self.open.push(b),
+                b')' => {
+                    if self.open.last() == Some(&b'(') {
+                        self.open.pop();
+                    }
+                }
+                b']' => {
+                    if self.open.last() == Some(&b'[') {
+                        self.open.pop();
+                    }
+                }
+                b'}' => {
+                    if self.at_interp_end() {
+                        self.interp_frames.pop();
+                        self.open.pop();
+                        self.mode = ScanMode::String;
+                    } else if self.open.last() == Some(&b'{') {
+                        self.open.pop();
+                    }
+                }
+                b':' if self.at_interp_end() => {
+                    self.spec_braces = 0;
+                    self.mode = ScanMode::FormatSpec;
+                }
+                _ => {}
+            },
+        }
+    }
+}
+
+/// Strips `//` comments at exact offsets in `comments`, collapses line breaks outside string and
+/// character literals into one space, and peels outer balanced grouping parentheses.
+fn normalize_assert_text(raw: &str, base: usize, comments: &[usize]) -> Arc<str> {
+    let trimmed_start = raw.trim_start();
+    let base = base + (raw.len() - trimmed_start.len());
+    let s = trimmed_start.trim_end();
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len());
+    let mut scan = AssertTextScan::new();
     let mut i = 0;
     let mut seg_start = 0;
-    let mut quote: Option<u8> = None;
-    let mut escaped = false;
     while i < bytes.len() {
         let b = bytes[i];
-        if let Some(q) = quote {
-            i += 1;
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == q {
-                quote = None;
-            }
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+        if scan.in_code()
+            && b == b'/'
+            && bytes.get(i + 1) == Some(&b'/')
+            && comments.binary_search(&(base + i)).is_ok()
+        {
             out.push_str(&s[seg_start..i]);
             while out.ends_with([' ', '\t']) {
                 out.pop();
@@ -471,69 +575,41 @@ fn normalize_assert_text(raw: &str) -> Arc<str> {
             seg_start = i;
             continue;
         }
-        if b == b'"' || b == b'\'' {
-            quote = Some(b);
-            i += 1;
-            continue;
-        }
-        if b == b'\n' || b == b'\r' {
+        if scan.in_code() && (b == b'\n' || b == b'\r') {
             out.push_str(&s[seg_start..i]);
             // Trim horizontal whitespace already emitted immediately before the line break.
             while out.ends_with([' ', '\t']) {
                 out.pop();
             }
-            out.push(' ');
             while i < bytes.len() && matches!(bytes[i], b'\n' | b'\r' | b' ' | b'\t') {
                 i += 1;
+            }
+            if !out.is_empty() && i < bytes.len() {
+                out.push(' ');
             }
             seg_start = i;
             continue;
         }
+        scan.step(b);
         i += 1;
     }
     out.push_str(&s[seg_start..]);
-    Arc::from(out)
+    let mut peeled = out.trim();
+    while peeled.starts_with('(') && peeled.ends_with(')') && wrapped_in_parens(peeled) {
+        peeled = peeled[1..peeled.len() - 1].trim();
+    }
+    Arc::from(peeled)
 }
 
 /// Whether the opening `(` at byte 0 of `s` matches the closing `)` at the end of `s`.
 fn wrapped_in_parens(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    let mut depth = 0usize;
-    let mut quote: Option<u8> = None;
-    let mut escaped = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
+    let mut scan = AssertTextScan::new();
+    for (i, &b) in s.as_bytes().iter().enumerate() {
+        let was_code = scan.in_code();
+        scan.step(b);
+        if was_code && b == b')' && scan.open.is_empty() {
+            return i + 1 == s.len();
         }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
-                i += 1;
-            }
-            continue;
-        }
-        match b {
-            b'"' | b'\'' => quote = Some(b),
-            b'(' => depth += 1,
-            b')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return i + 1 == bytes.len();
-                }
-            }
-            _ => {}
-        }
-        i += 1;
     }
     false
 }
@@ -546,25 +622,28 @@ mod tests {
     #[test]
     fn normalize_assert_text_should_strip_outer_parens_and_collapse_lines() {
         assert_eq!(
-            &*normalize_assert_text("((a == \"x\\\"y)\"))"),
+            &*normalize_assert_text("((a == \"x\\\"y)\"))", 0, &[]),
             "a == \"x\\\"y)\""
         );
-        assert_eq!(&*normalize_assert_text("a  \t\n  == b"), "a == b");
-        assert_eq!(&*normalize_assert_text("(a) + (b)"), "(a) + (b)");
-        assert_eq!(&*normalize_assert_text("(a == 1"), "(a == 1");
+        assert_eq!(&*normalize_assert_text("a  \t\n  == b", 0, &[]), "a == b");
+        assert_eq!(&*normalize_assert_text("(a) + (b)", 0, &[]), "(a) + (b)");
+        assert_eq!(&*normalize_assert_text("(a == 1", 0, &[]), "(a == 1");
         assert_eq!(
-            &*normalize_assert_text("(a // don't )\n == \"(\\\")\")"),
+            &*normalize_assert_text("(a // don't )\n == \"(\\\")\")", 10, &[13]),
             "a == \"(\\\")\""
         );
         assert_eq!(
-            &*normalize_assert_text("(\"a // ) b\" // c ) == x\n == mk(4))"),
+            &*normalize_assert_text("(\"a // ) b\" // c ) == x\n == mk(4))", 0, &[12]),
             "\"a // ) b\" == mk(4)"
         );
         assert_eq!(
-            &*normalize_assert_text("// lead\n a == 1 // tail"),
+            &*normalize_assert_text("// lead\n a == 1 // tail", 0, &[0, 16]),
             "a == 1"
         );
-        assert_eq!(&*normalize_assert_text("a // c1\n // c2\n == 1"), "a == 1");
+        assert_eq!(
+            &*normalize_assert_text("a // c1\n // c2\n == 1", 0, &[2, 9]),
+            "a == 1"
+        );
     }
 
     /// GIVEN assert condition text with interpolated strings, escaped braces, and char literals
@@ -573,33 +652,44 @@ mod tests {
     #[test]
     fn normalize_assert_text_should_preserve_interpolations_escaped_braces_and_char_literals() {
         assert_eq!(
-            &*normalize_assert_text("\"{get(\"https://example.com\")}\" == \"nope\""),
+            &*normalize_assert_text("\"{get(\"https://example.com\")}\" == \"nope\"", 0, &[]),
             "\"{get(\"https://example.com\")}\" == \"nope\""
         );
         assert_eq!(
-            &*normalize_assert_text("(\"{get(\"a)b\")}\" == \"nope\")"),
+            &*normalize_assert_text("(\"{get(\"a)b\")}\" == \"nope\")", 0, &[]),
             "\"{get(\"a)b\")}\" == \"nope\""
         );
         assert_eq!(
-            &*normalize_assert_text("\"{get(\"a\\nb\")}\"\n == \"nope\""),
+            &*normalize_assert_text("\"{get(\"a\\nb\")}\"\n == \"nope\"", 0, &[]),
             "\"{get(\"a\\nb\")}\" == \"nope\""
         );
         assert_eq!(
-            &*normalize_assert_text("\"{get(\"a\nb\")}\"\n == \"nope\""),
+            &*normalize_assert_text("\"{get(\"a\nb\")}\"\n == \"nope\"", 0, &[]),
             "\"{get(\"a\nb\")}\" == \"nope\""
         );
         assert_eq!(
-            &*normalize_assert_text("(\"\\{ // ) \\}\" == \"x\")"),
+            &*normalize_assert_text("(\"\\{ // ) \\}\" == \"x\")", 0, &[]),
             "\"\\{ // ) \\}\" == \"x\""
         );
         assert_eq!(
-            &*normalize_assert_text("\"{{ // }}\" == \"x\""),
+            &*normalize_assert_text("\"{{ // }}\" == \"x\"", 0, &[]),
             "\"{{ // }}\" == \"x\""
         );
-        assert_eq!(&*normalize_assert_text("('\\'' == ')')"), "'\\'' == ')'");
         assert_eq!(
-            &*normalize_assert_text("(\"{x:)>4}\" == \"nope\")"),
+            &*normalize_assert_text("('\\'' == ')')", 0, &[]),
+            "'\\'' == ')'"
+        );
+        assert_eq!(
+            &*normalize_assert_text("(\"{x:)>4}\" == \"nope\")", 0, &[]),
             "\"{x:)>4}\" == \"nope\""
+        );
+        assert_eq!(
+            &*normalize_assert_text(
+                "(\"{if true { \"a)b\" } else { \"c\" }}\" == \"x\")",
+                0,
+                &[]
+            ),
+            "\"{if true { \"a)b\" } else { \"c\" }}\" == \"x\""
         );
     }
 }

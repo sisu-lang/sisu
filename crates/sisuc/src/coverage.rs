@@ -365,7 +365,7 @@ pub(crate) fn evaluate_coverage(
     let pct = if required == 0 {
         100.0
     } else {
-        (covered as f64 / required as f64) * 100.0
+        (covered as f64 * 100.0) / required as f64
     };
     CoverageReport {
         scope: scope.scope.clone(),
@@ -2102,7 +2102,7 @@ fn b() -> i64 { 2 }
         // Exact empty merge produces all zeroes.
         assert_eq!(merge_bitmaps(3, &[]), vec![0, 0, 0]);
 
-        let expected_pct = (2.0 / f64::from(u32::try_from(len).unwrap())) * 100.0;
+        let expected_pct = (2.0 * 100.0) / f64::from(u32::try_from(len).unwrap());
         let pass_report = evaluate_coverage(&map, &merged, &scope, src, &lines, expected_pct);
         assert_eq!(pass_report.scope, CoverageScope::File);
         assert_eq!(pass_report.since, None);

@@ -1226,8 +1226,13 @@ fn format_pct_limit(pct: f64) -> String {
     }
 }
 
-fn format_coverage_pct(pct: f64) -> String {
-    format!("{:.1}%", (pct * 10.0).floor() / 10.0)
+fn format_coverage_pct(covered: usize, required: usize) -> String {
+    let tenths = if required == 0 {
+        1000
+    } else {
+        ((covered as u128) * 1000) / (required as u128)
+    };
+    format!("{}.{}%", tenths / 10, tenths % 10)
 }
 
 #[expect(
@@ -1357,7 +1362,7 @@ fn format_verify_text(
                 out,
                 "  coverage       {} ({} — {}/{} {scope_label}, need {min_text})",
                 outcome.gates.coverage.text_label(),
-                format_coverage_pct(cov.pct),
+                format_coverage_pct(cov.covered, cov.required),
                 cov.covered,
                 cov.required
             );

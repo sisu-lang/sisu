@@ -1865,7 +1865,7 @@ fn verify_should_cover_safe_mut_call_some_before_exiting_or_clearing_args() {
     let base = "\
 struct Counter {
     n: i64
-    label: string
+    _label: string
     fn add(mut self, d: i64) { self.n += d }
 }
 fn clear(mut x: Counter?) -> i64 {
@@ -1876,9 +1876,8 @@ fn early_ret(mut x: Counter?, early: bool) -> i64 {
     x?.add(if early { return 99 } else { 1 })
     x?.n ?? 0
 }
-fn clear_arg(mut x: Counter?) -> i64 {
+fn clear_arg(mut x: Counter?) {
     x?.add(clear(mut x))
-    x?.n ?? 0
 }
 fn loop_break(mut x: Counter?, flag: bool) -> i64 {
     let mut i = 0
@@ -1890,22 +1889,23 @@ fn loop_break(mut x: Counter?, flag: bool) -> i64 {
 }
 fn write_early_or_clear(mut x: Counter?, early: bool) -> i64 {
     x?.n = if early { return 77 } else { clear(mut x) }
-    x?.n ?? 0
+    0
 }
 ";
     let some_only = format!(
         "{base}\
 @test
 fn some_only_paths() {{
-    let mut c1: Counter? = Counter(n: 0, label: \"a\")
+    let mut c1: Counter? = Counter(n: 0, _label: \"a\")
     assert(early_ret(mut c1, true) == 99)
-    let mut c2: Counter? = Counter(n: 0, label: \"b\")
-    assert(clear_arg(mut c2) == 0)
-    let mut c3: Counter? = Counter(n: 0, label: \"c\")
+    let mut c2: Counter? = Counter(n: 0, _label: \"b\")
+    clear_arg(mut c2)
+    assert(c2 == None)
+    let mut c3: Counter? = Counter(n: 0, _label: \"c\")
     assert(loop_break(mut c3, true) == 0)
-    let mut c4: Counter? = Counter(n: 0, label: \"d\")
+    let mut c4: Counter? = Counter(n: 0, _label: \"d\")
     assert(write_early_or_clear(mut c4, true) == 77)
-    let mut c5: Counter? = Counter(n: 0, label: \"e\")
+    let mut c5: Counter? = Counter(n: 0, _label: \"e\")
     assert(write_early_or_clear(mut c5, false) == 0)
 }}
 "
@@ -1914,26 +1914,28 @@ fn some_only_paths() {{
         "{base}\
 @test
 fn all_paths() {{
-    let mut c1: Counter? = Counter(n: 0, label: \"a\")
+    let mut c1: Counter? = Counter(n: 0, _label: \"a\")
     assert(early_ret(mut c1, true) == 99)
     assert(early_ret(mut c1, false) == 1)
     let mut none1: Counter? = None
     assert(early_ret(mut none1, false) == 0)
 
-    let mut c2: Counter? = Counter(n: 0, label: \"b\")
-    assert(clear_arg(mut c2) == 0)
+    let mut c2: Counter? = Counter(n: 0, _label: \"b\")
+    clear_arg(mut c2)
+    assert(c2 == None)
     let mut none2: Counter? = None
-    assert(clear_arg(mut none2) == 0)
+    clear_arg(mut none2)
+    assert(none2 == None)
 
-    let mut c3: Counter? = Counter(n: 0, label: \"c\")
+    let mut c3: Counter? = Counter(n: 0, _label: \"c\")
     assert(loop_break(mut c3, true) == 0)
     assert(loop_break(mut c3, false) == 2)
     let mut none3: Counter? = None
     assert(loop_break(mut none3, false) == 0)
 
-    let mut c4: Counter? = Counter(n: 0, label: \"d\")
+    let mut c4: Counter? = Counter(n: 0, _label: \"d\")
     assert(write_early_or_clear(mut c4, true) == 77)
-    let mut c5: Counter? = Counter(n: 0, label: \"e\")
+    let mut c5: Counter? = Counter(n: 0, _label: \"e\")
     assert(write_early_or_clear(mut c5, false) == 0)
     let mut none4: Counter? = None
     assert(write_early_or_clear(mut none4, false) == 0)
@@ -1952,7 +1954,7 @@ fn all_paths() {{
     let s_lines = parse_json_lines(&s_out.stdout);
     let s_misses = misses(&s_lines);
     // Every `?.` site started with `Some`, so none of their `optional_chain_some` points may miss.
-    for (line, col) in [(11, 6), (15, 6), (22, 10), (27, 6)] {
+    for (line, col) in [(11, 6), (15, 6), (21, 10), (26, 6)] {
         assert!(
             !s_misses.contains(&("optional_chain_some".to_owned(), line, col)),
             "line {line} optional_chain_some must be covered: {s_misses:?}"
