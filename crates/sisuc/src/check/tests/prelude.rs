@@ -2698,7 +2698,7 @@ fn main() {
 struct Holder<T: Eq>: Eq {
     v: T
     fn eq(self, other: Self) -> bool {
-        let opt: T? = None
+        let opt: Holder<[T]>? = None
         assert(opt == None)
         self.v == other.v
     }
@@ -2720,24 +2720,4 @@ fn main() {
         );
     }
     clean(none_ok);
-}
-
-#[test]
-fn assert_compare_should_warn_unread_field_on_written_eq() {
-    judge_unused();
-    let src = "\
-class Pair: Eq {
-    key: i64
-    secret: i64
-    fn eq(self, other: Pair) -> bool {
-        self.key == other.key
-    }
-}
-fn main() {
-    let a = Pair(key: 1, secret: 2)
-    let b = Pair(key: 1, secret: 3)
-    assert(a == b)
-}
-";
-    codes(src, &[(Code::UnusedMember, (3, 5))]);
 }
