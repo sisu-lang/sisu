@@ -300,7 +300,7 @@ impl Lowering<'_> {
             dest: Some(bind),
             value: payload,
         });
-        if self.locals[bind.0].counted {
+        if self.locals[bind.0].counted && (borrowed || self.tracks_scope(bind)) {
             self.scope.push((bind, borrowed));
         }
     }
@@ -406,7 +406,7 @@ impl Lowering<'_> {
             self.owners.insert(binding, place.local);
         }
         let guards = self.guard.len();
-        if counted {
+        if counted && self.tracks_scope(temp) {
             self.scope.push((temp, false));
         }
         let start = self.here();
@@ -513,7 +513,7 @@ impl Lowering<'_> {
         let (outer, guards) = (self.scope.len(), self.guard.len());
         let mut join = None;
         for (arm_index, arm) in arms.iter().enumerate() {
-            if counted {
+            if counted && self.tracks_scope(temp) {
                 self.scope.push((temp, false));
             }
             let start = self.here();
@@ -658,16 +658,20 @@ impl Lowering<'_> {
             }
         }
         if counted {
-            self.push(Statement::ScopeRelease(temp));
-            let popped = self.scope.pop();
-            debug_assert_eq!(
-                popped,
-                Some((temp, false)),
-                "`temp` should top the scope stack"
-            );
+            if self.tracks_scope(temp) {
+                self.push(Statement::ScopeRelease(temp));
+                let popped = self.scope.pop();
+                debug_assert_eq!(
+                    popped,
+                    Some((temp, false)),
+                    "`temp` should top the scope stack"
+                );
+            } else {
+                self.push(Statement::Release(temp));
+            }
         }
         for &binding in bindings {
-            if self.locals[binding.0].counted {
+            if self.tracks_scope(binding) {
                 self.scope.push((binding, false));
             }
         }
@@ -752,14 +756,16 @@ impl Lowering<'_> {
         }
         self.move_or_walk(temp, pattern, place, ty, &copied, or_tried);
         self.push(Statement::ScopeRelease(temp));
-        let popped = self.scope.pop();
-        debug_assert_eq!(
-            popped,
-            Some((temp, false)),
-            "`temp` should top the scope stack"
-        );
+        if self.tracks_scope(temp) {
+            let popped = self.scope.pop();
+            debug_assert_eq!(
+                popped,
+                Some((temp, false)),
+                "`temp` should top the scope stack"
+            );
+        }
         for &binding in bindings {
-            if self.locals[binding.0].counted {
+            if self.tracks_scope(binding) {
                 self.scope.push((binding, false));
             }
         }
@@ -955,26 +961,25 @@ impl Lowering<'_> {
         let rest = (parts.rest.into_iter().zip(parts.kept))
             .filter_map(|(place, kept)| kept.then_some(place))
             .collect();
-        let new_tokens: Vec<LocalId> = tokens.iter().map(|&(token, _)| token).collect();
         self.push(Statement::TakeApart {
             scrutinee: temp,
             tokens,
             bindings: parts.moved,
             rest,
         });
-        let popped = self.scope.pop();
-        debug_assert_eq!(
-            popped,
-            Some((temp, false)),
-            "`temp` should top the scope stack"
-        );
+        if self.tracks_scope(temp) {
+            let popped = self.scope.pop();
+            debug_assert_eq!(
+                popped,
+                Some((temp, false)),
+                "`temp` should top the scope stack"
+            );
+        }
         for &binding in bindings {
-            if self.locals[binding.0].counted {
+            if self.tracks_scope(binding) {
                 self.scope.push((binding, false));
             }
         }
-        self.scope
-            .extend(new_tokens.into_iter().map(|token| (token, false)));
     }
 
     /// What an arm's commit takes apart of a scrutinee at `place`, of the enum type `ty`, or

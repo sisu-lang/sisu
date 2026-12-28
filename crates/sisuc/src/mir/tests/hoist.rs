@@ -739,3 +739,16 @@ fn slice_of_a_live_local_should_bar_the_hoist() {
     assert_eq!(loops(&program("a[0]")), [["a"]]);
     assert_eq!(loops(&program("a[..2]")), [Vec::<String>::new()]);
 }
+
+#[test]
+fn early_return_in_loop_should_still_hoist_make_unique() {
+    // GIVEN a loop that writes `a[i] = i` and returns early when `i == k`.
+    let src = "fn f(xs: [i64], k: i64) {\n    let mut a = xs\n    for i in 0..3 {\n        if i == k { return }\n        a[i] = i\n    }\n    print(a[0])\n}";
+    // WHEN `mir::build` runs on it.
+    let (pre, in_loop) = pre_header_and_loop(src);
+    // THEN `make_unique` sits in the loop pre-header and `release a#` sits on the early-return
+    // path.
+    assert!(pre.contains("make_unique a#"), "pre:\n{pre}");
+    assert!(in_loop.contains("release a#"), "loop:\n{in_loop}");
+    assert!(!in_loop.contains("make_unique a#"), "loop:\n{in_loop}");
+}

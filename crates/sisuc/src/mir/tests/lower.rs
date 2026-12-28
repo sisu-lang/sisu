@@ -139,20 +139,23 @@ fn nested_read_copies_the_middle_level() {
     );
 }
 
-/// A counted local's new value is computed before its old one is released.
 #[test]
-fn whole_local_reassignment() {
-    let printed = lowered(
-        "fn f() {\n    let mut s = \"a\"\n    let t = \"b\"\n    s = t + \"x\"\n    s += \"x\"\n}",
-    );
+fn whole_local_reassignment_should_release_old_value_after_new_value() {
+    // GIVEN a mutable move-only local reassigned from another local and from itself.
+    let src = "struct Owned: NoCopy {\n    text: string\n}\n\
+         fn f() {\n    let mut s = Owned(text: \"a\")\n    let t = Owned(text: \"b\")\n    \
+         s = Owned(text: t.text + \"x\")\n    s = Owned(text: s.text + \"x\")\n}";
+    // WHEN lowering runs on `f`.
+    let printed = lowered(src);
+    // THEN each reassignment evaluates the new value before releasing the old one.
     has(
         &printed,
         "f",
         &[
-            "_ = concat(use t#1, move _)",
+            "_ = concat(",
             "release? s#0",
             "s#0 = move _",
-            "_ = concat(use s#0, move _)",
+            "_ = concat(",
             "release? s#0",
             "s#0 = move _",
         ],
@@ -447,19 +450,30 @@ fn write_path_should_copy_its_place_at_each_element_level_only() {
     }
 }
 
-/// The checker spills `"a"` into a local before the operand that can return, and the return
-/// edge releases it.
 #[test]
-fn early_exit_releases_spilled_locals() {
-    let printed = lowered(
-        "fn f(c: bool) -> string { \"a\" + (if c { return \"r\" } else { \"b\" }) }\n\
+fn early_exit_should_release_spilled_locals() {
+    // GIVEN expressions whose later operand returns early after an earlier operand evaluates.
+    let src = "fn f(c: bool) -> string { \"a\" + (if c { return \"r\" } else { \"b\" }) }\n\
          fn g(c: bool) -> [string] { [\"a\", if c { return [\"r\"] } else { \"b\" }] }\n\
-         fn h(c: bool) -> string { \"a{if c { return \"r\" } else { \"b\" }}\" }",
+         fn h(c: bool) -> string { \"a{if c { return \"r\" } else { \"b\" }}\" }";
+    // WHEN `mir::build` runs on them.
+    let printed = built(src);
+    // THEN each early-return path releases the spilled operand before returning.
+    has(
+        &printed,
+        "f",
+        &["release _\n    _ = copy \"r\"\n    return move _"],
     );
-    let edge = "\n    release? _\n    return move _";
-    has(&printed, "f", &[&format!("_ = copy \"r\"{edge}")]);
-    has(&printed, "g", &[&format!("_ = array[move _]{edge}")]);
-    has(&printed, "h", &[&format!("_ = copy \"r\"{edge}")]);
+    has(
+        &printed,
+        "g",
+        &["release _\n    _ = copy \"r\"\n    _ = array[move _]\n    return move _"],
+    );
+    has(
+        &printed,
+        "h",
+        &["release _\n    _ = copy \"r\"\n    return move _"],
+    );
 }
 
 /// A part that cannot fall through ends the interpolation. The edge of its `return` releases the
@@ -475,9 +489,14 @@ fn an_interpolation_part_that_returns_should_release_the_parts_before_it() {
     );
     let f = function(&printed, "f");
     assert!(!f.contains("interp("), "{f}");
-    // The first `return` frees the spilled `s`; the second frees it and the `if` part.
-    assert_eq!(f.matches("release _\n    return move _").count(), 2, "{f}");
-    assert_eq!(f.matches("release _").count(), 3, "{f}");
+    // `s` drops right after its move before the branch; the `if` part drops before the second
+    // return.
+    assert!(
+        f.contains("_ = move s#1\n    release _\n    branch c#0"),
+        "{f}"
+    );
+    assert!(f.contains("_ = copy \"y\"\n    release _\n    goto"), "{f}");
+    assert_eq!(f.matches("release _").count(), 2, "{f}");
     let g = function(&printed, "g");
     assert!(!g.contains("interp("), "g: {g}");
     assert!(g.contains("_ = copy \"q\"\n    return move _"), "g: {g}");
@@ -686,7 +705,6 @@ fn every_kind_of_node_should_lower() {
             "_ = call name()\n    release _",
             "branch c#4 bb10 bb11",
             "bb10:\n    goto bb7",
-            "release? line#14",
             "return",
         ],
     );
@@ -913,13 +931,14 @@ fn lowering_should_walk_the_body_once_for_pins() {
 }
 
 /// `break` and `continue` scope-release the locals the loop's body declared, and only those:
-/// `s`, declared outside the loop, is released at the end of the function.
 #[test]
-fn loop_exits_release_the_body_locals() {
-    let printed = lowered(
-        "fn f(c: bool) {\n    let s = \"a\"\n    while c {\n        let t = \"b\"\n        if c { break } else { continue }\n    }\n}",
-    );
-    // The break edge, then the continue edge, then the function's exit.
+fn loop_exits_should_release_the_body_locals() {
+    // GIVEN a loop with move-only outer and body locals exiting via break and continue.
+    let src = "struct Owned: NoCopy {\n    text: string\n}\n\
+         fn f(c: bool) {\n    let s = Owned(text: \"a\")\n    while c {\n        let t = Owned(text: \"b\")\n        if c { break } else { continue }\n    }\n}";
+    // WHEN lowering runs on `f`.
+    let printed = lowered(src);
+    // THEN `break` and `continue` scope-release `t`, and the function exit scope-releases `s`.
     has(
         &printed,
         "f",
@@ -959,13 +978,15 @@ fn value_loop_writes_one_destination() {
     assert_eq!(f.matches(&format!("goto {exit}\n")).count(), 2, "{f}");
 }
 
-/// `break outer` and `continue outer` from the inner loop each scope-release the inner body's
-/// `t` and the outer body's `s`, once, then jump out of the outer loop or to its header.
 #[test]
-fn labeled_jumps_release_each_scope_once() {
+fn labeled_jumps_should_release_each_scope_once() {
+    // GIVEN nested loops with move-only locals `s` and `t`, and labeled `break outer` and
+    // `continue outer`.
     let program = lowered_program(
-        "fn f(c: bool) {\n    outer: while c {\n        let s = \"a\"\n        while c {\n            let t = \"b\"\n            if c { break outer } else { continue outer }\n        }\n    }\n}",
+        "struct Owned: NoCopy {\n    text: string\n}\n\
+         fn f(c: bool) {\n    outer: while c {\n        let s = Owned(text: \"a\")\n        while c {\n            let t = Owned(text: \"b\")\n            if c { break outer } else { continue outer }\n        }\n    }\n}",
     );
+    // WHEN lowering runs on `f`.
     let f = program
         .functions
         .iter()
@@ -978,7 +999,7 @@ fn labeled_jumps_release_each_scope_once() {
             .map_or_else(|| panic!("no local {name}"), LocalId)
     };
     let (s, t) = (named("s"), named("t"));
-    // The blocks that release `t` and then `s`, and nothing else, and where each jumps.
+    // THEN both labeled jump edges scope-release `t` then `s` once before jumping.
     let edges: Vec<BlockId> = f
         .blocks
         .iter()
@@ -1864,11 +1885,7 @@ fn non_empty_else_and_else_if_let_should_stay_unflattened() {
          fn g(c: bool, o: string?) -> i64 {\n    if c { 1 } else if let s = o { s.len() } else { 0 }\n}\n\
          fn main() {\n    print(f(false, true))\n    print(g(false, Some(\"hi\")))\n}",
     );
-    has(
-        &printed,
-        "f",
-        &["branch c1#0", "branch c2#1", "release? s#"],
-    );
+    has(&printed, "f", &["branch c1#0", "branch c2#1", "release s#"]);
     has(&printed, "g", &["branch c#0", "if_present ", "end _"]);
 }
 

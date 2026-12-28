@@ -726,6 +726,55 @@ fn place_should_walk_many_borrow_children_in_one_block_linearly() {
     assert!(matches!(stmts[5], Statement::End(local) if local == second_bind));
     assert!(matches!(stmts[6], Statement::Release(local) if local == root));
     assert_eq!(stmts.len(), 7);
+
+    // GIVEN a borrow child that enters `bb1` open and closes via `Effect::Assign` after a read
+    // of `x` before a panic.
+    let mut entry_builder = Builder::new("entry_open_assign_close");
+    let ex = entry_builder.local("x", Type::STRING);
+    let ebind = entry_builder.local("bind", Type::STRING);
+    let en = entry_builder.local("n", Type::I64);
+    let emsg = entry_builder.local("msg", Type::STRING);
+    entry_builder.owner(ebind, ex);
+    entry_builder.block(vec![fresh(ex), borrow(ebind, ex)], goto(1));
+    entry_builder.block(
+        vec![
+            len_read(en, ex),
+            assign(ebind, Rvalue::Copy(whole(ebind))),
+            fresh(emsg),
+        ],
+        panic_term(emsg),
+    );
+    let mut entry_fn = entry_builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut entry_fn);
+
+    // THEN `ex` does not drop in `bb1` while `ebind` enters open, and `certify` passes.
+    assert!(!release_locals(&entry_fn.blocks[1]).contains(&ex));
+    assert_eq!(crate::mir::certify::certify(&entry_fn), Ok(()));
+
+    // GIVEN a duplicate open of the same borrow child in one block.
+    let mut dup_builder = Builder::new("duplicate_open");
+    let dx = dup_builder.local("x", Type::STRING);
+    let dbind = dup_builder.local("bind", Type::STRING);
+    dup_builder.owner(dbind, dx);
+    dup_builder.block(
+        vec![
+            fresh(dx),
+            borrow(dbind, dx),
+            borrow(dbind, dx),
+            Statement::End(dbind),
+        ],
+        ret(),
+    );
+    let mut dup_fn = dup_builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut dup_fn);
+
+    // THEN `dx` releases once after `End(dbind)` and `certify` passes.
+    assert_eq!(release_locals(&dup_fn.blocks[0]), vec![dx]);
+    assert_eq!(crate::mir::certify::certify(&dup_fn), Ok(()));
 }
 
 #[test]
@@ -753,4 +802,125 @@ fn place_should_not_panic_on_read_consumed_and_leave_error_for_certify() {
         crate::mir::certify::certify(&function).map_err(|violation| violation.rule),
         Err(crate::mir::certify::Rule::Consume)
     );
+}
+
+#[test]
+fn unused_copyable_binding_should_release_before_later_call() {
+    // GIVEN a function that binds an unused copyable array before a later call.
+    let src = "fn work() -> i64 { 1 }\n\
+         fn f() -> i64 {\n    let xs = [1, 2, 3]\n    work()\n}";
+    // WHEN `mir::build` runs on it.
+    let printed = built(src);
+    let f = function(&printed, "f");
+    // THEN `Release` of `xs` appears before the later call and no `ScopeRelease` names it.
+    let release_at = f.find("release xs#").expect("xs should be released");
+    let call_at = f.find("call work()").expect("work should be called");
+    assert!(release_at < call_at, "{f}");
+    assert!(!f.contains("release?"), "{f}");
+}
+
+#[test]
+fn asymmetric_branch_should_release_on_dead_edge_without_flagged() {
+    // GIVEN a copyable array consumed on `then` and unused on `else`.
+    let src = "fn keep(p: [i64]) {\n    let kept = p\n}\n\
+         fn f(xs: [i64], c: bool) {\n    if c {\n        keep(xs)\n    } else {\n        print(1)\n    }\n}";
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let f = mir
+        .functions
+        .iter()
+        .find(|func| func.name == "f")
+        .expect("f should exist");
+    let printed = function(&print(&mir, &program), "f");
+    // THEN `Release` of `xs` runs on the `else` branch before `print(1)`, with no `ScopeRelease`
+    // and `flagged` false for `xs`.
+    let release_at = printed.find("release xs#0").expect("xs should release");
+    let print_at = printed.find("call print(1)").expect("else should print");
+    assert!(release_at < print_at, "{printed}");
+    assert!(!printed.contains("release?"), "{printed}");
+    assert!(!flagged(f)[0], "xs should not be flagged");
+}
+
+#[test]
+fn dead_owned_param_should_release_at_entry() {
+    // GIVEN a function with an owned copyable `move` parameter that is never read.
+    let src = "fn f(move xs: [i64]) -> i64 {\n    print(1)\n    2\n}";
+    // WHEN `mir::build` runs on it.
+    let printed = built(src);
+    let f = function(&printed, "f");
+    // THEN `Release` of `xs` appears at the start of `bb0` before the body runs.
+    assert!(
+        f.contains("bb0:\n    release xs#0\n    call print(1)"),
+        "{f}"
+    );
+}
+
+#[test]
+fn match_tail_call_should_release_sibling_and_free_tokens_before_call() {
+    // GIVEN a recursive function matching an owned recursive enum and tail-calling `walk(l)`.
+    let src = "enum Tree {\n    Leaf(string)\n    Node(Tree, string, Tree)\n}\n\
+         fn walk(t: Tree) -> string {\n    match t {\n        Leaf(s) => s\n        Node(l, s, r) => walk(l)\n    }\n}";
+    // WHEN `mir::build` runs on it.
+    let printed = built(src);
+    let f = function(&printed, "walk");
+    // THEN sibling releases and token frees appear before `call walk`, with none after it.
+    let call_at = f.find("call walk(").expect("walk should tail-call itself");
+    let before = &f[..call_at];
+    let after_start = &f[call_at..];
+    let after_end = after_start.find("\n  bb").unwrap_or(after_start.len());
+    let after = &after_start[..after_end];
+    assert_eq!(before.matches("free _").count(), 2, "{f}");
+    assert!(before.contains("release r#"), "{f}");
+    assert!(!after.contains("release"), "{f}");
+    assert!(!after.contains("free"), "{f}");
+}
+
+#[test]
+fn move_only_local_should_keep_lexical_release_after_later_call() {
+    // GIVEN a function binding an unused move-only struct before a later call.
+    let src = "struct Owned: NoCopy {\n    text: string\n}\n\
+         fn work() -> i64 { 1 }\n\
+         fn f() -> i64 {\n    let o = Owned(text: \"x\")\n    let n = work()\n    n\n}";
+    // WHEN `mir::build` runs on it.
+    let printed = built(src);
+    let f = function(&printed, "f");
+    // THEN `Release` of `o` appears after the later call at lexical scope exit.
+    let call_at = f.find("call work()").expect("work should be called");
+    let release_at = f.find("release o#").expect("o should be released");
+    assert!(call_at < release_at, "{f}");
+}
+
+#[test]
+fn if_present_none_edge_should_not_release_owned_optional() {
+    // GIVEN `if let` and `let ... else` over an owned optional returned by `make_opt`.
+    let src = "fn make_opt() -> string? { Some(\"hi\") }\n\
+         fn use_it(s: string) { print(s.len()) }\n\
+         fn work() { print(0) }\n\
+         fn f() {\n    if let x = make_opt() { use_it(x) } else { work() }\n}\n\
+         fn g() {\n    let mut x = make_opt() else { return }\n    use_it(x)\n}";
+    // WHEN `mir::build` runs and `certify` checks both functions.
+    let program = checked(src);
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+    for name in ["f", "g"] {
+        let func = mir
+            .functions
+            .iter()
+            .find(|fun| fun.name == name)
+            .expect("function should exist");
+        assert_eq!(crate::mir::certify::certify(func), Ok(()), "fn {name}");
+        let Terminator::IfPresent { optional, none, .. } = func.blocks[0].term else {
+            panic!(
+                "bb0 of {name} should end in IfPresent:\n{}",
+                function(&printed, name)
+            );
+        };
+        // THEN the `none` edge contains no `Release` of `optional`.
+        assert!(
+            !release_locals(&func.blocks[none.0]).contains(&optional),
+            "fn {name}:\n{}",
+            function(&printed, name)
+        );
+    }
 }

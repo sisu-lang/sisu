@@ -3348,18 +3348,21 @@ fn scope_release_gap_is_sparse() {
     assert_near_linear(edges(n), edges(2 * n), edges(3 * n));
 }
 
-/// Each `s_i` is moved on one arm of its `if`, so it keeps a conditional release at the
-/// function's end. Only the locals a scope release names are run, so the reads grow near
-/// linearly with them.
 #[test]
-fn scope_release_states_are_sparse() {
+fn scope_release_states_should_be_sparse() {
+    // GIVEN `n` move-only locals each moved on one branch of an `if`.
     let source = |n: usize| {
         let body = (0..n)
-            .map(|i| format!("    let s_{i} = \"x\"\n    if c {{ keep(s_{i}) }}\n"))
+            .map(|i| {
+                format!("    let s_{i} = Owned(text: \"x\")\n    if c {{ keep(move s_{i}) }}\n")
+            })
             .collect::<Vec<_>>()
             .concat();
-        format!("fn keep(s: string) {{}}\nfn f(c: bool) {{\n{body}}}")
+        format!(
+            "struct Owned: NoCopy {{\n    text: string\n}}\nfn keep(move s: Owned) {{}}\nfn f(c: bool) {{\n{body}}}"
+        )
     };
+    // WHEN `scope_release_states` runs on `f` at increasing sizes.
     let reads = |n: usize| {
         let program = build(&checked(&source(n)));
         let f = program
@@ -3371,6 +3374,7 @@ fn scope_release_states_are_sparse() {
         assert_eq!(scope_release_states(f, &flagged(f)).len(), n);
         READS.get()
     };
+    // THEN only locals named by a scope release are walked, so reads grow near linearly.
     let n = 100;
     assert_near_linear(reads(n), reads(2 * n), reads(3 * n));
 }

@@ -3734,16 +3734,13 @@ fn conditional_release_should_keep_the_null_store() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "fn keep(p: [i64]) {\n    let kept = p\n}\nfn f(xs: [i64], c: bool) {\n    if c {\n        keep(xs)\n    }\n}\nfn main() {}",
+        "struct Owned: NoCopy {\n    items: [i64]\n}\nfn keep(move p: Owned) {\n    let kept = move p\n}\nfn f(move xs: Owned, c: bool) {\n    if c {\n        keep(move xs)\n    }\n}\nfn main() {}",
     )
     .print_to_string()
     .to_string();
     let body = function_body(&ir, "@sisu.f(");
-    let slot = first_parameter_slot(body);
     assert!(
-        body.contains(&format!(
-            "store {{ ptr, ptr, i64 }} zeroinitializer, ptr {slot},"
-        )),
+        body.contains("store %sisu.Owned zeroinitializer, ptr %xs, align 8"),
         "{body}"
     );
 }
@@ -4262,20 +4259,20 @@ fn tail_call_returning_an_array_should_be_a_loop_at_o2() {
     );
 }
 
-/// A function of `locals` strings and `locals + 1` arms. Arm `j` passes the string `j` to `g`,
-/// so the other strings stay live after the call. The last arm makes a text. All arms join in
-/// one return block that holds one `release?` for each string.
+/// A function of `locals` move-only structs and `locals + 1` arms. Arm `j` passes value `j` to
+/// `g`, so the other locals stay live after the call. The last arm makes a text. All arms join in
+/// one return block that holds one `release?` for each move-only local.
 fn shared_cleanup(locals: usize) -> String {
     let lets = (1..=locals)
-        .map(|i| format!("    let s{i} = \"x\" + k.to_string()\n"))
+        .map(|i| format!("    let s{i} = Owned(text: \"x\" + k.to_string())\n"))
         .collect::<Vec<_>>()
         .concat();
     let arms = (1..=locals)
-        .map(|j| format!("        {j} => g({j}, s{j})\n"))
+        .map(|j| format!("        {j} => g({j}, move s{j})\n"))
         .collect::<Vec<_>>()
         .concat();
     format!(
-        "fn g(k: i64, s: string) -> string {{\n    s + k.to_string()\n}}\n\nfn f(k: i64) -> string {{\n{lets}    match k {{\n{arms}        _ => \"\"\n    }}\n}}\n\nfn main() {{\n    print(f((read_line() ?? \"\").len()).len())\n}}\n"
+        "struct Owned: NoCopy {{\n    text: string\n}}\nfn g(k: i64, move s: Owned) -> string {{\n    s.text + k.to_string()\n}}\n\nfn f(k: i64) -> string {{\n{lets}    match k {{\n{arms}        _ => \"\"\n    }}\n}}\n\nfn main() {{\n    print(f((read_line() ?? \"\").len()).len())\n}}\n"
     )
 }
 
