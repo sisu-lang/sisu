@@ -1165,7 +1165,7 @@ impl Checker<'_> {
     /// Says that the value of `body`, the block of a function that returns `want`, has the return
     /// type as the signature writes it, when that names an alias.
     pub(super) fn show_value(&mut self, body: &ast::Block, want: Option<Type>) {
-        let (Some(want), Some(text)) = (want, self.body.ret_shown.clone()) else {
+        let (Some(want), Some(text)) = (want, self.body.state.ret_shown.clone()) else {
             return;
         };
         self.show(value_span(body), want, &text);

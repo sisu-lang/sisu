@@ -64,7 +64,7 @@ impl Site {
         }
     }
 
-    /// A read of a name, which is `quiet` where the caller is (`Body::quiet`).
+    /// A read of a name, which is `quiet` where the caller is (`ExprFlags::quiet`).
     pub(super) fn value(quiet: bool) -> Self {
         Self {
             at: Position::Value,
@@ -398,7 +398,7 @@ impl Checker<'_> {
     pub(super) fn binding(&self, name: Symbol) -> Option<&Binding> {
         #[cfg(test)]
         super::BINDING_STEPS.set(super::BINDING_STEPS.get() + 1);
-        (self.body.scopes.iter().rev()).find_map(|scope| scope.get(&name))
+        (self.body.state.scopes.iter().rev()).find_map(|scope| scope.get(&name))
     }
 
     /// The answer `Local` for `name`, bound as `b`.

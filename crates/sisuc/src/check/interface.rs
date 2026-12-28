@@ -864,7 +864,7 @@ impl Checker<'_> {
                 NoCopySite::Allowed,
             );
             // A requirement has no body: its parameters are checked as a function's are.
-            self.body.scopes.push(FxHashMap::default());
+            self.body.state.scopes.push(FxHashMap::default());
             let mut params = Vec::new();
             // The checks that each parameter's type queues, then the result's.
             let mut queued = Vec::new();

@@ -129,7 +129,7 @@ impl Checker<'_> {
             });
             return Err(Poisoned::new(Some(ty), reported));
         }
-        self.dbg_shown.push((self.body.owner, ty, span));
+        self.dbg_shown.push((self.body.state.owner, ty, span));
         // `dbg<T>(x: T) -> T` has the type of its argument.
         let kind = unlabeled(checked, labeled).map(|operand| tir::ExprKind::Dbg {
             at: arg.value.span,
@@ -274,7 +274,7 @@ impl Checker<'_> {
 
     /// `panic(message)`, which never finishes.
     fn panic(&mut self, span: Span, args: &[ast::Arg]) -> Checked {
-        self.body.exits += 1;
+        self.body.state.exits += 1;
         let labeled = self.labels(args);
         let [arg] = args else {
             return self.argument_count("panic", 1, span, args, Type::NEVER);
@@ -288,8 +288,8 @@ impl Checker<'_> {
     /// does, with Rust's `todo!` messages, and always gets the warning that it is left in the
     /// program.
     pub(super) fn todo(&mut self, span: Span, keyword: Span, args: &[ast::Arg]) -> Checked {
-        self.body.exits += 1;
-        self.body.todo = true;
+        self.body.state.exits += 1;
+        self.body.state.todo = true;
         self.warn(DiagnosticKind::TodoLeft { at: keyword });
         let labeled = self.labels(args);
         let text =

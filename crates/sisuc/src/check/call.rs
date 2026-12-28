@@ -739,13 +739,10 @@ impl Checker<'_> {
             } else if parked {
                 self.receiver_place(receiver, method.name, safe)
             } else if !safe && self.chain_mut_self_call(receiver, method.name) {
-                let outer = self
-                    .body
-                    .write_chain
-                    .replace((span, Change::Receiver(method.name, true)));
-                let scrutinee = self.value_kept(receiver, Use::Receiver);
-                self.body.write_chain = outer;
-                scrutinee
+                self.with_expr_flags(
+                    |f| f.write_chain = Some((span, Change::Receiver(method.name, true))),
+                    |c| c.value_kept(receiver, Use::Receiver),
+                )
             } else {
                 self.value_kept(receiver, Use::Receiver)
             };
@@ -840,7 +837,7 @@ impl Checker<'_> {
             self.not_generic(method.name, angles);
         }
         debug_assert!(
-            !matches!(&self.body.pushed, Some((at, _)) if *at == receiver.span),
+            !matches!(&self.body.hints.pushed, Some((at, _)) if *at == receiver.span),
             "the call should take the place that it parked"
         );
         checked
@@ -906,7 +903,7 @@ impl Checker<'_> {
         let method = site.name;
         let safe = dot == Dot::Safe;
         // The arguments are not part of the chain that an index ends; `expr` restores the flag.
-        let indexed = std::mem::take(&mut self.body.indexed);
+        let indexed = std::mem::take(&mut self.body.hints.flags.indexed);
         // The place that `method_expr` kept for the receiver: each way out reads or writes it.
         let mut parked = self.take_parked(receiver_expr);
         // A range argument is E0023 once the call is found, as it is anywhere else. A string's
@@ -1925,7 +1922,7 @@ impl Checker<'_> {
             },
         );
         let info = self.owner_info(owner);
-        let quiet = self.body.failed_let == Some(span);
+        let quiet = self.body.hints.flags.failed_let == Some(span);
         let name = info.name.name.as_str();
         let own = match owner {
             FieldOwner::Struct(id) => TypeKind::Struct(id, own_args(&info.type_params)),

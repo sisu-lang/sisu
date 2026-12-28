@@ -59,7 +59,8 @@ impl Checker<'_> {
     /// The use of the root name of the base of a field or an index: the use of the place that
     /// the chain writes or passes, at any depth, else `Receiver`.
     pub(super) fn chain_use(&self) -> Use {
-        (self.body.write_chain).map_or(Use::Receiver, |(_, change)| Use::of_change(change))
+        (self.body.hints.flags.write_chain)
+            .map_or(Use::Receiver, |(_, change)| Use::of_change(change))
     }
 }
 

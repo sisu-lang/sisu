@@ -713,7 +713,7 @@ impl Checker<'_> {
         site: Site<'_>,
         reported: Reported,
     ) -> Checked {
-        if self.body.in_constant.is_none()
+        if self.body.state.in_constant.is_none()
             && let Some((id, variant)) = variant
             && site.written.is_empty()
             && call.is_some() != self.enums[id.0].variants[variant].fields.is_empty()

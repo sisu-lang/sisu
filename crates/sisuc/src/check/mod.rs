@@ -448,7 +448,7 @@ struct Binding {
     reassigned: bool,
     /// Whether the binding visible where it was declared, in any scope, is a `let mut`.
     shadows_mut: bool,
-    /// `Body::writes` at the last write rooted at the binding; 0 for none.
+    /// `BodyState::writes` at the last write rooted at the binding; 0 for none.
     written: u32,
     /// Whether W0011 names the binding, which then gets no W0002: its fix would keep the loop.
     loop_named: bool,
@@ -547,7 +547,8 @@ struct LoopFrame {
     /// The token of the error that failed the loop: a failed jump, loop label or `break` value
     /// in it. It then has no type.
     failed: Option<Reported>,
-    /// Node IDs in `Body::break_stashes.nodes` whose stashed value holds a `break` for this loop.
+    /// Node IDs in `BodyState::break_stashes.nodes` whose stashed value holds a `break` for this
+    /// loop.
     stashed: Vec<usize>,
     /// Touched roots carried from this loop's `break` values to its join (rule J).
     touched: Vec<u32>,
@@ -1377,37 +1378,55 @@ pub(super) struct SpanMemos {
     lone_args: FxHashMap<Span, LoneArgs>,
 }
 
+/// State that lives for one function, method or constant body.
 #[derive(Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate fact of one body, and no two of them make a state"
-)]
-struct Body {
-    /// The generic scope and bound caches active while checking this body.
-    types: TypeScope,
-    /// Span-keyed caches kept while checking this body.
-    memos: SpanMemos,
+pub(super) struct BodyState {
     /// The function, method or constant whose body this is; `None` for none, such as a signature.
     owner: Option<Owner>,
-    /// The return type as the function writes it, under the same rule.
-    ret_shown: Option<Rc<str>>,
     scopes: Vec<FxHashMap<Symbol, Binding>>,
     locals: Vec<tir::Local>,
     /// `None` is `Error`.
     ret: Option<Type>,
+    /// The return type as the function writes it, when it names an alias (see `SpanMemos::shown`).
+    ret_shown: Option<Rc<str>>,
     /// Loops open around the code being checked, innermost last: what a `break` would act on.
     loops: Vec<LoopContext>,
     /// Open outer `break` values and the `BreakNode` table that links them.
     break_stashes: BreakStashes,
+    /// Where each loop label is declared that a failed jump or a reused loop label names, which
+    /// is not reported unused: its own error is.
+    failed_labels: FxHashSet<Span>,
+    /// The constant whose value is being checked, where interpolation is not known and a
+    /// conversion that can fail is an error.
+    in_constant: Option<ConstantSite>,
+    /// How many writes the body has checked; a binding's `written` is this count at its last.
+    writes: u32,
+    /// `writes` at the last write rooted at `self`; 0 for none.
+    self_written: u32,
+    /// For a method of a struct or an enum (`Signature.self_mode`): how its body receives `self`.
+    self_mode: ast::ParamMode,
+    /// How many `break`, `continue`, `return`, `panic` and `todo` the body has checked.
+    exits: u32,
+    /// How many W0005 (a comparison with `f64.nan`) the body has reported.
+    nans: u32,
+    /// Whether the body has a `todo`, which keeps its parameters from W0014.
+    todo: bool,
+    /// Set by a `break` or `continue` outside a loop; `scoped_block` reads it per statement.
+    invalid_jump: bool,
+    /// The last string literal that is `never` because a part is: its span, and the span of the
+    /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
+    never_part: Option<(Span, Span)>,
+}
+
+/// Strictly downward-scoped `Copy` hints saved and restored by `Checker::with_expr_flags`.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ExprFlags {
     /// The safe method call being checked: `receiver?.method(...)` at this span.
     safe_call: Option<Span>,
     /// The argument that its call checks late at a place that is not a bare type parameter. A part
     /// of that place is still open. A result there that clashes with a known part is E0032, as on
     /// `main` (see `Checker::known_context`).
     late_argument: Option<Span>,
-    /// Open-form bounds that the active join candidate collects for
-    /// `Checker::candidate_bounds_hold`.
-    candidate_bounds: Vec<(Type, AppliedBound)>,
     /// The span of the expression or block being checked whose value no code uses: a statement,
     /// the body of a loop or of a `unit` function, or a branch or arm of such a value. A join
     /// there wraps a branch with no value to lift, as nothing reads it (see `Checker::join`).
@@ -1415,14 +1434,6 @@ struct Body {
     /// Set while a join whose value no code uses settles its members: a member with no value to
     /// lift is wrapped, not E0043 (see `Checker::lift`).
     dropped_join: bool,
-    /// Set by a `break` or `continue` outside a loop; `scoped_block` reads it per statement.
-    invalid_jump: bool,
-    /// The last string literal that is `never` because a part is: its span, and the span of the
-    /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
-    never_part: Option<(Span, Span)>,
-    /// Where each loop label is declared that a failed jump or a reused loop label names, which
-    /// is not reported unused: its own error is.
-    failed_labels: FxHashSet<Span>,
     /// The bare name right after an unlabeled `break`, which may be a misspelled loop label, and
     /// the byte where that `break` starts: only there does E0033 offer the open loop labels.
     label_typo: Option<(Span, usize)>,
@@ -1443,27 +1454,34 @@ struct Body {
     /// (`mut`, then the name): E0050 and E0156 use this in their help. Last, the span of the
     /// name when the `let` has no type annotation, after which a join fix writes a type.
     let_init: Option<(Span, Symbol, bool, Option<Span>)>,
-    /// The constant whose value is being checked, where interpolation is not known and a
-    /// conversion that can fail is an error.
-    in_constant: Option<ConstantSite>,
-    /// How many writes the body has checked; a binding's `written` is this count at its last.
-    writes: u32,
-    /// `writes` at the last write rooted at `self`; 0 for none.
-    self_written: u32,
-    /// For a method of a struct or an enum (`Signature.self_mode`): how its body receives `self`.
-    self_mode: ast::ParamMode,
-    /// How many `break`, `continue`, `return`, `panic` and `todo` the body has checked.
-    exits: u32,
-    /// How many W0005 (a comparison with `f64.nan`) the body has reported.
-    nans: u32,
     /// The target of the compound assignment being checked, whose reads are not reads: they
     /// only give the value back to the target.
     quiet: Option<Span>,
+}
+
+/// Short-lived expression hints and join-candidate state active during expression checking.
+#[derive(Default)]
+pub(super) struct ExprHints {
+    /// Downward-scoped `Copy` flags saved and restored by `Checker::with_expr_flags`.
+    flags: ExprFlags,
     /// The receiver of a `push` that `push_receiver` checked as a place, at its span, until the
     /// method call takes it.
     pushed: Option<(Span, place::CheckedPlace)>,
-    /// Whether the body has a `todo`, which keeps its parameters from W0014.
-    todo: bool,
+    /// Open-form bounds that the active join candidate collects for
+    /// `Checker::candidate_bounds_hold`.
+    candidate_bounds: Vec<(Type, AppliedBound)>,
+}
+
+#[derive(Default)]
+struct Body {
+    /// The generic scope and bound caches active while checking this body.
+    types: TypeScope,
+    /// State that lives for one function, method or constant body.
+    state: BodyState,
+    /// Short-lived expression hints and join-candidate state.
+    hints: ExprHints,
+    /// Span-keyed caches kept while checking this body.
+    memos: SpanMemos,
 }
 
 /// Whether the parser marked an item, or a method of one, as broken.
@@ -1682,7 +1700,7 @@ impl<'src> Checker<'src> {
 
     /// The resolved type of the local `id` of the body.
     fn local_type(&self, id: tir::LocalId) -> Type {
-        self.resolve_local(self.body.locals[id.0].ty)
+        self.resolve_local(self.body.state.locals[id.0].ty)
     }
 
     /// The one way to build a checker; `check` and the tests call it.
@@ -1786,6 +1804,19 @@ impl<'src> Checker<'src> {
         }
     }
 
+    /// Checks `f` with `self.body.hints.flags` updated by `update`, then restores the outer flags.
+    fn with_expr_flags<R>(
+        &mut self,
+        update: impl FnOnce(&mut ExprFlags),
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.body.hints.flags;
+        update(&mut self.body.hints.flags);
+        let result = f(self);
+        self.body.hints.flags = outer;
+        result
+    }
+
     /// Checks with `body` as the current body, then restores the one before it, and returns
     /// `f`'s result with the finished body (its `locals` become the function's).
     fn with_body<R>(&mut self, body: Body, f: impl FnOnce(&mut Self) -> R) -> (R, Body) {
@@ -1855,7 +1886,7 @@ impl<'src> Checker<'src> {
         let deferred_formats = std::mem::take(&mut self.table_state.deferred_formats);
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
-            let written = result.write_back_with_locals(&mut table, &mut self.body.locals);
+            let written = result.write_back_with_locals(&mut table, &mut self.body.state.locals);
             self.drain_waiting(written.waiting);
             let mut unsettled = written.unsettled;
             let drained = table.drain_unsettled_locals();
@@ -1995,12 +2026,12 @@ impl<'src> Checker<'src> {
         };
         if written_has_assoc {
             if result.walks_locals() {
-                for i in 0..self.body.locals.len() {
-                    let ty = self.body.locals[i].ty;
+                for i in 0..self.body.state.locals.len() {
+                    let ty = self.body.state.locals[i].ty;
                     if ty.has_assoc()
                         && let Some(normal) = self.normalize(ty)
                     {
-                        self.body.locals[i].ty = normal;
+                        self.body.state.locals[i].ty = normal;
                     }
                 }
             }
@@ -3048,14 +3079,17 @@ impl Checker<'_> {
         let self_mode = sig.self_mode;
         let param_modes = sig.modes.clone();
         let mut fresh = Body {
-            owner: Some(Owner::Func(id)),
-            ret,
-            ret_shown,
             types: TypeScope {
                 self_type: owner.map_or(SelfType::Absent, SelfType::Known),
                 ..TypeScope::default()
             },
-            self_mode,
+            state: BodyState {
+                owner: Some(Owner::Func(id)),
+                ret,
+                ret_shown,
+                self_mode,
+                ..BodyState::default()
+            },
             ..Body::default()
         };
         fresh.types.assoc = self.assoc_scope(id, owner);
@@ -3081,11 +3115,11 @@ impl Checker<'_> {
             for (interface, at) in anys {
                 c.record(Used::Interface(interface), at);
             }
-            c.body.scopes.push(FxHashMap::default());
+            c.body.state.scopes.push(FxHashMap::default());
             // `self` is a keyword, so it needs no binding: `ExprKind::SelfValue` reads local 0.
             // A `mut self` is a `mut` parameter in slot 0, so the mir gives it an out pointer.
             let receiver = owner.map(|ty| {
-                c.body.locals.push(tir::Local {
+                c.body.state.locals.push(tir::Local {
                     name: Some("self".into()),
                     ty,
                     mutable: self_mode.is_mut(),
@@ -3112,7 +3146,7 @@ impl Checker<'_> {
             };
             c.show_value(&f.body, ret);
             if ret == Some(Type::UNIT) {
-                c.body.dropped = Some(f.body.span);
+                c.body.hints.flags.dropped = Some(f.body.span);
             }
             let mut body = c.block(&f.body, expected);
             if let (Some(Type::UNIT), Ok(checked)) = (ret, &body) {
@@ -3249,7 +3283,7 @@ impl Checker<'_> {
             inlining,
             params,
             ret: ret?,
-            locals: state.locals,
+            locals: state.state.locals,
             body,
             needs_move_check,
             move_params,
@@ -3287,6 +3321,7 @@ impl Checker<'_> {
     ) -> Option<(Diagnostic, Option<(tir::EnumId, usize)>)> {
         let item = self
             .body
+            .state
             .scopes
             .iter()
             .any(|scope| scope.contains_key(&name))
@@ -3318,7 +3353,7 @@ impl Checker<'_> {
             name: name.to_string(),
             enums,
             labelled,
-            in_constant: self.body.in_constant.is_some(),
+            in_constant: self.body.state.in_constant.is_some(),
             at: span,
         }
         .into();
@@ -3328,7 +3363,7 @@ impl Checker<'_> {
     /// Whether `at` starts the value of an unlabeled `break`. A fix that writes a name from `at`
     /// on, a parenthesized name's span included, must not write an open loop label there.
     pub(super) fn starts_break_value(&self, at: Span) -> bool {
-        self.body.break_start == Some(at.start())
+        self.body.hints.flags.break_start == Some(at.start())
     }
 
     /// Whether `name` is an open loop label. After an unlabeled `break`, the parser reads it as
@@ -3349,6 +3384,7 @@ impl Checker<'_> {
         let at_start = self.starts_break_value(span);
         let bindings = self
             .body
+            .state
             .scopes
             .iter()
             .flat_map(|scope| scope.keys())
@@ -3356,13 +3392,19 @@ impl Checker<'_> {
             .filter(|(binding, _)| !(at_start && self.is_open_label(binding)));
         let labels = self
             .open_labels()
-            .filter(|_| self.body.label_typo.is_some_and(|(at, _)| at == span))
+            .filter(|_| {
+                self.body
+                    .hints
+                    .flags
+                    .label_typo
+                    .is_some_and(|(at, _)| at == span)
+            })
             .map(|label| (label.name.as_str(), Definition::LoopLabel));
         let suggestion = suggestion(name.as_str(), bindings.chain(labels));
         let meant = (suggestion.as_ref())
             .filter(|found| found.kind == Definition::LoopLabel)
             .map(|found| found.name.clone());
-        let wrap = match (&meant, self.body.label_typo) {
+        let wrap = match (&meant, self.body.hints.flags.label_typo) {
             (Some(_), Some((_, start))) => self.wrap_break(span, start),
             _ => None,
         };

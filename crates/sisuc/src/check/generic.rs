@@ -3639,7 +3639,7 @@ impl Checker<'_> {
             // A member argument is checked with no rank first, so its rank walks it again: that
             // walk checks its scrutinee once more. It must not report, bind, or leak open locals.
             let (snapshot, reports) = (self.table.snapshot(), self.diagnostics.mark());
-            let locals = self.body.locals.len();
+            let locals = self.body.state.locals.len();
             let state_mark = self.table_state.save();
             let dbg_shown = self.dbg_shown.len();
             let read_shown = self.read_shown.len();
@@ -3647,7 +3647,7 @@ impl Checker<'_> {
             let wait = (bad.iter()).all(|&i| self.sibling_waits(&args[i].value));
             self.table.rollback(snapshot);
             self.diagnostics.drop_since(reports);
-            self.body.locals.truncate(locals);
+            self.body.state.locals.truncate(locals);
             self.table_state.restore(state_mark);
             self.dbg_shown.truncate(dbg_shown);
             self.read_shown.truncate(read_shown);
@@ -4417,13 +4417,14 @@ impl Checker<'_> {
                 || matches!(value.kind, ast::ExprKind::MethodCall { .. })
                     && !self.block_picks_by_context(e));
         if (informed || method) && !member && !filled.has_assoc() {
-            let outer = self.body.late_argument;
-            if !matches!(param.kind(), TypeKind::Param(..)) {
-                self.body.late_argument = Some(e.span);
-            }
-            let checked = self.known_argument(call, i, e, param);
-            self.body.late_argument = outer;
-            return checked;
+            return self.with_expr_flags(
+                |f| {
+                    if !matches!(param.kind(), TypeKind::Param(..)) {
+                        f.late_argument = Some(e.span);
+                    }
+                },
+                |c| c.known_argument(call, i, e, param),
+            );
         }
         // An array literal takes the open context as its type, so that each element meets its part
         // with its own wraps (`[[None], [1]]` at `[[T?]]`). A parameter `T` or `[T]` gives the
@@ -4678,7 +4679,7 @@ impl Checker<'_> {
         let (with, waits) = self.open_types(call, e.ty, e.span, candidate)?;
         // A later member can close a bound that waits: the join tests it with the candidate.
         for wait in waits {
-            self.body.candidate_bounds.push((wait.on, wait.bound));
+            self.body.hints.candidate_bounds.push((wait.on, wait.bound));
         }
         let ret = self.table.open_entry(call).ret;
         let ret_ty = if candidate.holds_assoc_wild() {
@@ -4806,23 +4807,26 @@ impl Checker<'_> {
         let mut outcome = Ok(());
         let mut args = ArgumentsAt::of(e);
         // Arguments of an open call require values, even inside a dropped join.
-        let outer_dropped = std::mem::replace(&mut self.body.dropped_join, false);
-        for (at, param, exact_only) in members {
-            if exact_only {
-                continue;
-            }
-            if let Some(arg) = args.as_mut().and_then(|args| args.get(at)) {
-                let param = if param.has_assoc() {
-                    self.subst_open(param, &with)
-                        .unwrap_or_else(|| param.subst(&with))
-                } else {
-                    param.subst(&with)
-                };
-                let done = self.settle_at(arg, param);
-                outcome = outcome.and(done);
-            }
-        }
-        self.body.dropped_join = outer_dropped;
+        self.with_expr_flags(
+            |f| f.dropped_join = false,
+            |c| {
+                for (at, param, exact_only) in members {
+                    if exact_only {
+                        continue;
+                    }
+                    if let Some(arg) = args.as_mut().and_then(|args| args.get(at)) {
+                        let param = if param.has_assoc() {
+                            c.subst_open(param, &with)
+                                .unwrap_or_else(|| param.subst(&with))
+                        } else {
+                            param.subst(&with)
+                        };
+                        let done = c.settle_at(arg, param);
+                        outcome = outcome.and(done);
+                    }
+                }
+            },
+        );
         let ty = if ret.has_assoc() {
             self.subst_open(ret, &with)
                 .unwrap_or_else(|| ret.subst(&with))
@@ -4842,7 +4846,7 @@ impl Checker<'_> {
     /// still open holds here, as it is checked when its last open part closes. The bound of a
     /// closed form is an obligation, which reports on its own (E0154).
     pub(super) fn candidate_bounds_hold(&mut self, from: usize) -> bool {
-        let bounds = self.body.candidate_bounds.split_off(from);
+        let bounds = self.body.hints.candidate_bounds.split_off(from);
         bounds
             .into_iter()
             .all(|(on, bound)| !self.bound_breaks_applied(on, bound, 0))
@@ -5191,7 +5195,7 @@ impl Checker<'_> {
             self.rollback_candidate(mark);
             return None;
         };
-        if self.body.safe_call == Some(call.at) {
+        if self.body.hints.flags.safe_call == Some(call.at) {
             ret_open = super::as_optional(ret_open);
         }
         let try_unify = |c: &mut Self, target: Type| {
@@ -5204,7 +5208,7 @@ impl Checker<'_> {
                 false
             }
         };
-        let mut matched = if self.body.safe_call != Some(call.at)
+        let mut matched = if self.body.hints.flags.safe_call != Some(call.at)
             && !self.late_optional(call)
             && let TypeKind::Optional(inner) = guide.kind()
         {
@@ -5371,10 +5375,11 @@ impl Checker<'_> {
             return None;
         };
         let scope = std::mem::take(scope);
-        self.body.scopes.push(scope);
+        self.body.state.scopes.push(scope);
         let result = f(self);
         let scope = self
             .body
+            .state
             .scopes
             .pop()
             .expect("the kept scope should be open while its value is inspected");
@@ -5453,12 +5458,15 @@ impl Checker<'_> {
         {
             return form.clone();
         }
-        let indexed = std::mem::take(&mut self.body.indexed);
-        let ((checked, form, ()), jumped) = self.jumps(|c| {
-            let (checked, form, _) = c.let_value(Unwrap::IfLet, pattern, value);
-            (checked, form, ())
-        });
-        self.body.indexed = indexed;
+        let ((checked, form, ()), jumped) = self.with_expr_flags(
+            |f| f.indexed = false,
+            |c| {
+                c.jumps(|c| {
+                    let (checked, form, _) = c.let_value(Unwrap::IfLet, pattern, value);
+                    (checked, form, ())
+                })
+            },
+        );
         self.keep(
             (value.span, false),
             Some(Ahead::Let(checked, form.clone())),
@@ -5752,21 +5760,30 @@ impl Checker<'_> {
         {
             return found;
         }
-        self.body.scopes.push(FxHashMap::default());
-        let indexed = std::mem::take(&mut self.body.indexed);
+        self.body.state.scopes.push(FxHashMap::default());
         let mut so_far = BlockSoFar::default();
-        let (bound, jumped) = self.jumps(|c| {
-            let bound = bind(c);
-            if let Some(block) = block {
-                c.block_statements(block, Expectation::None, &mut so_far, block.stmts.len() - 1);
-            }
-            bound
-        });
-        self.body.indexed = indexed;
+        let (bound, jumped) = self.with_expr_flags(
+            |f| f.indexed = false,
+            |c| {
+                c.jumps(|c| {
+                    let bound = bind(c);
+                    if let Some(block) = block {
+                        c.block_statements(
+                            block,
+                            Expectation::None,
+                            &mut so_far,
+                            block.stmts.len() - 1,
+                        );
+                    }
+                    bound
+                })
+            },
+        );
         let index = self.keep((key, true), None, jumped);
         let found = self.takes_member_mode(tail, carried_only);
         let scope = self
             .body
+            .state
             .scopes
             .pop()
             .expect("the block's scope should be open while its value is walked");
@@ -5898,12 +5915,18 @@ impl Checker<'_> {
                 if (has_tail(then_block) || has_tail(else_block))
                     && !self.body.memos.ahead_at.contains_key(&(cond.span, false))
                 {
-                    let indexed = std::mem::take(&mut self.body.indexed);
-                    let (checked, jumped) = self.jumps(|c| {
-                        c.operand(cond, Expectation::Required(Type::BOOL, Origin::Condition))
-                            .0
-                    });
-                    self.body.indexed = indexed;
+                    let (checked, jumped) = self.with_expr_flags(
+                        |f| f.indexed = false,
+                        |c| {
+                            c.jumps(|c| {
+                                c.operand(
+                                    cond,
+                                    Expectation::Required(Type::BOOL, Origin::Condition),
+                                )
+                                .0
+                            })
+                        },
+                    );
                     self.keep((cond.span, false), Some(Ahead::Cond(checked)), jumped);
                 }
                 let walk = |c: &mut Self, b: &ast::Block| {
@@ -6508,7 +6531,7 @@ impl Checker<'_> {
         }
         let optional = matches!(want.kind(), TypeKind::Optional(_));
         // The value of a safe call is optional: a context that is not cannot meet it.
-        if self.body.safe_call == Some(call.at) && !optional {
+        if self.body.hints.flags.safe_call == Some(call.at) && !optional {
             return Some(false);
         }
         let with: Vec<Type> = (call.bindings.found.iter())
@@ -7481,15 +7504,15 @@ impl Checker<'_> {
     /// Whether `want`, the context of `call`, is known enough to report a result that cannot meet
     /// it. It holds no open variable, or `call` is a safe call. No context that is not optional
     /// meets the optional value of a safe call, whatever its open parts become. Or `call` is the
-    /// late argument of an outer call (`Body::late_argument`), and each open part is an `Any`:
+    /// late argument of an outer call (`ExprFlags::late_argument`), and each open part is an `Any`:
     /// then the result clashed with a known part, as `main` reports (`Two<_, bool>` and
     /// `Two<_, string>`).
     fn known_context(&self, call: &Inference<'_>, want: Type) -> bool {
         let want = self.table.resolve(want);
         !self.table.pick_type(want).holds_infer()
-            || self.body.safe_call == Some(call.at)
+            || self.body.hints.flags.safe_call == Some(call.at)
                 && !matches!(want.kind(), TypeKind::Optional(_) | TypeKind::Infer(_))
-            || self.body.late_argument == Some(call.at)
+            || self.body.hints.flags.late_argument == Some(call.at)
                 && !matches!(want.kind(), TypeKind::Infer(_))
                 && self.table.default_open(want) == want
     }
@@ -7507,7 +7530,7 @@ impl Checker<'_> {
             .collect();
         let ret = sig.ret.map_or(*HOLE, |ret| ret.subst(&with));
         // The result of a safe call is optional (see `Checker::member`).
-        let ty = if self.body.safe_call == Some(call.at) {
+        let ty = if self.body.hints.flags.safe_call == Some(call.at) {
             super::as_optional(ret)
         } else {
             ret
@@ -7912,10 +7935,10 @@ impl Checker<'_> {
             form.clone()
         } else {
             // An argument is not part of the chain that an index ends.
-            let indexed = std::mem::take(&mut self.body.indexed);
-            let ((checked, form, _), jumped) =
-                self.jumps(|c| c.let_value(Unwrap::IfLet, pattern, value));
-            self.body.indexed = indexed;
+            let ((checked, form, _), jumped) = self.with_expr_flags(
+                |f| f.indexed = false,
+                |c| c.jumps(|c| c.let_value(Unwrap::IfLet, pattern, value)),
+            );
             self.keep(
                 (value.span, false),
                 Some(Ahead::Let(checked, form.clone())),
@@ -7967,23 +7990,32 @@ impl Checker<'_> {
         if let Some(rank) = self.with_kept_scope(key, |c| c.rank_value(tail, fit)) {
             return rank;
         }
-        self.body.scopes.push(FxHashMap::default());
+        self.body.state.scopes.push(FxHashMap::default());
         // Neither a pattern's guard nor a statement is part of the chain that an index ends.
-        let indexed = std::mem::take(&mut self.body.indexed);
         let mut so_far = BlockSoFar::default();
-        let (bound, jumped) = self.jumps(|c| {
-            let bound = bind(c);
-            if let Some(block) = block {
-                c.block_statements(block, Expectation::None, &mut so_far, block.stmts.len() - 1);
-            }
-            bound
-        });
-        self.body.indexed = indexed;
+        let (bound, jumped) = self.with_expr_flags(
+            |f| f.indexed = false,
+            |c| {
+                c.jumps(|c| {
+                    let bound = bind(c);
+                    if let Some(block) = block {
+                        c.block_statements(
+                            block,
+                            Expectation::None,
+                            &mut so_far,
+                            block.stmts.len() - 1,
+                        );
+                    }
+                    bound
+                })
+            },
+        );
         // Its place, held before the value's ranking keeps work of its own.
         let index = self.keep((key, true), None, jumped);
         let rank = self.rank_value(tail, fit);
         let scope = self
             .body
+            .state
             .scopes
             .pop()
             .expect("the branch's scope should be open while its value is ranked");
@@ -8005,7 +8037,7 @@ impl Checker<'_> {
         let work = work.take()?;
         // The work did its jump when ranking ran it, and the check that uses it must see that.
         // `|=`, not `=`: the flag of the window may be set already.
-        self.body.invalid_jump |= *jumped;
+        self.body.state.invalid_jump |= *jumped;
         Some((index, work))
     }
 
@@ -8403,9 +8435,8 @@ impl Checker<'_> {
             return type_of(checked);
         }
         // An argument is not part of the chain that an index ends.
-        let indexed = std::mem::take(&mut self.body.indexed);
-        let (checked, jumped) = self.jumps(|c| c.value_as(e, use_));
-        self.body.indexed = indexed;
+        let (checked, jumped) =
+            self.with_expr_flags(|f| f.indexed = false, |c| c.jumps(|c| c.value_as(e, use_)));
         let ty = type_of(&checked);
         self.keep((e.span, false), Some(Ahead::Receiver(checked)), jumped);
         ty
@@ -8737,7 +8768,13 @@ impl Checker<'_> {
         let ast::TypeKind::Name(n) = arg.kind else {
             return false;
         };
-        arg.optional == 0 && self.body.scopes.iter().any(|scope| scope.contains_key(&n))
+        arg.optional == 0
+            && self
+                .body
+                .state
+                .scopes
+                .iter()
+                .any(|scope| scope.contains_key(&n))
             || self.names_no_type(arg)
     }
 

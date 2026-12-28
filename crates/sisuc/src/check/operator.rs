@@ -448,7 +448,7 @@ impl Checker<'_> {
         };
         let (stmts, operands) = self.spill(operands);
         let mut cx = lang::Cx {
-            locals: &mut self.body.locals,
+            locals: &mut self.body.state.locals,
         };
         let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span);
         if matches!(dispatch, Dispatch::Method { .. }) {

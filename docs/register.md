@@ -26,8 +26,8 @@ are GitHub issues.
   one.
 - **The `structure` area of `audit-sisu`** counts each debt row again, and
   finds a row whose count grew.
-- **A field count** in a row ("in N fields", with the struct as the Where
-  cell, such as `check::Body`) is a test:
+- **A field count** in a row ("in N fields", with the struct path as the Where
+  cell) is a test:
   `register_field_counts_should_match_their_structs` in
   `crates/sisuc/tests/architecture.rs` fails when the struct has another
   number of fields.
@@ -50,7 +50,6 @@ are GitHub issues.
 | Problem | Where | Pay before |
 | --- | --- | --- |
 | The five milestone 9 plans were written before the mir. They put closure and weak-field counts in codegen, and do not name ADR 0029. | `docs/superpowers/plans/2026-10-16-milestone-9-part-*.md` (the owner's working plans, not committed) | Milestone 9 part 1 |
-| `Body` holds, in 32 fields, four kinds of state that the checker keeps for different lengths of time: the generic scope, the body, one-shot hints (such as `safe_call`) and span caches. A closure needs a new body inside the outer generic scope. | `check::Body` | Closure checking |
 | Codegen helpers apply the ADR 0029 calling convention a second time after the mir. `abi::{param_types, out_param_types, function_type, split, join}` own how a value crosses a call. `Codegen::declare`, `entry_glue` and `dyn_call` each put the parameters in order again; the thunks that milestone 9 adds are the part that remains. | `codegen::show::show_written`; `codegen::rc::call_written_eq`; `Codegen::declare`; `codegen::any::{entry_glue, dyn_call}` | Milestone 9 thunks |
 | The walk over the parts that a helper visits is written twice. Mono checks the conformances that apply; `calls_written` takes a wider set on purpose. | `Mono::walk`; `conformance::calls_written` | Milestone 9 part 2 |
 | The lexer's layout tracker restates parser positions, and `selfhost/lexer.sisu` copies it. This includes the attribute `;` rules and statement-reset rule (ADR 0055). | `lexer` (`Statements`, `continues_params`, `check_line_start`); `selfhost/lexer.sisu` | Milestone 9 function-type syntax |

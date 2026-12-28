@@ -422,11 +422,11 @@ impl Checker<'_> {
                 return Ok(CheckedPlace::failed(failed));
             }
             // A `mut self` is a place: its write goes back through slot 0.
-            if self.body.self_mode.is_mut() {
+            if self.body.state.self_mode.is_mut() {
                 return Ok(self.place(arg.span, arg, Change::MutArg));
             }
-            if self.body.self_mode.is_move() {
-                let declared = match self.body.owner {
+            if self.body.state.self_mode.is_move() {
+                let declared = match self.body.state.owner {
                     Some(super::unused_names::Owner::Func(func)) => self.signatures[func.0]
                         .self_span
                         .unwrap_or(self.signatures[func.0].span),
@@ -1403,7 +1403,7 @@ impl Checker<'_> {
     fn index_step(&self, e: &tir::Expr) -> Step {
         match &e.kind {
             ExprKind::Int(n) => Step::Literal(*n),
-            ExprKind::Local(id) if !self.body.locals[id.0].mutable => Step::Local(*id),
+            ExprKind::Local(id) if !self.body.state.locals[id.0].mutable => Step::Local(*id),
             _ => Step::Unknown,
         }
     }
@@ -1419,7 +1419,7 @@ impl Checker<'_> {
             | ExprKind::Char(_)
             | ExprKind::Str(_)
             | ExprKind::None => true,
-            ExprKind::Local(id) => !self.body.locals[id.0].mutable,
+            ExprKind::Local(id) => !self.body.state.locals[id.0].mutable,
             _ => false,
         };
         if fixed {
@@ -1564,7 +1564,7 @@ impl Checker<'_> {
         // it. So the call reads the root local. A call with no result keeps the rule that a
         // `mut` argument is a write (`stamp_marked`).
         let unit_dropped =
-            safe_receiver && call_ty == Type::UNIT && self.body.dropped == Some(span);
+            safe_receiver && call_ty == Type::UNIT && self.body.hints.flags.dropped == Some(span);
         if result_ty != Type::UNIT && !unit_dropped {
             for name in parts.iter().filter_map(|part| part.root) {
                 if let Some(binding) = self.lookup(name) {

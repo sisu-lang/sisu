@@ -567,7 +567,7 @@ impl Checker<'_> {
             DeprecatedDecl::Func(id) => {
                 let sig = &self.signatures[id.0];
                 let dep = sig.facts.deprecated.as_ref()?;
-                if self.body.owner == Some(Owner::Func(id)) {
+                if self.body.state.owner == Some(Owner::Func(id)) {
                     return None;
                 }
                 let kind = if sig.self_span.is_some() {

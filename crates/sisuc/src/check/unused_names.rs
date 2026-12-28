@@ -290,7 +290,7 @@ impl Checker<'_> {
             Used::StructField(..) | Used::Const(_) | Used::Interface(_) => false,
         };
         self.reaches_prelude(of_prelude, at);
-        if let Some(from) = self.body.owner {
+        if let Some(from) = self.body.state.owner {
             self.uses.push(Use { from, to, at });
         } else if let Used::Interface(interface) = to {
             // An alias body has no owner, and nothing is dead in it: the interface it names counts
@@ -751,8 +751,8 @@ impl Checker<'_> {
     /// being checked. Only `Display` and `Eq` count (see `shown_types`).
     pub(super) fn record_shown(&mut self, ty: Type, interface: tir::InterfaceId) {
         let counts = interface == self.lang.display || interface == self.lang.eq;
-        if counts && self.body.owner.is_some() {
-            self.read_shown.push((self.body.owner, ty, interface));
+        if counts && self.body.state.owner.is_some() {
+            self.read_shown.push((self.body.state.owner, ty, interface));
         }
     }
 

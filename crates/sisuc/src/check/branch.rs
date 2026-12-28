@@ -95,7 +95,7 @@ impl Checker<'_> {
         else_block: Option<&ast::Block>,
         expected: Expectation,
     ) -> Checked {
-        let dropped = self.body.dropped == Some(span);
+        let dropped = self.body.hints.flags.dropped == Some(span);
         let cond = if let Some((_, Ahead::Cond(checked))) = self.kept(cond.span, false) {
             checked
         } else {
@@ -144,7 +144,7 @@ impl Checker<'_> {
         else_block: Option<&ast::Block>,
         expected: Expectation,
     ) -> Checked {
-        let dropped = self.body.dropped == Some(span);
+        let dropped = self.body.hints.flags.dropped == Some(span);
         // Ranking the `if let` for context may have checked its value (see `rank_value`).
         let (scrutinee, form) =
             if let Some((_, Ahead::Let(checked, form))) = self.kept(value.span, false) {
@@ -210,8 +210,8 @@ impl Checker<'_> {
 
     /// The blocks of the `if` or `if let` at `span`, `then` checking the first, and their type:
     /// `unit` without an `else`; else their join (see `join_blocks`). With `dropped`, no code uses
-    /// the value (see `Body::dropped`). `head_failed` says that the condition or the value of an
-    /// `if let` failed (see `join_blocks`).
+    /// the value (see `ExprFlags::dropped`). `head_failed` says that the condition or the value of
+    /// an `if let` failed (see `join_blocks`).
     fn branches(
         &mut self,
         span: Span,
@@ -222,7 +222,7 @@ impl Checker<'_> {
     ) -> (CheckedBlock, Option<CheckedBlock>, Result<Type, Poisoned>) {
         let Some(else_block) = else_block else {
             // Without an `else`, no code uses the value of the `then` block.
-            self.body.dropped = Some(then_block.span);
+            self.body.hints.flags.dropped = Some(then_block.span);
             return (then(self, Expectation::None), None, Ok(Type::UNIT));
         };
         let inner = self.branches_expect(expected);
@@ -278,9 +278,9 @@ impl Checker<'_> {
         if self.ambiguous_methods.is_empty()
             || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
         {
-            self.body.dropped = dropped.then_some(then_block.span);
+            self.body.hints.flags.dropped = dropped.then_some(then_block.span);
             let first = then(self, member_exp);
-            self.body.dropped = dropped.then_some(else_block.span);
+            self.body.hints.flags.dropped = dropped.then_some(else_block.span);
             let other = self.block(else_block, member_exp);
             return (first, other);
         }
@@ -304,45 +304,45 @@ impl Checker<'_> {
         self.ranked(|c| {
             let then_wait = c.block_pick_wait(then_block, bind_then);
             if then_wait == PickWait::Ready {
-                c.body.dropped = dropped.then_some(then_block.span);
+                c.body.hints.flags.dropped = dropped.then_some(then_block.span);
                 let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
                 let else_wait = c.block_pick_wait(else_block, |_| None);
                 if else_wait == PickWait::Ready {
-                    c.body.dropped = dropped.then_some(else_block.span);
+                    c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
                     (first, other)
                 } else {
                     let (first, early) = pick_from(c, first, value_span(then_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (else_block.span, ty, allow));
-                    c.body.dropped = dropped.then_some(else_block.span);
+                    c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(guide, |c| c.block(else_block, wait_exp));
                     (first, other)
                 }
             } else {
                 let else_wait = c.block_pick_wait(else_block, |_| None);
                 if else_wait < then_wait {
-                    c.body.dropped = dropped.then_some(else_block.span);
+                    c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
                     let (other, early) = pick_from(c, other, value_span(else_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (then_block.span, ty, allow));
-                    c.body.dropped = dropped.then_some(then_block.span);
+                    c.body.hints.flags.dropped = dropped.then_some(then_block.span);
                     let first = c.with_pick_guide(guide, |c| then(c, wait_exp));
                     (first, other)
                 } else if then_wait == PickWait::SelfSettling {
-                    c.body.dropped = dropped.then_some(then_block.span);
+                    c.body.hints.flags.dropped = dropped.then_some(then_block.span);
                     let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
                     let (first, early) = pick_from(c, first, value_span(then_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (else_block.span, ty, allow));
-                    c.body.dropped = dropped.then_some(else_block.span);
+                    c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(guide, |c| c.block(else_block, wait_exp));
                     (first, other)
                 } else {
-                    c.body.dropped = dropped.then_some(then_block.span);
+                    c.body.hints.flags.dropped = dropped.then_some(then_block.span);
                     let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
-                    c.body.dropped = dropped.then_some(else_block.span);
+                    c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
                     (first, other)
                 }
@@ -390,10 +390,10 @@ impl Checker<'_> {
     /// The join of the values of `blocks`, the branches of an `if` or the arms of a `match`, whose
     /// values are at `spans`: `join_form` with the `form`, its `heading` and the name `binding` of
     /// the `let` it is the value of. With `dropped`, no code uses the value (see
-    /// `Body::dropped_join`). Under `Member` it is a nested join, which has no type of its own:
-    /// its branches are members of the join around it, which settles them. With `head_failed`, a
-    /// failed condition or scrutinee makes the nested join a poisoned member, which the join around
-    /// it does not settle. So its branches join by themselves in a failed context, and their
+    /// `ExprFlags::dropped_join`). Under `Member` it is a nested join, which has no type of its
+    /// own: its branches are members of the join around it, which settles them. With `head_failed`,
+    /// a failed condition or scrutinee makes the nested join a poisoned member, which the join
+    /// around it does not settle. So its branches join by themselves in a failed context, and their
     /// conflict is reported. Its type is not closed: a literal keeps an open type, which the
     /// poison silences, and the join around it gives no report for it (ADR 0049). A join with no
     /// type to meet closes its open variables (see `close_join`). A join of `never` branches of
@@ -451,10 +451,10 @@ impl Checker<'_> {
                 Ok(Type::NEVER)
             } else if head_failed {
                 let mut members = whole_members(values, spans);
-                let outer = std::mem::replace(&mut self.body.dropped_join, dropped);
-                let ty =
-                    self.join_form(form, heading, &mut members, Expectation::Poisoned, binding);
-                self.body.dropped_join = outer;
+                let ty = self.with_expr_flags(
+                    |f| f.dropped_join = dropped,
+                    |c| c.join_form(form, heading, &mut members, Expectation::Poisoned, binding),
+                );
                 ty.map_err(Some)
             } else if values.iter().all(Result::is_ok)
                 && matches!(form, JoinForm::Array)
@@ -464,9 +464,10 @@ impl Checker<'_> {
                 // positions from the join around the array. So the elements join now, and their
                 // type stays open for that join.
                 let mut members = whole_members(values, spans);
-                let outer = std::mem::replace(&mut self.body.dropped_join, dropped);
-                let ty = self.join_form(form, heading, &mut members, Expectation::None, binding);
-                self.body.dropped_join = outer;
+                let ty = self.with_expr_flags(
+                    |f| f.dropped_join = dropped,
+                    |c| c.join_form(form, heading, &mut members, Expectation::None, binding),
+                );
                 ty.map_err(Some)
             } else if values.iter().all(Result::is_ok) {
                 Ok(self.table.fresh(Kind::Any, heading.whole))
@@ -507,9 +508,10 @@ impl Checker<'_> {
                 }
                 _ => expected,
             };
-            let outer = std::mem::replace(&mut self.body.dropped_join, dropped);
-            let ty = self.join_form(form, heading, &mut members, expected, binding);
-            self.body.dropped_join = outer;
+            let ty = self.with_expr_flags(
+                |f| f.dropped_join = dropped,
+                |c| c.join_form(form, heading, &mut members, expected, binding),
+            );
             ty.map_err(Some)
         };
         let ty = ty.map_err(|p| {

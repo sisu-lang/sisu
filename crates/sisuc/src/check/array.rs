@@ -460,28 +460,35 @@ impl Checker<'_> {
         if let ast::ExprKind::Range(range) = &index.kind {
             return self.range_index(span, base, range);
         }
-        let outer = std::mem::replace(&mut self.body.indexed, true);
-        let checked = self.value_as(base, self.chain_use());
-        // An optional array is reported, and its element goes on typed, but no code reads it.
-        let optional = type_of(&checked).is_some_and(is_optional_array);
-        self.body.indexed = outer;
+        let (checked, optional) = self.with_expr_flags(
+            |f| f.indexed = true,
+            |c| {
+                let checked = c.value_as(base, c.chain_use());
+                // An optional array is reported, and its element goes on typed, but no code reads
+                // it.
+                let optional = type_of(&checked).is_some_and(is_optional_array);
+                (checked, optional)
+            },
+        );
         let (element, report) = self.element(
             base,
             (type_of(&checked), checked.is_err()),
             IndexUsage::Read,
         );
         // The index is not part of the chain that it ends.
-        self.body.indexed = false;
-        let chain = std::mem::take(&mut self.body.write_chain);
         // A base with no element, such as a string, takes no `i64` index either.
         let origin = if element.is_some() {
             Origin::Index
         } else {
             Origin::None
         };
-        let (index, mismatched) = self.operand(index, Expectation::Required(Type::I64, origin));
-        self.body.indexed = outer;
-        self.body.write_chain = chain;
+        let (index, mismatched) = self.with_expr_flags(
+            |f| {
+                f.indexed = false;
+                f.write_chain = None;
+            },
+            |c| c.operand(index, Expectation::Required(Type::I64, origin)),
+        );
         match (checked, index, element) {
             (Ok(base), Ok(index), Some(element)) if !optional => {
                 Ok(self.index_expr(span, element, base, index))
@@ -533,7 +540,7 @@ impl Checker<'_> {
             TypeKind::Optional(payload) if matches!(payload.kind(), TypeKind::Array(_)) => {
                 let element = optional_element(ty);
                 let target_elem = element.map(|e| {
-                    if self.body.indexed {
+                    if self.body.hints.flags.indexed {
                         indexed_leaf(e)
                     } else {
                         innermost(e)
@@ -543,6 +550,8 @@ impl Checker<'_> {
                 // write through `?.`, and an unwrap gives a copy.
                 let on_struct = self
                     .body
+                    .hints
+                    .flags
                     .write_chain
                     .is_some_and(|(_, change)| match change {
                         Change::Receiver(_, true) => target_elem.is_some_and(|e| {
