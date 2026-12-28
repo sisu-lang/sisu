@@ -135,7 +135,7 @@ impl Checker<'_> {
         let bounds = requirement.bounds.clone();
         let mut owner = vec![ty];
         owner.extend_from_slice(iargs.get());
-        Checker::stamp_mut_params(args, &requirement.modes, &mut self.body.mut_values);
+        Checker::stamp_mut_params(args, &requirement.modes, &mut self.body.memos.mut_values);
         if params.len() != args.len() {
             let fixed = self.counted_result(ret, &declared, &owner, &bounds, site);
             return self.wrong_count(span, name, params.len(), args, fixed);
@@ -212,7 +212,7 @@ impl Checker<'_> {
     fn stamp_candidates(&mut self, found: &[Required], args: &[ast::Arg]) {
         for one in found {
             let modes = &self.interfaces[one.interface.0].requirements[one.method].modes;
-            Checker::stamp_mut_params(args, modes, &mut self.body.mut_values);
+            Checker::stamp_mut_params(args, modes, &mut self.body.memos.mut_values);
         }
     }
 

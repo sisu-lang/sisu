@@ -378,7 +378,7 @@ impl Checker<'_> {
     pub(super) fn is_push_place(&mut self, e: &ast::Expr) -> bool {
         // A receiver checked ahead of its turn is a value already.
         (is_place(e) || self.is_self_place(e))
-            && !self.body.ahead_at.contains_key(&(e.span, false))
+            && !self.body.memos.ahead_at.contains_key(&(e.span, false))
             && self.rooted(e)
     }
 
@@ -387,14 +387,15 @@ impl Checker<'_> {
     pub(super) fn is_self_place(&self, e: &ast::Expr) -> bool {
         matches!(e.kind, ast::ExprKind::SelfValue)
             && matches!(
-                self.body.self_type.known().map(Type::kind),
+                self.body.types.self_type.known().map(Type::kind),
                 Some(TypeKind::Struct(..) | TypeKind::Enum(..))
             )
     }
 
     /// Whether the call of `method` on `receiver` checks its receiver as a place, which waits for
-    /// the call in `body.pushed`: a `push`, or a method that shares its name with a `mut self`
-    /// method. When a `?.` call resolves to a plain method, `member_of` reads the parked place.
+    /// the call in `body.hints.pushed`: a `push`, or a method that shares its name with a
+    /// `mut self` method. When a `?.` call resolves to a plain method, `member_of` reads the parked
+    /// place.
     pub(super) fn parks_receiver(
         &mut self,
         receiver: &ast::Expr,
@@ -408,7 +409,7 @@ impl Checker<'_> {
     }
 
     /// Whether `receiver.method(..)` skips generic ranking. Returns true for a parked receiver, or
-    /// for a `mut self` call after `?.` that checks under `Body::write_chain`.
+    /// for a `mut self` call after `?.` that checks under `ExprFlags::write_chain`.
     pub(super) fn skips_ranking(
         &mut self,
         receiver: &ast::Expr,
@@ -420,7 +421,7 @@ impl Checker<'_> {
     }
 
     /// Whether `receiver.method(..)` calls a `mut self` method after a `?.` with a walked root.
-    /// When true, `value_kept` checks `receiver` under `Body::write_chain`.
+    /// When true, `value_kept` checks `receiver` under `ExprFlags::write_chain`.
     pub(super) fn chain_mut_self_call(&mut self, receiver: &ast::Expr, method: Symbol) -> bool {
         if !self.mut_self_names.contains(&method)
             || first_safe(receiver).is_none()
@@ -482,8 +483,8 @@ impl Checker<'_> {
         }
     }
 
-    /// The receiver of a `push`, checked once as a place. The place waits in `body.pushed` for
-    /// `push`, or for the method lookup that finds the receiver is no array. The result is the
+    /// The receiver of a `push`, checked once as a place. The place waits in `body.hints.pushed`
+    /// for `push`, or for the method lookup that finds the receiver is no array. The result is the
     /// value the place holds, which owns the operands of the place.
     ///
     /// A call of a mutating method counts as a change of the place as soon as the receiver is
@@ -517,8 +518,8 @@ impl Checker<'_> {
     }
 
     /// The receiver of a call of `method`, a name that a `mut self` method has, checked once as a
-    /// place. The place waits in `body.pushed` for the call to find the method. Nothing is stamped
-    /// yet: a plain method only reads its receiver.
+    /// place. The place waits in `body.hints.pushed` for the call to find the method. Nothing is
+    /// stamped yet: a plain method only reads its receiver.
     pub(super) fn receiver_place(
         &mut self,
         receiver: &ast::Expr,
@@ -547,9 +548,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Keeps `place`, the place of `receiver`, in `body.pushed`, and gives the value it holds,
-    /// which owns the operands of the place. When `defer_guard` is true, a guarded place stays on
-    /// `place.path` behind a placeholder so `SafeMethod::ReadParked` reads and wraps it cleanly.
+    /// Keeps `place`, the place of `receiver`, in `body.hints.pushed`, and gives the value it
+    /// holds, which owns the operands of the place. When `defer_guard` is true, a guarded place
+    /// stays on `place.path` behind a placeholder so `SafeMethod::ReadParked` reads and wraps it
+    /// cleanly.
     fn park(
         &mut self,
         receiver: &ast::Expr,
@@ -588,13 +590,13 @@ impl Checker<'_> {
                     .expect("a place with no path or type should have failed"),
             )),
         };
-        self.body.pushed = Some((receiver.span, place));
+        self.body.hints.pushed = Some((receiver.span, place));
         read
     }
 
     /// Takes the place that `push_receiver` checked for `receiver`.
     pub(super) fn take_pushed(&mut self, receiver: &ast::Expr) -> Option<CheckedPlace> {
-        let (at, place) = self.body.pushed.take()?;
+        let (at, place) = self.body.hints.pushed.take()?;
         (at == receiver.span).then_some(place)
     }
 
@@ -610,16 +612,17 @@ impl Checker<'_> {
     /// Takes the place that `park` kept for `receiver`, if it kept one. A place kept for another
     /// receiver stays.
     pub(super) fn take_parked(&mut self, receiver: &ast::Expr) -> Option<CheckedPlace> {
-        let (at, _) = self.body.pushed.as_ref()?;
+        let (at, _) = self.body.hints.pushed.as_ref()?;
         if *at != receiver.span {
             return None;
         }
-        self.body.pushed.take().map(|(_, place)| place)
+        self.body.hints.pushed.take().map(|(_, place)| place)
     }
 
     /// Whether the `?.` on the place that `push_receiver` checked makes its value optional.
     fn pushed_guarded(&self) -> bool {
         self.body
+            .hints
             .pushed
             .as_ref()
             .is_some_and(|(_, place)| place.has_some())
@@ -649,7 +652,7 @@ impl Checker<'_> {
             && let Ok(expr) = &read
         {
             // A temporary non-array receiver has no `path` for `ReadParked` to mark field reads.
-            if let Some((_, place)) = &self.body.pushed
+            if let Some((_, place)) = &self.body.hints.pushed
                 && place.path.is_none()
             {
                 self.read_pushed(expr, receiver);
@@ -1068,10 +1071,10 @@ impl Checker<'_> {
         );
         if let ast::ExprKind::Name(name) = target.kind {
             // The target is checked as a value only to give its value back to it: no read.
-            let outer = self.body.quiet.replace(target.span);
-            let result = self.compound_assign_name(span, (op, op_span), (target, name), value);
-            self.body.quiet = outer;
-            return result;
+            return self.with_expr_flags(
+                |f| f.quiet = Some(target.span),
+                |c| c.compound_assign_name(span, (op, op_span), (target, name), value),
+            );
         }
         let place = self.place(span, target, Change::Assign);
         let Some(ty) = place.ty else {
@@ -1115,7 +1118,7 @@ impl Checker<'_> {
                     // operand in the same path moves it.
                     if last_move.is_none_or(|lm| i >= lm)
                         && let ExprKind::Local(l) = init.kind
-                        && !self.body.locals[l.0].mutable
+                        && !self.body.state.locals[l.0].mutable
                     {
                         return (l, init.ty, init.span);
                     }
@@ -1405,8 +1408,8 @@ impl Checker<'_> {
 
     /// Counts a write, and gives the stamp to put on what it writes.
     fn write_stamp(&mut self) -> u32 {
-        self.body.writes += 1;
-        self.body.writes
+        self.body.state.writes += 1;
+        self.body.state.writes
     }
 
     /// Stamps the binding, or `self`, at the root of `base`, the base of a written field, which
@@ -1419,7 +1422,7 @@ impl Checker<'_> {
                     b.written = stamp;
                 }
             }
-            ast::ExprKind::SelfValue => self.body.self_written = self.write_stamp(),
+            ast::ExprKind::SelfValue => self.body.state.self_written = self.write_stamp(),
             _ => {}
         }
     }
@@ -1462,7 +1465,13 @@ impl Checker<'_> {
             };
             if typo {
                 // The name may have meant any open binding; none of them warns as unassigned.
-                for b in self.body.scopes.iter_mut().flat_map(|s| s.values_mut()) {
+                for b in self
+                    .body
+                    .state
+                    .scopes
+                    .iter_mut()
+                    .flat_map(|s| s.values_mut())
+                {
                     b.reassigned = true;
                 }
             }
@@ -1504,12 +1513,12 @@ impl Checker<'_> {
     /// and for a `mut` argument, which `mut_place` sends only for a `mut self`. A `push` and a
     /// call stamp it at the call.
     fn self_place(&mut self, span: Span, target: &ast::Expr, change: Change) -> CheckedPlace {
-        let Some(ty) = self.body.self_type.known() else {
+        let Some(ty) = self.body.types.self_type.known() else {
             // Outside a method, or in a block that failed: the value reports it.
             let failed = self.expr(target, Expectation::None).err();
             return CheckedPlace::failed(failed.map(|failed| failed.reported()));
         };
-        let (held, reported) = if self.body.self_mode.is_mut() {
+        let (held, reported) = if self.body.state.self_mode.is_mut() {
             if !change.holds() {
                 self.stamp_root(target);
             }
@@ -1539,10 +1548,10 @@ impl Checker<'_> {
     /// How the plain `self` or `move self` of this method can change: by taking `mut self`,
     /// unless a plain `self` requirement binds the method or the method takes `move self`.
     pub(super) fn self_take(&self) -> SelfTake {
-        if self.body.self_mode.is_move() {
+        if self.body.state.self_mode.is_move() {
             return SelfTake::MoveSelf;
         }
-        match self.body.owner {
+        match self.body.state.owner {
             Some(Owner::Func(func)) if !self.plain_self_requirement.contains(&func) => {
                 (self.signatures[func.0].self_span).map_or(SelfTake::Copy, SelfTake::Fix)
             }
@@ -1552,8 +1561,8 @@ impl Checker<'_> {
 
     /// Why the plain `self` or `move self` of this method cannot change.
     pub(super) fn struct_self(&self) -> Immutable {
-        if self.body.self_mode.is_move() {
-            let declared = match self.body.owner {
+        if self.body.state.self_mode.is_move() {
+            let declared = match self.body.state.owner {
                 Some(Owner::Func(func)) => self.signatures[func.0]
                     .self_span
                     .unwrap_or(self.signatures[func.0].span),
@@ -1612,6 +1621,10 @@ impl Checker<'_> {
 
     /// The place `target` names, which `span` changes as `change` says: `Element` when it is the
     /// base of an index, so the write replaces an element of it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the index arm keeps base, element, and index checks together under with_expr_flags"
+    )]
     pub(super) fn place(&mut self, span: Span, target: &ast::Expr, change: Change) -> CheckedPlace {
         match &target.kind {
             &ast::ExprKind::Name(name) => self.name_place(span, target, name, change),
@@ -1624,42 +1637,52 @@ impl Checker<'_> {
                     Change::Push(..) | Change::MutArg | Change::Receiver(..) => change,
                     Change::Assign | Change::Element | Change::Field => Change::Element,
                 };
-                let outer = std::mem::replace(&mut self.body.indexed, true);
-                let mut inner = self.place(span, base, inner_change);
-                // The array of an optional array is no place, but its element has a type.
-                let optional = inner.value_ty().filter(|&ty| is_optional_array(ty));
-                // A root that failed or cannot change has no write to help with.
-                let usage = change.index_usage(inner.reported.is_none() && inner.writable);
-                let elem = optional.and_then(optional_element);
-                let (element, element_report) = match (optional, elem) {
-                    (Some(_), Some(e))
-                        if matches!(change, Change::Push(..))
-                            && inner.held.is_some()
-                            && inner.has_some()
-                            && (matches!(payload(e).kind(), TypeKind::Array(_))
-                                || self.finds_mut_self(innermost(e), Symbol::intern("push"))) =>
-                    {
-                        let d = inner.held.take().expect("the guard should hold a report");
-                        let reported = self.error(d);
-                        (Some(e), Some(reported))
-                    }
-                    (Some(_), elem) => {
-                        let reported = self.optional_array_target(base, &inner);
-                        (elem, Some(reported))
-                    }
-                    (None, _) => self.element(base, (inner.value_ty(), false), usage),
-                };
-                // The index is not part of the chain that it ends.
-                self.body.indexed = false;
+                let (inner, optional, element, element_report) = self.with_expr_flags(
+                    |f| f.indexed = true,
+                    |c| {
+                        let mut inner = c.place(span, base, inner_change);
+                        // The array of an optional array is no place, but its element has a type.
+                        let optional = inner.value_ty().filter(|&ty| is_optional_array(ty));
+                        // A root that failed or cannot change has no write to help with.
+                        let usage = change.index_usage(inner.reported.is_none() && inner.writable);
+                        let elem = optional.and_then(optional_element);
+                        let (element, element_report) = match (optional, elem) {
+                            (Some(_), Some(e))
+                                if matches!(change, Change::Push(..))
+                                    && inner.held.is_some()
+                                    && inner.has_some()
+                                    && (matches!(payload(e).kind(), TypeKind::Array(_))
+                                        || c.finds_mut_self(
+                                            innermost(e),
+                                            Symbol::intern("push"),
+                                        )) =>
+                            {
+                                let d = inner.held.take().expect("the guard should hold a report");
+                                let reported = c.error(d);
+                                (Some(e), Some(reported))
+                            }
+                            (Some(_), elem) => {
+                                let reported = c.optional_array_target(base, &inner);
+                                (elem, Some(reported))
+                            }
+                            (None, _) => c.element(base, (inner.value_ty(), false), usage),
+                        };
+                        (inner, optional, element, element_report)
+                    },
+                );
                 // A base with no element, such as a string, takes no `i64` index either.
                 let origin = if element.is_some() {
                     Origin::PlaceIndex
                 } else {
                     Origin::None
                 };
-                let (index, mismatched) =
-                    self.operand(index, Expectation::Required(Type::I64, origin));
-                self.body.indexed = outer;
+                let (index, mismatched) = self.with_expr_flags(
+                    |f| {
+                        // The index is not part of the chain that it ends.
+                        f.indexed = false;
+                    },
+                    |c| c.operand(index, Expectation::Required(Type::I64, origin)),
+                );
                 let reported = (inner.reported.or(element_report))
                     .or_else(|| index.as_ref().err().map(Poisoned::reported));
                 let index = index.ok();
@@ -1734,21 +1757,22 @@ impl Checker<'_> {
         let root = place_root(base);
         // The base of a `mut` argument is checked as the base of an index is: a `?.` fix
         // there leads to a path that is no place (E0170).
-        let indexed = self.body.indexed || change == Change::MutArg;
+        let indexed = self.body.hints.flags.indexed || change == Change::MutArg;
         // The root name is no read until the path says whether the write reads it.
         let quiet = match root.kind {
             ast::ExprKind::Name(_) => Some(root.span),
-            _ => self.body.quiet,
+            _ => self.body.hints.flags.quiet,
         };
         // The base of a receiver whose call only reads it is read as any value is.
         let chain = change.writes().then_some((span, change));
-        let outer = (
-            std::mem::replace(&mut self.body.indexed, indexed),
-            std::mem::replace(&mut self.body.quiet, quiet),
-            std::mem::replace(&mut self.body.write_chain, chain),
+        let checked = self.with_expr_flags(
+            |f| {
+                f.indexed = indexed;
+                f.quiet = quiet;
+                f.write_chain = chain;
+            },
+            |c| c.value_as(base, Use::of_change(change)),
         );
-        let checked = self.value_as(base, Use::of_change(change));
-        (self.body.indexed, self.body.quiet, self.body.write_chain) = outer;
         // A `?.` on a base that failed, such as the `?.` of a write before it, reports nothing
         // more.
         if (!safe || checked.is_err())
@@ -1926,7 +1950,7 @@ impl Checker<'_> {
                 (named.writable, named.held, named.refused, named.reported)
             }
             // The `self` of a `mut self` method can change.
-            _ if self.body.self_mode.is_mut() => (true, None, None, None),
+            _ if self.body.state.self_mode.is_mut() => (true, None, None, None),
             _ => {
                 let cause = self.struct_self();
                 if change == Change::MutArg {
@@ -2052,7 +2076,7 @@ impl Checker<'_> {
                 && !has_mut_push
                 && !ty.is_some_and(|t| {
                     matches!(super::payload(t).kind(), TypeKind::Array(elem)
-                        if !self.body.indexed
+                        if !self.body.hints.flags.indexed
                             || matches!(super::payload(elem).kind(), TypeKind::Array(_)))
                 }));
         if keep_guarded {
@@ -2119,7 +2143,7 @@ impl Checker<'_> {
                 let named = self.name_place(span, root, root_name, written);
                 (named.writable, named.held, named.refused, named.reported)
             }
-            _ if self.body.self_mode.is_mut() => (true, None, None, None),
+            _ if self.body.state.self_mode.is_mut() => (true, None, None, None),
             _ => {
                 let cause = self.struct_self();
                 let (held, forbidden) = self.forbid(written, "self".to_string(), span, cause);
@@ -2193,8 +2217,8 @@ impl Checker<'_> {
         // `struct_root` finds no root for the `self` of an enum: take it here for both kinds.
         let receiver = receiver.filter(|r| !matches!(r.kind, ast::ExprKind::SelfValue));
         let Some(receiver) = receiver else {
-            self.body.self_written = self.write_stamp();
-            return self.body.self_mode.is_mut();
+            self.body.state.self_written = self.write_stamp();
+            return self.body.state.self_mode.is_mut();
         };
         // A root that `struct_root` does not find, such as a call or a slice, is a temporary.
         let rooted = !matches!(self.struct_root(receiver), StructRoot::Other);
@@ -2215,8 +2239,8 @@ impl Checker<'_> {
             }
             StructRoot::SelfValue => {
                 // As the binding above is reassigned: W0002 of `mut self` must not warn here.
-                self.body.self_written = self.write_stamp();
-                (!self.body.self_mode.is_mut()).then(|| self.struct_self())
+                self.body.state.self_written = self.write_stamp();
+                (!self.body.state.self_mode.is_mut()).then(|| self.struct_self())
             }
             StructRoot::Other => None,
         }
@@ -2232,7 +2256,7 @@ impl Checker<'_> {
             StructRoot::Binding(root) => (root, binding_cause(self.binding(root)?)),
             StructRoot::SelfValue => (
                 Symbol::intern("self"),
-                (!self.body.self_mode.is_mut()).then(|| self.struct_self()),
+                (!self.body.state.self_mode.is_mut()).then(|| self.struct_self()),
             ),
             StructRoot::Other => return None,
         };
@@ -2281,7 +2305,7 @@ impl Checker<'_> {
                 }
             }
             // `self` has no binding: its stamp is what W0002 of a `mut self` reads.
-            ast::ExprKind::SelfValue => self.body.self_written = self.write_stamp(),
+            ast::ExprKind::SelfValue => self.body.state.self_written = self.write_stamp(),
             _ => {}
         }
     }
@@ -2339,7 +2363,7 @@ impl Checker<'_> {
             &ast::ExprKind::Name(name) => (self.binding(name).and_then(|b| b.ty))
                 .map(|ty| (StructRoot::Binding(name), self.resolve_local(ty)))
                 .ok_or(WalkStop::Undecided),
-            ast::ExprKind::SelfValue => match self.body.self_type.known() {
+            ast::ExprKind::SelfValue => match self.body.types.self_type.known() {
                 Some(ty) if is_struct(ty) => Ok((StructRoot::SelfValue, ty)),
                 _ => Err(WalkStop::Undecided),
             },

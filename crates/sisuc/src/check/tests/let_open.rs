@@ -26,7 +26,7 @@ fn let_without_a_type_should_keep_its_roots_open_across_non_settling_reads() {
         t.body.clone()
     };
     with_params(src, "", |c, _| {
-        c.body.scopes.push(FxHashMap::default());
+        c.body.state.scopes.push(FxHashMap::default());
         let mut so_far = BlockSoFar::default();
         // GIVEN the two `let`s without a type, checked
         c.block_statements(&block, Expectation::None, &mut so_far, 2);

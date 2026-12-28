@@ -1666,6 +1666,40 @@ fn unused_mut_self_fix_should_be_unsafe_when_a_call_needs_the_mut() {
     }
 }
 
+/// GIVEN a `unit`-returning `mut self` method `add(mut self, x: i64)` that updates `self.n`.
+/// WHEN a `?.` call passes a plain, `if`, `match`, or `loop` argument in a dropped statement.
+/// THEN `sisu check` reports no errors and reports W0014 on the unused receiver.
+#[test]
+fn safe_unit_call_with_branched_argument_should_report_unused_variable() {
+    judge_unused();
+    let def = "struct T {\n    n: i64\n    fn add(mut self, x: i64) { self.n += x }\n}\n";
+    let rows = [
+        ("plain argument", "o?.add(2)"),
+        ("if argument", "o?.add(if c { 1 } else { 2 })"),
+        (
+            "match argument",
+            "o?.add(match c { true => 1; false => 2 })",
+        ),
+        ("loop argument", "o?.add(loop { break 1 })"),
+    ];
+    for (row, call) in rows {
+        let src = format!(
+            "{def}fn f(c: bool) {{\n    let mut o: T? = Some(T(n: 0))\n    {call}\n}}\nfn main() {{ f(true) }}\n"
+        );
+        let (_, ds) = checked(&src);
+        assert!(
+            !ds.iter().any(|d| d.code().severity() == Severity::Error),
+            "row `{row}`: unexpected error: {ds:?}"
+        );
+        assert!(
+            ds.iter().any(
+                |d| d.code() == UnusedVariable && &src[d.span().start()..d.span().end()] == "o"
+            ),
+            "row `{row}`: expected W0014 at `o`: {ds:?}"
+        );
+    }
+}
+
 /// GIVEN `extend<T> G<T>: K { fn add(mut self) {} }`, a `struct T` whose `f` does `self = T(n: 9)`,
 /// and one whose `f` loops with `self = T(n: self.n + 1)`. WHEN `sisu check` runs on each. THEN
 /// no row has W0002, and the loop has no W0011: a write of `self` counts as a change.

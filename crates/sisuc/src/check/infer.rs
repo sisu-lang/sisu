@@ -1263,7 +1263,7 @@ pub(super) struct Snapshot {
     final_unions: usize,
 }
 
-/// Paired mark for `Table` and `body.candidate_bounds`.
+/// Paired mark for `Table` and `body.hints.candidate_bounds`.
 #[derive(Clone, Copy)]
 #[must_use = "a candidate snapshot should be kept or rolled back"]
 pub(super) struct CandidateMark {
@@ -5858,7 +5858,7 @@ fn sort_work_by_origin_start(work: &mut Vec<(Type, LiteralOrigin)>) {
 /// A checked result whose types the write-back puts in place: each open `Int` is `i64`, and each
 /// `Any` set that no type reached is E0050.
 pub(super) trait WriteBack {
-    /// Whether this result owns locals in `Checker::body.locals` that write-back must walk.
+    /// Whether this result owns locals in `BodyState::locals` that write-back must walk.
     fn walks_locals(&self) -> bool {
         false
     }
@@ -6865,25 +6865,25 @@ impl Checker<'_> {
         true
     }
 
-    /// Paired snapshot of `self.table` and `self.body.candidate_bounds` for speculative candidate
-    /// checks that can reach `open_wrap_if_needed`.
+    /// Paired snapshot of `self.table` and `self.body.hints.candidate_bounds` for speculative
+    /// candidate checks that can reach `open_wrap_if_needed`.
     pub(super) fn candidate_snapshot(&self) -> CandidateMark {
         CandidateMark {
             table: self.table.snapshot(),
-            bounds: self.body.candidate_bounds.len(),
+            bounds: self.body.hints.candidate_bounds.len(),
         }
     }
 
     /// Keeps table bindings from `mark` while dropping speculative `candidate_bounds` pushed since.
     pub(super) fn keep_candidate(&mut self, mark: CandidateMark) {
         self.keep_snapshot(mark.table);
-        self.body.candidate_bounds.truncate(mark.bounds);
+        self.body.hints.candidate_bounds.truncate(mark.bounds);
     }
 
-    /// Rolls back both `self.table` and `self.body.candidate_bounds` to `mark`.
+    /// Rolls back both `self.table` and `self.body.hints.candidate_bounds` to `mark`.
     pub(super) fn rollback_candidate(&mut self, mark: CandidateMark) {
         self.table.rollback(mark.table);
-        self.body.candidate_bounds.truncate(mark.bounds);
+        self.body.hints.candidate_bounds.truncate(mark.bounds);
     }
 
     /// Whether each bound that became ready since `snapshot`, which is open, holds. It reports
@@ -8153,7 +8153,7 @@ mod tests {
         let n_span = nth(src, "n", 1);
         let v_span = nth(src, "v", 0);
         with_checker(src, |c| {
-            c.body.scopes.push(FxHashMap::default());
+            c.body.state.scopes.push(FxHashMap::default());
             let any_n = declare_open(c, "n", |t| t.fresh(Kind::Any, n_span), true, n_span);
             let mut any_v = Type::UNIT;
             declare_open(
@@ -8210,7 +8210,7 @@ mod tests {
         };
         let span = Span::new(0, 1);
         with_checker(src, |c| {
-            c.body.scopes.push(FxHashMap::default());
+            c.body.state.scopes.push(FxHashMap::default());
             declare_open(c, "c", |_| Type::BOOL, false, span);
             let mark = c.table.enter_close();
             let local_a = c.table.fresh(Kind::Any, span);
@@ -8303,7 +8303,7 @@ mod tests {
         };
         let span = Span::new(0, 1);
         with_checker(src, |c| {
-            c.body.scopes.push(FxHashMap::default());
+            c.body.state.scopes.push(FxHashMap::default());
             declare_open(c, "c", |_| Type::BOOL, false, span);
             let mut any_v = Type::UNIT;
             let mut any_v2 = Type::UNIT;
@@ -8387,8 +8387,8 @@ mod tests {
         };
         let span = Span::new(0, 1);
         with_checker(src, |c| {
-            c.body.scopes.push(FxHashMap::default());
-            c.body.ret = Some(Type::UNIT);
+            c.body.state.scopes.push(FxHashMap::default());
+            c.body.state.ret = Some(Type::UNIT);
             // Insert unmarked `Int` roots so the scrutinees mimic stage-2 open expressions.
             let mark = c.table.enter_close();
             let for_int = c.table.fresh(Kind::Int, span);
@@ -8468,7 +8468,7 @@ mod tests {
         };
         let span = Span::new(0, 1);
         with_checker(src, |c| {
-            c.body.scopes.push(FxHashMap::default());
+            c.body.state.scopes.push(FxHashMap::default());
             declare_open(c, "c", |_| Type::BOOL, false, span);
             let any_v1 = declare_any_array(c, "v1", false, span);
             let any_v2 = declare_any_array(c, "v2", false, span);
@@ -8517,7 +8517,10 @@ mod tests {
                 None,
                 Expectation::None,
             );
-            c.body.loops.push(super::super::LoopContext::Body(frame));
+            c.body
+                .state
+                .loops
+                .push(super::super::LoopContext::Body(frame));
             let third = ast::Block {
                 stmts: vec![main.body.stmts[2].clone()],
                 span: main.body.stmts[2].span,
@@ -8527,7 +8530,7 @@ mod tests {
                 !c.table.closed_int(any_v3),
                 "break statement should keep its local Int open until loop_expr finishes"
             );
-            let Some(super::super::LoopContext::Body(frame)) = c.body.loops.pop() else {
+            let Some(super::super::LoopContext::Body(frame)) = c.body.state.loops.pop() else {
                 panic!("the test loop frame should sit on the stack");
             };
             assert_ne!(
@@ -8644,7 +8647,7 @@ mod tests {
                 panic!("the program should start with `main`");
             };
             with_checker(&src, |c| {
-                c.body.scopes.push(FxHashMap::default());
+                c.body.state.scopes.push(FxHashMap::default());
                 declare_open(c, "c", |_| Type::BOOL, false, span);
                 declare_open(c, "k", |_| Type::I64, false, span);
                 let (mut any_v, mut any_target) = (Type::UNIT, Type::UNIT);
@@ -8815,7 +8818,7 @@ mod tests {
                 panic!("the program should start with `main`");
             };
             with_checker(&src, |c| {
-                c.body.scopes.push(FxHashMap::default());
+                c.body.state.scopes.push(FxHashMap::default());
                 let mut local_n = Type::UNIT;
                 declare_open(
                     c,
@@ -8866,7 +8869,7 @@ mod tests {
                 panic!("the program should start with `main`");
             };
             super::super::tests::joins::with_params(header, "", |c, _| {
-                c.body.scopes.push(FxHashMap::default());
+                c.body.state.scopes.push(FxHashMap::default());
                 let mut local_n = Type::UNIT;
                 declare_open(
                     c,
@@ -8936,7 +8939,7 @@ mod tests {
                 panic!("{label}: the program should start with `main`");
             };
             super::super::tests::joins::with_params(decls, "", |c, _| {
-                c.body.scopes.push(FxHashMap::default());
+                c.body.state.scopes.push(FxHashMap::default());
                 let mut local_n = Type::UNIT;
                 declare_open(
                     c,
@@ -9018,7 +9021,7 @@ mod tests {
                 panic!("the program should start with `main`");
             };
             super::super::tests::joins::with_params(header, "", |c, _| {
-                c.body.scopes.push(FxHashMap::default());
+                c.body.state.scopes.push(FxHashMap::default());
                 declare_open(c, "c", |_| Type::BOOL, false, span);
                 let mut local_n = Type::UNIT;
                 declare_open(
@@ -9090,7 +9093,7 @@ mod tests {
                 panic!("the program should start with `main`");
             };
             super::super::tests::joins::with_params(header, "", |c, _| {
-                c.body.scopes.push(FxHashMap::default());
+                c.body.state.scopes.push(FxHashMap::default());
                 let mut local_v = Type::UNIT;
                 declare_open(
                     c,
@@ -9125,7 +9128,7 @@ mod tests {
                 panic!("the program should start with `main`");
             };
             super::super::tests::joins::with_params(header, "", |c, _| {
-                c.body.scopes.push(FxHashMap::default());
+                c.body.state.scopes.push(FxHashMap::default());
                 declare_open(c, "c", |_| Type::BOOL, false, span);
                 let mut local_v = Type::UNIT;
                 declare_open(
@@ -9187,8 +9190,8 @@ mod tests {
                 panic!("the program should start with `main`");
             };
             super::super::tests::joins::with_params(header, "", |c, _| {
-                c.body.ret = Some(Type::UNIT);
-                c.body.scopes.push(FxHashMap::default());
+                c.body.state.ret = Some(Type::UNIT);
+                c.body.state.scopes.push(FxHashMap::default());
                 declare_open(
                     c,
                     "v",
@@ -9256,7 +9259,7 @@ mod tests {
         };
         let span = Span::new(0, 1);
         super::super::tests::joins::with_params(header, "", |c, _| {
-            c.body.scopes.push(FxHashMap::default());
+            c.body.state.scopes.push(FxHashMap::default());
             let mut local_v = Type::UNIT;
             declare_open(
                 c,
@@ -9294,7 +9297,7 @@ mod tests {
         };
         let span = Span::new(0, 1);
         super::super::tests::joins::with_params(header, "", |c, _| {
-            c.body.scopes.push(FxHashMap::default());
+            c.body.state.scopes.push(FxHashMap::default());
             let mut local_v = Type::UNIT;
             declare_open(
                 c,
@@ -9995,14 +9998,14 @@ mod tests {
                 },
                 &[],
             );
-            c.body.candidate_bounds.push((var, bound));
+            c.body.hints.candidate_bounds.push((var, bound));
             assert!(c.unify(var, Type::U8));
 
             // WHEN `keep_candidate` keeps the snapshot
             c.keep_candidate(mark);
 
             // THEN speculative `candidate_bounds` are truncated and ready table checks fire
-            assert_eq!(c.body.candidate_bounds.len(), mark.bounds);
+            assert_eq!(c.body.hints.candidate_bounds.len(), mark.bounds);
             let reported: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
             assert_eq!(reported, [Code::IntegerDoesNotFit]);
         });

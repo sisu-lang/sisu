@@ -5936,15 +5936,38 @@ fn with_body_should_restore_the_outer_body() {
     let src = "";
     let program = parse_ok(src);
     let mut checker = Checker::new(&program, src, "");
-    checker.body.ret = Some(Type::I64);
+    checker.body.state.ret = Some(Type::I64);
     let (inner, finished) = checker.with_body(Body::default(), |c| {
-        assert_eq!(c.body.ret, None);
-        c.body.ret = Some(Type::BOOL);
-        c.body.ret
+        assert_eq!(c.body.state.ret, None);
+        c.body.state.ret = Some(Type::BOOL);
+        c.body.state.ret
     });
     assert_eq!(inner, Some(Type::BOOL));
-    assert_eq!(finished.ret, Some(Type::BOOL));
-    assert_eq!(checker.body.ret, Some(Type::I64));
+    assert_eq!(finished.state.ret, Some(Type::BOOL));
+    assert_eq!(checker.body.state.ret, Some(Type::I64));
+}
+
+#[test]
+fn with_expr_flags_should_restore_outer_flags_on_err() {
+    let src = "fn main() {}";
+    let program = parse_ok(src);
+    let mut checker = Checker::new(&program, src, "");
+    checker.body.hints.flags.indexed = false;
+    checker.body.hints.flags.dropped_join = true;
+    let res: Result<(), ()> = checker.with_expr_flags(
+        |flags| {
+            flags.indexed = true;
+            flags.dropped_join = false;
+        },
+        |c| {
+            assert!(c.body.hints.flags.indexed);
+            assert!(!c.body.hints.flags.dropped_join);
+            Err(())
+        },
+    );
+    assert!(res.is_err());
+    assert!(!checker.body.hints.flags.indexed);
+    assert!(checker.body.hints.flags.dropped_join);
 }
 
 #[cfg(debug_assertions)]

@@ -290,12 +290,12 @@ impl Checker<'_> {
             Used::StructField(..) | Used::Const(_) | Used::Interface(_) => false,
         };
         self.reaches_prelude(of_prelude, at);
-        if let Some(from) = self.body.owner {
+        if let Some(from) = self.body.state.owner {
             self.uses.push(Use { from, to, at });
         } else if let Used::Interface(interface) = to {
             // An alias body has no owner, and nothing is dead in it: the interface it names counts
             // as used. A signature keeps its `any` types for `signature`.
-            if self.body.alias.is_some() {
+            if self.body.types.alias.is_some() {
                 self.aliases.named_interfaces.push(interface);
             } else if let Some(anys) = &mut self.signature_anys {
                 anys.push((interface, at));
@@ -326,7 +326,7 @@ impl Checker<'_> {
     /// in the prelude does not count either: the prelude is out of the user's sight.
     fn names_outside_item(&self, item: Holder, ty: &ast::TypeExpr, at: Span) -> bool {
         let own = self.extend_head == Some(ty.span.start())
-            || (self.body.self_type.known()).and_then(holder_of) == Some(item);
+            || (self.body.types.self_type.known()).and_then(holder_of) == Some(item);
         !(own || at.in_prelude())
     }
 
@@ -751,8 +751,8 @@ impl Checker<'_> {
     /// being checked. Only `Display` and `Eq` count (see `shown_types`).
     pub(super) fn record_shown(&mut self, ty: Type, interface: tir::InterfaceId) {
         let counts = interface == self.lang.display || interface == self.lang.eq;
-        if counts && self.body.owner.is_some() {
-            self.read_shown.push((self.body.owner, ty, interface));
+        if counts && self.body.state.owner.is_some() {
+            self.read_shown.push((self.body.state.owner, ty, interface));
         }
     }
 

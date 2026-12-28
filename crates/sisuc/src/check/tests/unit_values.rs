@@ -2840,7 +2840,7 @@ fn array_branches_should_classify_open_valueless_and_clean_loops() {
     assert!(checker.array_branches(&open_loop) == expr::ArrayBranches::Open);
 
     let valueless_span = Span::new(1, 2);
-    checker.body.loop_branches.insert(
+    checker.body.memos.loop_branches.insert(
         valueless_span,
         expr::LoopBranches {
             valueless: Some((valueless_span, false)),
@@ -2851,7 +2851,7 @@ fn array_branches_should_classify_open_valueless_and_clean_loops() {
     assert!(checker.array_branches(&valueless_loop) == expr::ArrayBranches::NeedsWalk);
 
     let unlifted_span = Span::new(2, 3);
-    checker.body.loop_branches.insert(
+    checker.body.memos.loop_branches.insert(
         unlifted_span,
         expr::LoopBranches {
             valueless: None,
@@ -2873,7 +2873,7 @@ fn without_value_should_select_loop_branch_by_mode_and_keep_if_let_flag() {
     let loop_span = Span::new(0, 1);
     let valueless_span = Span::new(1, 2);
     let unlifted_span = Span::new(2, 3);
-    checker.body.loop_branches.insert(
+    checker.body.memos.loop_branches.insert(
         loop_span,
         expr::LoopBranches {
             valueless: Some((valueless_span, true)),

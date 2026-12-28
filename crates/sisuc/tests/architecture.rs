@@ -395,14 +395,8 @@ fn field_count(path: &str) -> usize {
         .unwrap_or_else(|| panic!("{} should define struct `{name}`", file.display()))
 }
 
-/// GIVEN each row of docs/register.md that says a struct holds "in N fields"
-/// WHEN the struct that its Where cell names is read with `syn`
-/// THEN the struct has N fields, so a new field updates the row in the same change
-#[test]
-fn register_field_counts_should_match_their_structs() {
-    let register = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/register.md");
-    let text = fs::read_to_string(&register).expect("docs/register.md should be readable");
-    let mut rows = 0;
+/// Checks each row of `text` that says a struct holds "in N fields" against `count_of`.
+fn check_register_field_counts_with(text: &str, count_of: impl Fn(&str) -> usize) -> Vec<String> {
     let mut wrong = Vec::new();
     for line in text.lines().filter(|line| line.starts_with('|')) {
         let Some((_, after)) = line.split_once(" in ") else {
@@ -416,23 +410,52 @@ fn register_field_counts_should_match_their_structs() {
         };
         let place = line.split('|').nth(2).unwrap_or_default().trim();
         let path = place.trim_matches('`');
-        rows += 1;
-        let found = field_count(path);
+        let found = count_of(path);
         if found != count {
             wrong.push(format!(
                 "`{path}`: the row says {count}, the struct has {found}"
             ));
         }
     }
-    assert!(
-        rows > 0,
-        "docs/register.md should have a row with \"in N fields\""
-    );
+    wrong
+}
+
+/// GIVEN each row of docs/register.md that says a struct holds "in N fields"
+/// WHEN the struct that its Where cell names is read with `syn`
+/// THEN the struct has N fields, so a new field updates the row in the same change
+#[test]
+fn register_field_counts_should_match_their_structs() {
+    let register = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/register.md");
+    let text = fs::read_to_string(&register).expect("docs/register.md should be readable");
+    let wrong = check_register_field_counts_with(&text, field_count);
     assert!(
         wrong.is_empty(),
         "correct the field count in docs/register.md:\n{}",
         wrong.join("\n")
     );
+}
+
+/// GIVEN a synthetic register table with one matching count, one wrong count, and a
+/// `check::Body` row
+/// WHEN `check_register_field_counts_with` runs with a stub counter and with `field_count`
+/// THEN it reports only the mismatched row and resolves `check::Body` through `field_count`
+#[test]
+fn register_field_counts_should_report_mismatched_struct_counts() {
+    let text = "| `Foo` holds, in 4 fields, matching count | `mod::Foo` | Never |\n\
+                | `Bar` holds, in 999 fields, wrong count | `mod::Bar` | Never |\n";
+    let wrong = check_register_field_counts_with(text, |path| match path {
+        "mod::Foo" => 4,
+        "mod::Bar" => 7,
+        other => panic!("unexpected struct path `{other}`"),
+    });
+    assert_eq!(wrong.len(), 1);
+    assert!(wrong[0].contains("`mod::Bar`") && wrong[0].contains("999") && wrong[0].contains('7'));
+    let live = check_register_field_counts_with(
+        "| `Body` holds, in 0 fields | `check::Body` | Never |\n",
+        field_count,
+    );
+    assert_eq!(live.len(), 1);
+    assert!(live[0].contains("`check::Body`"));
 }
 
 /// Each package that `cargo tree` reaches through normal dependencies with `args`, on each target

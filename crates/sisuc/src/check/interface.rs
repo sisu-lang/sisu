@@ -545,7 +545,7 @@ impl Checker<'_> {
     /// in scope as bare names over `Self`. The report of a name declared twice is made once, by
     /// `declare_assoc`.
     fn put_assoc_in_scope(&mut self, id: InterfaceId, own: TypeArgs) {
-        self.body.assoc = self.assoc_choices(id, own);
+        self.body.types.assoc = self.assoc_choices(id, own);
     }
 
     /// Puts the type parameters of the interface `id` and its `Self` in scope. Gives the bound
@@ -553,8 +553,8 @@ impl Checker<'_> {
     /// arguments.
     fn enter_interface(&mut self, interface: &ast::Interface, id: InterfaceId) -> Bound {
         let params = self.interfaces[id.0].type_params.clone();
-        self.body.set_type_params(&params);
-        self.body.self_type = SelfType::Known(Type::intern(TypeKind::Param(params[0], 0)));
+        self.body.types.set_type_params(&params);
+        self.body.types.self_type = SelfType::Known(Type::intern(TypeKind::Param(params[0], 0)));
         let own: Vec<Type> = (1..)
             .zip(&params[1..])
             .map(|(i, &name)| Type::intern(TypeKind::Param(name, i)))
@@ -581,7 +581,7 @@ impl Checker<'_> {
         let this = self.enter_interface(interface, id);
         // The associated types come first: a bare name stands for one in the interface.
         let declared = self.declare_assoc(interface, id, this.args);
-        self.body.set_bounds(
+        self.body.types.set_bounds(
             0,
             vec![Bounds {
                 list: vec![this],
@@ -644,7 +644,7 @@ impl Checker<'_> {
             });
         }
         self.interfaces[id.0].bounds.clone_from(&param_bounds);
-        self.body.set_bounds(0, param_bounds);
+        self.body.types.set_bounds(0, param_bounds);
         let param_state = if members.is_empty() {
             ParamsState::Done
         } else {
@@ -660,7 +660,7 @@ impl Checker<'_> {
             .params[id.0] = param_state;
         let mut assoc_states = Vec::with_capacity(declared.len());
         for (k, assoc) in declared.iter().enumerate() {
-            let ty = self.body.assoc.at(k).ty;
+            let ty = self.body.types.assoc.at(k).ty;
             let (mut non_member, entries, failed) = self.split_member_bounds(&assoc.bounds, ty);
             let mut no_copy = false;
             let mut poisoned_no_copy = false;
@@ -821,7 +821,7 @@ impl Checker<'_> {
         }
         let this = self.enter_interface(interface, id);
         let bounds = self.interfaces[id.0].bounds.clone();
-        self.body.set_bounds(0, bounds);
+        self.body.types.set_bounds(0, bounds);
         // Checks queued in Loop 1 or during on-demand resolution waited without final bounds.
         self.rescope(head.queued);
         let pending_queued = self
@@ -841,7 +841,7 @@ impl Checker<'_> {
                 .entry(param.name.name)
                 .or_insert((param.name.span, Definition::Type));
         }
-        let scope = self.body.type_params.len();
+        let scope = self.body.types.type_params.len();
         for requirement in &interface.methods {
             let facts = self.attributes(&requirement.attrs, Target::Requirement, &requirement.name);
             let owner = interface.name.name.as_str();
@@ -855,7 +855,7 @@ impl Checker<'_> {
             let own: Vec<Symbol> = (requirement.type_params.iter())
                 .map(|param| param.name.name)
                 .collect();
-            self.body.push_type_params(&own);
+            self.body.types.push_type_params(&own);
             // The bounds first, so that a type in the signature meets them.
             let bounds = self.declare_bounds(
                 scope,
@@ -864,7 +864,7 @@ impl Checker<'_> {
                 NoCopySite::Allowed,
             );
             // A requirement has no body: its parameters are checked as a function's are.
-            self.body.scopes.push(FxHashMap::default());
+            self.body.state.scopes.push(FxHashMap::default());
             let mut params = Vec::new();
             // The checks that each parameter's type queues, then the result's.
             let mut queued = Vec::new();
@@ -882,7 +882,7 @@ impl Checker<'_> {
                 .as_ref()
                 .map_or(Some(Type::UNIT), |ret| self.resolve(ret));
             let ret_queued = from..self.queued();
-            self.body.truncate_type_params(scope);
+            self.body.types.truncate_type_params(scope);
             if requirement.mut_self.is_some() {
                 self.mut_self_names.insert(requirement.name.name);
             }
@@ -933,9 +933,10 @@ impl Checker<'_> {
             .collect();
         let own = TypeArgs::intern(&own);
         let mut body = Body::default();
-        body.set_type_scope(params, self.interfaces[id.0].bounds.clone());
-        body.self_type = SelfType::Known(Type::intern(TypeKind::Param(params[0], 0)));
-        body.assoc = self.assoc_choices(id, own);
+        body.types
+            .set_type_scope(params, self.interfaces[id.0].bounds.clone());
+        body.types.self_type = SelfType::Known(Type::intern(TypeKind::Param(params[0], 0)));
+        body.types.assoc = self.assoc_choices(id, own);
         body
     }
 
@@ -943,58 +944,64 @@ impl Checker<'_> {
     fn clear_assoc_caches_for(&mut self, id: InterfaceId, k: usize) {
         let matches_target = |ty: Type| matches!(ty.kind(), TypeKind::Assoc(_, iface, _, idx) if iface == id && idx as usize == k);
         self.body
+            .types
             .assoc_conforming
             .retain(|&ty, _| !matches_target(ty));
-        self.body.named.retain(|&ty, _| !matches_target(ty));
-        self.body.unknown_assoc.retain(|&ty| !matches_target(ty));
-        self.body.required.clear();
-        self.body.conformed.clear();
-        self.body.leaves.clear();
+        self.body.types.named.retain(|&ty, _| !matches_target(ty));
+        self.body
+            .types
+            .unknown_assoc
+            .retain(|&ty| !matches_target(ty));
+        self.body.types.required.clear();
+        self.body.types.conformed.clear();
+        self.body.types.leaves.clear();
     }
 
     /// Updates `self.body` parameter bounds and clears caches for any parameter or assoc changed.
     fn sync_interface_body(&mut self, id: InterfaceId) {
         let target_bounds = &self.interfaces[id.0].bounds;
-        if self.body.bounds.len() < target_bounds.len() {
+        if self.body.types.bounds.len() < target_bounds.len() {
             self.body
+                .types
                 .bounds
                 .resize(target_bounds.len(), Bounds::default());
         }
         let mut changed = false;
         for (p, target) in target_bounds.iter().enumerate() {
-            let current = &self.body.bounds[p];
+            let current = &self.body.types.bounds[p];
             if current.list.len() != target.list.len()
                 || current.failed != target.failed
                 || current.no_copy != target.no_copy
                 || current.poisoned_no_copy != target.poisoned_no_copy
             {
-                self.body.bounds[p] = target.clone();
-                if p < self.body.conforming.len() {
-                    self.body.conforming[p] = None;
+                self.body.types.bounds[p] = target.clone();
+                if p < self.body.types.conforming.len() {
+                    self.body.types.conforming[p] = None;
                 }
                 let place =
                     u32::try_from(p).expect("an interface should have fewer than 2^32 parameters");
-                let param_ty = Type::intern(TypeKind::Param(self.body.type_params[p], place));
-                self.body.named.remove(&param_ty);
-                self.body.unknown.retain(|&u| u != p);
+                let param_ty = Type::intern(TypeKind::Param(self.body.types.type_params[p], place));
+                self.body.types.named.remove(&param_ty);
+                self.body.types.unknown.retain(|&u| u != p);
                 changed = true;
             }
         }
         let pass1b = self.pass1b_mut();
         if pass1b.work_body_epochs[id.0] != pass1b.assoc_epoch {
             pass1b.work_body_epochs[id.0] = pass1b.assoc_epoch;
-            self.body.assoc_conforming.clear();
+            self.body.types.assoc_conforming.clear();
             self.body
+                .types
                 .named
                 .retain(|ty, _| !matches!(ty.kind(), TypeKind::Assoc(..)));
-            self.body.unknown_assoc.clear();
+            self.body.types.unknown_assoc.clear();
             changed = true;
         }
         if changed {
-            self.body.required.clear();
-            self.body.conformed.clear();
-            self.body.leaves.clear();
-            self.body.scope = None;
+            self.body.types.required.clear();
+            self.body.types.conformed.clear();
+            self.body.types.leaves.clear();
+            self.body.types.scope = None;
         }
     }
 
@@ -1250,7 +1257,7 @@ impl Checker<'_> {
             .is_some()
         {
             self.with_interface_body(id, |checker| {
-                let ty = checker.body.assoc.at(k).ty;
+                let ty = checker.body.types.assoc.at(k).ty;
                 while let Some((entry_idx, written)) =
                     checker.next_pending_assoc_entry(id, k, wanted, skip_entry)
                 {
@@ -1386,7 +1393,7 @@ impl Checker<'_> {
                         };
                     }
                     let bounds = checker.interfaces[id.0].bounds.clone();
-                    checker.body.set_bounds(0, bounds);
+                    checker.body.types.set_bounds(0, bounds);
                     checker
                         .pass1b
                         .as_mut()
@@ -1405,27 +1412,27 @@ impl Checker<'_> {
     fn push_interface_param_bound(&mut self, id: InterfaceId, place: usize, bound: Option<Bound>) {
         if let Some(bound) = bound {
             self.interfaces[id.0].bounds[place].list.push(bound);
-            self.body.bounds[place].list.push(bound);
+            self.body.types.bounds[place].list.push(bound);
         } else {
             self.interfaces[id.0].bounds[place].failed = true;
-            self.body.bounds[place].failed = true;
-            if !self.body.unknown.contains(&place) {
-                self.body.unknown.push(place);
+            self.body.types.bounds[place].failed = true;
+            if !self.body.types.unknown.contains(&place) {
+                self.body.types.unknown.push(place);
             }
         }
-        if place < self.body.conforming.len() {
-            self.body.conforming[place] = None;
+        if place < self.body.types.conforming.len() {
+            self.body.types.conforming[place] = None;
         }
         let place32 =
             u32::try_from(place).expect("an interface should have fewer than 2^32 parameters");
-        let param_ty = Type::intern(TypeKind::Param(self.body.type_params[place], place32));
-        self.body.named.remove(&param_ty);
-        if bound.is_some() && !self.body.bounds[place].failed {
-            self.body.unknown.retain(|&u| u != place);
+        let param_ty = Type::intern(TypeKind::Param(self.body.types.type_params[place], place32));
+        self.body.types.named.remove(&param_ty);
+        if bound.is_some() && !self.body.types.bounds[place].failed {
+            self.body.types.unknown.retain(|&u| u != place);
         }
-        self.body.required.clear();
-        self.body.conformed.clear();
-        self.body.leaves.clear();
+        self.body.types.required.clear();
+        self.body.types.conformed.clear();
+        self.body.types.leaves.clear();
     }
 
     /// Resolves deferred or waiting member bounds of parameter `place` on `id` on demand.
@@ -1594,7 +1601,7 @@ impl Checker<'_> {
                     no_copy: no_copy_flags[i],
                     poisoned_no_copy: poisoned_flags[i],
                 }));
-            self.body.set_bounds(first, so_far.collect());
+            self.body.types.set_bounds(first, so_far.collect());
             self.resolve_member_bounds(at, params, &mut found, &members);
             for &(i, j) in &members {
                 match found[i][j] {
@@ -1620,7 +1627,7 @@ impl Checker<'_> {
             no_copy: no_copy_flags[i],
             poisoned_no_copy: poisoned_flags[i],
         }));
-        self.body.set_bounds(first, bounds.clone());
+        self.body.types.set_bounds(first, bounds.clone());
         self.rescope(queued..self.queued());
         bounds
     }
@@ -1767,7 +1774,7 @@ impl Checker<'_> {
                 wave.push((at + i, bound));
             } else {
                 // At once: a later bound of this wave can read the parameter.
-                self.body.bounds[at + i].failed = true;
+                self.body.types.bounds[at + i].failed = true;
                 if let Some(id) = active_id {
                     self.interfaces[id.0].bounds[at + i].failed = true;
                 }
@@ -2006,25 +2013,31 @@ impl Checker<'_> {
         added: &[(usize, Bound)],
         seen: &mut FxHashMap<usize, FxHashSet<(InterfaceId, TypeArgs)>>,
     ) {
-        self.body.required.clear();
-        self.body.conformed.clear();
-        self.body.leaves.clear();
+        self.body.types.required.clear();
+        self.body.types.conformed.clear();
+        self.body.types.leaves.clear();
         let active_interface = self.pass1b.as_ref().and_then(|pass1b| {
             let active_id = pass1b.active?;
             matches!(pass1b.params[active_id.0], ParamsState::Resolving(_)).then_some(active_id)
         });
         for &(place, bound) in added {
-            self.body.bounds[place].list.push(bound);
+            self.body.types.bounds[place].list.push(bound);
             if let Some(active_id) = active_interface {
                 self.interfaces[active_id.0].bounds[place].list.push(bound);
             }
-            let Some(mut out) = self.body.conforming.get_mut(place).and_then(Option::take) else {
+            let Some(mut out) = self
+                .body
+                .types
+                .conforming
+                .get_mut(place)
+                .and_then(Option::take)
+            else {
                 continue;
             };
             let seen = seen
                 .entry(place)
                 .or_insert_with(|| out.iter().copied().collect());
-            let name = self.body.type_params[place];
+            let name = self.body.types.type_params[place];
             let place32 =
                 u32::try_from(place).expect("a declaration should have fewer than 2^32 parameters");
             let receiver = Type::intern(TypeKind::Param(name, place32));
@@ -2035,10 +2048,12 @@ impl Checker<'_> {
             let before = out.len();
             let _ = self.extend_closure(receiver, &[bound], &mut out, seen, |_, _| {});
             // Only the added entries are new: the scan follows them, not the whole closure.
-            if self.closure_inherits_failed(&out[before..]) && !self.body.unknown.contains(&place) {
-                self.body.unknown.push(place);
+            if self.closure_inherits_failed(&out[before..])
+                && !self.body.types.unknown.contains(&place)
+            {
+                self.body.types.unknown.push(place);
             }
-            self.body.conforming[place] = Some(out);
+            self.body.types.conforming[place] = Some(out);
         }
     }
 
@@ -2260,7 +2275,7 @@ impl Checker<'_> {
     /// neither a parameter of `interface` nor free of parameters is reported, and so the
     /// inheritance is dropped: the closure of a bound copies arguments and never builds one.
     fn inherited(&mut self, ty: &ast::TypeExpr, interface: &ast::Interface) -> Option<Bound> {
-        let bound = self.bound(ty, self.body.self_type.known())?;
+        let bound = self.bound(ty, self.body.types.self_type.known())?;
         let ast::TypeKind::Applied(applied) = &ty.kind else {
             return Some(bound);
         };
@@ -2486,18 +2501,19 @@ impl Checker<'_> {
             let _ = self.ensure_interface_params(id);
         }
         let body = &mut self.body;
-        if body.conforming.len() <= place {
-            body.conforming.resize(place + 1, None);
+        if body.types.conforming.len() <= place {
+            body.types.conforming.resize(place + 1, None);
         }
-        if self.body.conforming[place].is_none() {
+        if self.body.types.conforming[place].is_none() {
             let mut out = Vec::new();
-            let name = self.body.type_params[place];
+            let name = self.body.types.type_params[place];
             let receiver = Type::intern(TypeKind::Param(
                 name,
                 u32::try_from(place).expect("a declaration should have fewer than 2^32 parameters"),
             ));
             let bounds = self
                 .body
+                .types
                 .bounds
                 .get(place)
                 .map_or(&[][..], |b| b.list.as_slice());
@@ -2508,21 +2524,22 @@ impl Checker<'_> {
                 self.too_wide(place, k);
             }
             // The flag is final once its interface signature is done.
-            if self.closure_inherits_failed(&out) && !self.body.unknown.contains(&place) {
-                self.body.unknown.push(place);
+            if self.closure_inherits_failed(&out) && !self.body.types.unknown.contains(&place) {
+                self.body.types.unknown.push(place);
             }
-            self.body.conforming[place] = Some(out);
+            self.body.types.conforming[place] = Some(out);
         }
         // Read on each call: a bound of the same wave can fail after the closure was found.
         let failed = self
             .body
+            .types
             .bounds
             .get(place)
             .is_some_and(|bounds| bounds.failed);
-        if failed && !self.body.unknown.contains(&place) {
-            self.body.unknown.push(place);
+        if failed && !self.body.types.unknown.contains(&place) {
+            self.body.types.unknown.push(place);
         }
-        self.body.conforming[place]
+        self.body.types.conforming[place]
             .as_deref()
             .expect("the closure of a type parameter should be found by now")
     }
@@ -2541,13 +2558,13 @@ impl Checker<'_> {
     /// unknown in this body: it conforms to every interface, and a method that its walk did not
     /// find draws no report.
     fn too_wide(&mut self, place: usize, k: usize) {
-        self.body.unknown.push(place);
-        let bound = self.body.bounds[place].list[k];
+        self.body.types.unknown.push(place);
+        let bound = self.body.types.bounds[place].list[k];
         if self.wide_reported.insert(bound.at) {
             let text = self.source.type_text(bound.at);
             self.error(DiagnosticKind::BoundTooWide {
                 kind: WideKind::Bound,
-                written: format!("{}: {text}", self.body.type_params[place]),
+                written: format!("{}: {text}", self.body.types.type_params[place]),
                 limit: BOUND_CLOSURE_LIMIT,
                 at: bound.at,
             });
@@ -2607,7 +2624,7 @@ impl Checker<'_> {
     /// F9 (e)): the candidates of a name are `n` for `n` interfaces of the bounds that declare it,
     /// and a call keeps them while it checks its arguments.
     pub(super) fn required(&mut self, ty: Type, name: Symbol) -> Vec<Required> {
-        if !self.body.required.contains_key(&ty) {
+        if !self.body.types.required.contains_key(&ty) {
             let entries = self.interfaces_for(ty);
             let mut by_name: FxHashMap<Symbol, Vec<Required>> = FxHashMap::default();
             for (interface, args) in entries {
@@ -2622,9 +2639,9 @@ impl Checker<'_> {
                     });
                 }
             }
-            self.body.required.insert(ty, by_name);
+            self.body.types.required.insert(ty, by_name);
         }
-        (self.body.required[&ty].get(&name))
+        (self.body.types.required[&ty].get(&name))
             .cloned()
             .unwrap_or_default()
     }
@@ -2645,7 +2662,7 @@ impl Checker<'_> {
     /// conformances share costs one answer for each type, not one for each way to it: with
     /// `extend<T: A & B> Box<T>: A` and `: B`, `Box^n<Leaf>: A` costs steps linear in `n`. The
     /// answer for a type that holds a type parameter changes with the bounds, so it is kept with
-    /// the body (`Body.conformed`).
+    /// the body (`TypeScope.conformed`).
     ///
     /// The fourth recorded exception to "A pass is linear in the program" (user, 2026-10-27;
     /// ruling F9): a query costs one step for each class or enum type that it forms (see
@@ -2657,7 +2674,7 @@ impl Checker<'_> {
     /// enums `E0<T>` … `En<T>`. Each `Ek` has the variants `A(E(k+1)<[T]>)` and
     /// `B(E(k+1)<T?>)`, so the chain forms 2^n types at its last level. `CONFORMS_STEPS` counts
     /// one step for each class or enum type. The search for the failing part on the error path
-    /// (`failing_leaf`) keeps two caches split the same way (`leaves` and `Body.leaves`). It
+    /// (`failing_leaf`) keeps two caches split the same way (`leaves` and `TypeScope.leaves`). It
     /// decides each type once in the same way, and it has the same bound (user, 2026-10-31).
     /// `LEAF_STEPS` counts its steps.
     pub(super) fn conforms(&mut self, ty: Type, interface: InterfaceId, args: TypeArgs) -> bool {
@@ -2671,7 +2688,7 @@ impl Checker<'_> {
             TypeKind::Param(_, place) => {
                 let place = place as usize;
                 self.param_interfaces(place).contains(&(interface, args))
-                    || self.body.unknown.contains(&place)
+                    || self.body.types.unknown.contains(&place)
             }
             TypeKind::Assoc(..) => self.assoc_conforms(ty, interface, args),
             TypeKind::Any(..) => self.any_conforms(ty, interface, args),
@@ -2700,7 +2717,7 @@ impl Checker<'_> {
         if let TypeKind::Param(_, place) = ty.kind() {
             let place = place as usize;
             return self.param_interfaces(place).contains(&(display, args))
-                || self.body.unknown.contains(&place);
+                || self.body.types.unknown.contains(&place);
         }
         if matches!(ty.kind(), TypeKind::Assoc(..)) {
             return self.assoc_conforms(ty, display, args);
@@ -2757,7 +2774,7 @@ impl Checker<'_> {
         }
         let key = (ty, interface, args);
         let kept = if ty.has_param() {
-            self.body.conformed.get(&key)
+            self.body.types.conformed.get(&key)
         } else {
             self.conformed.get(&key)
         };
@@ -2811,7 +2828,7 @@ impl Checker<'_> {
                 continue;
             }
             let kept = if ty.has_param() {
-                &mut self.body.conformed
+                &mut self.body.types.conformed
             } else {
                 &mut self.conformed
             };
@@ -3208,7 +3225,7 @@ impl Checker<'_> {
     /// the checker's for any other.
     fn leaves_of(&mut self, ty: Type) -> &mut LeafAnswers {
         if ty.has_param() {
-            &mut self.body.leaves
+            &mut self.body.types.leaves
         } else {
             &mut self.leaves
         }
@@ -3249,7 +3266,7 @@ impl Checker<'_> {
                     }
                     // The answer for a type with no type parameter changes with no body; one for
                     // a type that names a parameter changes with the bounds, so it is kept with
-                    // the body (`Body.leaves`), as `Body.conformed` keeps the queries.
+                    // the body (`TypeScope.leaves`), as `TypeScope.conformed` keeps the queries.
                     #[cfg(test)]
                     super::LEAF_STEPS.set(super::LEAF_STEPS.get() + 1);
                     let place = walk.enter(key);
@@ -3793,13 +3810,18 @@ impl Checker<'_> {
             return None;
         }
         let (site, have): (_, &[Bound]) = match ty.kind() {
-            TypeKind::Param(name, place) if self.body.type_param(name) == Some(place as usize) => (
-                BoundSite::Param(name.to_string()),
-                self.body
-                    .bounds
-                    .get(place as usize)
-                    .map_or(&[], |b| b.list.as_slice()),
-            ),
+            TypeKind::Param(name, place)
+                if self.body.types.type_param(name) == Some(place as usize) =>
+            {
+                (
+                    BoundSite::Param(name.to_string()),
+                    self.body
+                        .types
+                        .bounds
+                        .get(place as usize)
+                        .map_or(&[], |b| b.list.as_slice()),
+                )
+            }
             // No help edits the prelude.
             TypeKind::Assoc(_, owner, _, k) => {
                 let info = &self.interfaces[owner.0].assoc[k as usize];
@@ -4039,18 +4061,18 @@ impl Checker<'_> {
     /// The place among `scopes` of the type parameters now in scope, with their bounds: made on
     /// the first ask, until they change.
     fn scope(&mut self) -> usize {
-        if let Some(at) = self.body.scope {
+        if let Some(at) = self.body.types.scope {
             return at;
         }
         let at = self.scopes.len();
         #[cfg(test)]
         super::SCOPES_KEPT.set(super::SCOPES_KEPT.get() + 1);
         self.scopes.push(Scope {
-            params: self.body.type_params.clone(),
-            bounds: self.body.bounds.clone(),
-            self_type: self.body.self_type,
+            params: self.body.types.type_params.clone(),
+            bounds: self.body.types.bounds.clone(),
+            self_type: self.body.types.self_type,
         });
-        self.body.scope = Some(at);
+        self.body.types.scope = Some(at);
         at
     }
 
@@ -4113,8 +4135,11 @@ impl Checker<'_> {
             }
             let scope = waiting.scopes[waiting.scope_of[group[0]]].clone();
             self.with_body(Body::default(), |checker| {
-                checker.body.set_type_scope(&scope.params, scope.bounds);
-                checker.body.self_type = scope.self_type;
+                checker
+                    .body
+                    .types
+                    .set_type_scope(&scope.params, scope.bounds);
+                checker.body.types.self_type = scope.self_type;
                 for &i in group {
                     // A query that an earlier check made may have run this one.
                     let taken = (checker.waiting.as_mut()).and_then(|w| w.checks[i].take());
@@ -4331,7 +4356,7 @@ impl Checker<'_> {
                 .collect();
             let own = TypeArgs::intern(&own);
             self.with_body(Body::default(), |checker| {
-                checker.body.set_type_scope(&params, bounds);
+                checker.body.types.set_type_scope(&params, bounds);
                 // `Self` is first, and conforms to the interface itself.
                 checker.read_places(1);
                 // The associated types: each over `Self`.
@@ -4344,10 +4369,10 @@ impl Checker<'_> {
                 }
                 // The scope of the interface is set up once, and a requirement adds its own.
                 for (own, bounds) in requirements {
-                    checker.body.push_type_params(&own);
-                    checker.body.set_bounds(params.len(), bounds);
+                    checker.body.types.push_type_params(&own);
+                    checker.body.types.set_bounds(params.len(), bounds);
                     checker.read_places(params.len());
-                    checker.body.truncate_type_params(params.len());
+                    checker.body.types.truncate_type_params(params.len());
                 }
             });
         }
@@ -4357,7 +4382,7 @@ impl Checker<'_> {
     /// `bounds` by place.
     fn read_bounds(&mut self, params: &[Symbol], bounds: Vec<Bounds>, from: usize) {
         self.with_body(Body::default(), |checker| {
-            checker.body.set_type_scope(params, bounds);
+            checker.body.types.set_type_scope(params, bounds);
             checker.read_places(from);
         });
     }
@@ -4365,8 +4390,8 @@ impl Checker<'_> {
     /// Finds the interfaces of each type parameter in scope from the place `from` on that has a
     /// bound.
     fn read_places(&mut self, from: usize) {
-        for place in from..self.body.bounds.len() {
-            if !self.body.bounds[place].list.is_empty() {
+        for place in from..self.body.types.bounds.len() {
+            if !self.body.types.bounds[place].list.is_empty() {
                 self.param_interfaces(place);
             }
         }
