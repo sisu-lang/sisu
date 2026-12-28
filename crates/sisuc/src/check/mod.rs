@@ -55,7 +55,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ast;
 use crate::conformance::{self, StuckChoices};
 use crate::diagnostic::{
-    BuiltIn, Code, Conversion, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
+    BuiltIn, Code, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
     MismatchFix, Severity, Unbuilt, UnknownForm, suggestion,
 };
 use crate::front_end::PreludeProgram;
@@ -601,7 +601,7 @@ struct DeferredAsType {
 
 /// The program's text and the positions the lexer and parser found in it; never changes.
 #[derive(Clone, Copy)]
-struct Source<'src> {
+pub(in crate::check) struct Source<'src> {
     /// The text the user's spans index.
     user: source::Source<'src>,
     /// The text the prelude's spans index.
@@ -1847,6 +1847,10 @@ impl<'src> Checker<'src> {
     /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
     /// value of a constant call it. No other code takes the table, and each of them has its own
     /// variables.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "table teardown and deferred diagnostics read together in one place"
+    )]
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_state = std::mem::take(&mut self.table_state);
@@ -1890,6 +1894,7 @@ impl<'src> Checker<'src> {
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
             let written = result.write_back_with_locals(&mut table, &mut self.body.locals);
+            self.drain_waiting(written.waiting);
             let mut unsettled = written.unsettled;
             let drained = table.drain_unsettled_locals();
             if !drained.is_empty() {
@@ -3542,7 +3547,7 @@ impl Checker<'_> {
             got: self.type_name(got),
             at: span,
             origin: self.origin_fact(origin),
-            fix: crate::number::suggested_conversion(want, got)
+            fix: crate::number::widening_conversion(want, got)
                 .zip(source.filter(|e| {
                     !matches!(
                         e.kind,
@@ -3551,12 +3556,8 @@ impl Checker<'_> {
                             | ast::ExprKind::Match { .. }
                     )
                 }))
-                .map(|((to, through), e)| {
-                    MismatchFix::Convert(Conversion {
-                        to,
-                        through,
-                        operand: e.span,
-                    })
+                .and_then(|(to, e)| {
+                    format_conversion(self.source, to, e.span).map(MismatchFix::Convert)
                 }),
             conversion,
             layers: beyond_one_layer(want, got),
@@ -3572,6 +3573,16 @@ fn own_args(params: &[Symbol]) -> TypeArgs {
         .map(|(i, &name)| Type::intern(TypeKind::Param(name, i)))
         .collect();
     TypeArgs::intern(&list)
+}
+
+/// Formats a conversion call around the one-line operand text at `operand`.
+pub(in crate::check) fn format_conversion(
+    source: Source<'_>,
+    to: &str,
+    operand: Span,
+) -> Option<String> {
+    let text = source.quote(operand)?;
+    Some(format!("{to}({text})"))
 }
 
 /// The type a built-in type name names.

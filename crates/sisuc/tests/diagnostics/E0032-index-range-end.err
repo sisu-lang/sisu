@@ -1,0 +1,10 @@
+error[E0032]: expected `i64`, found `u32`
+ --> E0032-index-range-end.sisu:4:17
+  |
+4 |     for k in 0..i { print(k) }
+  |                 ^
+  |
+  = help: if the types are right, convert it with `i64(i)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

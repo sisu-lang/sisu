@@ -14,10 +14,7 @@ error[E0032]: the operands of this comparison have different types
    |           |
    |           `u8`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-16 |     print(i64(u) == if b { x } else { 1 })
-   |           ++++ +
+   = help: if the types are right, convert it with `i64(u) == if b { x } else { 1 }`
 
 error[E0032]: the operands of this comparison have different types
   --> E0032-comparison-branch.sisu:17:13

@@ -16,6 +16,7 @@ mod attributes;
 mod chars;
 mod conformances;
 mod constants;
+mod conversions;
 mod enums;
 mod expectation;
 mod extend;
@@ -25,6 +26,7 @@ mod failed_calls;
 mod floats;
 mod for_loops;
 mod generics;
+mod integer_literals;
 pub(crate) mod interfaces;
 pub(super) mod joins;
 mod let_else;
@@ -5971,11 +5973,11 @@ fn missing_function_suggests_the_closest() {
 }
 
 #[test]
-fn missing_function_suggests_a_class_a_builtin_or_a_conversion() {
+fn missing_function_should_suggest_a_class_a_builtin_or_a_conversion() {
     for (name, candidate) in [
         ("prnt", "print"),
         ("pnic", "panic"),
-        ("i6", "i64"),
+        ("i6", "i16"),
         ("u", "u8"),
     ] {
         let src = format!(

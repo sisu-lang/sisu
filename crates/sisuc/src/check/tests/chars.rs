@@ -237,7 +237,7 @@ fn arithmetic_on_a_char_should_be_reported_once() {
 }
 
 #[test]
-fn char_conversions() {
+fn char_conversions_should_require_i64_or_remove_redundant_calls() {
     let edit = |col, replaced, replacement: &str| (2, col, replaced, replacement.to_owned());
     // Where the conversion is reported, and its fix.
     let rows: [(_, _, _, Vec<FixAt<'_>>); 6] = [
@@ -250,15 +250,10 @@ fn char_conversions() {
         (
             "let _ = char(b)",
             (Code::Mismatch, (2, 18, "b")),
-            "let _ = char(i64(b))",
-            vec![(false, vec![edit(18, "", "i64("), edit(19, "", ")")])],
+            "",
+            vec![],
         ),
-        (
-            "let _ = u8(c)",
-            (Code::Mismatch, (2, 16, "c")),
-            "let _ = u8(i64(c))",
-            vec![(false, vec![edit(16, "", "i64("), edit(17, "", ")")])],
-        ),
+        ("let _ = u8(c)", (Code::Mismatch, (2, 16, "c")), "", vec![]),
         ("print(i64(x))", (Code::Mismatch, (2, 15, "x")), "", vec![]),
         (
             "print(i64(n + 1) * 2)",
@@ -435,20 +430,12 @@ fn char_beside_a_number_in_equality() {
     }
 }
 
-/// `-c` is a number's sign, which a conversion fixes.
+/// `-c` is a number's sign, which reports E0032 without an autofix under ADR 0054.
 #[test]
-fn char_negated() {
+fn char_negated_should_report_mismatch_without_autofix() {
     let src = scalars("print(-c)");
     let d = diagnostic(&src, Code::Mismatch, (2, 12, "c"), &[]);
-    assert_eq!(
-        fixes(&src, &d),
-        [(
-            false,
-            vec![(2, 12, "", "i64(".to_owned()), (2, 13, "", ")".to_owned())]
-        )]
-    );
-    assert_eq!(applied(&src, &d), scalars("print(-i64(c))"));
-    clean(&applied(&src, &d));
+    assert!(fixes(&src, &d).is_empty(), "{src}");
 }
 
 /// `!c` wants a `bool`, which no conversion makes.
@@ -488,29 +475,23 @@ fn char_built_in_names() {
 }
 
 #[test]
-fn a_char_mismatch_should_offer_an_unsafe_conversion() {
-    let edit = |col, replacement: &str| (2, col, "", replacement.to_owned());
+fn char_mismatch_should_not_attach_an_autofix() {
     let rows = [
-        ("let x: char? = b", 20, "char(i64(", "))"),
-        ("let y: u8? = c", 18, "u8(i64(", "))"),
-        ("let z: i64 = c", 18, "i64(", ")"),
-        ("let w: char? = n", 20, "char(", ")"),
-        ("let v: char? = 1", 20, "char(", ")"),
+        ("let x: char? = b", 20),
+        ("let y: u8? = c", 18),
+        ("let z: i64 = c", 18),
+        ("let w: char? = n", 20),
+        ("let v: char? = 1", 20),
     ];
-    for (body, col, open, close) in rows {
+    for (body, col) in rows {
         let src = scalars(body);
-        let (d, found) = only_fix(
+        let d = diagnostic(
             &src,
             Code::Mismatch,
             (2, col, &body[body.len() - 1..]),
             &[(2, 12)],
         );
-        assert_eq!(
-            found,
-            [(false, vec![edit(col, open), edit(col + 1, close)])],
-            "{src}"
-        );
-        clean(&applied(&src, &d));
+        assert!(fixes(&src, &d).is_empty(), "{src}");
     }
 }
 

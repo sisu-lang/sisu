@@ -147,7 +147,7 @@ impl Placer<'_> {
             | Rvalue::FromChars(op)
             | Rvalue::Len(op)
             | Rvalue::LenWords(op)
-            | Rvalue::Convert(op)
+            | Rvalue::Convert { operand: op, .. }
             | Rvalue::Unary { operand: op, .. }
             | Rvalue::Print { operand: op, .. }
             | Rvalue::Dbg { operand: op, .. } => self.operand(op),

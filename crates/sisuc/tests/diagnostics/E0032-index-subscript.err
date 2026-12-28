@@ -1,0 +1,10 @@
+error[E0032]: expected `i64`, found `u32`
+ --> E0032-index-subscript.sisu:4:14
+  |
+4 |     print(xs[i])
+  |              ^ an index must be `i64` or a range
+  |
+  = help: if the types are right, convert it with `i64(i)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

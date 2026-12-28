@@ -1,0 +1,10 @@
+error[E0040]: `0xFF` does not fit in `i8`
+ --> E0040-i8-hex-wrap.sisu:5:17
+  |
+5 |     let x: i8 = 0xFF
+  |                 ^^^^
+  |
+  = help: `i8` holds -128 to 127; `i8(wrapping: 0xFF)` gives the `i8` with these bits
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0040

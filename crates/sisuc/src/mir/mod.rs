@@ -421,8 +421,12 @@ pub(crate) enum Rvalue {
     Len(Operand),
     /// `s.words().len()`, which counts the words without building them.
     LenWords(Operand),
-    /// The operand converted to the destination's type.
-    Convert(Operand),
+    /// The operand converted to the destination's type. `wrapping` keeps the low bits between
+    /// integer types and never fails.
+    Convert {
+        operand: Operand,
+        wrapping: bool,
+    },
     Math {
         op: MathOp,
         operands: Vec<Operand>,
@@ -517,7 +521,7 @@ impl Rvalue {
             | Rvalue::FromChars(_)
             | Rvalue::Len(_)
             | Rvalue::LenWords(_)
-            | Rvalue::Convert(_)
+            | Rvalue::Convert { .. }
             | Rvalue::Math { .. }
             | Rvalue::Unary { .. }
             | Rvalue::Binary { .. }

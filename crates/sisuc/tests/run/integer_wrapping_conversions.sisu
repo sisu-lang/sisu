@@ -1,0 +1,19 @@
+// GIVEN integer values across signed and unsigned widths
+// WHEN wrapping conversions keep the low bits of each value
+// THEN each prints the wrapped target value
+fn main() {
+    let a: i64 = 300
+    print(u8(wrapping: a))
+    let b: i64 = -1
+    print(u64(wrapping: b))
+    let c: i64 = 200
+    print(i8(wrapping: c))
+    let d: i8 = -1
+    print(u16(wrapping: d))
+    let e: u8 = 255
+    print(i32(wrapping: e))
+    let f: u32 = 4294967295
+    print(i32(wrapping: f))
+    print(i8(wrapping: 0xFF))
+    print(i64(wrapping: u64(0xFFFF_FFFF_FFFF_FFFF)))
+}

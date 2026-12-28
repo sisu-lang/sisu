@@ -371,13 +371,14 @@ pub(crate) fn compile_unit<'ctx>(
 #[derive(Clone, Copy)]
 struct Printers<'ctx> {
     int: FunctionValue<'ctx>,
+    u64: FunctionValue<'ctx>,
     f64: FunctionValue<'ctx>,
     bool: FunctionValue<'ctx>,
     char: FunctionValue<'ctx>,
     str: FunctionValue<'ctx>,
 }
 
-/// Declares `<prefix>_int`, `_f64`, `_bool`, `_char` and `_str`, each from its row of
+/// Declares `<prefix>_int`, `_u64`, `_f64`, `_bool`, `_char` and `_str`, each from its row of
 /// `abi::RUNTIME`.
 fn declare_printers<'ctx>(module: &Module<'ctx>, prefix: &str) -> Printers<'ctx> {
     let declare = |kind: &str| abi::declare(module, abi::row(&format!("{prefix}_{kind}")));
@@ -389,6 +390,7 @@ fn declare_printers<'ctx>(module: &Module<'ctx>, prefix: &str) -> Printers<'ctx>
         bool,
         char: declare("char"),
         str: declare("str"),
+        u64: declare("u64"),
     }
 }
 
@@ -1297,9 +1299,13 @@ impl<'ctx> Codegen<'ctx, '_> {
             Rvalue::FromChars(op) => self.string_from_chars(self.operand(op).0),
             Rvalue::Len(op) => self.value_len(self.operand(op).0).into(),
             Rvalue::LenWords(op) => self.len_words(self.operand(op).0).into(),
-            Rvalue::Convert(op) => {
-                let (value, from) = self.operand(op);
-                self.convert(from, ty(), value)
+            Rvalue::Convert { operand, wrapping } => {
+                let (value, from) = self.operand(operand);
+                if *wrapping {
+                    self.wrap_convert(from, ty(), value)
+                } else {
+                    self.convert(from, ty(), value)
+                }
             }
             Rvalue::Math { op, operands } => {
                 let values: Vec<_> = operands.iter().map(|o| self.operand(o).0).collect();
@@ -1795,14 +1801,42 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     fn store(&self, ptr: PointerValue<'ctx>, value: BasicValueEnum<'ctx>) {
-        if let Some(ty) = self.memory_type(value) {
-            self.copy_memory(ptr, value.into_pointer_value(), ty);
-            return;
+        self.store_value(ptr, value, None);
+    }
+
+    /// Widens an integer value for the runtime's decimal formatting ABI.
+    /// Returns `(unsigned_u64_abi, widened_value)`.
+    pub(super) fn int_print_arg(
+        &self,
+        int: number::IntType,
+        value: IntValue<'ctx>,
+    ) -> (bool, IntValue<'ctx>) {
+        let i64_type = self.context.i64_type();
+        match int {
+            number::IntType::I64 => (false, value),
+            number::IntType::I8 | number::IntType::I16 | number::IntType::I32 => {
+                let widened = self
+                    .builder
+                    .build_int_s_extend(value, i64_type, "widened")
+                    .expect(POSITIONED);
+                (false, widened)
+            }
+            number::IntType::U8 => {
+                let widened = self
+                    .builder
+                    .build_int_z_extend(value, i64_type, "widened")
+                    .expect(POSITIONED);
+                (false, widened)
+            }
+            number::IntType::U16 | number::IntType::U32 => {
+                let widened = self
+                    .builder
+                    .build_int_z_extend(value, i64_type, "widened")
+                    .expect(POSITIONED);
+                (true, widened)
+            }
+            number::IntType::U64 => (true, value),
         }
-        if self.is_empty(value.get_type()) {
-            return;
-        }
-        self.builder.build_store(ptr, value).expect(POSITIONED);
     }
 
     /// `print` or `eprint` of an evaluated operand of type `ty`, which it borrows.
@@ -1821,30 +1855,13 @@ impl<'ctx> Codegen<'ctx, '_> {
                     return;
                 }
                 number::FloatType::F32 => {
-                    unreachable!("inactive width printing lands in part 2 and part 3")
+                    unreachable!("f32 printing lands in part 3")
                 }
             },
             TypeKind::Int(int) => {
-                let arg = match int {
-                    number::IntType::I64 => value.into_int_value(),
-                    number::IntType::U8 => self
-                        .builder
-                        .build_int_z_extend(
-                            value.into_int_value(),
-                            self.context.i64_type(),
-                            "widened",
-                        )
-                        .expect(POSITIONED),
-                    number::IntType::I8
-                    | number::IntType::I16
-                    | number::IntType::I32
-                    | number::IntType::U16
-                    | number::IntType::U32
-                    | number::IntType::U64 => {
-                        unreachable!("inactive width printing lands in part 2 and part 3")
-                    }
-                };
-                (printers.int, arg, false)
+                let (unsigned, arg) = self.int_print_arg(int, value.into_int_value());
+                let callee = if unsigned { printers.u64 } else { printers.int };
+                (callee, arg, false)
             }
             TypeKind::Bool => (printers.bool, value.into_int_value(), true),
             TypeKind::Char => (printers.char, value.into_int_value(), false),

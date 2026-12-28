@@ -1,0 +1,8 @@
+error[E0106]: math in Sisu is methods and constants on the number types
+ --> E0106-f64-max-literal.sisu:4:11
+  |
+4 |     print(f64.max(1, 2))
+  |           ^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0106

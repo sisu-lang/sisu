@@ -23,7 +23,7 @@ use super::abi::{PAD_CENTER, PAD_LEFT, PAD_RIGHT, RC_FAULT_RELEASE, RC_FAULT_RET
 use super::layout::{BYTES, CAP, HeapBlock, LEN};
 use super::rc::{Helper, param};
 use super::{Codegen, OptLevel, POSITIONED, zeroext};
-use crate::number::{FloatType, IntType};
+use crate::number::FloatType;
 use crate::source::Span;
 use crate::tir::{Align, Format, Pad, Stream, Type, TypeKind};
 
@@ -462,24 +462,15 @@ impl<'ctx> Codegen<'ctx, '_> {
                     ];
                     self.write_text("sisu_write_str", &args)
                 }
-                TypeKind::Int(int) => match int {
-                    IntType::U8 => {
-                        let widened = self
-                            .builder
-                            .build_int_z_extend(value.into_int_value(), i64_type, "widened")
-                            .expect(POSITIONED);
-                        self.write_text("sisu_write_int", &[widened.into(), at.into()])
-                    }
-                    IntType::I64 => self.write_text("sisu_write_int", &[value, at.into()]),
-                    IntType::I8
-                    | IntType::I16
-                    | IntType::I32
-                    | IntType::U16
-                    | IntType::U32
-                    | IntType::U64 => {
-                        unreachable!("inactive width interpolation lands in part 2 and part 3")
-                    }
-                },
+                TypeKind::Int(int) => {
+                    let (unsigned, arg) = self.int_print_arg(int, value.into_int_value());
+                    let name = if unsigned {
+                        "sisu_write_u64"
+                    } else {
+                        "sisu_write_int"
+                    };
+                    self.write_text(name, &[arg.into(), at.into()])
+                }
                 TypeKind::Float(float) => match float {
                     FloatType::F64 => match format.and_then(|format| format.precision) {
                         Some(precision) => {
@@ -491,7 +482,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                         None => self.write_text("sisu_write_f64", &[value, at.into()]),
                     },
                     FloatType::F32 => {
-                        unreachable!("inactive width interpolation lands in part 2 and part 3")
+                        unreachable!("f32 interpolation lands in part 3")
                     }
                 },
                 TypeKind::Bool => self.write_text("sisu_write_bool", &[value, at.into()]),

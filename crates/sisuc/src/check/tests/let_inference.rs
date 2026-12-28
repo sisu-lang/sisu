@@ -2,9 +2,7 @@
 //! use settles them, or reports at the value when no use settles them.
 
 use super::*;
-use crate::diagnostic::{
-    CannotInferUseHelp, Conversion, Expected, Literal, MismatchFix, MismatchOrigin,
-};
+use crate::diagnostic::{CannotInferUseHelp, Expected, Literal, MismatchOrigin};
 
 /// Checks `src` with no error diagnostics and finds `function` in the typed tree. Returns the
 /// type of the first local named `name`, formatted as diagnostics write types.
@@ -306,26 +304,13 @@ fn closed_int_should_stay_rejected() {
             at: origin_at,
             ty: "f64".to_string(),
         }),
-        fix: Some(MismatchFix::Convert(Conversion {
-            to: "f64",
-            through: None,
-            operand: d.span(),
-        })),
+        fix: None,
         conversion: false,
         layers: false,
     }
     .into();
     assert_eq!(d, expected);
-    assert_eq!(
-        fixes(division_then_float, &d),
-        [(
-            false,
-            vec![
-                (4, 18, "", "f64(".to_string()),
-                (4, 19, "", ")".to_string())
-            ]
-        )]
-    );
+    assert_eq!(fixes(division_then_float, &d), []);
 }
 
 #[test]
@@ -3919,7 +3904,7 @@ fn failed_sibling_or_poisoned_context_should_not_cascade_e0050_on_open_local() {
     let rows: [(&str, &str, &[Code]); 15] = [
         (
             "callee parameter with unknown type poisons open array without panic",
-            "fn wants_optional(_p: i32?) -> i64 { 0 }\nfn main() {\n    let wrong = []\n    print(wants_optional(wrong))\n}\n",
+            "fn wants_optional(_p: NoSuchType?) -> i64 { 0 }\nfn main() {\n    let wrong = []\n    print(wants_optional(wrong))\n}\n",
             &[Code::UnknownType],
         ),
         (
@@ -4022,9 +4007,9 @@ fn format_specs_on_open_locals_should_resolve_after_settlement() {
     let want: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
         ty: "i64".to_string(),
         at: span_at(wrong_int, 6, 25, ":.2"),
-        help: Some(crate::diagnostic::PrecisionHelp::Convert(span_at(
-            wrong_int, 6, 21, "v[0]",
-        ))),
+        help: Some(crate::diagnostic::PrecisionHelp::Convert(
+            "v[0]".to_string(),
+        )),
     }
     .into();
     assert_eq!(errors[0], &want);
@@ -4663,7 +4648,7 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     let want_u8: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
         ty: "u8".to_string(),
         at: span_at(u8_src, 3, 14, ":.2"),
-        help: None,
+        help: Some(crate::diagnostic::PrecisionHelp::Convert("n".to_string())),
     }
     .into();
     assert_eq!(errors[0], &want_u8);
@@ -4677,7 +4662,9 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     let want_arith_u8: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
         ty: "u8".to_string(),
         at: span_at(arith_u8_src, 3, 18, ":.2"),
-        help: None,
+        help: Some(crate::diagnostic::PrecisionHelp::Convert(
+            "n + 1".to_string(),
+        )),
     }
     .into();
     assert_eq!(errors[0], &want_arith_u8);
@@ -4703,9 +4690,7 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     let want_i64: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
         ty: "i64".to_string(),
         at: span_at(i64_src, 3, 14, ":.2"),
-        help: Some(crate::diagnostic::PrecisionHelp::Convert(span_at(
-            i64_src, 3, 13, "n",
-        ))),
+        help: Some(crate::diagnostic::PrecisionHelp::Convert("n".to_string())),
     }
     .into();
     assert_eq!(errors[0], &want_i64);
@@ -4715,6 +4700,19 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
 
     let float_src = "fn main() {\n    let f = 1 + 0.5\n    print(\"{f:.2}\")\n}\n";
     assert_eq!(local_type(float_src, "main", "f"), "f64");
+}
+
+#[test]
+fn convert_arg_should_settle_open_int_to_i64() {
+    // GIVEN an unannotated integer local passed to a plain or wrapping conversion
+    // WHEN a later binding requires a different integer width
+    // THEN the conversion settles the local to `i64` and the later binding reports E0032
+    let plain =
+        "fn main() {\n    let n = 5\n    let _ = u32(n)\n    let k: u16 = n\n    print(k)\n}\n";
+    codes(plain, &[(Code::Mismatch, (4, 18))]);
+
+    let wrapping = "fn main() {\n    let n = 5\n    let _ = u32(wrapping: n)\n    let k: u16 = n\n    print(k)\n}\n";
+    codes(wrapping, &[(Code::Mismatch, (4, 18))]);
 }
 
 #[test]
@@ -8282,7 +8280,7 @@ fn deferred_formats_blocks_joins_patterns_interfaces_and_calls_should_cover_edge
             (Code::UnwrapNeedsOptional, (31, 14)),
             (Code::CannotInfer, (34, 12)),
             (Code::TypeAsValue, (35, 11)),
-            (Code::AlreadyConverted, (36, 15)),
+            (Code::CannotInfer, (36, 11)),
             (Code::PrecisionNeedsF64, (38, 20)),
         ],
     )];

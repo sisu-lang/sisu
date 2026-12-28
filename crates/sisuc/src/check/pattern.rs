@@ -18,11 +18,10 @@ use super::use_kind::Use;
 use super::{Checked, CheckedBlock, Checker, Declared, Expectation, Origin, Poisoned, type_of};
 use crate::ast;
 use crate::diagnostic::{
-    BadRange, Definition, DiagnosticKind, Expected, GuardHelp, LowerName, MismatchOrigin, Plain,
-    Unwrap, suggestion,
+    BadRange, Definition, DiagnosticKind, Expected, GuardHelp, LowerName, MismatchOrigin,
+    NegatedHelp, Plain, Unwrap, suggestion,
 };
 use crate::lexer::{self, TokenKind};
-use crate::number::IntType;
 use crate::source::{Span, removal_end};
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -173,19 +172,30 @@ pub(super) fn arm_key(arm: &ast::Arm) -> Span {
 }
 
 /// Whether `literal` is a value that `==` compares with a value of type `kind`: a literal of that
-/// type, and for a `u8` one that is 0 through 255 with no `-`, as `-0` is no `u8` literal.
+/// type, and for an unsigned integer one inside its range with no `-`.
 fn literal_fits(literal: &ast::Literal, kind: TypeKind) -> bool {
     match (literal, kind) {
-        (ast::Literal::Int { .. }, TypeKind::Int(IntType::I64))
-        | (ast::Literal::Bool(_), TypeKind::Bool)
+        (ast::Literal::Bool(_), TypeKind::Bool)
         | (ast::Literal::Str(_), TypeKind::String)
         | (ast::Literal::Char(_), TypeKind::Char) => true,
         (
             ast::Literal::Int {
-                value, negative, ..
+                magnitude,
+                negative,
+                ..
             },
-            TypeKind::Int(IntType::U8),
-        ) => negative.is_none() && u8::try_from(*value).is_ok(),
+            TypeKind::Int(int),
+        ) => {
+            if let Some(value) = ast::signed_int(*magnitude, *negative) {
+                if int.is_signed() {
+                    int.contains(value)
+                } else {
+                    negative.is_none() && int.contains(value)
+                }
+            } else {
+                false
+            }
+        }
         _ => false,
     }
 }
@@ -1488,13 +1498,13 @@ impl Checker<'_> {
         match (literal, ty) {
             (
                 &ast::Literal::Int {
-                    value,
+                    magnitude,
                     text,
                     negative,
                 },
                 ty,
             ) if ty.is_int() => {
-                let value = self.int_value(value, text, negative, ty)?;
+                let value = self.int_value(magnitude, text, negative, ty)?;
                 Ok(tir::PatternKind::Range {
                     lo: value,
                     hi: value,
@@ -1528,11 +1538,11 @@ impl Checker<'_> {
         }
     }
 
-    /// The integer `value`, its digits at `text` after the `-` at `negative`, at a position of
+    /// The integer `magnitude`, its digits at `text` after the `-` at `negative`, at a position of
     /// integer type `ty`; returns the error token when `ty` cannot hold it.
     fn int_value(
         &mut self,
-        value: i64,
+        magnitude: Option<u64>,
         text: Span,
         negative: Option<Span>,
         ty: Type,
@@ -1540,24 +1550,39 @@ impl Checker<'_> {
         let int = ty
             .int_type()
             .expect("pattern int_value should receive an integer type");
-        if let Some(minus) = negative
-            && !int.is_signed()
-        {
+        let whole = negative.unwrap_or(text).to(text);
+        let Some(value) = ast::signed_int(magnitude, negative) else {
+            return Err(self.report_integer_too_large(whole, text, negative, None));
+        };
+        if negative.is_some() && !int.is_signed() {
             return Err(self.error(DiagnosticKind::NegatedU8 {
-                at: minus.to(text),
-                convert: None,
+                ty: int.name(),
+                max: int.max(),
+                at: whole,
+                help: NegatedHelp::Range,
                 use_at: None,
             }));
         }
-        let wide = i128::from(value);
-        if !int.contains(wide) {
+        if !int.contains(value) {
+            let extra_help = Self::integer_fit_help(
+                self.source.text(text),
+                int,
+                value,
+                negative.is_some(),
+                true,
+            );
             return Err(self.error(DiagnosticKind::IntegerDoesNotFit {
-                text: self.source.text(text).to_string(),
-                at: text,
+                text: self.literal_text(text, negative),
+                ty: int.name(),
+                min: int.min(),
+                max: int.max(),
+                signed: int.is_signed(),
+                at: whole,
                 use_at: None,
+                extra_help,
             }));
         }
-        Ok(wide)
+        Ok(value)
     }
 
     /// The range `start..end`, or `start..=end` when `inclusive`, at `at`, at a position of
@@ -1613,12 +1638,12 @@ impl Checker<'_> {
         let (lo, hi) = match (lo, hi, ty) {
             (
                 &ast::Literal::Int {
-                    value: lo,
+                    magnitude: lo,
                     text: lo_text,
                     negative: lo_negative,
                 },
                 &ast::Literal::Int {
-                    value: hi,
+                    magnitude: hi,
                     text: hi_text,
                     negative: hi_negative,
                 },
@@ -1633,12 +1658,7 @@ impl Checker<'_> {
                 (i128::from(u32::from(lo)), i128::from(u32::from(hi)))
             }
             _ => {
-                let range_ty = match lo {
-                    ast::Literal::Int { .. } => Type::I64,
-                    ast::Literal::Char(_) => Type::CHAR,
-                    ast::Literal::Bool(_) => Type::BOOL,
-                    ast::Literal::Str(_) => Type::STRING,
-                };
+                let range_ty = if ty.is_int() { Type::CHAR } else { Type::I64 };
                 if let Some(reported) =
                     self.try_report_use_conflict(use_span, None, raw_ty, range_ty, ty)
                 {

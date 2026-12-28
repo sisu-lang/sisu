@@ -27,7 +27,6 @@ use crate::diagnostic::{
     Suggestion, TypeReceiver, alias, suggestion,
 };
 use crate::lang::{self, Dispatch};
-use crate::number::{FloatType, IntType};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -667,8 +666,10 @@ impl Checker<'_> {
         {
             return variant(self, id);
         }
-        self.built_in_of(name).is_some_and(Type::is_float)
-            && number::constant_named(member.name.as_str()).is_some()
+        self.built_in_of(name).is_some_and(|ty| {
+            (ty.is_float() && number::constant_named(member.name.as_str()).is_some())
+                || (ty.is_int() && matches!(member.name.as_str(), "min" | "max"))
+        })
     }
 
     /// `receiver.method<types>(args)` as written, the type arguments in `angles`, `(args)` at
@@ -752,8 +753,8 @@ impl Checker<'_> {
                                 ty.kind(),
                                 TypeKind::Array(_)
                                     | TypeKind::String
-                                    | TypeKind::Int(IntType::I64)
-                                    | TypeKind::Float(FloatType::F64)
+                                    | TypeKind::Int(_)
+                                    | TypeKind::Float(_)
                             )
                         });
                     // A built-in's method takes no type arguments, so two that could be values

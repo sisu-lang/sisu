@@ -1,0 +1,10 @@
+error[E0040]: `0xFF` does not fit in `i8`
+ --> E0040-pattern.sisu:6:15
+  |
+6 |     match b { 0xFF => print(1); _ => print(2) }
+  |               ^^^^
+  |
+  = help: `i8` holds -128 to 127; `0xFF` as an `i8` is `-1`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0040

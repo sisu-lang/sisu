@@ -4182,7 +4182,7 @@ fn id_show<T: Show>(x: T) -> T { x }
         (
             "return overflow negative literal, unchanged",
             "fn f() -> unit { return -9223372036854775809 }",
-            "9223372036854775809",
+            "-9223372036854775809",
         ),
         (
             "return overflow literal in addition, unchanged",

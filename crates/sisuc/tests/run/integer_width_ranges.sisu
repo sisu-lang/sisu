@@ -1,0 +1,29 @@
+// GIVEN each integer width initialized with its minimum and maximum literal
+// WHEN the program runs
+// THEN it prints each minimum and maximum in decimal
+fn main() {
+    let i8_lo: i8 = -128
+    let i8_hi: i8 = 127
+    print(i8_lo)
+    print(i8_hi)
+    let i16_lo: i16 = -32768
+    let i16_hi: i16 = 32767
+    print(i16_lo)
+    print(i16_hi)
+    let i32_lo: i32 = -2147483648
+    let i32_hi: i32 = 2147483647
+    print(i32_lo)
+    print(i32_hi)
+    let u16_lo: u16 = 0
+    let u16_hi: u16 = 65535
+    print(u16_lo)
+    print(u16_hi)
+    let u32_lo: u32 = 0
+    let u32_hi: u32 = 4294967295
+    print(u32_lo)
+    print(u32_hi)
+    let u64_lo: u64 = 0
+    let u64_hi: u64 = 18446744073709551615
+    print(u64_lo)
+    print(u64_hi)
+}

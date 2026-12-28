@@ -1,0 +1,10 @@
+error[E0032]: a conversion to `u32` takes a number, found `char`
+ --> E0032-conversion-char.sisu:6:17
+  |
+6 |     let x = u32(c)
+  |                 ^
+  |
+  = help: convert it through `i64`: `u32(i64(c))`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

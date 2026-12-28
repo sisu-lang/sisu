@@ -1,0 +1,10 @@
+error[E0040]: `-129` does not fit in `i8`
+ --> E0040-i8-negative.sisu:5:17
+  |
+5 |     let x: i8 = -129
+  |                 ^^^^
+  |
+  = help: `i8` holds -128 to 127
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0040

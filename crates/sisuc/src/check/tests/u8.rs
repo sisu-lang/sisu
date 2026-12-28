@@ -135,28 +135,24 @@ fn a_conversion_as_its_payload_should_get_help_and_no_fix() {
     }
 }
 
-/// A literal argument is no special case: the conversion is still an optional.
+/// Under SE-0213, a direct literal argument gives the plain target type.
 #[test]
-fn literal_argument_is_optional() {
-    codes(
-        "fn main() {\n    let b = u8(65)\n    let c: u8 = b\n}",
-        &[(Code::Mismatch, (3, 17))],
-    );
+fn literal_argument_should_give_plain_type() {
+    clean("fn main() {\n    let b = u8(65)\n    let c: u8 = b\n    print(c)\n}");
 }
 
-/// `u8(...)` and `char(...)` give an optional, so they are offered only where one fits.
+/// Optional and narrowing mismatches report E0032 without attaching an autofix.
 #[test]
-fn a_conversion_fix_should_be_offered_only_where_an_optional_fits() {
+fn optional_and_narrowing_mismatches_should_not_attach_an_autofix() {
     let program =
         |line: &str| format!("fn main() {{\n    let n: i64 = 1\n    let k = 'a'\n    {line}\n}}");
-    for (declared, fixed) in [
-        ("let b: u8? = n", Some("let b: u8? = u8(n)")),
-        ("let b: u8 = n", None),
-        ("let c: char? = n", Some("let c: char? = char(n)")),
-        ("let c: char = n", None),
-        // Through `i64`, from a `char`.
-        ("let b: u8? = k", Some("let b: u8? = u8(i64(k))")),
-        ("let b: u8 = k", None),
+    for declared in [
+        "let b: u8? = n",
+        "let b: u8 = n",
+        "let c: char? = n",
+        "let c: char = n",
+        "let b: u8? = k",
+        "let b: u8 = k",
     ] {
         let src = program(declared);
         let col = declared.len() + 4;
@@ -166,15 +162,7 @@ fn a_conversion_fix_should_be_offered_only_where_an_optional_fits() {
             (4, col, &declared[col - 5..]),
             &[(4, 12)],
         );
-        match fixed {
-            Some(fixed) => {
-                assert!(d.fixes().iter().all(|f| !f.safe()), "{src}");
-                let fixed = program(fixed);
-                assert_eq!(applied(&src, &d), fixed);
-                clean(&fixed);
-            }
-            None => assert_eq!(fixes(&src, &d), [], "{src}"),
-        }
+        assert_eq!(fixes(&src, &d), [], "{src}");
     }
     // The sides of `??` join at its head. The left side gives its payload, which a conversion
     // does not change, so there is no fix.
@@ -246,100 +234,36 @@ fn integer_operands_of_two_types_should_report_at_the_operator() {
     );
 }
 
-/// Each row: the program, the expression found, and its conversion. The rows cover each
-/// `mismatch` call that can offer one: an expected type, a comparison, `??`, a branch with
-/// none expected, an array element.
+/// Each row covers a mismatch site: argument, return value, field, annotated binding, branch,
+/// range bound, comparison, or array element. None attach an autofix under ADR 0054.
 #[test]
-fn mismatch_fix_should_convert_the_expression_found() {
+fn mismatch_forms_should_not_attach_an_autofix() {
     let rows = [
         // `u8` found where `i64` is wanted: an argument, a return value, a field.
-        (
-            "fn g(n: i64) {}\nfn f(b: u8) {\n    g(b)\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        (
-            "fn f(b: u8) -> i64 {\n    return b\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        (
-            "class P {\n    v: i64\n}\nfn f(b: u8) -> P {\n    P(v: b)\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        // An optional `u8` wants the conversion to `u8`, which gives one.
-        (
-            "fn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
-            "n",
-            "u8",
-        ),
-        // A longer expression is wrapped whole.
-        (
-            "fn n() -> i64 { 1 }\nfn f() {\n    let b: u8? = n()\n}\nfn main() {}",
-            "n()",
-            "u8",
-        ),
-        // Offsets are bytes, and an earlier line holds a multibyte char.
-        (
-            "// ä\nfn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
-            "n",
-            "u8",
-        ),
+        "fn g(n: i64) {}\nfn f(b: u8) {\n    g(b)\n}\nfn main() {}",
+        "fn f(b: u8) -> i64 {\n    return b\n}\nfn main() {}",
+        "class P {\n    v: i64\n}\nfn f(b: u8) -> P {\n    P(v: b)\n}\nfn main() {}",
+        // An optional `u8` with an `i64`.
+        "fn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
+        // A call expression.
+        "fn n() -> i64 { 1 }\nfn f() {\n    let b: u8? = n()\n}\nfn main() {}",
+        // An earlier line holds a multibyte char.
+        "// ä\nfn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
         // A branch with a type expected, a range bound.
-        (
-            "fn f(c: bool, x: i64) -> u8? {\n    if c { x } else { 1 }\n}\nfn main() {}",
-            "x",
-            "u8",
-        ),
-        (
-            "fn f(b: u8) {\n    for i in 0..b {}\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        // No type is expected: the second operand, the second branch, the second element.
-        (
-            "fn f(n: i64, b: u8) {\n    print(n == b)\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        (
-            // The fix converts toward the type that holds the other (spec, Diagnostics).
-            "fn f(c: bool, b: u8, n: i64) {\n    let x = if c { n } else { b }\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        (
-            // The elements join as the branches of an `if` do (ADR 0052).
-            "fn f(b: u8, n: i64) {\n    let xs = [b, n]\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
+        "fn f(c: bool, x: i64) -> u8? {\n    if c { x } else { 1 }\n}\nfn main() {}",
+        "fn f(b: u8) {\n    for i in 0..b {}\n}\nfn main() {}",
+        // No type is expected: comparison, branch, array element.
+        "fn f(n: i64, b: u8) {\n    print(n == b)\n}\nfn main() {}",
+        "fn f(c: bool, b: u8, n: i64) {\n    let x = if c { n } else { b }\n}\nfn main() {}",
+        "fn f(b: u8, n: i64) {\n    let xs = [b, n]\n}\nfn main() {}",
     ];
-    for (src, found, to) in rows {
+    for src in rows {
         let ds = diags(src);
         let [d] = ds.as_slice() else {
             panic!("{src}: {ds:?}")
         };
         assert_eq!(d.code(), Code::Mismatch, "{src}");
-        let [fix] = d.fixes() else {
-            panic!("{src}: one fix")
-        };
-        assert!(!fix.safe(), "{src}");
-        let [open, close] = fix.edits() else {
-            panic!("{src}: {:?}", fix.edits())
-        };
-        assert_eq!(open.replacement(), format!("{to}("), "{src}");
-        assert_eq!(close.replacement(), ")", "{src}");
-        assert!(open.span().start() == open.span().end(), "{src}");
-        assert!(close.span().start() == close.span().end(), "{src}");
-        assert_eq!(
-            &src[open.span().start()..close.span().start()],
-            found,
-            "{src}"
-        );
-        // The conversion is what the types need.
-        clean(&applied(src, d));
+        assert!(d.fixes().is_empty(), "{src}");
     }
 }
 
@@ -384,18 +308,17 @@ fn a_mismatch_of_an_else_if_should_have_no_fix() {
 }
 
 #[test]
-fn already_that_type() {
-    let src = "fn f(x: i64, b: u8) {\n    print(i64(x))\n    print(u8(b))\n    print(i64(5))\n}\nfn main() {}";
+fn same_type_conversion_should_report_e0054() {
+    let src = "fn f(x: i64, b: u8) {\n    print(i64(x))\n    print(u8(b))\n}\nfn main() {}";
     codes(
         src,
         &[
             (Code::AlreadyConverted, (2, 15)),
             (Code::AlreadyConverted, (3, 14)),
-            (Code::AlreadyConverted, (4, 15)),
         ],
     );
     // Each gains the safe fix that removes the conversion.
-    for (conversion, fixed) in [("i64(x)", "x"), ("u8(b)", "b"), ("i64(5)", "5")] {
+    for (conversion, fixed) in [("i64(x)", "x"), ("u8(b)", "b")] {
         let src = format!("fn f(x: i64, b: u8) {{\n    print({conversion})\n}}\nfn main() {{}}");
         let d = &diags(&src)[0];
         let edits: Vec<_> = d.fixes().iter().flat_map(Fix::edits).collect();
@@ -403,6 +326,7 @@ fn already_that_type() {
         assert!(apply(&src, &edits).contains(&format!("print({fixed})")));
         fix_removes_its_code(&src, d);
     }
+    clean("fn main() { print(i64(5)) }\n");
 }
 
 #[test]
@@ -496,10 +420,9 @@ fn a_string_join_under_u8_should_report_each_operand_once() {
     assert_eq!(count(Code::CannotInfer), 2 * n, "{ds:?}");
 }
 
-/// GIVEN the negation of a `u8` that is no literal
+/// GIVEN the negation of a `u8`
 /// WHEN the program is checked
-/// THEN E0042 offers an unsafe fix that converts the value to `i64` first, when the context
-/// expects an `i64` or nothing
+/// THEN E0042 reports prose help with no autofix (ADR 0054)
 #[test]
 fn a_negated_u8_should_offer_a_conversion() {
     let row = |id, body: &'static str, reports| FixRow {
@@ -507,49 +430,22 @@ fn a_negated_u8_should_offer_a_conversion() {
         src: format!("fn g(x: i64) {{}}\nfn main() {{\n    let a: u8 = 3\n    {body}\n}}"),
         reports,
     };
-    let convert = |at: Needle, from, to, after| {
-        vec![
-            Report::new(Code::NegatedU8, at)
-                .fix(false, 2, (from, to))
-                .after(after),
-        ]
-    };
+    let with_help = |at: Needle| vec![Report::new(Code::NegatedU8, at).help(true)];
     let none = |at: Needle| vec![Report::new(Code::NegatedU8, at)];
-    let clean = After::Clean;
     fix_rows(&[
-        row(
-            "N1",
-            "print(-a)",
-            convert(("print(", "-a"), "-a", "-i64(a)", clean),
-        ),
-        row(
-            "N2",
-            "let b: i64 = -a",
-            convert(("i64 = ", "-a"), "-a", "-i64(a)", clean),
-        ),
-        row("N3", "g(-a)", convert(("g(", "-a"), "-a", "-i64(a)", clean)),
-        row(
-            "N4",
-            "print(-(a + a))",
-            convert(("print(", "-(a + a)"), "-(a + a)", "-i64((a + a))", clean),
-        ),
+        row("N1", "print(-a)", with_help(("print(", "-a"))),
+        row("N2", "let b: i64 = -a", with_help(("i64 = ", "-a"))),
+        row("N3", "g(-a)", with_help(("g(", "-a"))),
+        row("N4", "print(-(a + a))", with_help(("print(", "-(a + a)"))),
         row("N5", "let b: u8 = -a", none(("u8 = ", "-a"))),
-        row("N6", "let b: u8 = -3", none(("u8 = ", "-3"))),
-        // The negation is a member of the sum's join (Task 5d-2), beside the `u8` `a`: no
-        // context expects an `i64`, so there is no fix, as for `a + -a`.
+        row("N6", "let b: u8 = -3", with_help(("u8 = ", "-3"))),
         row("N7", "print(-a + a)", none(("print(", "-a"))),
         row("N8", "let b: i64? = -a", none(("i64? = ", "-a"))),
-        // The fix stays inside a group.
-        row(
-            "N10",
-            "let b: i64 = (-a)",
-            convert(("i64 = ", "(-a)"), "(-a)", "(-i64(a))", clean),
-        ),
+        row("N10", "let b: i64 = (-a)", with_help(("i64 = ", "(-a)"))),
         FixRow {
             id: "N9",
             src: "fn h(o: i64?) {\n    let a: u8 = 3\n    print(o ?? -a)\n}\nfn main() {}"
                 .to_owned(),
-            // The default of `??` expects the optional, so there is no fix.
             reports: none(("?? ", "-a")),
         },
     ]);

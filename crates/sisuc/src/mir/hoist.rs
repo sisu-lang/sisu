@@ -303,7 +303,7 @@ impl Walk {
             | Rvalue::FromChars(operand)
             | Rvalue::Len(operand)
             | Rvalue::LenWords(operand)
-            | Rvalue::Convert(operand)
+            | Rvalue::Convert { operand, .. }
             | Rvalue::Unary { operand, .. }
             | Rvalue::Print { operand, .. }
             | Rvalue::Dbg { operand, .. } => self.operand(operand),

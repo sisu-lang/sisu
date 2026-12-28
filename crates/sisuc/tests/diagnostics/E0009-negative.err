@@ -1,0 +1,8 @@
+error[E0009]: `-9223372036854775809` is too small for any integer type
+ --> E0009-negative.sisu:5:13
+  |
+5 |     let x = -9223372036854775809
+  |             ^^^^^^^^^^^^^^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0009

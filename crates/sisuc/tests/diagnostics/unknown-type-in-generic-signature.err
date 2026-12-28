@@ -4,7 +4,7 @@ error[E0030]: cannot find type `Nope`
 14 |     fn get(self) -> Nope
    |                     ^^^^
    |
-   = help: the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
 
 error[E0030]: cannot find type `Nope`
   --> unknown-type-in-generic-signature.sisu:36:21
@@ -12,7 +12,7 @@ error[E0030]: cannot find type `Nope`
 36 |     fn get(self) -> Nope { 1 }
    |                     ^^^^
    |
-   = help: the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
 
 error[E0030]: cannot find type `Nope`
   --> unknown-type-in-generic-signature.sisu:40:23
@@ -20,7 +20,7 @@ error[E0030]: cannot find type `Nope`
 40 | fn f<T: Ia>(a: T, _b: Nope) -> T { a }
    |                       ^^^^
    |
-   = help: the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
 
 error[E0030]: cannot find type `Nope`
   --> unknown-type-in-generic-signature.sisu:41:22
@@ -28,7 +28,7 @@ error[E0030]: cannot find type `Nope`
 41 | fn g<T: Ia>(a: T) -> Nope { 1 }
    |                      ^^^^
    |
-   = help: the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
 
 error[E0030]: cannot find type `Nope`
   --> unknown-type-in-generic-signature.sisu:42:35
@@ -36,7 +36,7 @@ error[E0030]: cannot find type `Nope`
 42 | fn f2<T: Ia, U>(a: T, _b: U?, _c: Nope) -> U? { None }
    |                                   ^^^^
    |
-   = help: the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
 
 error[E0030]: cannot find type `Nope`
   --> unknown-type-in-generic-signature.sisu:43:34
@@ -44,7 +44,7 @@ error[E0030]: cannot find type `Nope`
 43 | fn g2<T: Ia, U>(a: T, _b: U?) -> Nope { 1 }
    |                                  ^^^^
    |
-   = help: the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
 
 error[E0030]: cannot find type `Nope`
   --> unknown-type-in-generic-signature.sisu:44:29
@@ -52,7 +52,7 @@ error[E0030]: cannot find type `Nope`
 44 | fn sg<T>(mut a: T, b: T) -> Nope {
    |                             ^^^^
    |
-   = help: the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
 
 error[E0154]: `i64` does not conform to `Ia`
   --> unknown-type-in-generic-signature.sisu:54:15

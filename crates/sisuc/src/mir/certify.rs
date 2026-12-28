@@ -810,7 +810,7 @@ fn borrowed_place(value: &Rvalue) -> Option<&Place> {
         | Rvalue::FromChars(_)
         | Rvalue::Len(_)
         | Rvalue::LenWords(_)
-        | Rvalue::Convert(_)
+        | Rvalue::Convert { .. }
         | Rvalue::Math { .. }
         | Rvalue::Unary { .. }
         | Rvalue::Binary { .. }
@@ -844,7 +844,7 @@ fn rvalue<'a>(
         | Rvalue::FromChars(op)
         | Rvalue::Len(op)
         | Rvalue::LenWords(op)
-        | Rvalue::Convert(op)
+        | Rvalue::Convert { operand: op, .. }
         | Rvalue::Unary { operand: op, .. }
         | Rvalue::Print { operand: op, .. }
         | Rvalue::Dbg { operand: op, .. } => operand(op, lowered, f),

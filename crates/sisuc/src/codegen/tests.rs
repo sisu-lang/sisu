@@ -2300,12 +2300,7 @@ fn niche_layouts_should_follow_the_payload() {
             "{ i1, i64 }",
             Some("{ i1, i64 } zeroinitializer"),
         ),
-        (
-            "u8?",
-            "None",
-            "{ i1, i8 }",
-            Some("{ i1, i8 } zeroinitializer"),
-        ),
+        ("u8?", "None", "{ i1, i8 }", None),
         (
             "f64?",
             "None",
@@ -2366,7 +2361,59 @@ fn niche_layouts_should_follow_the_payload() {
         {
             argument = operand_of(part, 0);
         }
-        let (initial, slot) = stored_trail(&code, argument);
+        let (_, slot) = if let Some(first) = first {
+            let (initial, slot) = stored_trail(&code, argument);
+            assert_eq!(
+                &initial.print_to_string().to_string(),
+                first,
+                "the first value of {ty}"
+            );
+            (initial, slot)
+        } else if *ty == "u8?" {
+            // Small structs up to 8 bytes store field-by-field to avoid an LLVM 23.1 SLP crash.
+            let load = argument
+                .as_instruction_value()
+                .expect("the argument of `take` should be a load");
+            let slot = operand_of(load, 0)
+                .into_pointer_value()
+                .as_instruction()
+                .expect("the load should read an alloca");
+            let mut field_stores = Vec::new();
+            for instr in &code {
+                if instr.get_opcode() == InstructionOpcode::Store
+                    && let Some(gep) = operand_of(*instr, 1)
+                        .into_pointer_value()
+                        .as_instruction()
+                        .filter(|g| {
+                            g.get_opcode() == InstructionOpcode::GetElementPtr
+                                && operand_of(*g, 0) == operand_of(load, 0)
+                        })
+                {
+                    let idx = operand_of(gep, 2).print_to_string().to_string();
+                    let val = operand_of(*instr, 0).print_to_string().to_string();
+                    field_stores.push((idx, val));
+                }
+            }
+            assert_eq!(
+                field_stores,
+                [
+                    ("i32 0".to_string(), "i1 false".to_string()),
+                    ("i32 1".to_string(), "i8 0".to_string()),
+                ],
+                "u8? None should store zero into both fields"
+            );
+            (argument, Some(slot))
+        } else {
+            let load = argument
+                .as_instruction_value()
+                .filter(|i| i.get_opcode() == InstructionOpcode::Load)
+                .expect("the argument of `take` should be a load");
+            let slot = operand_of(load, 0)
+                .into_pointer_value()
+                .as_instruction()
+                .expect("the load should read an alloca");
+            (argument, Some(slot))
+        };
         let slot = slot.unwrap_or_else(|| panic!("the argument of `take{i}` should be a load"));
         let allocated = slot
             .get_allocated_type()
@@ -2376,13 +2423,6 @@ fn niche_layouts_should_follow_the_payload() {
         // A named struct prints as its definition: `%sisu.E = type { .. }`.
         let allocated = allocated.split(" = type ").next().unwrap_or(&allocated);
         assert_eq!(allocated, *llvm, "{ty} should be {llvm}");
-        if let Some(first) = first {
-            assert_eq!(
-                &initial.print_to_string().to_string(),
-                first,
-                "the first value of {ty}"
-            );
-        }
     }
 }
 
@@ -9919,4 +9959,38 @@ fn main(args: [string]) {
         .next()
         .expect("gep should bind an SSA name");
     assert_eq!(loads_of(grow_body, grow_step_ptr), 1, "{grow_body}");
+}
+
+#[test]
+fn i32_array_should_load_i32_with_four_byte_stride() {
+    // GIVEN a function indexing `[i32]` and a caller with a run-time index
+    let src = "@noinline\nfn at(xs: [i32], i: i64) -> i32 { xs[i] }\n\
+               fn main(args: [string]) { print(at([1, 2, 3], args.len() - 1)) }";
+    let context = Context::create();
+
+    // WHEN the module is compiled and optimized at -O2
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.at(");
+
+    // THEN the load reads an `i32` indexed by `i32` elements (4-byte stride)
+    let index_param = body
+        .lines()
+        .next()
+        .and_then(|sig| sig.rsplit_once(')')?.0.split_whitespace().last())
+        .unwrap_or_else(|| panic!("expected index parameter in:\n{body}"));
+    let load_ptr = body
+        .lines()
+        .find_map(|line| line.split("load i32, ptr ").nth(1)?.split(',').next())
+        .unwrap_or_else(|| panic!("expected `load i32` in:\n{body}"));
+    let gep = body
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(&format!("{load_ptr} = getelementptr ")))
+        .unwrap_or_else(|| panic!("expected GEP defining `{load_ptr}` in:\n{body}"));
+    assert!(
+        (gep.contains("[4 x i8],") || gep.contains("i32,"))
+            && gep.ends_with(&format!(", i64 {index_param}")),
+        "expected 4-byte stride GEP by `{index_param}`, got `{gep}`\n{body}"
+    );
 }

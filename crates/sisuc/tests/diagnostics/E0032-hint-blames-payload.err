@@ -6,10 +6,7 @@ error[E0032]: the operands of this comparison have different types
    |           |
    |           `u8`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-12 |     print(i64(b) == first(ys))
-   |           ++++ +
+   = help: if the types are right, convert it with `i64(b) == first(ys)`
 
 error[E0032]: the branches of this `if` have different types
   --> E0032-hint-blames-payload.sisu:19:11
@@ -17,10 +14,7 @@ error[E0032]: the branches of this `if` have different types
 19 |     print(if c { b } else { first(ys) })
    |           ^^     - `u8`     --------- `i64`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-19 |     print(if c { i64(b) } else { first(ys) })
-   |                  ++++ +
+   = help: if the types are right, convert it with `if c { i64(b) } else { first(ys) }`
 
 error[E0032]: the two sides of `??` have different types
   --> E0032-hint-blames-payload.sisu:25:13
@@ -60,10 +54,7 @@ error[E0032]: the operands of this comparison have different types
    |             |
    |             `u8`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-48 |     let x = i64(v) != first(ys)
-   |             ++++ +
+   = help: if the types are right, convert it with `i64(v) != first(ys)`
 
 error[E0032]: the arms of this `match` have different types
   --> E0032-hint-blames-payload.sisu:56:13
@@ -71,10 +62,7 @@ error[E0032]: the arms of this `match` have different types
 56 |     let x = match k { 0 => v; _ => first(ys) }
    |             ^^^^^          - `u8`  --------- `i64`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-56 |     let x = match k { 0 => i64(v); _ => first(ys) }
-   |                            ++++ +
+   = help: if the types are right, convert it with `match k { 0 => i64(v); _ => first(ys) }`
 
 error[E0032]: the operands of this comparison have different types
   --> E0032-hint-blames-payload.sisu:69:15
@@ -84,10 +72,7 @@ error[E0032]: the operands of this comparison have different types
    |             |
    |             `u8`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-69 |     let x = i64(v) == first(first([ys]))
-   |             ++++ +
+   = help: if the types are right, convert it with `i64(v) == first(first([ys]))`
 
 error[E0032]: the operands of this comparison have different types
   --> E0032-hint-blames-payload.sisu:76:15
@@ -97,10 +82,7 @@ error[E0032]: the operands of this comparison have different types
    |             |
    |             `u8`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-76 |     let x = i64(v) == id(first(ys))
-   |             ++++ +
+   = help: if the types are right, convert it with `i64(v) == id(first(ys))`
 
 error[E0032]: the operands of this comparison have different types
   --> E0032-hint-blames-payload.sisu:95:15
@@ -110,10 +92,7 @@ error[E0032]: the operands of this comparison have different types
    |             |
    |             `u8`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-95 |     let x = i64(v) == first(mut ys)
-   |             ++++ +
+   = help: if the types are right, convert it with `i64(v) == first(mut ys)`
 
 error[E0167]: the parameter `xs` of `first` is not `mut`
   --> E0032-hint-blames-payload.sisu:95:24
@@ -176,10 +155,7 @@ error[E0032]: expected `i64`, found `u8`
 120 |     let x: i64? = id(v)
     |                      ^
     |
-help: if the types are right, convert it with `i64(...)`
-    |
-120 |     let x: i64? = id(i64(v))
-    |                      ++++ +
+    = help: if the types are right, convert it with `i64(v)`
 
 warning[W0015]: `x` can be `None`, and then this writes the word "None"
    --> E0032-hint-blames-payload.sisu:121:11

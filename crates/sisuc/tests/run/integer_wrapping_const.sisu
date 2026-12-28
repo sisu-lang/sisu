@@ -1,0 +1,8 @@
+// GIVEN a top-level constant initialized with a wrapping conversion
+// WHEN it is folded at compile time and printed
+// THEN it prints the wrapped value
+const M: u8 = u8(wrapping: 300)
+
+fn main() {
+    print(M)
+}

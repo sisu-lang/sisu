@@ -1,0 +1,10 @@
+error[E0111]: needs a float
+ --> E0111-int-precision.sisu:3:14
+  |
+3 |     print("{n:.2}")
+  |              ^^^ the value is `i32`
+  |
+  = help: convert it with `f64(n)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0111

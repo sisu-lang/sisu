@@ -255,7 +255,7 @@ error[E0055]: this call takes no labels on its arguments
 91 |     c?.xs.push(v: 1)
    |                ^
    |
-   = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+   = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `xs` may be `None`
   --> E0062-push-on-payload.sisu:96:5
@@ -274,7 +274,7 @@ error[E0055]: this call takes no labels on its arguments
 96 |     xs.push(v: 1)
    |             ^
    |
-   = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+   = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-push-on-payload.sisu:100:5

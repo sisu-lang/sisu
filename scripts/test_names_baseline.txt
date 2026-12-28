@@ -97,10 +97,8 @@ crates/sisuc/src/check/tests/chars.rs::char_built_in_names
 crates/sisuc/src/check/tests/chars.rs::char_comparison_mismatch
 crates/sisuc/src/check/tests/chars.rs::char_comparison_takes_chars
 crates/sisuc/src/check/tests/chars.rs::char_compound_inside_arithmetic
-crates/sisuc/src/check/tests/chars.rs::char_conversions
 crates/sisuc/src/check/tests/chars.rs::char_copy_compound_assignment
 crates/sisuc/src/check/tests/chars.rs::char_names_leave_the_did_you_mean_candidates
-crates/sisuc/src/check/tests/chars.rs::char_negated
 crates/sisuc/src/check/tests/chars.rs::char_not
 crates/sisuc/src/check/tests/chars.rs::char_value_on_an_element_or_field_is_reported_alone
 crates/sisuc/src/check/tests/chars.rs::char_values
@@ -113,7 +111,6 @@ crates/sisuc/src/check/tests/constants.rs::folds
 crates/sisuc/src/check/tests/constants.rs::gate_errors
 crates/sisuc/src/check/tests/constants.rs::local_shadows_const
 crates/sisuc/src/check/tests/constants.rs::main_beside_a_constant_named_main_is_not_missing
-crates/sisuc/src/check/tests/constants.rs::mismatch_unsafe_fix_wraps_the_constant
 crates/sisuc/src/check/tests/constants.rs::name_errors
 crates/sisuc/src/check/tests/constants.rs::type_list_errors
 crates/sisuc/src/check/tests/constants.rs::typing_errors
@@ -137,11 +134,9 @@ crates/sisuc/src/check/tests/enums.rs::variant_form_fix
 crates/sisuc/src/check/tests/enums.rs::variant_labels_fix
 crates/sisuc/src/check/tests/floats.rs::char_after_a_rejected_integer_adds_no_error
 crates/sisuc/src/check/tests/floats.rs::exactness
-crates/sisuc/src/check/tests/floats.rs::f64_constant_errors
 crates/sisuc/src/check/tests/floats.rs::f64_constant_in_const
 crates/sisuc/src/check/tests/floats.rs::f64_constants
 crates/sisuc/src/check/tests/floats.rs::float_constants
-crates/sisuc/src/check/tests/floats.rs::int_to_float
 crates/sisuc/src/check/tests/floats.rs::literal_typing
 crates/sisuc/src/check/tests/floats.rs::math_is_a_name_like_any_other
 crates/sisuc/src/check/tests/floats.rs::math_prints
@@ -315,7 +310,6 @@ crates/sisuc/src/check/tests/mod.rs::method_with_arguments_read_as_field
 crates/sisuc/src/check/tests/mod.rs::missing_binding_suggests_the_closest_open_binding
 crates/sisuc/src/check/tests/mod.rs::missing_constructor_label_suggests_the_closest_field
 crates/sisuc/src/check/tests/mod.rs::missing_field_suggests_the_closest
-crates/sisuc/src/check/tests/mod.rs::missing_function_suggests_a_class_a_builtin_or_a_conversion
 crates/sisuc/src/check/tests/mod.rs::missing_function_suggests_the_closest
 crates/sisuc/src/check/tests/mod.rs::missing_main
 crates/sisuc/src/check/tests/mod.rs::missing_main_and_body_error
@@ -517,7 +511,6 @@ crates/sisuc/src/check/tests/strings.rs::string_methods
 crates/sisuc/src/check/tests/strings.rs::string_values
 crates/sisuc/src/check/tests/strings.rs::words_lowers
 crates/sisuc/src/check/tests/strings.rs::words_takes_no_arguments
-crates/sisuc/src/check/tests/u8.rs::already_that_type
 crates/sisuc/src/check/tests/u8.rs::branch_order
 crates/sisuc/src/check/tests/u8.rs::built_in_names
 crates/sisuc/src/check/tests/u8.rs::compound_assign_types_literal
@@ -527,7 +520,6 @@ crates/sisuc/src/check/tests/u8.rs::conversion_types
 crates/sisuc/src/check/tests/u8.rs::conversions
 crates/sisuc/src/check/tests/u8.rs::expected_flows_into_arithmetic
 crates/sisuc/src/check/tests/u8.rs::hex_literal_follows_the_u8_rules
-crates/sisuc/src/check/tests/u8.rs::literal_argument_is_optional
 crates/sisuc/src/check/tests/u8.rs::literal_does_not_fit
 crates/sisuc/src/check/tests/u8.rs::literal_from_each_source
 crates/sisuc/src/check/tests/u8.rs::literal_typed_by_sibling
@@ -672,15 +664,11 @@ crates/sisuc/src/fuzz_program.rs::seed_2_program_passes
 crates/sisuc/src/fuzz_program.rs::seed_2_rewritten_passes
 crates/sisuc/src/fuzz_program.rs::seed_3_program_passes
 crates/sisuc/src/fuzz_program.rs::seed_3_rewritten_passes
-crates/sisuc/src/generate/coverage.rs::a_cap_holds_the_least_value_of_its_field
 crates/sisuc/src/generate/coverage.rs::a_chain_counts_each_node_within_its_room
-crates/sisuc/src/generate/coverage.rs::a_chain_ends_in_a_variant_within_its_room
 crates/sisuc/src/generate/coverage.rs::a_constant_string_stays_within_its_most
 crates/sisuc/src/generate/coverage.rs::a_declared_type_leaves_arrays_among_the_types
-crates/sisuc/src/generate/coverage.rs::a_field_type_past_most_is_an_i64
 crates/sisuc/src/generate/coverage.rs::a_fill_counts_each_copy
 crates/sisuc/src/generate/coverage.rs::a_generated_panic_is_rare
-crates/sisuc/src/generate/coverage.rs::a_mutable_array_counts_its_slots_bases_and_room
 crates/sisuc/src/generate/coverage.rs::a_mutable_array_of_large_elements_holds_fewer_of_them
 crates/sisuc/src/generate/coverage.rs::a_panicking_index_builds_its_array_within_the_cap
 crates/sisuc/src/generate/coverage.rs::a_part_holds_at_most_its_whole_or_a_class_its_own
@@ -695,8 +683,6 @@ crates/sisuc/src/generate/coverage.rs::an_array_of_class_objects_is_never_a_fill
 crates/sisuc/src/generate/coverage.rs::an_element_appends_another_only_within_the_room
 crates/sisuc/src/generate/coverage.rs::an_element_takes_at_most_its_base
 crates/sisuc/src/generate/coverage.rs::an_enum_match_ends_in_a_catch_all_only_where_its_arms_leave_a_value
-crates/sisuc/src/generate/coverage.rs::an_index_of_a_local_stays_below_its_length
-crates/sisuc/src/generate/coverage.rs::an_int_literal_is_worth_what_it_says
 crates/sisuc/src/generate/coverage.rs::appending_keeps_a_strings_most_size
 crates/sisuc/src/generate/coverage.rs::cost_counts_call_fanout
 crates/sisuc/src/generate/coverage.rs::cost_counts_calls_in_loops
@@ -711,7 +697,6 @@ crates/sisuc/src/generate/coverage.rs::every_short_input_checks_clean
 crates/sisuc/src/generate/coverage.rs::fuel_runs_out
 crates/sisuc/src/generate/coverage.rs::generated_programs_stay_in_budget
 crates/sisuc/src/generate/coverage.rs::generation_is_deterministic
-crates/sisuc/src/generate/coverage.rs::let_binding_keeps_the_type
 crates/sisuc/src/generate/coverage.rs::let_binding_skips_a_short_circuit
 crates/sisuc/src/generate/coverage.rs::no_block_as_a_place
 crates/sisuc/src/generate/coverage.rs::no_block_in_a_const
@@ -723,13 +708,6 @@ crates/sisuc/src/generate/coverage.rs::the_walker_bounds_a_while_let_only_on_a_c
 crates/sisuc/src/generate/coverage.rs::the_walker_lists_each_class_object_stored_in_a_field_or_an_element
 crates/sisuc/src/generate/coverage.rs::the_walker_marks_both_readings_of_break_x_minus_1_by_spelling
 crates/sisuc/src/generate/coverage.rs::the_walker_reports_unbounded_loops_and_stray_indexes
-crates/sisuc/src/generate/expr.rs::a_negated_literal_is_known_and_folds
-crates/sisuc/src/generate/expr.rs::a_panicking_step_of_literals_does_not_fold
-crates/sisuc/src/generate/expr.rs::a_u8_left_literal_is_bare_where_its_type_is_expected
-crates/sisuc/src/generate/expr.rs::a_wrapped_literal_does_not_fold
-crates/sisuc/src/generate/expr.rs::an_if_typed_by_its_first_arm_is_not_swapped
-crates/sisuc/src/generate/expr.rs::arithmetic_of_literals_is_known_and_folds
-crates/sisuc/src/generate/expr.rs::arithmetic_values_are_the_run_time_s
 crates/sisuc/src/generate/expr.rs::float_negation_and_arithmetic_are_pure
 crates/sisuc/src/lexer/mod.rs::a_cut_interpolation_leaves_no_semicolon_count
 crates/sisuc/src/lexer/mod.rs::a_float_error_leaves_a_placeholder
@@ -740,10 +718,8 @@ crates/sisuc/src/lexer/mod.rs::all_keywords
 crates/sisuc/src/lexer/mod.rs::all_operators
 crates/sisuc/src/lexer/mod.rs::bad_char_at_end_of_file
 crates/sisuc/src/lexer/mod.rs::bad_literal_lexes_as_zero
-crates/sisuc/src/lexer/mod.rs::base_errors
 crates/sisuc/src/lexer/mod.rs::base_literal_span
 crates/sisuc/src/lexer/mod.rs::base_prefix_needs_no_gap
-crates/sisuc/src/lexer/mod.rs::based_integers_have_no_exponent
 crates/sisuc/src/lexer/mod.rs::bases
 crates/sisuc/src/lexer/mod.rs::binary_minus_after_operator_is_fine
 crates/sisuc/src/lexer/mod.rs::binary_minus_inside_parens_is_fine
@@ -803,12 +779,9 @@ crates/sisuc/src/lexer/mod.rs::invisible_and_visible_characters_are_unexpected
 crates/sisuc/src/lexer/mod.rs::keywords_and_symbols
 crates/sisuc/src/lexer/mod.rs::layout_looks_past_a_semicolon
 crates/sisuc/src/lexer/mod.rs::literal_not_closed_help
-crates/sisuc/src/lexer/mod.rs::literal_too_large
 crates/sisuc/src/lexer/mod.rs::long_gaps_lex_correctly
 crates/sisuc/src/lexer/mod.rs::many_unclosed_strings_lex_in_linear_time
 crates/sisuc/src/lexer/mod.rs::max_literal
-crates/sisuc/src/lexer/mod.rs::min_magnitude_in_other_bases
-crates/sisuc/src/lexer/mod.rs::min_magnitude_literal
 crates/sisuc/src/lexer/mod.rs::mismatched_close
 crates/sisuc/src/lexer/mod.rs::newline_after_comment
 crates/sisuc/src/lexer/mod.rs::newline_after_rparen
@@ -847,7 +820,6 @@ crates/sisuc/src/lexer/mod.rs::unknown_char_counts_chars
 crates/sisuc/src/lexer/mod.rs::unknown_escape_fix
 crates/sisuc/src/lexer/mod.rs::upper_case_prefix_fix_at_min_magnitude_is_unsafe
 crates/sisuc/src/lexer/mod.rs::upper_case_prefix_fix_is_safe
-crates/sisuc/src/lexer/mod.rs::upper_case_prefix_yields_to_other_errors
 crates/sisuc/src/lib.rs::object_file_is_readable_only_by_its_owner
 crates/sisuc/src/lib.rs::object_file_never_follows_an_existing_path
 crates/sisuc/src/lib.rs::read_at_most_stops_one_past_the_limit
@@ -1132,7 +1104,6 @@ crates/sisuc/src/parser.rs::block_expression_positions
 crates/sisuc/src/parser.rs::block_statement
 crates/sisuc/src/parser.rs::block_value_is_kept_past_a_semicolon
 crates/sisuc/src/parser.rs::break_and_continue
-crates/sisuc/src/parser.rs::break_value_ends_where_a_jump_ends
 crates/sisuc/src/parser.rs::broken_enum_keeps_its_name
 crates/sisuc/src/parser.rs::broken_items_keep_their_names
 crates/sisuc/src/parser.rs::call_of_a_call
@@ -1177,7 +1148,6 @@ crates/sisuc/src/parser.rs::is_does_not_chain
 crates/sisuc/src/parser.rs::item_cut_off_by_end_of_file
 crates/sisuc/src/parser.rs::items_in_any_mix
 crates/sisuc/src/parser.rs::join_over_a_redundant_semicolon
-crates/sisuc/src/parser.rs::jump_labels
 crates/sisuc/src/parser.rs::labels_not_on_loops
 crates/sisuc/src/parser.rs::leading_dot_float_is_reported_at_the_dot
 crates/sisuc/src/parser.rs::leading_dot_without_a_decimal_integer_is_not_a_float
@@ -1185,7 +1155,6 @@ crates/sisuc/src/parser.rs::let_field_with_anything_else_is_a_help
 crates/sisuc/src/parser.rs::let_pattern_needs_a_pattern
 crates/sisuc/src/parser.rs::let_patterns
 crates/sisuc/src/parser.rs::lexer_error_outside_every_item_stays
-crates/sisuc/src/parser.rs::literal_values
 crates/sisuc/src/parser.rs::loop_is_an_expression
 crates/sisuc/src/parser.rs::loop_labels
 crates/sisuc/src/parser.rs::many_todo_bangs_parse_in_linear_time
@@ -1193,8 +1162,6 @@ crates/sisuc/src/parser.rs::match_errors
 crates/sisuc/src/parser.rs::match_newlines
 crates/sisuc/src/parser.rs::method_params_follow_self
 crates/sisuc/src/parser.rs::method_without_self
-crates/sisuc/src/parser.rs::min_magnitude_elsewhere_is_too_large
-crates/sisuc/src/parser.rs::min_magnitude_in_hex
 crates/sisuc/src/parser.rs::minus_min_magnitude_is_one_literal
 crates/sisuc/src/parser.rs::missing_initializer_at_end_of_line
 crates/sisuc/src/parser.rs::mixed_chain_directions_report_at_the_second_operator

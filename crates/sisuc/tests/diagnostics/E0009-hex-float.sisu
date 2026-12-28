@@ -1,0 +1,6 @@
+// GIVEN a prefixed hex literal above `u64` maximum where `f64` is expected
+// WHEN `sisu check` runs on it
+// THEN it reports E0009 with no float-literal help
+fn main() {
+    let x: f64 = 0x1_0000_0000_0000_0000
+}

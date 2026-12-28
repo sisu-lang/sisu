@@ -17,9 +17,9 @@ use crate::check::beyond_one_layer;
 use crate::check::expectation::{Origin, own_name};
 use crate::check::expr::{callee, takes_unit};
 use crate::diagnostic::{
-    Conversion, DiagnosticKind, Expected, JoinFix, JoinFormName, MismatchFix, NoValueCause,
+    DiagnosticKind, Expected, JoinFix, JoinFormName, MismatchFix, NoValueCause,
 };
-use crate::number::{FloatType, suggested_conversion, widening_conversion};
+use crate::number::{FloatType, widening_conversion};
 use crate::tir::InterfaceId;
 
 /// What the leaves of a value are, as far as `unit` goes.
@@ -56,10 +56,38 @@ fn place(span: Span) -> (usize, usize) {
     (span.start(), span.end())
 }
 
-/// The conversion that widens `got` to `want` with no loss: a `u8` or a `char` to an `i64` or an
-/// `f64`. A conversion that can fail, and an `i64` to an `f64`, are no such conversion.
-fn widening(want: Type, got: Type) -> Option<(&'static str, Option<&'static str>)> {
-    widening_conversion(want, got)
+/// Formats a join conversion help snippet from `source`.
+///
+/// When `whole` is a single-line span that contains every converted operand without overlap,
+/// returns the rewritten expression (for example `i64(a) + b`). Otherwise returns the wrapped
+/// operands joined with commas.
+fn format_join_conversion(
+    source: crate::check::Source<'_>,
+    whole: Span,
+    to: &str,
+    operands: &[Span],
+) -> Option<String> {
+    let fits = !source.slice(whole.range()).contains('\n')
+        && operands.iter().all(|op| {
+            op.start() >= whole.start() && op.end() <= whole.end() && source.quote(*op).is_some()
+        })
+        && operands.windows(2).all(|w| w[0].end() <= w[1].start());
+    if fits && !operands.is_empty() {
+        let mut out = String::new();
+        let mut cursor = whole.start();
+        for &op in operands {
+            out.push_str(source.slice(cursor..op.start()));
+            out.push_str(&crate::check::format_conversion(source, to, op)?);
+            cursor = op.end();
+        }
+        out.push_str(source.slice(cursor..whole.end()));
+        return Some(out);
+    }
+    let mut parts = Vec::with_capacity(operands.len());
+    for &op in operands {
+        parts.push(crate::check::format_conversion(source, to, op)?);
+    }
+    Some(parts.join(", "))
 }
 
 /// Whether the integer literal `value` fits `ty`, as E0032 and E0040 judge it.
@@ -561,15 +589,11 @@ impl Checker<'_> {
             return reported;
         }
         let fix = (convertible
-            .then(|| suggested_conversion(want, got))
+            .then(|| widening_conversion(want, got))
             .flatten())
-        .map(|(to, through)| Conversion {
-            to,
-            through,
-            operand: at,
-        });
+        .and_then(|to| crate::check::format_conversion(self.source, to, at));
         let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
-            && matches!(e.kind, ExprKind::Convert(_));
+            && matches!(e.kind, ExprKind::Convert { .. });
         self.directed(at, (want, got), origin, fix, conversion)
     }
 
@@ -579,7 +603,7 @@ impl Checker<'_> {
         at: Span,
         types: (Type, Type),
         origin: Origin,
-        fix: Option<Conversion>,
+        fix: Option<String>,
         conversion: bool,
     ) -> Reported {
         let (want, got) = types;
@@ -602,7 +626,7 @@ impl Checker<'_> {
         at: Span,
         (want, got): (Type, Type),
         origin: Origin,
-        fix: Option<Conversion>,
+        fix: Option<String>,
         conversion: bool,
     ) -> DiagnosticKind {
         let want_text = if want.holds_infer() {
@@ -897,19 +921,14 @@ impl Checker<'_> {
         let conversion = if shown.len() == 2 && parts.is_empty() {
             (0..2).find_map(|want| {
                 let (want, got) = (&shown[want], &shown[1 - want]);
-                let (to, through) = widening(want.ty, got.ty)?;
+                let to = widening_conversion(want.ty, got.ty)?;
                 // A value that is no whole value, such as a leaf of a nested join, has no wrap.
-                (got.whole.len() == got.leaves.len()).then(|| {
-                    JoinFix::Convert(
-                        (got.whole.iter())
-                            .map(|&operand| Conversion {
-                                to,
-                                through,
-                                operand,
-                            })
-                            .collect(),
-                    )
-                })
+                (got.whole.len() == got.leaves.len())
+                    .then(|| {
+                        format_join_conversion(self.source, site.heading.whole, to, &got.whole)
+                    })
+                    .flatten()
+                    .map(JoinFix::Convert)
             })
         } else {
             None
@@ -1242,18 +1261,12 @@ mod tests {
     }
 
     #[test]
-    fn conversion_fix_should_widen_u8_to_i64() {
-        // GIVEN `if c { a } else { b }` with `a: u8` and `b: i64`
+    fn widening_join_should_not_attach_an_autofix() {
+        // GIVEN `if c { a } else { b }` with `a: u8` and `b: i64` or `b: f64`
         // WHEN the branches do not join, in each order
-        // THEN the fix converts `a`, and `u8` to `f64` goes through `i64`
-        assert_eq!(
-            fixed_text("a: u8, b: i64").as_deref(),
-            Some("if c { i64(a) } else { b }")
-        );
-        assert_eq!(
-            fixed_text("a: u8, b: f64").as_deref(),
-            Some("if c { f64(i64(a)) } else { b }")
-        );
+        // THEN no autofix is attached because ADR 0054 renders prose help instead
+        assert_eq!(fixed_text("a: u8, b: i64"), None);
+        assert_eq!(fixed_text("a: u8, b: f64"), None);
     }
 
     #[test]
@@ -1264,7 +1277,7 @@ mod tests {
     }
 
     #[test]
-    fn conversion_fix_should_skip_the_assigned_side() {
+    fn compound_join_should_not_attach_an_autofix() {
         let compound = |params: &str| {
             with_params("", params, |c, types| {
                 // GIVEN `s += a`, where the member `s` is the place it writes to
@@ -1288,9 +1301,8 @@ mod tests {
                 d.fixes().first().map(|fix| fix.apply("s += a"))
             })
         };
-        // THEN with `s: i64` and `a: u8` the fix converts `a`
-        assert_eq!(compound("s: i64, a: u8").as_deref(), Some("s += i64(a)"));
-        // AND with `s: u8` and `b: i64` there is no fix: it would convert `s`
+        // THEN neither direction attaches an autofix under ADR 0054
+        assert_eq!(compound("s: i64, a: u8"), None);
         assert_eq!(compound("s: u8, a: i64"), None);
     }
 

@@ -1,0 +1,18 @@
+// GIVEN a program with `type U = u32`, `struct Pair { a: i16; b: u32 }`, and `any Display = u64.max`
+// WHEN it runs
+// THEN it prints the struct, the boxed `u64.max`, and the alias operations
+type U = u32
+
+struct Pair {
+    a: i16
+    b: u32
+}
+
+fn main() {
+    let p = Pair(a: -5, b: 7)
+    print(p) // Pair(a: -5, b: 7)
+    let d: any Display = u64.max
+    print(d) // 18446744073709551615
+    let u = U(5)
+    print("{u} {U.max} {U(wrapping: -1)}") // 5 4294967295 4294967295
+}

@@ -785,9 +785,13 @@ pub(crate) enum ExprKind {
         args: Vec<Expr>,
         muts: Vec<bool>,
     },
-    /// `u8(e)`, `i64(e)` or `char(e)`: `e` converted to the node's own type, a `u8?` or a
-    /// `char?` for a conversion that can fail.
-    Convert(Box<Expr>),
+    /// `u8(e)`, `i64(e)`, `char(e)` or `T(wrapping: e)`: `e` converted to the node's own type, a
+    /// `u8?` or a `char?` for a conversion that can fail. `wrapping` keeps the low bits between
+    /// integer types and never fails.
+    Convert {
+        operand: Box<Expr>,
+        wrapping: bool,
+    },
     /// `print(operand)` or `eprint(operand)`.
     Print {
         stream: Stream,
@@ -1244,7 +1248,7 @@ impl ExprKind {
             | ExprKind::FromChars(operand)
             | ExprKind::Wrap(operand)
             | ExprKind::ToAny(operand)
-            | ExprKind::Convert(operand)
+            | ExprKind::Convert { operand, .. }
             | ExprKind::Print { operand, .. }
             | ExprKind::Dbg { operand, .. }
             // A panic ends the process, so nothing before it needs binding for a release.
@@ -1341,7 +1345,7 @@ impl Expr {
             | ExprKind::FromChars(operand)
             | ExprKind::Wrap(operand)
             | ExprKind::ToAny(operand)
-            | ExprKind::Convert(operand)
+            | ExprKind::Convert { operand, .. }
             | ExprKind::Print { operand, .. }
             | ExprKind::Dbg { operand, .. }
             | ExprKind::Panic(operand)
@@ -1527,7 +1531,7 @@ impl Expr {
             | ExprKind::StructField { .. }
             | ExprKind::Wrap(_)
             | ExprKind::ToAny(_)
-            | ExprKind::Convert(_)
+            | ExprKind::Convert { .. }
             | ExprKind::Print { .. }
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
@@ -1655,7 +1659,7 @@ pub(crate) enum Node<'a> {
 
 impl Expr {
     /// Visits `self` and every nested statement, expression and pattern, outermost first.
-    fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
+    pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         use ExprKind as K;
         f(Node::Expr(self));
         match &self.kind {
@@ -1685,7 +1689,7 @@ impl Expr {
             | K::StructField { base: e, .. }
             | K::Wrap(e)
             | K::ToAny(e)
-            | K::Convert(e)
+            | K::Convert { operand: e, .. }
             | K::Print { operand: e, .. }
             | K::Dbg { operand: e, .. }
             | K::Panic(e)
@@ -1795,7 +1799,7 @@ impl Block {
 }
 
 impl Place {
-    fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
+    pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         match self {
             Place::Local(_) => {}
             Place::Field { base, .. } => base.visit_nodes(f),
@@ -1809,7 +1813,7 @@ impl Place {
 }
 
 impl Pattern {
-    fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
+    pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         f(Node::Pattern(self));
         match &self.kind {
             PatternKind::Wild
@@ -2030,7 +2034,13 @@ impl Printer<'_> {
             }
             ExprKind::Wrap(operand) => self.unary(f, "wrap", operand),
             ExprKind::ToAny(operand) => self.unary(f, "to-any", operand),
-            ExprKind::Convert(operand) => self.unary(f, &expr.ty.to_string(), operand),
+            ExprKind::Convert { operand, wrapping } => {
+                if *wrapping {
+                    self.unary(f, &format!("{} wrapping", expr.ty), operand)
+                } else {
+                    self.unary(f, &expr.ty.to_string(), operand)
+                }
+            }
             ExprKind::Print { stream, operand } => self.unary(f, stream.name(), operand),
             ExprKind::Dbg { text, operand, .. } => self.unary(f, &format!("dbg {text:?}"), operand),
             ExprKind::Panic(message) => self.unary(f, "panic", message),
@@ -3243,10 +3253,19 @@ mod tests {
         // fn f(c: char) { print('ä'); print(i64(c)); print(char(228)) }
         let char_lit = expr(ExprKind::Char('ä'), Type::CHAR);
         let to_i64 = expr(
-            ExprKind::Convert(Box::new(expr(ExprKind::Local(LocalId(0)), Type::CHAR))),
+            ExprKind::Convert {
+                operand: Box::new(expr(ExprKind::Local(LocalId(0)), Type::CHAR)),
+                wrapping: false,
+            },
             Type::I64,
         );
-        let to_char = expr(ExprKind::Convert(Box::new(int(228))), Type::CHAR);
+        let to_char = expr(
+            ExprKind::Convert {
+                operand: Box::new(int(228)),
+                wrapping: false,
+            },
+            Type::CHAR,
+        );
         let print = |arg| Stmt::Expr(print_of(arg));
         let program = Program {
             classes: vec![],
@@ -4043,7 +4062,13 @@ mod tests {
                 },
                 2,
             ),
-            (ExprKind::Convert(n(1)), 1),
+            (
+                ExprKind::Convert {
+                    operand: n(1),
+                    wrapping: false,
+                },
+                1,
+            ),
             (
                 ExprKind::Print {
                     stream: Stream::Stdout,

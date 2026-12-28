@@ -5,11 +5,6 @@ error[E0032]: expected `char?`, found `u8`
   |            -----   ^
   |            |
   |            declared as `char?` here
-  |
-help: if the types are right, convert it with `char(...)`
-  |
-3 |     let c: char? = char(i64(b))
-  |                    +++++++++ ++
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

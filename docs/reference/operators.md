@@ -64,7 +64,7 @@ A `..` or `..=` range is not an operator. It binds looser than every operator, s
 
 ## Arithmetic
 
-`+`, `-`, `*`, `/` and `%` take two numbers of one type: two `i64`s, two `u8`s or two `f64`s. The result has that type. `+` also joins two `string`s.
+`+`, `-`, `*`, `/` and `%` take two numbers of one type: any of the eight integer types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`) or `f64`. The result has that type. `+` also joins two `string`s.
 
 ```sisu
 fn main() {
@@ -119,10 +119,10 @@ fn main() {
 
 ### Overflow
 
-At run time, an integer `+`, `-` or `*` whose result is outside the range of its type stops the program with a panic. Sisu never wraps a result. These operations also panic with an overflow:
+At run time, an integer `+`, `-` or `*` whose result is outside the range of its type stops the program with a panic. Sisu never wraps a result. This holds on every integer width. These operations also panic with an overflow:
 
-- a unary `-` on the smallest `i64`
-- `/` and `%` when the left operand is the smallest `i64` and the right operand is `-1`
+- a unary `-` or `.abs()` on a signed type's minimum value (`T.min`)
+- `/` and `%` when the left operand is a signed type's minimum value and the right operand is `-1`
 
 ```sisu panics
 fn main() {
@@ -135,7 +135,7 @@ fn main() {
 sisu: panic at example.sisu:3:11: integer overflow
 ```
 
-A `u8` result must be from 0 to 255, so a `u8` subtraction below zero panics too.
+Unsigned arithmetic panics below zero too. For example, a `u8` result must be from 0 to 255, and a `u16` result from 0 to 65535.
 
 ```sisu panics
 fn main() {
@@ -201,7 +201,7 @@ fn main() {
 
 ## Unary operators
 
-A unary `-` changes the sign of an `i64` or an `f64`. `!` gives the opposite of a `bool`.
+A unary `-` changes the sign of a signed integer (`i8`, `i16`, `i32`, `i64`) or an `f64`. `!` gives the opposite of a `bool`.
 
 ```sisu
 fn main() {
@@ -215,13 +215,13 @@ fn main() {
 
 **Rules**
 
-- A unary `-` on a `u8` is an error, because a `u8` cannot be negative. [E0042](../diagnostics/E0042.md)
+- A unary `-` on any unsigned integer type (`u8`, `u16`, `u32`, `u64`) is an error. [E0042](../diagnostics/E0042.md)
 - `!` takes only a `bool`. [E0032](../diagnostics/E0032.md)
-- A `-` before an integer literal is a unary `-`, not part of the literal ([Literals](literals.md#integer-literals)).
+- A `-` directly before an integer literal makes one negative literal ([Literals](literals.md#integer-literals)).
 
 ## Comparison
 
-`<`, `<=`, `>` and `>=` compare two values of one type and give a `bool`. The types are `i64`, `u8`, `f64`, `char` and `string`.
+`<`, `<=`, `>` and `>=` compare two values of one type and give a `bool`. The built-in types are the eight integer types, `f64`, `char` and `string`.
 
 ```sisu
 fn main() {

@@ -1,0 +1,10 @@
+error[E0040]: `0x1FF` does not fit in `i8`
+ --> E0040-i8-hex-over.sisu:5:17
+  |
+5 |     let x: i8 = 0x1FF
+  |                 ^^^^^
+  |
+  = help: `i8` holds -128 to 127
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0040

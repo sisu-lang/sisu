@@ -166,7 +166,11 @@ const SAMPLE_LENS: usize = 12;
 /// any other expression, and for a division by zero.
 fn bound_value(e: &ast::Expr, len: usize, offsets: &FxHashMap<String, Vec<i128>>) -> Option<i128> {
     match &e.kind {
-        ast::ExprKind::Int { value, .. } => Some(i128::from(*value)),
+        ast::ExprKind::Int {
+            magnitude,
+            negative,
+            ..
+        } => ast::signed_int(*magnitude, *negative),
         ast::ExprKind::Name(name) => offsets.get(name.as_str())?.get(len).copied(),
         ast::ExprKind::MethodCall {
             method,
@@ -680,6 +684,10 @@ fn parsed(source: &str) -> ast::Program {
 }
 
 /// Everything the generated programs should hold between them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "lists every coverage key family in one place"
+)]
 fn universe() -> FxHashSet<String> {
     let mut universe = FxHashSet::default();
     for (module, source) in [
@@ -732,6 +740,15 @@ fn universe() -> FxHashSet<String> {
             }
         }
     }
+    for num in NumberType::ACTIVE {
+        if let NumberType::Int(int) = num {
+            let name = int.name();
+            universe.insert(format!("{name}.min"));
+            universe.insert(format!("{name}.max"));
+            universe.insert(format!("typed literal {name}"));
+            universe.insert(format!("wrapping conversion {name}"));
+        }
+    }
     for row in const_rows(&number, "CONSTANTS") {
         universe.insert(format!("f64.{}", row[0]));
     }
@@ -756,6 +773,23 @@ fn universe() -> FxHashSet<String> {
             kind_name(rule.from),
             kind_name(rule.to)
         ));
+    }
+    for from in NumberType::ACTIVE {
+        let NumberType::Int(from) = from else {
+            continue;
+        };
+        for to in NumberType::ACTIVE {
+            let NumberType::Int(to) = to else {
+                continue;
+            };
+            if from != to {
+                universe.insert(format!(
+                    "tir::ExprKind::Convert wrapping from {} to {}",
+                    kind_name(from.ty()),
+                    kind_name(to.ty())
+                ));
+            }
+        }
     }
     for key in REACH.iter().chain(JUMPS) {
         universe.insert(key.to_string());
@@ -2044,6 +2078,16 @@ impl Walk {
         match (label, &value.kind) {
             (
                 Some(label),
+                ast::ExprKind::Int {
+                    magnitude: Some(1),
+                    negative: Some(_),
+                    ..
+                },
+            ) if text == format!("break {} -1", label.name) => {
+                self.mark("reach: `break l -1` is a label and `-1`");
+            }
+            (
+                Some(label),
                 ast::ExprKind::Unary {
                     op: ast::UnaryOp::Neg,
                     operand,
@@ -2554,6 +2598,22 @@ impl Walk {
                 if self.aliases.contains(callee) {
                     self.mark("reach: an object is built through an alias");
                 }
+                if let [arg] = args.as_slice()
+                    && let Some(int) =
+                        crate::number::active_by_name(callee).and_then(Type::int_type)
+                {
+                    if arg
+                        .label
+                        .as_ref()
+                        .is_some_and(|l| l.name.as_str() == "wrapping")
+                    {
+                        self.mark(&format!("wrapping conversion {}", int.name()));
+                    } else if arg.label.is_none()
+                        && matches!(&arg.value.kind, ast::ExprKind::Int { .. })
+                    {
+                        self.mark(&format!("typed literal {}", int.name()));
+                    }
+                }
                 self.mark(&format!("prelude {callee}"));
                 if callee == "panic" {
                     self.message(args);
@@ -2591,6 +2651,12 @@ impl Walk {
                 }
                 if matches!(&base.kind, ast::ExprKind::Name(n) if n.as_str() == "f64") {
                     self.mark(&format!("f64.{}", name.name.as_str()));
+                } else if let ast::ExprKind::Name(n) = &base.kind
+                    && let Some(int) =
+                        crate::number::active_by_name(n.as_str()).and_then(Type::int_type)
+                    && matches!(name.name.as_str(), "min" | "max")
+                {
+                    self.mark(&format!("{}.{}", int.name(), name.name.as_str()));
                 }
                 self.ast_expr(base);
             }
@@ -2808,12 +2874,10 @@ impl Walk {
                     }
                 }
                 self.ast_expr(cond);
-                let guard = length_guard(cond);
-                self.guarded.extend(guard.clone());
+                let guards = self.guarded.len();
+                length_guards(cond, &mut self.guarded);
                 self.ast_block(then_block);
-                if guard.is_some() {
-                    self.guarded.pop();
-                }
+                self.guarded.truncate(guards);
                 if let Some(block) = else_block {
                     let added: Vec<String> = pushed_then
                         .into_iter()
@@ -3645,7 +3709,7 @@ impl Walk {
             }
             // Only `mono` makes it; `built` marks it.
             tir::ExprKind::DynCall { args, .. } => self.tir_exprs(args),
-            tir::ExprKind::Convert(operand) => {
+            tir::ExprKind::Convert { operand, wrapping } => {
                 self.mark("tir::ExprKind::Convert");
                 // A conversion that can fail gives an optional.
                 let to = if let TypeKind::Optional(to) = e.ty.kind() {
@@ -3654,7 +3718,14 @@ impl Walk {
                     e.ty
                 };
                 let (from, to) = (kind_name(operand.ty), kind_name(to));
-                self.mark(&format!("tir::ExprKind::Convert from {from} to {to}"));
+                if *wrapping {
+                    self.mark("tir::ExprKind::Convert wrapping");
+                    self.mark(&format!(
+                        "tir::ExprKind::Convert wrapping from {from} to {to}"
+                    ));
+                } else {
+                    self.mark(&format!("tir::ExprKind::Convert from {from} to {to}"));
+                }
                 self.tir_expr(operand, Parent::Other);
             }
             tir::ExprKind::Print { stream, operand } => {
@@ -4144,8 +4215,13 @@ fn kind_name(ty: Type) -> &'static str {
 
 /// The value of an integer literal, negated or not.
 fn int(e: &ast::Expr) -> Option<i128> {
-    if let ast::ExprKind::Int { value, .. } = &e.kind {
-        Some(i128::from(*value))
+    if let ast::ExprKind::Int {
+        magnitude,
+        negative,
+        ..
+    } = &e.kind
+    {
+        ast::signed_int(*magnitude, *negative)
     } else if let ast::ExprKind::Unary {
         op: ast::UnaryOp::Neg,
         operand,
@@ -4234,15 +4310,27 @@ fn enum_name(receiver: &ast::Expr) -> Option<&str> {
     }
 }
 
-/// The place `p` and the number `k` of a guard `p.len() > k`, which keeps `p[0..=k]` in bounds.
-fn length_guard(cond: &ast::Expr) -> Option<(String, i128)> {
-    let ast::ExprKind::Compare { operands, ops } = &cond.kind else {
-        return None;
-    };
-    let ([len, bound], [ast::CompareOp::Gt]) = (&operands[..], &ops[..]) else {
-        return None;
-    };
-    Some((length_guard_target(len)?, int(bound)?))
+/// Collects every `p.len() > k` guard joined by `&&` in `cond`.
+fn length_guards(cond: &ast::Expr, out: &mut Vec<(String, i128)>) {
+    match &cond.kind {
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::And,
+            lhs,
+            rhs,
+            op_span: _,
+        } => {
+            length_guards(lhs, out);
+            length_guards(rhs, out);
+        }
+        ast::ExprKind::Compare { operands, ops } => {
+            if let ([len, bound], [ast::CompareOp::Gt]) = (&operands[..], &ops[..])
+                && let (Some(target), Some(k)) = (length_guard_target(len), int(bound))
+            {
+                out.push((target, k));
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The place `p` of `p.len()`.
@@ -5418,9 +5506,9 @@ fn main_calls_should_fit_the_budget_left() {
 fn with_funcs(data: &[u8]) -> Gen<'_> {
     let mut g = Gen::new(data);
     for (name, ret) in [
-        ("f1", Ty::I64),
+        ("f1", Ty::Int(IntType::I64)),
         ("f2", Ty::Unit),
-        ("f3", Ty::Optional(Box::new(Ty::I64))),
+        ("f3", Ty::Optional(Box::new(Ty::Int(IntType::I64)))),
     ] {
         g.scope.funcs.push(Func {
             name: name.to_string(),
@@ -5566,7 +5654,7 @@ fn a_leading_push_should_wait_for_the_growth_that_a_block_left() {
 #[test]
 fn a_function_with_a_mut_parameter_should_be_no_callee_of_an_ordinary_call() {
     let mut g = with_funcs(&[]);
-    g.scope.funcs[1].params.push((Ty::I64, 0));
+    g.scope.funcs[1].params.push((Ty::Int(IntType::I64), 0));
     g.scope.funcs[1].muts.push(Some(Adds::default()));
     assert_eq!(g.callees_any(), [0, 2]);
     assert_eq!(g.callees(&Ty::Unit, 0), Vec::<usize>::new());
@@ -5658,10 +5746,13 @@ fn a_constant_string_stays_within_its_most() {
 fn printed_should_be_the_longest_text_of_a_scalar() {
     let chars = |text: &str| u64::try_from(text.chars().count()).expect("the count should fit");
     assert_eq!(
-        Ty::I64.printed(0, None, Nodes::default()),
+        Ty::Int(IntType::I64).printed(0, None, Nodes::default()),
         chars(&i64::MIN.to_string())
     );
-    assert_eq!(Ty::U8.printed(0, None, Nodes::default()), chars("255"));
+    assert_eq!(
+        Ty::Int(IntType::U8).printed(0, None, Nodes::default()),
+        chars("255")
+    );
     assert_eq!(Ty::Bool.printed(0, None, Nodes::default()), chars("false"));
     assert_eq!(Ty::Char.printed(0, None, Nodes::default()), 1);
     assert_eq!(Ty::String.printed(7, None, Nodes::default()), 7);
@@ -5743,7 +5834,7 @@ fn longest_values() -> Vec<Longest> {
         variant("V1", Vec::new(), &[]),
         variant(
             "V2",
-            vec![Ty::I64, Ty::String, chain.clone()],
+            vec![Ty::Int(IntType::I64), Ty::String, chain.clone()],
             &["g1", "g2", "g3"],
         ),
     ]);
@@ -5752,11 +5843,11 @@ fn longest_values() -> Vec<Longest> {
         least: 2,
         applied: Some(Rc::new(Applied {
             generic: RESULT,
-            args: vec![Ty::I64, Ty::String],
+            args: vec![Ty::Int(IntType::I64), Ty::String],
         })),
     };
     let result_nodes = nodes_of(vec![
-        variant("Ok", vec![Ty::I64], &[]),
+        variant("Ok", vec![Ty::Int(IntType::I64)], &[]),
         variant("Err", vec![Ty::String], &[]),
     ]);
     let wide = Ty::enumeration(1, 1);
@@ -5764,7 +5855,7 @@ fn longest_values() -> Vec<Longest> {
         variant("Zero", Vec::new(), &[]),
         variant(
             "Wide",
-            vec![Ty::I64, Ty::String, Ty::I64],
+            vec![Ty::Int(IntType::I64), Ty::String, Ty::Int(IntType::I64)],
             &["first", "second", "third"],
         ),
     ]);
@@ -5781,7 +5872,7 @@ fn longest_values() -> Vec<Longest> {
         variant("Zero", Vec::new(), &[]),
         variant(
             "Link",
-            vec![Ty::I64, Ty::I64, links.clone()],
+            vec![Ty::Int(IntType::I64), Ty::Int(IntType::I64), links.clone()],
             &["first_field", "second_field", "next"],
         ),
     ]);
@@ -5794,26 +5885,44 @@ fn longest_values() -> Vec<Longest> {
         size: 5,
         applied: Some(Rc::new(Applied {
             generic: 0,
-            args: vec![array(Ty::String), optional(Ty::I64)],
+            args: vec![array(Ty::String), optional(Ty::Int(IntType::I64))],
         })),
     };
     // Four nodes of `V2`, each with a one-char `string`, on a `V1`: a chain of size 9.
     let node = |inner: &str| format!("E0.V2(g1: {MIN}, g2: {}, g3: {inner})", string(1));
     let deep = node(&node(&node(&node("E0.V1"))));
     vec![
-        entry("empty array", array(Ty::I64), String::new(), 0, [100, 100]),
-        entry("array of i64", array(Ty::I64), many(MIN, 8), 8, [105, 105]),
+        entry(
+            "empty array",
+            array(Ty::Int(IntType::I64)),
+            String::new(),
+            0,
+            [100, 100],
+        ),
+        entry(
+            "array of i64",
+            array(Ty::Int(IntType::I64)),
+            many(MIN, 8),
+            8,
+            [105, 105],
+        ),
         // `None` is 4 chars, which is more than the 3 of a `u8`.
         entry(
             "array of optional u8",
-            array(optional(Ty::U8)),
+            array(optional(Ty::Int(IntType::U8))),
             many("None", 8),
             8,
             [105, 0],
         ),
         // Under 80 columns when written with `#`: no group breaks, and the bound counts each
         // group broken (the `0` of the cases below that do not break).
-        entry("array of u8", array(Ty::U8), many("255", 8), 8, [110, 0]),
+        entry(
+            "array of u8",
+            array(Ty::Int(IntType::U8)),
+            many("255", 8),
+            8,
+            [110, 0],
+        ),
         entry("array of f64", array(Ty::F64), many(F64, 8), 8, [105, 105]),
         entry(
             "array of bool",
@@ -5856,7 +5965,7 @@ fn longest_values() -> Vec<Longest> {
         // The two slots of the outer array count 22 chars each, and write 4.
         entry(
             "array of arrays of i64",
-            array(array(Ty::I64)),
+            array(array(Ty::Int(IntType::I64))),
             many(&format!("[{}]", many(MIN, 4)), 2),
             10,
             [125, 150],
@@ -5864,7 +5973,7 @@ fn longest_values() -> Vec<Longest> {
         // `None` and `-1` are shorter than the 20 chars that the bound takes for each element.
         entry(
             "array of arrays of optionals",
-            array(array(optional(Ty::I64))),
+            array(array(optional(Ty::Int(IntType::I64)))),
             many(&format!("[{MIN}, None, (-1)]"), 2),
             8,
             [270, 0],
@@ -6030,7 +6139,7 @@ fn declare_class(g: &mut Gen<'_>) {
     g.scope.classes.push(Class {
         fields: vec![Field {
             name: "a".to_string(),
-            ty: Ty::I64,
+            ty: Ty::Int(IntType::I64),
             mutable: false,
             cap: 0,
         }],
@@ -6078,7 +6187,7 @@ struct CompoundPart {
 
 /// A part of each compound kind, with `:#` and with no spec.
 fn compound_parts() -> [CompoundPart; 6] {
-    let array = Ty::Array(Box::new(Ty::I64));
+    let array = Ty::Array(Box::new(Ty::Int(IntType::I64)));
     [
         CompoundPart {
             name: "array, no spec",
@@ -6124,7 +6233,7 @@ fn compound_parts() -> [CompoundPart; 6] {
             name: "class, #",
             declare: declare_class,
             data: [0, 2, 0, 0, 2, 0, 0, 0, 0, 1, 1, 1, 1, 1],
-            text: "\"aa{K0(a: 0):#}\"",
+            text: "\"aa{K0(a: 1):#}\"",
             ty: Ty::class(0, 1),
             pretty: true,
         },
@@ -6167,7 +6276,7 @@ fn interpolate_should_write_a_scalar_part_when_no_compound_value_fits() {
 }
 
 #[test]
-fn an_int_literal_is_worth_what_it_says() {
+fn an_int_literal_should_equal_its_written_value() {
     // The folder reads the value, the compiler the text: if they differ, a const the folder
     // takes for safe can overflow (E0088). Every first byte picks a form; the rest, its value.
     assert_eq!(
@@ -6175,25 +6284,64 @@ fn an_int_literal_is_worth_what_it_says() {
         ("0".to_string(), 0),
         "the smallest choice"
     );
+    let parse_literal = |text: &str| -> i128 {
+        let digits = text.trim_matches(['(', ')']).replace('_', "");
+        let (negative, digits) = match digits.strip_prefix('-') {
+            Some(digits) => (true, digits),
+            None => (false, digits.as_str()),
+        };
+        let (radix, digits) = match digits.get(..2) {
+            Some("0x") => (16, &digits[2..]),
+            Some("0b") => (2, &digits[2..]),
+            Some("0o") => (8, &digits[2..]),
+            _ => (10, digits),
+        };
+        let magnitude = i128::from_str_radix(digits, radix).expect("a literal should parse");
+        if negative { -magnitude } else { magnitude }
+    };
     for form in 0..=u8::MAX {
         for rest in [&[][..], &[1], &[7, 200, 3, 99, 250, 18, 77, 5]] {
             let data = [&[form][..], rest].concat();
             let (text, value) = Gen::new(&data).int_literal();
-            let digits = text.trim_matches(['(', ')']).replace('_', "");
-            let (negative, digits) = match digits.strip_prefix('-') {
-                Some(digits) => (true, digits),
-                None => (false, digits.as_str()),
-            };
-            let (radix, digits) = match digits.get(..2) {
-                Some("0x") => (16, &digits[2..]),
-                Some("0b") => (2, &digits[2..]),
-                Some("0o") => (8, &digits[2..]),
-                _ => (10, digits),
-            };
-            let magnitude = i128::from_str_radix(digits, radix).expect("a literal should parse");
-            let said = if negative { -magnitude } else { magnitude };
-            assert_eq!(said, i128::from(value), "{text} on {data:?}");
+            assert_eq!(parse_literal(&text), value, "{text} on {data:?}");
         }
+    }
+    for num in NumberType::ACTIVE {
+        let NumberType::Int(int) = num else {
+            continue;
+        };
+        let mut seen = FxHashSet::default();
+        for form in [0_u8, 1, 2, 3, 4, 5, 6, 7, 60, 61, 62, 63] {
+            for rest in [
+                &[][..],
+                &[1, 17, 23, 31],
+                &[7, 200, 3, 99, 250, 18, 77, 5],
+                &[42, 13, 199, 88, 201, 55, 144, 233],
+                &[255, 128, 64, 32, 16, 8, 4, 2],
+            ] {
+                let data = [&[form][..], rest].concat();
+                let mut g = Gen::new(&data);
+                g.ru = Unstructured::new(&[]);
+                let (text, value) = g.int_literal_for(*int, false);
+                assert!(
+                    int.contains(value),
+                    "{} value {value} out of range for `{text}` on {data:?}",
+                    int.name()
+                );
+                assert_eq!(
+                    parse_literal(&text),
+                    value,
+                    "{} `{text}` on {data:?}",
+                    int.name()
+                );
+                seen.insert(value);
+            }
+        }
+        assert!(
+            seen.len() > 3,
+            "{} produced too few distinct values across inputs: {seen:?}",
+            int.name()
+        );
     }
 }
 
@@ -6722,7 +6870,7 @@ fn a_split_should_count_what_its_parts_can_take() {
     type Size = fn(u64) -> u64;
     let splits: [(Ty, &str, Size); 3] = [
         (Ty::Char, "chars", |n| n),
-        (Ty::U8, "bytes", |n| 4 * n),
+        (Ty::Int(IntType::U8), "bytes", |n| 4 * n),
         (Ty::String, "words", |n| n + 1),
     ];
     for (element, method, size_of) in splits {
@@ -6827,13 +6975,13 @@ fn an_expression_should_stay_within_its_most() {
     let string = || Box::new(Ty::String);
     let class = || Ty::class(0, 9);
     let types = [
-        Ty::I64,
+        Ty::Int(IntType::I64),
         Ty::Char,
         Ty::String,
         Ty::Array(string()),
         Ty::Array(Box::new(Ty::Array(string()))),
         Ty::Array(Box::new(Ty::Char)),
-        Ty::Array(Box::new(Ty::U8)),
+        Ty::Array(Box::new(Ty::Int(IntType::U8))),
         Ty::Optional(string()),
         Ty::Optional(Box::new(Ty::Array(string()))),
         class(),
@@ -6915,13 +7063,17 @@ fn an_array_of_class_objects_is_never_a_fill() {
 }
 
 #[test]
-fn a_mutable_array_counts_its_slots_bases_and_room() {
+fn a_mutable_array_should_count_its_slots_bases_and_room() {
     // Each `let mut` array's most size covers a slot and a base per element and the room left
     // for `+=` on them, within `MAX_SIZE`: 8 strings of 64 chars, 520 in all, leave room for at
     // most 480 more, so 16 or 64 but not the 500 a `string` local may have. Only `string`
     // elements grow, so only their arrays get room.
     let mut widest = 0;
-    for element in [Ty::String, Ty::I64, Ty::Array(Box::new(Ty::String))] {
+    for element in [
+        Ty::String,
+        Ty::Int(IntType::I64),
+        Ty::Array(Box::new(Ty::String)),
+    ] {
         for mut state in 0..1_024 {
             let data: Vec<u8> = (0..8)
                 .flat_map(|_| splitmix64(&mut state).to_le_bytes())
@@ -6958,7 +7110,7 @@ fn with_growth(data: &[u8], grow: u64, bound: Option<u64>) -> Gen<'_> {
     let mut g = Gen::new(data);
     let mut var = Var::new(
         "v0".to_string(),
-        Ty::Array(Box::new(Ty::I64)),
+        Ty::Array(Box::new(Ty::Int(IntType::I64))),
         true,
         0,
         0,
@@ -7003,7 +7155,11 @@ fn a_push_should_take_the_growth_of_its_array_at_each_run() {
 #[test]
 fn a_mutable_array_should_get_growth_within_the_most_size() {
     let (mut with, mut without) = (0, 0);
-    for element in [Ty::String, Ty::I64, Ty::Array(Box::new(Ty::String))] {
+    for element in [
+        Ty::String,
+        Ty::Int(IntType::I64),
+        Ty::Array(Box::new(Ty::String)),
+    ] {
         for mut state in 0..1_024 {
             let data: Vec<u8> = (0..8)
                 .flat_map(|_| splitmix64(&mut state).to_le_bytes())
@@ -7045,7 +7201,7 @@ fn a_push_onto_an_element_should_stay_below_the_length() {
             .collect();
         let mut g = with_growth(&data, 64, None);
         let var = &mut g.scope.vars[0];
-        var.ty = Ty::Array(Box::new(Ty::Array(Box::new(Ty::I64))));
+        var.ty = Ty::Array(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
         var.len = 3;
         g.push_stmt();
         for (at, seen) in seen.iter_mut().enumerate() {
@@ -8638,25 +8794,49 @@ fn an_optional_array_should_get_growth_only_where_it_fits() {
     let optional = |element: Ty| Ty::Optional(Box::new(Ty::Array(Box::new(element))));
     let growth = super::stmt::GROW;
     for (row, ty, mutable, size, expected) in [
-        ("holds nothing", optional(Ty::I64), true, 0, growth),
+        (
+            "holds nothing",
+            optional(Ty::Int(IntType::I64)),
+            true,
+            0,
+            growth,
+        ),
         (
             "leaves room for the growth",
-            optional(Ty::I64),
+            optional(Ty::Int(IntType::I64)),
             true,
             MAX_SIZE - growth,
             growth,
         ),
         (
             "leaves one too little",
-            optional(Ty::I64),
+            optional(Ty::Int(IntType::I64)),
             true,
             MAX_SIZE - growth + 1,
             0,
         ),
-        ("cannot change", optional(Ty::I64), false, 0, 0),
+        (
+            "cannot change",
+            optional(Ty::Int(IntType::I64)),
+            false,
+            0,
+            0,
+        ),
         ("holds class objects", optional(Ty::class(0, 9)), true, 0, 0),
-        ("is no optional", Ty::Array(Box::new(Ty::I64)), true, 0, 0),
-        ("is no array", Ty::Optional(Box::new(Ty::I64)), true, 0, 0),
+        (
+            "is no optional",
+            Ty::Array(Box::new(Ty::Int(IntType::I64))),
+            true,
+            0,
+            0,
+        ),
+        (
+            "is no array",
+            Ty::Optional(Box::new(Ty::Int(IntType::I64))),
+            true,
+            0,
+            0,
+        ),
     ] {
         assert_eq!(
             g.optional_growth(&ty, mutable, size),
@@ -8678,11 +8858,11 @@ fn a_push_through_an_optional_should_take_the_place_of_its_local() {
             .flat_map(|_| splitmix64(&mut state).to_le_bytes())
             .collect();
         let mut g = with_growth(&data, 64, None);
-        g.scope.vars[0].ty = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::I64))));
+        g.scope.vars[0].ty = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
         g.scope.classes.push(Class {
             fields: vec![Field {
                 name: "g0".to_string(),
-                ty: Ty::Array(Box::new(Ty::I64)),
+                ty: Ty::Array(Box::new(Ty::Int(IntType::I64))),
                 mutable: true,
                 cap: 8,
             }],
@@ -8833,7 +9013,7 @@ fn lets_before(field: &Ty, local: &Ty, write: impl Fn(&mut Gen<'_>)) -> usize {
 #[test]
 fn a_push_onto_an_optional_array_field_should_be_guarded_by_its_length() {
     let object = Ty::class(0, 9);
-    let field = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::I64))));
+    let field = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
     let programs = field_programs(&field, &object, |g: &mut Gen<'_>| g.push_stmt());
     for program in &programs {
         assert!(
@@ -8848,7 +9028,7 @@ fn a_push_onto_an_optional_array_field_should_be_guarded_by_its_length() {
 #[test]
 fn a_push_through_an_optional_object_onto_an_optional_array_field_should_be_guarded() {
     let object = Ty::Optional(Box::new(Ty::class(0, 9)));
-    let field = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::I64))));
+    let field = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
     let programs = field_programs(&field, &object, |g: &mut Gen<'_>| g.push_stmt());
     for program in &programs {
         assert!(
@@ -8879,7 +9059,7 @@ fn a_push_onto_an_optional_element_should_stay_below_the_length() {
         let mut g = with_growth(&data, 64, None);
         let var = &mut g.scope.vars[0];
         var.ty = Ty::Array(Box::new(Ty::Optional(Box::new(Ty::Array(Box::new(
-            Ty::I64,
+            Ty::Int(IntType::I64),
         ))))));
         var.len = 3;
         g.ru = Unstructured::new(&data);
@@ -8917,7 +9097,9 @@ fn an_optional_element_of_class_objects_should_take_no_push() {
 #[test]
 fn an_assignment_through_an_optional_object_should_write_its_field() {
     let object = Ty::Optional(Box::new(Ty::class(0, 9)));
-    let programs = field_programs(&Ty::I64, &object, |g: &mut Gen<'_>| g.set_field());
+    let programs = field_programs(&Ty::Int(IntType::I64), &object, |g: &mut Gen<'_>| {
+        g.set_field();
+    });
     let (mut plain, mut compound) = (false, false);
     for program in &programs {
         assert!(program.starts_with("v0?.g0 "), "{program}");
@@ -8957,12 +9139,16 @@ fn an_assignment_through_an_optional_should_skip_a_class_field_and_a_non_object(
     let object = Ty::Optional(Box::new(Ty::class(0, 9)));
     let g = with_field(&[0; 8], Ty::class(0, 9), object);
     assert!(g.field_targets().is_empty(), "a class field");
-    let g = with_field(&[0; 8], Ty::I64, Ty::Optional(Box::new(Ty::I64)));
+    let g = with_field(
+        &[0; 8],
+        Ty::Int(IntType::I64),
+        Ty::Optional(Box::new(Ty::Int(IntType::I64))),
+    );
     assert!(g.field_targets().is_empty(), "an optional of a number");
 }
 
 #[test]
-fn an_index_of_a_local_stays_below_its_length() {
+fn an_index_of_a_local_should_stay_below_its_length() {
     // `a0` holds 3 `i64`s: `(a0[i])` reads one with `i` from 0 to 2.
     let mut seen = [false; 3];
     for mut state in 0..1_024 {
@@ -8972,7 +9158,7 @@ fn an_index_of_a_local_stays_below_its_length() {
         let mut g = Gen::new(&data);
         let mut var = Var::new(
             "a0".to_string(),
-            Ty::Array(Box::new(Ty::I64)),
+            Ty::Array(Box::new(Ty::Int(IntType::I64))),
             false,
             0,
             0,
@@ -8980,7 +9166,7 @@ fn an_index_of_a_local_stays_below_its_length() {
         );
         var.len = 3;
         g.scope.vars.push(var);
-        g.expr(&Ty::I64, 0);
+        g.expr(&Ty::Int(IntType::I64), 0);
         for read in g.w.out.program.split("(a0[").skip(1) {
             let at: usize = read
                 .split_once(']')
@@ -8999,8 +9185,7 @@ fn a_type_should_nest_at_most_twice() {
     fn depth(ty: &Ty) -> u32 {
         match ty {
             Ty::Array(inner) | Ty::Optional(inner) => 1 + depth(inner),
-            Ty::I64
-            | Ty::U8
+            Ty::Int(_)
             | Ty::F64
             | Ty::Bool
             | Ty::Char
@@ -9223,7 +9408,7 @@ fn declare(g: &mut Gen<'_>) {
     g.scope.classes.push(Class {
         fields: vec![
             field("g0", Ty::String, true, 8),
-            field("g1", Ty::I64, false, 0),
+            field("g1", Ty::Int(IntType::I64), false, 0),
         ],
         size: 9,
         applied: None,
@@ -9240,7 +9425,7 @@ fn declare(g: &mut Gen<'_>) {
         variants: vec![
             variant("V0", Vec::new()),
             variant("V1", vec![E0, Ty::String, class.clone()]),
-            variant("V2", vec![Ty::U8, Ty::Char, Ty::Bool]),
+            variant("V2", vec![Ty::Int(IntType::U8), Ty::Char, Ty::Bool]),
             variant("V3", vec![Ty::String, class.clone()]),
         ],
         least: 1,
@@ -9393,7 +9578,7 @@ fn a_chain_counts_each_node_within_its_room() {
 }
 
 #[test]
-fn a_chain_ends_in_a_variant_within_its_room() {
+fn a_chain_should_end_in_a_variant_within_its_room() {
     // `E0.V2(K0())` holds 112, past the ninth of `MAX_SIZE` each node of a chain has, so a
     // chain of `E0.V1` ends in `E0.V0`.
     for mut state in 0..64 {
@@ -9418,7 +9603,7 @@ fn a_chain_ends_in_a_variant_within_its_room() {
         g.scope.enums.push(Enum {
             variants: vec![
                 variant("V0", Vec::new()),
-                variant("V1", vec![E0, Ty::I64]),
+                variant("V1", vec![E0, Ty::Int(IntType::I64)]),
                 variant("V2", vec![class.clone()]),
             ],
             least: 1,
@@ -9497,7 +9682,7 @@ fn matches_check_clean(header: &str, declare: fn(&mut Gen<'_>)) -> String {
         // Literals leave the input to the arms.
         g.nesting = MAX_NESTING;
         g.blocks = 1;
-        g.match_expr(&Ty::I64, 0, false);
+        g.match_expr(&Ty::Int(IntType::I64), 0, false);
         // Its arms are a block, which it leaves.
         assert_eq!(g.blocks, 1);
         writeln!(program, "    let _ = {}", g.w.out.program)
@@ -9698,7 +9883,7 @@ fn each_count_reaches_its_most_and_stays_within_it() {
 }
 
 #[test]
-fn a_cap_holds_the_least_value_of_its_field() {
+fn a_cap_should_hold_the_least_value_of_its_field() {
     // A `K0` of 50, or a `K0` optional, takes its 50 and more; a number, or a number optional,
     // takes none.
     let class = Ty::class(0, 50);
@@ -9709,9 +9894,12 @@ fn a_cap_holds_the_least_value_of_its_field() {
         let mut g = Gen::new(&data);
         assert!(g.size_for(&Ty::Optional(Box::new(class.clone())), &[0, 8, 32]) >= 50);
         let mut g = Gen::new(&data);
-        assert_eq!(g.size_for(&Ty::I64, &[0, 8, 32]), 0);
+        assert_eq!(g.size_for(&Ty::Int(IntType::I64), &[0, 8, 32]), 0);
         let mut g = Gen::new(&data);
-        assert_eq!(g.size_for(&Ty::Optional(Box::new(Ty::I64)), &[0, 8, 32]), 0);
+        assert_eq!(
+            g.size_for(&Ty::Optional(Box::new(Ty::Int(IntType::I64))), &[0, 8, 32]),
+            0
+        );
     }
 }
 
@@ -9724,14 +9912,18 @@ fn a_part_holds_at_most_its_whole_or_a_class_its_own() {
 }
 
 #[test]
-fn a_field_type_past_most_is_an_i64() {
+fn a_field_type_past_most_should_be_an_i64() {
     // A field of a class of 50 fits a holder of 50 within `MOST`, but not one of 51.
     for (size, fits) in [(50, true), (51, false)] {
         let mut g = Gen::new(&[6]);
         let class = Ty::class(0, 50);
         g.scope.types.push(class.clone());
         let ty = g.field_type(size);
-        assert_eq!(ty, if fits { class } else { Ty::I64 }, "within {size}");
+        assert_eq!(
+            ty,
+            if fits { class } else { Ty::Int(IntType::I64) },
+            "within {size}"
+        );
     }
 }
 
@@ -9751,7 +9943,11 @@ fn a_field_cap_past_most_should_be_an_i64() {
         g.class();
         let class = &g.scope.classes[1];
         let last = &class.fields[1];
-        let (ty, cap) = if fits { (Ty::String, 32) } else { (Ty::I64, 0) };
+        let (ty, cap) = if fits {
+            (Ty::String, 32)
+        } else {
+            (Ty::Int(IntType::I64), 0)
+        };
         assert_eq!((&last.ty, last.cap), (&ty, cap), "{}", g.w.out.program);
         assert_eq!(class.size, 1 + held + cap, "{}", g.w.out.program);
     }
@@ -9824,12 +10020,9 @@ fn declared_types_keep_their_sizes_256() {
 
 #[test]
 fn a_class_optional_field_should_keep_its_size() {
-    // A class field that holds a class optional is rare: seed 0 has one.
-    let (optional_classes, _) = check_declared_types(0);
-    assert!(
-        optional_classes > 0,
-        "no class should fail to hold a class optional"
-    );
+    // A class field that holds a class optional is rare: search early seeds until one has it.
+    let found = (0..512).any(|n| check_declared_types(n).0 > 0);
+    assert!(found, "no class should fail to hold a class optional");
 }
 
 #[test]
@@ -10178,10 +10371,36 @@ fn pure_calls(program: &tir::Program) -> Vec<bool> {
 fn pure_prelude_names_should_derive_only_non_panicking_prelude_methods() {
     // GIVEN the real prelude source
     let real = pure_prelude_names(&prelude_program(PRELUDE_SOURCE).program.items);
-    let expected_real: FxHashSet<String> = ["i64.min", "i64.max", "i64.clamp", "[f64].sum"]
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let expected_real: FxHashSet<String> = [
+        "i8.min",
+        "i8.max",
+        "i8.clamp",
+        "i16.min",
+        "i16.max",
+        "i16.clamp",
+        "i32.min",
+        "i32.max",
+        "i32.clamp",
+        "i64.min",
+        "i64.max",
+        "i64.clamp",
+        "u8.min",
+        "u8.max",
+        "u8.clamp",
+        "u16.min",
+        "u16.max",
+        "u16.clamp",
+        "u32.min",
+        "u32.max",
+        "u32.clamp",
+        "u64.min",
+        "u64.max",
+        "u64.clamp",
+        "[f64].sum",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
     // THEN only the non-panicking prelude methods are pure
     assert_eq!(real, expected_real);
 
@@ -10401,7 +10620,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::StructField { base: x, .. }
             | tir::ExprKind::Wrap(x)
             | tir::ExprKind::ToAny(x)
-            | tir::ExprKind::Convert(x)
+            | tir::ExprKind::Convert { operand: x, .. }
             | tir::ExprKind::Print { operand: x, .. }
             | tir::ExprKind::Dbg { operand: x, .. }
             | tir::ExprKind::Panic(x)
@@ -10539,8 +10758,12 @@ impl<'f> Lets<'f> {
                 (!int || *op == tir::UnaryOp::Not || self.value(e).is_some())
                     && self.pure(operand, reads)
             }
-            tir::ExprKind::Binary { lhs, rhs, .. } => {
-                (!int || self.value(e).is_some()) && self.pure(lhs, reads) && self.pure(rhs, reads)
+            tir::ExprKind::Binary { op, lhs, rhs } => {
+                (!int
+                    || (*op == tir::BinaryOp::Add && matches!(lhs.kind, tir::ExprKind::Int(0)))
+                    || self.value(e).is_some())
+                    && self.pure(lhs, reads)
+                    && self.pure(rhs, reads)
             }
             tir::ExprKind::Math { op, operands } => {
                 !(int && *op == tir::MathOp::Abs) && all(operands)
@@ -10556,7 +10779,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Compare { operands: args, .. } => all(args),
             tir::ExprKind::Wrap(x)
             | tir::ExprKind::ToAny(x)
-            | tir::ExprKind::Convert(x)
+            | tir::ExprKind::Convert { operand: x, .. }
             | tir::ExprKind::Len(x)
             | tir::ExprKind::Chars(x)
             | tir::ExprKind::Bytes(x)
@@ -10793,7 +11016,7 @@ fn no_const_with_an_overflowing_step() {
 }
 
 #[test]
-fn let_binding_keeps_the_type() {
+fn let_binding_should_keep_the_type() {
     // `255` where a `u8` is expected: unannotated, `let r = 255` would be an `i64`.
     let mut w = Writer::default();
     w.text("fn main() {");
@@ -10802,7 +11025,7 @@ fn let_binding_keeps_the_type() {
     w.text("let v1: u8 = ");
     let value = w.mark();
     w.text("255");
-    w.bind(value, &Ty::U8);
+    w.bind(value, &Ty::Int(IntType::U8));
     w.end(statement, false);
     w.line();
     w.text("print(v1)\n}\n");
@@ -12846,14 +13069,24 @@ fn open_let_coverage_keys_should_reject_non_matching_shapes() {
 #[test]
 fn coverage_should_track_each_active_number_type_independently() {
     let keys = universe();
-    for key in [
-        "types::TypeKind::Int(i64)",
-        "types::TypeKind::Int(u8)",
-        "types::TypeKind::Float(f64)",
-    ] {
-        assert!(keys.contains(key), "missing coverage feature `{key}`");
+    for num in NumberType::ACTIVE {
+        let key = match num {
+            NumberType::Int(int) => {
+                let name = int.name();
+                assert!(
+                    keys.contains(&format!("{name}.min"))
+                        && keys.contains(&format!("{name}.max"))
+                        && keys.contains(&format!("typed literal {name}"))
+                        && keys.contains(&format!("wrapping conversion {name}")),
+                    "missing coverage keys for `{name}`"
+                );
+                format!("types::TypeKind::Int({name})")
+            }
+            NumberType::Float(float) => format!("types::TypeKind::Float({})", float.name()),
+        };
+        assert!(keys.contains(&key), "missing coverage feature `{key}`");
     }
-    let source = "fn main() {\n    let x = 1\n    print(x)\n}\n";
+    let source = "fn main() {\n    let x = 1\n    let y: i16 = 2\n    let z = i8(wrapping: y)\n    let w = i8(3)\n    print(x)\n    print(z)\n    print(w)\n    print(i8.min)\n}\n";
     let (ast, tir) = checked(source);
     let mut walk = Walk {
         source: source.to_string(),
@@ -12865,6 +13098,25 @@ fn coverage_should_track_each_active_number_type_independently() {
         walk.seen.contains("types::TypeKind::Int(i64)"),
         "expected i64 coverage key"
     );
+    assert!(
+        walk.seen.contains("wrapping conversion i8"),
+        "expected wrapping conversion i8 key"
+    );
+    assert!(
+        walk.seen
+            .contains("tir::ExprKind::Convert wrapping from I16 to I8"),
+        "expected wrapping convert I16 to I8 key"
+    );
+    assert!(
+        !walk.seen.contains("tir::ExprKind::Convert from I16 to I8"),
+        "wrapping conversion should not mark direct convert key"
+    );
+    assert!(
+        walk.seen.contains("typed literal i8"),
+        "expected typed literal i8 key"
+    );
+    assert!(walk.seen.contains("i8.min"), "expected i8.min key");
+    assert!(!walk.seen.contains("i8.max"), "unexpected i8.max key");
     assert!(
         !walk.seen.contains("types::TypeKind::Int(u8)"),
         "unexpected u8 coverage key"

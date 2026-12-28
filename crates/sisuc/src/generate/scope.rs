@@ -7,6 +7,7 @@ use std::rc::Rc;
 use super::DEPTHS;
 use super::generic::{GFunc, Generic};
 use crate::check::built_in_type;
+use crate::number::IntType;
 
 /// The generic that is the prelude's `Result<T, U>`, which no `Scope::generics` entry holds and
 /// no declaration writes.
@@ -31,8 +32,7 @@ pub(crate) struct Applied {
 /// A type the generator writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Ty {
-    I64,
-    U8,
+    Int(IntType),
     F64,
     Bool,
     Char,
@@ -65,8 +65,7 @@ pub(crate) enum Ty {
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Ty::I64 => f.write_str("i64"),
-            Ty::U8 => f.write_str("u8"),
+            Ty::Int(int) => f.write_str(int.name()),
             Ty::F64 => f.write_str("f64"),
             Ty::Bool => f.write_str("bool"),
             Ty::Char => f.write_str("char"),
@@ -136,12 +135,26 @@ impl Ty {
     }
 
     /// The types that have values: every type but `unit`.
-    pub(crate) const VALUES: &[Ty] = &[Ty::I64, Ty::U8, Ty::F64, Ty::Bool, Ty::Char, Ty::String];
+    pub(crate) const VALUES: &[Ty] = &[
+        Ty::Int(IntType::I8),
+        Ty::Int(IntType::I16),
+        Ty::Int(IntType::I32),
+        Ty::Int(IntType::I64),
+        Ty::Int(IntType::U8),
+        Ty::Int(IntType::U16),
+        Ty::Int(IntType::U32),
+        Ty::Int(IntType::U64),
+        Ty::F64,
+        Ty::Bool,
+        Ty::Char,
+        Ty::String,
+    ];
 
     /// Whether a value of it written with no expected type may take another type: an integer
     /// literal is an `i64`, and `None` and `[]` cannot be inferred.
     pub(crate) fn inferred(&self) -> bool {
-        matches!(self, Ty::U8 | Ty::Array(_) | Ty::Optional(_))
+        matches!(self, Ty::Int(int) if *int != IntType::I64)
+            || matches!(self, Ty::Array(_) | Ty::Optional(_))
     }
 
     /// The size of its smallest value written with no expected type: an array holds an element.
@@ -153,7 +166,7 @@ impl Ty {
             Ty::Optional(payload) if matches!(**payload, Ty::Optional(_)) => u64::MAX,
             Ty::Optional(payload) => payload.least(),
             Ty::Class { .. } | Ty::Struct { .. } | Ty::Enum { .. } => self.floor(),
-            Ty::I64 | Ty::U8 | Ty::F64 | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => 0,
+            Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => 0,
         }
     }
 
@@ -180,8 +193,7 @@ impl Ty {
         match self {
             Ty::Class { size, .. } | Ty::Struct { size, .. } => *size,
             Ty::Enum { least, .. } => *least,
-            Ty::I64
-            | Ty::U8
+            Ty::Int(_)
             | Ty::F64
             | Ty::Bool
             | Ty::Char
@@ -200,7 +212,7 @@ impl Ty {
                 true
             }
             Ty::Optional(payload) => payload.sized(),
-            Ty::I64 | Ty::U8 | Ty::F64 | Ty::Bool | Ty::Char | Ty::Unit => false,
+            Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::Unit => false,
         }
     }
 
@@ -211,8 +223,7 @@ impl Ty {
     /// a struct and an enum take their bound from `Text`.
     pub(crate) fn printed(&self, size: u64, precision: Option<u64>, nodes: Nodes) -> u64 {
         match self {
-            Ty::I64 => 20,
-            Ty::U8 => 3,
+            Ty::Int(int) => int.decimal_bound(),
             Ty::F64 => precision.map_or(24, |p| 311 + p),
             Ty::Bool => 5,
             Ty::Char => 1,
@@ -313,8 +324,7 @@ impl Text {
     /// The text of a value of `ty`.
     fn of(ty: &Ty, nodes: Nodes) -> Text {
         match ty {
-            Ty::I64 => Text::scalar(20),
-            Ty::U8 => Text::scalar(3),
+            Ty::Int(int) => Text::scalar(int.decimal_bound()),
             Ty::F64 => Text::scalar(24),
             Ty::Bool => Text::scalar(5),
             Ty::Char => Text::scalar(10),
@@ -490,8 +500,8 @@ pub(crate) struct Alias {
 pub(crate) struct Const {
     pub(crate) name: String,
     pub(crate) ty: Ty,
-    /// The value of an `i64` or a `u8`, or the code point of a `char`.
-    pub(crate) value: i64,
+    /// The value of an integer type, or the code point of a `char`.
+    pub(crate) value: i128,
     /// For a `string`: its length.
     pub(crate) size: u64,
 }
@@ -705,7 +715,7 @@ impl Scope {
             Ty::Struct { id, .. } => self.structs[*id].has_class,
             Ty::Enum { id, .. } => self.enums[*id].has_class,
             Ty::Array(inner) | Ty::Optional(inner) => self.contains_class(inner),
-            Ty::I64 | Ty::U8 | Ty::F64 | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => false,
+            Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => false,
         }
     }
 
@@ -853,6 +863,7 @@ mod tests {
 
     use super::{Scope, Ty, Variant, fresh_name};
     use crate::check::built_in_type;
+    use crate::number::IntType;
 
     #[test]
     fn note_should_take_the_most_text_and_lines_of_any_variant() {
@@ -870,15 +881,23 @@ mod tests {
         // `Wide(first: i64, second: string, third: i64)` writes 4, 2 for each of 3 fields, 22 for
         // the labels and their `: `, and 42 for the fields. It has a group and 3 children.
         let labels = ["first", "second", "third"];
-        let fields = vec![Ty::I64, Ty::String, Ty::I64];
+        let fields = vec![Ty::Int(IntType::I64), Ty::String, Ty::Int(IntType::I64)];
         scope.note(&variant("Wide", fields, &labels));
         assert_eq!((scope.nodes.text, scope.nodes.lines), (74, 4));
         // `S([i64])` writes 22 chars for each unit of the array, which is more than its 9, and its
         // group, its child and the array's group are 3 lines: under the last variant's 4.
-        scope.note(&variant("S", vec![Ty::Array(Box::new(Ty::I64))], &[]));
+        scope.note(&variant(
+            "S",
+            vec![Ty::Array(Box::new(Ty::Int(IntType::I64)))],
+            &[],
+        ));
         assert_eq!((scope.nodes.text, scope.nodes.lines), (74, 4));
         let mut other = Scope::default();
-        other.note(&variant("S", vec![Ty::Array(Box::new(Ty::I64))], &[]));
+        other.note(&variant(
+            "S",
+            vec![Ty::Array(Box::new(Ty::Int(IntType::I64)))],
+            &[],
+        ));
         assert_eq!((other.nodes.text, other.nodes.lines), (22, 3));
     }
 

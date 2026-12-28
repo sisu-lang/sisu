@@ -1,0 +1,17 @@
+// GIVEN exact widening integer conversions and `u64` to `f64`
+// WHEN the program runs
+// THEN each gives the plain target type and prints the converted value
+fn main() {
+    let a: i32 = -7
+    let b: i64 = i64(a)
+    print(b)
+    let c: u16 = 65535
+    let d: u32 = u32(c)
+    print(d)
+    let e: u32 = 4294967295
+    let f: i64 = i64(e)
+    print(f)
+    let g: u64 = 18446744073709551615
+    let h: f64 = f64(g)
+    print(h)
+}

@@ -1,0 +1,10 @@
+fn main() {
+    let xs = [1, 2, 3]
+    let i: u32 = 1
+    for k in 0..i { print(k) }
+}
+
+// GIVEN a `main` that runs `let xs = [1, 2, 3]` on line 2, `let i: u32 = 1` on line 3, and `for k in 0..i { print(k) }` on line 4
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 at 4:17
+// AND the help shows `i64(i)` with no autofix

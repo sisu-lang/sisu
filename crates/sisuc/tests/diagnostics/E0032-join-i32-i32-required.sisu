@@ -1,0 +1,10 @@
+fn main() {
+    let a: i32 = 5
+    let b: i32 = 10
+    let c: i64 = a + b; print(c)
+}
+
+// GIVEN a `main` that runs `let a: i32 = 5` on line 2, `let b: i32 = 10` on line 3, and `let c: i64 = a + b; print(c)` on line 4
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 at 4:18
+// AND the help shows `i64(a + b)` and has no autofix

@@ -291,20 +291,21 @@ impl<'ctx> Codegen<'ctx, '_> {
         slot
     }
 
+    /// The LLVM integer type for `int`.
+    pub(super) fn int_llvm_type(&self, int: IntType) -> inkwell::types::IntType<'ctx> {
+        match int {
+            IntType::I8 | IntType::U8 => self.context.i8_type(),
+            IntType::I16 | IntType::U16 => self.context.i16_type(),
+            IntType::I32 | IntType::U32 => self.context.i32_type(),
+            IntType::I64 | IntType::U64 => self.context.i64_type(),
+        }
+    }
+
     /// The LLVM type of a value of `ty`; `None` for `never`, which has no value. A `unit` value
     /// is the empty struct `{}`, which has no bytes.
     pub(super) fn llvm_type(&self, ty: Type) -> Option<BasicTypeEnum<'ctx>> {
         match ty.kind() {
-            TypeKind::Int(int) => Some(
-                match int {
-                    IntType::I8 | IntType::U8 => self.context.i8_type(),
-                    IntType::I64 | IntType::U64 => self.context.i64_type(),
-                    IntType::I16 | IntType::U16 | IntType::I32 | IntType::U32 => {
-                        unreachable!("16-bit and 32-bit integer widths land in part 2")
-                    }
-                }
-                .into(),
-            ),
+            TypeKind::Int(int) => Some(self.int_llvm_type(int).into()),
             TypeKind::Float(float) => Some(
                 match float {
                     FloatType::F64 => self.context.f64_type(),
@@ -803,6 +804,54 @@ impl<'ctx> Codegen<'ctx, '_> {
         value
     }
 
+    // shortcut: splits <= 8-byte struct stores field-by-field to avoid LLVM 23.1
+    // SLPVectorizerPass crash; remove once an LLVM upgrade passes optional_narrow_int_array.sisu
+    // at -O2 without splitting.
+    /// Stores `value` at `ptr`, tagged with `tag` when present. Structs up to 8 bytes store
+    /// field-by-field. This avoids an LLVM 23.1 `SLPVectorizerPass::vectorizeStores` crash on
+    /// consecutive small aggregate stores (`{ i1, i8 }`, `{ i1, i16 }`, `{ i8, ... }`).
+    pub(super) fn store_value(
+        &self,
+        ptr: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        tag: Option<MetadataValue<'ctx>>,
+    ) {
+        if let Some(ty) = self.memory_type(value) {
+            self.copy_memory(ptr, value.into_pointer_value(), ty);
+            return;
+        }
+        let ty = value.get_type();
+        if self.is_empty(ty) {
+            return;
+        }
+        if let BasicValueEnum::StructValue(struct_val) = value {
+            let struct_ty = struct_val.get_type();
+            if self.target_data.get_abi_size(&struct_ty) <= 8 {
+                for index in 0..struct_ty.count_fields() {
+                    let field_val = self
+                        .builder
+                        .build_extract_value(struct_val, index, "field")
+                        .expect("a struct index should be in range");
+                    if self.is_empty(field_val.get_type()) {
+                        continue;
+                    }
+                    let field_ptr = self
+                        .builder
+                        .build_struct_gep(struct_ty, ptr, index, "field")
+                        .expect("a struct index should be in range");
+                    self.store_value(field_ptr, field_val, tag);
+                }
+                return;
+            }
+        }
+        let store = self.builder.build_store(ptr, value).expect(POSITIONED);
+        if let Some(tag) = tag {
+            store
+                .set_metadata(tag, self.tbaa_kind)
+                .expect("a TBAA tag should be a metadata node");
+        }
+    }
+
     /// `store`, tagged with `tag`: `header_tag`, `element_tag` or a field's tag.
     pub(super) fn store_tagged(
         &self,
@@ -810,14 +859,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         tag: MetadataValue<'ctx>,
     ) {
-        if self.memory_type(value).is_some() || self.is_empty(value.get_type()) {
-            self.store(ptr, value);
-            return;
-        }
-        let store = self.builder.build_store(ptr, value).expect(POSITIONED);
-        store
-            .set_metadata(tag, self.tbaa_kind)
-            .expect("a TBAA tag should be a metadata node");
+        self.store_value(ptr, value, Some(tag));
     }
 
     /// Marks `count`, a live block's count load, `!range [1, upper)` and `!noundef`. Skips

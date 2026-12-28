@@ -1,0 +1,7 @@
+// GIVEN a non-wrapping label on an integer-to-integer conversion
+// WHEN `sisu check` runs on it
+// THEN it reports E0055 naming the conversion and label with wrapping help
+fn main() {
+    let x = i32(bits: 5)
+    print(x)
+}

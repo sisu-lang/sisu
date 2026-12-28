@@ -1,0 +1,9 @@
+// GIVEN a fallible conversion of an `i64` constant whose value fits `i32`
+// WHEN `sisu check` runs on it
+// THEN it reports E0100 because legality depends only on the static return type
+const A: i64 = 5
+const C: i32 = i32(A)
+
+fn main() {
+    print(C)
+}

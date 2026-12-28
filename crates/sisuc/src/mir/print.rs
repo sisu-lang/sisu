@@ -265,7 +265,13 @@ impl Printer<'_> {
             Rvalue::FromChars(operand) => format!("string {}", self.operand(operand)),
             Rvalue::Len(operand) => format!("len {}", self.operand(operand)),
             Rvalue::LenWords(operand) => format!("len_words {}", self.operand(operand)),
-            Rvalue::Convert(operand) => format!("convert {}", self.operand(operand)),
+            Rvalue::Convert { operand, wrapping } => {
+                if *wrapping {
+                    format!("convert wrapping {}", self.operand(operand))
+                } else {
+                    format!("convert {}", self.operand(operand))
+                }
+            }
             Rvalue::Math { op, operands } => format!("math {}({})", op.name(), self.list(operands)),
             Rvalue::Unary { op, operand, .. } => format!("{op}{}", self.operand(operand)),
             Rvalue::Binary { op, lhs, rhs, .. } => {

@@ -102,7 +102,7 @@ impl Walk {
             | ExprKind::StructField { base: operand, .. }
             | ExprKind::Wrap(operand)
             | ExprKind::ToAny(operand)
-            | ExprKind::Convert(operand)
+            | ExprKind::Convert { operand, .. }
             | ExprKind::Print { operand, .. }
             | ExprKind::Dbg { operand, .. }
             | ExprKind::Len(operand)

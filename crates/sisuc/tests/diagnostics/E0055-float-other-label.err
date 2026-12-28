@@ -1,0 +1,10 @@
+error[E0055]: this call takes no labels on its arguments
+ --> E0055-float-other-label.sisu:5:17
+  |
+5 |     let x = f64(bits: 5)
+  |                 ^^^^
+  |
+  = help: a conversion takes no labels
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0055

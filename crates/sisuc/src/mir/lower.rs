@@ -1033,7 +1033,10 @@ impl<'a> Lowering<'a> {
                 return Some(self.read_place(e.ty, place, temp, dest));
             }
             ExprKind::Wrap(operand) => Rvalue::Wrap(self.operand(operand)?),
-            ExprKind::Convert(operand) => Rvalue::Convert(self.operand(operand)?),
+            ExprKind::Convert { operand, wrapping } => Rvalue::Convert {
+                operand: self.operand(operand)?,
+                wrapping: *wrapping,
+            },
             ExprKind::Print { stream, operand } => {
                 let printed = operand.ty;
                 let (ops, temps) = self.borrowed(&[operand])?;
@@ -1815,7 +1818,7 @@ fn leaves_locals(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int(_) | ExprKind::Local(_) => true,
         ExprKind::Unary { operand, .. }
-        | ExprKind::Convert(operand)
+        | ExprKind::Convert { operand, .. }
         | ExprKind::Len(operand)
         | ExprKind::Field { base: operand, .. }
         | ExprKind::StructField { base: operand, .. } => leaves_locals(operand),
@@ -2061,7 +2064,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::FromChars(operand)
         | ExprKind::Wrap(operand)
         | ExprKind::ToAny(operand)
-        | ExprKind::Convert(operand)
+        | ExprKind::Convert { operand, .. }
         | ExprKind::Print { operand, .. }
         | ExprKind::Dbg { operand, .. }
         | ExprKind::Unary { operand, .. }

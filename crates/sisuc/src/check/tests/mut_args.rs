@@ -4939,3 +4939,9 @@ fn failed_optional_mut_arg_should_not_leak_speculative_bindings() {
         codes_row(row, src, expected);
     }
 }
+
+#[test]
+fn mut_param_should_reject_different_integer_width() {
+    let src = "fn bump(mut p: i64) {\n    p += 1\n}\nfn main() {\n    let mut x: i32 = 1\n    bump(mut x)\n}\n";
+    codes(src, &[(Code::MutArgumentType, (6, 14))]);
+}

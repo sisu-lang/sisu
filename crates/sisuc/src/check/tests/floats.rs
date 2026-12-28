@@ -85,8 +85,7 @@ fn exactness() {
 /// GIVEN an `i64` or a `u8` beside an `f64`, as the operands of one operator
 /// WHEN the program is checked
 /// THEN the operands join, and the conflict reports at the operator, with a label at each
-///   operand (Task 5d-2). An `i64` has no conversion fix, and a `u8` has the fix of the join
-///   report, `f64(i64(b))`.
+///   operand (Task 5d-2). Neither operand gets an autofix (ADR 0054).
 #[test]
 fn mixing_should_report_the_join_at_the_operator() {
     let rows = [
@@ -104,9 +103,7 @@ fn mixing_should_report_the_join_at_the_operator() {
     }
     let src = scalars("b * x");
     let d = diagnostic(&src, Code::Mismatch, (2, 15, "*"), &[(2, 13), (2, 17)]);
-    let fixed = scalars("f64(i64(b)) * x");
-    assert_eq!(applied(&src, &d), fixed);
-    clean(&fixed);
+    assert_eq!(fixes(&src, &d), [], "{src}");
     // The `string` drives `+`, as beside any other type, and is the secondary label.
     diagnostic(
         &scalars("x + \"a\""),
@@ -117,17 +114,15 @@ fn mixing_should_report_the_join_at_the_operator() {
 }
 
 #[test]
-fn int_to_float() {
+fn int_to_float_should_convert_integers_directly() {
     // An `f64`, which the function returns.
     contains(
         "fn g(n: i64) -> f64 { f64(n) }\nfn main() {}",
         &["(f64 n#0)"],
     );
-    let rows = [
-        ("f64(b)", (17, "b"), Some("f64(i64(b))")),
-        ("f64(c)", (17, "c"), Some("f64(i64(c))")),
-        ("f64(s)", (17, "s"), None),
-    ];
+    contains(&scalars("f64(b)"), &["(f64 b#2)"]);
+    // `f64(c)` reports E0032 with help and no autofix.
+    let rows = [("f64(c)", (17, "c"), None), ("f64(s)", (17, "s"), None)];
     for (expr, (col, found), fixed) in rows {
         let src = scalars(expr);
         let d = diagnostic(&src, Code::Mismatch, (2, col, found), &[]);
@@ -297,11 +292,10 @@ fn a_conversion_from_f64_should_give_an_optional_or_no_fix() {
     let src = "fn f(x: f64) -> i64 { i64(x) }\nfn main() {}";
     let d = diagnostic(src, Code::Mismatch, (1, 23, "i64(x)"), &[(1, 17)]);
     assert_eq!(fixes(src, &d), [], "{src}");
-    for (expr, col) in [("u8(x)", 16), ("char(x)", 18)] {
-        let src = scalars(expr);
-        let d = diagnostic(&src, Code::Mismatch, (2, col, "x"), &[]);
-        assert_eq!(fixes(&src, &d), [], "{src}");
-    }
+    clean(&scalars("u8(x)"));
+    let src = scalars("char(x)");
+    let d = diagnostic(&src, Code::Mismatch, (2, 18, "x"), &[]);
+    assert_eq!(fixes(&src, &d), [], "{src}");
 }
 
 /// `f64` constants fold with Rust's `f64`, which never fails, and their uses lower to the
@@ -540,16 +534,22 @@ fn f64_constants() {
 }
 
 #[test]
-fn f64_constant_errors() {
+fn constant_errors_should_suggest_similar_constant_name() {
     let src = "fn main() {\n    let _ = f64.PI\n}";
     let d = diagnostic(src, Code::NoMember, (2, 17, "PI"), &[]);
     assert_eq!(
         fixes(src, &d),
         [(false, vec![(2, 17, "PI", "pi".to_owned())])]
     );
-    // An `i64` has no constants, so there is no unsafe fix to offer.
-    let src = "fn main() {\n    let _ = i64.max\n}";
-    let d = diagnostic(src, Code::NoMember, (2, 17, "max"), &[]);
+    let src = "fn main() {\n    let _ = i64.MAX\n}";
+    let d = diagnostic(src, Code::NoMember, (2, 17, "MAX"), &[]);
+    assert_eq!(
+        fixes(src, &d),
+        [(false, vec![(2, 17, "MAX", "max".to_owned())])]
+    );
+    // An `i64` has only `min` and `max`, so an unknown constant has no fix.
+    let src = "fn main() {\n    let _ = i64.pi\n}";
+    let d = diagnostic(src, Code::NoMember, (2, 17, "pi"), &[]);
     assert_eq!(fixes(src, &d), []);
     // Any other type name is the same.
     codes(
@@ -716,7 +716,7 @@ fn math_written_another_way_should_be_reported_with_a_fix_where_it_checks() {
         let src = program(expr);
         let d = diagnostic(&src, code, (2, 13, found), &[]);
         match fixed {
-            Some(fixed) => {
+            Some(fixed) if code != math || !expr.contains('(') => {
                 if code == math {
                     assert!(d.fixes().iter().all(Fix::safe), "{src}");
                 }
@@ -724,12 +724,11 @@ fn math_written_another_way_should_be_reported_with_a_fix_where_it_checks() {
                 assert_eq!(applied(&src, &d), fixed);
                 clean(&fixed);
             }
-            None => assert_eq!(fixes(&src, &d), [], "{src}"),
+            _ => assert_eq!(fixes(&src, &d), [], "{src}"),
         }
     }
-    // A name that no method of the type has stays an unknown function, and so does a method of
-    // numbers called on a `u8`.
-    codes(&program("abs(n)"), &[(Code::FunctionNotFound, (2, 13))]);
+    // `i64` now defines `abs`, so a bare call reports `MethodAsFunction`.
+    codes(&program("abs(n)"), &[(Code::MethodAsFunction, (2, 13))]);
     // An array has only `len`, `sum` and `contains`: a number's method on one is no idiom.
     for expr in ["sqrt(xs)", "abs(xs)", "max(xs, 3)", "sqrt(ys)"] {
         codes(&program(expr), &[(Code::FunctionNotFound, (2, 13))]);
@@ -741,19 +740,13 @@ fn math_written_another_way_should_be_reported_with_a_fix_where_it_checks() {
         assert_eq!(fixes(&src, &d), [], "{src}");
     }
     let src = "fn f(b: u8) {\n    let _ = max(b, 3)\n}\nfn main() {}";
-    codes(src, &[(Code::FunctionNotFound, (2, 13))]);
-    // A call on another type's name is still a type read as a value.
-    codes(&program("i64.max(n, 3)"), &[(Code::TypeAsValue, (2, 13))]);
-    // The comment stays, in parentheses around the receiver.
+    codes(src, &[(Code::MethodAsFunction, (2, 13))]);
+    // A call on a number type's name is E0106 with no autofix.
+    codes(&program("i64.max(n, 3)"), &[(Code::MathIdiom, (2, 13))]);
+    // A method idiom reports with prose help and no autofix.
     let src = "fn f(x: f64) {\n    let _ = math.sqrt( // root\n        x)\n}\nfn main() {}";
     let d = diagnostic(src, math, (2, 13, "math.sqrt"), &[]);
-    let [(true, _)] = fixes(src, &d)[..] else {
-        panic!("one safe fix: {d:?}")
-    };
-    assert_eq!(
-        applied(src, &d),
-        "fn f(x: f64) {\n    let _ = ( // root\n        x).sqrt()\n}\nfn main() {}"
-    );
+    assert_eq!(fixes(src, &d), [], "{src}");
     // A bad argument is reported once, beside the idiom.
     codes(
         &program("math.sqrt(y_)"),
@@ -766,27 +759,18 @@ fn math_written_another_way_should_be_reported_with_a_fix_where_it_checks() {
 }
 
 /// GIVEN `math.pow` called with a comment before the first argument, or after its comma
-/// WHEN the fix is applied
-/// THEN the comment stays, and the receiver gets parentheses when the comment comes before it
+/// WHEN it is checked
+/// THEN it reports E0106 without an autofix
 #[test]
-fn a_math_idiom_fix_should_keep_each_comment_in_a_call() {
-    for (body, fixed) in [
-        (
-            "print(math.pow(x, // c\n        2.0))",
-            "print(x.pow( // c\n        2.0))",
-        ),
-        (
-            "print(math.pow(// c\n        x, 2.0))",
-            "print((// c\n        x).pow(2.0))",
-        ),
+fn math_idiom_call_with_comment_should_not_attach_an_autofix() {
+    for body in [
+        "print(math.pow(x, // c\n        2.0))",
+        "print(math.pow(// c\n        x, 2.0))",
     ] {
         let program = |body: &str| format!("fn f(x: f64) {{\n    {body}\n}}\nfn main() {{}}");
         let src = program(body);
         let d = diagnostic(&src, Code::MathIdiom, (2, 11, "math.pow"), &[]);
-        let [(true, _)] = fixes(&src, &d)[..] else {
-            panic!("one safe fix: {d:?}")
-        };
-        assert_eq!(applied(&src, &d), program(fixed), "{body}");
+        assert_eq!(fixes(&src, &d), [], "{body}");
     }
 }
 
@@ -862,4 +846,84 @@ fn math_is_a_name_like_any_other() {
             &[(Code::BindingNotFound, (2, 13))],
         );
     }
+}
+
+/// GIVEN multiline operands in E0032 and E0106 diagnostics
+/// WHEN the program is checked
+/// THEN collapsible operands quote on one line without newlines, and statement blocks omit help
+#[test]
+fn multiline_help_should_not_contain_raw_newlines() {
+    let cases = [
+        (
+            "fn id(b: u8) -> u8 { b }\nfn f(b: u8) {\n    let _: i64 = id(\n        b\n    )\n}\nfn main() {}",
+            Code::Mismatch,
+            true,
+        ),
+        (
+            "fn f(b: u8) {\n    let _: i64 = {\n        let t = b\n        t\n    }\n}\nfn main() {}",
+            Code::Mismatch,
+            false,
+        ),
+        (
+            "fn id(b: u8) -> u8 { b }\nfn f(b: u8, n: i64) {\n    let _ = id(\n        b\n    ) + n\n}\nfn main() {}",
+            Code::Mismatch,
+            true,
+        ),
+        (
+            "fn f(b: u8, n: i64) {\n    let _ = {\n        let t = b\n        t\n    } + n\n}\nfn main() {}",
+            Code::Mismatch,
+            true,
+        ),
+        (
+            "fn f(x: f64, y: f64) {\n    let _ = math.min(\n        x,\n        y\n    )\n}\nfn main() {}",
+            Code::MathIdiom,
+            true,
+        ),
+        (
+            "fn f(x: f64, y: f64) {\n    let _ = math.min(\n        {\n            let t = x\n            t\n        },\n        y\n    )\n}\nfn main() {}",
+            Code::MathIdiom,
+            false,
+        ),
+        (
+            "fn f(x: f64, y: f64) {\n    let _ = math.min(\n        x,\n        {\n            let t = y\n            t\n        }\n    )\n}\nfn main() {}",
+            Code::MathIdiom,
+            false,
+        ),
+    ];
+    for (src, code, has_help) in cases {
+        let (_, ds) = checked(src);
+        let matches: Vec<_> = ds.iter().filter(|d| d.code() == code).collect();
+        assert_eq!(matches.len(), 1, "{src}\n{ds:?}");
+        assert_eq!(matches[0].help().is_some(), has_help, "{src}\n{ds:?}");
+    }
+
+    let parens = FxHashMap::default();
+    let call_text = "id(\n    b\n)";
+    let call_source = Source {
+        user: source::Source::new(call_text, 0),
+        prelude: source::Source::new("", source::PRELUDE_BASE as usize),
+        comments: &[],
+        quotes: &[],
+        breaks: &[3, 9],
+        newlines: &[],
+        parens: &parens,
+    };
+    assert_eq!(
+        format_conversion(call_source, "i64", Span::new(0, call_text.len())),
+        Some("i64(id(b))".to_string())
+    );
+    let block_text = "{\n    let t = b\n    t\n}";
+    let block_source = Source {
+        user: source::Source::new(block_text, 0),
+        prelude: source::Source::new("", source::PRELUDE_BASE as usize),
+        comments: &[],
+        quotes: &[],
+        breaks: &[1, 15, 21],
+        newlines: &[15],
+        parens: &parens,
+    };
+    assert_eq!(
+        format_conversion(block_source, "i64", Span::new(0, block_text.len())),
+        None
+    );
 }

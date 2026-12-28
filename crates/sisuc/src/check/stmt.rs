@@ -2580,7 +2580,7 @@ fn converted(value: &Checked) -> bool {
     (value.as_ref()).is_ok_and(|e| {
         matches!(
             e.kind,
-            ExprKind::Wrap(_) | ExprKind::ToAny(_) | ExprKind::Convert(_)
+            ExprKind::Wrap(_) | ExprKind::ToAny(_) | ExprKind::Convert { .. }
         )
     })
 }

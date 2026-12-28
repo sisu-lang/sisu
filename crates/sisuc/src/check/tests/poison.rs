@@ -2172,7 +2172,7 @@ fn a_conversion_with_one_type_should_stay_typed_holds_before_and_after() {
         (
             "u8 plus",
             "let a = u8(nope) and print(a + true)".into(),
-            vec![(BindingNotFound, (41, 16)), (Mismatch, (42, 11))],
+            vec![(BindingNotFound, (41, 16))],
         ),
         (
             "f64 plus",
@@ -2214,11 +2214,11 @@ fn a_conversion_with_one_type_should_stay_typed_holds_before_and_after() {
             "let x = if c { i64(missing) } else { Some(2) }".into(),
             vec![(BindingNotFound, (41, 24))],
         ),
-        // `u8(missing)` is `u8?`, so `i64` of it is a true error, beside the one of `missing`.
+        // `u8(missing)` is untyped when its argument failed, so `i64(...)` gives no extra error.
         (
             "i64 of a u8 that failed",
             "let x = i64(u8(missing)) ?? 0".into(),
-            vec![(Mismatch, (41, 17)), (BindingNotFound, (41, 20))],
+            vec![(BindingNotFound, (41, 20))],
         ),
         (
             "i64 of an f64 that failed",

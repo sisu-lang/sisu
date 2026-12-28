@@ -1,0 +1,9 @@
+// GIVEN a `u64` value above `i64` max
+// WHEN printed with `eprint`, inside an array, and with `dbg`
+// THEN each output form prints the unsigned decimal value
+fn main() {
+    let u: u64 = 18446744073709551615
+    eprint(u)
+    print([u])
+    let _ = dbg(u)
+}

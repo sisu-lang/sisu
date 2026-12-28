@@ -1,0 +1,8 @@
+fn main() {
+    let s = "a"
+    match s { 0..1 => print(1); _ => print(2) }
+}
+
+// GIVEN a program with a range pattern on a `string`
+// WHEN `sisu check` runs on it
+// THEN it reports E0135 with message "a range pattern takes an integer type or `char`"

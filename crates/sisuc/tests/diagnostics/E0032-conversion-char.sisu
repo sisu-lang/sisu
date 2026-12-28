@@ -1,0 +1,8 @@
+// GIVEN a `char` argument to `u32(...)`
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 with prose help showing `u32(i64(c))` and no autofix
+fn main() {
+    let c = 'a'
+    let x = u32(c)
+    print(x)
+}

@@ -1,0 +1,18 @@
+// GIVEN plain number conversions with literal arguments
+// WHEN they are typed directly by the target type
+// THEN integers, negative floats, and signed zero produce their exact values
+fn main() {
+    print(u64(18446744073709551615))
+    print(u32(5) + 7)
+    print(i8(-128))
+    print(i8((-128)))
+    print(i64(5))
+    print(f64(2.5))
+    print(f64(-2.5))
+    print(f64(-0))
+    print(1.0 / f64(-0))
+    print(f64(-0.0))
+    print(1.0 / f64(-0.0))
+    print(f64((-0.0)))
+    print(1.0 / f64((-0.0)))
+}

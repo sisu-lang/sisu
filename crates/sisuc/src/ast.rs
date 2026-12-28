@@ -93,7 +93,7 @@ pub(crate) struct AttrArg {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AttrValue {
     Str(String),
-    Int(i64),
+    Int(u64),
     Bool(bool),
     /// Only for the mistake `@inline(always)`; no attribute takes one.
     Word(Ident),
@@ -519,14 +519,26 @@ impl Expr {
     }
 }
 
+/// Signed value of an integer literal in `i64::MIN..=u64::MAX`, or `None` when outside that range.
+pub(crate) fn signed_int(magnitude: Option<u64>, negative: Option<Span>) -> Option<i128> {
+    let mag = i128::from(magnitude?);
+    if negative.is_some() {
+        let value = -mag;
+        (value >= i128::from(i64::MIN)).then_some(value)
+    } else {
+        Some(mag)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExprKind {
-    /// An integer literal: its value, and the span of its token, whose text as written a
-    /// diagnostic quotes. The expression's span can be wider: a parenthesized literal's starts at
-    /// `(`, and `-9223372036854775808`'s at the `-`.
+    /// An integer literal: its magnitude (`None` above `u64::MAX`), the span of its digits token,
+    /// and the span of the leading `-` when negative. The expression's span can be wider: a
+    /// parenthesized literal's starts at `(`, and a negative literal's at the `-`.
     Int {
-        value: i64,
+        magnitude: Option<u64>,
         literal: Span,
+        negative: Option<Span>,
     },
     /// A float literal.
     Float(Float),
@@ -718,11 +730,10 @@ pub(crate) enum PatternKind {
 /// A literal in a pattern, or at the end of a range pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Literal {
-    /// `value` is signed, so `-5` holds `-5`. `text` is the span of the digits as written, which
-    /// a diagnostic quotes, and `negative` the span of the `-` before them, when there is one:
-    /// `-0` is negative with value `0`.
+    /// `magnitude` is unsigned (`None` above `u64::MAX`). `text` spans the digits as written.
+    /// `negative` spans the leading `-` when present, so `-0` holds `Some(0)` and `Some(-)`.
     Int {
-        value: i64,
+        magnitude: Option<u64>,
         text: Span,
         negative: Option<Span>,
     },
@@ -1258,10 +1269,15 @@ impl fmt::Display for Literal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Literal::Int {
-                value, negative, ..
+                magnitude,
+                negative,
+                ..
             } => {
                 let sign = if negative.is_some() { "-" } else { "" };
-                write!(f, "{sign}{}", value.unsigned_abs())
+                match signed_int(*magnitude, *negative) {
+                    Some(value) => write!(f, "{sign}{}", value.unsigned_abs()),
+                    None => write!(f, "{sign}<overflow>"),
+                }
             }
             Literal::Char(c) => write!(f, "{c:?}"),
             Literal::Str(s) => write!(f, "{s:?}"),
@@ -1476,7 +1492,15 @@ impl fmt::Display for Expr {
     )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
-            ExprKind::Int { value, .. } => write!(f, "{value}"),
+            ExprKind::Int {
+                magnitude,
+                negative,
+                ..
+            } => match signed_int(*magnitude, *negative) {
+                Some(value) => write!(f, "{value}"),
+                None if negative.is_some() => f.write_str("-<overflow>"),
+                None => f.write_str("<overflow>"),
+            },
             ExprKind::Float(x) => write!(f, "{x}"),
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Char(c) => write!(f, "{c:?}"),
@@ -1628,8 +1652,9 @@ mod tests {
 
     fn int(n: i64) -> Expr {
         expr(ExprKind::Int {
-            value: n,
+            magnitude: Some(n.unsigned_abs()),
             literal: sp(),
+            negative: (n < 0).then(sp),
         })
     }
 

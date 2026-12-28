@@ -1,0 +1,14 @@
+error[E0055]: only a conversion between integer types takes `wrapping:`
+ --> E0055-wrapping-non-int.sisu:5:17
+  |
+5 |     let x = f64(wrapping: 5)
+  |                 ^^^^^^^^
+
+error[E0055]: only a conversion between integer types takes `wrapping:`
+ --> E0055-wrapping-non-int.sisu:6:17
+  |
+6 |     let y = i32(wrapping: 2.5)
+  |                 ^^^^^^^^
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0055

@@ -281,6 +281,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         attrs: nounwind_memory(PRINT),
     },
     RuntimeFn {
+        name: "sisu_eprint_u64",
+        params: &[Abi::I64],
+        ret: None,
+        attrs: nounwind_memory(PRINT),
+    },
+    RuntimeFn {
         name: "sisu_flush_stdout",
         params: &[],
         ret: None,
@@ -330,6 +336,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
     },
     RuntimeFn {
         name: "sisu_print_int",
+        params: &[Abi::I64],
+        ret: None,
+        attrs: nounwind_memory(PRINT),
+    },
+    RuntimeFn {
+        name: "sisu_print_u64",
         params: &[Abi::I64],
         ret: None,
         attrs: nounwind_memory(PRINT),
@@ -464,6 +476,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         ret: None,
         attrs: NOUNWIND,
     },
+    RuntimeFn {
+        name: "sisu_show_u64",
+        params: &[Abi::Ptr, Abi::I64],
+        ret: None,
+        attrs: NOUNWIND,
+    },
     // stdin.rs
     RuntimeFn {
         name: "sisu_read_line",
@@ -576,6 +594,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         params: &[Abi::Ptr, Abi::I64, Abi::Ptr],
         ret: Some(Abi::Ptr),
         attrs: willreturn(nounwind_memory(ARGS)),
+    },
+    RuntimeFn {
+        name: "sisu_write_u64",
+        params: &[Abi::I64, Abi::Ptr],
+        ret: Some(Abi::Ptr),
+        attrs: willreturn(nounwind_memory(WRITES_ARGS)),
     },
 ];
 

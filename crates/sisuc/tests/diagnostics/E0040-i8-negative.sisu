@@ -1,0 +1,7 @@
+// GIVEN a negative integer literal below `i8` min
+// WHEN `sisu check` runs on it
+// THEN it reports E0040 with `-129` and the `i8` range help
+fn main() {
+    let x: i8 = -129
+    print(x)
+}

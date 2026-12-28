@@ -235,7 +235,7 @@ fn rvalue(value: &Rvalue, read: &mut impl FnMut(LocalId)) {
         | Rvalue::FromChars(op)
         | Rvalue::Len(op)
         | Rvalue::LenWords(op)
-        | Rvalue::Convert(op)
+        | Rvalue::Convert { operand: op, .. }
         | Rvalue::Unary { operand: op, .. }
         | Rvalue::Print { operand: op, .. }
         | Rvalue::Dbg { operand: op, .. } => operand(op, read),

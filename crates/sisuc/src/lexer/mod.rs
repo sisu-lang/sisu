@@ -11,16 +11,16 @@ use crate::diagnostic::{Code, Diagnostic, DiagnosticKind, ElseOf, Join};
 use crate::source::{LineIndex, Source, Span};
 use crate::symbol::Symbol;
 use literal::End;
-pub(crate) use literal::Float;
+pub(crate) use literal::{Float, without_separators};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TokenKind {
     Ident(Symbol),
     /// A lone `_`, which only `let` and `for` accept (`_x` and `x_` are names).
     Underscore,
-    /// An integer literal: its magnitude, at most `MIN_MAGNITUDE`, which only a unary `-`
-    /// accepts. Its text as written is `source[token.span.range()]`.
-    Int(u64),
+    /// An integer literal: its magnitude up to `u64::MAX`, or `None` when it exceeds `u64::MAX`.
+    /// Its text as written is `source[token.span.range()]`.
+    Int(Option<u64>),
     /// A float literal: its value, rounded to the nearest `f64`.
     Float(Float),
     /// A `char` literal, decoded.
@@ -1805,14 +1805,6 @@ pub(crate) fn keyword(text: &str) -> Option<TokenKind> {
     })
 }
 
-/// The magnitude of `i64::MIN`, the one literal that fits `i64` only after a unary `-`.
-pub(crate) const MIN_MAGNITUDE: u64 = 1 << 63;
-
-/// The one error for a literal that no `i64` holds, wherever it is found.
-pub(crate) fn literal_too_large(at: Span) -> Diagnostic {
-    DiagnosticKind::IntegerTooLarge { at }.into()
-}
-
 /// The operator or punctuation starting with `c`, consuming a second char when it has one.
 fn symbol(c: char, chars: &mut Chars<'_>) -> Option<TokenKind> {
     use TokenKind::{
@@ -1936,7 +1928,7 @@ mod tests {
     }
 
     fn int(value: u64) -> TokenKind {
-        TokenKind::Int(value)
+        TokenKind::Int(Some(value))
     }
 
     #[test]
@@ -2511,8 +2503,8 @@ mod tests {
 
     /// A prefixed integer reads every letter as a digit, so there is no exponent in it.
     #[test]
-    fn based_integers_have_no_exponent() {
-        assert_eq!(kinds("0x1e5"), [TokenKind::Int(0x1e5), TokenKind::Eof]);
+    fn based_integers_should_have_no_exponent() {
+        assert_eq!(kinds("0x1e5"), [int(0x1e5), TokenKind::Eof]);
     }
 
     #[test]
@@ -2533,12 +2525,18 @@ mod tests {
         );
     }
 
-    /// The magnitude of `i64::MIN` lexes: the parser decides whether a `-` precedes it.
+    /// Values up to `u64::MAX` lex as `Some(n)`; values above `u64::MAX` lex as `None` for the
+    /// checker or parser to report E0009.
     #[test]
-    fn min_magnitude_literal() {
+    fn min_magnitude_literal_should_lex_up_to_u64_max() {
+        assert_eq!(kinds("9223372036854775808"), [int(1 << 63), TokenKind::Eof]);
         assert_eq!(
-            kinds("9223372036854775808"),
-            [int(MIN_MAGNITUDE), TokenKind::Eof]
+            kinds("18446744073709551615"),
+            [int(u64::MAX), TokenKind::Eof]
+        );
+        assert_eq!(
+            kinds("18446744073709551616"),
+            [TokenKind::Int(None), TokenKind::Eof]
         );
     }
 
@@ -2559,12 +2557,16 @@ mod tests {
         );
     }
 
-    /// As in decimal, the magnitude of `i64::MIN` lexes in any base: the parser decides.
+    /// As in decimal, magnitudes above `i64::MAX` lex in any base.
     #[test]
-    fn min_magnitude_in_other_bases() {
+    fn min_magnitude_in_other_bases_should_lex_up_to_u64_max() {
         assert_eq!(
             kinds("0x8000_0000_0000_0000"),
-            [int(MIN_MAGNITUDE), TokenKind::Eof]
+            [int(1 << 63), TokenKind::Eof]
+        );
+        assert_eq!(
+            kinds("0xFFFF_FFFF_FFFF_FFFF"),
+            [int(u64::MAX), TokenKind::Eof]
         );
     }
 
@@ -2591,7 +2593,7 @@ mod tests {
     }
 
     #[test]
-    fn base_errors() {
+    fn base_errors_should_report_bad_digits_and_separators() {
         use Code::{BasePrefixUpperCase, BasePrefixWithoutDigits, DigitOutsideBase};
         for (src, expected) in [
             ("0X1F", (BasePrefixUpperCase, 1, 1)),
@@ -2605,31 +2607,35 @@ mod tests {
             ("0xFG", (DigitOutsideBase, 1, 4)),
             ("0x_FF", (Code::DigitSeparator, 1, 3)),
             ("0xFF_", (Code::DigitSeparator, 1, 5)),
-            ("0x1_0000_0000_0000_0000", (Code::IntegerTooLarge, 1, 1)),
-            // 2^64 in octal; the binary one follows the loop.
-            (
-                "0o2_000_000_000_000_000_000_000",
-                (Code::IntegerTooLarge, 1, 1),
-            ),
         ] {
             assert_eq!(err(src), expected, "{src}");
         }
+        assert_eq!(
+            kinds("0x1_0000_0000_0000_0000"),
+            [TokenKind::Int(None), TokenKind::Eof]
+        );
+        assert_eq!(
+            kinds("0o2_000_000_000_000_000_000_000"),
+            [TokenKind::Int(None), TokenKind::Eof]
+        );
         let binary = format!("0b1{}", "0".repeat(64));
-        assert_eq!(err(&binary), (Code::IntegerTooLarge, 1, 1));
+        assert_eq!(kinds(&binary), [TokenKind::Int(None), TokenKind::Eof]);
     }
 
     /// The upper case prefix is reported only when its fix would leave a clean literal.
     #[test]
-    fn upper_case_prefix_yields_to_other_errors() {
+    fn upper_case_prefix_should_yield_to_other_errors() {
         assert_eq!(err("0XG"), (Code::DigitOutsideBase, 1, 3));
         assert_eq!(err("0X"), (Code::BasePrefixWithoutDigits, 1, 1));
         assert_eq!(err("0B"), (Code::BasePrefixWithoutDigits, 1, 1));
         assert_eq!(err("0O"), (Code::BasePrefixWithoutDigits, 1, 1));
         assert_eq!(err("0X_1"), (Code::DigitSeparator, 1, 3));
+        let d = only("0XFFFF_FFFF_FFFF_FFFF_F");
         assert_eq!(
-            err("0XFFFF_FFFF_FFFF_FFFF_F"),
-            (Code::IntegerTooLarge, 1, 1)
+            at("0XFFFF_FFFF_FFFF_FFFF_F", &d),
+            (Code::BasePrefixUpperCase, 1, 1)
         );
+        assert!(fix_edits(&d).is_some_and(|(safe, _)| !safe));
     }
 
     #[test]
@@ -2706,11 +2712,14 @@ mod tests {
     }
 
     #[test]
-    fn literal_too_large() {
-        assert_eq!(err("9223372036854775809"), (Code::IntegerTooLarge, 1, 1));
+    fn literal_too_large_should_lex_as_none_above_u64_max() {
         assert_eq!(
-            err("99999999999999999999999"),
-            (Code::IntegerTooLarge, 1, 1)
+            kinds("9223372036854775809"),
+            [int(9_223_372_036_854_775_809), TokenKind::Eof]
+        );
+        assert_eq!(
+            kinds("99999999999999999999999"),
+            [TokenKind::Int(None), TokenKind::Eof]
         );
     }
 

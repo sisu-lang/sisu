@@ -1,0 +1,7 @@
+// GIVEN an integer literal above `u16` max
+// WHEN `sisu check` runs on it
+// THEN it reports E0040 with the `u16` range help
+fn main() {
+    let x: u16 = 65536
+    print(x)
+}

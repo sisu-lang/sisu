@@ -19,7 +19,7 @@ use super::generic::OpenEntry;
 use super::reports::Reported;
 use super::{Checked, Checker, Poisoned};
 use crate::conformance::ensure_stack;
-use crate::diagnostic::{DiagnosticKind, Literal};
+use crate::diagnostic::{DiagnosticKind, Literal, NegatedHelp};
 use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::symbol::Symbol;
@@ -972,16 +972,16 @@ impl Open {
 
 /// The value and sign of an integer literal in an `Int` variable, which E0040, E0042 and E0104
 /// check when the variable gets its type. They report as `integer` and `negated` do for a known
-/// type. `value` is the magnitude: a literal is negative only as `-9223372036854775808`.
+/// type. `value` is signed in `i64::MIN..=u64::MAX`, and `negative` holds the `-` token span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LiteralCheck {
-    /// The literal, with its parentheses: E0040 and E0104 go here.
+    /// The literal, with its parentheses (and `-` when negative): E0040 and E0042 go here.
     pub(super) span: Span,
-    /// The token, whose text the message names.
+    /// The digits token, whose text the message names and where E0104 stands.
     pub(super) literal: Span,
-    pub(super) value: u64,
-    /// The `-` and its operand when the literal is negated: E0042 goes here.
-    pub(super) negated: Option<Span>,
+    pub(super) value: i128,
+    /// The `-` token when the literal is negative: E0042 and negative E0040 text use it.
+    pub(super) negative: Option<Span>,
 }
 
 struct DefaultMatchState {
@@ -2517,10 +2517,10 @@ impl Table {
             .literals
             .push(LiteralEntry::Literal(check));
         self.record(Undo::Literal { at: id.0 });
-        let start = check.negated.unwrap_or(check.span).start();
+        let start = check.negative.unwrap_or(check.span).start();
         if known
             .earliest_literal
-            .is_none_or(|cur| start < cur.negated.unwrap_or(cur.span).start())
+            .is_none_or(|cur| start < cur.negative.unwrap_or(cur.span).start())
         {
             let stamp = self.sets.set_root(
                 root,
@@ -4870,7 +4870,7 @@ impl Table {
                         LiteralEntry::Literal(check) => {
                             let use_at = use_at.filter(|&u| {
                                 !spans_overlap(u, check.span)
-                                    && check.negated.is_none_or(|n| !spans_overlap(u, n))
+                                    && check.negative.is_none_or(|n| !spans_overlap(u, n))
                             });
                             self.ready.push(Waiting::Literal { check, ty, use_at });
                         }
@@ -5455,8 +5455,8 @@ impl Table {
 fn earlier_literal(a: Option<LiteralCheck>, b: Option<LiteralCheck>) -> Option<LiteralCheck> {
     match (a, b) {
         (Some(left), Some(right)) => {
-            let left_start = left.negated.unwrap_or(left.span).start();
-            let right_start = right.negated.unwrap_or(right.span).start();
+            let left_start = left.negative.unwrap_or(left.span).start();
+            let right_start = right.negative.unwrap_or(right.span).start();
             if right_start < left_start {
                 Some(right)
             } else {
@@ -5579,6 +5579,8 @@ type Each<'a> = &'a mut dyn FnMut(&mut Type);
 pub(super) struct Written {
     /// The `Any` variables that no type reached, once for each set, by origin in the source.
     pub(super) unsettled: Vec<Unsettled>,
+    /// Waiting literal checks discharged when open `Int`/`Integer` roots default to `i64`.
+    pub(super) waiting: Vec<Waiting>,
     /// A type still holds an inference variable.
     pub(super) open: bool,
     /// A visited type holds an associated type (`TypeKind::Assoc`).
@@ -5588,9 +5590,9 @@ pub(super) struct Written {
 }
 
 impl Written {
-    /// Gives each open `Int` in `ty` the type `i64`. It notes the first origin in the source of
-    /// each open `Any` set that no earlier type has reported: E0050. A set that a poisoned value
-    /// or a failed use reached reports nothing.
+    /// Gives each open `Int` in `ty` the type `i64` and queues its literal checks once. It notes
+    /// the first origin in the source of each open `Any` set that no earlier type has reported:
+    /// E0050. A set that a poisoned value or a failed use reached reports nothing.
     fn settle(&mut self, table: &mut Table, ty: Type) {
         if !ty.holds_infer() {
             return;
@@ -5598,7 +5600,27 @@ impl Written {
         for root in table.open_roots_in(ty, &mut self.seen) {
             let known = table.sets.root(root);
             match known.kind {
-                Kind::Int | Kind::Integer => table.bind_raw(root, Type::I64),
+                Kind::Int | Kind::Integer => {
+                    table.bind_raw(root, Type::I64);
+                    if !known.poisoned {
+                        let mut node = root;
+                        loop {
+                            for &entry in &table.slots[node as usize].literals {
+                                if let LiteralEntry::Literal(check) = entry {
+                                    self.waiting.push(Waiting::Literal {
+                                        check,
+                                        ty: Type::I64,
+                                        use_at: None,
+                                    });
+                                }
+                            }
+                            node = table.slots[node as usize].next;
+                            if node == root {
+                                break;
+                            }
+                        }
+                    }
+                }
                 Kind::Any => {
                     table.sets.set_root(
                         root,
@@ -5952,7 +5974,7 @@ impl Checker<'_> {
             | ExprKind::StructField { .. }
             | ExprKind::ToAny(_)
             | ExprKind::DynCall { .. }
-            | ExprKind::Convert(_)
+            | ExprKind::Convert { .. }
             | ExprKind::Print { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
@@ -6358,10 +6380,14 @@ impl Checker<'_> {
         let (check, ty, use_at) = match waiting {
             Waiting::Literal { check, ty, use_at } => (check, ty, use_at),
             Waiting::Negation { at, ty, use_at } => {
-                if ty.int_type().is_some_and(|int| !int.is_signed()) {
+                if let Some(int) = ty.int_type()
+                    && !int.is_signed()
+                {
                     self.error(DiagnosticKind::NegatedU8 {
+                        ty: int.name(),
+                        max: int.max(),
                         at,
-                        convert: None,
+                        help: NegatedHelp::None,
                         use_at,
                     });
                 }
@@ -6376,47 +6402,53 @@ impl Checker<'_> {
             span,
             literal,
             value,
-            negated,
+            negative,
         } = check;
         if let Some(int) = ty.int_type() {
-            if let Some(at) = negated
-                && !int.is_signed()
-            {
+            if negative.is_some() && !int.is_signed() {
                 self.error(DiagnosticKind::NegatedU8 {
-                    at,
-                    convert: None,
+                    ty: int.name(),
+                    max: int.max(),
+                    at: span,
+                    help: NegatedHelp::Range,
                     use_at,
                 });
-            } else {
-                let signed_value = if negated.is_some() {
-                    -i128::from(value)
-                } else {
-                    i128::from(value)
-                };
-                if !int.contains(signed_value) {
-                    self.error(DiagnosticKind::IntegerDoesNotFit {
-                        text: self.source.text(literal).to_string(),
-                        at: span,
-                        use_at,
-                    });
-                }
+            } else if !int.contains(value) {
+                let extra_help = Self::integer_fit_help(
+                    self.source.text(literal),
+                    int,
+                    value,
+                    negative.is_some(),
+                    false,
+                );
+                self.error(DiagnosticKind::IntegerDoesNotFit {
+                    text: self.literal_text(literal, negative),
+                    ty: int.name(),
+                    min: int.min(),
+                    max: int.max(),
+                    signed: int.is_signed(),
+                    at: span,
+                    use_at,
+                    extra_help,
+                });
             }
         } else if let Some(float) = ty.float_type()
-            && !float.holds_value_exactly(i128::from(value))
+            && !float.holds_value_exactly(value)
         {
+            let mag = value.unsigned_abs();
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "the nearest float value is what the diagnostic prints"
             )]
             let nearest = match float {
-                FloatType::F32 => format!("{:?}", value as f32),
-                FloatType::F64 => format!("{:?}", value as f64),
+                FloatType::F32 => format!("{:?}", mag as f32),
+                FloatType::F64 => format!("{:?}", mag as f64),
             };
-            // E0104 and its fix stand at the operand of a `-`, so `nearest` has no sign.
+            // E0104 and its fix stand at the digits token without `-`, so `nearest` has no sign.
             self.error(DiagnosticKind::NotExactlyF64 {
                 text: self.source.text(literal).to_string(),
                 nearest,
-                at: span,
+                at: literal,
             });
         }
     }
@@ -6696,12 +6728,12 @@ mod tests {
         Span::new(start, start + text.len())
     }
 
-    fn literal(span: Span, value: u64) -> LiteralCheck {
+    fn literal(span: Span, value: i128) -> LiteralCheck {
         LiteralCheck {
             span,
             literal: span,
             value,
-            negated: None,
+            negative: (value < 0).then_some(span),
         }
     }
 
@@ -6912,8 +6944,8 @@ mod tests {
                 LiteralCheck {
                     span,
                     literal: span,
-                    value: 1 << 63,
-                    negated: Some(span),
+                    value: i128::from(i64::MIN),
+                    negative: Some(span),
                 },
             );
             assert!(c.unify(var, Type::U8));

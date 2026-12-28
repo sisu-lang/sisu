@@ -4980,7 +4980,7 @@ impl Checker<'_> {
             | tir::ExprKind::StructField { .. }
             | tir::ExprKind::ToAny(_)
             | tir::ExprKind::DynCall { .. }
-            | tir::ExprKind::Convert(_)
+            | tir::ExprKind::Convert { .. }
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine
@@ -6045,7 +6045,7 @@ impl Checker<'_> {
             | tir::ExprKind::StructField { .. }
             | tir::ExprKind::ToAny(_)
             | tir::ExprKind::DynCall { .. }
-            | tir::ExprKind::Convert(_)
+            | tir::ExprKind::Convert { .. }
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine

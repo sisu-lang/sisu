@@ -1,0 +1,9 @@
+// GIVEN a `main` that sums an `[i32]` array and a `[u16]` array
+// WHEN it runs
+// THEN it prints "0", then "65000"
+fn main() {
+    let a: [i32] = [1, 2, -3]
+    print(a.sum()) // 0
+    let b: [u16] = [60000, 5000]
+    print(b.sum()) // 65000
+}

@@ -1,8 +1,10 @@
-error[E0009]: integer literal is too large for `i64`
- --> min_literal_parenthesized.sisu:2:13
+error[E0040]: `9223372036854775808` does not fit in `i64`
+ --> min_literal_parenthesized.sisu:2:12
   |
 2 |     print(-(9223372036854775808))
-  |             ^^^^^^^^^^^^^^^^^^^
+  |            ^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: `i64` holds -9223372036854775808 to 9223372036854775807; a `u64` holds it
 
 sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0009
+sisu: for more on a code, run `sisu explain <code>`: E0040
