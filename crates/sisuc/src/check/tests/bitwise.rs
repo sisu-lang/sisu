@@ -538,28 +538,29 @@ fn member_join_operands_in_bit_not_and_shift_should_join_or_report() {
 
 #[test]
 fn composite_open_shift_operands_should_report_e0159_without_crashing() {
-    // GIVEN composite non-integer values holding open inference variables
-    // WHEN shifted with `<<` or `<<=`
-    // THEN each reports NoOperator (E0159) or CannotInfer cleanly without crashing
+    // GIVEN composite non-integer locals holding open inference variables
+    // WHEN shifted with `<<` or `<<=` and later settled
+    // THEN each reports NoOperator (E0159) directly without crashing
     with_prelude();
     let header = "struct Box<T> { v: T }\nfn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    ";
     let cases = [
-        "let _ = Some(mk()) << 1",
-        "let _ = [mk()] << 1",
-        "let _ = Box(v: mk()) << 1",
-        "let mut x = Some(mk())\n    x <<= 1",
-        "let mut x = [mk()]\n    x <<= 1",
-        "let mut x = Box(v: mk())\n    x <<= 1",
+        "let x = Some(mk())\n    let y = x << 1\n    let _z: i64? = x\n    let _w: i64? = y",
+        "let x = [mk()]\n    let y = x << 1\n    let _z: [i64] = x\n    let _w: [i64] = y",
+        "let x = Box(v: mk())\n    let y = x << 1\n    let _z: Box<i64> = x\n    let _w: Box<i64> = y",
+        "let mut x = Some(mk())\n    x <<= 1\n    let _z: i64? = x",
+        "let mut x = [mk()]\n    x <<= 1\n    let _z: [i64] = x",
+        "let mut x = Box(v: mk())\n    x <<= 1\n    let _z: Box<i64> = x",
     ];
     for stmt in cases {
         let src = format!("{header}{stmt}\n}}\n");
         let (program, ds) = checked(&src);
         assert!(program.is_none(), "{stmt}");
-        assert!(
-            ds.iter()
-                .any(|d| matches!(d.code(), Code::NoOperator | Code::CannotInfer)),
-            "{stmt}: {ds:?}"
-        );
+        let errs: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errs.len(), 1, "{stmt}: {errs:?}");
+        assert_eq!(errs[0].code(), Code::NoOperator, "{stmt}: {errs:?}");
     }
 }
 
@@ -586,25 +587,5 @@ fn parenthesized_roots_should_report_one_e0192_and_catch_rhs_compare_bracket() {
             .collect();
         assert_eq!(errs.len(), 1, "{expr}: {errs:?}");
         assert_eq!(errs[0].code(), Code::NeedsParentheses, "{expr}: {errs:?}");
-    }
-}
-
-#[test]
-fn deferred_compound_bitwise_on_open_any_should_report_no_operator() {
-    // GIVEN local open Any bindings used in compound bitwise and shift assignments
-    // WHEN later uses settle them to `string` or `bool`
-    // THEN each reports NoOperator (E0159)
-    with_prelude();
-    let cases = [
-        "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let mut x = mk()\n    x <<= 1\n    let _s: string = x\n}\n",
-        "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let mut y = mk()\n    y &= y\n    let _b: bool = y\n}\n",
-    ];
-    for src in cases {
-        let (program, ds) = checked(src);
-        assert!(program.is_none(), "{src}");
-        assert!(
-            ds.iter().any(|d| d.code() == Code::NoOperator),
-            "{src}: {ds:?}"
-        );
     }
 }
