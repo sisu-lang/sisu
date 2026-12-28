@@ -54,8 +54,8 @@ user's words.
    removes them. Name each one that this work showed is not needed now:
    a rule or a step that a hook, a test or a script now enforces; a step
    that this work skipped with no harm; a rule that two files state; a
-   memory that the repository now records. Propose to delete each one,
-   or write `nothing`.
+   memory that the repository now records. When this work ran
+   `make mutation-test`, record its one-line tally (`mutants: <gaps> gaps, <redundant> redundant, <equiv> equiv, <bugs> bugs`) and do not count surviving mutants as compiler bugs unless they fixed one. After 10 tallies, review whether mutation testing should become on-request only. Propose to delete each unneeded rule, or write `nothing`.
 
 Before you propose a change, search for a check, a rule, a memory or an
 issue that already holds it. When one exists but did not catch the problem,

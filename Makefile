@@ -71,7 +71,7 @@ check: lint test deny ## Lint, test and deny; CI also runs make miri
 coverage: ## Coverage of the changes since BASE
 	scripts/heavy-run.sh scripts/coverage.sh "$(BASE)"
 
-mutation-test: ## Mutation-test the changes since BASE; LOG=<file> writes the log, ARGS=--pass1-only skips pass 2
+mutation-test: ## Mutation-test changes since BASE (pass 1 by default); LOG=<file>, ARGS=--pass2 adds pass 2
 	LOG="$(LOG)" scripts/mutants.sh "$(BASE)" $(ARGS)
 
 mutation-status: ## The pass, progress and time left of make mutation-test in this worktree or another lock holder
