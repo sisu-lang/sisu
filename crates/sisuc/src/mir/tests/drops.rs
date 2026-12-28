@@ -1410,3 +1410,183 @@ fn place_should_ignore_child_rebind_in_block_without_root_mention() {
     assert_eq!(release_locals(&f.blocks[4]), vec![root]);
     assert_eq!(crate::mir::certify::certify(&f), Ok(()));
 }
+
+#[test]
+fn place_should_release_before_reassignment_in_aborting_block() {
+    // GIVEN copyable `let mut` locals reassigned before `panic` directly, in a nested
+    // aborting branch, and in an inner scope.
+    let cases = [
+        (
+            "direct",
+            "fn f(c: bool) -> string {\n\
+                 let mut s = \"a\"\n\
+                 if c {\n\
+                     s = \"b\"\n\
+                     panic(\"boom\")\n\
+                 }\n\
+                 s\n\
+             }",
+        ),
+        (
+            "read_by_panic",
+            "fn f(c: bool) -> string {\n\
+                 let mut s = \"a\"\n\
+                 if c {\n\
+                     s = \"b\"\n\
+                     panic(s)\n\
+                 }\n\
+                 s\n\
+             }",
+        ),
+        (
+            "nested_abort",
+            "fn f(c1: bool, c2: bool) -> string {\n\
+                 let mut s = \"a\"\n\
+                 if c1 {\n\
+                     if c2 {\n\
+                         s = \"b\"\n\
+                         panic(\"b\")\n\
+                     } else {\n\
+                         panic(\"c\")\n\
+                     }\n\
+                 }\n\
+                 s\n\
+             }",
+        ),
+        (
+            "inner_scope",
+            "fn f(c1: bool, c2: bool) {\n\
+                 if c1 {\n\
+                     let mut s = \"a\"\n\
+                     if c2 {\n\
+                         s = \"b\"\n\
+                         panic(\"b\")\n\
+                     }\n\
+                     print(s)\n\
+                 }\n\
+             }",
+        ),
+    ];
+
+    // WHEN `mir::build` runs on each program.
+    // THEN `certify` accepts every function.
+    for (name, src) in cases {
+        let program = checked(src);
+        let mir = build(&program);
+        let f = mir
+            .functions
+            .iter()
+            .find(|func| func.name == "f")
+            .expect("f should exist");
+        let printed = function(&print(&mir, &program), "f");
+        assert_eq!(
+            crate::mir::certify::certify(f),
+            Ok(()),
+            "{name}:\n{printed}"
+        );
+    }
+}
+
+#[test]
+fn optional_compound_assign_should_certify_with_edge_release() {
+    // GIVEN optional compound assignments whose right side reassigns a copyable local.
+    let cases = [
+        (
+            "string_append_array_keep",
+            "struct S { s: string }\n\
+             fn f(mut o: S?) -> [i64] {\n\
+                 let mut keep = [1, 2]\n\
+                 o?.s += {\n\
+                     keep = [3]\n\
+                     \"!\"\n\
+                 }\n\
+                 keep\n\
+             }",
+        ),
+        (
+            "int_add_array_keep",
+            "struct S { n: i64 }\n\
+             fn f(mut o: S?) -> [i64] {\n\
+                 let mut keep = [1, 2]\n\
+                 o?.n += {\n\
+                     keep = [3]\n\
+                     1\n\
+                 }\n\
+                 keep\n\
+             }",
+        ),
+        (
+            "int_add_string_keep",
+            "struct S { n: i64 }\n\
+             fn f(mut o: S?) -> string {\n\
+                 let mut keep = \"a\"\n\
+                 o?.n += {\n\
+                     keep = \"b\"\n\
+                     1\n\
+                 }\n\
+                 keep\n\
+             }",
+        ),
+        (
+            "nested_string_append",
+            "struct Inner { s: string }\n\
+             struct Outer { inner: Inner? }\n\
+             fn f(mut o: Outer?) -> [i64] {\n\
+                 let mut keep = [1, 2]\n\
+                 o?.inner?.s += {\n\
+                     keep = [3]\n\
+                     \"!\"\n\
+                 }\n\
+                 keep\n\
+             }",
+        ),
+    ];
+
+    // WHEN `mir::build` runs on each program.
+    // THEN `certify` accepts every function.
+    for (name, src) in cases {
+        let program = checked(src);
+        let mir = build(&program);
+        let f = mir
+            .functions
+            .iter()
+            .find(|func| func.name == "f")
+            .expect("f should exist");
+        let printed = function(&print(&mir, &program), "f");
+        assert_eq!(
+            crate::mir::certify::certify(f),
+            Ok(()),
+            "{name}:\n{printed}"
+        );
+    }
+}
+
+#[test]
+fn place_should_skip_joined_abort_for_inner_scoped_local() {
+    // GIVEN an inner-scoped local (`scope = bb1`) after an early return (`bb6`).
+    // AND `bb1` branches to a joined panic path (`bb2` -> `bb3`/`bb4` -> `bb5: Panic`).
+    let mut b = Builder::new("joined_abort_inner_scope");
+    let stop = b.param("stop", Type::BOOL);
+    let cond = b.param("cond", Type::BOOL);
+    let msg = b.local("msg", Type::STRING);
+    let live = b.local("live", Type::array(Type::I64));
+    b.scope(live, BlockId(1));
+    b.block(Vec::new(), branch(stop, 6, 1));
+    b.block(vec![fresh(live)], branch(cond, 2, 7));
+    b.block(Vec::new(), branch(stop, 3, 4));
+    b.block(Vec::new(), goto(5));
+    b.block(Vec::new(), goto(5));
+    b.block(vec![fresh(msg)], panic_term(msg));
+    b.block(Vec::new(), ret());
+    b.block(vec![consume(live)], ret());
+    let mut f = b.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut f);
+
+    // THEN no drop is inserted on the joined panic path and `certify` passes.
+    for bb in [2, 3, 4, 5] {
+        assert_eq!(release_locals(&f.blocks[bb]), [], "bb{bb}");
+    }
+    assert_eq!(crate::mir::certify::certify(&f), Ok(()));
+}
