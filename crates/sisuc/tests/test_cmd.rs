@@ -290,6 +290,11 @@ fn fast() {
         })
         .collect();
     assert_eq!(results, vec![("hangs", "timeout"), ("fast", "pass")]);
+    let hangs_res = lines
+        .iter()
+        .find(|v| v["kind"] == "test_result" && v["name"] == "hangs")
+        .expect("hangs test_result");
+    assert_eq!(hangs_res["reason"], "timed out after 1s", "{hangs_res}");
     let summary = lines.last().expect("summary");
     assert_eq!(summary["kind"], "test_summary");
     assert_eq!(summary["passed"], false);
@@ -309,6 +314,7 @@ fn fast() {
         .find(|v| v["kind"] == "test_result")
         .expect("test_result line");
     assert_eq!(cli_res["status"], "timeout", "{cli_res}");
+    assert_eq!(cli_res["reason"], "timed out after 1s", "{cli_res}");
     assert_eq!(cli_lines.last().expect("summary")["counts"]["failed"], 1);
 
     for bad_args in [
