@@ -144,9 +144,12 @@ check/generic.rs	<sisuc::check::Checker>::is_explicit_some
 check/generic.rs	sisuc::check::generic::ends_in_optional
 ## Only a deferred bound obligation attached to an openable call reaches `Table::settled`. The generator does not emit deferred bound obligations on openable calls. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/infer.rs	<sisuc::check::infer::Table>::settled
-## Only a program with ambiguous interface methods in joins or generic calls reaches these helpers. The generator does not emit two interfaces sharing a method name on one type. `context_pick_joins.sisu` reaches them.
+## Only a program with ambiguous interface methods in joins or generic calls reaches these helpers. The generator does not emit two interfaces sharing a method name on one type. `context_pick_joins.sisu` and `coalesce_lhs_generic_and_branch_pick.sisu` reach them.
 check/branch.rs	sisuc::check::branch::effective_pick_guide
+check/branch.rs	sisuc::check::branch::match_optional_depth
+check/branch.rs	sisuc::check::branch::optional_depth
 check/generic.rs	<sisuc::check::Checker>::block_is_pick_neutral
+check/generic.rs	<sisuc::check::Checker>::block_picks_by_context
 check/generic.rs	<sisuc::check::Checker>::call_is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
