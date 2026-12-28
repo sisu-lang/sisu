@@ -2921,16 +2921,19 @@ impl Checker<'_> {
                 e.ty = own_ty;
                 failed?;
                 if let Some(found) = loop_unlifted {
-                    self.body.loop_unlifted.entry(e.span).or_insert(found);
+                    self.body.memos.loop_unlifted.entry(e.span).or_insert(found);
                 }
                 if matches!(descent, Descent::ArrayElement)
-                    && self.body.array_branches.get(&e.span)
+                    && self.body.memos.array_branches.get(&e.span)
                         == Some(&super::expr::ArrayBranches::Open)
                 {
-                    self.body.array_branches.remove(&e.span);
-                    let status =
-                        super::expr::array_branches(e, &self.table, &self.body.array_branches);
-                    self.body.array_branches.insert(e.span, status);
+                    self.body.memos.array_branches.remove(&e.span);
+                    let status = super::expr::array_branches(
+                        e,
+                        &self.table,
+                        &self.body.memos.array_branches,
+                    );
+                    self.body.memos.array_branches.insert(e.span, status);
                 }
                 if wrapped {
                     self.convert_in_place(e, &[Conversion::Wrap])?;
@@ -3088,7 +3091,7 @@ impl Checker<'_> {
 
     /// Whether `e` is a `??` whose own join settled each side to its type.
     fn settled_coalesce(&self, e: &tir::Expr) -> bool {
-        matches!(e.kind, ExprKind::IfSome { .. }) && self.body.settled_joins.contains(&e.span)
+        matches!(e.kind, ExprKind::IfSome { .. }) && self.body.memos.settled_joins.contains(&e.span)
     }
 
     /// Applies `steps` to `e` in place.

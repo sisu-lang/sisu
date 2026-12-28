@@ -5115,8 +5115,8 @@ fn a_constructor_of_many_type_parameters_should_note_each_lone_argument_once() {
 /// A generic call nested `d` deep, as an argument of a generic call, and a join or an operator
 /// nested so. Each argument, element, branch and operand of these rows is a member of its join
 /// (Tasks 5c and 5d-2), so no level ranks its siblings: the count of rank steps is the same at
-/// each depth. `body.ranked` would answer a second rank of a span. The depths are far below the
-/// nesting limit of the parser (256).
+/// each depth. `body.memos.ranked` would answer a second rank of a span. The depths are far below
+/// the nesting limit of the parser (256).
 #[test]
 fn nested_generic_calls_should_rank_each_expression_once() {
     crate::on_compiler_stack(|| {

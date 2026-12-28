@@ -1703,7 +1703,7 @@ impl Checker<'_> {
             super::WIDENED_BREAKS.set(super::WIDENED_BREAKS.get() + count);
         }
         if let Some(found) = values.iter().flatten().find_map(|e| self.unlifted(e)) {
-            self.body.loop_unlifted.insert(span, found);
+            self.body.memos.loop_unlifted.insert(span, found);
         }
         if let (Ok(body), Some(_)) = (&mut checked, &ty) {
             self.restore_loop_breaks(body, &mut frame, labels, values);
@@ -2460,7 +2460,7 @@ impl Checker<'_> {
         if self.holds(self.local_type(id)).poison {
             return false;
         }
-        if id.0 == 0 && self.body.self_type != SelfType::Absent {
+        if id.0 == 0 && self.body.types.self_type != SelfType::Absent {
             return self.body.self_written <= writes;
         }
         // A local with no name is a checker temporary, so it has no binding.

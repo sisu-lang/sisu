@@ -151,7 +151,7 @@ struct Poisoned {
     /// where `ty` is the type of the members that state one. So a later `??` does not report that
     /// the join is not optional. A block tail, a branch and an untyped join that leaves such a
     /// member out pass the mark on. An array does not, as `[Some(..)]` is not optional.
-    /// `Body::failed_some_spans` is the record that W0015 reads. It cannot reach a member of a
+    /// `SpanMemos::failed_some_spans` is the record that W0015 reads. It cannot reach a member of a
     /// join.
     failed_some: bool,
     /// The proof of the report, or of the promise, that made the value poisoned.
@@ -694,7 +694,7 @@ thread_local! {
     /// How many expressions `array_branches` has visited on this thread.
     pub(super) static BRANCH_FREE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many unary `-` and operator expressions `int_literal` has walked on this thread, those
-    /// it answers from `body.int_literals` not counted.
+    /// it answers from `body.memos.int_literals` not counted.
     pub(super) static INT_LITERAL_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many nested loops the walk that puts back a loop's `break` values has entered.
     pub(crate) static WRAP_LOOPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1176,7 +1176,7 @@ impl SelfType {
 }
 
 /// The return type of a generic call, and a list by type parameter. At each parameter that one
-/// argument alone decides, the list has that argument's span and type (see `Body::lone_args`).
+/// argument alone decides, the list has that argument's span and type (see `SpanMemos::lone_args`).
 type LoneArgs = (Type, Vec<Option<(Span, Type)>>);
 
 /// What checking one body needs: a function's, a method's, or a constant's initialiser.
@@ -1189,18 +1189,9 @@ fn wait_key(span: Span) -> WaitKey {
     (span.start(), Reverse(span.end()))
 }
 
+/// The generic scope and bound caches of a declaration or body being checked.
 #[derive(Default)]
-#[expect(
-    clippy::zero_sized_map_values,
-    reason = "the map holds the proof of a report for each key, and a set cannot hold it"
-)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate fact of one body, and no two of them make a state"
-)]
-struct Body {
-    /// The function, method or constant whose body this is; `None` for none, such as a signature.
-    owner: Option<Owner>,
+pub(super) struct TypeScope {
     /// The type parameters in scope, which `resolve` finds before any other type.
     type_params: Vec<Symbol>,
     /// Where in `type_params` each name first is, so a lookup does not scan them.
@@ -1237,11 +1228,6 @@ struct Body {
     /// order; `None` outside an alias body, where a type parameter is an alias's parameter, with
     /// no name.
     alias: Option<Vec<UseCheck>>,
-    /// The type that each expression is checked against as its declaration writes it, by the
-    /// expression's span, when the type names an alias: a mismatch shows the alias.
-    shown: FxHashMap<Span, (Type, Rc<str>)>,
-    /// The return type as the function writes it, under the same rule.
-    ret_shown: Option<Rc<str>>,
     /// The answers of `conforms` for a type that holds a type parameter: they change with the
     /// bounds, and a body's are cleared with them.
     conformed: FxHashMap<(Type, tir::InterfaceId, TypeArgs), bool>,
@@ -1250,137 +1236,11 @@ struct Body {
     leaves: LeafAnswers,
     /// Where in `Checker.scopes` the type parameters now in scope are, once a check waits.
     scope: Option<usize>,
-    /// Where each call of a value, `a<b, c>(d)`, that has been reported starts, with the token of
-    /// the report: comparisons misread as a call change the count of the arguments of the call
-    /// they are an argument of, which is then not reported.
-    misread: FxHashMap<usize, Reported>,
-    scopes: Vec<FxHashMap<Symbol, Binding>>,
-    locals: Vec<tir::Local>,
-    /// `None` is `Error`.
-    ret: Option<Type>,
     /// What `self` is in the code being checked (see `SelfType`); when known, `self` is local 0.
     self_type: SelfType,
-    /// Loops open around the code being checked, innermost last: what a `break` would act on.
-    loops: Vec<LoopContext>,
-    /// Open outer `break` values and the `BreakNode` table that links them.
-    break_stashes: BreakStashes,
-    /// The spans of the `??` whose own join settled each side to the type of the whole. A join
-    /// around one does not walk into it when that type takes the target as it is (see
-    /// `Checker::settled_join`).
-    settled_joins: FxHashSet<Span>,
-    /// The safe method call being checked: `receiver?.method(...)` at this span.
-    safe_call: Option<Span>,
-    /// The argument that its call checks late at a place that is not a bare type parameter. A part
-    /// of that place is still open. A result there that clashes with a known part is E0032, as on
-    /// `main` (see `Checker::known_context`).
-    late_argument: Option<Span>,
-    /// Open-form bounds that the active join candidate collects for
-    /// `Checker::candidate_bounds_hold`.
-    candidate_bounds: Vec<(Type, AppliedBound)>,
-    /// The span of the expression or block being checked whose value no code uses: a statement,
-    /// the body of a loop or of a `unit` function, or a branch or arm of such a value. A join
-    /// there wraps a branch with no value to lift, as nothing reads it (see `Checker::join`).
-    dropped: Option<Span>,
-    /// Set while a join whose value no code uses settles its members: a member with no value to
-    /// lift is wrapped, not E0043 (see `Checker::lift`).
-    dropped_join: bool,
-    /// Set by a `break` or `continue` outside a loop; `scoped_block` reads it per statement.
-    invalid_jump: bool,
-    /// The last string literal that is `never` because a part is: its span, and the span of the
-    /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
-    never_part: Option<(Span, Span)>,
-    /// Where each loop label is declared that a failed jump or a reused loop label names, which
-    /// is not reported unused: its own error is.
-    failed_labels: FxHashSet<Span>,
-    /// The bare name right after an unlabeled `break`, which may be a misspelled loop label, and
-    /// the byte where that `break` starts: only there does E0033 offer the open loop labels.
-    label_typo: Option<(Span, usize)>,
-    /// Where the value of the unlabeled `break` being checked starts: the parser reads an open
-    /// loop label there as the `break`'s label, so a fix must not write one there.
-    break_start: Option<usize>,
-    /// Where the initializer of a `let` is, whose annotation failed: a constructor there does not
-    /// check its bounds, as its errors would follow from the annotation's.
-    failed_let: Option<Span>,
-    /// Whether an index follows the expression being checked in its chain (field bases, method
-    /// receivers, indexed bases). A `?.` that fixes a `.` there leads to an index on an optional.
-    indexed: bool,
-    /// The span and the change of the write whose chain holds the expression being checked: its
-    /// field bases and indexed bases up to the written place. A `?.` on a struct value there
-    /// leads to a write that part 1 cannot make.
-    write_chain: Option<(Span, place::Change)>,
-    /// The initializer of the `let` being checked, and what that `let` writes before its type
-    /// (`mut`, then the name): E0050 and E0156 use this in their help. Last, the span of the
-    /// name when the `let` has no type annotation, after which a join fix writes a type.
-    let_init: Option<(Span, Symbol, bool, Option<Span>)>,
-    /// The constant whose value is being checked, where interpolation is not known and a
-    /// conversion that can fail is an error.
-    in_constant: Option<ConstantSite>,
-    /// How many writes the body has checked; a binding's `written` is this count at its last.
-    writes: u32,
-    /// `writes` at the last write rooted at `self`; 0 for none.
-    self_written: u32,
-    /// For a method of a struct or an enum (`Signature.self_mode`): how its body receives `self`.
-    self_mode: ast::ParamMode,
-    /// How many `break`, `continue`, `return`, `panic` and `todo` the body has checked.
-    exits: u32,
-    /// How many W0005 (a comparison with `f64.nan`) the body has reported.
-    nans: u32,
-    /// The method names, by span, of the calls that `call_of_rejected_method` answered. Such a
-    /// call has no report, but its member is unknown: a list of type arguments on it is not
-    /// reported (`method_call_expr`).
-    rejected_calls: FxHashSet<Span>,
-    /// The span of the method name of each lookup that failed and was reported at the name.
-    /// The method is missing, or it is a field or a variant (`report_lookup_failure`). The
-    /// check of a `.` on an optional reads it, to report E0062 only when the member is found.
-    failed_lookups: FxHashSet<Span>,
-    /// The span of each `Some` that gave an error: it is never `None`, whatever type the error
-    /// gives it, so printing it gets no W0015 (`warn_if_optional`).
-    failed_some_spans: FxHashSet<Span>,
-    /// The span of each argument value that is written with `mut`, or is at a `mut` parameter of
-    /// a callee that the call knows. `expr` checks such a value as the base of an index
-    /// (`indexed`). The `?.` fix of an E0062 in it leads to a path that is no place (E0170).
-    mut_values: FxHashSet<Span>,
-    /// The target of the compound assignment being checked, whose reads are not reads: they
-    /// only give the value back to the target.
-    quiet: Option<Span>,
-    /// The receiver of a `push` that `push_receiver` checked as a place, at its span, until the
-    /// method call takes it.
-    pushed: Option<(Span, place::CheckedPlace)>,
-    /// Whether the body has a `todo`, which keeps its parameters from W0014.
-    todo: bool,
-    /// Work ranking arguments did ahead of its turn, innermost last, by the span it was done
-    /// for and whether that is a block's; `None` once used. Then whether the work made a `break`
-    /// or `continue` outside a loop: using the work sets `invalid_jump` again.
-    ahead: Vec<((Span, bool), Option<generic::Ahead>, bool)>,
-    /// Where in `ahead` the last work kept for each span and kind is.
-    ahead_at: FxHashMap<(Span, bool), usize>,
-    /// What `rank_value` answered for each expression, by its span, and whether ranking it
-    /// cleared `fit`. A span is checked in one scope only (there are no closures yet), so the
-    /// answer holds for every call that ranks it.
-    ranked: FxHashMap<Span, (generic::Ranked, bool)>,
-    /// What `takes_member_mode` answered for each expression, by its span and `carried_only` mode.
-    /// The kept answer keeps nested walks linear in depth.
-    members: FxHashMap<(Span, bool), Option<Expectation>>,
-    /// What `int_literal` answered for each unary `-` and operator, by its span. The answer
-    /// depends only on the node, and no two operator nodes have one span.
-    int_literals: FxHashMap<Span, bool>,
-    /// For a loop, by its span: the first `if` without an `else` that one of its `break` values
-    /// gives. It is read when the loop's `unit` lifts to `unit?` (see `unlifted`). The values are
-    /// in the loop's body, where `without_value` does not walk.
-    loop_unlifted: FxHashMap<Span, (Span, bool)>,
-    /// Branch status of each array literal and array fill (see `array_branches`). `without_value`
-    /// skips `Clean` and `Open` arrays; `settle_at_span_in` refreshes `Open` ones.
-    array_branches: FxHashMap<Span, expr::ArrayBranches>,
-    /// The return type of a generic call, by the call's span. With it, at the index of each bare
-    /// type parameter that one argument alone decides, that argument's span and type. A list by
-    /// index keeps the note and the look-up of a parameter in constant time. The directed report of
-    /// a call whose result misfits goes to such an argument, as on `main`. In `id(id(mk2()))`, it
-    /// is at `mk2()`. In `g(py(true, none()))` at `Two<i64?, i64>`, with `py<X, Y>(y: Y, x: X) ->
-    /// Two<X, Y>`, it is at `true` (see `Checker::blamed_part`).
-    lone_args: FxHashMap<Span, LoneArgs>,
 }
 
-impl Body {
+impl TypeScope {
     /// Puts `params` in scope with empty bounds, in place of the current type parameters. Call
     /// this only for an unbounded alias, or before `declare_bounds` or `set_bounds` (such as
     /// `enter_interface`). Call `set_type_scope` for any other scope.
@@ -1450,6 +1310,160 @@ impl Body {
         self.bounds.resize(first, Bounds::default());
         self.bounds.extend(bounds);
     }
+}
+
+/// Span-keyed caches kept while checking one body.
+#[derive(Default)]
+#[expect(
+    clippy::zero_sized_map_values,
+    reason = "the map holds the proof of a report for each key, and a set cannot hold it"
+)]
+pub(super) struct SpanMemos {
+    /// The type that each expression is checked against as its declaration writes it, by the
+    /// expression's span, when the type names an alias: a mismatch shows the alias.
+    shown: FxHashMap<Span, (Type, Rc<str>)>,
+    /// Where each call of a value, `a<b, c>(d)`, that has been reported starts, with the token of
+    /// the report: comparisons misread as a call change the count of the arguments of the call
+    /// they are an argument of, which is then not reported.
+    misread: FxHashMap<usize, Reported>,
+    /// The spans of the `??` whose own join settled each side to the type of the whole. A join
+    /// around one does not walk into it when that type takes the target as it is (see
+    /// `Checker::settled_join`).
+    settled_joins: FxHashSet<Span>,
+    /// The method names, by span, of the calls that `call_of_rejected_method` answered. Such a
+    /// call has no report, but its member is unknown: a list of type arguments on it is not
+    /// reported (`method_call_expr`).
+    rejected_calls: FxHashSet<Span>,
+    /// The span of the method name of each lookup that failed and was reported at the name.
+    /// The method is missing, or it is a field or a variant (`report_lookup_failure`). The
+    /// check of a `.` on an optional reads it, to report E0062 only when the member is found.
+    failed_lookups: FxHashSet<Span>,
+    /// The span of each `Some` that gave an error: it is never `None`, whatever type the error
+    /// gives it, so printing it gets no W0015 (`warn_if_optional`).
+    failed_some_spans: FxHashSet<Span>,
+    /// The span of each argument value that is written with `mut`, or is at a `mut` parameter of
+    /// a callee that the call knows. `expr` checks such a value as the base of an index
+    /// (`indexed`). The `?.` fix of an E0062 in it leads to a path that is no place (E0170).
+    mut_values: FxHashSet<Span>,
+    /// Work ranking arguments did ahead of its turn, innermost last, by the span it was done
+    /// for and whether that is a block's; `None` once used. Then whether the work made a `break`
+    /// or `continue` outside a loop: using the work sets `invalid_jump` again.
+    ahead: Vec<((Span, bool), Option<generic::Ahead>, bool)>,
+    /// Where in `ahead` the last work kept for each span and kind is.
+    ahead_at: FxHashMap<(Span, bool), usize>,
+    /// What `rank_value` answered for each expression, by its span, and whether ranking it
+    /// cleared `fit`. A span is checked in one scope only (there are no closures yet), so the
+    /// answer holds for every call that ranks it.
+    ranked: FxHashMap<Span, (generic::Ranked, bool)>,
+    /// What `takes_member_mode` answered for each expression, by its span and `carried_only` mode.
+    /// The kept answer keeps nested walks linear in depth.
+    members: FxHashMap<(Span, bool), Option<Expectation>>,
+    /// What `int_literal` answered for each unary `-` and operator, by its span. The answer
+    /// depends only on the node, and no two operator nodes have one span.
+    int_literals: FxHashMap<Span, bool>,
+    /// For a loop, by its span: the first `if` without an `else` that one of its `break` values
+    /// gives. It is read when the loop's `unit` lifts to `unit?` (see `unlifted`). The values are
+    /// in the loop's body, where `without_value` does not walk.
+    loop_unlifted: FxHashMap<Span, (Span, bool)>,
+    /// Branch status of each array literal and array fill (see `array_branches`). `without_value`
+    /// skips `Clean` and `Open` arrays; `settle_at_span_in` refreshes `Open` ones.
+    array_branches: FxHashMap<Span, expr::ArrayBranches>,
+    /// The return type of a generic call, by the call's span. With it, at the index of each bare
+    /// type parameter that one argument alone decides, that argument's span and type. A list by
+    /// index keeps the note and the look-up of a parameter in constant time. The directed report of
+    /// a call whose result misfits goes to such an argument, as on `main`. In `id(id(mk2()))`, it
+    /// is at `mk2()`. In `g(py(true, none()))` at `Two<i64?, i64>`, with `py<X, Y>(y: Y, x: X) ->
+    /// Two<X, Y>`, it is at `true` (see `Checker::blamed_part`).
+    lone_args: FxHashMap<Span, LoneArgs>,
+}
+
+#[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact of one body, and no two of them make a state"
+)]
+struct Body {
+    /// The generic scope and bound caches active while checking this body.
+    types: TypeScope,
+    /// Span-keyed caches kept while checking this body.
+    memos: SpanMemos,
+    /// The function, method or constant whose body this is; `None` for none, such as a signature.
+    owner: Option<Owner>,
+    /// The return type as the function writes it, under the same rule.
+    ret_shown: Option<Rc<str>>,
+    scopes: Vec<FxHashMap<Symbol, Binding>>,
+    locals: Vec<tir::Local>,
+    /// `None` is `Error`.
+    ret: Option<Type>,
+    /// Loops open around the code being checked, innermost last: what a `break` would act on.
+    loops: Vec<LoopContext>,
+    /// Open outer `break` values and the `BreakNode` table that links them.
+    break_stashes: BreakStashes,
+    /// The safe method call being checked: `receiver?.method(...)` at this span.
+    safe_call: Option<Span>,
+    /// The argument that its call checks late at a place that is not a bare type parameter. A part
+    /// of that place is still open. A result there that clashes with a known part is E0032, as on
+    /// `main` (see `Checker::known_context`).
+    late_argument: Option<Span>,
+    /// Open-form bounds that the active join candidate collects for
+    /// `Checker::candidate_bounds_hold`.
+    candidate_bounds: Vec<(Type, AppliedBound)>,
+    /// The span of the expression or block being checked whose value no code uses: a statement,
+    /// the body of a loop or of a `unit` function, or a branch or arm of such a value. A join
+    /// there wraps a branch with no value to lift, as nothing reads it (see `Checker::join`).
+    dropped: Option<Span>,
+    /// Set while a join whose value no code uses settles its members: a member with no value to
+    /// lift is wrapped, not E0043 (see `Checker::lift`).
+    dropped_join: bool,
+    /// Set by a `break` or `continue` outside a loop; `scoped_block` reads it per statement.
+    invalid_jump: bool,
+    /// The last string literal that is `never` because a part is: its span, and the span of the
+    /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
+    never_part: Option<(Span, Span)>,
+    /// Where each loop label is declared that a failed jump or a reused loop label names, which
+    /// is not reported unused: its own error is.
+    failed_labels: FxHashSet<Span>,
+    /// The bare name right after an unlabeled `break`, which may be a misspelled loop label, and
+    /// the byte where that `break` starts: only there does E0033 offer the open loop labels.
+    label_typo: Option<(Span, usize)>,
+    /// Where the value of the unlabeled `break` being checked starts: the parser reads an open
+    /// loop label there as the `break`'s label, so a fix must not write one there.
+    break_start: Option<usize>,
+    /// Where the initializer of a `let` is, whose annotation failed: a constructor there does not
+    /// check its bounds, as its errors would follow from the annotation's.
+    failed_let: Option<Span>,
+    /// Whether an index follows the expression being checked in its chain (field bases, method
+    /// receivers, indexed bases). A `?.` that fixes a `.` there leads to an index on an optional.
+    indexed: bool,
+    /// The span and the change of the write whose chain holds the expression being checked: its
+    /// field bases and indexed bases up to the written place. A `?.` on a struct value there
+    /// leads to a write that part 1 cannot make.
+    write_chain: Option<(Span, place::Change)>,
+    /// The initializer of the `let` being checked, and what that `let` writes before its type
+    /// (`mut`, then the name): E0050 and E0156 use this in their help. Last, the span of the
+    /// name when the `let` has no type annotation, after which a join fix writes a type.
+    let_init: Option<(Span, Symbol, bool, Option<Span>)>,
+    /// The constant whose value is being checked, where interpolation is not known and a
+    /// conversion that can fail is an error.
+    in_constant: Option<ConstantSite>,
+    /// How many writes the body has checked; a binding's `written` is this count at its last.
+    writes: u32,
+    /// `writes` at the last write rooted at `self`; 0 for none.
+    self_written: u32,
+    /// For a method of a struct or an enum (`Signature.self_mode`): how its body receives `self`.
+    self_mode: ast::ParamMode,
+    /// How many `break`, `continue`, `return`, `panic` and `todo` the body has checked.
+    exits: u32,
+    /// How many W0005 (a comparison with `f64.nan`) the body has reported.
+    nans: u32,
+    /// The target of the compound assignment being checked, whose reads are not reads: they
+    /// only give the value back to the target.
+    quiet: Option<Span>,
+    /// The receiver of a `push` that `push_receiver` checked as a place, at its span, until the
+    /// method call takes it.
+    pushed: Option<(Span, place::CheckedPlace)>,
+    /// Whether the body has a `todo`, which keeps its parameters from W0014.
+    todo: bool,
 }
 
 /// Whether the parser marked an item, or a method of one, as broken.
@@ -2613,8 +2627,8 @@ impl Checker<'_> {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         });
-        self.body.self_type = SelfType::Known(receiver);
-        self.body.set_type_params(&owner);
+        self.body.types.self_type = SelfType::Known(receiver);
+        self.body.types.set_type_params(&owner);
         let bounds = self.declare_bounds(
             0,
             Vec::new(),
@@ -2626,7 +2640,7 @@ impl Checker<'_> {
         }
         // The choices come before the fields and the signatures, which may name them.
         self.holder_info(holder).assoc = self.declare_choices(decl.assoc, owner_name);
-        self.body.clear_type_params();
+        self.body.types.clear_type_params();
         let mut first = FxHashMap::default();
         let mut scoped = false;
         for member in decl.members {
@@ -2637,7 +2651,7 @@ impl Checker<'_> {
                     // them out.
                     if !scoped {
                         let bounds = self.holder_info(holder).bounds.clone();
-                        self.body.set_type_scope(&owner, bounds);
+                        self.body.types.set_type_scope(&owner, bounds);
                         scoped = true;
                     }
                     let from = self.queued();
@@ -2690,13 +2704,13 @@ impl Checker<'_> {
                 }
             }
         }
-        self.body.clear_type_params();
+        self.body.types.clear_type_params();
         for method in decl.broken_methods {
             let reported = self.proof(method.span); // proof: parser mark
             (self.holder_info(holder).methods).insert(method.name, Declared::Poisoned(reported));
         }
-        self.body.self_type = SelfType::Absent;
-        self.body.assoc = Rc::default();
+        self.body.types.self_type = SelfType::Absent;
+        self.body.types.assoc = Rc::default();
     }
 
     /// The table entry of the class or struct `holder`.
@@ -2721,7 +2735,7 @@ impl Checker<'_> {
     ) {
         let facts = self.attributes(&f.attrs, target, &f.name);
         let type_params = self.type_params(owner, &f.type_params);
-        self.body.set_type_scope(&type_params, owner_bounds);
+        self.body.types.set_type_scope(&type_params, owner_bounds);
         let bounds = self.declare_bounds(
             owner.len(),
             Vec::new(),
@@ -2753,7 +2767,7 @@ impl Checker<'_> {
             .filter(|_| ret.is_some_and(|ty| !ty.has_param()));
         self.keep_at(from..self.queued(), Slot::Ret(func));
         let anys = self.signature_anys.take().unwrap_or_default();
-        self.body.clear_type_params();
+        self.body.types.clear_type_params();
         let self_mode = f
             .mut_self
             .as_ref()
@@ -2845,7 +2859,7 @@ impl Checker<'_> {
                 self.named_type(ty, applied.name, &applied.args, applied.angles)?
             }
             ast::TypeKind::Name(name) => self.named_type(ty, *name, &[], ty.span)?,
-            ast::TypeKind::SelfType => match self.body.self_type {
+            ast::TypeKind::SelfType => match self.body.types.self_type {
                 SelfType::Known(declared) => declared,
                 SelfType::Failed => return None,
                 SelfType::Absent => {
@@ -2893,7 +2907,7 @@ impl Checker<'_> {
                 let i =
                     u32::try_from(i).expect("a declaration should have fewer than 2^32 parameters");
                 // The body of an alias names its parameters by place alone.
-                let name = if self.body.alias.is_some() {
+                let name = if self.body.types.alias.is_some() {
                     Symbol::intern("")
                 } else {
                     name
@@ -2973,7 +2987,7 @@ impl Checker<'_> {
     /// Whether any type visible here can be move-only (a `NoCopy` struct exists or a `<T: NoCopy>`
     /// parameter is in scope).
     pub(super) fn may_have_move_only(&self) -> bool {
-        self.holds_table.has_no_copy_structs || self.body.bounds.iter().any(|b| b.no_copy)
+        self.holds_table.has_no_copy_structs || self.body.types.bounds.iter().any(|b| b.no_copy)
     }
 
     /// Whether the applied type `ty` meets the bounds of its class, struct or enum, including
@@ -2984,7 +2998,7 @@ impl Checker<'_> {
         }
         // In an alias body, a type that names a parameter waits for each use of the alias, even
         // when the program declares no `NoCopy` struct.
-        if self.body.alias.is_some() && ty.has_param() {
+        if self.body.types.alias.is_some() && ty.has_param() {
             return self
                 .make_check(UseCheck::Applied(ty), Span::new(0, 0))
                 .is_ok();
@@ -3037,11 +3051,14 @@ impl Checker<'_> {
             owner: Some(Owner::Func(id)),
             ret,
             ret_shown,
-            self_type: owner.map_or(SelfType::Absent, SelfType::Known),
+            types: TypeScope {
+                self_type: owner.map_or(SelfType::Absent, SelfType::Known),
+                ..TypeScope::default()
+            },
             self_mode,
             ..Body::default()
         };
-        fresh.assoc = self.assoc_scope(id, owner);
+        fresh.types.assoc = self.assoc_scope(id, owner);
         // The method's own bounds come after the places of its owner's parameters, which have none
         // when the class or enum is not bounded.
         let mut bounds = match sig.extension {
@@ -3050,13 +3067,13 @@ impl Checker<'_> {
         };
         bounds.resize(owner_params, Bounds::default());
         bounds.extend(sig.bounds.iter().cloned());
-        fresh.set_type_scope(&sig.type_params, bounds);
+        fresh.types.set_type_scope(&sig.type_params, bounds);
         let mut params = Vec::new();
         let (body, state) = self.with_body_table(fresh, |c| {
             // The signature's bounds name interfaces for this function. The bounds of a block's
             // parameters are named once, by the block (`record_block_bounds`).
-            for place in owner_params..c.body.bounds.len() {
-                for bound in c.body.bounds[place].list.clone() {
+            for place in owner_params..c.body.types.bounds.len() {
+                for bound in c.body.types.bounds[place].list.clone() {
                     c.record(Used::Interface(bound.interface), bound.at);
                 }
             }
@@ -3203,12 +3220,17 @@ impl Checker<'_> {
             }
             ret.and_then(|_| body.ok())
         });
-        let type_params = state.type_params.iter().map(Symbol::to_string).collect();
+        let type_params = state
+            .types
+            .type_params
+            .iter()
+            .map(Symbol::to_string)
+            .collect();
         let body = body?;
         let needs_move_check = self_mode.is_move()
             || param_modes.iter().any(|m| m.is_move())
             || self.holds_table.has_no_copy_structs
-            || state.bounds.iter().any(|b| b.no_copy)
+            || state.types.bounds.iter().any(|b| b.no_copy)
             || tir::block_has_move(&body);
         let mut move_params = Vec::with_capacity(params.len());
         if owner.is_some() {
@@ -3233,9 +3255,9 @@ impl Checker<'_> {
             move_params,
         };
         if func.needs_move_check {
-            let saved_bounds = std::mem::replace(&mut self.body.bounds, state.bounds);
+            let saved_bounds = std::mem::replace(&mut self.body.types.bounds, state.types.bounds);
             self.check_moves(id, &func, f, &param_modes, self_mode);
-            self.body.bounds = saved_bounds;
+            self.body.types.bounds = saved_bounds;
         }
         Some(func)
     }

@@ -809,9 +809,10 @@ impl Checker<'_> {
     }
 
     /// Reports `d`, the failure to find the method `name`, and records it for E0062 on an
-    /// optional receiver (`Body::failed_lookups`). Each report of a lookup at `name` comes here.
+    /// optional receiver (`SpanMemos::failed_lookups`). Each report of a lookup at `name` comes
+    /// here.
     pub(super) fn report_lookup_failure(&mut self, d: Diagnostic, name: &ast::Ident) -> Reported {
-        self.body.failed_lookups.insert(name.span);
+        self.body.memos.failed_lookups.insert(name.span);
         self.diagnostics.error(d)
     }
 
@@ -832,7 +833,7 @@ impl Checker<'_> {
     /// `receiver.method(args)` on `value`, a value of type `payload?`, `receiver` its source. A `.`
     /// checks the call as `?.` does: on the innermost payload, with no value. So the method's
     /// name and its arguments report their own mistakes. E0062 comes first, unless the lookup
-    /// of the name failed (`Body::failed_lookups`). A method that is missing, or a field,
+    /// of the name failed (`SpanMemos::failed_lookups`). A method that is missing, or a field,
     /// stands alone: the `?.` fix would lead to it. `indexed` is `Body::indexed` of the call:
     /// an index follows it in its chain. The result is poisoned with no type: the fix of the
     /// E0062 decides the type (ADR 0049). A `payload` that is optional too gets the peel help,
@@ -880,7 +881,7 @@ impl Checker<'_> {
         ));
         self.table_state.open_let_span = outer_open;
         let name = site.name;
-        if self.body.failed_lookups.contains(&name.span) {
+        if self.body.memos.failed_lookups.contains(&name.span) {
             return Err(Poisoned::untyped(held));
         }
         // A call of a `mut self` method writes, as a write of a field of the same root does.

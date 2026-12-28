@@ -238,7 +238,7 @@ impl Checker<'_> {
     /// `None`. Only the type of `value` itself counts, not a type that it holds.
     pub(super) fn warn_if_optional(&mut self, value: &ast::Expr, checked: &Checked) {
         // `Some(x)` is never `None`, also when it gave an error.
-        if self.body.failed_some_spans.contains(&value.span)
+        if self.body.memos.failed_some_spans.contains(&value.span)
             || matches!(
                 checked,
                 Ok(tir::Expr {

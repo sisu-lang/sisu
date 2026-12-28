@@ -97,8 +97,8 @@ impl Checker<'_> {
                 let rejected = checked.iter().any(mismatched);
                 let array = self.array(span, element, checked, rejected);
                 if let Ok(e) = &array {
-                    let status = array_branches(e, &self.table, &self.body.array_branches);
-                    self.body.array_branches.insert(span, status);
+                    let status = array_branches(e, &self.table, &self.body.memos.array_branches);
+                    self.body.memos.array_branches.insert(span, status);
                 }
                 array
             }
@@ -416,8 +416,8 @@ impl Checker<'_> {
                     tir::ExprKind::ArrayFill { value, len }
                 });
                 // As for an array literal: `without_value` skips `Clean` and `Open` arrays.
-                let status = array_branches(&fill, &self.table, &self.body.array_branches);
-                self.body.array_branches.insert(span, status);
+                let status = array_branches(&fill, &self.table, &self.body.memos.array_branches);
+                self.body.memos.array_branches.insert(span, status);
                 Ok(fill)
             }
             (checked, len, ty) => {
@@ -733,7 +733,7 @@ impl Checker<'_> {
         args: &[ast::Arg],
         reported: Reported,
     ) -> Checked {
-        self.body.rejected_calls.insert(method.span);
+        self.body.memos.rejected_calls.insert(method.span);
         self.labels(args);
         self.stray(args);
         Err(Poisoned::untyped(reported))

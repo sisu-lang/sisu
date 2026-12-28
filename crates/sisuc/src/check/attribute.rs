@@ -581,7 +581,8 @@ impl Checker<'_> {
                 let info = &self.structs[id.0];
                 let dep = info.deprecated.as_ref()?;
                 if self.extend_head == Some(at.start())
-                    || self.body.self_type.known().and_then(holder_of) == Some(Holder::Struct(id))
+                    || self.body.types.self_type.known().and_then(holder_of)
+                        == Some(Holder::Struct(id))
                 {
                     return None;
                 }
@@ -591,7 +592,8 @@ impl Checker<'_> {
                 let info = &self.enums[id.0];
                 let dep = info.deprecated.as_ref()?;
                 if self.extend_head == Some(at.start())
-                    || self.body.self_type.known().and_then(holder_of) == Some(Holder::Enum(id))
+                    || self.body.types.self_type.known().and_then(holder_of)
+                        == Some(Holder::Enum(id))
                 {
                     return None;
                 }
@@ -632,9 +634,10 @@ impl Checker<'_> {
     }
 
     fn in_self_interface(&self, id: tir::InterfaceId) -> bool {
-        matches!(self.body.self_type, SelfType::Known(ty) if matches!(ty.kind(), TypeKind::Param(_, 0)))
+        matches!(self.body.types.self_type, SelfType::Known(ty) if matches!(ty.kind(), TypeKind::Param(_, 0)))
             && self
                 .body
+                .types
                 .bounds
                 .first()
                 .and_then(|b| b.list.first())

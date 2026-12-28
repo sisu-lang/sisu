@@ -370,7 +370,7 @@ impl Checker<'_> {
     /// local as the cascade of the call's error.
     pub(super) fn stamp_marked(&mut self, args: &[ast::Arg]) {
         for arg in args.iter().filter(|arg| arg.mut_keyword.is_some()) {
-            self.body.mut_values.insert(arg.value.span);
+            self.body.memos.mut_values.insert(arg.value.span);
             self.stamp_push(&arg.value);
             self.copy_written(&arg.value, arg.value.span, false);
         }
@@ -417,7 +417,7 @@ impl Checker<'_> {
         }
         if matches!(arg.kind, ast::ExprKind::SelfValue) {
             // Outside a method there is no `self` to pass: E0041 says so.
-            if self.body.self_type == SelfType::Absent {
+            if self.body.types.self_type == SelfType::Absent {
                 let (_, failed) = self.checked_alone(arg);
                 return Ok(CheckedPlace::failed(failed));
             }

@@ -143,7 +143,7 @@ impl Checker<'_> {
         // indexed bases; any other expression inside it is an ordinary read.
         let outer = self.body.indexed;
         self.body.indexed |=
-            !self.body.mut_values.is_empty() && self.body.mut_values.contains(&e.span);
+            !self.body.memos.mut_values.is_empty() && self.body.memos.mut_values.contains(&e.span);
         self.body.indexed &= matches!(
             e.kind,
             ExprKind::Field { .. } | ExprKind::MethodCall { .. } | ExprKind::Index { .. }
@@ -177,8 +177,8 @@ impl Checker<'_> {
     }
 
     /// Whether `e` is an integer literal, or `+ - * / %` and unary `-` over such operands only
-    /// (spec rule 2). The answer for each operator is kept in `body.int_literals`, so the nested
-    /// operators of a chain walk their operands once, not once for each level.
+    /// (spec rule 2). The answer for each operator is kept in `body.memos.int_literals`, so the
+    /// nested operators of a chain walk their operands once, not once for each level.
     pub(super) fn int_literal(&mut self, e: &ast::Expr) -> bool {
         let (op, lhs, rhs) = match &e.kind {
             ExprKind::Int { .. } => return true,
@@ -189,7 +189,7 @@ impl Checker<'_> {
             ExprKind::Binary { op, lhs, rhs, .. } => (Some(*op), &**lhs, Some(&**rhs)),
             _ => return false,
         };
-        if let Some(&known) = self.body.int_literals.get(&e.span) {
+        if let Some(&known) = self.body.memos.int_literals.get(&e.span) {
             return known;
         }
         #[cfg(test)]
@@ -197,7 +197,7 @@ impl Checker<'_> {
         let found = op.is_none_or(|op| operator(op).is_some_and(|(_, ty)| ty == Type::I64))
             && self.int_literal(lhs)
             && rhs.is_none_or(|rhs| self.int_literal(rhs));
-        self.body.int_literals.insert(e.span, found);
+        self.body.memos.int_literals.insert(e.span, found);
         found
     }
 
@@ -457,7 +457,7 @@ impl Checker<'_> {
                 checked
             }
             ExprKind::Todo { keyword, args } => self.todo(e.span, *keyword, args),
-            ExprKind::SelfValue => match self.body.self_type {
+            ExprKind::SelfValue => match self.body.types.self_type {
                 SelfType::Known(ty) => node(tir::ExprKind::Local(tir::LocalId(0)), ty),
                 SelfType::Failed => {
                     Err(Poisoned::untyped(self.proof(e.span))) // proof: declaration
@@ -1463,7 +1463,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
     match &e.kind {
         tir::ExprKind::ArrayLit(_) | tir::ExprKind::ArrayFill { .. }
             if matches!(
-                checker.body.array_branches.get(&e.span),
+                checker.body.memos.array_branches.get(&e.span),
                 Some(ArrayBranches::Clean | ArrayBranches::Open)
             ) =>
         {
@@ -1493,7 +1493,9 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
     let has_value =
         |block: &tir::Block| !matches!(table.resolve(block.ty), Type::UNIT | Type::NEVER);
     match &e.kind {
-        tir::ExprKind::IfSome { .. } if !lifted && checker.body.settled_joins.contains(&e.span) => {
+        tir::ExprKind::IfSome { .. }
+            if !lifted && checker.body.memos.settled_joins.contains(&e.span) =>
+        {
             None
         }
         tir::ExprKind::If {
@@ -1524,7 +1526,9 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         tir::ExprKind::Block(block) => tail(block),
         tir::ExprKind::Wrap(inner) => without_value(inner, mode, checker),
         tir::ExprKind::Dbg { operand, .. } if lifted => without_value(operand, mode, checker),
-        tir::ExprKind::Loop { .. } if lifted => checker.body.loop_unlifted.get(&e.span).copied(),
+        tir::ExprKind::Loop { .. } if lifted => {
+            checker.body.memos.loop_unlifted.get(&e.span).copied()
+        }
         // Each of these gives its own value, which no `if` gives. A loop that no optional lifts
         // keeps its `break` values, which its own join checked.
         tir::ExprKind::Loop { .. }

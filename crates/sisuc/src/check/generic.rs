@@ -1199,15 +1199,15 @@ thread_local! {
         const { std::cell::Cell::new(0) };
     /// How many due bounds `check_early` has looked at on this thread.
     pub(super) static EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many lookups of `body.ahead` have found an entry on this thread.
+    /// How many lookups of `body.memos.ahead` have found an entry on this thread.
     pub(super) static INSPECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many expressions `takes_context` has looked at on this thread.
     pub(super) static CONTEXT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many expressions `rank_value` has walked on this thread, those it answers from
-    /// `body.ranked` not counted.
+    /// `body.memos.ranked` not counted.
     pub(super) static RANK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many expressions `takes_member` has walked on this thread, those it answers from
-    /// `body.members` not counted.
+    /// `body.memos.members` not counted.
     pub(super) static MEMBER_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many expressions `forget_open_at_closed_place` has visited on this thread.
     pub(super) static FORGET_OPEN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1979,8 +1979,8 @@ fn fits(
 }
 
 /// Work that ranking an argument did ahead of its turn (see `rank_value`). It is kept in
-/// `body.ahead` by the span it was done for, until checking reaches it. It lives no longer than
-/// the generic call, join or operator that ranked it (see `Checker::ranked`), nor than the
+/// `body.memos.ahead` by the span it was done for, until checking reaches it. It lives no longer
+/// than the generic call, join or operator that ranked it (see `Checker::ranked`), nor than the
 /// diagnostics and locals it made.
 pub(super) enum Ahead {
     /// A method's checked receiver, or a `match`'s scrutinee.
@@ -4199,12 +4199,13 @@ impl Checker<'_> {
         first
     }
 
-    /// Notes `arg` for the generic call at `call` that returns `ret` (see `Body::lone_args`).
+    /// Notes `arg` for the generic call at `call` that returns `ret` (see `SpanMemos::lone_args`).
     /// `arg` is the parameter, span and type of an argument that alone decides its bare type
     /// parameter.
     fn note_lone_arg(&mut self, call: Span, ret: Option<Type>, arg: (usize, Span, Type)) {
         if let Some(ret) = ret {
-            let (_, args) = (self.body.lone_args.entry(call)).or_insert_with(|| (ret, Vec::new()));
+            let (_, args) =
+                (self.body.memos.lone_args.entry(call)).or_insert_with(|| (ret, Vec::new()));
             let (t, at, ty) = arg;
             #[cfg(test)]
             LONE_STEPS.set(LONE_STEPS.get() + 1 + (t + 1).saturating_sub(args.len()));
@@ -4216,9 +4217,9 @@ impl Checker<'_> {
     }
 
     /// The span and type of the one argument of the generic call at `call` whose bare type
-    /// parameter is the call's result type (see `Body::lone_args`).
+    /// parameter is the call's result type (see `SpanMemos::lone_args`).
     pub(super) fn lone_arg(&self, call: Span) -> Option<(Span, Type)> {
-        let (ret, args) = self.body.lone_args.get(&call)?;
+        let (ret, args) = self.body.memos.lone_args.get(&call)?;
         let TypeKind::Param(_, k) = ret.kind() else {
             return None;
         };
@@ -4232,7 +4233,7 @@ impl Checker<'_> {
     /// can wrap once at its top. Each pair of types is walked once, so a type with repeated parts
     /// is walked in linear time.
     fn blamed_part(&mut self, call: Span, want: Type) -> Option<(Span, Type, Type)> {
-        let (ret, args) = self.body.lone_args.get(&call)?.clone();
+        let (ret, args) = self.body.memos.lone_args.get(&call)?.clone();
         let want = match (ret.kind(), want.kind()) {
             (TypeKind::Optional(_), _) => want,
             (_, TypeKind::Optional(payload)) => payload,
@@ -5363,9 +5364,9 @@ impl Checker<'_> {
     /// Runs `f` with the kept `Ahead::Block` or `Ahead::Bound` scope for `key` pushed onto
     /// `body.scopes`, restoring the scope afterward. Returns `None` when no kept scope exists.
     fn with_kept_scope<R>(&mut self, key: Span, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
-        let &index = self.body.ahead_at.get(&(key, true))?;
+        let &index = self.body.memos.ahead_at.get(&(key, true))?;
         let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =
-            &mut self.body.ahead[index].1
+            &mut self.body.memos.ahead[index].1
         else {
             return None;
         };
@@ -5378,7 +5379,7 @@ impl Checker<'_> {
             .pop()
             .expect("the kept scope should be open while its value is inspected");
         if let Some(Ahead::Block(kept, _) | Ahead::Bound(_, _, kept, _)) =
-            &mut self.body.ahead[index].1
+            &mut self.body.memos.ahead[index].1
         {
             *kept = scope;
         }
@@ -5447,8 +5448,8 @@ impl Checker<'_> {
 
     /// Checks or reuses `Ahead::Let` for an `if let` value, returning its `LetValue` form.
     fn if_let_ahead_form(&mut self, pattern: &ast::Pattern, value: &ast::Expr) -> LetValue {
-        if let Some(&index) = self.body.ahead_at.get(&(value.span, false))
-            && let Some(Ahead::Let(_, form)) = &self.body.ahead[index].1
+        if let Some(&index) = self.body.memos.ahead_at.get(&(value.span, false))
+            && let Some(Ahead::Let(_, form)) = &self.body.memos.ahead[index].1
         {
             return form.clone();
         }
@@ -5724,13 +5725,16 @@ impl Checker<'_> {
     }
 
     fn takes_member_mode(&mut self, e: &ast::Expr, carried_only: bool) -> Option<Expectation> {
-        if let Some(&found) = self.body.members.get(&(e.span, carried_only)) {
+        if let Some(&found) = self.body.memos.members.get(&(e.span, carried_only)) {
             return found;
         }
         #[cfg(test)]
         MEMBER_WALKS.set(MEMBER_WALKS.get() + 1);
         let found = self.member_walk(e, carried_only);
-        self.body.members.insert((e.span, carried_only), found);
+        self.body
+            .memos
+            .members
+            .insert((e.span, carried_only), found);
         found
     }
 
@@ -5766,7 +5770,7 @@ impl Checker<'_> {
             .scopes
             .pop()
             .expect("the block's scope should be open while its value is walked");
-        self.body.ahead[index].1 = Some(match bound {
+        self.body.memos.ahead[index].1 = Some(match bound {
             Some((bound, guard)) => Ahead::Bound(bound, guard, scope, so_far),
             None => Ahead::Block(scope, so_far),
         });
@@ -5779,9 +5783,10 @@ impl Checker<'_> {
         let _ = self.value_ahead(scrutinee, Use::Scrutinee);
         let (ty, raw_ty) = self
             .body
+            .memos
             .ahead_at
             .get(&(scrutinee.span, false))
-            .and_then(|&index| match &self.body.ahead[index].1 {
+            .and_then(|&index| match &self.body.memos.ahead[index].1 {
                 Some(Ahead::Receiver(checked)) => {
                     let ty =
                         type_of(checked).filter(|&ty| matchable(ty) || self.table.is_open_var(ty));
@@ -5891,7 +5896,7 @@ impl Checker<'_> {
             } => {
                 let has_tail = |b: &ast::Block| tail(b).is_some_and(|t| !t.is_jump());
                 if (has_tail(then_block) || has_tail(else_block))
-                    && !self.body.ahead_at.contains_key(&(cond.span, false))
+                    && !self.body.memos.ahead_at.contains_key(&(cond.span, false))
                 {
                     let indexed = std::mem::take(&mut self.body.indexed);
                     let (checked, jumped) = self.jumps(|c| {
@@ -7552,10 +7557,10 @@ impl Checker<'_> {
     /// call that waits does not fit its declaration: count, labels, and every parameter's and the
     /// return type resolved.
     ///
-    /// The answer for a span is kept in `body.ranked`. So a nested generic call, which ranks its
-    /// arguments again when it is checked, costs no new walk.
+    /// The answer for a span is kept in `body.memos.ranked`. So a nested generic call, which ranks
+    /// its arguments again when it is checked, costs no new walk.
     pub(super) fn rank_value(&mut self, e: &ast::Expr, fit: &mut bool) -> Ranked {
-        if let Some(&(ranked, cleared)) = self.body.ranked.get(&e.span) {
+        if let Some(&(ranked, cleared)) = self.body.memos.ranked.get(&e.span) {
             *fit &= !cleared;
             return ranked;
         }
@@ -7564,7 +7569,7 @@ impl Checker<'_> {
         let mut here = true;
         let ranked = self.rank_walk(e, &mut here);
         *fit &= here;
-        self.body.ranked.insert(e.span, (ranked, !here));
+        self.body.memos.ranked.insert(e.span, (ranked, !here));
         ranked
     }
 
@@ -7583,10 +7588,10 @@ impl Checker<'_> {
     /// nothing. A placeholder (`keep` with no work) is the exception, but ranking fills each one
     /// before `f` returns.
     pub(super) fn ranked<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let mark = self.body.ahead.len();
+        let mark = self.body.memos.ahead.len();
         let result = f(self);
-        for (key, ..) in self.body.ahead.drain(mark..) {
-            self.body.ahead_at.remove(&key);
+        for (key, ..) in self.body.memos.ahead.drain(mark..) {
+            self.body.memos.ahead_at.remove(&key);
         }
         result
     }
@@ -7901,8 +7906,8 @@ impl Checker<'_> {
         else_block: &ast::Block,
         fit: &mut bool,
     ) -> Ranked {
-        let form = if let Some(&index) = self.body.ahead_at.get(&(value.span, false))
-            && let Some(Ahead::Let(_, form)) = &self.body.ahead[index].1
+        let form = if let Some(&index) = self.body.memos.ahead_at.get(&(value.span, false))
+            && let Some(Ahead::Let(_, form)) = &self.body.memos.ahead[index].1
         {
             form.clone()
         } else {
@@ -7956,7 +7961,7 @@ impl Checker<'_> {
         bind: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
     ) -> Ranked {
         // A join ranks a branch that an argument's ranking ranked before: its work is kept.
-        if self.body.ranked.contains_key(&tail.span) {
+        if self.body.memos.ranked.contains_key(&tail.span) {
             return self.rank_value(tail, fit);
         }
         if let Some(rank) = self.with_kept_scope(key, |c| c.rank_value(tail, fit)) {
@@ -7982,7 +7987,7 @@ impl Checker<'_> {
             .scopes
             .pop()
             .expect("the branch's scope should be open while its value is ranked");
-        self.body.ahead[index].1 = Some(match bound {
+        self.body.memos.ahead[index].1 = Some(match bound {
             Some((bound, guard)) => Ahead::Bound(bound, guard, scope, so_far),
             None => Ahead::Block(scope, so_far),
         });
@@ -7990,12 +7995,13 @@ impl Checker<'_> {
     }
 
     /// Takes the work kept for `span` (see `Ahead`), a block's if `block`, else a receiver's,
-    /// with its place in `body.ahead`. If the work made an invalid jump, the flag is set again.
+    /// with its place in `body.memos.ahead`. If the work made an invalid jump, the flag is set
+    /// again.
     pub(super) fn kept(&mut self, span: Span, block: bool) -> Option<(usize, Ahead)> {
-        let index = *self.body.ahead_at.get(&(span, block))?;
+        let index = *self.body.memos.ahead_at.get(&(span, block))?;
         #[cfg(test)]
         INSPECTED.set(INSPECTED.get() + 1);
-        let (_, work, jumped) = &mut self.body.ahead[index];
+        let (_, work, jumped) = &mut self.body.memos.ahead[index];
         let work = work.take()?;
         // The work did its jump when ranking ran it, and the check that uses it must see that.
         // `|=`, not `=`: the flag of the window may be set already.
@@ -8003,12 +8009,13 @@ impl Checker<'_> {
         Some((index, work))
     }
 
-    /// Keeps `work` in `body.ahead` for `key`, a span and whether it is a block's, and returns
-    /// its place there. `jumped`: whether the work made a jump outside a loop (see `jumps`).
+    /// Keeps `work` in `body.memos.ahead` for `key`, a span and whether it is a block's, and
+    /// returns its place there. `jumped`: whether the work made a jump outside a loop (see
+    /// `jumps`).
     fn keep(&mut self, key: (Span, bool), work: Option<Ahead>, jumped: bool) -> usize {
-        let index = self.body.ahead.len();
-        self.body.ahead.push((key, work, jumped));
-        self.body.ahead_at.insert(key, index);
+        let index = self.body.memos.ahead.len();
+        self.body.memos.ahead.push((key, work, jumped));
+        self.body.memos.ahead_at.insert(key, index);
         index
     }
 
@@ -8382,11 +8389,16 @@ impl Checker<'_> {
 
     /// The type of `e`, checked ahead of its turn and kept for it as `Ahead::Receiver`.
     fn value_ahead(&mut self, e: &ast::Expr, use_: Use) -> Option<Type> {
-        let kept = self.body.ahead_at.get(&(e.span, false)).and_then(|&index| {
-            #[cfg(test)]
-            INSPECTED.set(INSPECTED.get() + 1);
-            self.body.ahead[index].1.as_ref()
-        });
+        let kept = self
+            .body
+            .memos
+            .ahead_at
+            .get(&(e.span, false))
+            .and_then(|&index| {
+                #[cfg(test)]
+                INSPECTED.set(INSPECTED.get() + 1);
+                self.body.memos.ahead[index].1.as_ref()
+            });
         if let Some(Ahead::Receiver(checked)) = kept {
             return type_of(checked);
         }
@@ -8658,7 +8670,7 @@ impl Checker<'_> {
     fn type_argument(&mut self, arg: &ast::TypeExpr) -> Result<Type, Reported> {
         if let ast::TypeKind::Name(name) = arg.kind
             && name.as_str() == "never"
-            && self.body.type_param(name).is_none()
+            && self.body.types.type_param(name).is_none()
             && self.names.struct_id(name).is_none()
             && self.names.enum_id(name).is_none()
             && self.names.alias(name).is_none()
@@ -8740,7 +8752,7 @@ impl Checker<'_> {
             && self.names.struct_id(n).is_none()
             && self.names.enum_id(n).is_none()
             && self.names.alias(n).is_none()
-            && self.body.type_param(n).is_none()
+            && self.body.types.type_param(n).is_none()
     }
 
     /// `misread` with the comparison `compare` its help writes, if any.
@@ -8750,7 +8762,7 @@ impl Checker<'_> {
             at: name,
             form: ArgumentsForm::Value { compare },
         });
-        self.body.misread.insert(name.start(), reported);
+        self.body.memos.misread.insert(name.start(), reported);
         Poisoned::untyped(reported)
     }
 
@@ -8769,7 +8781,10 @@ impl Checker<'_> {
             && self.names_no_type(first)
             && self.names_no_type(last)
         {
-            self.body.misread.insert(span.start(), failed.reported());
+            self.body
+                .memos
+                .misread
+                .insert(span.start(), failed.reported());
         }
     }
 

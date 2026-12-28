@@ -2263,7 +2263,7 @@ fn with_probe<R>(
         other => panic!("{other} is no language interface of the rows"),
     };
     let (out, _) = checker.with_body(Body::default(), |checker| {
-        checker.body.set_type_scope(&scope, bounds);
+        checker.body.types.set_type_scope(&scope, bounds);
         f(checker, ty, interface)
     });
     out

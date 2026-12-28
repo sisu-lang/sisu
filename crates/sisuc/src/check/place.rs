@@ -378,7 +378,7 @@ impl Checker<'_> {
     pub(super) fn is_push_place(&mut self, e: &ast::Expr) -> bool {
         // A receiver checked ahead of its turn is a value already.
         (is_place(e) || self.is_self_place(e))
-            && !self.body.ahead_at.contains_key(&(e.span, false))
+            && !self.body.memos.ahead_at.contains_key(&(e.span, false))
             && self.rooted(e)
     }
 
@@ -387,7 +387,7 @@ impl Checker<'_> {
     pub(super) fn is_self_place(&self, e: &ast::Expr) -> bool {
         matches!(e.kind, ast::ExprKind::SelfValue)
             && matches!(
-                self.body.self_type.known().map(Type::kind),
+                self.body.types.self_type.known().map(Type::kind),
                 Some(TypeKind::Struct(..) | TypeKind::Enum(..))
             )
     }
@@ -1504,7 +1504,7 @@ impl Checker<'_> {
     /// and for a `mut` argument, which `mut_place` sends only for a `mut self`. A `push` and a
     /// call stamp it at the call.
     fn self_place(&mut self, span: Span, target: &ast::Expr, change: Change) -> CheckedPlace {
-        let Some(ty) = self.body.self_type.known() else {
+        let Some(ty) = self.body.types.self_type.known() else {
             // Outside a method, or in a block that failed: the value reports it.
             let failed = self.expr(target, Expectation::None).err();
             return CheckedPlace::failed(failed.map(|failed| failed.reported()));
@@ -2339,7 +2339,7 @@ impl Checker<'_> {
             &ast::ExprKind::Name(name) => (self.binding(name).and_then(|b| b.ty))
                 .map(|ty| (StructRoot::Binding(name), self.resolve_local(ty)))
                 .ok_or(WalkStop::Undecided),
-            ast::ExprKind::SelfValue => match self.body.self_type.known() {
+            ast::ExprKind::SelfValue => match self.body.types.self_type.known() {
                 Some(ty) if is_struct(ty) => Ok((StructRoot::SelfValue, ty)),
                 _ => Err(WalkStop::Undecided),
             },

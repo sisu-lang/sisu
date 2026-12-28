@@ -29,7 +29,7 @@ impl Checker<'_> {
     ) -> Checked {
         let checked = self.some_of(span, site, member, args, through);
         if checked.is_err() {
-            self.body.failed_some_spans.insert(span);
+            self.body.memos.failed_some_spans.insert(span);
         }
         checked.map_err(|failed| Poisoned {
             failed_some: true,

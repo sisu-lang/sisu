@@ -21,8 +21,8 @@ use super::generic::Site;
 use super::interface::{Bound, Slot};
 use super::reports::Reported;
 use super::{
-    Body, Checked, Checker, Declared, DiagnosticKind, Expectation, Origin, Poisoned, UnknownForm,
-    built_in_type, own_args, tail, value_span,
+    Body, Checked, Checker, Declared, DiagnosticKind, Expectation, Origin, Poisoned, TypeScope,
+    UnknownForm, built_in_type, own_args, tail, value_span,
 };
 use crate::ast;
 use crate::diagnostic::{Definition, NestingForm};
@@ -311,11 +311,14 @@ impl Checker<'_> {
         let outer = self.aliases.resolving.replace(id);
         let from = self.queued();
         let fresh = Body {
-            alias: Some(Vec::new()),
+            types: TypeScope {
+                alias: Some(Vec::new()),
+                ..TypeScope::default()
+            },
             ..Body::default()
         };
         let (body, state) = self.with_body(fresh, |c| {
-            c.body.set_type_params(&params);
+            c.body.types.set_type_params(&params);
             c.resolve(&ty)
         });
         self.keep_at(from..self.queued(), Slot::Alias(id));
@@ -324,7 +327,7 @@ impl Checker<'_> {
         self.aliases.resolving = outer;
         body.map(|body| Resolved {
             body,
-            checks: state.alias.unwrap_or_default().into(),
+            checks: state.types.alias.unwrap_or_default().into(),
         })
     }
 
@@ -765,7 +768,7 @@ impl Checker<'_> {
             UseCheck::Applied(ty) => (ty, ty_args(ty)),
             UseCheck::Conforms { ty, .. } => (ty, 0),
         };
-        if let Some(kept) = &mut self.body.alias
+        if let Some(kept) = &mut self.body.types.alias
             && ty.has_param()
         {
             if !kept.contains(&check) {
@@ -1132,13 +1135,13 @@ impl Checker<'_> {
     /// Says that the expression at `at`, which is checked against `want`, has the type that its
     /// declaration writes as `text`, so a mismatch at `at` shows `text`.
     pub(super) fn show(&mut self, at: Span, want: Type, text: &Rc<str>) {
-        self.body.shown.insert(at, (want, Rc::clone(text)));
+        self.body.memos.shown.insert(at, (want, Rc::clone(text)));
     }
 
     /// How a mismatch at `at` names `want`: as the declaration of what is wanted writes it, when
     /// it names an alias, else as the resolved type.
     pub(super) fn want_name(&self, at: Span, want: Type) -> String {
-        match self.body.shown.get(&at) {
+        match self.body.memos.shown.get(&at) {
             Some((ty, text)) if *ty == want => text.to_string(),
             _ => self.type_name(want),
         }
