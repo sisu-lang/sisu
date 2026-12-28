@@ -1128,13 +1128,15 @@ fn parenthesized_negated_int_and_open_float_conflict_root_should_check() {
         "fn main() {\n    let a: f32 = -(3)\n    let b: f64 = -(3)\n    print(\"{a} {b}\")\n}";
     let inexact_neg = "fn main() {\n    let a: f32 = -(16777217)\n    print(a)\n}";
     let conflict = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
-        fn main() {\n    let mut p = Pair(a: 0.5, b: None)\n    p = Pair(a: 1.5, b: Some(1))\n    p = Pair(a: 2.5, b: Some(\"hi\"))\n    print(p)\n}";
+        fn take_int(_x: i64?) {}\n\
+        fn take_str(_x: string?) {}\n\
+        fn main() {\n    let p = Pair(a: 0.5, b: None)\n    take_int(p.b)\n    take_str(p.b)\n    print(p)\n}";
 
     // WHEN checked
     // THEN valid negated literals pass, inexact `f32` reports E0104, and conflict reports E0032
     clean(valid_neg);
     codes(inexact_neg, &[(Code::NotExactlyF64, (2, 20))]);
-    codes(conflict, &[(Code::Mismatch, (8, 30))]);
+    diagnostic(conflict, Code::Mismatch, (10, 14, "p.b"), &[(9, 14)]);
 }
 
 #[test]

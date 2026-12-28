@@ -14186,25 +14186,18 @@ mod tests {
             table.normalize_open_defaulting(&all, &loops, pair_item(closed_int, Type::F64)),
             None
         );
-        // Directly cover `match_defaulting_type` rejecting an open float against concrete `f32`
-        // and an open closed integer against concrete `f64`.
+        // Directly cover `match_defaulting_type` matching open float to `f64` and rejecting
+        // open float against `f32` and open closed integer against `f64`.
         assert_eq!(
-            table.normalize_open_defaulting(
-                &all,
-                &loops,
-                pair_item(pair_of(Type::F32, float_a), pair_of(float_a, Type::F32)),
-            ),
+            table.matches_defaulting(Type::F64, TypeArgs::NONE, 0, float_a, TypeArgs::NONE),
+            Some((TypeArgs::NONE, vec![root_float_a]))
+        );
+        assert_eq!(
+            table.matches_defaulting(Type::F32, TypeArgs::NONE, 0, float_a, TypeArgs::NONE),
             None
         );
         assert_eq!(
-            table.normalize_open_defaulting(
-                &all,
-                &loops,
-                pair_item(
-                    pair_of(Type::F64, closed_int),
-                    pair_of(closed_int, Type::F64)
-                ),
-            ),
+            table.matches_defaulting(Type::F64, TypeArgs::NONE, 0, closed_int, TypeArgs::NONE),
             None
         );
 
