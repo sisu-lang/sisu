@@ -1133,6 +1133,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Statement::RecordAssert => {
                 self.call(self.runtime("sisu_test_record_assert"), &[]);
             }
+            Statement::Cover(id) => self.emit_cover(*id),
             Statement::End(_) => {}
         }
     }
@@ -1785,6 +1786,36 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
         self.builder
             .build_return(Some(&i32_type.const_zero()))
+            .expect(POSITIONED);
+    }
+
+    /// Emits `store i8 1` into `@__sisu_cov[id]`.
+    #[expect(
+        unsafe_code,
+        reason = "inkwell marks `build_in_bounds_gep` unsafe for LLVM pointer bounds"
+    )]
+    fn emit_cover(&self, id: u32) {
+        let cov = self
+            .module
+            .get_global("__sisu_cov")
+            .expect("coverage global should be declared when `Statement::Cover` is emitted");
+        let i8_type = self.context.i8_type();
+        let i64_type = self.context.i64_type();
+        // SAFETY: `id` is a numbered index strictly below `cov_len`, the length of `@__sisu_cov`.
+        let slot = unsafe {
+            self.builder.build_in_bounds_gep(
+                cov.get_value_type().into_array_type(),
+                cov.as_pointer_value(),
+                &[
+                    i64_type.const_zero(),
+                    i64_type.const_int(u64::from(id), false),
+                ],
+                "cov",
+            )
+        }
+        .expect(POSITIONED);
+        self.builder
+            .build_store(slot, i8_type.const_int(1, false))
             .expect(POSITIONED);
     }
 

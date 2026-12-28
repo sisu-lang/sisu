@@ -142,6 +142,7 @@ impl Walk {
                 op: BinaryOp::And | BinaryOp::Or,
                 lhs,
                 rhs,
+                ..
             } => {
                 let first = self.walk(lhs, open, calls);
                 let second = self.walk(rhs, open && !first.recurses, calls);
@@ -181,6 +182,7 @@ impl Walk {
                 cond: scrutinee,
                 then_block,
                 else_block,
+                ..
             }
             | ExprKind::IfSome {
                 scrutinee,

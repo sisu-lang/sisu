@@ -34,6 +34,7 @@ const LAYERS: &[&[&str]] = &[
     &[
         "crate",
         "front_end",
+        "coverage",
         "timings",
         "report",
         "run",

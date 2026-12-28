@@ -1612,6 +1612,7 @@ impl Checker<'_> {
             tir::ExprKind::Compare {
                 ref operands,
                 ref ops,
+                ..
             } => {
                 graph.operator(
                     holder,

@@ -1608,6 +1608,7 @@ impl Checker<'_> {
                 let test = ExprKind::Compare {
                     operands: vec![(*index).clone(), len],
                     ops: vec![ast::CompareOp::Lt],
+                    cover: Vec::new(),
                 };
                 tir::Expr::new(test, Type::BOOL, at)
             })
@@ -1619,6 +1620,7 @@ impl Checker<'_> {
                 op: tir::BinaryOp::And,
                 lhs: Box::new(test),
                 rhs: Box::new(rest),
+                cover: None,
             };
             guard = tir::Expr::new(both, Type::BOOL, at);
         }
@@ -1708,6 +1710,7 @@ impl Checker<'_> {
                         cond: Box::new(cond),
                         then_block,
                         else_block: None,
+                        cover: None,
                     };
                     tir::Stmt::Expr(tir::Expr::new(guarded, Type::UNIT, at))
                 }

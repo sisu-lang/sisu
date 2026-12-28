@@ -4947,7 +4947,7 @@ impl Checker<'_> {
                 .value
                 .as_deref_mut()
                 .is_some_and(|v| self.holds_open_or_wrap(v)),
-            tir::ExprKind::Loop { body, crossed } => {
+            tir::ExprKind::Loop { body, crossed, .. } => {
                 let mut found = false;
                 super::join::loop_break_values(body, *crossed, &mut |val| {
                     found |= self.holds_open_or_wrap(val);
@@ -6024,7 +6024,7 @@ impl Checker<'_> {
                     }
                 }
             }
-            tir::ExprKind::Loop { body, crossed } => {
+            tir::ExprKind::Loop { body, crossed, .. } => {
                 super::join::loop_break_values(body, *crossed, &mut |val| {
                     self.forget_open_at_closed_place(val);
                 });

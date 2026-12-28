@@ -72,7 +72,8 @@ pub(super) fn elaborate(function: &mut Function) {
                 | Statement::Check(_)
                 | Statement::End(_)
                 | Statement::TakeApart { .. }
-                | Statement::RecordAssert => Some(stmt),
+                | Statement::RecordAssert
+                | Statement::Cover(_) => Some(stmt),
             })
             .collect();
     }

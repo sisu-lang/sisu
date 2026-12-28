@@ -103,6 +103,34 @@ const EXCLUDED: &[(&str, &str)] = &[
         "a build mode, not a program construct",
     ),
     (
+        "tir::CoverOrigin::If",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LetElse",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LogicalAnd",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LogicalOr",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::Coalesce",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::OptionalChain",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::CompareChain",
+        "coverage metadata, not a program construct",
+    ),
+    (
         "ast::Part.bad_spec = true",
         "only a format spec with an error sets it",
     ),
@@ -3381,6 +3409,7 @@ impl Walk {
                     scrutinee,
                     test,
                     else_block,
+                    ..
                 } => {
                     self.mark("tir::Stmt::LetElse");
                     match scrutinee.ty.kind() {
@@ -3865,7 +3894,7 @@ impl Walk {
                 });
                 self.tir_expr(operand, Parent::Other);
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.mark("tir::ExprKind::Binary");
                 self.mark(match op {
                     tir::BinaryOp::Add => "tir::BinaryOp::Add",
@@ -3983,6 +4012,7 @@ impl Walk {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => {
                 self.mark("tir::ExprKind::If");
                 self.tir_expr(cond, Parent::Other);
@@ -10717,7 +10747,7 @@ impl<'f> Lets<'f> {
                     self.expr(bound);
                 }
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.expr(lhs);
                 if matches!(op, tir::BinaryOp::And | tir::BinaryOp::Or) {
                     self.conditionally(|walk| walk.expr(rhs));
@@ -10739,6 +10769,7 @@ impl<'f> Lets<'f> {
                 cond: scrutinee,
                 then_block,
                 else_block,
+                ..
             }
             | tir::ExprKind::IfSome {
                 scrutinee,
@@ -10830,7 +10861,7 @@ impl<'f> Lets<'f> {
                 (!int || *op == tir::UnaryOp::Not || self.value(e).is_some())
                     && self.pure(operand, reads)
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 (!int
                     || (*op == tir::BinaryOp::Add && matches!(lhs.kind, tir::ExprKind::Int(0)))
                     || self.value(e).is_some())
@@ -10864,6 +10895,7 @@ impl<'f> Lets<'f> {
                 cond: scrutinee,
                 then_block,
                 else_block,
+                ..
             }
             | tir::ExprKind::IfSome {
                 scrutinee,
@@ -10916,7 +10948,7 @@ impl<'f> Lets<'f> {
         } = &e.kind
         {
             self.value(operand)?.checked_neg()
-        } else if let tir::ExprKind::Binary { op, lhs, rhs } = &e.kind {
+        } else if let tir::ExprKind::Binary { op, lhs, rhs, .. } = &e.kind {
             let (l, r) = (self.value(lhs)?, self.value(rhs)?);
             if let Some(int) = e.ty.int_type()
                 && int.is_signed()
@@ -10956,6 +10988,7 @@ fn lets_value_should_reject_each_overflowing_step() {
                 op,
                 lhs: Box::new(tir::Expr::new(tir::ExprKind::Int(lhs), Type::I64, span)),
                 rhs: Box::new(tir::Expr::new(tir::ExprKind::Int(rhs), Type::I64, span)),
+                cover: None,
             },
             Type::I64,
             span,

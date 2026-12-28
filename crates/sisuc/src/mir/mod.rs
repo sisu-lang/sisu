@@ -596,6 +596,8 @@ pub(crate) enum Statement {
     Free(LocalId),
     /// Increments the runtime assertion counter in `CompileMode::Verify`.
     RecordAssert,
+    /// Marks coverage point `id` as hit in `@__sisu_cov`.
+    Cover(u32),
 }
 
 impl Statement {
@@ -615,7 +617,8 @@ impl Statement {
             | Statement::End(_)
             | Statement::TakeApart { .. }
             | Statement::Free(_)
-            | Statement::RecordAssert => false,
+            | Statement::RecordAssert
+            | Statement::Cover(_) => false,
         }
     }
 }

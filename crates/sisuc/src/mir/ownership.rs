@@ -120,7 +120,8 @@ impl Placer<'_> {
             | Statement::End(_)
             | Statement::TakeApart { .. }
             | Statement::Free(_)
-            | Statement::RecordAssert => {}
+            | Statement::RecordAssert
+            | Statement::Cover(_) => {}
         }
     }
 

@@ -126,9 +126,22 @@ impl Checker<'_> {
                 return Err(Poisoned::untyped(reported));
             }
         };
+        let op_span = self
+            .source
+            .token_in_gap(Span::new(receiver.span.end(), name.span.start()), "?.");
+        let cover = Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::OptionalChain,
+            then_span: op_span,
+            then_body: Some(Span::new(op_span.end(), span.end())),
+            else_span: op_span,
+            else_body: Some(receiver.span.to(op_span)),
+            header_span: Some(receiver.span.to(op_span)),
+            then_id: None,
+            else_id: None,
+        }));
         let bind = self.fresh(payload);
         let member = member(self, Ok(local(bind, payload, receiver.span)));
-        safe_value(span, bind, scrutinee, member)
+        safe_value(span, bind, scrutinee, member, cover)
     }
 
     /// The type that `receiver?.name` takes out of the optional `scrutinee`. A receiver that is
@@ -1238,6 +1251,7 @@ pub(super) fn safe_value(
     bind: tir::LocalId,
     scrutinee: Checked,
     member: Checked,
+    cover: Option<Box<tir::BranchCover>>,
 ) -> Checked {
     let ty = match known_type(&member) {
         Ok(ty) => as_optional(ty),
@@ -1260,5 +1274,5 @@ pub(super) fn safe_value(
     } else {
         wrap(member, ty)
     };
-    Ok(if_some(bind, scrutinee, value, none, span))
+    Ok(if_some(bind, scrutinee, value, none, span, cover))
 }

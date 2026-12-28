@@ -66,13 +66,33 @@ pub(crate) fn front_end_timed_with_mode(
     timings: &mut Timings,
     mode: tir::CompileMode,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
-    let (program, diagnostics) = checked_timed_with_mode(prelude, source, timings, mode);
+    let (program, _coverage, diagnostics) = front_end_with_coverage(prelude, source, timings, mode);
+    (program, diagnostics)
+}
+
+/// `front_end_timed_with_mode`, returning the pre-`mono` coverage map in `Verify` mode.
+pub(crate) fn front_end_with_coverage(
+    prelude: &str,
+    source: &str,
+    timings: &mut Timings,
+    mode: tir::CompileMode,
+) -> (
+    Option<tir::Program>,
+    Option<crate::coverage::CoverageMap>,
+    Vec<Diagnostic>,
+) {
+    let (mut program, diagnostics) = checked_timed_with_mode(prelude, source, timings, mode);
+    let coverage = if mode == tir::CompileMode::Verify {
+        program.as_mut().map(crate::coverage::number_program)
+    } else {
+        None
+    };
     match program
         .map(|p| timings.time(Stage::Mono, || mono::instantiate_with_mode(p, mode)))
         .transpose()
     {
-        Ok(program) => (program, diagnostics),
-        Err(found) => (None, merge_mono_errors(diagnostics, found)),
+        Ok(program) => (program, coverage, diagnostics),
+        Err(found) => (None, None, merge_mono_errors(diagnostics, found)),
     }
 }
 

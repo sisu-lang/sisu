@@ -240,7 +240,8 @@ fn level_0(stmt: &Statement) -> Option<LocalId> {
         | Statement::End(_)
         | Statement::TakeApart { .. }
         | Statement::Free(_)
-        | Statement::RecordAssert => None,
+        | Statement::RecordAssert
+        | Statement::Cover(_) => None,
     }
 }
 
@@ -281,7 +282,8 @@ impl Walk {
             Statement::ScopeRelease(_)
             | Statement::Check(_)
             | Statement::End(_)
-            | Statement::RecordAssert => {}
+            | Statement::RecordAssert
+            | Statement::Cover(_) => {}
         }
     }
 

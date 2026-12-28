@@ -102,7 +102,8 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
         | Statement::MakeUnique { .. }
         | Statement::Check(_)
         | Statement::End(_)
-        | Statement::RecordAssert => {}
+        | Statement::RecordAssert
+        | Statement::Cover(_) => {}
     }
 }
 

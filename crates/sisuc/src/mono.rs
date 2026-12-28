@@ -1926,9 +1926,14 @@ impl Mono {
                     self.walk(ty, eq, false);
                 }
             }
-            K::Compare { operands, ops } => {
-                let (operands, ops) = (mem::take(operands), mem::take(ops));
-                e.kind = self.compare(operands, &ops, e.span, args);
+            K::Compare {
+                operands,
+                ops,
+                cover,
+            } => {
+                let (operands, ops, cover) =
+                    (mem::take(operands), mem::take(ops), mem::take(cover));
+                e.kind = self.compare(operands, &ops, &cover, e.span, args);
             }
             K::ToAny(operand) => {
                 // The table of an object or a boxed value reaches the methods that meet the
@@ -2169,6 +2174,7 @@ impl Mono {
                         K::Compare {
                             operands: vec![lhs, rhs],
                             ops: vec![CompareOp::Lt],
+                            cover: Vec::new(),
                         }
                     };
                     return self.expr(e, args);
@@ -2293,6 +2299,7 @@ impl Mono {
                 cond: first,
                 then_block,
                 else_block,
+                ..
             }
             | K::IfSome {
                 scrutinee: first,
@@ -2442,6 +2449,7 @@ impl Mono {
         &mut self,
         operands: Vec<Expr>,
         ops: &[CompareOp],
+        cover: &[crate::tir::BranchCover],
         span: Span,
         args: TypeArgs,
     ) -> ExprKind {
@@ -2454,7 +2462,7 @@ impl Mono {
         let mut cx = Cx {
             locals: &mut self.locals,
         };
-        let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span);
+        let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span, cover);
         self.charge_expansion(self.locals.len() - before);
         if self.failed() {
             return kind;
@@ -2695,7 +2703,7 @@ fn assert_concrete(program: &Program) {
                     else_block,
                     ..
                 } => blocks.extend(
-                    [Some(then_block), else_block.as_ref()]
+                    [Some(then_block), else_block.as_deref()]
                         .into_iter()
                         .flatten(),
                 ),
@@ -3442,7 +3450,8 @@ mod tests {
             bind: LocalId(0),
             scrutinee: Box::new(Expr::new(ExprKind::None, Type::optional(Type::I64), span)),
             then_block,
-            else_block: Some(block(Type::I64)),
+            else_block: Some(Box::new(block(Type::I64))),
+            cover: None,
         };
         let arm = Arm {
             pattern: Pattern {
@@ -3454,6 +3463,10 @@ mod tests {
             body: block(param),
             reachable: true,
             made: false,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
         };
         for (case, kind) in [
             (
@@ -3461,7 +3474,8 @@ mod tests {
                 ExprKind::If {
                     cond: cond(),
                     then_block: block(param),
-                    else_block: Some(block(Type::I64)),
+                    else_block: Some(Box::new(block(Type::I64))),
+                    cover: None,
                 },
             ),
             (
@@ -3469,7 +3483,8 @@ mod tests {
                 ExprKind::If {
                     cond: cond(),
                     then_block: block(Type::I64),
-                    else_block: Some(block(param)),
+                    else_block: Some(Box::new(block(param))),
+                    cover: None,
                 },
             ),
             ("if let", if_some(block(param))),
@@ -3479,6 +3494,8 @@ mod tests {
                     scrutinee: Box::new(int()),
                     temp: LocalId(0),
                     arms: vec![arm],
+                    cover: None,
+                    cover_header: None,
                 },
             ),
             (
@@ -3486,6 +3503,7 @@ mod tests {
                 ExprKind::Loop {
                     body: block(param),
                     crossed: false,
+                    cover: None,
                 },
             ),
             ("block", ExprKind::Block(block(param))),

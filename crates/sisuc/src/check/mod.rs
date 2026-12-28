@@ -629,6 +629,41 @@ impl<'src> Source<'src> {
         Span::new(start, start + len)
     }
 
+    /// The span of the first token matching `needle` inside `gap`.
+    /// Skips whitespace and `//` line comments so comments cannot match a keyword or operator.
+    fn token_in_gap(&self, gap: Span, needle: &str) -> Span {
+        let text = self.text(gap);
+        let bytes = text.as_bytes();
+        let is_word = needle
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_whitespace() {
+                i += 1;
+                continue;
+            }
+            if text[i..].starts_with("//") {
+                i += text[i..].find('\n').map_or(text.len() - i, |n| n + 1);
+                continue;
+            }
+            if text[i..].starts_with(needle) {
+                let end = i + needle.len();
+                let boundary = !is_word
+                    || bytes
+                        .get(end)
+                        .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_');
+                if boundary {
+                    return Span::new(gap.start() + i, gap.start() + end);
+                }
+            }
+            let step = text[i..].chars().next().map_or(1, char::len_utf8);
+            i += step;
+        }
+        gap
+    }
+
     /// The text that `span` covers.
     fn text(&self, span: Span) -> &'src str {
         self.holding(span.start()).text(span)
@@ -3424,6 +3459,12 @@ impl Checker<'_> {
             ret.and_then(|_| body.ok())
         });
         let type_params = state.type_params.iter().map(Symbol::to_string).collect();
+        let cover_header = (!prelude).then(|| {
+            let raw = Span::new(f.span.start(), f.body.span.start());
+            let trimmed = self.source.text(raw).trim_end().len();
+            Span::new(raw.start(), raw.start() + trimmed)
+        });
+        let cover_body = (!prelude).then_some(f.body.span);
         Some(tir::Function {
             name,
             span: f.name.span,
@@ -3435,6 +3476,9 @@ impl Checker<'_> {
             prelude,
             inlining,
             test,
+            cover_entry: None,
+            cover_header,
+            cover_body,
             params,
             ret: ret?,
             locals: state.locals,

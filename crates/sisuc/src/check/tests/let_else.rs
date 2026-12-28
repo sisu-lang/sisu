@@ -20,6 +20,7 @@ fn let_else(function: &tir::Function) -> (&tir::Expr, &tir::LetElseTest, &tir::B
         scrutinee,
         test,
         else_block,
+        ..
     }) = function.body.stmts.first()
     else {
         panic!("the first statement should be a `let ... else`");

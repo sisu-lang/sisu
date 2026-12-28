@@ -3478,7 +3478,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         ExprKind::ArrayFill { value, .. }
         | ExprKind::Wrap(value)
         | ExprKind::Dbg { operand: value, .. } => f(value),
-        ExprKind::Loop { body, crossed } => {
+        ExprKind::Loop { body, crossed, .. } => {
             let crossed = *crossed;
             body.each_expr_mut(&mut |child| breaks(child, 0, crossed, f));
         }
@@ -3947,7 +3947,8 @@ mod tests {
         let kind = ExprKind::If {
             cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
             then_block: block(then),
-            else_block: Some(block(other)),
+            else_block: Some(Box::new(block(other))),
+            cover: None,
         };
         tir::Expr::new(kind, ty, at(n))
     }
@@ -3968,6 +3969,7 @@ mod tests {
             cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
             then_block,
             else_block: None,
+            cover: None,
         };
         tir::Expr::new(kind, Type::UNIT, at(n))
     }

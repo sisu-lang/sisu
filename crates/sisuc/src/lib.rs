@@ -6,6 +6,7 @@ mod ast;
 mod check;
 mod codegen;
 mod conformance;
+mod coverage;
 mod diagnostic;
 mod front_end;
 mod fuzz;

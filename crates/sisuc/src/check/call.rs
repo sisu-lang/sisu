@@ -1415,6 +1415,7 @@ impl Checker<'_> {
                         tir::ExprKind::Compare {
                             operands: vec![lhs, rhs],
                             ops: vec![ast::CompareOp::Lt],
+                            cover: Vec::new(),
                         }
                     }
                 }))

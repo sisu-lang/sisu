@@ -366,6 +366,7 @@ impl Printer<'_> {
             }
             Statement::Free(local) => format!("free {}", self.local(*local)),
             Statement::RecordAssert => "record_assert".to_owned(),
+            Statement::Cover(id) => format!("cover {id}"),
         }
     }
 

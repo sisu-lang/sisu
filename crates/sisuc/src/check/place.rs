@@ -214,6 +214,7 @@ pub(super) enum Root {
 pub(super) struct Guard {
     bind: tir::LocalId,
     scrutinee: Checked,
+    cover: Option<Box<tir::BranchCover>>,
 }
 
 pub(super) struct CheckedPlace {
@@ -627,7 +628,11 @@ impl Checker<'_> {
             self.read_pushed(read, receiver);
         }
         match place.guard {
-            Some(Guard { bind, scrutinee }) => safe_value(receiver.span, bind, scrutinee, read),
+            Some(Guard {
+                bind,
+                scrutinee,
+                cover,
+            }) => safe_value(receiver.span, bind, scrutinee, read, cover),
             None => read,
         }
     }
@@ -1503,10 +1508,24 @@ impl Checker<'_> {
                     );
                 }
                 (Ok(payload), Ok(scrutinee)) => {
+                    let op_span = self
+                        .source
+                        .token_in_gap(Span::new(base.span.end(), name.span.start()), "?.");
+                    let cover = Some(Box::new(tir::BranchCover {
+                        origin: tir::CoverOrigin::OptionalChain,
+                        then_span: op_span,
+                        then_body: Some(Span::new(op_span.end(), span.end())),
+                        else_span: op_span,
+                        else_body: Some(base.span.to(op_span)),
+                        header_span: Some(base.span.to(op_span)),
+                        then_id: None,
+                        else_id: None,
+                    }));
                     let bind = self.fresh(payload);
                     guard = Some(Guard {
                         bind,
                         scrutinee: Ok(scrutinee),
+                        cover,
                     });
                     Ok(local(bind, payload, base.span))
                 }
@@ -1906,6 +1925,19 @@ impl Checker<'_> {
         let bind = self.fresh(payload);
         let mut path = Path::local(bind);
         path.steps.push(PathStep::Field(index));
+        let op_span = self
+            .source
+            .token_in_gap(Span::new(base.span.end(), name.span.start()), "?.");
+        let cover = Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::OptionalChain,
+            then_span: op_span,
+            then_body: Some(Span::new(op_span.end(), span.end())),
+            else_span: op_span,
+            else_body: Some(base.span.to(op_span)),
+            header_span: Some(base.span.to(op_span)),
+            then_id: None,
+            else_id: None,
+        }));
         CheckedPlace {
             path: ty.map(|_| path),
             ty,
@@ -1914,6 +1946,7 @@ impl Checker<'_> {
             guard: Some(Guard {
                 bind,
                 scrutinee: Ok(scrutinee),
+                cover,
             }),
             reported: ty.is_none().then(|| self.proof(name.span)), // proof: declaration
             ..CheckedPlace::failed(None)
@@ -2336,7 +2369,8 @@ fn guarded(guard: Option<Guard>, block: tir::Expr, span: Span) -> tir::Expr {
         Some(Guard {
             bind,
             scrutinee: Ok(scrutinee),
-        }) => if_some(bind, scrutinee, block, None, span),
+            cover,
+        }) => if_some(bind, scrutinee, block, None, span, cover),
         _ => block,
     }
 }

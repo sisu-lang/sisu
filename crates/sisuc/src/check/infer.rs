@@ -6092,7 +6092,7 @@ impl Checker<'_> {
                     self.collect_nested_leaf_types(val, out, seen);
                 }
             }
-            ExprKind::Loop { body, crossed } => {
+            ExprKind::Loop { body, crossed, .. } => {
                 super::join::loop_break_values(body, *crossed, &mut |val| {
                     self.collect_nested_leaf_types(val, out, seen);
                 });

@@ -277,6 +277,9 @@ impl<'a> Lowering<'a> {
             targets: Vec::new(),
         };
         lowering.current = Some(lowering.new_block());
+        if verify && let Some(id) = f.cover_entry {
+            lowering.push(Statement::Cover(id));
+        }
         for (i, param) in f.params.iter().enumerate() {
             assert_eq!(param.0, i, "the checker should number the parameters first");
             if lowering.locals[i].counted {
@@ -703,7 +706,8 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 test,
                 else_block,
-            } => self.let_else(scrutinee, test, else_block)?,
+                cover,
+            } => self.let_else(scrutinee, test, else_block, cover.as_deref())?,
             Stmt::Expr(e) => {
                 let value = self.into(e, None)?;
                 self.discard(value);
@@ -1165,9 +1169,18 @@ impl<'a> Lowering<'a> {
                 operand: self.operand(operand)?,
                 span: e.span,
             },
-            ExprKind::Binary { op, lhs, rhs } => match op {
-                tir::BinaryOp::And => return self.short_circuit(true, lhs, rhs, dest),
-                tir::BinaryOp::Or => return self.short_circuit(false, lhs, rhs, dest),
+            ExprKind::Binary {
+                op,
+                lhs,
+                rhs,
+                cover,
+            } => match op {
+                tir::BinaryOp::And => {
+                    return self.short_circuit(true, lhs, rhs, cover.as_deref(), dest);
+                }
+                tir::BinaryOp::Or => {
+                    return self.short_circuit(false, lhs, rhs, cover.as_deref(), dest);
+                }
                 tir::BinaryOp::Add
                 | tir::BinaryOp::AddUnchecked
                 | tir::BinaryOp::Sub
@@ -1201,7 +1214,11 @@ impl<'a> Lowering<'a> {
                 let [lhs, rhs] = self.pair(lhs, rhs)?;
                 Rvalue::Concat { lhs, rhs }
             }
-            ExprKind::Compare { operands, ops } => return self.compare(operands, ops, dest),
+            ExprKind::Compare {
+                operands,
+                ops,
+                cover,
+            } => return self.compare(operands, ops, cover, dest),
             ExprKind::Equal { negated, lhs, rhs } => {
                 let negated = *negated;
                 // `x == None` tests presence and calls nothing.
@@ -1229,13 +1246,15 @@ impl<'a> Lowering<'a> {
                 cond,
                 then_block,
                 else_block,
+                cover,
             } => {
                 let cond = self.operand(cond)?;
                 return self.branches(
                     |then, else_| Terminator::Branch { cond, then, else_ },
                     None,
                     then_block,
-                    else_block.as_ref(),
+                    else_block.as_deref(),
+                    cover.as_deref(),
                     e.ty,
                     dest,
                 );
@@ -1245,12 +1264,14 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 then_block,
                 else_block,
+                cover,
             } => {
                 return self.if_some(
                     *bind,
                     scrutinee,
                     then_block,
-                    else_block.as_ref(),
+                    else_block.as_deref(),
+                    cover.as_deref(),
                     e.ty,
                     dest,
                 );
@@ -1259,7 +1280,9 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 temp,
                 arms,
-            } => return self.match_expr(scrutinee, *temp, arms, e.ty, dest),
+                cover,
+                ..
+            } => return self.match_expr(scrutinee, *temp, arms, cover.as_deref(), e.ty, dest),
             ExprKind::Loop { body, .. } => return self.loop_expr(body, e.ty, dest),
             ExprKind::Break { depth, value } => {
                 let at = self.jump_target(*depth);
@@ -1331,6 +1354,15 @@ impl<'a> Lowering<'a> {
         Some(dest)
     }
 
+    /// Emits `Statement::Cover(id)` only in `Verify` mode when an ID was assigned.
+    fn cover(&mut self, id: Option<u32>) {
+        if self.verify
+            && let Some(id) = id
+        {
+            self.push(Statement::Cover(id));
+        }
+    }
+
     /// `lhs && rhs` (`and`) or `lhs || rhs`: `rhs` runs only when `lhs` does not decide the
     /// result. Both go to a fresh `bool` temporary, which no operand mentions.
     fn short_circuit(
@@ -1338,22 +1370,35 @@ impl<'a> Lowering<'a> {
         and: bool,
         lhs: &Expr,
         rhs: &Expr,
+        cover: Option<&tir::BranchCover>,
         dest: Option<LocalId>,
     ) -> Lowered {
         let result = self.temp(Type::BOOL);
         self.into(lhs, Some(result))?;
         let (rhs_block, join) = (self.new_block(), self.new_block());
-        let (then, else_) = if and {
-            (rhs_block, join)
+        let sc_id = if self.verify {
+            cover.and_then(|c| c.else_id)
         } else {
-            (join, rhs_block)
+            None
+        };
+        let sc_block = sc_id.map_or(join, |_| self.new_block());
+        let (then, else_) = if and {
+            (rhs_block, sc_block)
+        } else {
+            (sc_block, rhs_block)
         };
         self.terminate(Terminator::Branch {
             cond: Operand::Read(whole(result)),
             then,
             else_,
         });
+        if let Some(id) = sc_id {
+            self.current = Some(sc_block);
+            self.push(Statement::Cover(id));
+            self.goto(join);
+        }
         self.current = Some(rhs_block);
+        self.cover(cover.and_then(|c| c.then_id));
         if self.into(rhs, Some(result)).is_some() {
             self.goto(join);
         }
@@ -1534,7 +1579,13 @@ impl<'a> Lowering<'a> {
 
     /// A comparison chain `a < b <= c`: each step goes to one `bool` temporary, and a step
     /// that fails skips the rest. Two strings compare as borrowed operands.
-    fn compare(&mut self, operands: &[Expr], ops: &[CompareOp], dest: Option<LocalId>) -> Lowered {
+    fn compare(
+        &mut self,
+        operands: &[Expr],
+        ops: &[CompareOp],
+        cover: &[tir::BranchCover],
+        dest: Option<LocalId>,
+    ) -> Lowered {
         if operands[0].ty == Type::STRING {
             let ([lhs, rhs], [op]) = (operands, ops) else {
                 panic!("the checker should split a comparison chain of strings into pairs")
@@ -1565,12 +1616,25 @@ impl<'a> Lowering<'a> {
             if i + 1 < ops.len() {
                 let next = self.new_block();
                 let end = *join.get_or_insert_with(|| self.new_block());
+                let step_cover = cover.get(i);
+                let sc_id = if self.verify {
+                    step_cover.and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let sc_block = sc_id.map_or(end, |_| self.new_block());
                 self.terminate(Terminator::Branch {
                     cond: Operand::Read(whole(result)),
                     then: next,
-                    else_: end,
+                    else_: sc_block,
                 });
+                if let Some(id) = sc_id {
+                    self.current = Some(sc_block);
+                    self.push(Statement::Cover(id));
+                    self.goto(end);
+                }
                 self.current = Some(next);
+                self.cover(step_cover.and_then(|c| c.then_id));
             }
             lhs = rhs;
         }
@@ -1585,15 +1649,21 @@ impl<'a> Lowering<'a> {
     /// when an edge reaches it. Each `else` block that holds only an `if` iterates here, so every
     /// branch shares one `join` block and one `dest`. An `else` block with statements or an
     /// `else if let` stays on `self.arm` so its own scope and borrowed-optional `End` guard stay
-    /// intact. Without a final `else`, the false edge jumps straight to `join`. When `bind` is
-    /// present, it binds the unwrapped payload at the start of the `then` block; its third flag
-    /// marks a borrowed optional, which borrows the payload through the `then` block.
+    /// intact. Without a final `else`, the false edge jumps straight to `join` (or through a
+    /// coverage block in `Verify` mode). When `bind` is present, it binds the unwrapped payload at
+    /// the start of the `then` block; its third flag marks a borrowed optional, which borrows the
+    /// payload through the `then` block.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "adds optional coverage metadata beside existing branch lowering inputs"
+    )]
     fn branches(
         &mut self,
         term: impl FnOnce(BlockId, BlockId) -> Terminator,
         bind: Option<(LocalId, LocalId, bool)>,
         then_block: &Block,
         else_block: Option<&Block>,
+        cover: Option<&tir::BranchCover>,
         ty: Type,
         dest: Option<LocalId>,
     ) -> Lowered {
@@ -1601,40 +1671,71 @@ impl<'a> Lowering<'a> {
         let (then, else_) = (self.new_block(), self.new_block());
         self.terminate(term(then, else_));
         self.current = Some(then);
+        self.cover(cover.and_then(|c| c.then_id));
         let mark = self.scope.len();
         if let Some((bind, optional, borrowed)) = bind {
             self.bind_payload(bind, optional, borrowed);
         }
-        let mut join = else_block.is_none().then_some(else_);
+        let mut join = if else_block.is_none() {
+            if self.verify
+                && let Some(else_id) = cover.and_then(|c| c.else_id)
+            {
+                let shared = self.new_block();
+                self.current = Some(else_);
+                self.push(Statement::Cover(else_id));
+                self.goto(shared);
+                Some(shared)
+            } else {
+                Some(else_)
+            }
+        } else {
+            None
+        };
         self.arm(mark, then_block, dest, &mut join);
         if let Some((bind, _, true)) = bind {
             self.guarded[bind.0] = false;
         }
         let mut next_else = else_block;
         let mut current_else = else_;
+        let mut current_cover = cover;
         while let Some(block) = next_else {
             self.current = Some(current_else);
+            self.cover(current_cover.and_then(|c| c.else_id));
             if block.stmts.is_empty()
                 && let Some(expr) = &block.value
                 && let ExprKind::If {
                     cond,
                     then_block,
                     else_block,
+                    cover: inner_cover,
                 } = &expr.kind
             {
                 let Some(cond) = self.operand(cond) else {
                     break;
                 };
                 let then = self.new_block();
-                let else_ = match else_block {
-                    Some(_) => self.new_block(),
-                    None => *join.get_or_insert_with(|| self.new_block()),
+                let inner_else_id = if self.verify && else_block.is_none() {
+                    inner_cover.as_deref().and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let else_ = match (else_block, inner_else_id) {
+                    (Some(_), _) | (None, Some(_)) => self.new_block(),
+                    (None, None) => *join.get_or_insert_with(|| self.new_block()),
                 };
                 self.terminate(Terminator::Branch { cond, then, else_ });
                 self.current = Some(then);
+                self.cover(inner_cover.as_deref().and_then(|c| c.then_id));
                 self.arm(self.scope.len(), then_block, dest, &mut join);
-                next_else = else_block.as_ref();
+                if let Some(id) = inner_else_id {
+                    self.current = Some(else_);
+                    self.push(Statement::Cover(id));
+                    let shared = *join.get_or_insert_with(|| self.new_block());
+                    self.goto(shared);
+                }
+                next_else = else_block.as_deref();
                 current_else = else_;
+                current_cover = inner_cover.as_deref();
                 continue;
             }
             self.arm(self.scope.len(), block, dest, &mut join);
@@ -2284,6 +2385,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             cond: scrutinee,
             then_block,
             else_block,
+            ..
         }
         | ExprKind::IfSome {
             scrutinee,

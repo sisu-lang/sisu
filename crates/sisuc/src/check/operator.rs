@@ -403,10 +403,27 @@ impl Checker<'_> {
         let op = |i: usize| ops[i.saturating_sub(1)].text();
         // The join reports at the first operator token.
         let gap = Span::new(operands[0].span.end(), operands[1].span.start());
-        let text = ops[0].text();
-        let head = (self.source.text(gap).find(text)).map_or(gap, |at| {
-            Span::new(gap.start() + at, gap.start() + at + text.len())
-        });
+        let head = self.source.token_in_gap(gap, ops[0].text());
+        let cover = if ops.len() >= 2 {
+            (0..ops.len() - 1)
+                .map(|k| {
+                    let op_gap = Span::new(operands[k].span.end(), operands[k + 1].span.start());
+                    let op_span = self.source.token_in_gap(op_gap, ops[k].text());
+                    tir::BranchCover {
+                        origin: tir::CoverOrigin::CompareChain,
+                        then_span: op_span,
+                        then_body: Some(op_span.to(operands[k + 1].span)),
+                        else_span: op_span,
+                        else_body: Some(operands[k].span.to(op_span)),
+                        header_span: Some(operands[k].span.to(operands[k + 1].span)),
+                        then_id: None,
+                        else_id: None,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let (checked, ty, mismatched) = self.integers(
             &operands,
             (span, head, Expectation::None),
@@ -416,9 +433,11 @@ impl Checker<'_> {
         let operands = checked.into_iter().collect::<Result<Vec<_>, _>>();
         match (operands, ty) {
             (Ok(operands), Some(Type::STRING)) if !mismatched => {
-                Ok(self.string_chain(span, operands, ops))
+                Ok(self.string_chain(span, operands, ops, &cover))
             }
-            (Ok(operands), Some(ty)) if !mismatched => self.ordered_chain(span, ty, operands, ops),
+            (Ok(operands), Some(ty)) if !mismatched => {
+                self.ordered_chain(span, ty, operands, ops, &cover)
+            }
             (operands, _) => typed(
                 span,
                 Type::BOOL,
@@ -427,6 +446,7 @@ impl Checker<'_> {
                     .map(|operands| tir::ExprKind::Compare {
                         operands,
                         ops: ops.to_vec(),
+                        cover: Vec::new(),
                     })
                     .map_err(|failed| failed.reported()),
             ),
@@ -443,6 +463,7 @@ impl Checker<'_> {
         ty: Type,
         operands: Vec<tir::Expr>,
         ops: &[CompareOp],
+        cover: &[tir::BranchCover],
     ) -> Checked {
         // `integers` gives a type with `Ord`, which it has here only through a broken block.
         let Operation::Run(dispatch) = self.operator_dispatch(ty, self.lang.ord, span) else {
@@ -452,7 +473,7 @@ impl Checker<'_> {
         let mut cx = lang::Cx {
             locals: &mut self.body.locals,
         };
-        let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span);
+        let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span, cover);
         if matches!(dispatch, Dispatch::Method { .. }) {
             let written = Lowered::Operator(self.lang.ord, ops[0].text());
             self.spellings.insert(span, written);
@@ -561,8 +582,9 @@ impl Checker<'_> {
             return self.equal(span, (op == ast::BinaryOp::Ne, op_span), lhs, rhs);
         };
         if want == Type::BOOL {
+            let lhs_span = lhs.span;
             let lhs = self.operand(lhs, Expectation::Required(want, Origin::None));
-            return self.logical(span, tir_op, lhs, rhs);
+            return self.logical(span, op_span, lhs_span, tir_op, lhs, rhs);
         }
         let operator = if tir_op == tir::BinaryOp::Add {
             Operator::Plus { compound }
@@ -615,6 +637,7 @@ impl Checker<'_> {
                         op: tir_op,
                         lhs: Box::new(lhs),
                         rhs: Box::new(rhs),
+                        cover: None,
                     }
                 }));
             }
@@ -626,6 +649,7 @@ impl Checker<'_> {
                     op: tir_op,
                     lhs: Box::new(l),
                     rhs: Box::new(r),
+                    cover: None,
                 })
             })
             .map_err(|failed| failed.reported());
@@ -1431,6 +1455,8 @@ impl Checker<'_> {
     fn logical(
         &mut self,
         span: Span,
+        op_span: Span,
+        lhs_span: Span,
         op: tir::BinaryOp,
         (l, l_mismatched): (Checked, bool),
         rhs: &ast::Expr,
@@ -1438,12 +1464,28 @@ impl Checker<'_> {
         let expected = Expectation::or_poisoned(type_of(&l).and(Some(Type::BOOL)), Origin::None);
         let checked = self.value(rhs, expected);
         let (r, r_mismatched) = self.settled(rhs, checked, expected);
+        let origin = if op == tir::BinaryOp::And {
+            tir::CoverOrigin::LogicalAnd
+        } else {
+            tir::CoverOrigin::LogicalOr
+        };
+        let rhs_span = rhs.span;
         let kind = l
             .and_then(|l| {
                 r.map(|r| tir::ExprKind::Binary {
                     op,
                     lhs: Box::new(l),
                     rhs: Box::new(r),
+                    cover: Some(Box::new(tir::BranchCover {
+                        origin,
+                        then_span: op_span,
+                        then_body: Some(rhs_span),
+                        else_span: op_span,
+                        else_body: Some(lhs_span.to(op_span)),
+                        header_span: Some(lhs_span.to(op_span)),
+                        then_id: None,
+                        else_id: None,
+                    })),
                 })
             })
             .map_err(|failed| failed.reported());
@@ -2279,7 +2321,17 @@ impl Checker<'_> {
                 // The node takes the type of the read, which the join may have closed.
                 value.ty = self.table.resolve(value.ty);
                 self.body.settled_joins.insert(span);
-                Ok(if_some(bind, scrutinee, value, Some(other), span))
+                let cover = Some(Box::new(tir::BranchCover {
+                    origin: tir::CoverOrigin::Coalesce,
+                    then_span: head,
+                    then_body: Some(lhs.span),
+                    else_span: head,
+                    else_body: Some(rhs.span),
+                    header_span: Some(lhs.span.to(head)),
+                    then_id: None,
+                    else_id: None,
+                }));
+                Ok(if_some(bind, scrutinee, value, Some(other), span, cover))
             }
             (Err(failed), ..) | (_, Err(failed), _) | (.., Err(failed)) => {
                 Err(Poisoned::typed(ty, failed.reported()))
