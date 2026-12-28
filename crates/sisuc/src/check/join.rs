@@ -2888,7 +2888,7 @@ impl Checker<'_> {
                     Descent::Forward => demand,
                 };
                 let is_loop = matches!(e.kind, ExprKind::Loop { .. });
-                let mut loop_unlifted = None;
+                let mut loop_branches = super::expr::LoopBranches::default();
                 let mut first_child: Option<Type> = None;
                 let mut failed = Ok(());
                 let outer_dropped = std::mem::replace(
@@ -2905,8 +2905,15 @@ impl Checker<'_> {
                             first_child = Some(child.ty);
                         }
                     }
-                    if is_loop && failed.is_ok() && loop_unlifted.is_none() {
-                        loop_unlifted = self.unlifted(child);
+                    if is_loop && failed.is_ok() {
+                        if child_demand == SettleDemand::Dropped
+                            && loop_branches.valueless.is_none()
+                        {
+                            loop_branches.valueless = self.valueless(child);
+                        }
+                        if loop_branches.unlifted.is_none() {
+                            loop_branches.unlifted = self.unlifted(child);
+                        }
                     }
                 });
                 self.body.dropped_join = outer_dropped;
@@ -2920,16 +2927,15 @@ impl Checker<'_> {
                 );
                 e.ty = own_ty;
                 failed?;
-                if let Some(found) = loop_unlifted {
-                    self.body.loop_unlifted.entry(e.span).or_insert(found);
+                if !loop_branches.is_empty() {
+                    self.body.loop_branches.insert(e.span, loop_branches);
                 }
                 if matches!(descent, Descent::ArrayElement)
                     && self.body.array_branches.get(&e.span)
                         == Some(&super::expr::ArrayBranches::Open)
                 {
                     self.body.array_branches.remove(&e.span);
-                    let status =
-                        super::expr::array_branches(e, &self.table, &self.body.array_branches);
+                    let status = self.array_branches(e);
                     self.body.array_branches.insert(e.span, status);
                 }
                 if wrapped {

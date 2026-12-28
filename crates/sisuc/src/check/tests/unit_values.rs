@@ -2810,9 +2810,90 @@ fn main() {
         span,
     );
     // WHEN `array_branches` classifies the settled `unit?` join
-    let status = expr::array_branches(&joined, &checker.table, &FxHashMap::default());
+    let status = checker.array_branches(&joined);
     // THEN it returns `NeedsWalk`, not `Clean`
     assert!(status == expr::ArrayBranches::NeedsWalk);
+}
+
+#[test]
+fn array_branches_should_classify_open_valueless_and_clean_loops() {
+    let empty = "fn main() {}";
+    let program = parse_ok(empty);
+    let mut checker = Checker::new(&program, empty, "");
+    let make_loop = |ty: Type, span: Span| {
+        tir::Expr::new(
+            tir::ExprKind::Loop {
+                body: tir::Block {
+                    stmts: Vec::new(),
+                    value: None,
+                    ty: Type::UNIT,
+                },
+                crossed: false,
+            },
+            ty,
+            span,
+        )
+    };
+    let open_span = Span::new(0, 1);
+    let open_ty = checker.table.fresh(infer::Kind::Any, open_span);
+    let open_loop = make_loop(open_ty, open_span);
+    assert!(checker.array_branches(&open_loop) == expr::ArrayBranches::Open);
+
+    let valueless_span = Span::new(1, 2);
+    checker.body.loop_branches.insert(
+        valueless_span,
+        expr::LoopBranches {
+            valueless: Some((valueless_span, false)),
+            unlifted: None,
+        },
+    );
+    let valueless_loop = make_loop(Type::UNIT, valueless_span);
+    assert!(checker.array_branches(&valueless_loop) == expr::ArrayBranches::NeedsWalk);
+
+    let unlifted_span = Span::new(2, 3);
+    checker.body.loop_branches.insert(
+        unlifted_span,
+        expr::LoopBranches {
+            valueless: None,
+            unlifted: Some((unlifted_span, false)),
+        },
+    );
+    let unlifted_loop = make_loop(Type::UNIT, unlifted_span);
+    assert!(checker.array_branches(&unlifted_loop) == expr::ArrayBranches::Clean);
+
+    let clean_loop = make_loop(Type::UNIT, Span::new(3, 4));
+    assert!(checker.array_branches(&clean_loop) == expr::ArrayBranches::Clean);
+}
+
+#[test]
+fn without_value_should_select_loop_branch_by_mode_and_keep_if_let_flag() {
+    let empty = "fn main() {}";
+    let program = parse_ok(empty);
+    let mut checker = Checker::new(&program, empty, "");
+    let loop_span = Span::new(0, 1);
+    let valueless_span = Span::new(1, 2);
+    let unlifted_span = Span::new(2, 3);
+    checker.body.loop_branches.insert(
+        loop_span,
+        expr::LoopBranches {
+            valueless: Some((valueless_span, true)),
+            unlifted: Some((unlifted_span, false)),
+        },
+    );
+    let loop_expr = tir::Expr::new(
+        tir::ExprKind::Loop {
+            body: tir::Block {
+                stmts: Vec::new(),
+                value: None,
+                ty: Type::UNIT,
+            },
+            crossed: false,
+        },
+        Type::UNIT,
+        loop_span,
+    );
+    assert_eq!(checker.valueless(&loop_expr), Some((valueless_span, true)));
+    assert_eq!(checker.unlifted(&loop_expr), Some((unlifted_span, false)));
 }
 
 #[test]
