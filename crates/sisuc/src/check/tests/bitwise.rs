@@ -493,6 +493,7 @@ fn open_any_and_assoc_bitwise_operands_should_settle_or_report_e0050() {
         "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let _ = ~mk()\n}\n",
         "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let _ = mk() << 1\n}\n",
         "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let x = mk()\n    let _ = x & 1\n    let _b: u8 = x\n}\n",
+        "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let z = mk() & mk()\n    let _b: u8 = z\n}\n",
         "interface Boxed {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct Wrap<T> {\n    v: T\n}\nextend<T> Wrap<T>: Boxed {\n    type Item = T\n    fn item(self) -> T { self.v }\n}\nfn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let b = Wrap(v: mk())\n    let _ = b.item() & 1\n    let _u: u8 = b.v\n}\n",
         "interface Boxed {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct Wrap<T> {\n    v: T\n}\nextend<T> Wrap<T>: Boxed {\n    type Item = T\n    fn item(self) -> T { self.v }\n}\nfn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let b = Wrap(v: mk())\n    let _ = b.item() << 1\n    let _u: u8 = b.v\n}\n",
     ];
@@ -703,7 +704,7 @@ fn bitwise_error_recovery_and_param_paths_should_report_expected_codes() {
             Code::NoOperator,
         ),
         (
-            "fn main() {\n    let mut bs: [bool] = [true]\n    bs[\n        0\n    ] |= true\n}\n",
+            "fn main() {\n    let mut bs: [bool] = [true]\n    bs[{\n        let i = 0\n        i\n    }] |= true\n}\n",
             Code::NoOperator,
         ),
         (
@@ -813,4 +814,65 @@ fn known_int_log_should_clear_on_table_state_restore() {
         // THEN the memoized entry is removed
         assert!(!c.table_state.known_ints.contains_key(&span));
     });
+}
+
+#[test]
+fn bitwise_operators_should_propagate_context_and_sibling_pick_types() {
+    // GIVEN two interfaces A and B with the same method name `m` returning `i64` and `u8`
+    // WHEN `x.m()` appears inside bitwise, shift, or `~` expressions with context or sibling types
+    // THEN every expression picks the expected method answer with zero errors
+    with_prelude();
+    let header = "interface A {\n    fn m(self) -> i64\n}\ninterface B {\n    fn m(self) -> u8\n}\nfn take(v: u8) { let _ = v }\nfn f<T: A & B>(x: T) {\n    let b: u8 = 1\n    ";
+    let cases = [
+        "let _c: u8 = x.m() | 4",
+        "let _ = x.m() & b",
+        "let _ = b & x.m()",
+        "take(x.m() << 1)",
+        "let _ = [x.m() & 1, b]",
+        "let _ = b == x.m() & 1",
+        "let _ = (x.m() | 4) + 1",
+        "let _ = [~x.m(), b]",
+        "let _c: u8 = (x.m() + 4) | 1",
+    ];
+    for stmt in cases {
+        let src = format!("{header}{stmt}\n}}\nfn main() {{}}\n");
+        let (program, ds) = checked(&src);
+        assert!(program.is_some(), "stmt `{stmt}`: {ds:?}");
+        assert!(errors(&src, &ds).is_empty(), "stmt `{stmt}`: {ds:?}");
+    }
+}
+
+#[test]
+fn bitwise_after_type_conflict_should_report_only_e0032() {
+    // GIVEN an array with a type conflict between `i64` and `string`
+    // WHEN an element is used with `&`
+    // THEN only Mismatch (E0032) is reported with zero NoOperator (E0159)
+    with_prelude();
+    let src = "fn main() {\n    let mut a = []\n    a.push(1)\n    a.push(\"s\")\n    print(a[0] & 1)\n}\n";
+    let (program, ds) = checked(src);
+    assert!(program.is_none(), "{ds:?}");
+    let errs: Vec<_> = ds
+        .iter()
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].code(), Code::Mismatch, "{errs:?}");
+}
+
+#[test]
+fn bitnot_bool_should_keep_help_alone_and_omit_help_inside_int_bitwise() {
+    // GIVEN `~true` alone and inside `n & ~true`
+    // WHEN checked
+    // THEN `~true` alone suggests `!` and `n & ~true` omits help
+    let alone = "fn main() {\n    let _ = ~true\n}\n";
+    let (_, ds_alone) = checked(alone);
+    assert_eq!(ds_alone.len(), 1, "{ds_alone:?}");
+    assert_eq!(ds_alone[0].code(), Code::NoOperator, "{ds_alone:?}");
+    assert!(ds_alone[0].help().is_some(), "{ds_alone:?}");
+
+    let inside = "fn main() {\n    let n = 5\n    let _ = n & ~true\n}\n";
+    let (_, ds_inside) = checked(inside);
+    assert_eq!(ds_inside.len(), 1, "{ds_inside:?}");
+    assert_eq!(ds_inside[0].code(), Code::NoOperator, "{ds_inside:?}");
+    assert!(ds_inside[0].help().is_none(), "{ds_inside:?}");
 }

@@ -5411,17 +5411,17 @@ impl From<DiagnosticKind> for Diagnostic {
                     inner,
                     two_shifts,
                 } => {
-                    let (message, label, secondary_prefix) = if two_shifts {
-                        (
-                            "two shifts need parentheses".to_string(),
-                            "two shifts can group in two ways".to_string(),
-                            "shifted again after this",
-                        )
-                    } else if inner.len() > 1 {
+                    let (message, label, secondary_prefix) = if inner.len() > 1 {
                         (
                             format!("`{outer}` and the operators on each side of it need parentheses"),
                             format!("this `{outer}` and the operators on each side can group in more than one way"),
                             "mixed with this",
+                        )
+                    } else if two_shifts {
+                        (
+                            "two shifts need parentheses".to_string(),
+                            "two shifts can group in two ways".to_string(),
+                            "shifted again after this",
                         )
                     } else {
                         let first = inner[0].0;

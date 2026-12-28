@@ -5420,9 +5420,6 @@ impl<'a> Parser<'a> {
         let chained = matches!(
             &lhs.kind,
             ExprKind::Binary { op, .. } if op.is_bitwise() && !is_parenthesized(lhs)
-        ) || matches!(
-            &rhs.kind,
-            ExprKind::Binary { op, .. } if op.is_bitwise() && !is_parenthesized(rhs)
         );
         let detail =
             if matches!(op, BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor) && !chained {

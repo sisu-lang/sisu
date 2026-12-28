@@ -474,9 +474,35 @@ pub unsafe extern "C" fn sisu_panic_bounds(
     )
 }
 
-/// Formats the panic message payload for an out-of-range shift amount.
-fn shift_panic_payload(amount: i64, ty: &str) -> String {
-    format!("shift amount {amount} is out of range for {ty}")
+/// Formats the panic message payload for an out-of-range shift amount into `buf`.
+fn format_shift_panic<'a>(buf: &'a mut [u8; 96], amount: i64, ty: &str) -> &'a str {
+    struct BufWriter<'a> {
+        buf: &'a mut [u8],
+        len: usize,
+    }
+    impl core::fmt::Write for BufWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let bytes = s.as_bytes();
+            let space = self.buf.len().saturating_sub(self.len);
+            if bytes.len() > space {
+                return Err(core::fmt::Error);
+            }
+            self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+            Ok(())
+        }
+    }
+    let mut writer = BufWriter { buf, len: 0 };
+    if core::fmt::Write::write_fmt(
+        &mut writer,
+        format_args!("shift amount {amount} is out of range for {ty}"),
+    )
+    .is_err()
+    {
+        return "shift amount out of range";
+    }
+    let len = writer.len;
+    core::str::from_utf8(&buf[..len]).unwrap_or("shift amount out of range")
 }
 
 /// Prints `sisu: panic at <msg>: shift amount <amount> is out of range for <ty>` to standard error
@@ -501,9 +527,11 @@ pub unsafe extern "C" fn sisu_panic_shift(
     let msg = unsafe { raw_text(msg, len) };
     // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
     let ty = unsafe { raw_text(ty, ty_len) };
+    let mut buf = [0_u8; 96];
+    let payload = format_shift_panic(&mut buf, amount, &ty);
     exit_with_panic(
         format_args!("sisu: panic at {msg}: "),
-        format_args!("{}", shift_panic_payload(amount, &ty)),
+        format_args!("{payload}"),
     )
 }
 
@@ -1715,24 +1743,30 @@ mod tests {
     #[test]
     fn format_shift_panic_should_handle_all_widths_and_extreme_amounts() {
         // GIVEN every integer width name and extreme signed shift amounts
-        // WHEN `shift_panic_payload` formats the panic payload
-        // THEN each payload names the decimal amount and type without overflow
+        // WHEN `format_shift_panic` formats the panic payload into a fixed stack buffer
+        // THEN each payload matches its exact expected text without overflow
         let cases = [
-            ("i8", 8_i64),
-            ("i16", 16),
-            ("i32", 32),
-            ("i64", 64),
-            ("u8", -1),
-            ("u16", i64::MIN),
-            ("u32", i64::MAX),
-            ("u64", 0),
+            ("i8", 8_i64, "shift amount 8 is out of range for i8"),
+            ("i16", 16, "shift amount 16 is out of range for i16"),
+            ("i32", 32, "shift amount 32 is out of range for i32"),
+            ("i64", 64, "shift amount 64 is out of range for i64"),
+            ("u8", -1, "shift amount -1 is out of range for u8"),
+            (
+                "u16",
+                i64::MIN,
+                "shift amount -9223372036854775808 is out of range for u16",
+            ),
+            (
+                "u32",
+                i64::MAX,
+                "shift amount 9223372036854775807 is out of range for u32",
+            ),
+            ("u64", 0, "shift amount 0 is out of range for u64"),
         ];
-        for (ty, amount) in cases {
-            let text = super::shift_panic_payload(amount, ty);
-            assert_eq!(
-                text,
-                format!("shift amount {amount} is out of range for {ty}")
-            );
+        for (ty, amount, expected) in cases {
+            let mut buf = [0_u8; 96];
+            let text = super::format_shift_panic(&mut buf, amount, ty);
+            assert_eq!(text, expected);
         }
     }
 

@@ -1,0 +1,7 @@
+// GIVEN an integer binding `n` and a `~true` operand
+// WHEN `~true` is used inside `n & ~true`
+// THEN it reports E0159 with no `!` help
+fn main() {
+    let n = 5
+    let _ = n & ~true
+}

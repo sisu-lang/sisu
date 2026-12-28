@@ -1,0 +1,1 @@
+sisu: panic at shift_deferred_mask_negative_u8.sisu:12:5: shift amount 8 is out of range for u8

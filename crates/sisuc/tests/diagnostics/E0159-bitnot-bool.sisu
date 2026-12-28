@@ -1,0 +1,6 @@
+// GIVEN a `bool` literal
+// WHEN `~` is applied to it outside an integer bitwise operator
+// THEN it reports E0159 with `!` help
+fn main() {
+    let _ = ~true
+}

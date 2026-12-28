@@ -332,7 +332,7 @@ fn main() {
 
 **Errors**
 
-- The place cannot be an optional, such as an `i64?`. [E0032](../diagnostics/E0032.md)
+- An optional place gives [E0032](../diagnostics/E0032.md) for arithmetic compound assignments and [E0159](../diagnostics/E0159.md) for bitwise compound assignments.
 - A compound assignment to a `char` is an error, because arithmetic does not apply to a `char`. [E0094](../diagnostics/E0094.md)
 - A bitwise compound assignment on a non-integer type is an error. [E0159](../diagnostics/E0159.md)
 
