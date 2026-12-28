@@ -5288,8 +5288,10 @@ impl Checker<'_> {
                 lhs,
                 rhs,
                 ..
-            } => self.mentions_ambiguous_method(lhs) || self.mentions_ambiguous_method(rhs),
-            K::Coalesce { rhs, .. } => self.mentions_ambiguous_method(rhs),
+            }
+            | K::Coalesce { lhs, rhs } => {
+                self.mentions_ambiguous_method(lhs) || self.mentions_ambiguous_method(rhs)
+            }
             K::Int { .. }
             | K::Float(_)
             | K::Bool(_)
@@ -5669,7 +5671,8 @@ impl Checker<'_> {
                     && self.pick_wait(rhs) == PickWait::PureWaiting
             }
             K::Coalesce { lhs, rhs } => {
-                self.is_pick_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting
+                self.pick_wait(lhs) == PickWait::PureWaiting
+                    || (self.is_pick_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting)
             }
             K::Call { args, .. } => self.call_is_pure_pick_wait(e, args),
             K::MethodCall {
@@ -5990,12 +5993,10 @@ impl Checker<'_> {
                 lhs,
                 rhs,
                 ..
-            } => (self.takes_member_mode(lhs, carried_only).is_some()
+            }
+            | K::Coalesce { lhs, rhs } => (self.takes_member_mode(lhs, carried_only).is_some()
                 && self.takes_member_mode(rhs, carried_only).is_some())
             .then_some(Expectation::Member),
-            K::Coalesce { rhs, .. } => self
-                .takes_member_mode(rhs, carried_only)
-                .map(|_| Expectation::Member),
             K::Int { .. }
             | K::Float(_)
             | K::Bool(_)

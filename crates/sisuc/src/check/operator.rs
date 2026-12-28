@@ -1812,6 +1812,21 @@ impl Checker<'_> {
         checked
     }
 
+    fn coalesce_outer_guide(&self, span: Span, expected: Expectation) -> Option<(Type, bool)> {
+        match expected {
+            Expectation::Required(want, _) => {
+                let want = self.table.resolve(want);
+                if want.holds_infer() {
+                    self.pick_guide(span)
+                } else {
+                    Some((want, false))
+                }
+            }
+            Expectation::Member | Expectation::None => self.pick_guide(span),
+            Expectation::Poisoned => None,
+        }
+    }
+
     /// `lhs ?? rhs`: `rhs` is a `T` or a `T?` beside the `T?` `lhs`, and gives the result its
     /// type, or never finishes, and the result is a `T`. A type written for an `any` result is
     /// what a default that does not join is reported against (see `leaves_written`).
@@ -1825,7 +1840,17 @@ impl Checker<'_> {
         (lhs, rhs): (&ast::Expr, &ast::Expr),
         expected: Expectation,
     ) -> Checked {
-        let mut scrutinee = self.value(lhs, Expectation::Member);
+        let lhs_guide = (!self.ambiguous_methods.is_empty())
+            .then(|| self.coalesce_outer_guide(span, expected))
+            .flatten()
+            .map(|(ty, allow)| {
+                (
+                    lhs.span,
+                    as_optional(ty),
+                    matches!(ty.kind(), TypeKind::Optional(_)) || allow,
+                )
+            });
+        let mut scrutinee = self.with_pick_guide(lhs_guide, |c| c.value(lhs, Expectation::Member));
         let head = operator_head(&self.source, [lhs.span, rhs.span], "??");
         // An open left side is a join of one member: the join of `??` takes its payload, not it.
         // A nested join's members take part, and its conflict is its own.
@@ -1919,23 +1944,12 @@ impl Checker<'_> {
                 });
                 let guide = if agreed {
                     if payload.holds_infer() {
-                        match expected {
-                            Expectation::Required(want, _)
-                                if !c.table.resolve(want).holds_infer() =>
-                            {
-                                Some(c.table.resolve(want))
-                            }
-                            Expectation::Member | Expectation::Required(..) | Expectation::None => {
-                                c.pick_guide(span).map(|(ty, _)| ty).or_else(|| {
-                                    let closed = c.table.default_open(payload);
-                                    (!closed.holds_infer()).then_some(closed)
-                                })
-                            }
-                            Expectation::Poisoned => {
+                        c.coalesce_outer_guide(span, expected)
+                            .map(|(ty, _)| ty)
+                            .or_else(|| {
                                 let closed = c.table.default_open(payload);
                                 (!closed.holds_infer()).then_some(closed)
-                            }
-                        }
+                            })
                     } else {
                         let closed = c.table.default_open(payload);
                         (!closed.holds_infer()).then_some(closed)
