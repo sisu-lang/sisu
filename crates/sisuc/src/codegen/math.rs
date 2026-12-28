@@ -147,7 +147,31 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .builder
                 .build_int_mul(x, operands[1].into_int_value(), "wmul")
                 .expect(POSITIONED),
-            _ => unreachable!("only integer math ops should reach `int_math`"),
+            MathOp::Abs
+            | MathOp::Sqrt
+            | MathOp::Floor
+            | MathOp::Ceil
+            | MathOp::Trunc
+            | MathOp::Round
+            | MathOp::Sin
+            | MathOp::Cos
+            | MathOp::Tan
+            | MathOp::Asin
+            | MathOp::Acos
+            | MathOp::Atan
+            | MathOp::Atan2
+            | MathOp::Exp
+            | MathOp::Ln
+            | MathOp::Log10
+            | MathOp::Log2
+            | MathOp::Pow
+            | MathOp::Hypot
+            | MathOp::Min
+            | MathOp::Max
+            | MathOp::Clamp
+            | MathOp::IsNan
+            | MathOp::IsFinite
+            | MathOp::IsInfinite => unreachable!("only integer math ops should reach `int_math`"),
         }
     }
 

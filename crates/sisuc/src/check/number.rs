@@ -25,7 +25,7 @@ enum ReceiverClass {
 impl ReceiverClass {
     fn matches(self, ty: Type) -> bool {
         match self {
-            ReceiverClass::Float => ty == Type::F64,
+            ReceiverClass::Float => ty.is_float(),
             ReceiverClass::AnyInt => ty.is_int(),
         }
     }

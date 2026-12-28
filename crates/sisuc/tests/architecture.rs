@@ -1049,7 +1049,7 @@ fn infer_matches_should_not_grow() {
         ("check/generic.rs", 18),
         ("check/join.rs", 3),
         ("check/join/join_report.rs", 2),
-        ("check/operator.rs", 5),
+        ("check/operator.rs", 4),
         ("conformance.rs", 4),
         ("payload_limit.rs", 1),
         ("tir.rs", 2),

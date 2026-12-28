@@ -187,82 +187,102 @@ fn nested_generic_types_and_comparisons_before_shr_should_check() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table-driven check of every invalid bitwise operand row in one test"
+)]
 fn wrong_bitwise_operand_types_should_report_expected_codes() {
     // GIVEN bindings of every integer width, bool, float, char, string, optional, any, struct, enum
     // WHEN `sisu check` reads invalid bitwise operands and syntax forms
     // THEN each reports the exact diagnostic code, primary span, and zero autofixes
     with_prelude();
-    let header = "struct S { v: i64 }\nenum E { A }\nfn g<T>(x: T) { let _ = x & x }\nfn main() {\n    let n: i64 = 5\n    let b: u8 = 1\n    let u: u64 = 1\n    let mut ok = true\n    let mut o: i64? = 1\n    let mut c = 'a'\n    let d: any Display = n\n    ";
+    let header = "struct S { v: i64 }\nenum E { A }\nfn main() {\n    let n: i64 = 5\n    let b: u8 = 1\n    let u: u64 = 1\n    let mut ok = true\n    let mut o: i64? = 1\n    let mut c = 'a'\n    let d: any Display = n\n    ";
     let rows: &[(&str, Code, (usize, usize))] = &[
-        ("let _ = true & false", Code::NoOperator, (12, 13)),
-        ("let _ = true | false", Code::NoOperator, (12, 13)),
-        ("let _ = true ^ false", Code::NoOperator, (12, 13)),
-        ("ok &= true", Code::NoOperator, (12, 5)),
-        ("let _ = ~true", Code::NoOperator, (12, 14)),
-        ("let _ = n & ~true", Code::NoOperator, (12, 18)),
-        ("if ok & n > 0 { }", Code::NoOperator, (12, 8)),
-        ("if n > 0 & ok { }", Code::NoOperator, (12, 16)),
-        ("let _m = !n", Code::Mismatch, (12, 15)),
-        ("let _m = !(n + 1)", Code::Mismatch, (12, 15)),
-        ("if !n { }", Code::Mismatch, (12, 9)),
-        ("let _m: u8 = !n", Code::Mismatch, (12, 19)),
-        ("let _ = 1.5 | 2.0", Code::NoOperator, (12, 13)),
-        ("let _ = 1 & 0.5", Code::NoOperator, (12, 17)),
-        ("let k = 1\n    let _ = k & 0.5", Code::NoOperator, (13, 17)),
-        ("let _ = 'a' & 'b'", Code::NoOperator, (12, 13)),
-        ("let _ = \"a\" | \"b\"", Code::NoOperator, (12, 13)),
-        ("let _ = n & o", Code::NoOperator, (12, 17)),
-        ("let _ = n & d", Code::NoOperator, (12, 17)),
-        ("let _ = [1] & [2]", Code::NoOperator, (12, 13)),
-        ("let _ = S(v: 1) & S(v: 2)", Code::NoOperator, (12, 13)),
-        ("let _ = E.A | E.A", Code::NoOperator, (12, 13)),
-        ("let _ = ~1.5", Code::NoOperator, (12, 14)),
-        ("let _ = 1.5 << 2", Code::NoOperator, (12, 13)),
-        ("let _ = true << 1", Code::NoOperator, (12, 13)),
-        ("o |= 1", Code::NoOperator, (12, 5)),
-        ("c |= 'b'", Code::NoOperator, (12, 5)),
-        ("let _ = n & b", Code::Mismatch, (12, 15)),
-        ("let _r: i64 = b & n", Code::Mismatch, (12, 19)),
-        ("let _ = n & u", Code::Mismatch, (12, 15)),
-        ("let _ = n << b", Code::Mismatch, (12, 18)),
-        ("let _ = n << u", Code::Mismatch, (12, 18)),
-        ("let _ = n.shift_right_zero(b)", Code::Mismatch, (12, 32)),
-        ("let _ = n.rotate_left(b)", Code::Mismatch, (12, 27)),
-        ("let _x: i8 = ~0x80", Code::IntegerDoesNotFit, (12, 19)),
+        ("let _ = true & false", Code::NoOperator, (11, 13)),
+        ("let _ = true | false", Code::NoOperator, (11, 13)),
+        ("let _ = true ^ false", Code::NoOperator, (11, 13)),
+        ("ok &= true", Code::NoOperator, (11, 5)),
+        ("let _ = ~true", Code::NoOperator, (11, 14)),
+        ("let _ = n & ~true", Code::NoOperator, (11, 18)),
+        ("if ok & n > 0 { }", Code::NoOperator, (11, 8)),
+        ("if n > 0 & ok { }", Code::NoOperator, (11, 16)),
+        ("let _m = !n", Code::Mismatch, (11, 15)),
+        ("let _m = !(n + 1)", Code::Mismatch, (11, 15)),
+        ("if !n { }", Code::Mismatch, (11, 9)),
+        ("let _m: u8 = !n", Code::Mismatch, (11, 19)),
+        ("let _ = 1.5 | 2.0", Code::NoOperator, (11, 13)),
+        ("let _ = 1 & 0.5", Code::NoOperator, (11, 17)),
+        ("let k = 1\n    let _ = k & 0.5", Code::NoOperator, (12, 17)),
+        ("let _ = 'a' & 'b'", Code::NoOperator, (11, 13)),
+        ("let _ = \"a\" | \"b\"", Code::NoOperator, (11, 13)),
+        ("let _ = n & o", Code::NoOperator, (11, 17)),
+        ("let _ = n & d", Code::NoOperator, (11, 17)),
+        ("let _ = [1] & [2]", Code::NoOperator, (11, 13)),
+        ("let _ = S(v: 1) & S(v: 2)", Code::NoOperator, (11, 13)),
+        ("let _ = E.A | E.A", Code::NoOperator, (11, 13)),
+        ("let _ = ~1.5", Code::NoOperator, (11, 14)),
+        ("let _ = 1.5 << 2", Code::NoOperator, (11, 13)),
+        ("let _ = true << 1", Code::NoOperator, (11, 13)),
+        ("o |= 1", Code::NoOperator, (11, 5)),
+        ("c |= 'b'", Code::NoOperator, (11, 5)),
+        ("let _ = n & b", Code::Mismatch, (11, 15)),
+        ("let _r: i64 = b & n", Code::Mismatch, (11, 19)),
+        ("let _ = n & u", Code::Mismatch, (11, 15)),
+        ("let _ = n << b", Code::Mismatch, (11, 18)),
+        ("let _ = n << u", Code::Mismatch, (11, 18)),
+        ("let _ = n.shift_right_zero(b)", Code::Mismatch, (11, 32)),
+        ("let _ = n.rotate_left(b)", Code::Mismatch, (11, 27)),
+        ("let _x: i8 = ~0x80", Code::IntegerDoesNotFit, (11, 19)),
         (
             "let _ = b.wrapping_add(300)",
             Code::IntegerDoesNotFit,
-            (12, 28),
+            (11, 28),
         ),
-        ("let _ = u.shift_right_zero(1)", Code::NoMember, (12, 15)),
+        ("let _ = u.shift_right_zero(1)", Code::NoMember, (11, 15)),
         (
             "let _ = u8.shift_right_zero(b, 1)",
             Code::TypeAsValue,
-            (12, 13),
+            (11, 13),
         ),
-        ("let _ = i64.count_ones(n)", Code::MathIdiom, (12, 13)),
+        ("let _ = i64.count_ones(n)", Code::MathIdiom, (11, 13)),
         (
             "let _ = math.count_ones(n)",
             Code::BindingNotFound,
-            (12, 13),
+            (11, 13),
         ),
-        ("let _ = print(\"a\") & 1", Code::NoValue, (12, 13)),
-        ("let _ = 1 & panic(\"a\")", Code::NoValue, (12, 17)),
+        ("let _ = print(\"a\") & 1", Code::NoValue, (11, 13)),
+        ("let _ = 1 & panic(\"a\")", Code::NoValue, (11, 17)),
     ];
     for &(stmt, code, pos) in rows {
         let src = format!("{header}{stmt}\n}}\n");
         let (program, ds) = checked(&src);
         assert!(program.is_none(), "stmt `{stmt}` should fail");
-        let got = shape(&src, &ds);
-        // `fn g<T>` contributes one ParamLacks error at line 3.
-        assert!(
-            got.iter()
-                .any(|&(c, p, _, fixes)| c == code && p == pos && fixes == 0),
-            "stmt `{stmt}`: expected {code:?} at {pos:?} with no autofix, got {got:?}"
-        );
+        let errs: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .cloned()
+            .collect();
+        let got = shape(&src, &errs);
+        assert_eq!(got.len(), 1, "stmt `{stmt}`: expected 1 error, got {got:?}");
+        assert_eq!(got[0].0, code, "stmt `{stmt}`: {errs:?}");
+        assert_eq!(got[0].1, pos, "stmt `{stmt}`: {errs:?}");
+        assert_eq!(got[0].3, 0, "stmt `{stmt}`: expected no autofix: {errs:?}");
     }
-    let param_src = "fn g<T>(x: T) { let _ = x & x }\nfn main() {}\n";
-    expect_one_code_no_fix("param", param_src, Code::ParamLacks, (1, 25));
+    let param_cases = [
+        ("fn g<T>(x: T) { let _ = x & x }\nfn main() {}\n", (1, 25)),
+        ("fn g<T>(x: T) { let _ = 1 << x }\nfn main() {}\n", (1, 30)),
+        (
+            "fn g<T>(x: T) { let mut n = 1\n    n <<= x }\nfn main() {}\n",
+            (2, 11),
+        ),
+        (
+            "fn g<T>(x: T) { let mut n = 1\n    n &= x }\nfn main() {}\n",
+            (2, 10),
+        ),
+    ];
+    for (param_src, pos) in param_cases {
+        expect_one_code_no_fix(param_src, param_src, Code::ParamLacks, pos);
+    }
 
     let prefix_amp = "fn main() {\n    let n = 1\n    let _p = &n\n}\n";
     let parsed = crate::parser::parse(
@@ -484,4 +504,107 @@ fn open_any_and_assoc_bitwise_operands_should_settle_or_report_e0050() {
     let unsettled =
         "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let x = mk()\n    let _ = ~x\n}\n";
     expect_one_code_no_fix("unsettled ~x", unsettled, Code::CannotInfer, (3, 13));
+}
+
+#[test]
+fn member_join_operands_in_bit_not_and_shift_should_join_or_report() {
+    // GIVEN conditional and match operands in `~` and `<<`
+    // WHEN branches disagree or settle to `u8`
+    // THEN disagreeing branches report JoinMismatch at the branch head and valid joins check clean
+    let bad = [
+        "fn main() {\n    let _ = ~(if false { 1 } else { \"a\" })\n}\n",
+        "fn main() {\n    let _ = (if false { 1 } else { \"a\" }) << 1\n}\n",
+    ];
+    for src in bad {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "{src}");
+        assert!(
+            ds.iter().any(|d| d.code() == Code::Mismatch),
+            "{src}: {ds:?}"
+        );
+    }
+    let ok = [
+        "fn main() {\n    let b: u8 = 2\n    let _ = ~(if false { 1 } else { b })\n}\n",
+        "fn main() {\n    let b: u8 = 2\n    let _ = (if false { 1 } else { b }) << 1\n}\n",
+        "fn main() {\n    let b: u8 = 2\n    let _ = ~(match true { true => 1; false => b })\n}\n",
+        "fn main() {\n    let b: u8 = 2\n    let _ = (match true { true => 1; false => b }) << 1\n}\n",
+    ];
+    for src in ok {
+        let (program, ds) = checked(src);
+        assert!(program.is_some(), "{src}: {ds:?}");
+        assert!(errors(src, &ds).is_empty(), "{src}: {ds:?}");
+    }
+}
+
+#[test]
+fn composite_open_shift_operands_should_report_e0159_without_crashing() {
+    // GIVEN composite non-integer values holding open inference variables
+    // WHEN shifted with `<<` or `<<=`
+    // THEN each reports NoOperator (E0159) or CannotInfer cleanly without crashing
+    with_prelude();
+    let header = "struct Box<T> { v: T }\nfn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    ";
+    let cases = [
+        "let _ = Some(mk()) << 1",
+        "let _ = [mk()] << 1",
+        "let _ = Box(v: mk()) << 1",
+        "let mut x = Some(mk())\n    x <<= 1",
+        "let mut x = [mk()]\n    x <<= 1",
+        "let mut x = Box(v: mk())\n    x <<= 1",
+    ];
+    for stmt in cases {
+        let src = format!("{header}{stmt}\n}}\n");
+        let (program, ds) = checked(&src);
+        assert!(program.is_none(), "{stmt}");
+        assert!(
+            ds.iter()
+                .any(|d| matches!(d.code(), Code::NoOperator | Code::CannotInfer)),
+            "{stmt}: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn parenthesized_roots_should_report_one_e0192_and_catch_rhs_compare_bracket() {
+    // GIVEN parenthesized mixed expressions and `t == 1 < 2 & b == 3`
+    // WHEN parsed and checked
+    // THEN each reports exactly one E0192 and never falls through to E0024
+    let prefix =
+        "fn main() {\n    let a = 1\n    let b = 2\n    let c = 3\n    let t = true\n    let _x = ";
+    let cases = [
+        "(a + b << 2)",
+        "((a + b << 2))",
+        "(a < b + c << 2)",
+        "t == 1 < 2 & b == 3",
+    ];
+    for expr in cases {
+        let src = format!("{prefix}{expr}\n}}\n");
+        let (program, ds) = crate::front_end::checked(&src);
+        assert!(program.is_none(), "{expr}");
+        let errs: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errs.len(), 1, "{expr}: {errs:?}");
+        assert_eq!(errs[0].code(), Code::NeedsParentheses, "{expr}: {errs:?}");
+    }
+}
+
+#[test]
+fn deferred_compound_bitwise_on_open_any_should_report_no_operator() {
+    // GIVEN local open Any bindings used in compound bitwise and shift assignments
+    // WHEN later uses settle them to `string` or `bool`
+    // THEN each reports NoOperator (E0159)
+    with_prelude();
+    let cases = [
+        "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let mut x = mk()\n    x <<= 1\n    let _s: string = x\n}\n",
+        "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let mut y = mk()\n    y &= y\n    let _b: bool = y\n}\n",
+    ];
+    for src in cases {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "{src}");
+        assert!(
+            ds.iter().any(|d| d.code() == Code::NoOperator),
+            "{src}: {ds:?}"
+        );
+    }
 }

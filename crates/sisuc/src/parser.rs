@@ -5192,6 +5192,17 @@ impl<'a> Parser<'a> {
                         return Err(err);
                     }
                     if matches!(self.peek().kind, TokenKind::EqEq | TokenKind::NotEq) {
+                        if !is_parenthesized(&rhs)
+                            && let ExprKind::Compare {
+                                operands, op_spans, ..
+                            } = &rhs.kind
+                            && let (Some(last), Some(&left_cmp)) =
+                                (operands.last(), op_spans.last())
+                            && let Some(err) =
+                                self.comparison_bracket_error(last, left_cmp, self.peek().span)
+                        {
+                            return Err(err);
+                        }
                         if let Some(err) =
                             self.comparison_bracket_error(&rhs, op_span, self.peek().span)
                         {
@@ -5432,6 +5443,9 @@ impl<'a> Parser<'a> {
     /// Checks every unparenthesized `Binary`, `Coalesce`, and `Compare` node under `expr` in one
     /// linear pass, stopping at parenthesized subexpressions that `range_expr` already checked.
     fn check_bitwise_mixes(&mut self, expr: &Expr) {
+        if is_parenthesized(expr) {
+            return;
+        }
         let mut stack = vec![expr];
         while let Some(node) = stack.pop() {
             match &node.kind {
