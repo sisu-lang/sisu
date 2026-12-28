@@ -3634,10 +3634,6 @@ impl Checker<'_> {
                 };
                 match self.join_form(form, heading, &mut member, join_expected, None) {
                     Ok(settled) => {
-                        if let Some(reported) = self.refuse_settled_valueless(slot) {
-                            failed = Some(reported);
-                            break;
-                        }
                         let _ = self.unify(target, settled);
                         if expected == Expectation::Member
                             && !needs_target

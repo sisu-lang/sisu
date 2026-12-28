@@ -8575,6 +8575,7 @@ fn id_bad<T: Show>(x: T) -> T { x }
 fn opt_none<T>(_x: i64) -> T? { None }
 fn drop_it<T>(_x: T) {}
 fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
 fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
 fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
 fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
@@ -8688,6 +8689,11 @@ const INNER_GENERIC_SETTLE_ROWS: &[(&str, &str, &str)] = &[
         "generic call whose parameter is absent from return settles late argument",
         "let _ = [to_i64(Some([s.val(), 1])), 1][0]",
         "(call S.A.val s#0)",
+    ),
+    (
+        "generic call with open integer parameter skips closed late-join settling",
+        "let _ = [to_i64_two(1, if c { let _ = take_i64(s.val()); 1 } else { 2 }), 1][0]",
+        "(call to_i64_two<i64> ",
     ),
     (
         "fst opens returned parameter while keeping unreturned parameter closed",
@@ -8852,6 +8858,11 @@ fn inner_generic_late_join_controls_should_stay_unchanged() {
             &[(Code::Mismatch, (body_line, 13))],
         ),
         (
+            "late-wrapped take_opt array-fill argument stays closed in array join, unchanged",
+            "let _ = [take_opt([if c { s.val() } else { 1 }; 2]), Some([Some(2)])][0]",
+            &[(Code::Mismatch, (body_line, 13))],
+        ),
+        (
             "bounded id_bad over Some array keeps E0154, unchanged",
             "let _ = [id_bad(Some([s.val(), 1])), Some([Some(2)])]",
             &[(Code::NotConform, (body_line, 21))],
@@ -8869,4 +8880,15 @@ fn inner_generic_late_join_controls_should_stay_unchanged() {
             expected,
         );
     }
+    let bad_ret_extra =
+        format!("{INNER_GENERIC_SETTLE_EXTRA}fn bad_ret<T>(_x: T) -> Missing {{}}\n");
+    let bad_ret_line = coalesce_lhs_pick_program(&bad_ret_extra, "")
+        .lines()
+        .count()
+        - 1;
+    codes_row(
+        "callee with missing return type reports E0001 and settles late join, unchanged",
+        &coalesce_lhs_pick_program(&bad_ret_extra, "let _ = [bad_ret(Some([s.val(), 1])), 1]"),
+        &[(Code::UnknownType, (bad_ret_line - 8, 25))],
+    );
 }
