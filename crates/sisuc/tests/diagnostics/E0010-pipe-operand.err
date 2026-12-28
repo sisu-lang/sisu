@@ -1,8 +1,0 @@
-error[E0010]: unexpected character `|`
- --> E0010-pipe-operand.sisu:2:13
-  |
-2 |     let _ = |true
-  |             ^
-
-sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0010

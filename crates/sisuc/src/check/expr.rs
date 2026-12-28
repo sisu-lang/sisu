@@ -510,7 +510,7 @@ impl Checker<'_> {
                 self.misread_unless_checked(e.span, types, &checked);
                 checked
             }
-            ExprKind::Coalesce { lhs, rhs } => self.coalesce(e.span, (lhs, rhs), expected),
+            ExprKind::Coalesce { lhs, rhs, .. } => self.coalesce(e.span, (lhs, rhs), expected),
             ExprKind::Unary { op, operand } => {
                 let (want, (operand, mismatched)) = match op {
                     UnaryOp::Neg => self.negated(e.span, operand, expected)?,
@@ -518,6 +518,18 @@ impl Checker<'_> {
                         Type::BOOL,
                         self.operand(operand, Expectation::Required(Type::BOOL, Origin::None)),
                     ),
+                    UnaryOp::BitNot => {
+                        drop(self.expr(operand, Expectation::Poisoned));
+                        let reported = self.error(DiagnosticKind::NoOperator {
+                            ty: "integer".to_string(),
+                            op: "~".to_string(),
+                            at: e.span,
+                            leaf: None,
+                            form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+                            needs: None,
+                        });
+                        return Err(Poisoned::untyped(reported));
+                    }
                 };
                 // `-` of a value that kept its E0050 keeps it, as an operator does.
                 if let Err(failed) = &operand
@@ -573,7 +585,7 @@ impl Checker<'_> {
                 lhs,
                 rhs,
             } => self.binary(e.span, (*op, *op_span), lhs, rhs, expected, (false, None)),
-            ExprKind::Compare { operands, ops } => self.compare(e.span, operands, ops),
+            ExprKind::Compare { operands, ops, .. } => self.compare(e.span, operands, ops),
             ExprKind::If {
                 cond,
                 then_block,
@@ -1236,7 +1248,13 @@ impl Checker<'_> {
 /// The operator and the type it takes, for all but `==` and `!=`.
 pub(super) fn operator(op: ast::BinaryOp) -> Option<(tir::BinaryOp, Type)> {
     Some(match op {
-        ast::BinaryOp::Eq | ast::BinaryOp::Ne => return None,
+        ast::BinaryOp::Eq
+        | ast::BinaryOp::Ne
+        | ast::BinaryOp::BitAnd
+        | ast::BinaryOp::BitOr
+        | ast::BinaryOp::BitXor
+        | ast::BinaryOp::Shl
+        | ast::BinaryOp::Shr => return None,
         ast::BinaryOp::Add => (tir::BinaryOp::Add, Type::I64),
         ast::BinaryOp::Sub => (tir::BinaryOp::Sub, Type::I64),
         ast::BinaryOp::Mul => (tir::BinaryOp::Mul, Type::I64),

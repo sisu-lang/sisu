@@ -1856,7 +1856,7 @@ impl Checker<'_> {
             .copied()
             .or_else(|| match &expr.kind {
                 K::Unary { operand, .. } => self.holds_misread(operand),
-                K::Binary { lhs, rhs, .. } | K::Coalesce { lhs, rhs } => {
+                K::Binary { lhs, rhs, .. } | K::Coalesce { lhs, rhs, .. } => {
                     self.holds_misread(lhs).or_else(|| self.holds_misread(rhs))
                 }
                 K::Compare { operands, .. } => operands.iter().find_map(|e| self.holds_misread(e)),

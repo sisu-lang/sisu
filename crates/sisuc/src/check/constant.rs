@@ -462,6 +462,9 @@ fn evaluate(
             let operand = evaluate(operand, locals)?;
             match op {
                 UnaryOp::Not => Constant::Bool(!operand.bool()),
+                UnaryOp::BitNot => {
+                    unreachable!("bitwise operators are rejected by the checker until Task 2")
+                }
                 UnaryOp::Neg => match e.ty.float_type() {
                     Some(FloatType::F64) => Constant::Float(-operand.float(), FloatType::F64),
                     Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),

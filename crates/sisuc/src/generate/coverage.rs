@@ -147,6 +147,31 @@ const EXCLUDED: &[(&str, &str)] = &[
         "tir::Node::Pattern",
         "a visitor event of `tir::Block::visit_nodes`, not an IR node variant",
     ),
+    // Task 4 adds program generator rules and removes these exclusions.
+    (
+        "ast::UnaryOp::BitNot",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "ast::BinaryOp::BitAnd",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "ast::BinaryOp::BitOr",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "ast::BinaryOp::BitXor",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "ast::BinaryOp::Shl",
+        "Task 4 adds bitwise generator coverage",
+    ),
+    (
+        "ast::BinaryOp::Shr",
+        "Task 4 adds bitwise generator coverage",
+    ),
 ];
 
 /// The receivers of the built-in methods `check/number.rs` does not list, by their typed
@@ -2054,7 +2079,7 @@ impl Walk {
         } else {
             cond
         };
-        let counted = if let ast::ExprKind::Compare { operands, ops } = &start.kind
+        let counted = if let ast::ExprKind::Compare { operands, ops, .. } = &start.kind
             && ops[..] == [ast::CompareOp::Gt]
             && int(&operands[1]) == Some(0)
         {
@@ -2629,6 +2654,11 @@ impl Walk {
             ast::BinaryOp::Mul => "ast::BinaryOp::Mul",
             ast::BinaryOp::Div => "ast::BinaryOp::Div",
             ast::BinaryOp::Rem => "ast::BinaryOp::Rem",
+            ast::BinaryOp::BitAnd => "ast::BinaryOp::BitAnd",
+            ast::BinaryOp::BitOr => "ast::BinaryOp::BitOr",
+            ast::BinaryOp::BitXor => "ast::BinaryOp::BitXor",
+            ast::BinaryOp::Shl => "ast::BinaryOp::Shl",
+            ast::BinaryOp::Shr => "ast::BinaryOp::Shr",
             ast::BinaryOp::And => "ast::BinaryOp::And",
             ast::BinaryOp::Or => "ast::BinaryOp::Or",
             ast::BinaryOp::Eq => "ast::BinaryOp::Eq",
@@ -2847,6 +2877,7 @@ impl Walk {
                 self.mark(match op {
                     ast::UnaryOp::Neg => "ast::UnaryOp::Neg",
                     ast::UnaryOp::Not => "ast::UnaryOp::Not",
+                    ast::UnaryOp::BitNot => "ast::UnaryOp::BitNot",
                 });
                 self.ast_expr(operand);
             }
@@ -2886,7 +2917,7 @@ impl Walk {
                 self.ast_expr(lhs);
                 self.ast_expr(rhs);
             }
-            ast::ExprKind::Compare { operands, ops } => {
+            ast::ExprKind::Compare { operands, ops, .. } => {
                 self.mark("ast::ExprKind::Compare");
                 for op in ops {
                     self.mark(match op {
@@ -2900,7 +2931,7 @@ impl Walk {
                     self.ast_expr(operand);
                 }
             }
-            ast::ExprKind::Coalesce { lhs, rhs } => {
+            ast::ExprKind::Coalesce { lhs, rhs, .. } => {
                 self.mark("ast::ExprKind::Coalesce");
                 if self.is_open_let_name(lhs) {
                     self.mark(OPEN_JOIN_COALESCE);
@@ -4128,6 +4159,7 @@ impl Walk {
                 self.mark(match op {
                     ast::UnaryOp::Neg => "ast::UnaryOp::Neg",
                     ast::UnaryOp::Not => "ast::UnaryOp::Not",
+                    ast::UnaryOp::BitNot => "ast::UnaryOp::BitNot",
                 });
                 self.tir_expr(operand, Parent::Other);
             }
@@ -4690,7 +4722,7 @@ fn length_guards(cond: &ast::Expr, out: &mut Vec<(String, i128)>) {
             length_guards(lhs, out);
             length_guards(rhs, out);
         }
-        ast::ExprKind::Compare { operands, ops } => {
+        ast::ExprKind::Compare { operands, ops, .. } => {
             if let ([len, bound], [ast::CompareOp::Gt]) = (&operands[..], &ops[..])
                 && let (Some(target), Some(k)) = (length_guard_target(len), int(bound))
             {

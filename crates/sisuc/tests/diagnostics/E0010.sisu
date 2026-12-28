@@ -1,4 +1,4 @@
 fn main() {
-    let ok = true & false
-    print(ok)
+    let price = 5 $ 3
+    print(price)
 }

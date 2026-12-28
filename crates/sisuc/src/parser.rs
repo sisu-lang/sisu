@@ -63,6 +63,7 @@ pub(crate) fn parse(lexed: Lexed<'_>, prelude: bool) -> Parsed {
         tokens: &tokens,
         window: &tokens,
         halves: &halves,
+        split_offset: 0,
         halved: None,
         scrutinee: None,
         pos: 0,
@@ -358,17 +359,22 @@ fn infix_op(kind: &TokenKind) -> Option<(u8, Infix)> {
         TokenKind::EqEq => (3, Infix::Binary(BinaryOp::Eq)),
         TokenKind::NotEq => (3, Infix::Binary(BinaryOp::Ne)),
         TokenKind::QuestionQuestion => (5, Infix::Coalesce),
-        TokenKind::Plus => (6, Infix::Binary(BinaryOp::Add)),
-        TokenKind::Minus => (6, Infix::Binary(BinaryOp::Sub)),
-        TokenKind::Star => (7, Infix::Binary(BinaryOp::Mul)),
-        TokenKind::Slash => (7, Infix::Binary(BinaryOp::Div)),
-        TokenKind::Percent => (7, Infix::Binary(BinaryOp::Rem)),
+        TokenKind::Amp => (6, Infix::Binary(BinaryOp::BitAnd)),
+        TokenKind::Pipe => (6, Infix::Binary(BinaryOp::BitOr)),
+        TokenKind::Caret => (6, Infix::Binary(BinaryOp::BitXor)),
+        TokenKind::Shl => (6, Infix::Binary(BinaryOp::Shl)),
+        TokenKind::Shr => (6, Infix::Binary(BinaryOp::Shr)),
+        TokenKind::Plus => (7, Infix::Binary(BinaryOp::Add)),
+        TokenKind::Minus => (7, Infix::Binary(BinaryOp::Sub)),
+        TokenKind::Star => (8, Infix::Binary(BinaryOp::Mul)),
+        TokenKind::Slash => (8, Infix::Binary(BinaryOp::Div)),
+        TokenKind::Percent => (8, Infix::Binary(BinaryOp::Rem)),
         _ => return None,
     })
 }
 
 /// The level of `**`, which binds as `*` does.
-const POWER_LEVEL: u8 = 7;
+const POWER_LEVEL: u8 = 8;
 
 /// Whether `e`, whose tokens are `tokens`, is a plain operand of a `**` that `.pow` can replace:
 /// a name, a float literal, a call, a field, a method call, an index, or anything in
@@ -538,6 +544,7 @@ fn starts_operand(kind: &TokenKind) -> bool {
                 | TokenKind::Continue
                 | TokenKind::Minus
                 | TokenKind::Bang
+                | TokenKind::Tilde
                 | TokenKind::Move
         ),
     }
@@ -695,19 +702,31 @@ struct Parser<'a> {
     /// Whether the parser reads the body of a struct, an enum or an `extend`, where `self` can be
     /// assigned in a `mut self` method. The checker reports an assignment to `self` there.
     checked_self: bool,
-    /// `tokens`, or once a type-argument list takes the `>` of a `>=` (a split), the tokens before
-    /// it. `peek` reads it with the bounds check it needs anyway, so only a split pays for one.
+    /// `tokens`, or once a type-argument list takes a `>` off a `>=`, `>>` or `>>=` (a split),
+    /// the tokens before it. `peek` reads it with the bounds check it needs anyway, so only a
+    /// split pays for one.
     window: &'a [Token],
-    /// The `=` left of each `>=`, built at the first split.
+    /// The synthetic remainder tokens left after splitting `>=`, `>>` or `>>=`, built at the
+    /// first split.
     halves: &'a OnceCell<Vec<Token>>,
-    /// The index of the `>=` whose `=` half the last `bump_past_window` took, if the token just
-    /// consumed was that half.
-    halved: Option<usize>,
+    /// How many bytes of `tokens[pos]` have been consumed by splits while `self.split()` is true.
+    split_offset: u8,
+    /// The split token index and byte offset of the remainder half taken by the last
+    /// `bump_past_window`. Set only when that token was a remainder half.
+    halved: Option<(usize, u8)>,
     /// While a `match` reads its scrutinee: the index of its first token. A jump at the end of
     /// the scrutinee that takes the body's `{` as its value reports that (`jump_value`).
     scrutinee: Option<usize>,
     /// Where the expression in each pair of parentheses so far starts (`Program::parens`).
     parens: FxHashMap<usize, usize>,
+}
+
+/// A lookahead position used by `type_args_follow`, tracking how many bytes of `tokens[at]`
+/// have been consumed by single-`>` splits (`>>`, `>>=`, `>=`).
+#[derive(Clone, Copy)]
+struct ScanCursor {
+    at: usize,
+    rem: u8,
 }
 
 /// An open loop, and whether the parser is in its header or in its body.
@@ -730,32 +749,53 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The token at `pos`, which is past `window`: the `=` left of the split `>=` there, or, once
-    /// the parser has moved past that, the token itself. `Eof` is last and never consumed, so
-    /// `pos` stays in range.
+    /// The token at `pos`, which is past `window`: the remainder left of the split `>=`, `>>` or
+    /// `>>=` there, or, once the parser has moved past that, the token itself. `Eof` is last and
+    /// never consumed, so `pos` stays in range.
     #[cold]
     fn past_window(&self) -> &'a Token {
         if !self.split() {
             return &self.tokens[self.pos];
         }
         let halves = self.halves.get_or_init(|| {
-            let ge = self.tokens.iter().filter(|t| t.kind == TokenKind::Ge);
-            ge.map(|t| Token {
-                kind: TokenKind::Eq,
-                span: Span::new(t.span.start() + 1, t.span.end()),
-            })
-            .collect()
+            let mut out = Vec::new();
+            for t in self.tokens {
+                let s = t.span.start();
+                let e = t.span.end();
+                match t.kind {
+                    TokenKind::Ge => out.push(Token {
+                        kind: TokenKind::Eq,
+                        span: Span::new(s + 1, e),
+                    }),
+                    TokenKind::Shr => out.push(Token {
+                        kind: TokenKind::Gt,
+                        span: Span::new(s + 1, e),
+                    }),
+                    TokenKind::ShrEq => {
+                        out.push(Token {
+                            kind: TokenKind::Ge,
+                            span: Span::new(s + 1, e),
+                        });
+                        out.push(Token {
+                            kind: TokenKind::Eq,
+                            span: Span::new(s + 2, e),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            out
         });
-        let start = self.tokens[self.pos].span.start() + 1;
+        let start = self.tokens[self.pos].span.start() + usize::from(self.split_offset);
         let half = halves
             .binary_search_by_key(&start, |t| t.span.start())
-            .expect("a split token should be a `>=`, which `halves` holds");
+            .expect("a split token should be a `>=`, `>>` or `>>=`, which `halves` holds");
         &halves[half]
     }
 
-    /// Whether `pos` is at a split `>=`.
+    /// Whether `pos` is at a split `>=`, `>>` or `>>=`.
     fn split(&self) -> bool {
-        self.pos == self.window.len()
+        self.pos == self.window.len() && self.split_offset > 0
     }
 
     fn bump(&mut self) -> &'a Token {
@@ -772,10 +812,12 @@ impl<'a> Parser<'a> {
     #[cold]
     fn bump_past_window(&mut self) -> &'a Token {
         let split = self.split();
+        let offset = self.split_offset;
         let token = self.past_window();
         self.window = self.tokens;
+        self.split_offset = 0;
         if token.kind != TokenKind::Eof {
-            self.halved = split.then_some(self.pos);
+            self.halved = split.then_some((self.pos, offset));
             self.pos += 1;
         }
         token
@@ -1396,10 +1438,6 @@ impl<'a> Parser<'a> {
                     trailing: false,
                 }
             }
-            TokenKind::Amp => DiagnosticKind::UnexpectedCharacter {
-                c: '&',
-                at: found.span,
-            },
             TokenKind::Int(_) => DiagnosticKind::Expected {
                 what: what.to_string(),
                 found: format!("`{}`", self.source.text(found.span)),
@@ -1628,7 +1666,10 @@ impl<'a> Parser<'a> {
         loop {
             args.push(self.child(base, &mut reach, Self::parse_type)?);
             if self.eat(&TokenKind::Comma).is_none()
-                || matches!(self.peek().kind, TokenKind::Gt | TokenKind::Ge)
+                || matches!(
+                    self.peek().kind,
+                    TokenKind::Gt | TokenKind::Ge | TokenKind::Shr | TokenKind::ShrEq
+                )
             {
                 break;
             }
@@ -1638,24 +1679,28 @@ impl<'a> Parser<'a> {
         Ok((args, Span::new(open.start(), self.consumed_end())))
     }
 
-    /// The `>` that closes a list. A `>=` closes it too, and then reads as the `=` it holds: in
-    /// `let s: Stack<i64>= x`, the `>` is the list's.
+    /// The `>` that closes a list. `>=`, `>>` and `>>=` close one list too, leaving the remainder
+    /// (`=`, `>` or `>=`) as the next token.
     fn close_angle(&mut self) -> Result<(), Diagnostic> {
         if self.eat(&TokenKind::Gt).is_some() {
             return Ok(());
         }
-        if self.at(&TokenKind::Ge) {
+        if matches!(
+            self.peek().kind,
+            TokenKind::Ge | TokenKind::Shr | TokenKind::ShrEq
+        ) {
             self.window = &self.tokens[..self.pos];
+            self.split_offset += 1;
             return Ok(());
         }
         Err(self.expected("`,` or `>`"))
     }
 
-    /// Where the text that the parser consumed ends. A `>=` that `close_angle` split counts only
-    /// as the `>` it gave to the list.
+    /// Where the text that the parser consumed ends. A `>=`, `>>` or `>>=` that `close_angle`
+    /// split counts only through the `>` it gave to the list.
     fn consumed_end(&self) -> usize {
         if self.split() {
-            // What is left of the `>=` starts where the `>` ends.
+            // What is left of the split token starts where the `>` ends.
             self.peek().span.start()
         } else {
             self.last_span().end()
@@ -1666,8 +1711,15 @@ impl<'a> Parser<'a> {
     /// from it form one by the type grammar, and a `(` or `.` follows its `>`. Anything else is a
     /// comparison. The scan builds nothing, so a failed scan leaves no diagnostic behind.
     fn type_args_follow(&self) -> bool {
-        let mut at = self.pos;
-        self.scan_list(&mut at, 0) && matches!(self.scanned(at), TokenKind::LParen | TokenKind::Dot)
+        let mut cursor = ScanCursor {
+            at: self.pos,
+            rem: 0,
+        };
+        self.scan_list(&mut cursor, 0)
+            && matches!(
+                self.scanned_kind(cursor),
+                TokenKind::LParen | TokenKind::Dot
+            )
     }
 
     /// The kind of the token at `at`, which the scan counts as visited.
@@ -1677,29 +1729,60 @@ impl<'a> Parser<'a> {
         &self.tokens[at].kind
     }
 
-    /// Scans a list from its `<` at `at` through its `>`, which `at` then follows. A list nested
-    /// deeper than `MAX_DEPTH` is none (`scan_type` stops it), and that cutoff keeps a run of
-    /// `a < a < a < …` linear: a name followed by `<` inside a list opens a nested one, so
-    /// `MAX_DEPTH + 1` scans visit a token at most.
-    fn scan_list(&self, at: &mut usize, depth: usize) -> bool {
-        *at += 1;
+    /// The kind of the token at `cursor`, respecting a pending single-`>` split.
+    fn scanned_kind(&self, cursor: ScanCursor) -> &'a TokenKind {
+        match (&self.tokens[cursor.at].kind, cursor.rem) {
+            (TokenKind::Shr, 1) => &TokenKind::Gt,
+            (TokenKind::ShrEq, 1) => &TokenKind::Ge,
+            (TokenKind::ShrEq, 2) | (TokenKind::Ge, 1) => &TokenKind::Eq,
+            _ => self.scanned(cursor.at),
+        }
+    }
+
+    /// Consumes one `>` from `cursor` (splitting `>>`, `>>=` and `>=` one byte at a time).
+    fn take_angle(&self, cursor: &mut ScanCursor) -> bool {
+        match (&self.tokens[cursor.at].kind, cursor.rem) {
+            (TokenKind::Gt, 0) => {
+                #[cfg(test)]
+                SCANNED.set(SCANNED.get() + 1);
+                cursor.at += 1;
+                true
+            }
+            (TokenKind::Shr | TokenKind::ShrEq | TokenKind::Ge, 0) => {
+                #[cfg(test)]
+                SCANNED.set(SCANNED.get() + 1);
+                cursor.rem = 1;
+                true
+            }
+            (TokenKind::Shr, 1) => {
+                cursor.at += 1;
+                cursor.rem = 0;
+                true
+            }
+            (TokenKind::ShrEq, 1) => {
+                cursor.rem = 2;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Scans a list from its `<` at `cursor` through one closing `>`. A list nested deeper than
+    /// `MAX_DEPTH` is none (`scan_type` stops it), and that cutoff keeps a run of `a < a < a < …`
+    /// linear.
+    fn scan_list(&self, cursor: &mut ScanCursor, depth: usize) -> bool {
+        cursor.at += 1;
         loop {
-            if !self.scan_type(at, depth + 1) {
+            if !self.scan_type(cursor, depth + 1) {
                 return false;
             }
-            match self.scanned(*at) {
-                TokenKind::Comma => {
-                    *at += 1;
-                    if *self.scanned(*at) == TokenKind::Gt {
-                        *at += 1;
-                        return true;
-                    }
-                }
-                TokenKind::Gt => {
-                    *at += 1;
+            if *self.scanned_kind(*cursor) == TokenKind::Comma {
+                cursor.at += 1;
+                if self.take_angle(cursor) {
                     return true;
                 }
-                _ => return false,
+            } else {
+                return self.take_angle(cursor);
             }
         }
     }
@@ -1714,30 +1797,34 @@ impl<'a> Parser<'a> {
     /// or `[type]`, then its `?` layers, each one level deep. A type in parentheses is one in an
     /// expression only when it starts with `any` or a `?` follows its `)`, since the other
     /// parentheses after a `<` are an expression's: `f(a < (b), c > (d))` is two comparisons.
-    fn scan_type(&self, at: &mut usize, mut depth: usize) -> bool {
+    fn scan_type(&self, cursor: &mut ScanCursor, mut depth: usize) -> bool {
         if depth > MAX_DEPTH {
             return false;
         }
         let mut members = 0;
         let mut interface = false;
-        match self.scanned(*at) {
+        match self.scanned_kind(*cursor) {
             TokenKind::LBracket => {
-                *at += 1;
-                if !self.scan_type(at, depth + 1) || *self.scanned(*at) != TokenKind::RBracket {
+                cursor.at += 1;
+                if !self.scan_type(cursor, depth + 1)
+                    || *self.scanned_kind(*cursor) != TokenKind::RBracket
+                {
                     return false;
                 }
-                *at += 1;
+                cursor.at += 1;
             }
             TokenKind::LParen => {
-                let any = self.scans_any(*at + 1);
-                *at += 1;
-                if !self.scan_type(at, depth + 1) || *self.scanned(*at) != TokenKind::RParen {
+                let any = self.scans_any(cursor.at + 1);
+                cursor.at += 1;
+                if !self.scan_type(cursor, depth + 1)
+                    || *self.scanned_kind(*cursor) != TokenKind::RParen
+                {
                     return false;
                 }
-                *at += 1;
+                cursor.at += 1;
                 if !any
                     && !matches!(
-                        self.scanned(*at),
+                        self.scanned_kind(*cursor),
                         TokenKind::Question | TokenKind::QuestionQuestion
                     )
                 {
@@ -1745,38 +1832,38 @@ impl<'a> Parser<'a> {
                 }
             }
             TokenKind::Ident(_) | TokenKind::SelfType => {
-                if self.scans_any(*at) {
+                if self.scans_any(cursor.at) {
                     // The interface is a level deeper, as `parse_any` counts it.
-                    *at += 1;
+                    cursor.at += 1;
                     depth += 1;
                     interface = true;
                 }
-                *at += 1;
-                if *self.scanned(*at) == TokenKind::Lt && !self.scan_list(at, depth) {
+                cursor.at += 1;
+                if *self.scanned_kind(*cursor) == TokenKind::Lt && !self.scan_list(cursor, depth) {
                     return false;
                 }
                 // Each `.Name` is a level deeper, as `parse_type` counts it.
                 while !interface
-                    && *self.scanned(*at) == TokenKind::Dot
-                    && matches!(self.scanned(*at + 1), TokenKind::Ident(_))
+                    && *self.scanned_kind(*cursor) == TokenKind::Dot
+                    && matches!(self.scanned(cursor.at + 1), TokenKind::Ident(_))
                 {
                     members += 1;
                     if depth + members > MAX_DEPTH {
                         return false;
                     }
-                    *at += 2;
+                    cursor.at += 2;
                 }
             }
             _ => return false,
         }
         let mut layers = 0;
         loop {
-            layers += match self.scanned(*at) {
+            layers += match self.scanned_kind(*cursor) {
                 TokenKind::Question => 1,
                 TokenKind::QuestionQuestion => 2,
                 _ => return depth + members + layers <= MAX_DEPTH,
             };
-            *at += 1;
+            cursor.at += 1;
         }
     }
 
@@ -1791,13 +1878,16 @@ impl<'a> Parser<'a> {
             let name = self.name("a type parameter")?;
             let bounds = self.bounds()?;
             params.push(TypeParam { name, bounds });
-            if self.eat(&TokenKind::Comma).is_none() || self.at(&TokenKind::Gt) {
+            if self.eat(&TokenKind::Comma).is_none()
+                || matches!(
+                    self.peek().kind,
+                    TokenKind::Gt | TokenKind::Ge | TokenKind::Shr | TokenKind::ShrEq
+                )
+            {
                 break;
             }
         }
-        if self.eat(&TokenKind::Gt).is_none() {
-            return Err(self.expected("`,` or `>`"));
-        }
+        self.close_angle()?;
         Ok(params)
     }
 
@@ -2044,7 +2134,13 @@ impl<'a> Parser<'a> {
             match self.tokens[at].kind {
                 TokenKind::Lt => open += 1,
                 TokenKind::Gt => {
-                    open -= 1;
+                    open = open.saturating_sub(1);
+                    if open == 0 {
+                        return Some(at + 1);
+                    }
+                }
+                TokenKind::Shr | TokenKind::ShrEq => {
+                    open = open.saturating_sub(2);
                     if open == 0 {
                         return Some(at + 1);
                     }
@@ -2664,6 +2760,7 @@ impl<'a> Parser<'a> {
             checked_self: self.checked_self,
             window: self.tokens,
             halves: self.halves,
+            split_offset: 0,
             halved: None,
             scrutinee: None,
             parens: FxHashMap::default(),
@@ -3262,6 +3359,11 @@ impl<'a> Parser<'a> {
             | TokenKind::Le
             | TokenKind::Gt
             | TokenKind::Ge
+            | TokenKind::Amp
+            | TokenKind::Pipe
+            | TokenKind::Caret
+            | TokenKind::Shl
+            | TokenKind::Shr
             | TokenKind::AndAnd
             | TokenKind::OrOr
             | TokenKind::QuestionQuestion
@@ -3627,15 +3729,14 @@ impl<'a> Parser<'a> {
             .map_or(0, |t| t.span.end())
     }
 
-    /// The span of the token just consumed: the `=` half of a `>=` that closed a list, if that
-    /// half was taken.
+    /// The span of the token just consumed: the remainder half of a split `>=`, `>>` or `>>=`,
+    /// if that half was taken.
     fn last_span(&self) -> Span {
         let last = self.pos - 1;
         let span = self.tokens[last].span;
-        if self.halved == Some(last) {
-            Span::new(span.start() + 1, span.end())
-        } else {
-            span
+        match self.halved {
+            Some((at, off)) if at == last => Span::new(span.start() + usize::from(off), span.end()),
+            _ => span,
         }
     }
 
@@ -4197,30 +4298,6 @@ impl<'a> Parser<'a> {
             },
         };
         DiagnosticKind::ForeignRange { form, at }.into()
-    }
-
-    /// A lone `|` where an operand should stand: `||` is no prefix operator, so it has no fix.
-    fn prefix_pipe(&self) -> Diagnostic {
-        let at = self.peek().span;
-        DiagnosticKind::UnexpectedCharacter { c: '|', at }.into()
-    }
-
-    /// A lone `&` or `|` after a complete operand. Logical and and logical or are `&&` and
-    /// `||`, so the report offers them, but only when an operand follows: `a & )` is no `a && )`,
-    /// and `if a & {` is no `if a && {`, because that `{` opens the body.
-    fn lone_infix(&self) -> Diagnostic {
-        let at = self.peek().span;
-        let c = if self.peek().kind == TokenKind::Amp {
-            '&'
-        } else {
-            '|'
-        };
-        // The `&` or `|` is not `Eof`, so the token after it exists.
-        if starts_operand(&self.tokens[self.pos + 1].kind) {
-            DiagnosticKind::LogicalOperatorWritten { c, at }.into()
-        } else {
-            DiagnosticKind::UnexpectedCharacter { c, at }.into()
-        }
     }
 
     /// The sub-patterns after the `(` or `{` at the next token, through `close`; the label
@@ -4886,6 +4963,11 @@ impl<'a> Parser<'a> {
             TokenKind::StarEq => Some(BinaryOp::Mul),
             TokenKind::SlashEq => Some(BinaryOp::Div),
             TokenKind::PercentEq => Some(BinaryOp::Rem),
+            TokenKind::AmpEq => Some(BinaryOp::BitAnd),
+            TokenKind::PipeEq => Some(BinaryOp::BitOr),
+            TokenKind::CaretEq => Some(BinaryOp::BitXor),
+            TokenKind::ShlEq => Some(BinaryOp::Shl),
+            TokenKind::ShrEq => Some(BinaryOp::Shr),
             _ => return Ok(StmtKind::Expr(target)),
         };
         // In the body of a struct, an enum or an `extend`, the checker reports `self = e`.
@@ -5053,6 +5135,7 @@ impl<'a> Parser<'a> {
                             rhs: rhs_box,
                         },
                         Infix::Coalesce => ExprKind::Coalesce {
+                            op_span,
                             lhs: lhs_box,
                             rhs: rhs_box,
                         },
@@ -5065,8 +5148,6 @@ impl<'a> Parser<'a> {
                     }
                     .into());
                 }
-            } else if matches!(kind, TokenKind::Amp | TokenKind::Pipe) {
-                return Err(self.lone_infix());
             } else {
                 return Ok(lhs);
             }
@@ -5188,6 +5269,7 @@ impl<'a> Parser<'a> {
         self.reach(reach)?;
         let mut operands = vec![first];
         let mut ops: Vec<CompareOp> = Vec::new();
+        let mut op_spans: Vec<Span> = Vec::new();
         while let Some(op) = compare_op(&self.peek().kind) {
             if ops
                 .first()
@@ -5198,7 +5280,7 @@ impl<'a> Parser<'a> {
                 }
                 .into());
             }
-            self.bump();
+            op_spans.push(self.bump().span);
             ops.push(op);
             self.depth = base.link();
             operands.push(self.binary(5)?);
@@ -5207,7 +5289,11 @@ impl<'a> Parser<'a> {
         self.depth = reach;
         Ok(Expr {
             span: start.to(self.last_span()),
-            kind: ExprKind::Compare { operands, ops },
+            kind: ExprKind::Compare {
+                operands,
+                ops,
+                op_spans,
+            },
         })
     }
 
@@ -5215,6 +5301,7 @@ impl<'a> Parser<'a> {
         let op = match self.peek().kind {
             TokenKind::Minus => UnaryOp::Neg,
             TokenKind::Bang => UnaryOp::Not,
+            TokenKind::Tilde => UnaryOp::BitNot,
             TokenKind::Mut => return Err(self.mut_not_argument(false)),
             TokenKind::Move => {
                 self.reach(self.depth.link())?;
@@ -5535,7 +5622,6 @@ impl<'a> Parser<'a> {
                 }
                 .into());
             }
-            TokenKind::Pipe => return Err(self.prefix_pipe()),
             _ => {
                 debug_assert!(
                     !starts_operand(&token.kind),
@@ -7710,10 +7796,8 @@ mod tests {
         }
     }
 
-    /// A lone `&` is a token for a bound's list only: anywhere else it is E0010 at the `&`. Only
-    /// an operator position can mean `&&`, so none of these rows offers a fix. The rows are an
-    /// operand, an item, a binding, a pattern, a loop, a type, a bound and an assignment, each a
-    /// different "expected" path.
+    /// `&` is a valid operator token: outside an operator position it reports E0011 (`Expected`)
+    /// with no fix. Missing right operands after `&` also report E0011.
     #[test]
     fn a_lone_amp_outside_an_operator_position_should_be_an_unexpected_character() {
         for (src, at) in [
@@ -7724,104 +7808,96 @@ mod tests {
             ("fn f(x: A & B) {}\nfn main() {}", (1, 11)),
             ("fn main() {\n    for & in [1] {}\n}", (2, 9)),
             ("fn main() {\n    match 1 { & => 1 }\n}", (2, 15)),
-            ("fn main() {\n    let a = 1\n    a &= 2\n}", (3, 7)),
             // A line start is no operator position: the line break ends the statement.
             ("fn main() {\n    let a = 1\n    & 2\n}", (3, 5)),
-            // The `{` after the `&` opens the body, so no operand follows the `&`.
-            (
-                "fn main() {\n    if a & {\n        print(1)\n    }\n}",
-                (2, 10),
-            ),
-            (
-                "fn main() {\n    while a & {\n        print(1)\n    }\n}",
-                (2, 13),
-            ),
-            (
-                "fn main() {\n    for x in [1] & {\n        print(x)\n    }\n}",
-                (2, 18),
-            ),
-            (
-                "fn main() {\n    match a & {\n        _ => 1\n    }\n}",
-                (2, 13),
-            ),
-            (
-                "fn main() {\n    if let x = a & {\n        print(x)\n    }\n}",
-                (2, 18),
-            ),
-            (
-                "fn main() {\n    if a {\n    } else if b & {\n    }\n}",
-                (3, 17),
-            ),
             // No operand follows the `&`.
-            ("fn main() {\n    print(1 & )\n}", (2, 13)),
-            ("fn main() {\n    let a = 1 &\n}", (2, 15)),
-            ("fn main() {\n    print(1 & _)\n}", (2, 13)),
-            // A literal that `&&` would not take either.
-            (
-                "fn main() {\n    print(1 & 18446744073709551616)\n}",
-                (2, 13),
-            ),
+            ("fn main() {\n    print(1 & )\n}", (2, 15)),
+            ("fn main() {\n    let a = 1 &\n}", (3, 1)),
         ] {
             let d = parse_diagnostic(src);
-            assert_eq!(d.code(), Code::UnexpectedCharacter, "{src}");
+            assert_eq!(d.code(), Code::Expected, "{src}");
             assert_eq!(line_col(src, d.span().start()), at, "{src}");
             assert_eq!(fix_edits(&d), None, "{src}");
         }
+        let d = parse_diagnostic("fn main() {\n    print(1 & _)\n}");
+        assert_eq!(d.code(), Code::UnderscoreValue);
+        assert_eq!(
+            line_col("fn main() {\n    print(1 & _)\n}", d.span().start()),
+            (2, 15)
+        );
+        assert_eq!(fix_edits(&d), None);
+        // After `&` as a binary operator, `{ ... }` parses as a block operand. The enclosing
+        // header then reports a missing body or brace (or `_` as a value).
+        for (src, code) in [
+            (
+                "fn main() {\n    if a & {\n        print(1)\n    }\n}",
+                Code::Expected,
+            ),
+            (
+                "fn main() {\n    while a & {\n        print(1)\n    }\n}",
+                Code::Expected,
+            ),
+            (
+                "fn main() {\n    for x in [1] & {\n        print(x)\n    }\n}",
+                Code::Expected,
+            ),
+            (
+                "fn main() {\n    match a & {\n        _ => 1\n    }\n}",
+                Code::UnderscoreValue,
+            ),
+            (
+                "fn main() {\n    if let x = a & {\n        print(x)\n    }\n}",
+                Code::Expected,
+            ),
+            (
+                "fn main() {\n    if a {\n    } else if b & {\n    }\n}",
+                Code::Expected,
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), code, "{src}");
+            assert_eq!(fix_edits(&d), None, "{src}");
+        }
+        // `a &= 2` and `1 & 18446744073709551616` now parse cleanly.
+        assert_eq!(
+            parsed("fn main() {\n    let a = 1\n    a &= 2\n}").diagnostics,
+            []
+        );
+        assert_eq!(
+            parsed("fn main() {\n    print(1 & 18446744073709551616)\n}").diagnostics,
+            []
+        );
     }
 
-    /// A lone `|` outside an operator position is E0010 with no fix, as a lone `&` is.
+    /// `|` is a valid operator token: outside an operator position or without a right operand it
+    /// reports E0011 (`Expected`) with no fix.
     #[test]
     fn a_lone_pipe_outside_an_operator_position_should_be_an_unexpected_character() {
         for (src, at) in [
             ("fn main() {\n    print(|a)\n}", (2, 11)),
             ("fn main() {\n    let a = |1\n}", (2, 13)),
-            ("fn main() {\n    print(1 | )\n}", (2, 13)),
+            ("fn main() {\n    print(1 | )\n}", (2, 15)),
         ] {
             let d = parse_diagnostic(src);
-            assert_eq!(d.code(), Code::UnexpectedCharacter, "{src}");
+            assert_eq!(d.code(), Code::Expected, "{src}");
             assert_eq!(line_col(src, d.span().start()), at, "{src}");
             assert_eq!(fix_edits(&d), None, "{src}");
         }
     }
 
-    /// A lone `&` or `|` after a complete operand, with an operand after it, is most likely `&&`
-    /// or `||`. The fix is unsafe, and with it applied the source parses.
+    /// `&` and `|` between two operands now parse as bitwise binary operators.
     #[test]
     fn a_lone_amp_or_pipe_between_operands_should_offer_the_logical_operator() {
-        for (src, at, edit, with) in [
-            ("fn main() {\n    print(a & b)\n}", (2, 13), (24, 25), "&&"),
-            ("fn main() {\n    print(a | b)\n}", (2, 13), (24, 25), "||"),
-            ("fn main() {\n    if a & b {}\n}", (2, 10), (21, 22), "&&"),
-            ("fn main() {\n    return a | b\n}", (2, 14), (25, 26), "||"),
-            (
-                "fn main() {\n    let c = a < b & !c\n}",
-                (2, 19),
-                (30, 31),
-                "&&",
-            ),
-            (
-                "fn main() {\n    let c = a + b | -c\n}",
-                (2, 19),
-                (30, 31),
-                "||",
-            ),
-            // The operand is on the next line: the `&` ends no statement.
-            (
-                "fn main() {\n    let c = a &\n        b\n}",
-                (2, 15),
-                (26, 27),
-                "&&",
-            ),
+        for src in [
+            "fn main() {\n    print(a & b)\n}",
+            "fn main() {\n    print(a | b)\n}",
+            "fn main() {\n    if a & b {}\n}",
+            "fn main() {\n    return a | b\n}",
+            "fn main() {\n    let c = a < b & !c\n}",
+            "fn main() {\n    let c = a + b | -c\n}",
+            "fn main() {\n    let c = a &\n        b\n}",
         ] {
-            let d = parse_diagnostic(src);
-            assert_eq!(d.code(), Code::UnexpectedCharacter, "{src}");
-            assert_eq!(line_col(src, d.span().start()), at, "{src}");
-            assert_eq!(
-                fix_edits(&d),
-                Some((false, vec![(edit.0, edit.1, with.to_string())])),
-                "{src}"
-            );
-            assert!(parsed(&apply_fix(src, &d)).diagnostics.is_empty(), "{src}");
+            assert!(parsed(src).diagnostics.is_empty(), "{src}");
         }
     }
 
@@ -8296,6 +8372,7 @@ mod tests {
             checked_self: false,
             window: &lexed.tokens,
             halves: &OnceCell::new(),
+            split_offset: 0,
             halved: None,
             scrutinee: None,
             parens: FxHashMap::default(),
@@ -10592,19 +10669,8 @@ mod tests {
             (arm("A if * => 1"), Code::Expected, (3, 14), None),
             (main("let r = 1..."), Code::ForeignRange, (2, 14), None),
             (arm("1.5 => 1"), Code::Expected, (3, 9), None),
-            (
-                main("let y = a | b"),
-                Code::UnexpectedCharacter,
-                (2, 15),
-                Some((false, main("let y = a || b"))),
-            ),
-            // `||` is no prefix operator, so a `|` that starts an operand has no fix.
-            (
-                main("let y = |true"),
-                Code::UnexpectedCharacter,
-                (2, 13),
-                None,
-            ),
+            // A `|` that starts an operand reports E0011 (`Expected`) with no fix.
+            (main("let y = |true"), Code::Expected, (2, 13), None),
             // A line that starts with `|`, `=>` or a guard's `if` continues the arm above, and
             // the fix joins it, across blank lines too, unless a comment would swallow it.
             (
@@ -13942,5 +14008,89 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn nested_generic_types_and_comparisons_before_shr_should_parse() {
+        let header = "struct Box<T> { v: T }\ninterface I<T> {}\ninterface J {}\nfn make<T>() -> T? { None }\n";
+        let ok_cases = [
+            "fn main() {\n    let b: Box<Box<i64>> = Box(v: Box(v: 1))\n}",
+            "fn main() {\n    let b: Box<Box<i64>>= Box(v: Box(v: 1))\n}",
+            "fn main() {\n    let b: Box<Box<i64,>> = Box(v: Box(v: 1))\n}",
+            "fn main() {\n    let b = make<Box<i64,>>()\n}",
+            "fn main() {\n    let b: Box<Box<Box<i64>>> = Box(v: Box(v: Box(v: 1)))\n}",
+            "fn main() {\n    let b = make<Box<i64>>()\n}",
+            "fn main() {\n    let a = 1; let b = 8; let c = 1\n    print(a < b >> (c))\n}",
+            "fn main() {\n    let a = 1; let b = 8; let c = 8; let d = 1\n    print(a < b && c >> (d) > 0)\n}",
+            "fn main() {\n    let a = 8; let b = 2\n    print(a > b)\n    print(a >> 1 > b)\n}",
+            "fn main() {\n    let x = 8 >>\n        1\n}",
+            "struct Fields {\n    b: Box<Box<i64>>\n    c: i64\n}\nfn main() {}",
+            "fn f<T: I<i64>>(x: T) {}\nfn main() {}",
+            "fn g<T: I<Box<i64>>\n& J>(x: T) {}\nfn main() {}",
+            "struct Fields {\n    b: Box<Box<i64>>; c: i64\n}\nfn main() {}",
+        ];
+        for case in ok_cases {
+            let src = format!("{header}{case}\n");
+            let p = parsed(&src);
+            let errors: Vec<_> = p
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity() == crate::Severity::Error)
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "expected no errors for:\n{src}\ngot: {errors:?}"
+            );
+        }
+        // Extra closing `>` past a list reports E0011 without underflowing.
+        for bad in [
+            "fn f<T>>(x: T) {}\nfn main() {}",
+            "extend<T>> Box<T> {}\nfn main() {}",
+        ] {
+            let src = format!("{header}{bad}\n");
+            let d = parse_diagnostic(&src);
+            assert_eq!(d.code(), Code::Expected, "{src}");
+        }
+        // A `{` on a new line after a `>>` return type reports E0004.
+        let src = format!("{header}fn make2() -> Box<Box<i64>>\n{{\n}}\nfn main() {{}}\n");
+        let d = parse_diagnostic(&src);
+        assert_eq!(d.code(), Code::BraceOnNewLine, "{src}");
+    }
+
+    #[test]
+    fn bitwise_tokens_should_integrate_with_ranges_labels_power_and_bounds() {
+        // `0..~x` parses as a range ending in `(~ x)`.
+        let p = parsed("fn main() {\n    let r = 0..~x\n}\n");
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        assert!(
+            format!("{}", p.program).contains("(.. 0 (~ x))"),
+            "got AST: {}",
+            p.program
+        );
+        // `outer: loop { break outer & 1 }` reports `LabelClash`.
+        let d =
+            parse_diagnostic("fn main() {\n    outer: loop {\n        break outer & 1\n    }\n}\n");
+        assert_eq!(d.code(), Code::LabelClash);
+        // `a + b ** c` reports `PowerOperator` with `b ** c` bound tighter than `+`.
+        let src = "fn main() {\n    let x = a + b ** c\n}\n";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::PowerOperator);
+        assert_eq!(
+            apply_fix(src, &d),
+            "fn main() {\n    let x = a + b.pow(c)\n}\n"
+        );
+        // Prefix `&` and line-start `|` report `Expected` (E0011), not `E0010`.
+        for src in [
+            "fn main() {\n    let p = &n\n}\n",
+            "fn main() {\n    | 1\n}\n",
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::Expected, "{src}");
+        }
+        // `>>=` closes two generic lists before `=`.
+        let p = parsed(
+            "struct Box<T> { v: T }\nfn main() {\n    let b: Box<Box<i64>>= Box(v: Box(v: 1))\n}\n",
+        );
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
     }
 }

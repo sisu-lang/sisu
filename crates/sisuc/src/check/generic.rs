@@ -5310,11 +5310,20 @@ impl Checker<'_> {
             | K::Range(_)
             | K::Compare { .. }
             | K::Binary {
-                op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
+                op:
+                    ast::BinaryOp::Eq
+                    | ast::BinaryOp::Ne
+                    | ast::BinaryOp::And
+                    | ast::BinaryOp::Or
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor
+                    | ast::BinaryOp::Shl
+                    | ast::BinaryOp::Shr,
                 ..
             }
             | K::Unary {
-                op: ast::UnaryOp::Not,
+                op: ast::UnaryOp::Not | ast::UnaryOp::BitNot,
                 ..
             }
             | K::If {
@@ -5538,7 +5547,9 @@ impl Checker<'_> {
                             .unwrap_or_else(|| self.is_pick_neutral(&arm.body))
                     }
                 }),
-                K::Coalesce { lhs, rhs } => self.is_pick_neutral(lhs) && self.is_pick_neutral(rhs),
+                K::Coalesce { lhs, rhs, .. } => {
+                    self.is_pick_neutral(lhs) && self.is_pick_neutral(rhs)
+                }
                 K::Call { types, args, .. } => types.is_empty() && call_neutral(self, args),
                 K::MethodCall {
                     receiver,
@@ -5678,7 +5689,7 @@ impl Checker<'_> {
                 self.pick_wait(lhs) == PickWait::PureWaiting
                     && self.pick_wait(rhs) == PickWait::PureWaiting
             }
-            K::Coalesce { lhs, rhs } => {
+            K::Coalesce { lhs, rhs, .. } => {
                 self.is_pick_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting
             }
             K::Call { args, .. } => self.call_is_pure_pick_wait(e, args),
@@ -5710,11 +5721,20 @@ impl Checker<'_> {
             | K::Range(_)
             | K::Compare { .. }
             | K::Binary {
-                op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
+                op:
+                    ast::BinaryOp::Eq
+                    | ast::BinaryOp::Ne
+                    | ast::BinaryOp::And
+                    | ast::BinaryOp::Or
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor
+                    | ast::BinaryOp::Shl
+                    | ast::BinaryOp::Shr,
                 ..
             }
             | K::Unary {
-                op: ast::UnaryOp::Not,
+                op: ast::UnaryOp::Not | ast::UnaryOp::BitNot,
                 ..
             }
             | K::If {
@@ -6040,11 +6060,20 @@ impl Checker<'_> {
             | K::Range(_)
             | K::Compare { .. }
             | K::Binary {
-                op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
+                op:
+                    ast::BinaryOp::Eq
+                    | ast::BinaryOp::Ne
+                    | ast::BinaryOp::And
+                    | ast::BinaryOp::Or
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor
+                    | ast::BinaryOp::Shl
+                    | ast::BinaryOp::Shr,
                 ..
             }
             | K::Unary {
-                op: ast::UnaryOp::Not,
+                op: ast::UnaryOp::Not | ast::UnaryOp::BitNot,
                 ..
             }
             | K::If {

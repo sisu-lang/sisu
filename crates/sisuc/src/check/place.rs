@@ -1086,6 +1086,10 @@ impl Checker<'_> {
                     .expect("a place with no type should have failed"),
             ));
         };
+        if op.is_bitwise() {
+            let err = self.bitwise_compound_stub(op, op_span, value, place.reported);
+            return Err(unit(err));
+        }
         if ty == Type::CHAR {
             let reported = self.char_compound(op_span, value);
             return Err(unit(reported));
@@ -1220,6 +1224,13 @@ impl Checker<'_> {
         (target, name): (&ast::Expr, Symbol),
         value: &ast::Expr,
     ) -> Result<tir::Stmt, Poisoned> {
+        if op.is_bitwise() {
+            let place = self.place(span, target, Change::Assign);
+            return Err(Poisoned::typed(
+                Type::UNIT,
+                self.bitwise_compound_stub(op, op_span, value, place.reported),
+            ));
+        }
         // `assign` already reports an unknown target; a synthetic read would repeat it.
         if self.lookup(name).is_none() {
             return self.assign(span, target, value);
@@ -1310,6 +1321,26 @@ impl Checker<'_> {
                 (true, Some(read)),
             )
         }
+    }
+
+    /// Reports a bitwise compound assignment with `E0159` until Task 2 implements checking.
+    fn bitwise_compound_stub(
+        &mut self,
+        op: ast::BinaryOp,
+        op_span: Span,
+        value: &ast::Expr,
+        prior: Option<Reported>,
+    ) -> Reported {
+        drop(self.expr(value, Expectation::Poisoned));
+        let reported = self.error(DiagnosticKind::NoOperator {
+            ty: "integer".to_string(),
+            op: format!("{}=", op.text()),
+            at: op_span,
+            leaf: None,
+            form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+            needs: None,
+        });
+        prior.unwrap_or(reported)
     }
 
     /// Reports the compound assignment, at its operator `op_span`, to a `char` place, and checks

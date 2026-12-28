@@ -611,13 +611,15 @@ pub(crate) enum ExprKind {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
-    /// A chain `a < b <= c`; `operands.len() == ops.len() + 1`.
+    /// A chain `a < b <= c`; `operands.len() == ops.len() + 1` and `op_spans.len() == ops.len()`.
     Compare {
         operands: Vec<Expr>,
         ops: Vec<CompareOp>,
+        op_spans: Vec<Span>,
     },
     /// `lhs ?? rhs`.
     Coalesce {
+        op_span: Span,
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
@@ -830,6 +832,7 @@ pub(crate) struct Arg {
 pub(crate) enum UnaryOp {
     Neg,
     Not,
+    BitNot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -839,6 +842,11 @@ pub(crate) enum BinaryOp {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     And,
     Or,
     Eq,
@@ -854,11 +862,24 @@ impl BinaryOp {
             BinaryOp::Mul => "*",
             BinaryOp::Div => "/",
             BinaryOp::Rem => "%",
+            BinaryOp::BitAnd => "&",
+            BinaryOp::BitOr => "|",
+            BinaryOp::BitXor => "^",
+            BinaryOp::Shl => "<<",
+            BinaryOp::Shr => ">>",
             BinaryOp::And => "&&",
             BinaryOp::Or => "||",
             BinaryOp::Eq => "==",
             BinaryOp::Ne => "!=",
         }
+    }
+
+    /// Whether `self` is a bitwise or shift operator.
+    pub(crate) fn is_bitwise(self) -> bool {
+        matches!(
+            self,
+            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr
+        )
     }
 }
 
@@ -892,6 +913,7 @@ impl fmt::Display for UnaryOp {
         f.write_str(match self {
             UnaryOp::Neg => "-",
             UnaryOp::Not => "!",
+            UnaryOp::BitNot => "~",
         })
     }
 }
@@ -1538,8 +1560,8 @@ impl fmt::Display for Expr {
             ExprKind::Unary { op, operand } => write!(f, "({op} {operand})"),
             ExprKind::Move { operand, .. } => write!(f, "(move {operand})"),
             ExprKind::Binary { op, lhs, rhs, .. } => write!(f, "({op} {lhs} {rhs})"),
-            ExprKind::Coalesce { lhs, rhs } => write!(f, "(?? {lhs} {rhs})"),
-            ExprKind::Compare { operands, ops } => {
+            ExprKind::Coalesce { lhs, rhs, .. } => write!(f, "(?? {lhs} {rhs})"),
+            ExprKind::Compare { operands, ops, .. } => {
                 // `(< a b <= c)`: the first operator leads, the rest sit between operands.
                 write!(f, "({} {} {}", ops[0], operands[0], operands[1])?;
                 for (op, operand) in ops[1..].iter().zip(&operands[2..]) {
@@ -1723,6 +1745,7 @@ mod tests {
         let cmp = expr(ExprKind::Compare {
             operands: vec![name("a"), name("b"), name("c")],
             ops: vec![CompareOp::Lt, CompareOp::Le],
+            op_spans: vec![sp(), sp()],
         });
         let is_prime = func(
             "is_prime",

@@ -72,7 +72,7 @@ codes! {
     UnexpectedClosingBracket = "E0007",
     DigitSeparator = "E0008",
     IntegerTooLarge = "E0009",
-    UnexpectedCharacter | LogicalOperatorWritten = "E0010",
+    UnexpectedCharacter = "E0010",
     Expected | JumpTakesBlock | LetTakesNoType | RangeBoundMissing = "E0011",
     Var = "E0013",
     FieldComma = "E0015",
@@ -447,9 +447,6 @@ pub(crate) enum DiagnosticKind {
     DigitOutsideBase { digit: char, radix: u32, at: Span },
     /// The character `c` at `at`, which Sisu does not use.
     UnexpectedCharacter { c: char, at: Span },
-    /// The `&` or `|` `c` at `at`, between two operands: logical and and logical or are `&&` and
-    /// `||`.
-    LogicalOperatorWritten { c: char, at: Span },
     /// The token `found` at `at`, where `what` should stand.
     Expected {
         what: String,
@@ -4063,14 +4060,6 @@ impl From<DiagnosticKind> for Diagnostic {
                     }),
                     _ => d,
                 }
-            }
-            DiagnosticKind::LogicalOperatorWritten { c, at } => {
-                let d = Diagnostic::coded(code, at, format!("unexpected character {}", shown(c)));
-                d.with_fix(match c {
-                    '&' => unsafe_fix("if you meant logical and, use `&&`", at, "&&"),
-                    '|' => unsafe_fix("if you meant logical or, use `||`", at, "||"),
-                    _ => unreachable!("a logical operator should be `&` or `|`"),
-                })
             }
             DiagnosticKind::Expected { what, found, at } => {
                 Diagnostic::coded(code, at, format!("expected {what}, found {found}"))

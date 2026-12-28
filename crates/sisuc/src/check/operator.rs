@@ -555,6 +555,19 @@ impl Checker<'_> {
         expected: Expectation,
         (compound, read): (bool, Option<Checked>),
     ) -> Checked {
+        if op.is_bitwise() {
+            drop(self.expr(lhs, Expectation::Poisoned));
+            drop(self.expr(rhs, Expectation::Poisoned));
+            let reported = self.error(DiagnosticKind::NoOperator {
+                ty: "integer".to_string(),
+                op: op.text().to_string(),
+                at: op_span,
+                leaf: None,
+                form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+                needs: None,
+            });
+            return Err(Poisoned::untyped(reported));
+        }
         let Some((tir_op, want)) = operator(op) else {
             return self.equal(span, (op == ast::BinaryOp::Ne, op_span), lhs, rhs);
         };
