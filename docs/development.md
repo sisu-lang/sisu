@@ -369,10 +369,12 @@ pass 2, and again before the whole-suite group, with
 counts of pass 1, and the old and new HEAD when HEAD moved. A commit that
 changes no Rust file does not stop the run.
 
-The script runs `cargo mutants` under `nice -n 19`, 2 mutants at a time.
-`-j` or `CARGO_MUTANTS_JOBS` sets another number. `.cargo/mutants.toml` sets
-`timeout_multiplier = 4.0` for pass 1 so CPU load during a concurrent review
-does not cause false timeouts. Pass 2 (`--pass2`) passes `--timeout 600`.
+The script runs `cargo mutants` under `nice -n 19`, 2 mutants at a time, with
+`NEXTEST_PROFILE=mutants`. `-j` or `CARGO_MUTANTS_JOBS` sets another job count.
+`.cargo/mutants.toml` sets `timeout_multiplier = 4.0` to widen cargo-mutants'
+pass-1 wait under load. `[profile.mutants]` in `.config/nextest.toml` widens
+nextest's 1-2 s per-test kills so concurrent review load does not fail the
+baseline or hide a survivor. Pass 2 (`--pass2`) passes `--timeout 600`.
 `MUTANTS_PASS2_TIMEOUT` sets another number of seconds. A `--timeout`, `-t` or
 `--timeout-multiplier` of yours replaces it.
 
@@ -410,6 +412,7 @@ opened only once the run holds the lock. Use it instead of a shell redirect,
 which would empty a running log before the second run could refuse.
 `--pass2` (or `MUTANTS_PASS2=1`) opts into pass 2 on misses or timeouts.
 `--pass1-only` (or `MUTANTS_PASS1_ONLY=1`) keeps pass 2 off and overrides `MUTANTS_PASS2=1`.
+CLI flags override the environment variables, and the last flag wins.
 
 `make test`, `make form-matrix`, `make memory-safety`, `make coverage`, `make miri`, `make fuzz`,
 `make fuzz-coverage`, `make fuzz-gaps`, `make bench`, `make compile-speed` and `make scaling`

@@ -29,6 +29,7 @@ ENV = {
         "LOG",
         "CARGO_MUTANTS_JOBS",
         "NEXTEST_TEST_THREADS",
+        "NEXTEST_PROFILE",
         "MUTANTS_PASS2_TIMEOUT",
         "MUTANTS_PASS2",
         "MUTANTS_PASS1_ONLY",
@@ -56,7 +57,7 @@ if [[ " $* " == *" --list "* ]]; then
   for ((i = 0; i < ${FAKE_LIST:-0}; i++)); do echo "mutant $i"; done
   exit "${FAKE_EXIT:-0}"
 fi
-echo "$CARGO_MUTANTS_JOBS $(nice) $NEXTEST_TEST_THREADS" >seen
+echo "$CARGO_MUTANTS_JOBS $(nice) $NEXTEST_TEST_THREADS $NEXTEST_PROFILE" >seen
 prefix=FAKE
 if [[ " $* " == *" ^"* ]]; then
   name=args2
@@ -272,6 +273,11 @@ class Mutants(unittest.TestCase):
         run = self.mutate(caught=3, timeout=1, exit=3)
         self.assertEqual(run.returncode, 0)
         self.assertFalse(self.seen("args2"))
+        self.assertIn(
+            "mutation-test: pass 1 (unit tests) missed 0 and timed out on 1; "
+            "pass 2 is off by default (pass --pass2 for the whole suite)",
+            self.log_text(),
+        )
         self.assertEqual(
             self.last_line(),
             f"mutation-test: PASS: 3 caught, 0 unviable, 0 missed, 1 timeouts (HEAD {self.head()})",
@@ -341,7 +347,10 @@ class Mutants(unittest.TestCase):
         self.rust_commit()
         self.mutate(log=False, caught=1)
         with (self.repo / "seen").open(encoding="utf-8") as f:
-            self.assertEqual(f.read().strip(), "2 19 8")
+            self.assertEqual(f.read().strip(), "2 19 8 mutants")
+        self.mutate(log=False, env={"NEXTEST_PROFILE": "ci"}, caught=1)
+        with (self.repo / "seen").open(encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "2 19 8 ci")
 
     def test_a_run_without_new_output_should_pass_and_leave_the_old_mutants_out_alone(self) -> None:
         self.rust_commit()
@@ -1164,16 +1173,56 @@ class Mutants(unittest.TestCase):
 
     def test_pass1_only_should_override_pass2_env_and_skip_pass2(self) -> None:
         self.rust_commit()
+        fail_line = (
+            f"mutation-test: FAIL: 2 caught, 0 unviable, 1 missed, 0 timeouts (HEAD {self.head()})"
+        )
         run = self.mutate("--pass1-only", env={"MUTANTS_PASS2": "1"}, caught=2, missed=1, exit=2)
         self.assertEqual(run.returncode, 1)
         self.assertFalse(self.seen("args2"))
+        self.assertFalse(self.seen("args_lib"))
         self.assertNotIn("--pass1-only", (self.repo / "args").read_text(encoding="utf-8"))
+        self.assertEqual(self.last_line(), fail_line)
 
         run = self.mutate(
             env={"MUTANTS_PASS2": "1", "MUTANTS_PASS1_ONLY": "1"}, caught=2, missed=1, exit=2
         )
         self.assertEqual(run.returncode, 1)
         self.assertFalse(self.seen("args2"))
+        self.assertFalse(self.seen("args_lib"))
+        self.assertEqual(self.last_line(), fail_line)
+
+        run = self.mutate("--pass2", "--pass1-only", caught=2, missed=1, exit=2)
+        self.assertEqual(run.returncode, 1)
+        self.assertFalse(self.seen("args2"))
+        self.assertFalse(self.seen("args_lib"))
+        self.assertEqual(self.last_line(), fail_line)
+
+        run = self.mutate(
+            "--pass2",
+            env={"MUTANTS_PASS1_ONLY": "1"},
+            caught=2,
+            missed=1,
+            exit=2,
+            pass2_caught=1,
+            pass2_missed=0,
+            pass2_exit=0,
+        )
+        self.assertEqual(run.returncode, 0)
+        self.assertTrue(self.seen("args2"))
+
+        (self.repo / "args2").unlink()
+        run = self.mutate(
+            "--pass1-only",
+            "--pass2",
+            caught=2,
+            missed=1,
+            exit=2,
+            pass2_caught=1,
+            pass2_missed=0,
+            pass2_exit=0,
+        )
+        self.assertEqual(run.returncode, 0)
+        self.assertTrue(self.seen("args2"))
 
     def test_empty_base_with_pass2_should_default_to_merge_base(self) -> None:
         subprocess.run(

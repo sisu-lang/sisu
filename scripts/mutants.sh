@@ -39,8 +39,8 @@
 # PASS needs no missed mutant; a timeout counts as caught.
 # Pass 2 waits 600 s for each mutant. MUTANTS_PASS2_TIMEOUT sets another number.
 # A --timeout, -t or --timeout-multiplier of the caller replaces it.
-# Without it, cargo mutants takes the wait from its baseline run, about 2 x 41 s in one run.
-# With 2 mutants at a time, the whole suite is slower than that.
+# Without it, cargo mutants takes the wait from its baseline run, about 2 x 41 s when the
+# multiplier was 2. With 2 mutants at a time, the whole suite was slower than that.
 # A mutant that every test passes would then time out and count as caught.
 # After 600 s, a timeout of pass 2 is a hang. Pass 1 keeps the wait from the baseline.
 # Its tests are fast.
@@ -52,6 +52,7 @@
 # A shell redirect would truncate a running log before a second run could refuse.
 # --pass2 (or MUTANTS_PASS2=1) runs pass 2 on misses or timeouts; pass 1 only is the default.
 # --pass1-only (or MUTANTS_PASS1_ONLY=1) keeps pass 2 off and overrides MUTANTS_PASS2=1.
+# CLI flags override the environment variables, and the last flag wins.
 # --status prints the pass, progress and time left of this worktree's run or another worktree's
 # lock holder. Quote that line for the time of a run: pass 1's rate says nothing about pass 2.
 #   [LOG=<file>] scripts/mutants.sh [--log <file>] [--pass2|--pass1-only] [base]
@@ -338,6 +339,7 @@ pass() {
   touch "$started"
   status=0
   TMPDIR=$run CARGO_MUTANTS_JOBS=${CARGO_MUTANTS_JOBS:-2} NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-8} \
+    NEXTEST_PROFILE=${NEXTEST_PROFILE:-mutants} \
     LLVM_SYS_231_PREFIX="$PWD/.llvm/23" nice -n 19 cargo mutants --in-diff "$diff" --output . --caught "$@" || status=$?
   tested=
   [[ mutants.out/lock.json -nt $started ]] && tested=yes
@@ -455,9 +457,7 @@ stop_if_rust_changed() {
 # Pass 2: exit 2 is a missed mutant and 3 a timeout; any other failure stops the run here.
 if [[ -z $test_args && -n $tested ]] && ((status == 2 || status == 3)) && ((missed + timeouts > 0)); then
   if [[ -z $run_pass2 ]]; then
-    if ((missed > 0)); then
-      echo "mutation-test: pass 1 (unit tests) missed $missed and timed out on $timeouts; pass 2 is off by default (pass --pass2 for the whole suite)"
-    fi
+    echo "mutation-test: pass 1 (unit tests) missed $missed and timed out on $timeouts; pass 2 is off by default (pass --pass2 for the whole suite)"
   else
     pass1="pass 1 tested $((caught + unviable + missed + timeouts)): $missed missed"
     ((timeouts == 0)) || pass1+=", $timeouts timed out"

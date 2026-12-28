@@ -249,8 +249,9 @@ right after the `Verdict:` line.
   and sample a few files rather than read them all. It fails on any
   changed line that is not the old line with those substitutions.
 - When "Focus" names a mutation-test log or a coverage result, check the
-  notes. Each contract-changing survivor, uncovered region, and missed
-  branch in changed code needs a note. Commits that Focus lists after
+  notes. Each survivor that changes output, acceptance, or complexity class
+  needs a test. Each other survivor, uncovered region, and missed branch in
+  changed code needs a note. Commits that Focus lists after
   the log were not mutated: check their tests yourself. A surviving mutant is a
   finding only when it changes output, acceptance, or complexity class; a changed
   seed-to-program mapping alone breaks none. Without a log or a result,

@@ -45,9 +45,9 @@ Choose files by risk every time, not only above 300 mutants:
 - A diff that only moves or renames code can have no file that earns a run. Record `no risk-selected files` in the ledger and skip the run.
 - Use `MUTANTS_MAX=<n>` only when the user asks for all of them.
 
-`make mutation-test` runs pass 1 (unit tests) by default. Pass `ARGS=--pass2` (or a filtered `-- -E <filter>` run) only for `mir/` and `codegen/`, where end-to-end tests matter most.
+`make mutation-test` runs pass 1 (unit tests) by default. Add `--pass2` or a quoted filtered run (`ARGS="--file <a> -- -E 'test(<name>)'"`) only for `mir/` and `codegen/`, where end-to-end tests matter most.
 
-Read pass 1 misses from the `MISSED` lines (`grep -a '^MISSED' <log>`). Add a test only when a survivor changes output, acceptance, or complexity class (`CODING_STANDARDS.md`, Tests). Otherwise record a one-line note (equivalent, redundant code, or extra linear work) and move on. Keep `review-sisu/edge-cases.md` rule 6: a survivor alone never justifies deleting code. Record one tally line in the ledger: `mutants: <gaps> gaps, <redundant> redundant, <equiv> equiv, <bugs> bugs`.
+Read pass 1 misses and timeouts from the log (`grep -aE '^(MISSED|TIMEOUT)' <log>`). Add a test only when a survivor changes output, acceptance, or complexity class (`CODING_STANDARDS.md`, Tests). Otherwise record a one-line note (equivalent, redundant code, or extra linear work) and move on. Keep `review-sisu/edge-cases.md` rule 6: a survivor alone never justifies deleting code. Record one tally line in the ledger: `mutants: <gaps> gaps, <redundant> redundant, <equiv> equiv, <bugs> bugs`.
 
 Before you commit a mutant-killing test, verify that it fails against its target mutant. Apply the mutant edit locally, run the targeted `cargo nextest` test, and restore the source byte for byte. `scripts/mutants.sh` refuses uncommitted `.rs` changes.
 
