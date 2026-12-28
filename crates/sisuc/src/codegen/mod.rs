@@ -2664,21 +2664,30 @@ mod test_mode_tests {
         exe
     }
 
-    /// GIVEN a test-only source file with one passing asserting test and one panicking test
+    /// GIVEN a test-only source file with a passing asserting test, a `panic` test, and a
+    /// divide-by-zero test
     /// WHEN compiled and linked across two codegen units with `--rc-checks` and `ASan` on Linux
-    /// THEN test 0 exits 0 with `assert_count == 1`
+    /// THEN test 0 exits 0 with `assert_count == 1` and no leaked array allocation
     /// AND test 1 exits 101 with report payload `"boom"` and no `"panic at"` prefix
+    /// AND test 2 exits 101 with report payload `"division by zero"` and no location prefix
     #[test]
     fn test_mode_build_should_run_without_main_across_split_units_with_rc_checks_and_asan() {
         let src = "\
 @test
 fn first_passes() {
-    assert(true)
+    let s = [1, 2, 3]
+    assert(s.len() == 3)
 }
 
 @test
 fn second_panics() {
     panic(\"boom\")
+}
+
+@test
+fn third_divides_by_zero() {
+    let z = 0
+    print(1 / z)
 }
 ";
         let sanitize = cfg!(target_os = "linux").then_some(Sanitizer::Address);
@@ -2721,6 +2730,59 @@ fn second_panics() {
         assert!(!panic_text.contains("panic at"), "{panic_text:?}");
         assert_eq!(cov1.len(), 2);
 
+        let (out2, (asserts2, panic2, cov2)) = run_test_case(
+            &exe,
+            &dir,
+            2,
+            sanitize
+                .map(|_| "fast_unwind_on_malloc=0:detect_stack_use_after_return=1:detect_leaks=0"),
+        );
+        assert_eq!(
+            out2.status.code(),
+            Some(101),
+            "test 2 status mismatch: {}",
+            String::from_utf8_lossy(&out2.stderr)
+        );
+        assert_eq!(asserts2, 0);
+        assert_eq!(String::from_utf8_lossy(&panic2), "division by zero");
+        assert_eq!(cov2.len(), 2);
+
         drop(fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn compile_unit_should_ignore_cov_len_in_test_mode() {
+        let src = "@test\nfn ok() { assert(true) }\n";
+        let lexed = lexer::lex(src).expect("test source should lex");
+        let parsed = parser::parse(lexed, false);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let prelude = front_end::prelude_program(front_end::PRELUDE_SOURCE);
+        let (checked, check_diags) =
+            check::check_with_mode(&parsed.program, &prelude, src, &[], CompileMode::Test);
+        assert!(check_diags.is_empty(), "{check_diags:?}");
+        let checked = checked.expect("test-only program should check in Test mode");
+        let mono = mono::instantiate_with_mode(checked, CompileMode::Test)
+            .expect("test-only program should monomorphize in Test mode");
+        let mir = mir::build_for_mode(&mono, CompileMode::Test);
+        let analyses = Analyses::new(&mono, &mir, src);
+        let unit = units::Unit::whole(mir.functions.len());
+        let machine = target_machine(OptLevel::O0).expect("host target machine");
+        let context = Context::create();
+        let module = compile_unit(
+            &context,
+            &mono,
+            &mir,
+            &analyses,
+            &unit,
+            "tests.sisu",
+            src,
+            &machine,
+            OptLevel::O0,
+            false,
+            CompileMode::Test,
+            4,
+        );
+        assert!(module.verify().is_ok(), "{}", module.print_to_string());
+        assert!(module.get_global("__sisu_cov").is_none());
     }
 }

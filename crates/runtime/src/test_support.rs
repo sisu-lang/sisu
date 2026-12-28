@@ -328,5 +328,79 @@ mod tests {
             report_path.as_deref(),
             Some(std::path::Path::new("/tmp/sisu-report.bin"))
         );
+
+        let bad_cases: [(&str, &[&str]); 10] = [
+            ("missing index", &["test_bin"]),
+            (
+                "duplicate index",
+                &[
+                    "test_bin",
+                    "--sisu-test-index",
+                    "0",
+                    "--sisu-test-index",
+                    "1",
+                ],
+            ),
+            ("negative index", &["test_bin", "--sisu-test-index", "-1"]),
+            (
+                "non-integer index",
+                &["test_bin", "--sisu-test-index", "abc"],
+            ),
+            ("missing index value", &["test_bin", "--sisu-test-index"]),
+            (
+                "duplicate report file",
+                &[
+                    "test_bin",
+                    "--sisu-test-index",
+                    "0",
+                    "--sisu-report-file",
+                    "a",
+                    "--sisu-report-file",
+                    "b",
+                ],
+            ),
+            (
+                "empty report file",
+                &[
+                    "test_bin",
+                    "--sisu-test-index",
+                    "0",
+                    "--sisu-report-file",
+                    "",
+                ],
+            ),
+            (
+                "missing report value",
+                &["test_bin", "--sisu-test-index", "0", "--sisu-report-file"],
+            ),
+            ("unknown flag", &["test_bin", "--unknown"]),
+            (
+                "trailing unknown flag",
+                &["test_bin", "--sisu-test-index", "0", "--unknown"],
+            ),
+        ];
+        for (label, args) in bad_cases {
+            let owned: Vec<CString> = args
+                .iter()
+                .map(|part| CString::new(*part).expect("argument should hold no zero byte"))
+                .collect();
+            let ptrs: Vec<*const c_char> = owned.iter().map(|s| s.as_ptr()).collect();
+            let len = i32::try_from(ptrs.len()).expect("argv length should fit in i32");
+            let parsed =
+                // SAFETY: `ptrs` holds `len` readable pointers to valid C strings.
+                unsafe { parse_c_argv(len, ptrs.as_ptr()) };
+            assert!(parsed.is_err(), "{label} should fail");
+        }
+
+        let null_entry: [*const c_char; 2] = [owned[0].as_ptr(), std::ptr::null()];
+        // SAFETY: `null_entry` has 2 slots and `parse_c_argv` checks for null before reading.
+        let null_res = unsafe { parse_c_argv(2, null_entry.as_ptr()) };
+        assert!(null_res.is_err(), "null entry should fail");
+        // SAFETY: zero `arg_count` returns before reading `argv`.
+        let zero_res = unsafe { parse_c_argv(0, std::ptr::null()) };
+        assert!(zero_res.is_err(), "zero arg_count should fail");
+        // SAFETY: negative `arg_count` returns before reading `argv`.
+        let neg_res = unsafe { parse_c_argv(-1, std::ptr::null()) };
+        assert!(neg_res.is_err(), "negative arg_count should fail");
     }
 }

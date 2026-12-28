@@ -970,3 +970,38 @@ fn assert_near_linear_at_should_fail_on_sort_unstable_by_comparisons() {
 fn assert_near_linear_at_should_fail_on_diluted_sort_unstable_by_comparisons() {
     assert_near_linear_at(32, |k| sort_comparisons(k, true) + 4 * k);
 }
+
+#[test]
+fn mir_build_should_emit_record_assert_only_in_verify_mode() {
+    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+    let cases = [
+        (tir::CompileMode::Program, "fn main() { assert(true) }", 0),
+        (
+            tir::CompileMode::Test,
+            "@test\nfn check() { assert(true) }",
+            0,
+        ),
+        (
+            tir::CompileMode::Verify,
+            "@test\nfn check() { assert(true) }",
+            1,
+        ),
+    ];
+    for (mode, src, want) in cases {
+        let parsed = crate::parser::parse_ok(src);
+        let (checked, diags) = crate::check::check_with_mode(&parsed, &prelude, src, &[], mode);
+        assert!(diags.is_empty(), "{mode:?}: {diags:?}");
+        let checked = checked.expect("source should check");
+        let mono =
+            crate::mono::instantiate_with_mode(checked, mode).expect("source should monomorphize");
+        let mir = build_for_mode(&mono, mode);
+        let count = mir
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.stmts)
+            .filter(|s| matches!(s, Statement::RecordAssert))
+            .count();
+        assert_eq!(count, want, "mode {mode:?}");
+    }
+}
