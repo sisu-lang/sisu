@@ -7540,6 +7540,8 @@ fn compiled_units_at<'ctx>(
                 &machine,
                 level,
                 false,
+                CompileMode::Program,
+                0,
             );
             if let Err(e) = module.verify() {
                 panic!("unit {}: {e}\n{}", unit.index, module.print_to_string());

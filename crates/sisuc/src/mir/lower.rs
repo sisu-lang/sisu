@@ -62,7 +62,7 @@ pub(crate) fn lower(program: &tir::Program, modes: &[Vec<bool>]) -> super::Progr
         functions: modes
             .iter()
             .enumerate()
-            .map(|(id, borrowed)| function(program, FuncId(id), borrowed, &mut written).0)
+            .map(|(id, borrowed)| function(program, FuncId(id), borrowed, &mut written, false).0)
             .collect(),
         main: None,
     }
@@ -76,6 +76,7 @@ pub(super) fn function(
     id: FuncId,
     borrowed: &[bool],
     written: &mut Written,
+    verify: bool,
 ) -> (Function, Vec<bool>, Vec<bool>) {
     let f = &program.functions[id.0];
     debug_assert_eq!(
@@ -83,7 +84,7 @@ pub(super) fn function(
         f.params.len(),
         "a function should have one flag per parameter"
     );
-    Lowering::function(program, f, borrowed, written)
+    Lowering::function(program, f, borrowed, written, verify)
 }
 
 /// What lowering an expression gave: `None` when it cannot fall through, and otherwise the
@@ -145,6 +146,8 @@ struct Lowering<'a> {
     guard: Vec<LocalId>,
     /// Whether each source local is on `guard`, so that a read asks in constant time.
     guarded: Vec<bool>,
+    /// Whether `assert` expressions emit `Statement::RecordAssert`.
+    verify: bool,
     /// The failure targets of the patterns lowered so far (`pattern.rs`).
     targets: Vec<pattern::Lazy>,
 }
@@ -235,6 +238,7 @@ impl<'a> Lowering<'a> {
         f: &'a tir::Function,
         borrowed: &'a [bool],
         written: &'a mut Written,
+        verify: bool,
     ) -> (Function, Vec<bool>, Vec<bool>) {
         let locals = f
             .locals
@@ -269,6 +273,7 @@ impl<'a> Lowering<'a> {
             owners: FxHashMap::default(),
             guard: Vec::new(),
             guarded: vec![false; f.locals.len()],
+            verify,
             targets: Vec::new(),
         };
         lowering.current = Some(lowering.new_block());
@@ -299,6 +304,7 @@ impl<'a> Lowering<'a> {
             borrowed: vec![false; f.params.len()],
             muts: f.params.iter().map(|p| f.locals[p.0].mutable).collect(),
             ret: f.ret,
+            is_test: f.test.is_some(),
             prelude: f.prelude,
             quiet: false,
             inlining: f.inlining,
@@ -1406,6 +1412,9 @@ impl<'a> Lowering<'a> {
         };
         let ok_bb = self.new_block();
         let fail_bb = self.new_block();
+        if self.verify {
+            self.push(Statement::RecordAssert);
+        }
         self.terminate(Terminator::Branch {
             cond,
             then: ok_bb,

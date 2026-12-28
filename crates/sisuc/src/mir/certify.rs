@@ -768,6 +768,7 @@ pub(super) fn statement<'a>(
             }
         }
         Statement::Free(local) => f(*local, Effect::Free, None),
+        Statement::RecordAssert => {}
     }
 }
 

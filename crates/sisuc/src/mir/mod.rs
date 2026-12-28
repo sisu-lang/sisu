@@ -115,6 +115,8 @@ pub(crate) struct Function {
     /// A `mut` parameter is never borrowed.
     pub(crate) muts: Vec<bool>,
     pub(crate) ret: Type,
+    /// Whether the function is a `@test` entry point.
+    pub(crate) is_test: bool,
     /// Whether the prelude writes the function. Codegen gives it two hidden last parameters, the
     /// location of its caller, which its panics report. They are no locals, so no pass sees them.
     pub(crate) prelude: bool,
@@ -592,6 +594,8 @@ pub(crate) enum Statement {
     },
     /// Frees a token's block, if it holds one; the block's contents were moved out.
     Free(LocalId),
+    /// Increments the runtime assertion counter in `CompileMode::Verify`.
+    RecordAssert,
 }
 
 impl Statement {
@@ -610,7 +614,8 @@ impl Statement {
             | Statement::Check(_)
             | Statement::End(_)
             | Statement::TakeApart { .. }
-            | Statement::Free(_) => false,
+            | Statement::Free(_)
+            | Statement::RecordAssert => false,
         }
     }
 }
@@ -710,8 +715,15 @@ impl Terminator {
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
 pub(crate) fn build(program: &tir::Program) -> Program {
+    build_for_mode(program, tir::CompileMode::Program)
+}
+
+/// The mir of `program` lowered for `mode`: `CompileMode::Verify` records runtime assertions, and
+/// `CompileMode::Test` / `CompileMode::Verify` allow programs with no `fn main`.
+pub(crate) fn build_for_mode(program: &tir::Program, mode: tir::CompileMode) -> Program {
     #[cfg(debug_assertions)]
     tir::assert_exit_flags(program);
+    let verify = mode == tir::CompileMode::Verify;
     let assumed = params::assumed(program);
     let mut written = Written::default();
     let (mut functions, (consulted, reuses)): (Vec<_>, (Vec<_>, Vec<_>)) = assumed
@@ -719,23 +731,24 @@ pub(crate) fn build(program: &tir::Program) -> Program {
         .enumerate()
         .map(|(id, borrowed)| {
             let (function, consulted, reuses) =
-                lower::function(program, FuncId(id), borrowed, &mut written);
+                lower::function(program, FuncId(id), borrowed, &mut written, verify);
             (function, (consulted, reuses))
         })
         .unzip();
-    let main = program
-        .functions
-        .iter()
-        .position(|f| f.name == "main")
-        .expect("the checker should reject a program without a `main` function");
-    let modes = params::infer(&functions, FuncId(main), &reuses);
+    let main = program.functions.iter().position(|f| f.name == "main");
+    assert!(
+        mode != tir::CompileMode::Program || main.is_some(),
+        "the checker should reject a program without a `main` function"
+    );
+    let modes = params::infer(&functions, main.map(FuncId), &reuses);
     for (id, consulted) in consulted.iter().enumerate() {
         if consulted
             .iter()
             .zip(&modes[id])
             .any(|(&consulted, &borrowed)| consulted && !borrowed)
         {
-            functions[id] = lower::function(program, FuncId(id), &modes[id], &mut written).0;
+            functions[id] =
+                lower::function(program, FuncId(id), &modes[id], &mut written, verify).0;
         }
     }
     params::rewrite(&mut functions, &modes);
@@ -743,10 +756,7 @@ pub(crate) fn build(program: &tir::Program) -> Program {
         modes_checked(&functions);
     }
     finish(&mut functions, program);
-    Program {
-        functions,
-        main: Some(main),
-    }
+    Program { functions, main }
 }
 
 /// The passes that follow `params::rewrite`. The first four add clobbers, so they run for every

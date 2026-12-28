@@ -293,7 +293,8 @@ fn kind<'a>(function: &Function, stmt: &'a Statement) -> Kind<'a> {
         | Statement::MakeUnique { .. }
         | Statement::Check(_)
         | Statement::End(_)
-        | Statement::TakeApart { .. } => {
+        | Statement::TakeApart { .. }
+        | Statement::RecordAssert => {
             if stmt.clobbers(function) {
                 Kind::Clobber
             } else {
@@ -396,6 +397,7 @@ fn borrowed(stmt: Statement) -> Statement {
         | Statement::Check(_)
         | Statement::End(_)
         | Statement::TakeApart { .. }
-        | Statement::Free(_) => panic!("a pair's copy or chain step should be an assignment"),
+        | Statement::Free(_)
+        | Statement::RecordAssert => panic!("a pair's copy or chain step should be an assignment"),
     }
 }

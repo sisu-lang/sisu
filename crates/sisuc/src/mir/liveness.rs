@@ -194,7 +194,8 @@ fn written(stmt: &Statement, mut f: impl FnMut(LocalId)) {
         | Statement::MakeUnique { .. }
         | Statement::Check(_)
         | Statement::End(_)
-        | Statement::Free(_) => {}
+        | Statement::Free(_)
+        | Statement::RecordAssert => {}
     }
 }
 
@@ -217,7 +218,7 @@ fn statement(stmt: &Statement, read: &mut impl FnMut(LocalId)) {
             scrutinee: local, ..
         }
         | Statement::Free(local) => read(*local),
-        Statement::ScopeRelease(_) | Statement::End(_) => {}
+        Statement::ScopeRelease(_) | Statement::End(_) | Statement::RecordAssert => {}
     }
 }
 

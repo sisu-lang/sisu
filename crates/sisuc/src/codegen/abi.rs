@@ -520,6 +520,25 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         ret: Some(Abi::Ptr),
         attrs: NOUNWIND,
     },
+    // test_support.rs
+    RuntimeFn {
+        name: "sisu_test_finish_report",
+        params: &[Abi::Ptr, Abi::I64],
+        ret: None,
+        attrs: NOUNWIND,
+    },
+    RuntimeFn {
+        name: "sisu_test_init",
+        params: &[Abi::I32, Abi::Ptr, Abi::Ptr, Abi::I64],
+        ret: Some(Abi::I64),
+        attrs: NOUNWIND,
+    },
+    RuntimeFn {
+        name: "sisu_test_record_assert",
+        params: &[],
+        ret: None,
+        attrs: NOUNWIND,
+    },
     // text.rs
     RuntimeFn {
         name: "sisu_eprint_char",

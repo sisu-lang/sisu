@@ -7,6 +7,7 @@ pub mod float;
 pub mod show;
 pub mod stack;
 pub mod stdin;
+pub mod test_support;
 pub mod text;
 
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
@@ -259,9 +260,10 @@ fn eprint_bytes(bytes: &[u8]) {
 }
 
 fn stdout_panic(error: &std::io::Error) -> ! {
-    exit_with_panic(format_args!(
-        "sisu: panic: standard output could not be written: {error}"
-    ))
+    exit_with_panic(
+        format_args!("sisu: panic: "),
+        format_args!("standard output could not be written: {error}"),
+    )
 }
 
 /// Writes out what `print` has collected; a failed write is the panic of `print_bytes`.
@@ -302,7 +304,13 @@ pub extern "C" fn sisu_flush_stdout() {
 pub unsafe extern "C" fn sisu_panic(msg: *const u8, len: usize) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
     let msg = unsafe { raw_text(msg, len) };
-    exit_with_panic(format_args!("sisu: panic at {msg}"))
+    if let Some((at, payload)) = msg.rsplit_once(": ") {
+        exit_with_panic(
+            format_args!("sisu: panic at {at}: "),
+            format_args!("{payload}"),
+        )
+    }
+    exit_with_panic(format_args!("sisu: panic at "), format_args!("{msg}"))
 }
 
 /// The `len` bytes at `msg` as text, each ill-formed sequence replaced by `U+FFFD`, for a
@@ -342,7 +350,7 @@ pub unsafe extern "C" fn sisu_panic_message(
     let at = unsafe { raw_text(at, at_len) };
     // SAFETY: the same contract gives it for the pair `msg` and `msg_len`.
     let msg = unsafe { raw_text(msg, msg_len) };
-    exit_with_panic(format_args!("sisu: panic at {at}: {msg}"))
+    exit_with_panic(format_args!("sisu: panic at {at}: "), format_args!("{msg}"))
 }
 
 /// Indents continuation lines after `\n` by 9 spaces so they align under `  left:  ` / `  right: `.
@@ -378,13 +386,17 @@ pub unsafe extern "C" fn sisu_panic_assert(
     // SAFETY: the caller upholds the `# Safety` contract above for `expr`.
     let expr = unsafe { raw_text(expr, expr_len) };
     if msg.is_null() {
-        exit_with_panic(format_args!(
-            "sisu: panic at {at}: assertion failed: {expr}"
-        ))
+        exit_with_panic(
+            format_args!("sisu: panic at {at}: "),
+            format_args!("assertion failed: {expr}"),
+        )
     }
     // SAFETY: `msg` is non-null, so the caller upholds the `# Safety` contract for `msg`.
     let msg = unsafe { raw_text(msg, msg_len) };
-    exit_with_panic(format_args!("sisu: panic at {at}: assertion failed: {msg}"))
+    exit_with_panic(
+        format_args!("sisu: panic at {at}: "),
+        format_args!("assertion failed: {msg}"),
+    )
 }
 
 /// Prints a comparison assertion failure panic to standard error and exits with code 101.
@@ -423,15 +435,17 @@ pub unsafe extern "C" fn sisu_panic_assert_cmp(
     let left = indent_after_newlines(&left);
     let right = indent_after_newlines(&right);
     if msg.is_null() {
-        exit_with_panic(format_args!(
-            "sisu: panic at {at}: assertion failed: {expr}\n  left:  {left}\n  right: {right}"
-        ))
+        exit_with_panic(
+            format_args!("sisu: panic at {at}: "),
+            format_args!("assertion failed: {expr}\n  left:  {left}\n  right: {right}"),
+        )
     }
     // SAFETY: `msg` is non-null, so the caller upholds the `# Safety` contract for `msg`.
     let msg = unsafe { raw_text(msg, msg_len) };
-    exit_with_panic(format_args!(
-        "sisu: panic at {at}: assertion failed: {msg} ({expr})\n  left:  {left}\n  right: {right}"
-    ))
+    exit_with_panic(
+        format_args!("sisu: panic at {at}: "),
+        format_args!("assertion failed: {msg} ({expr})\n  left:  {left}\n  right: {right}"),
+    )
 }
 
 /// Prints `sisu: panic at <msg>: index <index> out of bounds for length <length>` to
@@ -454,9 +468,10 @@ pub unsafe extern "C" fn sisu_panic_bounds(
 ) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
     let msg = unsafe { raw_text(msg, len) };
-    exit_with_panic(format_args!(
-        "sisu: panic at {msg}: index {index} out of bounds for length {length}"
-    ))
+    exit_with_panic(
+        format_args!("sisu: panic at {msg}: "),
+        format_args!("index {index} out of bounds for length {length}"),
+    )
 }
 
 // The `kind` of `sisu_panic_range` is a bit set. Bits 0 and 1 are the check that failed. Codegen
@@ -529,10 +544,10 @@ pub unsafe extern "C" fn sisu_panic_range(
 ) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
     let at = unsafe { raw_text(at, at_len) };
-    exit_with_panic(format_args!(
-        "sisu: panic at {at}: {}",
-        range_text(kind, start, end, len)
-    ))
+    exit_with_panic(
+        format_args!("sisu: panic at {at}: "),
+        format_args!("{}", range_text(kind, start, end, len)),
+    )
 }
 
 // `signal(2)`, declared here to avoid a dependency. `handler` is a function address or
@@ -563,11 +578,13 @@ fn flush_and_ignore_sigpipe() {
     drop(with_stdout(Stdout::flush));
 }
 
-fn exit_with_panic(message: std::fmt::Arguments<'_>) -> ! {
+fn exit_with_panic(prefix: std::fmt::Arguments<'_>, payload: std::fmt::Arguments<'_>) -> ! {
     // Earlier lines come out before the panic line.
     flush_and_ignore_sigpipe();
+    let payload_text = std::fmt::format(payload);
     // `eprintln!` panics on a failed write, which would abort before exit code 101.
-    drop(writeln!(std::io::stderr(), "{message}"));
+    drop(writeln!(std::io::stderr(), "{prefix}{payload_text}"));
+    test_support::finish_report(payload_text.as_bytes());
     std::process::exit(101)
 }
 

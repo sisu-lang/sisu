@@ -239,7 +239,8 @@ fn level_0(stmt: &Statement) -> Option<LocalId> {
         | Statement::Check(_)
         | Statement::End(_)
         | Statement::TakeApart { .. }
-        | Statement::Free(_) => None,
+        | Statement::Free(_)
+        | Statement::RecordAssert => None,
     }
 }
 
@@ -277,7 +278,10 @@ impl Walk {
                     .extend(tokens.iter().chain(bindings).map(|&(local, _)| local));
             }
             Statement::MakeUnique { .. } => self.written.extend(level_0(stmt)),
-            Statement::ScopeRelease(_) | Statement::Check(_) | Statement::End(_) => {}
+            Statement::ScopeRelease(_)
+            | Statement::Check(_)
+            | Statement::End(_)
+            | Statement::RecordAssert => {}
         }
     }
 

@@ -507,6 +507,8 @@ fn each_unit<T: Send>(
                         &machine,
                         input.level,
                         input.rc_checks,
+                        tir::CompileMode::Program,
+                        0,
                     ),
                 });
                 let done = finish(at, &module, &machine, &mut unit_timings);

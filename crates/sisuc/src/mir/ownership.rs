@@ -119,7 +119,8 @@ impl Placer<'_> {
             | Statement::ScopeRelease(_)
             | Statement::End(_)
             | Statement::TakeApart { .. }
-            | Statement::Free(_) => {}
+            | Statement::Free(_)
+            | Statement::RecordAssert => {}
         }
     }
 

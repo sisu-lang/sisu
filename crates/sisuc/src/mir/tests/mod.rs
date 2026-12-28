@@ -165,6 +165,7 @@ impl Builder {
                 borrowed: Vec::new(),
                 muts: Vec::new(),
                 ret: Type::UNIT,
+                is_test: false,
                 prelude: false,
                 inlining: tir::Inlining::Default,
                 quiet: false,

@@ -60,8 +60,8 @@ use crate::mir::{
 use crate::number;
 use crate::source::{LineIndex, Span};
 use crate::tir::{
-    ClassId, EnumId, FuncId, Inline, Inlining, InterfaceId, LocalId, Program, Stream, StructId,
-    Type, TypeArgs, TypeKind, UnaryOp,
+    ClassId, CompileMode, EnumId, FuncId, Inline, Inlining, InterfaceId, LocalId, Program, Stream,
+    StructId, Type, TypeArgs, TypeKind, UnaryOp,
 };
 
 /// An unsigned integer constant of `ty` for `index`.
@@ -238,6 +238,8 @@ pub(crate) fn compile<'ctx>(
         machine,
         level,
         rc_checks,
+        CompileMode::Program,
+        0,
     )
 }
 
@@ -326,6 +328,8 @@ pub(crate) fn compile_unit<'ctx>(
     machine: &TargetMachine,
     level: OptLevel,
     rc_checks: bool,
+    mode: CompileMode,
+    cov_len: usize,
 ) -> Module<'ctx> {
     let mut codegen = Codegen::new(
         context, program, mir, analyses, unit, path, source, machine, level, rc_checks,
@@ -342,6 +346,9 @@ pub(crate) fn compile_unit<'ctx>(
                 Type::intern(TypeKind::Class(ClassId(id), TypeArgs::NONE)),
             );
         }
+    }
+    if mode == CompileMode::Verify && cov_len > 0 {
+        codegen.declare_cov_global(cov_len);
     }
     // Declare every function first so that calls can refer to functions defined later.
     // `@inline` functions are declared callers first (`units::inline_order`).
@@ -361,7 +368,10 @@ pub(crate) fn compile_unit<'ctx>(
     }
     codegen.define_any_tables();
     if unit.index == 0 {
-        codegen.c_main();
+        match mode {
+            CompileMode::Test | CompileMode::Verify => codegen.c_test_main(cov_len),
+            CompileMode::Program | CompileMode::Check => codegen.c_main(),
+        }
     }
     codegen.define_helpers();
     codegen.module
@@ -1115,6 +1125,9 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let free = self.helper(Helper::Free, self.types[token.0]);
                 self.call(free, &[self.load_local(*token).into()]);
             }
+            Statement::RecordAssert => {
+                self.call(self.runtime("sisu_test_record_assert"), &[]);
+            }
             Statement::End(_) => {}
         }
     }
@@ -1770,6 +1783,122 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect(POSITIONED);
     }
 
+    /// Declares the shared `@__sisu_cov` coverage bitmap: unit 0 defines it as zero-initialized
+    /// hidden external in split builds (internal in single-unit builds), and other units declare
+    /// it external hidden.
+    fn declare_cov_global(&self, cov_len: usize) {
+        let count = u32::try_from(cov_len).expect("coverage bitmap length should fit in u32");
+        let array_type = self.context.i8_type().array_type(count);
+        let global = self.module.add_global(array_type, None, "__sisu_cov");
+        if self.unit.is_split() {
+            global.set_linkage(Linkage::External);
+            global.set_visibility(GlobalVisibility::Hidden);
+            if self.unit.index == 0 {
+                global.set_initializer(&array_type.const_zero());
+            }
+        } else {
+            global.set_linkage(Linkage::Internal);
+            global.set_initializer(&array_type.const_zero());
+        }
+    }
+
+    /// Emits the C `main` harness (`__sisu_test_main`) for `CompileMode::Test` and
+    /// `CompileMode::Verify`: parses test flags, dispatches to the selected `@test` function,
+    /// flushes stdout, writes the report, and runs optional RC leak checks.
+    fn c_test_main(&self, cov_len: usize) {
+        let i32_type = self.context.i32_type();
+        let i64_type = self.context.i64_type();
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let main = self.module.add_function(
+            "main",
+            i32_type.fn_type(&[i32_type.into(), ptr_type.into()], false),
+            None,
+        );
+        let entry = self.context.append_basic_block(main, "entry");
+        self.builder.position_at_end(entry);
+        let [count, strings] = [(0, "argc"), (1, "argv")].map(|(n, name)| {
+            let param = main
+                .get_nth_param(n)
+                .expect("the C `main` should take `argc` and `argv`, as declared above");
+            param.set_name(name);
+            param
+        });
+        let cov_ptr = if cov_len > 0 {
+            self.module
+                .get_global("__sisu_cov")
+                .expect("coverage global should be declared when `cov_len > 0`")
+                .as_pointer_value()
+        } else {
+            ptr_type.const_null()
+        };
+        let cov_len_val = int_const(i64_type, cov_len);
+        let index = self
+            .builder
+            .build_call(
+                self.runtime("sisu_test_init"),
+                &[
+                    count.into(),
+                    strings.into(),
+                    cov_ptr.into(),
+                    cov_len_val.into(),
+                ],
+                "test.index",
+            )
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`sisu_test_init` should return an `i64` test index")
+            .into_int_value();
+
+        let done = self.context.append_basic_block(main, "done");
+        let invalid = self.context.append_basic_block(main, "invalid");
+        let test_ids: Vec<usize> = self
+            .mir
+            .functions
+            .iter()
+            .enumerate()
+            .filter_map(|(id, f)| f.is_test.then_some(id))
+            .collect();
+        let mut cases = Vec::with_capacity(test_ids.len());
+        for (case_idx, func_id) in test_ids.into_iter().enumerate() {
+            debug_assert!(
+                self.refers_only_to_exported(FuncId(func_id)),
+                "test function `{}` is not defined in unit 0 and is not exported",
+                self.mir.functions[func_id].name
+            );
+            let bb = self
+                .context
+                .append_basic_block(main, &format!("test.{case_idx}"));
+            self.builder.position_at_end(bb);
+            self.call(self.functions[func_id], &[]);
+            self.branch_to(done);
+            cases.push((int_const(i64_type, case_idx), bb));
+        }
+
+        self.builder.position_at_end(entry);
+        self.builder
+            .build_switch(index, invalid, &cases)
+            .expect(POSITIONED);
+
+        self.builder.position_at_end(invalid);
+        self.builder
+            .build_return(Some(&i32_type.const_int(2, false)))
+            .expect(POSITIONED);
+
+        self.builder.position_at_end(done);
+        self.call(self.runtime("sisu_flush_stdout"), &[]);
+        self.call(
+            self.runtime("sisu_test_finish_report"),
+            &[ptr_type.const_null().into(), i64_type.const_zero().into()],
+        );
+        if self.rc_fault.is_some() {
+            self.call(self.runtime("sisu_rc_check_exit"), &[]);
+        }
+        self.builder
+            .build_return(Some(&i32_type.const_zero()))
+            .expect(POSITIONED);
+    }
+
     fn current_block(&self) -> BasicBlock<'ctx> {
         self.builder.get_insert_block().expect(POSITIONED)
     }
@@ -2397,3 +2526,201 @@ mod asan_tests;
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests;
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod test_mode_tests {
+    use std::fs;
+    use std::process::Command;
+
+    use inkwell::context::Context;
+
+    use super::{Analyses, OptLevel, compile_unit, object_code, optimize, target_machine, units};
+    use crate::link::{self, Linking, test_runtime};
+    use crate::tir::CompileMode;
+    use crate::{
+        Allocator, Sanitizer, check, fresh_names, front_end, lexer, mir, mono, parser, run,
+    };
+
+    fn parse_report(bytes: &[u8]) -> (u64, Vec<u8>, Vec<u8>) {
+        assert!(bytes.len() >= 28, "report too short: {} bytes", bytes.len());
+        assert_eq!(&bytes[..4], b"SSRT", "bad report magic");
+        let assert_count = u64::from_le_bytes(bytes[4..12].try_into().expect("assert_count"));
+        let panic_len = usize::try_from(u64::from_le_bytes(
+            bytes[12..20].try_into().expect("panic_len"),
+        ))
+        .expect("panic_len fits in usize");
+        let cov_len = usize::try_from(u64::from_le_bytes(
+            bytes[20..28].try_into().expect("cov_len"),
+        ))
+        .expect("cov_len fits in usize");
+        assert_eq!(bytes.len(), 28 + panic_len + cov_len, "bad report length");
+        let panic_bytes = bytes[28..28 + panic_len].to_vec();
+        let cov_bytes = bytes[28 + panic_len..].to_vec();
+        (assert_count, panic_bytes, cov_bytes)
+    }
+
+    fn run_test_case(
+        exe: &std::path::Path,
+        dir: &std::path::Path,
+        index: usize,
+        asan_options: Option<&str>,
+    ) -> (std::process::Output, (u64, Vec<u8>, Vec<u8>)) {
+        let report_path = dir.join(format!("report-{index}.bin"));
+        let mut cmd = Command::new(exe);
+        cmd.args([
+            "--sisu-test-index",
+            &index.to_string(),
+            "--sisu-report-file",
+        ])
+        .arg(&report_path)
+        .env_remove("LSAN_OPTIONS");
+        if let Some(options) = asan_options {
+            cmd.env("ASAN_OPTIONS", options);
+        }
+        let out = cmd.output().expect("test binary should run");
+        let bytes = fs::read(&report_path).expect("report file should exist");
+        (out, parse_report(&bytes))
+    }
+
+    fn build_split_test_binary(
+        src: &str,
+        dir: &std::path::Path,
+        sanitize: Option<Sanitizer>,
+    ) -> std::path::PathBuf {
+        let lexed = lexer::lex(src).expect("test source should lex");
+        let parsed = parser::parse(lexed, false);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let prelude = front_end::prelude_program(front_end::PRELUDE_SOURCE);
+        let (checked, check_diags) =
+            check::check_with_mode(&parsed.program, &prelude, src, &[], CompileMode::Verify);
+        assert!(check_diags.is_empty(), "{check_diags:?}");
+        let checked = checked.expect("test-only program should check in Verify mode");
+        let mono = mono::instantiate_with_mode(checked, CompileMode::Verify)
+            .expect("test-only program should monomorphize in Verify mode");
+        let mir = mir::build_for_mode(&mono, CompileMode::Verify);
+        let analyses = Analyses::new(&mono, &mir, src);
+        let split_units = units::split(&mir, &mono, Some(2), OptLevel::O0);
+        assert_eq!(split_units.len(), 2, "two tests should split into 2 units");
+        assert!(
+            split_units[0].exported.iter().any(|&e| e),
+            "unit 1 test function should be exported for unit 0"
+        );
+        let allocator = if sanitize.is_some() {
+            Allocator::System
+        } else {
+            Allocator::Mimalloc
+        };
+        let machine = target_machine(OptLevel::O0).expect("host target machine");
+        let mut objects = Vec::new();
+        for unit in &split_units {
+            let context = Context::create();
+            let module = compile_unit(
+                &context,
+                &mono,
+                &mir,
+                &analyses,
+                unit,
+                "tests.sisu",
+                src,
+                &machine,
+                OptLevel::O0,
+                true,
+                CompileMode::Verify,
+                2,
+            );
+            module.verify().unwrap_or_else(|e| {
+                panic!(
+                    "unit {} IR invalid: {e}\n{}",
+                    unit.index,
+                    module.print_to_string()
+                )
+            });
+            let cov = module
+                .get_global("__sisu_cov")
+                .expect("Verify mode with cov_len > 0 should declare __sisu_cov in every unit");
+            assert_eq!(
+                cov.get_initializer().is_some(),
+                unit.index == 0,
+                "only unit 0 should define __sisu_cov"
+            );
+            optimize(&module, &machine, OptLevel::O0, sanitize).expect("optimize should pass");
+            let obj = object_code(&module, &machine).expect("object emission should pass");
+            let obj_path = dir.join(format!("unit-{}.o", unit.index));
+            fs::write(&obj_path, obj.as_slice()).expect("write object");
+            objects.push(obj_path);
+        }
+        let exe = dir.join("tests");
+        link::link(
+            &objects,
+            &Linking {
+                runtime: &test_runtime(allocator),
+                output: &exe,
+                linker: None,
+                sanitize,
+            },
+        )
+        .expect("split test binary should link");
+        exe
+    }
+
+    /// GIVEN a test-only source file with one passing asserting test and one panicking test
+    /// WHEN compiled and linked across two codegen units with `--rc-checks` and `ASan` on Linux
+    /// THEN test 0 exits 0 with `assert_count == 1`
+    /// AND test 1 exits 101 with report payload `"boom"` and no `"panic at"` prefix
+    #[test]
+    fn test_mode_build_should_run_without_main_across_split_units_with_rc_checks_and_asan() {
+        let src = "\
+@test
+fn first_passes() {
+    assert(true)
+}
+
+@test
+fn second_panics() {
+    panic(\"boom\")
+}
+";
+        let sanitize = cfg!(target_os = "linux").then_some(Sanitizer::Address);
+        let dir = run::private_dir(&std::env::temp_dir(), fresh_names("-test-mode"))
+            .expect("private temp dir");
+        let exe = build_split_test_binary(src, &dir, sanitize);
+
+        let (out0, (asserts0, panic0, cov0)) = run_test_case(
+            &exe,
+            &dir,
+            0,
+            sanitize.map(|_| "fast_unwind_on_malloc=0:detect_stack_use_after_return=1"),
+        );
+        assert_eq!(
+            out0.status.code(),
+            Some(0),
+            "test 0 failed: {}",
+            String::from_utf8_lossy(&out0.stderr)
+        );
+        assert_eq!(asserts0, 1);
+        assert!(panic0.is_empty(), "unexpected panic: {panic0:?}");
+        assert_eq!(cov0.len(), 2);
+
+        let (out1, (asserts1, panic1, cov1)) = run_test_case(
+            &exe,
+            &dir,
+            1,
+            sanitize
+                .map(|_| "fast_unwind_on_malloc=0:detect_stack_use_after_return=1:detect_leaks=0"),
+        );
+        assert_eq!(
+            out1.status.code(),
+            Some(101),
+            "test 1 status mismatch: {}",
+            String::from_utf8_lossy(&out1.stderr)
+        );
+        let panic_text = String::from_utf8_lossy(&panic1);
+        assert_eq!(asserts1, 0);
+        assert_eq!(panic_text, "boom");
+        assert!(!panic_text.contains("panic at"), "{panic_text:?}");
+        assert_eq!(cov1.len(), 2);
+
+        drop(fs::remove_dir_all(&dir));
+    }
+}

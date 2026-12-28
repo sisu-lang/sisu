@@ -600,8 +600,13 @@ fn seed_counts(src: &str) -> (usize, usize, usize, Vec<bool>) {
         let borrowed = vec![true; program.functions[id].params.len()];
         SEEDED.set(0);
         DEDUPED.set(0);
-        let (_, _, reuses) =
-            lower::function(&program, FuncId(id), &borrowed, &mut Written::default());
+        let (_, _, reuses) = lower::function(
+            &program,
+            FuncId(id),
+            &borrowed,
+            &mut Written::default(),
+            false,
+        );
         (SEEDED.get(), DEDUPED.get(), COUNTERS.get(), reuses)
     })
 }
@@ -1251,7 +1256,7 @@ fn modes_after_main(g: Function) -> Vec<bool> {
     let mut main = Builder::new("main");
     main.block(vec![], ret());
     let functions = [main.finish(), g];
-    let modes = super::super::params::infer(&functions, FuncId(0), &[vec![], vec![]]);
+    let modes = super::super::params::infer(&functions, Some(FuncId(0)), &[vec![], vec![]]);
     modes[1].clone()
 }
 
