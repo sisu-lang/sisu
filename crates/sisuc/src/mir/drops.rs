@@ -404,7 +404,11 @@ fn collect(function: &Function) -> Collected {
     let borrow_root: Vec<Option<LocalId>> = (0..local_count)
         .map(|i| {
             step();
-            certify::root(function, LocalId(i)).filter(|root| precise[root.0])
+            if function.locals[i].counted {
+                certify::root(function, LocalId(i)).filter(|root| precise[root.0])
+            } else {
+                None
+            }
         })
         .collect();
 
@@ -429,7 +433,7 @@ fn collect(function: &Function) -> Collected {
                     }
                     record_mention(&mut mentions, local, block_id, at, flag);
                 }
-                if effect == Effect::AssignBorrowed {
+                if effect == Effect::AssignBorrowed && function.locals[local.0].counted {
                     has_borrow_def[local.0] = true;
                 }
                 if let Some(root) = borrow_root[local.0]

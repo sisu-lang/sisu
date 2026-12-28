@@ -221,7 +221,6 @@ fn literals_switch_on_the_value() {
     );
 }
 
-/// A binding borrows its part of the scrutinee while the test runs. The commit ends the borrow
 #[test]
 fn bindings_should_borrow_then_commit_takes_apart() {
     // GIVEN an owned `match` whose `Full` arm takes the scrutinee apart and whose `Empty` arm

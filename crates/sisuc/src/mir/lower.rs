@@ -1267,9 +1267,6 @@ impl<'a> Lowering<'a> {
                 ArgPrelude::Temp(t) => *t,
             };
             self.locals[t0.0].scope = self.here();
-            if self.tracks_scope(t0) {
-                self.scope.push((t0, false));
-            }
             temps[0] = ArgPrelude::Temp(t0);
         }
         Some(temps)
@@ -3403,9 +3400,6 @@ impl<'a> Lowering<'a> {
             );
             let item_dest = valued(item_ty).then_some(item);
             self.into(&item_expr, item_dest)?;
-            if self.tracks_scope(item) {
-                self.scope.push((item, false));
-            }
         }
         self.push(Statement::Assign {
             dest: Some(counter),

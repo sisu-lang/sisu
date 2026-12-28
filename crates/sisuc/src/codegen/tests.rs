@@ -3739,8 +3739,14 @@ fn conditional_release_should_keep_the_null_store() {
     .print_to_string()
     .to_string();
     let body = function_body(&ir, "@sisu.f(");
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let param = parameters(body)
+        .into_iter()
+        .find(|token| !token.starts_with("%sisu."))
+        .unwrap_or_else(|| panic!("no parameter in\n{body}"));
+    let slot = slot_of_built(&lines, param);
     assert!(
-        body.contains("store %sisu.Owned zeroinitializer, ptr %xs, align 8"),
+        body.contains(&format!("store %sisu.Owned zeroinitializer, ptr {slot},")),
         "{body}"
     );
 }

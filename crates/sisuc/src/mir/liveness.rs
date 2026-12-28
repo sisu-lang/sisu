@@ -155,6 +155,7 @@ pub(super) fn walk(
         for (at, stmt) in block.stmts.iter().enumerate() {
             statement(stmt, &mut |local| note(at, local, true));
             if let Statement::End(local) = stmt
+                && function.locals[local.0].counted
                 && let Some(root) = super::certify::root(function, *local)
             {
                 note(at, root, true);

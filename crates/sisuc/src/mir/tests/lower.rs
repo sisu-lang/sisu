@@ -930,7 +930,6 @@ fn lowering_should_walk_the_body_once_for_pins() {
     });
 }
 
-/// `break` and `continue` scope-release the locals the loop's body declared, and only those:
 #[test]
 fn loop_exits_should_release_the_body_locals() {
     // GIVEN a loop with move-only outer and body locals exiting via break and continue.

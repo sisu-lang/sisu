@@ -756,14 +756,12 @@ impl Lowering<'_> {
         }
         self.move_or_walk(temp, pattern, place, ty, &copied, or_tried);
         self.push(Statement::ScopeRelease(temp));
-        if self.tracks_scope(temp) {
-            let popped = self.scope.pop();
-            debug_assert_eq!(
-                popped,
-                Some((temp, false)),
-                "`temp` should top the scope stack"
-            );
-        }
+        let popped = self.scope.pop();
+        debug_assert_eq!(
+            popped,
+            Some((temp, false)),
+            "`temp` should top the scope stack"
+        );
         for &binding in bindings {
             if self.tracks_scope(binding) {
                 self.scope.push((binding, false));
