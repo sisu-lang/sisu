@@ -77,20 +77,17 @@ done
 # The lexer in Sisu, which the benchmark runs on a fixed input.
 build selfhost_lexer selfhost/lexer.sisu "$out/selfhost_lexer/main"
 
-# step0 returns its argument. stepi adds 1 through an array, a class and an
-# optional chain, and 0 through constants, an enum, f64 methods, a string built
-# with += and format specs, while let, u8 and char, a generic function,
-# class and enum, each instantiated twice, a match on a prelude Result,
-# an i64?? that two ?? peel to 0, an interface with an associated type that
-# a class conforms to in its declaration and another in `extend` blocks, a
-# bound with &, and a call through each bound, a bounded `largest` over
-# numbers and over a class with a written `Eq` and `Ord`, `==` on an array of
-# such classes, `is` on a class through a bound `T: AnyObject`, a call through the table of an
-# `any Tag` array that holds two classes and an enum in a box, and the text of an array,
-# an enum and an interpolated array, which add 0, and a `dbg` of a class in a
-# branch that never runs;
-# then it calls step(i-1).
-# main prints step(N-1)(0) = N-1. Not fi: f64 is a built-in type.
+# step0 returns its argument. Each stepi adds 1 through an array, a struct and an
+# optional chain. It adds 0 through constants, an enum, f64 methods, string +=,
+# format specs, while let, u8 and char. It checks a generic function, struct and
+# enum, each instantiated twice. It matches on Result and peels nested optionals.
+# It checks an interface with an associated type, struct and `extend`
+# conformances, and `&` bounds. It checks a bounded `largest` over numbers and
+# over a struct with written `Eq` and `Ord`, plus `==` on its array. It calls
+# through an `any Tag` array of two structs and an enum, formats arrays and
+# enums, and keeps a dead `dbg` call. Then it calls step(i-1), so main prints
+# step(N-1)(0) = N-1.
+# Not fi: f64 is a built-in type.
 large_input() {
     local sections=$1 dir=$2
 {
@@ -111,7 +108,7 @@ enum Shape$i {
     fn is_dot(self) -> bool { self == Shape$i.Dot }
 }
 
-class C$i {
+struct C$i {
     v: i64
     _label: string
 
@@ -122,7 +119,7 @@ fn pick$i<T>(xs: [T], fallback: T) -> T {
     if xs.len() > 0 { xs[0] } else { fallback }
 }
 
-class Pair$i<A, B> {
+struct Pair$i<A, B> {
     a: A
     b: B
 
@@ -151,7 +148,7 @@ interface Tag$i {
     fn tag(self) -> i64
 }
 
-class Dial$i: Gauge$i, Tag$i {
+struct Dial$i: Gauge$i, Tag$i {
     type Unit = i64
     n: i64
 
@@ -160,7 +157,7 @@ class Dial$i: Gauge$i, Tag$i {
     fn tag(self) -> i64 { 1 }
 }
 
-class Bar$i {
+struct Bar$i {
     n: i64
 }
 
@@ -197,7 +194,7 @@ fn parse$i(k: i64) -> Result<i64, string> {
     if k > 0 { Result.Ok(k) } else { Result.Err("none") }
 }
 
-class Disc$i: Eq, Ord {
+struct Disc$i: Eq, Ord {
     r: i64
 
     fn eq(self, other: Self) -> bool { self.r == other.r }
@@ -215,8 +212,6 @@ fn largest$i<T: Ord>(xs: [T]) -> T? {
     }
     best
 }
-
-fn same$i<T: AnyObject>(a: T, b: T) -> bool { a is b }
 
 fn step$i(x: i64) -> i64 {
     let xs = [x, K$i, 1]
@@ -252,8 +247,6 @@ fn step$i(x: i64) -> i64 {
     let kept = if [Disc$i(r: top)] == [Disc$i(r: 0)] { 0 } else { 1 }
     let row: Row$i = [x, 1]
     let rowed = row[1] - 1
-    let alias = Bar$i(n: K$i)
-    let same = if same$i(alias, alias) { 0 } else { 1 }
     let marks: [any Tag$i] = [Dial$i(n: K$i), Bar$i(n: K$i), Beam$i.Wide(K$i)]
     let mut tagged = 0
     for m in marks { tagged += m.tag() }
@@ -262,7 +255,7 @@ fn step$i(x: i64) -> i64 {
     if shown < 0 {
         let _ = dbg(q)
     }
-    let generic = t.size() + u.size() - 3 + q.b - K$i + parsed + peeled + gauge + top + kept + same + rowed + tagged - 3 + (if shown > 0 { 0 } else { 1 })
+    let generic = t.size() + u.size() - 3 + q.b - K$i + parsed + peeled + gauge + top + kept + rowed + tagged - 3 + (if shown > 0 { 0 } else { 1 })
     step$((i - 1))(x + (c?.get() ?? 0) + zero + generic)
 }
 SISU
