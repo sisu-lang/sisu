@@ -44,6 +44,7 @@ are GitHub issues.
 | `--sanitize address` works on macOS through compiler-rt: `sisu` runs the pass and links `libclang_rt.asan` itself, and does not leave the link to `cc`. Today the flag is a usage error on macOS, because the link of Apple's `cc` stops at `Undefined symbols: ___asan_version_mismatch_check_v8`. | 2026-11-09 | none; `docs/development.md` says the flag works only on Linux, which stays true until this is built | A follow-up to `--sanitize address` |
 | `T \| E` is `Result<T, E: Error>`; the parser keeps the chain, the checker rejects a second error type (ADR 0051). | 2026-11-14 | none | Milestone 12 stage 2 |
 | `read_file` and `write_file` return results, while the standard streams still panic (ADR 0051, and the note in ADR 0009). | 2026-11-14 | none | Milestone 12 stage 4 |
+| `Result.context` has one form: `string` before closures exist, replaced by `() -> string` once closures land (ADR 0051). | 2026-12-28 | none | Milestone 9 (or Milestone 12 stage 5 if closures land first) |
 
 ## Debt
 

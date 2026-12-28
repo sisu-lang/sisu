@@ -192,7 +192,7 @@ $ curl -fsSLO https://github.com/sisu-lang/sisu/releases/latest/download/welcome
 $ sisu run welcome.sisu
 {{text programs/run/welcome.out}}</pre></figure>
     </div>
-    <!-- source: README.md (Install), install.sh (the supported systems), site/programs/run/welcome.out -->
+    <!-- source: README.md (Getting Started), install.sh (the supported systems), site/programs/run/welcome.out -->
   </div></section>
 
   <section class="s" aria-labelledby="h-stand"><div class="w">
@@ -209,16 +209,16 @@ $ sisu run welcome.sisu
   </div></section>
 
   <section class="s tint" aria-labelledby="h-values"><div class="w">
-    <div class="s-h"><h2 id="h-values">What Sisu values, in order</h2><p>When two values pull apart, the higher one wins. Simplicity ranks above readability because people and AI agents now write and verify code together. Special cases cause their mistakes.</p></div>
+    <div class="s-h"><h2 id="h-values">What Sisu values, in order</h2><p>When two values pull apart, the higher one wins. Verifiability ranks above simplicity because people and coding agents write and review code together.</p></div>
     <ol class="values">
-      <li><b>Correctness</b><p>Wrong programs are hard to write. Mistakes are caught at compile time where possible, never silently ignored.</p></li>
-      <li><b>Simplicity</b><p>Few concepts, rules without special cases, one obvious way, every effect visible where it happens.</p></li>
-      <li><b>Readability</b><p>Code that reads top to bottom. Compiler errors in plain words.</p></li>
-      <li><b>Performance</b><p>Native LLVM code with predictable memory. Optimizations never change what a program means.</p></li>
+      <li><b>Correctness</b><p>A program never gives a silent wrong answer. There is no null and no implicit numeric conversion.</p></li>
+      <li><b>Verifiability</b><p>A reader can judge a line from that line and its signatures. Value semantics prevent hidden aliasing, <code>mut</code> and <code>move</code> arguments show at the call site, and diagnostics carry structured fixes.</p></li>
+      <li><b>Simplicity</b><p>Few concepts, rules without special cases, and one obvious way. No borrow checker, classes, macros, or garbage collector.</p></li>
+      <li><b>Performance</b><p>Fast native LLVM binaries, fast compile-and-check loops, and predictable memory without user ceremony.</p></li>
     </ol>
     <p class="after"><a href="decisions.html#values">Why this order</a> · <a href="benchmarks.html">How fast Sisu is today</a></p>
   </div></section>
-  <!-- source: docs/adr/0006-values-correctness-simplicity-readability-performance.md, README.md "What Sisu values" -->
+  <!-- source: docs/adr/0006-values-correctness-simplicity-readability-performance.md, README.md "Values and core features" -->
 
   <section class="s" aria-labelledby="h-from"><div class="w">
     <div class="s-h"><h2 id="h-from">What Sisu takes from each language</h2></div>
