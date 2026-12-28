@@ -148,6 +148,9 @@ KNOWN: list[tuple[str, str, int | str]] = [
     # LLVM `-O0` `PromoteMemToReg` / `IDFCalculatorBase` scales superlinearly on 120 nested loops
     # mutating loop locals, matching the LLVM `-O0` category of #612.
     ("nested loop moves", "optimize", 612),
+    # LLVM 23's `Machine InstCombiner` and `Two-Address instruction pass` grow superlinearly.
+    # Plain C `x = x | f(n ^ i)` and `x = x + f(n ^ i)` do the same at -O2.
+    ("shift bitset -O2", "object", 612),
 ]
 ANNOTATE = ["callgrind_annotate", "--inclusive=yes", "--threshold=100", "--show=Ir", "--auto=no"]
 DIAGNOSTIC = re.compile(r"^(error|warning)\[([EW]\d{4})\]")
