@@ -75,6 +75,25 @@ impl<W: Write> Reporter<W> {
         }
     }
 
+    /// Writes one already-formatted line to the reporter's output stream.
+    pub(crate) fn raw_line(&mut self, line: &str) {
+        self.line(line);
+    }
+
+    /// Writes one command-specific terminal JSON summary line in place of `kind: "summary"`,
+    /// passing `(errors, warnings, sorted_unique_codes)`. Returns false if a write failed,
+    /// except `BrokenPipe`.
+    pub(crate) fn finish_json_with(
+        mut self,
+        build_line: impl FnOnce(usize, usize, &[Code]) -> String,
+    ) -> bool {
+        self.codes.sort_by_key(|code| code.as_str());
+        self.codes.dedup();
+        let line = build_line(self.errors, self.warnings, &self.codes);
+        self.line(&line);
+        self.complete()
+    }
+
     /// Writes the summary. Text has one only after a diagnostic; JSON always ends with one.
     /// Returns false when a write failed, unless the reader left (`sisu check a.sisu 2>&1 |
     /// head -1`), which ends the report quietly, as `print_stdout` does.

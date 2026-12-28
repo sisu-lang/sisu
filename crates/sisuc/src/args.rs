@@ -30,6 +30,17 @@ struct Cli {
     command: Option<Command>,
 }
 
+/// Parsed arguments for `sisu test`.
+pub(crate) struct TestArgs {
+    pub(crate) source: Source,
+    pub(crate) filter: Option<String>,
+    pub(crate) list: bool,
+    pub(crate) jobs: usize,
+    pub(crate) timeout_secs: u32,
+    pub(crate) nocapture: bool,
+    pub(crate) backend: Backend,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Compile a program into an executable, or print one output of it with `--emit`
@@ -72,6 +83,32 @@ enum Command {
         timings: bool,
         #[command(flatten)]
         program: Program,
+    },
+    /// Compile and run `@test` functions, each in its own process
+    Test {
+        #[command(flatten)]
+        flags: BuildFlags,
+        /// Run only tests whose name contains this text
+        #[arg(long, value_name = "SUBSTR", conflicts_with = "filter_pos")]
+        filter: Option<String>,
+        /// Print matching test names without building or running them
+        #[arg(long)]
+        list: bool,
+        /// Run at most N tests at the same time
+        #[arg(short = 'j', long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+        jobs: Option<u64>,
+        /// Fail a test that runs longer than SECS seconds (unless `@test(timeout: ...)` overrides
+        /// it)
+        #[arg(long, value_name = "SECS", default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..))]
+        timeout: u32,
+        /// Print captured stdout and stderr for passing tests too
+        #[arg(long)]
+        nocapture: bool,
+        #[command(flatten)]
+        program: Program,
+        /// Run only tests whose name contains this text
+        #[arg(value_name = "FILTER", conflicts_with = "inline")]
+        filter_pos: Option<String>,
     },
     /// Print the explanation of a diagnostic code
     Explain {
@@ -183,6 +220,18 @@ pub(crate) fn parse(args: &[OsString]) -> Result<(Format, Mode), clap::Error> {
         return Ok((Format::Text, Mode::Help));
     };
     Ok(match command {
+        Command::Test {
+            flags,
+            filter,
+            list,
+            jobs,
+            timeout,
+            nocapture,
+            program,
+            filter_pos,
+        } => test_mode(
+            flags, filter, list, jobs, timeout, nocapture, program, filter_pos,
+        )?,
         Command::Build {
             flags,
             emit,
@@ -243,6 +292,41 @@ pub(crate) fn parse(args: &[OsString]) -> Result<(Format, Mode), clap::Error> {
         }
         Command::Explain { code } => (Format::Text, Mode::Explain { code }),
     })
+}
+
+/// Builds the `Mode::Test` value from the parsed CLI flags.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches the CLI flags of `Command::Test`"
+)]
+fn test_mode(
+    flags: BuildFlags,
+    filter: Option<String>,
+    list: bool,
+    jobs: Option<u64>,
+    timeout_secs: u32,
+    nocapture: bool,
+    program: Program,
+    filter_pos: Option<String>,
+) -> Result<(Format, Mode), clap::Error> {
+    let (format, backend) = flags.into_parts("test")?;
+    let jobs = jobs
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+        });
+    Ok((
+        format,
+        Mode::Test(TestArgs {
+            source: program.into_source(),
+            filter: filter.or(filter_pos),
+            list,
+            jobs,
+            timeout_secs,
+            nocapture,
+            backend,
+        }),
+    ))
 }
 
 /// A usage error of `subcommand` for `--timings` with `--format json`: a text line would break

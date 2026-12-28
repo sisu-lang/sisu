@@ -26,6 +26,7 @@ mod report;
 mod run;
 mod source;
 mod symbol;
+mod test_runner;
 mod timings;
 mod tir;
 mod types;
@@ -80,6 +81,8 @@ enum Mode {
     },
     /// Print the explanation of a diagnostic code.
     Explain { code: String },
+    /// Compile and run `@test` functions, each in its own child process.
+    Test(args::TestArgs),
     Build {
         input: Source,
         output: PathBuf,
@@ -203,11 +206,17 @@ pub fn cli() -> ExitCode {
             return ExitCode::from(u8::try_from(e.exit_code()).unwrap_or(2));
         }
     };
-    EXITS_AFTER.store(!matches!(mode, Mode::Run { .. }), Ordering::Relaxed);
+    EXITS_AFTER.store(
+        !matches!(mode, Mode::Run { .. } | Mode::Test(_)),
+        Ordering::Relaxed,
+    );
     let color = report::use_color(
         io::stderr().is_terminal(),
         std::env::var_os("NO_COLOR").as_deref(),
     );
+    if let Mode::Test(test_args) = mode {
+        return run_test_command(&test_args, &format, color);
+    }
     let reporter = Reporter::new(io::stderr(), format.clone(), color);
     execute(reporter, &format, mode)
 }
@@ -253,6 +262,7 @@ fn execute(mut reporter: Report, format: &Format, mode: Mode) -> ExitCode {
             args,
             backend,
         } => return run::run(reporter, format, &source, &args, &backend),
+        Mode::Test(_) => unreachable!("`cli` should dispatch `Mode::Test` before `execute`"),
     };
     reporter.timings(&timings.report());
     // A report that did not reach stderr is not a success.
@@ -307,7 +317,7 @@ fn explain(reporter: &mut Report, code: &str) -> ExitCode {
 }
 
 /// Reads the bytes of `input`, at most `MAX_SOURCE` of them, or reports why it cannot.
-fn read_bytes(reporter: &mut Report, input: &Path) -> Option<Vec<u8>> {
+fn read_bytes<W: Write>(reporter: &mut Reporter<W>, input: &Path) -> Option<Vec<u8>> {
     let read = fs::File::open(input)
         .and_then(|file| read_at_most(&file, file.metadata()?.len(), source::MAX_SOURCE));
     let path = input.to_string_lossy();
@@ -340,7 +350,7 @@ fn read_at_most(reader: impl Read, len: u64, limit: usize) -> io::Result<Option<
 /// The name diagnostics and panics give `input`, and its text, or why it cannot be read. Text
 /// that is not UTF-8 is a diagnostic at its first invalid byte, rendered over the valid text
 /// before it, so the renderer never sees bad UTF-8.
-fn read_source(reporter: &mut Report, input: &Source) -> Option<(String, String)> {
+fn read_source<W: Write>(reporter: &mut Reporter<W>, input: &Source) -> Option<(String, String)> {
     let (name, bytes) = match input {
         Source::File(path) => (
             path.to_string_lossy().into_owned(),
@@ -451,6 +461,8 @@ struct UnitInput<'src> {
     rc_checks: bool,
     /// Whether the values of the IR keep their names, such as `%call`. Only the IR text shows them.
     keep_names: bool,
+    mode: tir::CompileMode,
+    cov_len: usize,
 }
 
 /// Builds each of `units` and runs `finish` on its index, its module and its target machine, and
@@ -486,15 +498,19 @@ fn each_unit<T: Send>(
                     discard_value_names(&context);
                 }
                 let module = unit_timings.time(timings::Stage::Codegen, || match &analyses {
-                    None => codegen::compile(
+                    None => codegen::compile_unit(
                         &context,
                         input.program,
                         input.mir,
+                        &codegen::Analyses::new(input.program, input.mir, input.source),
+                        &units[at],
                         input.path,
                         input.source,
                         &machine,
                         input.level,
                         input.rc_checks,
+                        input.mode,
+                        input.cov_len,
                     ),
                     Some(analyses) => codegen::compile_unit(
                         &context,
@@ -507,8 +523,8 @@ fn each_unit<T: Send>(
                         &machine,
                         input.level,
                         input.rc_checks,
-                        tir::CompileMode::Program,
-                        0,
+                        input.mode,
+                        input.cov_len,
                     ),
                 });
                 let done = finish(at, &module, &machine, &mut unit_timings);
@@ -564,6 +580,8 @@ fn emit_ir(
             level,
             rc_checks,
             keep_names: true,
+            mode: tir::CompileMode::Program,
+            cov_len: 0,
         },
         units,
         timings,
@@ -655,6 +673,8 @@ fn emit_ir_raw(
             level: OptLevel::O0,
             rc_checks,
             keep_names: true,
+            mode: tir::CompileMode::Program,
+            cov_len: 0,
         },
         units,
         timings,
@@ -718,6 +738,368 @@ pub(crate) fn check_bytes<W: Write>(
         source,
         diagnostics,
         program,
+    }
+}
+
+/// Runs `sisu test` with all JSON Lines routed to stdout in `--format json` mode and text
+/// diagnostics routed to stderr in `--format text` mode.
+fn run_test_command(args: &args::TestArgs, format: &Format, color: bool) -> ExitCode {
+    match format {
+        Format::Json => {
+            let reporter = Reporter::new(io::stdout(), Format::Json, false);
+            run_test_with(reporter, args, true)
+        }
+        Format::Text => {
+            let reporter = Reporter::new(io::stderr(), Format::Text, color);
+            run_test_with(reporter, args, false)
+        }
+    }
+}
+
+fn finish_test_empty<W: Write>(
+    reporter: Reporter<W>,
+    json_mode: bool,
+    all_passed: bool,
+    filtered_out: usize,
+    start: std::time::Instant,
+) -> ExitCode {
+    let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let complete = if json_mode {
+        reporter.finish_json_with(|errors, warnings, codes| {
+            diagnostic::json::test_summary(
+                all_passed,
+                0,
+                0,
+                0,
+                filtered_out,
+                errors,
+                warnings,
+                codes,
+                ms,
+            )
+        })
+    } else {
+        reporter.finish()
+    };
+    if all_passed && complete {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn run_test_with<W: Write>(
+    mut reporter: Reporter<W>,
+    args: &args::TestArgs,
+    json_mode: bool,
+) -> ExitCode {
+    let start = std::time::Instant::now();
+    let Some((name, text)) = read_source(&mut reporter, &args.source) else {
+        return finish_test_empty(reporter, json_mode, false, 0, start);
+    };
+    let (program, diagnostics) = front_end::checked_timed_with_mode(
+        front_end::PRELUDE_SOURCE,
+        &text,
+        &mut Timings::off(),
+        tir::CompileMode::Test,
+    );
+    reporter.diagnostics(&name, &text, &diagnostics);
+    let Some(program) = program else {
+        return finish_test_empty(reporter, json_mode, false, 0, start);
+    };
+
+    let all_tests = test_runner::discover_tests(&program, &name, &text);
+    let filter = args.filter.as_deref().filter(|f| !f.is_empty());
+    let selected: Vec<test_runner::TestMeta> = all_tests
+        .iter()
+        .filter(|t| filter.is_none_or(|f| t.name.contains(f)))
+        .cloned()
+        .collect();
+    let filtered_out = all_tests.len() - selected.len();
+
+    if let Some(f) = filter
+        && selected.is_empty()
+    {
+        reporter.tool_error(&format!("no tests matched filter \"{f}\""));
+        release(program);
+        return finish_test_empty(reporter, json_mode, false, filtered_out, start);
+    }
+
+    if args.list {
+        let stdout_ok = write_test_list(&mut reporter, &selected, json_mode);
+        release(program);
+        return finish_test_empty(reporter, json_mode, stdout_ok, filtered_out, start);
+    }
+
+    let Some(outcomes) = build_and_run_tests(&mut reporter, program, &selected, &name, &text, args)
+    else {
+        return finish_test_empty(reporter, json_mode, false, filtered_out, start);
+    };
+
+    report_test_outcomes(
+        reporter,
+        &name,
+        &outcomes,
+        filtered_out,
+        args.nocapture,
+        json_mode,
+        start,
+    )
+}
+
+fn write_test_list<W: Write>(
+    reporter: &mut Reporter<W>,
+    selected: &[test_runner::TestMeta],
+    json_mode: bool,
+) -> bool {
+    if json_mode {
+        for t in selected {
+            let line =
+                diagnostic::json::test_list(&t.name, &t.file, t.line, t.skip_reason.is_some());
+            reporter.raw_line(&line);
+        }
+        return true;
+    }
+    let mut text_list = String::new();
+    for t in selected {
+        text_list.push_str(&t.name);
+        text_list.push('\n');
+    }
+    write_stdout_text(&text_list)
+}
+
+fn build_and_run_tests<W: Write>(
+    reporter: &mut Reporter<W>,
+    program: Program,
+    selected: &[test_runner::TestMeta],
+    name: &str,
+    text: &str,
+    args: &args::TestArgs,
+) -> Option<Vec<test_runner::TestOutcome>> {
+    if selected.is_empty() || selected.iter().all(|t| t.skip_reason.is_some()) {
+        release(program);
+        return Some(
+            selected
+                .iter()
+                .map(|meta| test_runner::TestOutcome {
+                    reason: meta.skip_reason.as_deref().map(str::to_owned),
+                    meta: meta.clone(),
+                    status: test_runner::TestStatus::Skip,
+                    duration_ms: 0,
+                    assertions: None,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    report: None,
+                })
+                .collect(),
+        );
+    }
+    let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
+        |runtime| {
+            check_temp_dir()?;
+            link::probe_linker(args.backend.linker.as_deref())?;
+            Ok(runtime)
+        },
+    ) {
+        Ok(runtime) => runtime,
+        Err(message) => {
+            reporter.tool_error(&message);
+            release(program);
+            return None;
+        }
+    };
+    let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Test) {
+        Ok(p) => p,
+        Err(found) => {
+            reporter.diagnostics(name, text, &found);
+            return None;
+        }
+    };
+    let dir = match run::private_dir(&std::env::temp_dir(), fresh_names("")) {
+        Ok(dir) => test_runner::TempDirGuard(dir),
+        Err(message) => {
+            reporter.tool_error(&message);
+            release(mono_program);
+            return None;
+        }
+    };
+    let exe = dir.0.join("test-runner");
+    let built = compile_for_mode(
+        &mono_program,
+        name,
+        text,
+        &runtime,
+        &exe,
+        &dir.0,
+        &args.backend,
+        tir::CompileMode::Test,
+        0,
+        &mut Timings::off(),
+    );
+    release(mono_program);
+    if let Err(message) = built {
+        reporter.tool_error(&message);
+        return None;
+    }
+    let config = test_runner::RunConfig {
+        exe,
+        report_dir: dir.0.clone(),
+        jobs: args.jobs,
+        default_timeout_secs: args.timeout_secs,
+        report_all: false,
+        expected_cov_len: 0,
+        record_assertions: false,
+    };
+    Some(test_runner::run_tests(selected, &config))
+}
+
+fn report_test_outcomes<W: Write>(
+    mut reporter: Reporter<W>,
+    name: &str,
+    outcomes: &[test_runner::TestOutcome],
+    filtered_out: usize,
+    nocapture: bool,
+    json_mode: bool,
+    start: std::time::Instant,
+) -> ExitCode {
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut skipped = 0usize;
+    for outcome in outcomes {
+        match outcome.status {
+            test_runner::TestStatus::Pass => passed += 1,
+            // Timed-out tests count in `counts.failed`.
+            test_runner::TestStatus::Fail | test_runner::TestStatus::Timeout => failed += 1,
+            test_runner::TestStatus::Skip => skipped += 1,
+        }
+    }
+    let all_passed = failed == 0;
+    let total_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    let complete = if json_mode {
+        for outcome in outcomes {
+            let line = diagnostic::json::test_result(
+                &outcome.meta.name,
+                &outcome.meta.file,
+                outcome.meta.line,
+                outcome.status.as_str(),
+                outcome.duration_ms,
+                outcome.assertions,
+                outcome.reason.as_deref(),
+                &outcome.stdout,
+                &outcome.stderr,
+            );
+            reporter.raw_line(&line);
+        }
+        reporter.finish_json_with(|errors, warnings, codes| {
+            diagnostic::json::test_summary(
+                all_passed,
+                passed,
+                failed,
+                skipped,
+                filtered_out,
+                errors,
+                warnings,
+                codes,
+                total_ms,
+            )
+        })
+    } else {
+        let report_ok = reporter.finish();
+        let text_out =
+            format_test_outcomes(name, outcomes, passed, failed, skipped, total_ms, nocapture);
+        let stdout_ok = write_stdout_text(&text_out);
+        report_ok && stdout_ok
+    };
+
+    if all_passed && complete {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn format_test_outcomes(
+    name: &str,
+    outcomes: &[test_runner::TestOutcome],
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    total_ms: u64,
+    nocapture: bool,
+) -> String {
+    use std::fmt::Write as _;
+
+    let noun = if outcomes.len() == 1 { "test" } else { "tests" };
+    let mut out = format!("running {} {noun} ({name})\n", outcomes.len());
+    for outcome in outcomes {
+        match outcome.status {
+            test_runner::TestStatus::Pass => {
+                let _ = writeln!(
+                    out,
+                    "  ok   {} ({} ms)",
+                    outcome.meta.name, outcome.duration_ms
+                );
+                if nocapture {
+                    append_captured(&mut out, "stdout", &outcome.stdout);
+                    append_captured(&mut out, "stderr", &outcome.stderr);
+                }
+            }
+            test_runner::TestStatus::Skip => {
+                let reason = outcome.reason.as_deref().unwrap_or("");
+                let _ = writeln!(out, "  skip {} ({reason})", outcome.meta.name);
+            }
+            test_runner::TestStatus::Fail => {
+                let _ = writeln!(
+                    out,
+                    "  FAIL {} ({} ms)",
+                    outcome.meta.name, outcome.duration_ms
+                );
+                if let Some(reason) = &outcome.reason {
+                    let _ = writeln!(out, "    {reason}");
+                }
+                append_captured(&mut out, "stdout", &outcome.stdout);
+                append_captured(&mut out, "stderr", &outcome.stderr);
+            }
+            test_runner::TestStatus::Timeout => {
+                let _ = writeln!(
+                    out,
+                    "  timeout {} ({} ms)",
+                    outcome.meta.name, outcome.duration_ms
+                );
+                if let Some(reason) = &outcome.reason {
+                    let _ = writeln!(out, "    {reason}");
+                }
+                append_captured(&mut out, "stdout", &outcome.stdout);
+                append_captured(&mut out, "stderr", &outcome.stderr);
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\nsisu test: {passed} passed, {failed} failed, {skipped} skipped ({total_ms} ms)"
+    );
+    out
+}
+
+fn append_captured(out: &mut String, label: &str, text: &str) {
+    use std::fmt::Write as _;
+
+    if text.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "    --- {label} ---");
+    for line in text.lines() {
+        let _ = writeln!(out, "    {line}");
+    }
+}
+
+fn write_stdout_text(text: &str) -> bool {
+    let mut stdout = io::stdout().lock();
+    match write!(stdout, "{text}").and_then(|()| stdout.flush()) {
+        Ok(()) => true,
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => true,
+        Err(_) => false,
     }
 }
 
@@ -918,6 +1300,36 @@ fn compile(
     backend: &Backend,
     timings: &mut Timings,
 ) -> Result<(), String> {
+    compile_for_mode(
+        program,
+        path,
+        source,
+        runtime,
+        output,
+        dir,
+        backend,
+        tir::CompileMode::Program,
+        0,
+        timings,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the inputs of one compile; a struct would only rename them"
+)]
+fn compile_for_mode(
+    program: &Program,
+    path: &str,
+    source: &str,
+    runtime: &Path,
+    output: &Path,
+    dir: &Path,
+    backend: &Backend,
+    mode: tir::CompileMode,
+    cov_len: usize,
+    timings: &mut Timings,
+) -> Result<(), String> {
     let Backend {
         level,
         rc_checks,
@@ -926,7 +1338,7 @@ fn compile(
         sanitize,
         units: wanted,
     } = *backend;
-    let mir = timings.time(timings::Stage::Mir, || mir::build(program));
+    let mir = timings.time(timings::Stage::Mir, || mir::build_for_mode(program, mode));
     let units = codegen::units::split(&mir, program, wanted, level);
     let results = each_unit(
         &UnitInput {
@@ -937,6 +1349,8 @@ fn compile(
             level,
             rc_checks,
             keep_names: false,
+            mode,
+            cov_len,
         },
         &units,
         timings,
@@ -1076,6 +1490,8 @@ mod tests {
             level,
             rc_checks: false,
             keep_names,
+            mode: tir::CompileMode::Program,
+            cov_len: 0,
         };
         let mut printed = each_unit(&input, &units, &mut timings, |_, module, _, _| {
             Ok(module.print_to_string().to_string())

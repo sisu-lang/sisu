@@ -35,7 +35,6 @@ pub(crate) struct EnumId(pub(crate) usize);
 pub(crate) enum CompileMode {
     Check,
     Program,
-    #[cfg_attr(not(test), expect(dead_code, reason = "wired by Tasks 4 and 7"))]
     Test,
     Verify,
 }

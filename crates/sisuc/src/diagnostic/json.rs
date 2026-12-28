@@ -70,6 +70,52 @@ struct SummaryLine {
     explanations: BTreeMap<&'static str, &'static str>,
 }
 
+#[derive(Serialize)]
+struct TestListLine<'a> {
+    version: u32,
+    kind: &'static str,
+    name: &'a str,
+    file: &'a str,
+    line: usize,
+    skipped: bool,
+}
+
+#[derive(Serialize)]
+struct TestResultLine<'a> {
+    version: u32,
+    kind: &'static str,
+    name: &'a str,
+    file: &'a str,
+    line: usize,
+    status: &'static str,
+    duration_ms: u64,
+    assertions: Option<u64>,
+    reason: Option<&'a str>,
+    stdout: &'a str,
+    stderr: &'a str,
+}
+
+#[derive(Serialize)]
+struct TestSummaryCounts {
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    filtered_out: usize,
+    errors: usize,
+    warnings: usize,
+}
+
+#[derive(Serialize)]
+struct TestSummaryLine {
+    version: u32,
+    kind: &'static str,
+    passed: bool,
+    counts: TestSummaryCounts,
+    /// A `BTreeMap`, so the keys come out sorted by code.
+    explanations: BTreeMap<&'static str, &'static str>,
+    duration_ms: u64,
+}
+
 /// The JSON line for `d`, without its `'\n'`; `path` is the input as given, and `lines` is the
 /// index of `source`.
 pub(crate) fn diagnostic(d: &Diagnostic, path: &str, source: &str, lines: &LineIndex) -> String {
@@ -162,11 +208,92 @@ pub(crate) fn summary(errors: usize, warnings: usize, codes: &[Code]) -> String 
         kind: "summary",
         errors,
         warnings,
-        explanations: codes
-            .iter()
-            .map(|code| (code.as_str(), code.explanation()))
-            .collect(),
+        explanations: explanations_map(codes),
     })
+}
+
+/// The JSON line for one entry of `sisu test --list --format json`, without its `'\n'`.
+pub(crate) fn test_list(name: &str, file: &str, line: usize, skipped: bool) -> String {
+    to_line(&TestListLine {
+        version: VERSION,
+        kind: "test_list",
+        name,
+        file,
+        line,
+        skipped,
+    })
+}
+
+/// The JSON line for one completed test result, without its `'\n'`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "maps directly onto the JSON Lines test_result object fields"
+)]
+pub(crate) fn test_result(
+    name: &str,
+    file: &str,
+    line: usize,
+    status: &'static str,
+    duration_ms: u64,
+    assertions: Option<u64>,
+    reason: Option<&str>,
+    stdout: &str,
+    stderr: &str,
+) -> String {
+    to_line(&TestResultLine {
+        version: VERSION,
+        kind: "test_result",
+        name,
+        file,
+        line,
+        status,
+        duration_ms,
+        assertions,
+        reason,
+        stdout,
+        stderr,
+    })
+}
+
+/// The terminal JSON summary line for `sisu test --format json`, without its `'\n'`.
+/// Timed-out tests must be counted in `failed`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "maps directly onto the JSON Lines test_summary object fields"
+)]
+pub(crate) fn test_summary(
+    all_passed: bool,
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    filtered_out: usize,
+    errors: usize,
+    warnings: usize,
+    codes: &[Code],
+    duration_ms: u64,
+) -> String {
+    to_line(&TestSummaryLine {
+        version: VERSION,
+        kind: "test_summary",
+        passed: all_passed,
+        counts: TestSummaryCounts {
+            passed,
+            failed,
+            skipped,
+            filtered_out,
+            errors,
+            warnings,
+        },
+        explanations: explanations_map(codes),
+        duration_ms,
+    })
+}
+
+fn explanations_map(codes: &[Code]) -> BTreeMap<&'static str, &'static str> {
+    codes
+        .iter()
+        .map(|code| (code.as_str(), code.explanation()))
+        .collect()
 }
 
 fn to_line(value: &impl Serialize) -> String {
@@ -273,6 +400,36 @@ mod tests {
                 r#"{{"version":1,"kind":"summary","errors":1,"warnings":1,"explanations":{{"E0001":{},"W0002":{}}}}}"#,
                 escaped(Code::AssignToImmutable),
                 escaped(Code::NeverReassigned)
+            )
+        );
+    }
+
+    #[test]
+    fn test_json_helpers_should_emit_versioned_objects() {
+        assert_eq!(
+            test_list("adds", "math.sisu", 12, false),
+            r#"{"version":1,"kind":"test_list","name":"adds","file":"math.sisu","line":12,"skipped":false}"#
+        );
+        assert_eq!(
+            test_result(
+                "adds",
+                "math.sisu",
+                12,
+                "pass",
+                2,
+                Some(3),
+                None,
+                "",
+                "bad \u{FFFD}"
+            ),
+            r#"{"version":1,"kind":"test_result","name":"adds","file":"math.sisu","line":12,"status":"pass","duration_ms":2,"assertions":3,"reason":null,"stdout":"","stderr":"bad \u{FFFD}"}"#.replace("\\u{FFFD}", "\u{FFFD}")
+        );
+        let escaped = serde_json::to_string(Code::AssignToImmutable.explanation())
+            .expect("a string should serialize");
+        assert_eq!(
+            test_summary(false, 1, 2, 1, 3, 1, 0, &[Code::AssignToImmutable], 12),
+            format!(
+                r#"{{"version":1,"kind":"test_summary","passed":false,"counts":{{"passed":1,"failed":2,"skipped":1,"filtered_out":3,"errors":1,"warnings":0}},"explanations":{{"E0001":{escaped}}},"duration_ms":12}}"#
             )
         );
     }
