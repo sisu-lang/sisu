@@ -6,6 +6,7 @@ interface IntOpt {
     fn opt2(self) -> i64?
     fn opt_iu(self) -> i64?
     fn val(self) -> i64
+    fn val_dbl(self) -> i64
 }
 
 interface AltOpt {
@@ -13,6 +14,7 @@ interface AltOpt {
     fn opt2(self) -> string?
     fn opt_iu(self) -> u8?
     fn val(self) -> string
+    fn val_dbl(self) -> i64??
 }
 
 struct S {}
@@ -22,6 +24,7 @@ extend S: IntOpt {
     fn opt2(self) -> i64? { Some(11) }
     fn opt_iu(self) -> i64? { Some(13) }
     fn val(self) -> i64 { 19 }
+    fn val_dbl(self) -> i64 { 1 }
 }
 
 extend S: AltOpt {
@@ -29,6 +32,7 @@ extend S: AltOpt {
     fn opt2(self) -> string? { Some("no") }
     fn opt_iu(self) -> u8? { Some(5) }
     fn val(self) -> string { "no" }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
 }
 
 fn main() {
@@ -60,4 +64,14 @@ fn main() {
     let h = [s.opt() ?? 0, 2]
     print(h[0]) // 7
     print(h[1]) // 2
+
+    let i: i64? = s.val_dbl() ?? None
+    print(i ?? 0) // 2
+
+    let j: i64? = s.val_dbl() ?? 1
+    print(j ?? 0) // 2
+
+    let k = [s.val_dbl() ?? 1, 3]
+    print(k[0] ?? 0) // 2
+    print(k[1] ?? 0) // 3
 }

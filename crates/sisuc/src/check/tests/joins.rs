@@ -6858,6 +6858,7 @@ interface A {
     fn sopt(self) -> string?
     fn val(self) -> i64
     fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
     fn opt_nest(self) -> i64?
     fn opt_dbl(self) -> i64??
     fn opt_arr(self) -> [i64]?
@@ -6873,6 +6874,7 @@ interface B {
     fn sopt(self) -> i64
     fn val(self) -> string
     fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
     fn opt_nest(self) -> i64??
     fn opt_dbl(self) -> string??
     fn opt_arr(self) -> [string]?
@@ -6913,6 +6915,7 @@ extend S: A {
     fn sopt(self) -> string? { Some(\"x\") }
     fn val(self) -> i64 { 1 }
     fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
     fn opt_nest(self) -> i64? { Some(1) }
     fn opt_dbl(self) -> i64?? { Some(Some(1)) }
     fn opt_arr(self) -> [i64]? { Some([1]) }
@@ -6928,6 +6931,7 @@ extend S: B {
     fn sopt(self) -> i64 { 1 }
     fn val(self) -> string { \"a\" }
     fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
     fn opt_nest(self) -> i64?? { Some(Some(1)) }
     fn opt_dbl(self) -> string?? { Some(Some(\"a\")) }
     fn opt_arr(self) -> [string]? { Some([\"a\"]) }
@@ -7680,6 +7684,79 @@ fn coalesce_lhs_should_forward_required_outer_type_and_pick_guide() {
         printed.contains("(call S.A.opt"),
         "row `{todo_row}`: expected `(call S.A.opt` in {printed}"
     );
+}
+
+const COALESCE_LHS_DOUBLE_OPT_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "required optional i64 with None rhs prefers double optional over plain i64",
+        "let _x: i64? = s.val_dbl() ?? None",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "required optional i64 with literal rhs prefers double optional over plain i64",
+        "let _x: i64? = s.val_dbl() ?? 1",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "array join with coalesce None first prefers double optional over plain i64",
+        "let _ = [s.val_dbl() ?? None, 2]",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "array join with coalesce None second prefers double optional over plain i64",
+        "let _ = [2, s.val_dbl() ?? None]",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "array join with coalesce literal first prefers double optional over plain i64",
+        "let _ = [s.val_dbl() ?? 1, 2]",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "array join with coalesce literal second prefers double optional over plain i64",
+        "let _ = [2, s.val_dbl() ?? 1]",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "chained coalesce under required i64 prefers double optional over plain i64",
+        "let _x: i64 = (s.val_dbl() ?? None) ?? 1",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "id wrapper on coalesce lhs prefers double optional over plain i64",
+        "let _x: i64? = id(s.val_dbl()) ?? None",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "block wrapper on coalesce lhs prefers double optional over plain i64",
+        "let _x: i64? = { s.val_dbl() } ?? None",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "dbg wrapper on coalesce lhs prefers double optional over plain i64",
+        "let _x: i64? = dbg(s.val_dbl()) ?? None",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "if wrapper on coalesce lhs prefers double optional over plain i64",
+        "let _x: i64? = (if c { s.val_dbl() } else { s.val_dbl() }) ?? None",
+        "(call S.B.val_dbl",
+    ),
+    (
+        "match wrapper on coalesce lhs prefers double optional over plain i64",
+        "let _x: i64? = (match k { 0 => s.val_dbl(); _ => s.val_dbl() }) ?? None",
+        "(call S.B.val_dbl",
+    ),
+];
+
+#[test]
+fn coalesce_lhs_should_prefer_double_optional_over_non_optional() {
+    with_prelude();
+    let built: Vec<(&str, String, &str)> = COALESCE_LHS_DOUBLE_OPT_ROWS
+        .iter()
+        .map(|&(row, body, call)| (row, coalesce_lhs_pick_program("", body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
 }
 
 #[test]
