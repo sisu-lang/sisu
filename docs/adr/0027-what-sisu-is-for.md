@@ -143,7 +143,7 @@ These hold beyond 1.0:
   [ADR 0046](0046-structs-replace-classes.md)). By decision of this ADR, they
   also take no allocator parameters; each program chooses one global
   allocator at link time ([ADR 0031](0031-compiled-programs-allocate-with-mimalloc.md)).
-  Keeping this boundary preserves simplicity and readability
+  Keeping this boundary preserves verifiability and simplicity
   ([ADR 0006](0006-values-correctness-simplicity-readability-performance.md)).
 - **Python compatibility.** Sisu borrows Python's look, not its dynamic
   typing, its semantics or its libraries.
