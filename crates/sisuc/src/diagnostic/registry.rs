@@ -1656,13 +1656,13 @@ pub(crate) enum DiagnosticKind {
         uses: Vec<(Span, UsedBy, String)>,
     },
     /// The field or variant `name` (its `kind`), whose name in its declaration is at `at`, which
-    /// no live code reads or builds; `uses` are as `UnusedItem`'s. `shown` is the `dbg` call that
-    /// shows a field, which is not a read.
+    /// no live code reads or builds; `uses` are as `UnusedItem`'s. `shown` is the `dbg` or
+    /// `assert` call that shows a field, which is not a read.
     UnusedMember {
         kind: Definition,
         name: String,
         at: Span,
-        shown: Option<Span>,
+        shown: Option<(Span, ShownBy)>,
         uses: Vec<(Span, UsedBy, String)>,
     },
     /// The local `name`, or the parameter when `param`, declared at `at`, which nothing reads;
@@ -2243,14 +2243,21 @@ impl Definition {
     }
 }
 
+/// The construct that shows a field without reading it, for the `W0013` secondary label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShownBy {
+    Dbg,
+    Assert,
+}
+
 /// The W0012 or W0013 of the item or member `name`, whose name is at `at`. `shown` is the `dbg`
-/// call that shows it. `named` is the first type that names a struct or an enum.
+/// or `assert` call that shows it. `named` is the first type that names a struct or an enum.
 fn unused_name(
     code: Code,
     kind: Definition,
     name: &str,
     at: Span,
-    shown: Option<Span>,
+    shown: Option<(Span, ShownBy)>,
     named: Option<Span>,
     uses: Vec<(Span, UsedBy, String)>,
 ) -> Diagnostic {
@@ -2273,9 +2280,13 @@ fn unused_name(
     .with_label(format!("never {verb}"))
     .with_help(help);
     let d = match shown {
-        Some(call) => d.with_secondary(
+        Some((call, ShownBy::Dbg)) => d.with_secondary(
             call,
             format!("`dbg` can show `{name}` here, but `dbg` is not a read"),
+        ),
+        Some((call, ShownBy::Assert)) => d.with_secondary(
+            call,
+            format!("`assert` can show `{name}` on failure, but `assert` is not a read"),
         ),
         None => d,
     };

@@ -2695,7 +2695,7 @@ fn main() {
 }
 ";
     let none_ok = "\
-struct Holder<T>: Eq {
+struct Holder<T: Eq>: Eq {
     v: T
     fn eq(self, other: Self) -> bool {
         let opt: T? = None

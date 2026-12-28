@@ -208,7 +208,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         match sides {
             None => {
                 self.call(
-                    self.panic_assert,
+                    self.runtime("sisu_panic_assert"),
                     &[
                         at_ptr.into(),
                         at_len.into(),
@@ -223,7 +223,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let left = self.format_assert_value(lhs_ty, lhs);
                 let right = self.format_assert_value(rhs_ty, rhs);
                 self.call(
-                    self.panic_assert_cmp,
+                    self.runtime("sisu_panic_assert_cmp"),
                     &[
                         at_ptr.into(),
                         at_len.into(),

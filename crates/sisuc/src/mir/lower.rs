@@ -1371,10 +1371,11 @@ impl<'a> Lowering<'a> {
         kind: &tir::AssertKind,
         message: Option<&Expr>,
     ) -> Lowered {
-        let (cond, sides, drop_temps) = match kind {
+        let mark = self.scope.len();
+        let (cond, sides) = match kind {
             tir::AssertKind::Bool(cond_expr) => {
                 let cond = self.operand(cond_expr)?;
-                (cond, None, None)
+                (cond, None)
             }
             tir::AssertKind::Compare {
                 op,
@@ -1385,14 +1386,21 @@ impl<'a> Lowering<'a> {
                 let l = self
                     .into(lhs, None)?
                     .unwrap_or_else(|| self.unit_temp(lhs.ty));
-                let r = self
-                    .into(rhs, None)?
-                    .unwrap_or_else(|| self.unit_temp(rhs.ty));
+                if self.locals[l.0].counted {
+                    self.scope.push((l, false));
+                }
+                let Some(r_opt) = self.into(rhs, None) else {
+                    self.scope.truncate(mark);
+                    return None;
+                };
+                let r = r_opt.unwrap_or_else(|| self.unit_temp(rhs.ty));
+                if self.locals[r.0].counted {
+                    self.scope.push((r, false));
+                }
                 let cond_local = self.eval_assert_compare(*op, *dispatch, lhs.ty, l, r, at);
                 (
                     Operand::Read(whole(cond_local)),
                     Some((Operand::Read(whole(l)), Operand::Read(whole(r)))),
-                    Some((l, r)),
                 )
             }
         };
@@ -1417,10 +1425,8 @@ impl<'a> Lowering<'a> {
             });
         }
         self.current = Some(ok_bb);
-        if let Some((l, r)) = drop_temps {
-            self.discard(Some(r));
-            self.discard(Some(l));
-        }
+        self.release_scope(mark);
+        self.scope.truncate(mark);
         Some(None)
     }
 
@@ -1490,19 +1496,7 @@ impl<'a> Lowering<'a> {
                     tir::AssertCompareOp::Gt => (r, l, false),
                     tir::AssertCompareOp::Le => (r, l, true),
                 };
-                let arg_of = |this: &mut Self, local: LocalId| {
-                    if this.locals[local.0].counted {
-                        let copy = this.temp(this.locals[local.0].ty);
-                        this.push(Statement::Assign {
-                            dest: Some(copy),
-                            value: Rvalue::Copy(whole(local)),
-                        });
-                        Operand::Move(copy)
-                    } else {
-                        Operand::Read(whole(local))
-                    }
-                };
-                let args = vec![arg_of(self, first), arg_of(self, second)];
+                let args = vec![self.read(first), self.read(second)];
                 let call_dest = if negate { self.temp(Type::BOOL) } else { cond };
                 self.push(Statement::Assign {
                     dest: Some(call_dest),

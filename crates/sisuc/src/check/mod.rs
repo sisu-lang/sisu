@@ -978,9 +978,9 @@ struct Checker<'src> {
     unranked_mut_self: FxHashSet<Symbol>,
     /// Whether a type argument was recorded: see `tir::Program::instantiates`.
     instantiates: bool,
-    /// Each `dbg` call: the body that holds it, if any, the type of its operand, and its span.
-    /// W0013 reads them: `dbg` shows a field, and that is not a read.
-    dbg_shown: Vec<(Option<Owner>, Type, Span)>,
+    /// Each `dbg` or `assert` call: the body that holds it, if any, the type of its operand, its
+    /// span, and which construct shows it. W0013 reads them: neither counts as a field read.
+    dbg_shown: Vec<(Option<Owner>, Type, Span, crate::diagnostic::ShownBy)>,
     /// Each place where generated code shows a value of a type with `Display` or `Eq`: the body
     /// that holds it, if any, the type, and the interface. W0013 reads them: a struct that is
     /// shown has each of its fields read.

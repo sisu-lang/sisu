@@ -1534,7 +1534,12 @@ impl Checker<'_> {
             CompareOp::Gt => tir::AssertCompareOp::Gt,
             CompareOp::Ge => tir::AssertCompareOp::Ge,
         };
-        self.dbg_shown.push((self.body.owner, lhs.ty, span));
+        self.dbg_shown.push((
+            self.body.owner,
+            lhs.ty,
+            span,
+            crate::diagnostic::ShownBy::Assert,
+        ));
         Ok(tir::AssertKind::Compare {
             op: assert_op,
             dispatch,
@@ -1570,7 +1575,12 @@ impl Checker<'_> {
         } else {
             tir::AssertCompareOp::Eq
         };
-        self.dbg_shown.push((self.body.owner, lhs.ty, span));
+        self.dbg_shown.push((
+            self.body.owner,
+            lhs.ty,
+            span,
+            crate::diagnostic::ShownBy::Assert,
+        ));
         Ok(tir::AssertKind::Compare {
             op,
             dispatch,

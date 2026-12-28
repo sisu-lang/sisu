@@ -103,7 +103,8 @@ impl Checker<'_> {
                 return Err(Poisoned::untyped(failed.reported()));
             }
         };
-        self.dbg_shown.push((self.body.owner, ty, span));
+        self.dbg_shown
+            .push((self.body.owner, ty, span, crate::diagnostic::ShownBy::Dbg));
         // `dbg<T>(x: T) -> T` has the type of its argument.
         let kind = unlabeled(checked, labeled).map(|operand| tir::ExprKind::Dbg {
             at: arg.value.span,

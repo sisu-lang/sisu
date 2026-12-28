@@ -1,0 +1,15 @@
+warning[W0013]: field `secret` is never read
+  --> W0013-assert.sisu:6:5
+   |
+ 6 |     secret: i64
+   |     ^^^^^^ never read
+   |
+  ::: W0013-assert.sisu:15:12
+   |
+15 |     assert(a == b)
+   |            ------ `assert` can show `secret` on failure, but `assert` is not a read
+   |
+   = help: delete it, or name it `_secret` if it is kept on purpose
+
+sisu: 1 warning
+sisu: for more on a code, run `sisu explain <code>`: W0013

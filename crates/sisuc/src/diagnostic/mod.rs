@@ -20,9 +20,9 @@ pub(crate) use registry::{
     NegatedHelp, NestingForm, NeverReassignedForm, NoOperatorForm, NoReturn, NoValueCause, NotAny,
     NotConformForm, NotInterface, NotMutForm, NotPlace, Operand, Panic, Peel, PeelIs, PeelLayers,
     Plain, PowerFix, PrecisionHelp, RETIRED, RangeForm, RangePlace, RangePush, RangeTarget,
-    RangeWrite, ReceiverArgument, ReceiverForm, SelfTake, SliceOf, SpecForm, SpecLimit, Spelled,
-    TypeReceiver, TypedLiteral, Unbuilt, Ungenerated, UnknownAttributeHelp, UnknownForm, Unwrap,
-    UnwrapHelp, UsedBy, ValueKind, VariantFix, VariantLabels, WideKind, Written, copy_help,
+    RangeWrite, ReceiverArgument, ReceiverForm, SelfTake, ShownBy, SliceOf, SpecForm, SpecLimit,
+    Spelled, TypeReceiver, TypedLiteral, Unbuilt, Ungenerated, UnknownAttributeHelp, UnknownForm,
+    Unwrap, UnwrapHelp, UsedBy, ValueKind, VariantFix, VariantLabels, WideKind, Written, copy_help,
     invisible,
 };
 #[cfg(test)]
