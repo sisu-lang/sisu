@@ -46,7 +46,7 @@ Read each target below before you decide it needs no edit.
 | Flags or usage text in `crates/sisuc/src/main.rs` | The "Look inside the compiler" table in `docs/development.md`; the Driver card in `docs/architecture/sisu-pipeline.json` |
 | A stage, or what passes between stages: the lexer, parser and AST (`lexer/`, `parser.rs`, `ast.rs`), the checker (`check/`) and `tir.rs`, codegen (`codegen/`, including symbol names and LLVM passes), linking (`link.rs`), diagnostics (`diagnostic/`, `report.rs`, `front_end.rs`); also which stage lowers which sugar | The stage paragraphs in `docs/architecture.md`; the diagram (step 4); the "Compiler" terms in `GLOSSARY.md` |
 | Functions exported by `crates/runtime` | The Runtime paragraph in `docs/architecture.md`; the Runtime card in the diagram JSON |
-| A language feature added, removed or renamed (a case in `crates/sisuc/tests/run` added or changed) | "What works today" in `docs/roadmap.md`; "A taste of Sisu" in `README.md`, only if a headline feature is missing from its examples; `GLOSSARY.md` for the terms |
+| A language feature added, removed or renamed (a case in `crates/sisuc/tests/run` added or changed) | "What works today" in `docs/roadmap.md`; "A Quick Tour" in `README.md`, only if a headline feature is missing from its examples; `GLOSSARY.md` for the terms |
 | A milestone starting or finishing | The milestone line in `README.md`; the milestone table in `docs/roadmap.md` |
 | A choice the pull request body names as hard to reverse, with the alternatives it rejected | A new ADR in `docs/adr/`, numbered after the last one, following `docs/agents/domain.md`; "Decided in milestone N" in `docs/roadmap.md`. Any other choice gets no ADR. |
 | A design decision made since the last merged pull request, whatever this one changes, that the code does not show yet | A row in "Rulings not built yet" in `docs/register.md`, or an edit to the committed doc it contradicts |
@@ -57,7 +57,7 @@ Read each target below before you decide it needs no edit.
 | A top-level directory or crate | "Repository layout" in `docs/development.md`; the crate list in `AGENTS.md` |
 | What `sisu` prints, or the text of an explanation in `docs/diagnostics/` (each `.json` summary embeds it) | `make bless`, then read the diff under `site/programs/` |
 | Compiler stages | The stage list on Home (`site/src/index.html`) and "The pipeline" on Architecture (`site/src/architecture.html`) |
-| `install.sh`, the supported systems, the `cc` requirement or the install lines | "Install" in `README.md`, "Install it" on Home (`site/src/index.html`), `live-check` in `.github/workflows/nightly-build.yml` |
+| `install.sh`, the supported systems, the `cc` requirement or the install lines | "Getting Started" in `README.md`, "Install and run" on Home (`site/src/index.html`), `live-check` in `.github/workflows/nightly-build.yml` |
 | `docs/roadmap.md` | `site/data/status.toml` |
 | A diagnostic code added or removed | `site/data/categories.toml` |
 | An ADR added | A row on `site/src/decisions.html` |
@@ -71,7 +71,7 @@ Read each target below before you decide it needs no edit.
 | The prose of `docs/benchmarks.md`, or `scripts/bench.sh` | The Benchmarks prose and `Run them yourself` CLI examples (`# default benchmarks`) in `site/src/benchmarks.html` against `docs/benchmarks.md` and `scripts/bench.sh`, and the page's hand-kept commit |
 | An ADR's status changing, such as proposed to accepted, or a planned one built | Its row's note on `site/src/decisions.html` (the `<small>` or `soon` after its title) and its label in `site/data/status.toml`, such as "ADR 0012 (proposed)", and the page's hand-kept commit |
 | You reviewed a hand-written page: Home's hand-written sections, Tour, Architecture, Decisions, Contribute, or Benchmarks prose | The commit written on it: "checked against the repository at commit" at the end of Home's "Built in the open" section and in the meta lines of Tour and Contribute; "Prose checked against the repository at commit" in the Benchmarks meta line; "at commit" in the meta lines of Architecture and Decisions. Generated pages and blocks show `{{commit}}` and need no update. |
-| `run/simplify.sisu`, `run/manager.sisu`, `run/shared_arrays.sisu`, `run-fail/factorial.sisu` or `diagnostics/counter.sisu` under `crates/sisuc/tests`, or their expected output | The examples in `README.md`, which must stay identical to them |
+| `crates/sisuc/tests/run/simplify.sisu`, `site/programs/diagnostics/invite.sisu` or `invite.err`, or the expected output of any README tour snippet | The examples in `README.md`, which must stay identical to them |
 
 If no row matches, report "no doc changes needed" and why. Do not edit to
 show activity.
@@ -127,19 +127,18 @@ gitignored, and the docs do not link to it.
 
 ```console
 $ prek run doc-links --files README.md CONTRIBUTING.md AGENTS.md GLOSSARY.md CODING_STANDARDS.md docs/*.md docs/adr/*.md docs/agents/*.md
-$ for case in 1:run/simplify.sisu 7:run/manager.sisu 9:run/shared_arrays.sisu 11:run-fail/factorial.sisu 15:diagnostics/counter.sisu; do awk -v k="${case%%:*}" '/^```/{n++;next} n==k' README.md | diff - "crates/sisuc/tests/${case#*:}"; done
-$ awk '/^```/{n++;next} n==17' README.md | tail -n +2 | diff - crates/sisuc/tests/diagnostics/counter.err
+$ for case in 17:crates/sisuc/tests/run/simplify.sisu 23:site/programs/diagnostics/invite.sisu; do awk -v k="${case%%:*}" '/^```/{n++;next} n==k' README.md | diff - "${case#*:}"; done
+$ awk '/^```/{n++;next} n==25' README.md | tail -n +2 | diff - site/programs/diagnostics/invite.err
 $ make site
 $ prek run --files <each changed file>
 ```
 
 `prek run doc-links --files <path>` runs `.agents/skills/update-docs/scripts/check_links.py` on the given files.
 
-The two `awk` lines print nothing when the README's examples match their
-cases. The number before each case is its code block's position: block `k`
-is `n==2k-1`. Fix the numbers if a code block is added or moved. The panic
-output under the factorial example comes from `run-fail/factorial.out` and
-`factorial.err`, with lines 3 to 19 shown as `...`; compare it by eye.
+The two `awk` lines print nothing when the README's fixture-backed examples
+match their files. The number before each path is its code block's position:
+block `k` is `n==2k-1`. Fix the numbers if a code block is added or moved. Run
+each other tour example in `README.md` with `sisu` when you touch it.
 
 ## 6. Report and commit
 

@@ -547,8 +547,8 @@ what makes everyday code nicer, not by compiler-theory depth. Features that
 only help the compiler (debug info, an optimizing IR, concurrency) wait until
 the language itself reads well.
 
-When values conflict, ADR 0006 orders them: correctness, then simplicity,
-then readability, then performance.
+When values conflict, ADR 0006 orders them: correctness, then verifiability,
+then simplicity, then performance.
 
 Principles, recorded with the language mix in ADR 0004 so every later syntax
 choice is checked against them:
