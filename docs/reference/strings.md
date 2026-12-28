@@ -190,21 +190,21 @@ fn main() {
 
 ### Text of other types
 
-`print` and an interpolation also take a value of any type that can be a type argument. An array prints as `[1, 2]`. A class prints its name. A class can write its own text with a method `to_string` ([Display, Eq and Ord](generics.md#display-eq-and-ord)). Every such value has a method `to_string()` that gives the same text as a `string`. A width pads that text: `"{sauna:>8}"`.
+`print` and an interpolation also take a value of any copyable type. An array prints as `[1, 2]`. A copyable struct prints its name and fields. A struct can write its own text with a method `to_string` ([Display, Eq and Ord](generics.md#display-eq-and-ord)). Every copyable value has a method `to_string()` that gives the same text as a `string`. A `NoCopy` struct gets no generated `Display` or `to_string()`. A width pads that text: `"{sauna:>8}"`.
 
 ```sisu
-class Sauna {
+struct Sauna {
     heat: i64
 }
 
 fn main() {
     let sauna = Sauna(heat: 80)
     print([1, 2])                      // [1, 2]
-    print(sauna)                       // Sauna
+    print(sauna)                       // Sauna(heat: 80)
     print(sauna.heat)                  // 80
-    print("{sauna}: {[1, 2]}")         // Sauna: [1, 2]
-    print("[{sauna:>8}]")              // [   Sauna]
-    print(sauna.to_string())           // Sauna
+    print("{sauna}: {[1, 2]}")         // Sauna(heat: 80): [1, 2]
+    print("[{sauna:>18}]")             // [   Sauna(heat: 80)]
+    print(sauna.to_string())           // Sauna(heat: 80)
 }
 ```
 

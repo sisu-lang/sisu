@@ -1,20 +1,20 @@
 error[E0152]: `E<T>` does not meet `Eq`
- --> E0153-generated-block-partial.sisu:2:12
+ --> E0153-generated-block-partial.sisu:5:12
   |
-2 | enum E<T>: Eq {
-  |            ^^ `E<T>` gets no generated `Eq`, since `Node` has none
+5 | enum E<T>: Eq {
+  |            ^^ `E<T>` gets no generated `Eq`, since `any Display` has none
   |
   = help: fn eq(self, other: Self) -> bool
 
 error[E0153]: `E<i64>` conforms to `Eq` twice
- --> E0153-generated-block-partial.sisu:6:16
+ --> E0153-generated-block-partial.sisu:9:16
   |
-6 | extend E<i64>: Eq {
+9 | extend E<i64>: Eq {
   |                ^^
   |
- ::: E0153-generated-block-partial.sisu:2:12
+ ::: E0153-generated-block-partial.sisu:5:12
   |
-2 | enum E<T>: Eq {
+5 | enum E<T>: Eq {
   |            -- first conformance here
 
 sisu: 2 errors

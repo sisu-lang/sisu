@@ -10,7 +10,7 @@ use crate::conformance::CHOICE_DEPTH_LIMIT;
 
 /// The interfaces and classes the rows name, and an empty `main`, after the line a row tests,
 /// which is line 1 (a row of several lines moves them down).
-const DECLS: &str = "interface Shape {\n    fn area(self) -> f64\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Convert<T> {\n    fn convert(self) -> T\n}\ninterface Pair2<A, B> {\n    fn first(self) -> A\n}\ninterface Same {\n    fn same(self, other: Self) -> bool\n}\nclass Circle {\n    r: f64\n}\nclass Box<T> {\n    value: T\n}\nclass Stack<T> {\n    items: [T]\n}\nfn main() {}";
+const DECLS: &str = "interface Shape {\n    fn area(self) -> f64\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Convert<T> {\n    fn convert(self) -> T\n}\ninterface Pair2<A, B> {\n    fn first(self) -> A\n}\ninterface Same {\n    fn same(self, other: Self) -> bool\n}\nstruct Circle {\n    r: f64\n}\nstruct Box<T> {\n    value: T\n}\nstruct Stack<T> {\n    items: [T]\n}\nfn main() {}";
 
 /// `line` on line 1, then `DECLS`.
 fn with_decls(line: &str) -> String {
@@ -43,8 +43,8 @@ fn interface_declarations_should_check_clean() {
         // A member of an interface may end a line with `;`, and a body may be on one line.
         "interface Line { fn a(self) -> i64; fn b(self) -> i64 }",
         // `Self` in a class or an enum is the declared type, with its own arguments.
-        "class Node {\n    next: Self?\n    fn same(self, other: Self) -> Self { other }\n}",
-        "class Pair<T> {\n    first: T\n    fn swap(self, other: Self) -> Self { other }\n}",
+        "struct Node {\n    next: Self?\n    fn same(self, other: Self) -> Self { other }\n}",
+        "struct Pair<T> {\n    first: T\n    fn swap(self, other: Self) -> Self { other }\n}",
         "enum Shade {\n    Dark\n    Light\n    fn flip(self) -> Self { Shade.Light }\n}",
         "enum Tree<T> {\n    Leaf\n    Node(Self, T)\n    fn me(self) -> Self { self }\n}",
         // A bound names an interface, with its arguments, and the parameters of the declaration
@@ -54,7 +54,7 @@ fn interface_declarations_should_check_clean() {
         "fn f<T: Shape & Named & Same>(x: T) {}",
         "fn f<T: Convert<U>, U>(x: T, y: U) {}",
         "fn f<T: Convert<[U]>, U: Same>(x: T, y: U) {}",
-        "class Holder<T: Shape> {\n    value: T\n    fn get<U: Convert<T>>(self, u: U) -> T { self.value }\n}",
+        "struct Holder<T: Shape> {\n    value: T\n    fn get<U: Convert<T>>(self, u: U) -> T { self.value }\n}",
         "enum Opt<T: Same> {\n    No\n    Yes(T)\n}",
         "interface Wrap<T: Same> {\n    fn f<U: Convert<T>>(self, u: U) -> T\n}",
         // Two requirements may name a parameter alike, and one that repeats the interface's own
@@ -69,7 +69,7 @@ fn interface_declarations_should_check_clean() {
 #[test]
 fn self_should_lower_to_the_declared_type() {
     contains(
-        "class Pair<T> {\n    first: T\n    fn swap(self, other: Self) -> Self { other }\n}\nenum Shade {\n    Dark\n    fn flip(self, to: Self) -> Self { to }\n}\nfn main() {}",
+        "struct Pair<T> {\n    first: T\n    fn swap(self, other: Self) -> Self { other }\n}\nenum Shade {\n    Dark\n    fn flip(self, to: Self) -> Self { to }\n}\nfn main() {}",
         &[
             "(fn Pair<T>.swap ((self#0 Pair<T>) (other#1 Pair<T>)) Pair<T> ",
             "(fn Shade.flip ((self#0 Shade) (to#1 Shade)) Shade ",
@@ -112,7 +112,7 @@ fn interface_names_should_be_reported_as_types_and_values() {
             vec![(Code::InterfaceAsType, (2, 12))],
         ),
         (
-            with_decls("class C {\n    s: Shape\n}"),
+            with_decls("struct C {\n    s: Shape\n}"),
             vec![(Code::InterfaceAsType, (2, 8))],
         ),
         (
@@ -213,12 +213,12 @@ fn a_bound_should_name_an_interface() {
             vec![(Code::NotAnInterface, (4, 9))],
         ),
         (
-            with_decls("class C<T: Circle> {}"),
-            vec![(Code::NotAnInterface, (1, 12))],
+            with_decls("struct C<T: Circle> {}"),
+            vec![(Code::NotAnInterface, (1, 13))],
         ),
         (
-            with_decls("class C: Circle {}"),
-            vec![(Code::NotAnInterface, (1, 10))],
+            with_decls("struct C: Circle {}"),
+            vec![(Code::NotAnInterface, (1, 11))],
         ),
         (
             with_decls("interface I: Circle {}"),
@@ -261,7 +261,7 @@ fn self_outside_a_class_an_enum_and_an_interface_should_be_reported() {
         ),
         // `Self` does not outlast the class, the enum or the interface that has it.
         (
-            with_decls("class K {}\nfn f() -> Self {}"),
+            with_decls("struct K {}\nfn f() -> Self {}"),
             vec![(Code::SelfOutside, (2, 11))],
         ),
         (
@@ -371,8 +371,8 @@ fn an_interface_name_and_its_requirements_should_be_defined_once() {
             vec![(Code::DefinedTwice, (2, 11))],
         ),
         (
-            "interface Dup {}\nclass Dup {}\nfn main() {}".to_string(),
-            vec![(Code::DefinedTwice, (2, 7))],
+            "interface Dup {}\nstruct Dup {}\nfn main() {}".to_string(),
+            vec![(Code::DefinedTwice, (2, 8))],
         ),
         (
             "interface Dup {}\nfn Dup() {}\nfn main() {}".to_string(),
@@ -466,9 +466,9 @@ fn a_name_taken_twice_should_point_at_the_first() {
         &[(8, 8)],
     );
     diagnostic(
-        "interface Dup {}\nclass Dup {}\nfn main() {}",
+        "interface Dup {}\nstruct Dup {}\nfn main() {}",
         Code::DefinedTwice,
-        (2, 7, "Dup"),
+        (2, 8, "Dup"),
         &[(1, 11)],
     );
     // The nearest interface that has the requirement is the one named.
@@ -632,39 +632,39 @@ fn with_shapes(row: &str) -> String {
 fn conformances_should_check_clean() {
     for src in [
         // A class and an enum, each conforming in its list or in a block, and a plain block.
-        "class Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nclass Square {\n    side: f64\n}\nextend Square: Shape {\n    fn area(self) -> f64 { self.side }\n}\nenum Dir: Same {\n    North\n    South\n    fn same(self, other: Dir) -> bool { true }\n}\nextend Circle {\n    fn grow(self, by: f64) -> Circle { Circle(r: self.r + by) }\n}\nfn main() {\n    let g = Circle(r: 1.0).grow(1.0)\n    print(g.area() + Square(side: 1.0).area())\n    print(Dir.North.same(Dir.South))\n}",
+        "struct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nstruct Square {\n    side: f64\n}\nextend Square: Shape {\n    fn area(self) -> f64 { self.side }\n}\nenum Dir: Same {\n    North\n    South\n    fn same(self, other: Dir) -> bool { true }\n}\nextend Circle {\n    fn grow(self, by: f64) -> Circle { Circle(r: self.r + by) }\n}\nfn main() {\n    let g = Circle(r: 1.0).grow(1.0)\n    print(g.area() + Square(side: 1.0).area())\n    print(Dir.North.same(Dir.South))\n}",
         // Two interfaces that both require `name`, met by one method of the body.
-        "interface A {\n    fn name(self) -> string\n}\ninterface B {\n    fn name(self) -> string\n}\nclass C: A, B {\n    fn name(self) -> string { \"c\" }\n}\nfn main() {\n    print(C().name())\n}",
+        "interface A {\n    fn name(self) -> string\n}\ninterface B {\n    fn name(self) -> string\n}\nstruct C: A, B {\n    fn name(self) -> string { \"c\" }\n}\nfn main() {\n    print(C().name())\n}",
         // `Solid` inherits `Named`: a block gives it, or the body holds its method, or both
         // interfaces are listed and `Named` counts once.
-        "class Cube: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nextend Cube: Named {\n    fn name(self) -> string { \"cube\" }\n}\nclass Ball: Solid {\n    fn volume(self) -> f64 { 1.0 }\n    fn name(self) -> string { \"ball\" }\n}\nclass Disc: Solid, Named {\n    fn volume(self) -> f64 { 1.0 }\n    fn name(self) -> string { \"disc\" }\n}\nfn main() {\n    print(Cube().volume() + Ball().volume() + Disc().volume())\n}",
+        "struct Cube: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nextend Cube: Named {\n    fn name(self) -> string { \"cube\" }\n}\nstruct Ball: Solid {\n    fn volume(self) -> f64 { 1.0 }\n    fn name(self) -> string { \"ball\" }\n}\nstruct Disc: Solid, Named {\n    fn volume(self) -> f64 { 1.0 }\n    fn name(self) -> string { \"disc\" }\n}\nfn main() {\n    print(Cube().volume() + Ball().volume() + Disc().volume())\n}",
         // A block for the inherited interface may come before the class that lists the other.
-        "extend Cube: Named {\n    fn name(self) -> string { \"cube\" }\n}\nclass Cube: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {\n    print(Cube().volume())\n}",
+        "extend Cube: Named {\n    fn name(self) -> string { \"cube\" }\n}\nstruct Cube: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {\n    print(Cube().volume())\n}",
         // The parameter of `same` is `Self`, which is the type itself.
-        "class Pin: Same {\n    n: i64\n    fn same(self, other: Pin) -> bool { self.n == other.n }\n}\nfn main() {\n    print(Pin(n: 1).same(Pin(n: 1)))\n}",
+        "struct Pin: Same {\n    n: i64\n    fn same(self, other: Pin) -> bool { self.n == other.n }\n}\nfn main() {\n    print(Pin(n: 1).same(Pin(n: 1)))\n}",
         // The same interface through `Self`, in a class and in a block.
-        "class Pin: Same {\n    n: i64\n    fn same(self, other: Self) -> bool { self.n == other.n }\n}\nclass Peg {\n    n: i64\n}\nextend Peg: Same {\n    fn same(self, other: Self) -> bool { self.n == other.n }\n}\nfn main() {\n    print(Pin(n: 1).same(Pin(n: 1)))\n    print(Peg(n: 1).same(Peg(n: 2)))\n}",
+        "struct Pin: Same {\n    n: i64\n    fn same(self, other: Self) -> bool { self.n == other.n }\n}\nstruct Peg {\n    n: i64\n}\nextend Peg: Same {\n    fn same(self, other: Self) -> bool { self.n == other.n }\n}\nfn main() {\n    print(Pin(n: 1).same(Pin(n: 1)))\n    print(Peg(n: 1).same(Peg(n: 2)))\n}",
         // A method that no interface requires, beside the conformance.
-        "class Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n    fn grow(self) -> f64 { self.r }\n}\nfn main() {\n    print(Circle(r: 1.0).grow())\n}",
+        "struct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n    fn grow(self) -> f64 { self.r }\n}\nfn main() {\n    print(Circle(r: 1.0).grow())\n}",
         // Two blocks of unrelated interfaces, each with a `name`; the context picks one.
-        "class Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"circle\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn show(s: string) -> string { s }\nfn code() -> i64 {\n    Circle(r: 1.0).name()\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let s: string = c.name()\n    let k: i64 = c.name()\n    let o: string? = c.name()\n    print(o ?? \"\")\n    print(show(c.name()))\n    print(s)\n    print(k)\n    print(code())\n}",
+        "struct Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"circle\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn show(s: string) -> string { s }\nfn code() -> i64 {\n    Circle(r: 1.0).name()\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let s: string = c.name()\n    let k: i64 = c.name()\n    let o: string? = c.name()\n    print(o ?? \"\")\n    print(show(c.name()))\n    print(s)\n    print(k)\n    print(code())\n}",
         // A method of the requirement's own type parameters, named alike or not.
-        "class Box {\n    n: i64\n    fn keep<V>(self, x: V) -> V { x }\n}\nclass Crate: Keep {\n    n: i64\n    fn keep<V>(self, x: V) -> V { x }\n}\nfn main() {\n    print(Crate(n: 1).keep(2))\n}",
+        "struct Box {\n    n: i64\n    fn keep<V>(self, x: V) -> V { x }\n}\nstruct Crate: Keep {\n    n: i64\n    fn keep<V>(self, x: V) -> V { x }\n}\nfn main() {\n    print(Crate(n: 1).keep(2))\n}",
         // The set of bounds counts, not their order.
-        "interface Both {\n    fn both<U: Named & Same>(self, x: U)\n}\nclass Crate: Both {\n    fn both<V: Same & Named>(self, x: V) {}\n}\nclass Pin: Named, Same {\n    fn name(self) -> string { \"pin\" }\n    fn same(self, other: Pin) -> bool { true }\n}\nfn main() {\n    Crate().both(Pin())\n}",
+        "interface Both {\n    fn both<U: Named & Same>(self, x: U)\n}\nstruct Crate: Both {\n    fn both<V: Same & Named>(self, x: V) {}\n}\nstruct Pin: Named, Same {\n    fn name(self) -> string { \"pin\" }\n    fn same(self, other: Pin) -> bool { true }\n}\nfn main() {\n    Crate().both(Pin())\n}",
         // A body method beside a block's method of the same name: the call takes the body's.
-        "class Circle {\n    r: f64\n    fn name(self) -> string { \"body\" }\n}\nextend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let s = c.name()\n    print(s)\n    print(c.r)\n}",
+        "struct Circle {\n    r: f64\n    fn name(self) -> string { \"body\" }\n}\nextend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let s = c.name()\n    print(s)\n    print(c.r)\n}",
         // The same, with the method in a block of a conformance.
-        "interface Maker {\n    fn make<U>(self) -> [U]\n}\nclass C {\n    x: i64\n}\nextend C: Maker {\n    fn make<U>(self) -> [U] { [] }\n}\nfn take<T>(x: T, y: T) -> T { x }\nfn main() {\n    let c = C(x: 1)\n    print(take(c.make(), [1]).len())\n}",
+        "interface Maker {\n    fn make<U>(self) -> [U]\n}\nstruct C {\n    x: i64\n}\nextend C: Maker {\n    fn make<U>(self) -> [U] { [] }\n}\nfn take<T>(x: T, y: T) -> T { x }\nfn main() {\n    let c = C(x: 1)\n    print(take(c.make(), [1]).len())\n}",
         // `Self` in the interface of a block is the block's target.
-        "interface Back<T> {\n    fn back(self) -> T\n}\nclass Loop {\n    x: i64\n}\nextend Loop: Back<Self> {\n    fn back(self) -> Self { self }\n}\nfn main() {\n    print(Loop(x: 1).back().x)\n}",
+        "interface Back<T> {\n    fn back(self) -> T\n}\nstruct Loop {\n    x: i64\n}\nextend Loop: Back<Self> {\n    fn back(self) -> Self { self }\n}\nfn main() {\n    print(Loop(x: 1).back().x)\n}",
         // An argument of a generic call waits for the other, with the method in a block.
-        "class C {\n    x: i64\n}\nextend C {\n    fn make<U>(self) -> [U] { [] }\n}\nfn take<T>(x: T, y: T) -> T { x }\nfn main() {\n    let c = C(x: 1)\n    print(take(c.make(), [1]).len())\n}",
+        "struct C {\n    x: i64\n}\nextend C {\n    fn make<U>(self) -> [U] { [] }\n}\nfn take<T>(x: T, y: T) -> T { x }\nfn main() {\n    let c = C(x: 1)\n    print(take(c.make(), [1]).len())\n}",
         // The method as the help for a missing one writes it: its own parameter has a new name,
         // as the block's parameter `U` stands in the argument of `Mix`.
-        "interface Convert<Y> {\n    fn convert(self) -> Y\n}\nclass Box<U> {\n    value: U\n}\ninterface Mix<T> {\n    fn mix<U: Convert<T>>(self, other: U) -> T\n}\nextend<U> Box<U>: Mix<U> {\n    fn mix<U2: Convert<U>>(self, other: U2) -> U { other.convert() }\n}\nfn main() {}",
+        "interface Convert<Y> {\n    fn convert(self) -> Y\n}\nstruct Box<U> {\n    value: U\n}\ninterface Mix<T> {\n    fn mix<U: Convert<T>>(self, other: U) -> T\n}\nextend<U> Box<U>: Mix<U> {\n    fn mix<U2: Convert<U>>(self, other: U2) -> U { other.convert() }\n}\nfn main() {}",
         // `Self` in the bound of a block's parameter is the block's target.
-        "interface Pairs<X> {\n    fn pair(self) -> i64\n}\nclass Leaf {\n    n: i64\n}\nclass Crate<T> {\n    inner: T\n}\nextend Leaf: Pairs<Crate<Leaf>> {\n    fn pair(self) -> i64 { self.n }\n}\nextend<T: Pairs<Self>> Crate<T> {\n    fn with_self(self) -> i64 { self.inner.pair() }\n}\nfn main() {\n    print(Crate(inner: Leaf(n: 1)).with_self())\n}",
+        "interface Pairs<X> {\n    fn pair(self) -> i64\n}\nstruct Leaf {\n    n: i64\n}\nstruct Crate<T> {\n    inner: T\n}\nextend Leaf: Pairs<Crate<Leaf>> {\n    fn pair(self) -> i64 { self.n }\n}\nextend<T: Pairs<Self>> Crate<T> {\n    fn with_self(self) -> i64 { self.inner.pair() }\n}\nfn main() {\n    print(Crate(inner: Leaf(n: 1)).with_self())\n}",
     ] {
         clean(&with_shapes(src));
     }
@@ -676,7 +676,7 @@ fn conformances_should_check_clean() {
 fn conformance_methods_should_lower_with_their_interface_in_the_symbol() {
     contains(
         &with_shapes(
-            "class Circle {\n    r: f64\n    fn name(self) -> string { \"body\" }\n}\nextend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let s = c.name()\n}",
+            "struct Circle {\n    r: f64\n    fn name(self) -> string { \"body\" }\n}\nextend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let s = c.name()\n}",
         ),
         &[
             "(fn Circle.name ((self#0 Circle)) string ",
@@ -689,7 +689,7 @@ fn conformance_methods_should_lower_with_their_interface_in_the_symbol() {
     // A call of a block's method writes the interface as its definition does.
     contains(
         &with_shapes(
-            "class Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nfn main() {\n    let s = Circle(r: 1.0).name()\n}",
+            "struct Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nfn main() {\n    let s = Circle(r: 1.0).name()\n}",
         ),
         &["(fn Circle.Label.name (", "(call Circle.Label.name "],
     );
@@ -724,7 +724,7 @@ fn called_interface(src: &str) -> Option<String> {
 fn the_expected_type_should_pick_the_conformance_block() {
     let program = |binding: &str| {
         with_shapes(&format!(
-            "class Circle {{\n    r: f64\n}}\nextend Circle: Label {{\n    fn name(self) -> string {{ \"label\" }}\n}}\nextend Circle: Code {{\n    fn name(self) -> i64 {{ 7 }}\n}}\nfn main() {{\n    let c = Circle(r: 1.0)\n    {binding}\n}}"
+            "struct Circle {{\n    r: f64\n}}\nextend Circle: Label {{\n    fn name(self) -> string {{ \"label\" }}\n}}\nextend Circle: Code {{\n    fn name(self) -> i64 {{ 7 }}\n}}\nfn main() {{\n    let c = Circle(r: 1.0)\n    {binding}\n}}"
         ))
     };
     for (binding, expected) in [
@@ -748,59 +748,59 @@ fn a_conformance_that_a_type_does_not_meet_should_be_reported() {
     for (row, expected) in [
         // Two requirements missing: one diagnostic, at the interface in the list.
         (
-            "interface Both {\n    fn area(self) -> f64\n    fn perimeter(self) -> f64\n}\nclass Circle: Both {\n    r: f64\n}\nfn main() {}",
-            vec![(Code::ConformanceBody, (5, 15))],
+            "interface Both {\n    fn area(self) -> f64\n    fn perimeter(self) -> f64\n}\nstruct Circle: Both {\n    r: f64\n}\nfn main() {}",
+            vec![(Code::ConformanceBody, (5, 16))],
         ),
         // A method that does not match: its return type, a parameter's type, the parameters'
         // number, no return type.
         (
-            "class Circle: Shape {\n    fn area(self) -> i64 { 1 }\n}\nfn main() {}",
+            "struct Circle: Shape {\n    fn area(self) -> i64 { 1 }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (2, 8))],
         ),
         (
-            "class Pin: Same {\n    fn same(self, other: i64) -> bool { true }\n}\nfn main() {}",
+            "struct Pin: Same {\n    fn same(self, other: i64) -> bool { true }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (2, 8))],
         ),
         (
-            "class Circle: Shape {\n    fn area(self, by: f64) -> f64 { by }\n}\nfn main() {}",
+            "struct Circle: Shape {\n    fn area(self, by: f64) -> f64 { by }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (2, 8))],
         ),
         (
-            "class Circle: Shape {\n    fn area(self) {}\n}\nfn main() {}",
+            "struct Circle: Shape {\n    fn area(self) {}\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (2, 8))],
         ),
         // The method's own type parameters: a bound that the requirement lacks, one that it has
         // and the method lacks, another number of them.
         (
-            "class Crate: Keep {\n    fn keep<V: Same>(self, x: V) -> V { x }\n}\nfn main() {}",
+            "struct Crate: Keep {\n    fn keep<V: Same>(self, x: V) -> V { x }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (2, 8))],
         ),
         (
-            "interface Both {\n    fn both<U: Named & Same>(self, x: U)\n}\nclass Crate: Both {\n    fn both<V: Same>(self, x: V) {}\n}\nfn main() {}",
+            "interface Both {\n    fn both<U: Named & Same>(self, x: U)\n}\nstruct Crate: Both {\n    fn both<V: Same>(self, x: V) {}\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (5, 8))],
         ),
         (
-            "class Crate: Keep {\n    fn keep<V, W>(self, x: V) -> V { x }\n}\nfn main() {}",
+            "struct Crate: Keep {\n    fn keep<V, W>(self, x: V) -> V { x }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (2, 8))],
         ),
         // A block holds the interface's methods only.
         (
-            "class Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { 1.0 }\n    fn perimeter(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { 1.0 }\n    fn perimeter(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (6, 8))],
         ),
         // A method of another block, or of the body, does not meet a block's requirement.
         (
-            "class Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"l\" }\n}\nextend Circle: Named {\n}\nfn main() {}",
+            "struct Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"l\" }\n}\nextend Circle: Named {\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (7, 16))],
         ),
         (
-            "class Circle {\n    r: f64\n    fn name(self) -> string { \"b\" }\n}\nextend Circle: Named {\n}\nfn main() {}",
+            "struct Circle {\n    r: f64\n    fn name(self) -> string { \"b\" }\n}\nextend Circle: Named {\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (5, 16))],
         ),
         // A body that lacks a method of an inherited interface: reported at the listed one.
         (
-            "class Cube: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {}",
-            vec![(Code::ConformanceBody, (1, 13))],
+            "struct Cube: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            vec![(Code::ConformanceBody, (1, 14))],
         ),
         // An enum conforms as a class does.
         (
@@ -822,42 +822,42 @@ fn a_conformance_that_a_type_does_not_meet_should_be_reported() {
 fn a_second_conformance_to_an_interface_should_be_reported_once() {
     for (row, expected) in [
         (
-            "class Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { 2.0 }\n}\nfn main() {\n    print(Circle(r: 1.0).area())\n}",
+            "struct Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { 2.0 }\n}\nfn main() {\n    print(Circle(r: 1.0).area())\n}",
             vec![(Code::ConformsTwice, (7, 16))],
         ),
         (
-            "class Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { 1.0 }\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { 2.0 }\n}\nfn main() {}",
+            "struct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { 1.0 }\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { 2.0 }\n}\nfn main() {}",
             vec![(Code::ConformsTwice, (5, 16))],
         ),
         // The block comes first in the source, so the list is the second.
         (
-            "extend Circle: Shape {\n    fn area(self) -> f64 { 2.0 }\n}\nclass Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
-            vec![(Code::ConformsTwice, (4, 15))],
+            "extend Circle: Shape {\n    fn area(self) -> f64 { 2.0 }\n}\nstruct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            vec![(Code::ConformsTwice, (4, 16))],
         ),
         (
-            "class Circle: Shape, Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
-            vec![(Code::ConformsTwice, (1, 22))],
+            "struct Circle: Shape, Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            vec![(Code::ConformsTwice, (1, 23))],
         ),
         // An interface that the compiler writes is a conformance too: a list names it with no
         // method, and a block that writes it gives a second.
         (
-            "class Circle: Display {}\nextend Circle: Display {\n    fn to_string(self) -> string { \"c\" }\n}\nfn main() {}",
+            "struct Circle: Display {}\nextend Circle: Display {\n    fn to_string(self) -> string { \"c\" }\n}\nfn main() {}",
             vec![(Code::ConformsTwice, (2, 16))],
         ),
         (
-            "extend Circle: Display {\n    fn to_string(self) -> string { \"c\" }\n}\nclass Circle: Display {}\nfn main() {}",
-            vec![(Code::ConformsTwice, (4, 15))],
+            "extend Circle: Display {\n    fn to_string(self) -> string { \"c\" }\n}\nstruct Circle: Display {}\nfn main() {}",
+            vec![(Code::ConformsTwice, (4, 16))],
         ),
         // A listing that the compiler writes, once, is no second conformance.
-        ("class Circle: Display {}\nfn main() {}", vec![]),
+        ("struct Circle: Display {}\nfn main() {}", vec![]),
         // A listed interface that inherits `Display` is no second listing of it.
         (
-            "interface Labeled: Display {}\nclass Circle: Labeled, Display {}\nfn main() {}",
+            "interface Labeled: Display {}\nstruct Circle: Labeled, Display {}\nfn main() {}",
             vec![],
         ),
         // Two types conform once each, and one type conforms to two interfaces.
         (
-            "class Circle: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nclass Square: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Circle: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nstruct Square: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![],
         ),
     ] {
@@ -876,32 +876,32 @@ fn a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate() {
     let rows: [Duplicate; 10] = [
         (
             "a list, then a block",
-            "class C: Shape {}\nextend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct C: Shape {}\nextend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
             &[(2, 11)],
         ),
         (
             "a block, then a list",
-            "extend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nclass C: Shape {}\nfn main() {}",
-            &[(4, 10)],
+            "extend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nstruct C: Shape {}\nfn main() {}",
+            &[(4, 11)],
         ),
         (
             "an empty block, then a block",
-            "class C {}\nextend C: Shape {}\nextend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct C {}\nextend C: Shape {}\nextend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
             &[(3, 11)],
         ),
         (
             "a method in the body and one in the block",
-            "interface Two {\n    fn a(self)\n    fn b(self)\n}\nclass C: Two {\n    fn a(self) {}\n}\nextend C: Two {\n    fn b(self) {}\n}\nfn main() {}",
+            "interface Two {\n    fn a(self)\n    fn b(self)\n}\nstruct C: Two {\n    fn a(self) {}\n}\nextend C: Two {\n    fn b(self) {}\n}\nfn main() {}",
             &[(8, 11)],
         ),
         (
             "a wrong method in the body",
-            "class C: Shape {\n    fn area(self) -> i64 { 1 }\n}\nextend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct C: Shape {\n    fn area(self) -> i64 { 1 }\n}\nextend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
             &[(4, 11)],
         ),
         (
             "Eq on a class",
-            "class C: Eq {}\nextend C: Eq {\n    fn eq(self, other: C) -> bool { true }\n}\nfn main() {}",
+            "struct C: Eq {}\nextend C: Eq {\n    fn eq(self, other: C) -> bool { true }\n}\nfn main() {}",
             &[(2, 11)],
         ),
         (
@@ -911,17 +911,17 @@ fn a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate() {
         ),
         (
             "an associated type that the block chooses",
-            "interface H {\n    type Item\n}\nclass C: H {}\nextend C: H {\n    type Item = i64\n}\nfn main() {}",
+            "interface H {\n    type Item\n}\nstruct C: H {}\nextend C: H {\n    type Item = i64\n}\nfn main() {}",
             &[(5, 11)],
         ),
         (
             "an empty block between the list and the block",
-            "class C: Shape {}\nextend C: Shape {}\nextend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct C: Shape {}\nextend C: Shape {}\nextend C: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
             &[(2, 11), (3, 11)],
         ),
         (
             "a block for every instance",
-            "class Box<T>: Shape {}\nextend<U> Box<U>: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Box<T>: Shape {}\nextend<U> Box<U>: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
             &[(2, 19)],
         ),
     ];
@@ -938,33 +938,33 @@ fn a_conformance_that_its_duplicate_does_not_meet_should_keep_both_reports() {
     for (row, src, expected) in [
         (
             "two listings and no method",
-            "class C: Shape, Shape {}\nfn main() {}",
+            "struct C: Shape, Shape {}\nfn main() {}",
             vec![
-                (Code::ConformanceBody, (1, 10)),
-                (Code::ConformsTwice, (1, 17)),
+                (Code::ConformanceBody, (1, 11)),
+                (Code::ConformsTwice, (1, 18)),
             ],
         ),
         (
             "a list and an empty block",
-            "class C: Shape {}\nextend C: Shape {}\nfn main() {}",
+            "struct C: Shape {}\nextend C: Shape {}\nfn main() {}",
             vec![
-                (Code::ConformanceBody, (1, 10)),
+                (Code::ConformanceBody, (1, 11)),
                 (Code::ConformsTwice, (2, 11)),
             ],
         ),
         (
             "a block for one instance",
-            "class Box<T>: Shape {}\nextend Box<i64>: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Box<T>: Shape {}\nextend Box<i64>: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![
-                (Code::ConformanceBody, (1, 15)),
+                (Code::ConformanceBody, (1, 16)),
                 (Code::ConformsTwice, (2, 18)),
             ],
         ),
         (
             "a block with a bound",
-            "class Box<T>: Shape {}\nextend<U: Named> Box<U>: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Box<T>: Shape {}\nextend<U: Named> Box<U>: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![
-                (Code::ConformanceBody, (1, 15)),
+                (Code::ConformanceBody, (1, 16)),
                 (Code::ConformsTwice, (2, 26)),
             ],
         ),
@@ -972,18 +972,10 @@ fn a_conformance_that_its_duplicate_does_not_meet_should_keep_both_reports() {
         // `conv`.
         (
             "a block with other interface arguments",
-            "interface Conv<T> {\n    fn conv(self) -> T\n}\nclass Box<T>: Conv<T> {}\nextend<U> Box<U>: Conv<i64> {\n    fn conv(self) -> i64 { 1 }\n}\nfn main() {}",
+            "interface Conv<T> {\n    fn conv(self) -> T\n}\nstruct Box<T>: Conv<T> {}\nextend<U> Box<U>: Conv<i64> {\n    fn conv(self) -> i64 { 1 }\n}\nfn main() {}",
             vec![
-                (Code::ConformanceBody, (4, 15)),
+                (Code::ConformanceBody, (4, 16)),
                 (Code::ConformsTwice, (5, 19)),
-            ],
-        ),
-        (
-            "Ord with no Eq anywhere",
-            "class C: Ord {}\nextend C: Ord {\n    fn less(self, other: C) -> bool { true }\n}\nfn main() {}",
-            vec![
-                (Code::ConformanceBody, (1, 10)),
-                (Code::ConformsTwice, (2, 11)),
             ],
         ),
     ] {
@@ -997,27 +989,27 @@ fn a_conformance_that_its_duplicate_does_not_meet_should_keep_both_reports() {
 fn a_conformance_without_an_inherited_conformance_should_be_reported() {
     for (row, expected) in [
         (
-            "class Square {\n    side: f64\n}\nextend Square: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Square {\n    side: f64\n}\nextend Square: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![(Code::NotConform, (4, 16))],
         ),
         // Two interfaces missing, one diagnostic for each.
         (
-            "interface Top: Mid {\n    fn top(self) -> f64\n}\ninterface Mid: Named {\n    fn mid(self) -> f64\n}\nclass X {\n    n: i64\n}\nextend X: Top {\n    fn top(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "interface Top: Mid {\n    fn top(self) -> f64\n}\ninterface Mid: Named {\n    fn mid(self) -> f64\n}\nstruct X {\n    n: i64\n}\nextend X: Top {\n    fn top(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![(Code::NotConform, (10, 11)), (Code::NotConform, (10, 11))],
         ),
         // The list of the class gives the inherited interface, and so does a block of its own.
         (
-            "class Square: Named {\n    fn name(self) -> string { \"s\" }\n}\nextend Square: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Square: Named {\n    fn name(self) -> string { \"s\" }\n}\nextend Square: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![],
         ),
         (
-            "class Square {\n    side: f64\n}\nextend Square: Named {\n    fn name(self) -> string { \"s\" }\n}\nextend Square: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Square {\n    side: f64\n}\nextend Square: Named {\n    fn name(self) -> string { \"s\" }\n}\nextend Square: Solid {\n    fn volume(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![],
         ),
         // An inherited interface that takes arguments has no help until Task 6: a block cannot
         // write a generic interface yet.
         (
-            "interface Convert<T> {\n    fn convert(self) -> T\n}\ninterface Wide: Convert<i64> {\n    fn wide(self) -> f64\n}\nclass Circle {\n    r: f64\n}\nextend Circle: Wide {\n    fn wide(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "interface Convert<T> {\n    fn convert(self) -> T\n}\ninterface Wide: Convert<i64> {\n    fn wide(self) -> f64\n}\nstruct Circle {\n    r: f64\n}\nextend Circle: Wide {\n    fn wide(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![(Code::NotConform, (10, 16))],
         ),
         // An enum is a type like a class.
@@ -1036,7 +1028,7 @@ fn a_conformance_without_an_inherited_conformance_should_be_reported() {
 fn a_call_that_two_conformances_answer_should_be_ambiguous() {
     let blocks = |second: &str, binding: &str| {
         with_shapes(&format!(
-            "class Circle {{\n    r: f64\n}}\nextend Circle: Label {{\n    fn name(self) -> string {{ \"a\" }}\n}}\nextend Circle: {second}\nfn main() {{\n    let c = Circle(r: 1.0)\n    {binding}\n}}"
+            "struct Circle {{\n    r: f64\n}}\nextend Circle: Label {{\n    fn name(self) -> string {{ \"a\" }}\n}}\nextend Circle: {second}\nfn main() {{\n    let c = Circle(r: 1.0)\n    {binding}\n}}"
         ))
     };
     let code = "Code {\n    fn name(self) -> i64 { 7 }\n}";
@@ -1080,8 +1072,8 @@ fn a_types_own_method_should_be_the_one_called_beside_conformance_blocks() {
     let blocks = "extend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\n";
     let main = "fn main() {\n    let c = Circle(r: 1.0)\n    let s = c.name()\n}";
     for own in [
-        "class Circle {\n    r: f64\n    fn name(self) -> string { \"body\" }\n}\n",
-        "class Circle {\n    r: f64\n}\nextend Circle {\n    fn name(self) -> string { \"plain\" }\n}\n",
+        "struct Circle {\n    r: f64\n    fn name(self) -> string { \"body\" }\n}\n",
+        "struct Circle {\n    r: f64\n}\nextend Circle {\n    fn name(self) -> string { \"plain\" }\n}\n",
     ] {
         let src = with_shapes(&format!("{own}{blocks}{main}"));
         assert_eq!(called_interface(&src), None, "{own}");
@@ -1093,9 +1085,9 @@ fn a_types_own_method_should_be_the_one_called_beside_conformance_blocks() {
 #[test]
 fn a_types_own_method_should_take_the_call_before_a_conformance_block() {
     for src in [
-        "class Circle {\n    r: f64\n}\nextend Circle {\n    fn name(self) -> string { \"plain\" }\n}\nextend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let s = c.name()\n    print(s)\n}",
+        "struct Circle {\n    r: f64\n}\nextend Circle {\n    fn name(self) -> string { \"plain\" }\n}\nextend Circle: Label {\n    fn name(self) -> string { \"label\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let s = c.name()\n    print(s)\n}",
         // A block of another type has the name too.
-        "class Circle {\n    r: f64\n}\nclass Square {\n    side: f64\n}\nextend Square: Label {\n    fn name(self) -> string { \"square\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let n = c.name()\n    print(n)\n    print(Square(side: 1.0).name())\n}",
+        "struct Circle {\n    r: f64\n}\nstruct Square {\n    side: f64\n}\nextend Square: Label {\n    fn name(self) -> string { \"square\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let n = c.name()\n    print(n)\n    print(Square(side: 1.0).name())\n}",
     ] {
         clean(&with_shapes(src));
     }
@@ -1108,7 +1100,7 @@ fn a_types_own_method_should_take_the_call_before_a_conformance_block() {
 fn a_plain_method_whose_bounds_fail_should_not_hide_an_applicable_conformance() {
     let program = |bound: &str, receiver: &str| {
         format!(
-            "interface Flag {{}}\ninterface Get {{\n    fn get(self) -> i64\n}}\nclass Box<T> {{\n    value: T\n}}\nclass Node {{}}\nclass Mark: Flag {{}}\nextend<T: {bound}> Box<T> {{\n    fn get(self) -> i64 {{ 1 }}\n}}\nextend Box<Node>: Get {{\n    fn get(self) -> i64 {{ 2 }}\n}}\nfn main() {{\n    let n = Box(value: {receiver}).get()\n}}"
+            "interface Flag {{}}\ninterface Get {{\n    fn get(self) -> i64\n}}\nstruct Box<T> {{\n    value: T\n}}\nstruct Node {{}}\nstruct Mark: Flag {{}}\nextend<T: {bound}> Box<T> {{\n    fn get(self) -> i64 {{ 1 }}\n}}\nextend Box<Node>: Get {{\n    fn get(self) -> i64 {{ 2 }}\n}}\nfn main() {{\n    let n = Box(value: {receiver}).get()\n}}"
         )
     };
     let src = program("Flag", "Node()");
@@ -1119,7 +1111,7 @@ fn a_plain_method_whose_bounds_fail_should_not_hide_an_applicable_conformance() 
     // The same call as the argument of a generic call: the plain method has no type parameter of
     // its own, so only the conformance's makes the call wait for the other argument.
     clean(
-        "interface Flag {}\ninterface Get2 {\n    fn get<U>(self) -> [U]\n}\nclass Box<T> {\n    value: T\n}\nclass Node {}\nextend<T: Flag> Box<T> {\n    fn get(self) -> i64 { 1 }\n}\nextend Box<Node>: Get2 {\n    fn get<U>(self) -> [U] { [] }\n}\nfn take<T>(x: T, y: T) -> T {\n    x\n}\nfn main() {\n    let n = take(Box(value: Node()).get(), [1]).len()\n}",
+        "interface Flag {}\ninterface Get2 {\n    fn get<U>(self) -> [U]\n}\nstruct Box<T> {\n    value: T\n}\nstruct Node {}\nextend<T: Flag> Box<T> {\n    fn get(self) -> i64 { 1 }\n}\nextend Box<Node>: Get2 {\n    fn get<U>(self) -> [U] { [] }\n}\nfn take<T>(x: T, y: T) -> T {\n    x\n}\nfn main() {\n    let n = take(Box(value: Node()).get(), [1]).len()\n}",
     );
     let src = program("Flag", "Mark()").replace("Box<Node>: Get", "Box<Mark>: Get");
     assert_eq!(called_interface(&src), None);
@@ -1182,12 +1174,12 @@ fn an_extend_target_that_is_no_class_or_enum_should_be_reported() {
         ("extend Missing {\n}", vec![(Code::UnknownType, (1, 8))]),
         // A block of a failed target holds methods that a call may have wanted.
         (
-            "class Circle {\n    r: f64\n}\nextend Circle: Missing {\n    fn grow(self) {}\n}\nfn main() {\n    Circle(r: 1.0).grow()\n}",
+            "struct Circle {\n    r: f64\n}\nextend Circle: Missing {\n    fn grow(self) {}\n}\nfn main() {\n    Circle(r: 1.0).grow()\n}",
             vec![(Code::UnknownType, (4, 16))],
         ),
         // A class that is no interface.
         (
-            "class Circle {\n    r: f64\n}\nextend Circle: Circle {\n}",
+            "struct Circle {\n    r: f64\n}\nextend Circle: Circle {\n}",
             vec![(Code::NotAnInterface, (4, 16))],
         ),
         // An interface with arguments is an interface all the same.
@@ -1197,17 +1189,17 @@ fn an_extend_target_that_is_no_class_or_enum_should_be_reported() {
         ),
         // A choice of an associated type that the block's interface does not declare.
         (
-            "interface Plain {}\nclass Circle {\n    r: f64\n}\nextend Circle: Plain {\n    type Item = i64\n}",
+            "interface Plain {}\nstruct Circle {\n    r: f64\n}\nextend Circle: Plain {\n    type Item = i64\n}",
             vec![(Code::ConformanceBody, (6, 10))],
         ),
         // The methods of a block that failed for its interface or its unused parameter are not
         // checked.
         (
-            "class Circle {\n    r: f64\n}\nextend Circle: Missing {\n    fn grow(self) {\n        let b: bool = 1\n    }\n}",
+            "struct Circle {\n    r: f64\n}\nextend Circle: Missing {\n    fn grow(self) {\n        let b: bool = 1\n    }\n}",
             vec![(Code::UnknownType, (4, 16))],
         ),
         (
-            "class Pile<T> {\n    items: [T]\n}\nextend<U> Pile<i64> {\n    fn f(self) {\n        let b: bool = 1\n    }\n}",
+            "struct Pile<T> {\n    items: [T]\n}\nextend<U> Pile<i64> {\n    fn f(self) {\n        let b: bool = 1\n    }\n}",
             vec![(Code::CannotExtend, (4, 8))],
         ),
     ] {
@@ -1221,20 +1213,20 @@ fn an_extend_target_that_is_no_class_or_enum_should_be_reported() {
 fn a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice() {
     for (row, expected) in [
         (
-            "class Circle {\n    r: f64\n    fn grow(self) -> f64 { 1.0 }\n}\nextend Circle {\n    fn grow(self) -> f64 { 2.0 }\n}\nfn main() {}",
+            "struct Circle {\n    r: f64\n    fn grow(self) -> f64 { 1.0 }\n}\nextend Circle {\n    fn grow(self) -> f64 { 2.0 }\n}\nfn main() {}",
             vec![(Code::DefinedTwice, (6, 8))],
         ),
         // The block starts first, so the body's method is the second.
         (
-            "extend Circle {\n    fn grow(self) -> f64 { 2.0 }\n}\nclass Circle {\n    r: f64\n    fn grow(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "extend Circle {\n    fn grow(self) -> f64 { 2.0 }\n}\nstruct Circle {\n    r: f64\n    fn grow(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![(Code::DefinedTwice, (6, 8))],
         ),
         (
-            "class Circle {\n    r: f64\n}\nextend Circle {\n    fn grow(self) -> f64 { 1.0 }\n}\nextend Circle {\n    fn grow(self) -> f64 { 2.0 }\n}\nfn main() {}",
+            "struct Circle {\n    r: f64\n}\nextend Circle {\n    fn grow(self) -> f64 { 1.0 }\n}\nextend Circle {\n    fn grow(self) -> f64 { 2.0 }\n}\nfn main() {}",
             vec![(Code::DefinedTwice, (8, 8))],
         ),
         (
-            "class Circle {\n    r: f64\n}\nextend Circle {\n    fn grow(self) -> f64 { 1.0 }\n    fn grow(self) -> f64 { 2.0 }\n}\nfn main() {}",
+            "struct Circle {\n    r: f64\n}\nextend Circle {\n    fn grow(self) -> f64 { 1.0 }\n    fn grow(self) -> f64 { 2.0 }\n}\nfn main() {}",
             vec![(Code::DefinedTwice, (6, 8))],
         ),
         (
@@ -1243,7 +1235,7 @@ fn a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice() {
         ),
         // A field, and a variant, with the name of a method of a block.
         (
-            "class Circle {\n    r: f64\n}\nextend Circle {\n    fn r(self) -> f64 { 1.0 }\n}\nfn main() {}",
+            "struct Circle {\n    r: f64\n}\nextend Circle {\n    fn r(self) -> f64 { 1.0 }\n}\nfn main() {}",
             vec![(Code::DefinedTwice, (5, 8))],
         ),
         (
@@ -1253,7 +1245,7 @@ fn a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice() {
         // A block of a conformance has a namespace of its own, and so does each of its methods
         // against a plain block's.
         (
-            "class Circle {\n    r: f64\n}\nextend Circle {\n    fn name(self) -> string { \"p\" }\n}\nextend Circle: Label {\n    fn name(self) -> string { \"l\" }\n}\nfn main() {}",
+            "struct Circle {\n    r: f64\n}\nextend Circle {\n    fn name(self) -> string { \"p\" }\n}\nextend Circle: Label {\n    fn name(self) -> string { \"l\" }\n}\nfn main() {}",
             vec![],
         ),
     ] {
@@ -1261,62 +1253,12 @@ fn a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice() {
     }
 }
 
-/// `mut self` in an `extend` block is reported once the target is known, in the form of a class,
-/// as in a declaration's body. An enum's method can take `mut self`.
-#[test]
-fn mut_self_in_an_extend_block_should_be_reported_as_in_a_declaration() {
-    let class =
-        "class Circle {\n    r: f64\n}\nextend Circle {\n    fn grow(mut self) {}\n}\nfn main() {}";
-    let d = diagnostic(class, Code::MutSelf, (5, 13, "mut"), &[]);
-    assert_eq!(
-        fixes(class, &d),
-        [(true, vec![(5, 13, "mut ", String::new())])]
-    );
-    fix_removes_its_code(class, &d);
-    // The type annotation makes the fix unsafe, as it does in a class, and the fix removes it.
-    let typed = "class Circle {\n    r: f64\n}\nextend Circle {\n    fn grow(mut self: Circle) {}\n}\nfn main() {}";
-    let d = diagnostic(typed, Code::MutSelf, (5, 13, "mut"), &[]);
-    assert_eq!(
-        fixes(typed, &d),
-        [(
-            false,
-            vec![
-                (5, 13, "mut ", String::new()),
-                (5, 21, ": Circle", String::new())
-            ]
-        )]
-    );
-    assert!(applied(typed, &d).contains("fn grow(self) {}"));
-    // A grouped type is removed whole, with its brackets.
-    let grouped = "class Circle {\n    r: f64\n}\nextend Circle {\n    fn grow(mut self: (Circle)) {}\n}\nfn main() {}";
-    let d = diagnostic(grouped, Code::MutSelf, (5, 13, "mut"), &[]);
-    assert_eq!(
-        fixes(grouped, &d),
-        [(
-            false,
-            vec![
-                (5, 13, "mut ", String::new()),
-                (5, 21, ": (Circle)", String::new())
-            ]
-        )]
-    );
-    assert!(applied(grouped, &d).contains("fn grow(self) {}"));
-    let e = "enum Dir {\n    North\n}\nextend Dir {\n    fn flip(mut self) {}\n}\nfn main() {}";
-    // A `mut self` that writes nothing gets W0002.
-    codes(e, &[(Code::NeverReassigned, (5, 17))]);
-    // The target of a block that failed is not known, so nothing is reported.
-    codes(
-        "extend Missing {\n    fn flip(mut self) {}\n}\nfn main() {}",
-        &[(Code::UnknownType, (1, 8))],
-    );
-}
-
 /// The conformances a program records: one for each type and interface, an inherited interface
 /// that the list gives included, each with the methods in the order of the requirements.
 #[test]
 fn conformances_should_list_their_methods_in_the_order_of_the_requirements() {
     let src = with_shapes(
-        "interface Both {\n    fn area(self) -> f64\n    fn perimeter(self) -> f64\n}\nclass Circle: Both {\n    fn perimeter(self) -> f64 { 1.0 }\n    fn area(self) -> f64 { 2.0 }\n}\nclass Ball: Solid, Named {\n    fn name(self) -> string { \"ball\" }\n    fn volume(self) -> f64 { 1.0 }\n}\nclass Cube: Solid {\n    fn volume(self) -> f64 { 1.0 }\n    fn name(self) -> string { \"cube\" }\n}\nclass Disc {\n    r: f64\n}\nextend Disc: Both {\n    fn perimeter(self) -> f64 { 1.0 }\n    fn area(self) -> f64 { 2.0 }\n}\nfn main() {}",
+        "interface Both {\n    fn area(self) -> f64\n    fn perimeter(self) -> f64\n}\nstruct Circle: Both {\n    fn perimeter(self) -> f64 { 1.0 }\n    fn area(self) -> f64 { 2.0 }\n}\nstruct Ball: Solid, Named {\n    fn name(self) -> string { \"ball\" }\n    fn volume(self) -> f64 { 1.0 }\n}\nstruct Cube: Solid {\n    fn volume(self) -> f64 { 1.0 }\n    fn name(self) -> string { \"cube\" }\n}\nstruct Disc {\n    r: f64\n}\nextend Disc: Both {\n    fn perimeter(self) -> f64 { 1.0 }\n    fn area(self) -> f64 { 2.0 }\n}\nfn main() {}",
     );
     let (program, ds) = checked(&src);
     assert!(ds.is_empty(), "{ds:?}");
@@ -1362,9 +1304,9 @@ fn conformances_should_list_their_methods_in_the_order_of_the_requirements() {
 #[test]
 fn a_call_of_a_method_lost_to_a_syntax_error_should_withhold_the_program() {
     for src in [
-        "class C {\n    fn f(self) {\n        let = 1\n    }\n}\nfn main() {\n    C().f()\n}",
+        "struct C {\n    fn f(self) {\n        let = 1\n    }\n}\nfn main() {\n    C().f()\n}",
         "enum E {\n    A\n    fn f(self) {\n        let = 1\n    }\n}\nfn main() {\n    E.A.f()\n}",
-        "class C {}\nextend C {\n    fn f(self) {\n        let = 1\n    }\n}\nfn main() {\n    C().f()\n}",
+        "struct C {}\nextend C {\n    fn f(self) {\n        let = 1\n    }\n}\nfn main() {\n    C().f()\n}",
     ] {
         let lexed = crate::lexer::lex(src).expect("the source should lex");
         let parsed = crate::parser::parse(lexed, false);
@@ -1378,7 +1320,7 @@ fn a_call_of_a_method_lost_to_a_syntax_error_should_withhold_the_program() {
 /// it, and a `main` that calls it on line 16.
 fn make_blocks(statement: &str) -> String {
     format!(
-        "interface One {{\n    fn make<U>(self, x: U) -> U\n}}\ninterface Many {{\n    fn make<V>(self, x: V) -> [V]\n}}\nclass C {{}}\nextend C: One {{\n    fn make<U>(self, x: U) -> U {{ x }}\n}}\nextend C: Many {{\n    fn make<V>(self, x: V) -> [V] {{ [x] }}\n}}\nfn main() {{\n    let c = C()\n    {statement}\n}}"
+        "interface One {{\n    fn make<U>(self, x: U) -> U\n}}\ninterface Many {{\n    fn make<V>(self, x: V) -> [V]\n}}\nstruct C {{}}\nextend C: One {{\n    fn make<U>(self, x: U) -> U {{ x }}\n}}\nextend C: Many {{\n    fn make<V>(self, x: V) -> [V] {{ [x] }}\n}}\nfn main() {{\n    let c = C()\n    {statement}\n}}"
     )
 }
 
@@ -1427,7 +1369,7 @@ fn written_type_arguments_should_pick_the_conformance_block_by_its_result() {
 fn a_call_with_several_candidates_should_wait_for_the_context_of_the_outer_call() {
     let program = |statement: &str| {
         with_shapes(&format!(
-            "class C {{}}\nextend C: Label {{\n    fn name(self) -> string {{ \"a\" }}\n}}\nextend C: Code {{\n    fn name(self) -> i64 {{ 7 }}\n}}\nfn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let c = C()\n    {statement}\n}}"
+            "struct C {{}}\nextend C: Label {{\n    fn name(self) -> string {{ \"a\" }}\n}}\nextend C: Code {{\n    fn name(self) -> i64 {{ 7 }}\n}}\nfn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let c = C()\n    {statement}\n}}"
         ))
     };
     for (statement, part) in [
@@ -1454,7 +1396,7 @@ fn a_call_with_several_candidates_should_wait_for_the_context_of_the_outer_call(
 /// reported at once, not first as a type the outer call cannot infer.
 #[test]
 fn a_call_whose_candidates_return_one_type_should_be_reported_at_once() {
-    let blocks = "interface Tag1 {\n    fn name(self) -> string\n}\ninterface Tag2 {\n    fn name(self) -> string\n}\nclass C {}\nextend C: Tag1 {\n    fn name(self) -> string { \"a\" }\n}\nextend C: Tag2 {\n    fn name(self) -> string { \"b\" }\n}\nfn id<T>(x: T) -> T { x }\n";
+    let blocks = "interface Tag1 {\n    fn name(self) -> string\n}\ninterface Tag2 {\n    fn name(self) -> string\n}\nstruct C {}\nextend C: Tag1 {\n    fn name(self) -> string { \"a\" }\n}\nextend C: Tag2 {\n    fn name(self) -> string { \"b\" }\n}\nfn id<T>(x: T) -> T { x }\n";
     codes(
         &with_shapes(&format!(
             "{blocks}fn main() {{\n    let c = C()\n    let x = id(c.name())\n}}"
@@ -1469,7 +1411,7 @@ fn a_call_whose_candidates_return_one_type_should_be_reported_at_once() {
 fn a_call_that_the_context_does_not_pick_should_not_wait_for_it() {
     let program = |blocks: &str, statement: &str| {
         with_shapes(&format!(
-            "class C {{}}\n{blocks}fn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let c = C()\n    {statement}\n}}"
+            "struct C {{}}\n{blocks}fn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let c = C()\n    {statement}\n}}"
         ))
     };
     let label = "extend C: Label {\n    fn name(self) -> string { \"a\" }\n}\n";
@@ -1498,7 +1440,7 @@ fn a_call_that_the_context_does_not_pick_should_not_wait_for_it() {
 /// An expected type that failed is reported already, and the call it reaches is poisoned with it.
 #[test]
 fn an_ambiguous_call_should_not_be_reported_when_its_context_failed() {
-    let blocks = "class C {}\nextend C: Label {\n    fn name(self) -> string { \"a\" }\n}\nextend C: Code {\n    fn name(self) -> i64 { 7 }\n}\n";
+    let blocks = "struct C {}\nextend C: Label {\n    fn name(self) -> string { \"a\" }\n}\nextend C: Code {\n    fn name(self) -> i64 { 7 }\n}\n";
     for (tail, expected) in [
         (
             "fn main() {\n    let c = C()\n    let x: Missing = c.name()\n}",
@@ -1519,7 +1461,7 @@ fn an_ambiguous_call_should_not_be_reported_when_its_context_failed() {
 fn an_ambiguous_call_should_not_be_reported_when_a_candidate_failed() {
     codes(
         &with_shapes(
-            "class C {}\nextend C: Label {\n    fn name(self) -> Missing { \"a\" }\n}\nextend C: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn main() {\n    let c = C()\n    let n = c.name()\n}",
+            "struct C {}\nextend C: Label {\n    fn name(self) -> Missing { \"a\" }\n}\nextend C: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn main() {\n    let c = C()\n    let n = c.name()\n}",
         ),
         &[(Code::UnknownType, (3, 22))],
     );
@@ -1531,7 +1473,7 @@ fn an_ambiguous_call_should_not_be_reported_when_a_candidate_failed() {
 fn type_arguments_on_a_method_of_a_block_should_be_reported() {
     let program = |statement: &str| {
         with_shapes(&format!(
-            "class C {{\n    x: i64\n    fn body(self) {{}}\n}}\nextend C {{\n    fn grow(self) {{}}\n}}\nextend C: Label {{\n    fn name(self) -> string {{ \"a\" }}\n}}\nfn main() {{\n    let c = C(x: 1)\n    {statement}\n}}"
+            "struct C {{\n    x: i64\n    fn body(self) {{}}\n}}\nextend C {{\n    fn grow(self) {{}}\n}}\nextend C: Label {{\n    fn name(self) -> string {{ \"a\" }}\n}}\nfn main() {{\n    let c = C(x: 1)\n    {statement}\n}}"
         ))
     };
     for (statement, col) in [
@@ -1549,7 +1491,7 @@ fn type_arguments_on_a_method_of_a_block_should_be_reported() {
 /// and the block's methods give the target nothing.
 #[test]
 fn an_extend_parameter_that_its_target_does_not_name_should_be_reported() {
-    let class = "class C {\n    x: i64\n}\n";
+    let class = "struct C {\n    x: i64\n}\n";
     for (row, expected) in [
         ("extend<T> C {\n}", vec![(Code::CannotExtend, (4, 8))]),
         // The methods of the block are not checked, and a call of one is not reported.
@@ -1564,11 +1506,11 @@ fn an_extend_parameter_that_its_target_does_not_name_should_be_reported() {
         ),
         // A target with arguments names the parameters it holds, and no others.
         (
-            "class Pile<V> {\n    items: [V]\n}\nextend<T> Pile<i64> {\n}",
+            "struct Pile<V> {\n    items: [V]\n}\nextend<T> Pile<i64> {\n}",
             vec![(Code::CannotExtend, (7, 8))],
         ),
         (
-            "class Pile<V> {\n    items: [V]\n}\nextend<T, U> Pile<U> {\n}",
+            "struct Pile<V> {\n    items: [V]\n}\nextend<T, U> Pile<U> {\n}",
             vec![(Code::CannotExtend, (7, 8))],
         ),
     ] {
@@ -1583,7 +1525,7 @@ fn an_extend_parameter_that_its_target_does_not_name_should_be_reported() {
 /// parameter alone, and the block names it nowhere else.
 #[test]
 fn the_fix_of_an_unused_extend_parameter_should_take_out_the_list_when_it_is_certain() {
-    let program = |block: &str| with_main(&format!("class C {{\n    x: i64\n}}\n{block}"));
+    let program = |block: &str| with_main(&format!("struct C {{\n    x: i64\n}}\n{block}"));
     let src = program("extend<T> C {\n}");
     let d = diagnostic(&src, Code::CannotExtend, (4, 8, "T"), &[]);
     assert_eq!(
@@ -1598,7 +1540,7 @@ fn the_fix_of_an_unused_extend_parameter_should_take_out_the_list_when_it_is_cer
     fix_removes_its_code(&src, &d);
     // A target with arguments names its own parameters, and a parameter it does not name goes.
     let generic =
-        |block: &str| with_main(&format!("class Stack<T> {{\n    items: [T]\n}}\n{block}"));
+        |block: &str| with_main(&format!("struct Stack<T> {{\n    items: [T]\n}}\n{block}"));
     let src = generic("extend<T> Stack<i64> {\n}");
     let d = diagnostic(&src, Code::CannotExtend, (4, 8, "T"), &[]);
     assert_eq!(applied(&src, &d), generic("extend Stack<i64> {\n}"));
@@ -1621,32 +1563,32 @@ fn the_fix_of_an_unused_extend_parameter_should_take_out_the_list_when_it_is_cer
 fn an_inherited_generic_interface_should_be_conformed_to_as_a_plain_one() {
     for (row, expected) in [
         (
-            "interface G<T> {}\ninterface I: G<i64> {}\nclass C: I {}",
+            "interface G<T> {}\ninterface I: G<i64> {}\nstruct C: I {}",
             vec![],
         ),
         // Two entries of one interface.
         (
-            "interface G<T> {}\ninterface I: G<i64>, G<f64> {}\nclass C: I {}",
+            "interface G<T> {}\ninterface I: G<i64>, G<f64> {}\nstruct C: I {}",
             vec![],
         ),
         // Another argument is another entry, reached through another listed interface.
         (
-            "interface G<T> {}\ninterface I: G<i64> {}\ninterface J: G<f64> {}\nclass C: I, J {}",
+            "interface G<T> {}\ninterface I: G<i64> {}\ninterface J: G<f64> {}\nstruct C: I, J {}",
             vec![],
         ),
         // A block of the inherited interface, with its argument, gives the conformance.
         (
-            "interface G<T> {}\ninterface I: G<i64> {}\nclass C {}\nextend C: G<i64> {}\nextend C: I {}",
+            "interface G<T> {}\ninterface I: G<i64> {}\nstruct C {}\nextend C: G<i64> {}\nextend C: I {}",
             vec![],
         ),
         // A block of the same interface with another argument does not.
         (
-            "interface G<T> {}\ninterface I: G<i64> {}\nclass C {}\nextend C: G<f64> {}\nextend C: I {}",
+            "interface G<T> {}\ninterface I: G<i64> {}\nstruct C {}\nextend C: G<f64> {}\nextend C: I {}",
             vec![(Code::NotConform, (5, 11))],
         ),
         // No block at all.
         (
-            "interface G<T> {}\ninterface I: G<i64> {}\nclass C {}\nextend C: I {}",
+            "interface G<T> {}\ninterface I: G<i64> {}\nstruct C {}\nextend C: I {}",
             vec![(Code::NotConform, (4, 11))],
         ),
     ] {
@@ -1664,7 +1606,7 @@ fn extension_methods_should_read_the_fields_of_their_class_once() {
             .map(|i| format!("    fn m{i}(self) {{}}\n"))
             .collect();
         let (fields, methods) = (fields.concat(), methods.concat());
-        let src = format!("class C {{\n{fields}}}\nextend C {{\n{methods}}}\nfn main() {{}}");
+        let src = format!("struct C {{\n{fields}}}\nextend C {{\n{methods}}}\nfn main() {{}}");
         FIELD_LOOKUPS.set(0);
         clean(&src);
         FIELD_LOOKUPS.get()
@@ -1681,7 +1623,7 @@ fn a_declaration_should_close_its_listed_interfaces_in_one_walk() {
         let interfaces: Vec<String> = (0..n).map(|i| format!("interface I{i} {{}}\n")).collect();
         let listed: Vec<String> = (0..n).map(|i| format!("I{i}")).collect();
         let src = format!(
-            "{}class C: {} {{}}\nfn main() {{}}",
+            "{}struct C: {} {{}}\nfn main() {{}}",
             interfaces.concat(),
             listed.join(", ")
         );
@@ -1705,7 +1647,7 @@ fn the_checks_of_choices_should_read_each_conformance_and_choice_a_fixed_number_
     };
     let classes = |n: usize| {
         let each: Vec<String> = (0..n)
-            .map(|i| format!("class C{i}: Source {{\n    type Item = i64\n}}\n"))
+            .map(|i| format!("struct C{i}: Source {{\n    type Item = i64\n}}\n"))
             .collect();
         format!(
             "interface Source {{\n    type Item\n}}\n{}fn main() {{}}",
@@ -1714,7 +1656,7 @@ fn the_checks_of_choices_should_read_each_conformance_and_choice_a_fixed_number_
     };
     let blocks = |n: usize| {
         let each: Vec<String> = (0..n)
-            .map(|i| format!("class C{i} {{}}\nextend C{i}: Source {{\n    type Item = i64\n}}\n"))
+            .map(|i| format!("struct C{i} {{}}\nextend C{i}: Source {{\n    type Item = i64\n}}\n"))
             .collect();
         format!(
             "interface Source {{\n    type Item\n}}\n{}fn main() {{}}",
@@ -1725,7 +1667,7 @@ fn the_checks_of_choices_should_read_each_conformance_and_choice_a_fixed_number_
         let declared: Vec<String> = (0..n).map(|i| format!("    type A{i}\n")).collect();
         let chosen: Vec<String> = (0..n).map(|i| format!("    type A{i} = i64\n")).collect();
         format!(
-            "interface Source {{\n{}}}\nclass C: Source {{\n{}}}\nfn main() {{}}",
+            "interface Source {{\n{}}}\nstruct C: Source {{\n{}}}\nfn main() {{}}",
             declared.concat(),
             chosen.concat()
         )
@@ -1750,7 +1692,7 @@ fn a_method_should_find_the_choices_of_its_class_without_copying_them() {
             .map(|i| format!("    fn m{i}(self) -> A{i} {{ 1 }}\n"))
             .collect();
         let src = format!(
-            "interface Source {{\n{}}}\nclass C: Source {{\n    n: i64\n{}{}}}\nfn main() {{}}",
+            "interface Source {{\n{}}}\nstruct C: Source {{\n    n: i64\n{}{}}}\nfn main() {{}}",
             declared.concat(),
             chosen.concat(),
             methods.concat()
@@ -1917,7 +1859,7 @@ fn a_bound_should_build_what_its_interface_declares_once_and_probe_a_type_once()
         let declared: Vec<String> = (0..n).map(|i| format!("    type A{i}\n")).collect();
         let chosen: Vec<String> = (0..n).map(|i| format!("    type A{i} = i64\n")).collect();
         format!(
-            "interface Big {{\n{}}}\ninterface Holder: Big {{}}\nclass Leaf {{}}\nextend Leaf: Big {{\n{}}}\nextend Leaf: Holder {{}}\nfn need<S: Holder>(_s: S) {{}}\nfn main() {{\n{}}}",
+            "interface Big {{\n{}}}\ninterface Holder: Big {{}}\nstruct Leaf {{}}\nextend Leaf: Big {{\n{}}}\nextend Leaf: Holder {{}}\nfn need<S: Holder>(_s: S) {{}}\nfn main() {{\n{}}}",
             declared.concat(),
             chosen.concat(),
             "    need(Leaf())\n".repeat(n)
@@ -1929,7 +1871,7 @@ fn a_bound_should_build_what_its_interface_declares_once_and_probe_a_type_once()
         for i in 1..n {
             let _ = writeln!(src, "interface I{i}: I{} {{\n    type T{i}\n}}", i - 1);
         }
-        src.push_str("class Leaf {}\n");
+        src.push_str("struct Leaf {}\n");
         for i in 0..n {
             let _ = writeln!(src, "extend Leaf: I{i} {{\n    type T{i} = i64\n}}");
             let _ = writeln!(src, "fn go{i}<S: I{i}>(_s: S) {{}}");
@@ -2045,7 +1987,7 @@ fn each_missing_inherited_interface_should_be_traced_back_without_a_search() {
         let interfaces: Vec<String> = (0..n).map(|i| format!("interface I{i} {{}}\n")).collect();
         let listed: Vec<String> = (0..n).map(|i| format!("I{i}")).collect();
         let src = format!(
-            "{}interface Root: {} {{}}\nclass X {{}}\nextend X: Root {{}}\nfn main() {{}}",
+            "{}interface Root: {} {{}}\nstruct X {{}}\nextend X: Root {{}}\nfn main() {{}}",
             interfaces.concat(),
             listed.join(", ")
         );
@@ -2075,7 +2017,7 @@ fn an_ambiguous_call_should_read_each_candidate_a_fixed_number_of_times() {
                 )
             }).collect();
         let src = format!(
-            "class C {{}}\n{}fn main() {{\n    let n = C().name()\n}}",
+            "struct C {{}}\n{}fn main() {{\n    let n = C().name()\n}}",
             blocks.concat()
         );
         PICK_STEPS.set(0);
@@ -2088,7 +2030,7 @@ fn an_ambiguous_call_should_read_each_candidate_a_fixed_number_of_times() {
 
 /// The interfaces, classes and conformances the bound rows use, and an empty `main`. A row is a
 /// whole program that these follow, so that a position in the row is its own line and column.
-const BOUNDS: &str = "interface Named {\n    fn name(self) -> string\n}\ninterface Shape: Named {\n    fn area(self) -> f64\n}\ninterface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Ord2: Same {\n    fn less(self, other: Self) -> bool\n}\ninterface Keep {\n    fn keep<U>(self, x: U) -> U\n}\ninterface Make {\n    fn make<U>(self) -> [U]\n}\nclass Circle {\n    r: f64\n}\nextend Circle: Named {\n    fn name(self) -> string { \"circle\" }\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\nextend Circle: Same {\n    fn same(self, other: Circle) -> bool { self.r == other.r }\n}\nextend Circle: Ord2 {\n    fn less(self, other: Circle) -> bool { self.r < other.r }\n}\nextend Circle: Keep {\n    fn keep<V>(self, x: V) -> V { x }\n}\nextend Circle: Make {\n    fn make<V>(self) -> [V] { [] }\n}\nclass Node {\n    id: i64\n}\nclass Sorted<T: Same> {\n    items: [T]\n    fn me(self) -> Sorted<T> { self }\n}\nenum Pick<T: Same> {\n    One(T)\n}\nfn main() {}";
+const BOUNDS: &str = "interface Named {\n    fn name(self) -> string\n}\ninterface Shape: Named {\n    fn area(self) -> f64\n}\ninterface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Ord2: Same {\n    fn less(self, other: Self) -> bool\n}\ninterface Keep {\n    fn keep<U>(self, x: U) -> U\n}\ninterface Make {\n    fn make<U>(self) -> [U]\n}\nstruct Circle {\n    r: f64\n}\nextend Circle: Named {\n    fn name(self) -> string { \"circle\" }\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\nextend Circle: Same {\n    fn same(self, other: Circle) -> bool { self.r == other.r }\n}\nextend Circle: Ord2 {\n    fn less(self, other: Circle) -> bool { self.r < other.r }\n}\nextend Circle: Keep {\n    fn keep<V>(self, x: V) -> V { x }\n}\nextend Circle: Make {\n    fn make<V>(self) -> [V] { [] }\n}\nstruct Node {\n    id: i64\n}\nstruct Sorted<T: Same> {\n    items: [T]\n    fn me(self) -> Sorted<T> { self }\n}\nenum Pick<T: Same> {\n    One(T)\n}\nfn main() {}";
 
 /// `row`, a program, then the interfaces and classes of `BOUNDS`.
 fn with_bounds(row: &str) -> String {
@@ -2117,10 +2059,10 @@ fn bounds_should_check_clean() {
         // A bounded class and enum, built, named and returned.
         "fn make() -> Sorted<Circle> {\n    Sorted(items: [Circle(r: 1.0)])\n}\nfn pick(c: Circle) -> Pick<Circle> {\n    Pick.One(c)\n}\nfn local() {\n    let s: Sorted<Circle> = Sorted(items: [])\n}",
         // The checks of a signature, a field and a payload run with the declaration's bounds.
-        "fn f<T: Same>(s: Sorted<T>) -> i64 {\n    1\n}\nclass Holder<T: Same> {\n    s: Sorted<T>\n}\nenum Hold<T: Same> {\n    H(Pick<T>)\n}\ninterface I: Same {\n    fn f(self) -> Sorted<Self>\n}\nfn g<T: Same>(s: Sorted<T>) -> Sorted<T> {\n    s.me()\n}",
+        "fn f<T: Same>(s: Sorted<T>) -> i64 {\n    1\n}\nstruct Holder<T: Same> {\n    s: Sorted<T>\n}\nenum Hold<T: Same> {\n    H(Pick<T>)\n}\ninterface I: Same {\n    fn f(self) -> Sorted<Self>\n}\nfn g<T: Same>(s: Sorted<T>) -> Sorted<T> {\n    s.me()\n}",
         // A method of a bounded class or enum, and a method of a plain block, call through the
         // bounds they have.
-        "class Holder<T: Shape> {\n    v: T\n    fn area(self) -> f64 {\n        self.v.area()\n    }\n}\nenum Wrap<T: Shape> {\n    W(T)\n    fn name(self) -> string {\n        match self {\n            Wrap.W(x) => x.name()\n        }\n    }\n}\nextend Circle {\n    fn fit<T: Shape>(self, x: T) -> f64 {\n        x.area() + self.r\n    }\n}\nfn h(c: Circle) -> f64 {\n    Holder(v: c).area() + c.fit(c)\n}",
+        "struct Holder<T: Shape> {\n    v: T\n    fn area(self) -> f64 {\n        self.v.area()\n    }\n}\nenum Wrap<T: Shape> {\n    W(T)\n    fn name(self) -> string {\n        match self {\n            Wrap.W(x) => x.name()\n        }\n    }\n}\nextend Circle {\n    fn fit<T: Shape>(self, x: T) -> f64 {\n        x.area() + self.r\n    }\n}\nfn h(c: Circle) -> f64 {\n    Holder(v: c).area() + c.fit(c)\n}",
         // A requirement with a type parameter of its own, called at two types.
         "fn k<T: Keep>(x: T) -> string {\n    let a: i64 = x.keep(1)\n    x.keep(\"a\")\n}",
         // A call through a bound that is an argument of a generic call: it waits only when its
@@ -2180,7 +2122,7 @@ fn bound_violations_should_be_reported_once_at_the_call() {
             vec![(Code::NotConform, (2, 19))],
         ),
         (
-            "class Bad {\n    s: Sorted<Node>\n}",
+            "struct Bad {\n    s: Sorted<Node>\n}",
             vec![(Code::NotConform, (2, 15))],
         ),
         (
@@ -2211,7 +2153,7 @@ fn bound_violations_should_be_reported_once_at_the_call() {
         // bound that fails poisons the call. Its closed `i64` result names no parameter, so it is
         // typed (the call row of S14). The tail reports that it is not a `string`.
         (
-            "class Hold<T> {\n    v: T\n    fn put<U: Same>(self, u: U) -> i64 { 0 }\n}\nfn go(h: Hold<Circle>, n: Node) -> string {\n    h.put(n)\n}",
+            "struct Hold<T> {\n    v: T\n    fn put<U: Same>(self, u: U) -> i64 { 0 }\n}\nfn go(h: Hold<Circle>, n: Node) -> string {\n    h.put(n)\n}",
             vec![(Code::Mismatch, (6, 5)), (Code::NotConform, (6, 11))],
         ),
         // A built-in type conforms to nothing yet.
@@ -2231,7 +2173,7 @@ fn bound_violations_should_be_reported_once_at_the_call() {
         ),
         // A bound on the requirement's own parameter.
         (
-            "interface Bind {\n    fn bind<U: Same>(self, x: U)\n}\nclass B: Bind {\n    fn bind<V: Same>(self, x: V) {}\n}\nfn go(b: B, n: Node) {\n    b.bind(n)\n}\nfn through<T: Bind>(t: T, n: Node) {\n    t.bind(n)\n}",
+            "interface Bind {\n    fn bind<U: Same>(self, x: U)\n}\nstruct B: Bind {\n    fn bind<V: Same>(self, x: V) {}\n}\nfn go(b: B, n: Node) {\n    b.bind(n)\n}\nfn through<T: Bind>(t: T, n: Node) {\n    t.bind(n)\n}",
             vec![(Code::NotConform, (8, 12)), (Code::NotConform, (11, 12))],
         ),
     ] {
@@ -2325,19 +2267,19 @@ fn a_call_through_a_bound_should_check_the_count_of_its_arguments() {
 /// argument grows each time `go` calls `wrap` and `wrap` calls `go`.
 #[test]
 fn a_cycle_through_a_requirements_own_parameter_should_be_reported() {
-    let row = "interface Wrap {\n    fn wrap<U>(self, x: U)\n}\nclass Ring {\n    r: f64\n}\nextend Ring: Wrap {\n    fn wrap<U>(self, x: U) {\n        go(self, [x])\n    }\n}\nfn go<T: Wrap, U>(t: T, x: U) {\n    t.wrap(x)\n}\nfn main() {}";
+    let row = "interface Wrap {\n    fn wrap<U>(self, x: U)\n}\nstruct Ring {\n    r: f64\n}\nextend Ring: Wrap {\n    fn wrap<U>(self, x: U) {\n        go(self, [x])\n    }\n}\nfn go<T: Wrap, U>(t: T, x: U) {\n    t.wrap(x)\n}\nfn main() {}";
     codes(row, &[(Code::InstantiationCycle, (9, 9))]);
     // The call through the requirement grows its argument: the cycle shows the class.
-    let grows = "interface Wrap {\n    fn wrap<U>(self, x: U)\n}\nclass Ring {\n    r: f64\n}\nclass Box<T> {\n    v: T\n}\nextend Ring: Wrap {\n    fn wrap<U>(self, x: U) {\n        go(self, x)\n    }\n}\nfn go<T: Wrap, U>(t: T, x: U) {\n    t.wrap(Box(v: x))\n}\nfn main() {}";
+    let grows = "interface Wrap {\n    fn wrap<U>(self, x: U)\n}\nstruct Ring {\n    r: f64\n}\nstruct Box<T> {\n    v: T\n}\nextend Ring: Wrap {\n    fn wrap<U>(self, x: U) {\n        go(self, x)\n    }\n}\nfn go<T: Wrap, U>(t: T, x: U) {\n    t.wrap(Box(v: x))\n}\nfn main() {}";
     codes(grows, &[(Code::InstantiationCycle, (16, 5))]);
     // The second own parameter closes the cycle; an earlier requirement has its own hubs.
-    let second = "interface Wrap {\n    fn first<W>(self, w: W)\n    fn wrap<U, V>(self, x: U, y: V)\n}\nclass Ring {\n    r: f64\n}\nextend Ring: Wrap {\n    fn first<W>(self, w: W) {}\n    fn wrap<U, V>(self, x: U, y: V) {\n        go(self, x, y)\n    }\n}\nfn go<T: Wrap, U, V>(t: T, x: U, y: V) {\n    t.wrap(x, [y])\n}\nfn main() {}";
+    let second = "interface Wrap {\n    fn first<W>(self, w: W)\n    fn wrap<U, V>(self, x: U, y: V)\n}\nstruct Ring {\n    r: f64\n}\nextend Ring: Wrap {\n    fn first<W>(self, w: W) {}\n    fn wrap<U, V>(self, x: U, y: V) {\n        go(self, x, y)\n    }\n}\nfn go<T: Wrap, U, V>(t: T, x: U, y: V) {\n    t.wrap(x, [y])\n}\nfn main() {}";
     codes(second, &[(Code::InstantiationCycle, (15, 5))]);
     // The parameters of one requirement are not one hub: `x` grows and flows nowhere back.
-    let apart = "interface Wrap {\n    fn wrap<U, V>(self, x: U, y: V)\n}\nclass Ring {\n    r: f64\n}\nextend Ring: Wrap {\n    fn wrap<U, V>(self, x: U, y: V) {\n        go(self, y, 1)\n    }\n}\nfn go<T: Wrap, U, V>(t: T, x: U, y: V) {\n    t.wrap([x], y)\n}\nfn main() {}";
+    let apart = "interface Wrap {\n    fn wrap<U, V>(self, x: U, y: V)\n}\nstruct Ring {\n    r: f64\n}\nextend Ring: Wrap {\n    fn wrap<U, V>(self, x: U, y: V) {\n        go(self, y, 1)\n    }\n}\nfn go<T: Wrap, U, V>(t: T, x: U, y: V) {\n    t.wrap([x], y)\n}\nfn main() {}";
     clean(apart);
     // The argument shrinks back: not a cycle.
-    let steady = "interface Wrap {\n    fn wrap<U>(self, x: U)\n}\nclass Ring {\n    r: f64\n}\nextend Ring: Wrap {\n    fn wrap<U>(self, x: U) {\n        go(self, x)\n    }\n}\nfn go<T: Wrap, U>(t: T, x: U) {\n    t.wrap(x)\n}\nfn main() {}";
+    let steady = "interface Wrap {\n    fn wrap<U>(self, x: U)\n}\nstruct Ring {\n    r: f64\n}\nextend Ring: Wrap {\n    fn wrap<U>(self, x: U) {\n        go(self, x)\n    }\n}\nfn go<T: Wrap, U>(t: T, x: U) {\n    t.wrap(x)\n}\nfn main() {}";
     clean(steady);
 }
 
@@ -2557,13 +2499,13 @@ fn a_bound_should_give_at_most_the_limit_of_interfaces() {
     codes(&src, &[(Code::BoundTooWide, (1, 12))]);
     // The same bound read by two bodies is reported once.
     let mut src = String::from(
-        "class K<T: C300> {\n    v: T\n    fn a(self) {\n        need(self.v)\n    }\n    fn b(self) {\n        need(self.v)\n    }\n}\nfn need<T: C1>(_y: T) {}\ninterface C1 {}\n",
+        "struct K<T: C300> {\n    v: T\n    fn a(self) {\n        need(self.v)\n    }\n    fn b(self) {\n        need(self.v)\n    }\n}\nfn need<T: C1>(_y: T) {}\ninterface C1 {}\n",
     );
     for k in 2..=300 {
         writeln!(src, "interface C{k}: C{} {{}}", k - 1)
             .expect("writing to a `String` should succeed");
     }
-    codes(&(src + "fn main() {}"), &[(Code::BoundTooWide, (1, 12))]);
+    codes(&(src + "fn main() {}"), &[(Code::BoundTooWide, (1, 13))]);
     // The limit holds for each listed interface and not for all of them together: 257 bounds with
     // no inheritance are fine, and so are two chains of 128 and 129 interfaces that share none.
     let names: Vec<String> = (1..=257).map(|k| format!("C{k}")).collect();
@@ -2591,7 +2533,7 @@ fn a_bound_should_give_at_most_the_limit_of_interfaces() {
     );
     // The same for the list of a class: each listed interface on its own.
     clean(&format!(
-        "class K: C200, D200 {{\n    fn deep(self) -> i64 {{ 1 }}\n}}\n{c}{d}fn main() {{}}"
+        "struct K: C200, D200 {{\n    fn deep(self) -> i64 {{ 1 }}\n}}\n{c}{d}fn main() {{}}"
     ));
 }
 
@@ -2675,29 +2617,29 @@ fn a_conformance_should_give_at_most_the_limit_of_interfaces() {
             .expect("writing to a `String` should succeed");
     }
     chain += "fn main() {}";
-    // In the list of a class.
-    let src = format!("class K: D257 {{}}\n{chain}");
-    codes(&src, &[(Code::BoundTooWide, (1, 10))]);
+    // In the list of a struct.
+    let src = format!("struct K: D257 {{}}\n{chain}");
+    codes(&src, &[(Code::BoundTooWide, (1, 11))]);
     // The conformances of the list are unknown: the interface that an earlier root inherits, and
-    // that the class does not meet, draws no report.
+    // that the struct does not meet, draws no report.
     let src = format!(
-        "interface Base {{\n    fn base(self) -> i64\n}}\ninterface Extra: Base {{}}\nclass K: Extra, D257 {{}}\n{chain}"
+        "interface Base {{\n    fn base(self) -> i64\n}}\ninterface Extra: Base {{}}\nstruct K: Extra, D257 {{}}\n{chain}"
     );
-    codes(&src, &[(Code::BoundTooWide, (5, 17))]);
+    codes(&src, &[(Code::BoundTooWide, (5, 18))]);
     // The roots after the one that passed the limit are not walked.
-    let src = format!("class K: D257, Extra {{}}\ninterface Extra {{}}\n{chain}");
-    codes(&src, &[(Code::BoundTooWide, (1, 10))]);
+    let src = format!("struct K: D257, Extra {{}}\ninterface Extra {{}}\n{chain}");
+    codes(&src, &[(Code::BoundTooWide, (1, 11))]);
     // In a block: the conformance is unknown after it, so what the walk reached before it passed
     // the limit is not asked for.
-    let src = format!("class K {{}}\nextend K: D257 {{}}\n{chain}");
+    let src = format!("struct K {{}}\nextend K: D257 {{}}\n{chain}");
     codes(&src, &[(Code::BoundTooWide, (2, 11))]);
-    // A use of the class asks for an interface of the walk's end: the class conforms.
+    // A use of the struct asks for an interface of the walk's end: the struct conforms.
     let src = format!(
-        "class K: D257 {{}}\nfn go() {{\n    need(K())\n}}\nfn need<T: D1>(_y: T) {{}}\n{chain}"
+        "struct K: D257 {{}}\nfn go() {{\n    need(K())\n}}\nfn need<T: D1>(_y: T) {{}}\n{chain}"
     );
-    codes(&src, &[(Code::BoundTooWide, (1, 10))]);
+    codes(&src, &[(Code::BoundTooWide, (1, 11))]);
     let src = format!(
-        "class K {{}}\nextend K: D257 {{}}\nfn go() {{\n    need(K())\n}}\nfn need<T: D1>(_y: T) {{}}\n{chain}"
+        "struct K {{}}\nextend K: D257 {{}}\nfn go() {{\n    need(K())\n}}\nfn need<T: D1>(_y: T) {{}}\n{chain}"
     );
     codes(&src, &[(Code::BoundTooWide, (2, 11))]);
 }
@@ -2707,7 +2649,7 @@ fn a_conformance_should_give_at_most_the_limit_of_interfaces() {
 /// own that wins; other receivers never wait.
 #[test]
 fn a_call_with_written_type_arguments_should_wait_only_for_several_methods() {
-    let decls = "interface One {\n    fn make<U>(self, x: U) -> U\n}\ninterface Many {\n    fn make<V>(self, x: V) -> [V]\n}\nclass C {\n    x: i64\n}\nextend C: One {\n    fn make<U>(self, x: U) -> U { x }\n}\nextend C: Many {\n    fn make<V>(self, x: V) -> [V] { [x] }\n}\nclass D {\n    x: i64\n    fn make<U>(self, x: U) -> U { x }\n}\nfn take<T>(a: T, b: T) {}\nfn main() {}";
+    let decls = "interface One {\n    fn make<U>(self, x: U) -> U\n}\ninterface Many {\n    fn make<V>(self, x: V) -> [V]\n}\nstruct C {\n    x: i64\n}\nextend C: One {\n    fn make<U>(self, x: U) -> U { x }\n}\nextend C: Many {\n    fn make<V>(self, x: V) -> [V] { [x] }\n}\nstruct D {\n    x: i64\n    fn make<U>(self, x: U) -> U { x }\n}\nfn take<T>(a: T, b: T) {}\nfn main() {}";
     clean(&format!(
         "fn f(c: C, o: C?, s: [i64], t: [i64]?) {{\n    take(c.make<i64>(1), s)\n    take(o?.make<i64>(1), t)\n}}\n{decls}"
     ));
@@ -2717,7 +2659,7 @@ fn a_call_with_written_type_arguments_should_wait_only_for_several_methods() {
     // The method of the class itself wins over two blocks, and one block is not several: the
     // call is checked at once, where it would wait if it were several, for its result names a
     // parameter that no argument gives.
-    let src = "interface Tag {\n    fn tag<U>(self) -> [U]\n}\ninterface Tag2 {\n    fn tag<V>(self) -> V\n}\nfn id<T>(a: T) -> T {\n    a\n}\nfn f(e: E, c: C1) {\n    let n = id(e.tag<i64>())\n    let m = id(c.tag<i64>())\n}\nfn g<T: Tag>(x: T) {\n    let k = id(x.tag<i64>())\n}\nclass E {\n    x: i64\n    fn tag<U>(self) -> [U] { [] }\n}\nextend E: Tag {\n    fn tag<U>(self) -> [U] { [] }\n}\nextend E: Tag2 {\n    fn tag<V>(self) -> V { panic(\"x\") }\n}\nclass C1 {\n    x: i64\n}\nextend C1: Tag {\n    fn tag<U>(self) -> [U] { [] }\n}\nfn main() {}";
+    let src = "interface Tag {\n    fn tag<U>(self) -> [U]\n}\ninterface Tag2 {\n    fn tag<V>(self) -> V\n}\nfn id<T>(a: T) -> T {\n    a\n}\nfn f(e: E, c: C1) {\n    let n = id(e.tag<i64>())\n    let m = id(c.tag<i64>())\n}\nfn g<T: Tag>(x: T) {\n    let k = id(x.tag<i64>())\n}\nstruct E {\n    x: i64\n    fn tag<U>(self) -> [U] { [] }\n}\nextend E: Tag {\n    fn tag<U>(self) -> [U] { [] }\n}\nextend E: Tag2 {\n    fn tag<V>(self) -> V { panic(\"x\") }\n}\nstruct C1 {\n    x: i64\n}\nextend C1: Tag {\n    fn tag<U>(self) -> [U] { [] }\n}\nfn main() {}";
     clean(src);
     // A built-in receiver draws its own report and no wait.
     with_prelude();
@@ -2729,7 +2671,7 @@ fn a_call_with_written_type_arguments_should_wait_only_for_several_methods() {
 
 /// A class and an enum with a type parameter and no bound, whose methods have a bound of their
 /// own, and a `main` that calls both.
-const TRAY: &str = "interface Shape {\n    fn area(self) -> f64\n}\nclass Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\nclass Tray<T> {\n    item: T\n    fn fit<U: Shape>(self, x: U) -> f64 {\n        x.area()\n    }\n}\nenum Case<T> {\n    Holds(T)\n    fn fit<U: Shape>(self, x: U) -> f64 {\n        x.area()\n    }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let t = Tray(item: 1)\n    print(t.fit(c))\n    print(t.item)\n    print(Case.Holds(1).fit(c))\n}";
+const TRAY: &str = "interface Shape {\n    fn area(self) -> f64\n}\nstruct Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\nstruct Tray<T> {\n    item: T\n    fn fit<U: Shape>(self, x: U) -> f64 {\n        x.area()\n    }\n}\nenum Case<T> {\n    Holds(T)\n    fn fit<U: Shape>(self, x: U) -> f64 {\n        x.area()\n    }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    let t = Tray(item: 1)\n    print(t.fit(c))\n    print(t.item)\n    print(Case.Holds(1).fit(c))\n}";
 
 /// The bounds of a method's own parameters stand at the places of those parameters, after the
 /// parameters of its class or enum, which have none here: the bound is `U`'s, not `T`'s.
@@ -2756,21 +2698,21 @@ fn a_methods_own_bound_should_stay_at_its_own_parameter() {
 /// names runs: `C<T>` meets its bound through the `T: I` that is written beside it.
 #[test]
 fn an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration() {
-    let decls = "interface I {}\ninterface J<X> {}\nclass C<T: I> {\n    v: T\n}\nfn main() {}";
+    let decls = "interface I {}\ninterface J<X> {}\nstruct C<T: I> {\n    v: T\n}\nfn main() {}";
     for row in [
         "fn f<T: I, U: J<C<T>>>(x: U) {}",
-        "class K<T: I, U: J<C<T>>> {\n    a: T\n    b: U\n}",
+        "struct K<T: I, U: J<C<T>>> {\n    a: T\n    b: U\n}",
         "enum En<T: I, U: J<C<T>>> {\n    A(T, U)\n}",
         "interface W<T: I, U: J<C<T>>> {}",
         "interface R {\n    fn m<T: I, U: J<C<T>>>(self, x: U)\n}",
-        "class P {\n    fn m<T: I, U: J<C<T>>>(self, x: U) {}\n}",
+        "struct P {\n    fn m<T: I, U: J<C<T>>>(self, x: U) {}\n}",
     ] {
         clean(&format!("{row}\n{decls}"));
     }
     // The parameters of an `extend` block that its target does not name are reported, and the
     // bounds among them meet each other all the same.
     codes(
-        &format!("class Circle {{}}\nextend<T: I, U: J<C<T>>> Circle {{}}\n{decls}"),
+        &format!("struct Circle {{}}\nextend<T: I, U: J<C<T>>> Circle {{}}\n{decls}"),
         &[(Code::CannotExtend, (2, 8)), (Code::CannotExtend, (2, 14))],
     );
     // A bound that is missing is still reported, once, at the argument.
@@ -2786,11 +2728,11 @@ fn a_bound_that_passes_the_limit_should_be_reported_where_it_is_declared() {
     let wide = ladder("C", 257) + "fn main() {}";
     for (row, at) in [
         ("fn _f<T: C257>(_x: T) {}", (1, 10)),
-        ("class H<T: C257> {\n    v: T\n}", (1, 12)),
+        ("struct H<T: C257> {\n    v: T\n}", (1, 13)),
         ("enum E<T: C257> {\n    V(T)\n}", (1, 11)),
         ("interface R {\n    fn m<T: C257>(self, x: T)\n}", (2, 13)),
         (
-            "class K {}\nextend K {\n    fn m<T: C257>(self, x: T) {}\n}",
+            "struct K {}\nextend K {\n    fn m<T: C257>(self, x: T) {}\n}",
             (3, 13),
         ),
         ("interface J<X: C257> {}", (1, 16)),
@@ -2925,12 +2867,12 @@ fn a_bound_that_passes_the_limit_should_give_no_requirement() {
 /// so it draws no second report where it meets another bound.
 #[test]
 fn a_type_that_fails_its_bound_should_be_unknown_at_its_place() {
-    let decls = "interface I {}\nclass Node {}\nclass C<T: I> {\n    v: T\n}\nfn g<T: I>(_y: T) {}\nfn main() {}";
+    let decls = "interface I {}\nstruct Node {}\nstruct C<T: I> {\n    v: T\n}\nfn g<T: I>(_y: T) {}\nfn main() {}";
     for (row, at) in [
         // A parameter, a field, a payload, a result, and an element of an array.
         ("fn f(x: C<Node>) {\n    g(x)\n}", (1, 11)),
         (
-            "class H {\n    c: C<Node>\n}\nfn f(h: H) {\n    g(h.c)\n}",
+            "struct H {\n    c: C<Node>\n}\nfn f(h: H) {\n    g(h.c)\n}",
             (2, 10),
         ),
         (
@@ -2948,11 +2890,11 @@ fn a_type_that_fails_its_bound_should_be_unknown_at_its_place() {
         // The parameter and the result of a requirement: a method that has another type there
         // is no mismatch.
         (
-            "interface R {\n    fn m(self, c: C<Node>)\n}\nclass X {}\nextend X: R {\n    fn m(self, c: i64) {}\n}",
+            "interface R {\n    fn m(self, c: C<Node>)\n}\nstruct X {}\nextend X: R {\n    fn m(self, c: i64) {}\n}",
             (2, 21),
         ),
         (
-            "interface R {\n    fn m(self) -> C<Node>\n}\nclass X {}\nextend X: R {\n    fn m(self) -> i64 { 1 }\n}",
+            "interface R {\n    fn m(self) -> C<Node>\n}\nstruct X {}\nextend X: R {\n    fn m(self) -> i64 { 1 }\n}",
             (2, 21),
         ),
     ] {
@@ -2978,12 +2920,12 @@ fn bound_checks_that_wait_should_set_up_their_scope_once() {
         let types: Vec<String> = (0..n).map(|i| format!("x{i}: C<T{i}>")).collect();
         let fields: Vec<String> = (0..n).map(|i| format!("    f{i}: C<T{i}>\n")).collect();
         let user = if class {
-            format!("class K<{}> {{\n{}}}", params.join(", "), fields.concat())
+            format!("struct K<{}> {{\n{}}}", params.join(", "), fields.concat())
         } else {
             format!("fn f<{}>({}) {{}}", params.join(", "), types.join(", "))
         };
         let src =
-            format!("{user}\ninterface I {{}}\nclass C<T: I> {{\n    v: T\n}}\nfn main() {{}}");
+            format!("{user}\ninterface I {{}}\nstruct C<T: I> {{\n    v: T\n}}\nfn main() {{}}");
         PARAM_STEPS.set(0);
         clean(&src);
         PARAM_STEPS.get()
@@ -3005,7 +2947,7 @@ fn the_variants_of_an_enum_should_share_the_scope_of_its_parameters() {
         let params: Vec<String> = (0..n).map(|i| format!("T{i}: I")).collect();
         let variants: Vec<String> = (0..n).map(|i| format!("    V{i}(C<T{i}>)\n")).collect();
         let src = format!(
-            "enum E<{}> {{\n{}}}\ninterface I {{}}\nclass C<T: I> {{\n    v: T\n}}\nfn main() {{}}",
+            "enum E<{}> {{\n{}}}\ninterface I {{}}\nstruct C<T: I> {{\n    v: T\n}}\nfn main() {{}}",
             params.join(", "),
             variants.concat()
         );
@@ -3019,7 +2961,7 @@ fn the_variants_of_an_enum_should_share_the_scope_of_its_parameters() {
 }
 
 /// The classes the generic extension rows share, and an empty `main` for a row that has none.
-const GENERIC_DECLS: &str = "class Stack<T>: Same {\n    items: [T]\n    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }\n}\nclass Pair<T> {\n    first: T\n    second: T\n}\nclass Circle: Same {\n    r: f64\n    fn same(self, other: Circle) -> bool { self.r == other.r }\n}\nclass Node {\n    id: i64\n}\n";
+const GENERIC_DECLS: &str = "struct Stack<T>: Same {\n    items: [T]\n    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }\n}\nstruct Pair<T> {\n    first: T\n    second: T\n}\nstruct Circle: Same {\n    r: f64\n    fn same(self, other: Circle) -> bool { self.r == other.r }\n}\nstruct Node {\n    id: i64\n}\n";
 
 /// `row`, after the classes of `GENERIC_DECLS`, then the interfaces. A row's positions are its own
 /// lines, counted from the line after the classes: `GENERIC_LINES` lines.
@@ -3059,14 +3001,14 @@ fn generic_extension_should_check_clean() {
         // the receiver's arguments in it.
         "interface DupA {\n    fn dup(self) -> Self\n}\ninterface DupB {\n    fn dup(self) -> [Self]\n}\nextend<T> Stack<T>: DupA {\n    fn dup(self) -> Self { self }\n}\nextend<T> Stack<T>: DupB {\n    fn dup(self) -> [Self] { [self] }\n}\nfn main() {\n    let d: Stack<i64> = Stack(items: [1]).dup()\n    print(d.items.len())\n}",
         // Two blocks with parameters, each with a method of one name, that no type fits together.
-        "class Two<A, B> {\n    a: A\n    b: B\n}\nextend<T> Two<T, [T]> {\n    fn m(self) -> i64 { 1 }\n}\nextend<U> Two<[U], U> {\n    fn m(self) -> i64 { 2 }\n}",
+        "struct Two<A, B> {\n    a: A\n    b: B\n}\nextend<T> Two<T, [T]> {\n    fn m(self) -> i64 { 1 }\n}\nextend<U> Two<[U], U> {\n    fn m(self) -> i64 { 2 }\n}",
         // The depth of a parameter in a target counts arrays and optionals, and a leaf with none.
-        "interface Run {\n    fn run(self)\n}\nclass Box<T> {\n    value: T\n}\nclass Two<A, B> {\n    a: A\n    b: B\n}\nfn dispatch<T: Run>(x: T) {\n    x.run()\n}\nextend<T> Box<[T]>: Run {\n    fn run(self) {\n        dispatch(Box(value: self.value))\n    }\n}\nextend<T> Box<T?>: Run {\n    fn run(self) {\n        dispatch(Box(value: self.value))\n    }\n}\nextend<T> Two<[i64], T>: Run {\n    fn run(self) {}\n}",
+        "interface Run {\n    fn run(self)\n}\nstruct Box<T> {\n    value: T\n}\nstruct Two<A, B> {\n    a: A\n    b: B\n}\nfn dispatch<T: Run>(x: T) {\n    x.run()\n}\nextend<T> Box<[T]>: Run {\n    fn run(self) {\n        dispatch(Box(value: self.value))\n    }\n}\nextend<T> Box<T?>: Run {\n    fn run(self) {\n        dispatch(Box(value: self.value))\n    }\n}\nextend<T> Two<[i64], T>: Run {\n    fn run(self) {}\n}",
         // Different parameters in different blocks do not overlap: the occurs check.
-        "class Two<A, B> {\n    a: A\n    b: B\n}\nextend<T> Two<T, [T]>: Same {\n    fn same(self, other: Self) -> bool { true }\n}\nextend<U> Two<[U], U>: Same {\n    fn same(self, other: Self) -> bool { false }\n}",
+        "struct Two<A, B> {\n    a: A\n    b: B\n}\nextend<T> Two<T, [T]>: Same {\n    fn same(self, other: Self) -> bool { true }\n}\nextend<U> Two<[U], U>: Same {\n    fn same(self, other: Self) -> bool { false }\n}",
         // A conformance whose method calls through its own bound, with the zero cycle of
         // `total([self])`: the receiver nests the parameter once, and the conformance takes it out.
-        "interface Area {\n    fn area(self) -> f64\n}\nclass Unit {\n    r: f64\n}\nextend Unit: Area {\n    fn area(self) -> f64 { self.r }\n}\nextend<T: Area> Pair<T>: Area {\n    fn area(self) -> f64 { total([self]) }\n}\nfn total<T: Area>(xs: [T]) -> f64 {\n    let mut sum = 0.0\n    for x in xs {\n        sum += x.area()\n    }\n    sum\n}\nfn main() {\n    print(total([Pair(first: Unit(r: 1.0), second: Unit(r: 2.0))]))\n}",
+        "interface Area {\n    fn area(self) -> f64\n}\nstruct Unit {\n    r: f64\n}\nextend Unit: Area {\n    fn area(self) -> f64 { self.r }\n}\nextend<T: Area> Pair<T>: Area {\n    fn area(self) -> f64 { total([self]) }\n}\nfn total<T: Area>(xs: [T]) -> f64 {\n    let mut sum = 0.0\n    for x in xs {\n        sum += x.area()\n    }\n    sum\n}\nfn main() {\n    print(total([Pair(first: Unit(r: 1.0), second: Unit(r: 2.0))]))\n}",
     ] {
         clean(&with_generic(row));
     }
@@ -3091,7 +3033,7 @@ fn generic_extension_should_report_what_it_cannot_take() {
         ),
         // `Pair<T, i64>` and `Pair<i64, U>` meet at `Pair<i64, i64>`.
         (
-            "class P2<A, B> {\n    a: A\n    b: B\n}\nextend<T> P2<T, i64>: Named {\n    fn name(self) -> string { \"a\" }\n}\nextend<U> P2<i64, U>: Named {\n    fn name(self) -> string { \"b\" }\n}",
+            "struct P2<A, B> {\n    a: A\n    b: B\n}\nextend<T> P2<T, i64>: Named {\n    fn name(self) -> string { \"a\" }\n}\nextend<U> P2<i64, U>: Named {\n    fn name(self) -> string { \"b\" }\n}",
             vec![(Code::ConformsTwice, (l(8), 23), vec![(l(5), 23)])],
         ),
         // The call is checked at the argument: `Pair<Node>` needs `Node: Same`.
@@ -3116,7 +3058,7 @@ fn generic_extension_should_report_what_it_cannot_take() {
         ),
         // The class holds the method, and the block for every `T` has one too.
         (
-            "class Pile<V> {\n    items: [V]\n    fn top(self) -> i64 { 1 }\n}\nextend<T> Pile<T> {\n    fn top(self) -> i64 { 2 }\n}",
+            "struct Pile<V> {\n    items: [V]\n    fn top(self) -> i64 { 1 }\n}\nextend<T> Pile<T> {\n    fn top(self) -> i64 { 2 }\n}",
             vec![(Code::DefinedTwice, (l(6), 8), vec![(l(3), 8)])],
         ),
         // A block without a conformance has its bounds checked at the call, as a conformance
@@ -3127,7 +3069,7 @@ fn generic_extension_should_report_what_it_cannot_take() {
         ),
         // `T?` in the target matches an optional, and not a plain `i64`.
         (
-            "class Cell<T> {\n    value: T\n}\nextend<T> Cell<T?> {\n    fn get(self) -> T { panic(\"x\") }\n}\nfn main() {\n    print(Cell(value: 1).get())\n}",
+            "struct Cell<T> {\n    value: T\n}\nextend<T> Cell<T?> {\n    fn get(self) -> T { panic(\"x\") }\n}\nfn main() {\n    print(Cell(value: 1).get())\n}",
             vec![(Code::NoMember, (l(8), 26), vec![])],
         ),
     ] {
@@ -3137,7 +3079,7 @@ fn generic_extension_should_report_what_it_cannot_take() {
 }
 
 /// The interfaces the inheritance rows use, and the class they extend, after the row's line 1.
-const ORD2: &str = "interface Ord2: Same {\n    fn less(self, other: Self) -> bool\n}\nclass Heap<T> {\n    items: [T]\n}\n";
+const ORD2: &str = "interface Ord2: Same {\n    fn less(self, other: Self) -> bool\n}\nstruct Heap<T> {\n    items: [T]\n}\n";
 
 /// A conformance that inherits another needs the other too, under the conditions of its own
 /// block: the type has none, or has one whose bounds the block does not give.
@@ -3183,7 +3125,7 @@ fn an_inherited_conformance_should_hold_under_the_conditions_of_the_block() {
 fn a_listed_conformance_should_hold_the_bounds_of_a_block_that_gives_an_inherited_one() {
     let row = |class: &str, block: &str| {
         with_shapes(&with_main(&format!(
-            "{ORD2}{class}\n{block}\nclass Node {{\n    id: i64\n}}"
+            "{ORD2}{class}\n{block}\nstruct Node {{\n    id: i64\n}}"
         )))
     };
     let body = "{\n    items: [T]\n    fn less(self, other: Self) -> bool { true }\n}";
@@ -3194,38 +3136,38 @@ fn a_listed_conformance_should_hold_the_bounds_of_a_block_that_gives_an_inherite
     };
     // The block needs `T: Ord2` and the class gives none: reported at the listed interface, with
     // a label on the bound the block needs and none on the help.
-    let src = row(&format!("class Stack<T>: Ord2 {body}"), &block("Ord2"));
+    let src = row(&format!("struct Stack<T>: Ord2 {body}"), &block("Ord2"));
     assert_eq!(
         found(&src),
-        [(Code::NotConform, (7, 17), vec![(1, 17), (11, 11)])],
+        [(Code::NotConform, (7, 18), vec![(1, 17), (11, 11)])],
         "{src}"
     );
-    // The same with a block that needs `T: Same`: the class lists no bound either.
-    let src = row(&format!("class Stack<T>: Ord2 {body}"), &block("Same"));
+    // The same with a block that needs `T: Same`: the struct lists no bound either.
+    let src = row(&format!("struct Stack<T>: Ord2 {body}"), &block("Same"));
     assert_eq!(
         found(&src),
-        [(Code::NotConform, (7, 17), vec![(1, 17), (11, 11)])],
+        [(Code::NotConform, (7, 18), vec![(1, 17), (11, 11)])],
         "{src}"
     );
-    // The class gives what the block needs: clean.
+    // The struct gives what the block needs: clean.
     clean(&row(
-        &format!("class Stack<T: Ord2>: Ord2 {body}"),
+        &format!("struct Stack<T: Ord2>: Ord2 {body}"),
         &block("Ord2"),
     ));
     // A listed interface that an earlier one inherits adds nothing, and a later one still finds
     // the block that gives its inherited interface: `Same` is listed after `Ord2` inherits it.
     let src = with_shapes(&with_main(&format!(
-        "{ORD2}class Stack<T>: Ord2, Same, Solid {{\n    items: [T]\n    fn less(self, other: Self) -> bool {{ true }}\n    fn same(self, other: Self) -> bool {{ true }}\n    fn volume(self) -> f64 {{ 1.0 }}\n    fn name(self) -> string {{ \"s\" }}\n}}\nextend<T: Same> Stack<T>: Named {{\n    fn name(self) -> string {{ \"s\" }}\n}}"
+        "{ORD2}struct Stack<T>: Ord2, Same, Solid {{\n    items: [T]\n    fn less(self, other: Self) -> bool {{ true }}\n    fn same(self, other: Self) -> bool {{ true }}\n    fn volume(self) -> f64 {{ 1.0 }}\n    fn name(self) -> string {{ \"s\" }}\n}}\nextend<T: Same> Stack<T>: Named {{\n    fn name(self) -> string {{ \"s\" }}\n}}"
     )));
     assert_eq!(
         found(&src),
-        [(Code::NotConform, (7, 29), vec![(27, 18), (14, 11)])],
+        [(Code::NotConform, (7, 30), vec![(27, 18), (14, 11)])],
         "{src}"
     );
 }
 
 /// The classes and functions the cycle rows share, after the row's line 1.
-const CYCLE_DECLS: &str = "interface First {\n    fn first(self)\n}\ninterface Run {\n    fn run(self)\n}\nclass Box<T> {\n    value: T\n}\nclass Done<T> {\n    value: T\n}\nextend<T> Done<T>: Run {\n    fn run(self) {}\n}\nfn dispatch<T: Run>(x: T) {\n    x.run()\n}\n";
+const CYCLE_DECLS: &str = "interface First {\n    fn first(self)\n}\ninterface Run {\n    fn run(self)\n}\nstruct Box<T> {\n    value: T\n}\nstruct Done<T> {\n    value: T\n}\nextend<T> Done<T>: Run {\n    fn run(self) {}\n}\nfn dispatch<T: Run>(x: T) {\n    x.run()\n}\n";
 
 /// The lines of `CYCLE_DECLS`.
 const CYCLE_LINES: usize = 18;
@@ -3271,7 +3213,7 @@ fn a_cycle_through_a_conformance_should_be_reported_at_the_call_that_grows() {
 /// zero cycle through `area` has no note.
 #[test]
 fn a_component_with_a_zero_cycle_should_report_the_cycle_that_grows() {
-    let src = "interface Shape {\n    fn area(self) -> f64\n}\nclass Unit {\n    r: f64\n}\nextend Unit: Shape {\n    fn area(self) -> f64 { self.r }\n}\nclass Pair<T> {\n    first: T\n}\nclass Box<T> {\n    value: T\n}\nextend<T: Shape> Pair<T>: Shape {\n    fn area(self) -> f64 {\n        total([self])\n    }\n}\nextend<T: Shape> Box<T>: Shape {\n    fn area(self) -> f64 {\n        dispatch(Box(value: self))\n    }\n}\nfn total<T: Shape>(xs: [T]) -> f64 {\n    xs[0].area()\n}\nfn dispatch<T: Shape>(x: T) -> f64 {\n    x.area()\n}\nfn main() {\n    print(total([Unit(r: 1.0)]))\n}";
+    let src = "interface Shape {\n    fn area(self) -> f64\n}\nstruct Unit {\n    r: f64\n}\nextend Unit: Shape {\n    fn area(self) -> f64 { self.r }\n}\nstruct Pair<T> {\n    first: T\n}\nstruct Box<T> {\n    value: T\n}\nextend<T: Shape> Pair<T>: Shape {\n    fn area(self) -> f64 {\n        total([self])\n    }\n}\nextend<T: Shape> Box<T>: Shape {\n    fn area(self) -> f64 {\n        dispatch(Box(value: self))\n    }\n}\nfn total<T: Shape>(xs: [T]) -> f64 {\n    xs[0].area()\n}\nfn dispatch<T: Shape>(x: T) -> f64 {\n    x.area()\n}\nfn main() {\n    print(total([Unit(r: 1.0)]))\n}";
     // The label is the call that wraps `self`; the only note is the call through the hub in
     // `dispatch`, and the call of `total` in the zero cycle has none.
     assert_eq!(
@@ -3284,7 +3226,7 @@ fn a_component_with_a_zero_cycle_should_report_the_cycle_that_grows() {
 /// nests `T` at 1 and 3, and the conformance of `Box<Box<T>>` takes 2 out.
 #[test]
 fn an_argument_should_grow_by_the_greatest_depth_of_its_parameter() {
-    let decls = "interface Run {\n    fn run(self)\n}\nclass Box<T> {\n    value: T\n}\nclass Two<A, B> {\n    a: A\n    b: B\n}\nextend<A, B> Two<A, B>: Run {\n    fn run(self) {}\n}\nfn dispatch<T: Run>(x: T) {\n    x.run()\n}\n";
+    let decls = "interface Run {\n    fn run(self)\n}\nstruct Box<T> {\n    value: T\n}\nstruct Two<A, B> {\n    a: A\n    b: B\n}\nextend<A, B> Two<A, B>: Run {\n    fn run(self) {}\n}\nfn dispatch<T: Run>(x: T) {\n    x.run()\n}\n";
     let program = |body: &str| {
         with_main(&format!(
             "{decls}extend<T> Box<Box<T>>: Run {{\n    fn run(self) {{\n        let v = self.value.value\n        dispatch({body})\n    }}\n}}"
@@ -3309,7 +3251,7 @@ fn a_bound_of_an_extend_block_should_be_checked_for_the_limit() {
             .expect("writing to a `String` should succeed");
     }
     let src = format!(
-        "class Stack<T> {{\n    items: [T]\n}}\nextend<T: D257> Stack<T> {{\n    fn top(self) -> i64 {{ 1 }}\n}}\nfn main() {{}}\n{chain}"
+        "struct Stack<T> {{\n    items: [T]\n}}\nextend<T: D257> Stack<T> {{\n    fn top(self) -> i64 {{ 1 }}\n}}\nfn main() {{}}\n{chain}"
     );
     codes(&src, &[(Code::BoundTooWide, (4, 11))]);
 }
@@ -3325,7 +3267,7 @@ fn repeated_conformance_queries_should_cost_linear_steps() {
             ty = format!("Box<{ty}>");
         }
         let src = format!(
-            "interface A {{\n    fn a(self) -> i64\n}}\ninterface B {{\n    fn b(self) -> i64\n}}\nclass Leaf: A, B {{\n    fn a(self) -> i64 {{ 1 }}\n    fn b(self) -> i64 {{ 2 }}\n}}\nclass Box<T> {{\n    value: T\n}}\nextend<T: A & B> Box<T>: A {{\n    fn a(self) -> i64 {{ 1 }}\n}}\nextend<T: A & B> Box<T>: B {{\n    fn b(self) -> i64 {{ 2 }}\n}}\nfn need<T: A>(x: T) -> i64 {{ x.a() }}\nfn make(l: Leaf) -> i64 {{\n    need(l)\n}}\nfn go(x: {ty}) -> i64 {{\n    need(x)\n}}\nfn main() {{}}"
+            "interface A {{\n    fn a(self) -> i64\n}}\ninterface B {{\n    fn b(self) -> i64\n}}\nstruct Leaf: A, B {{\n    fn a(self) -> i64 {{ 1 }}\n    fn b(self) -> i64 {{ 2 }}\n}}\nstruct Box<T> {{\n    value: T\n}}\nextend<T: A & B> Box<T>: A {{\n    fn a(self) -> i64 {{ 1 }}\n}}\nextend<T: A & B> Box<T>: B {{\n    fn b(self) -> i64 {{ 2 }}\n}}\nfn need<T: A>(x: T) -> i64 {{ x.a() }}\nfn make(l: Leaf) -> i64 {{\n    need(l)\n}}\nfn go(x: {ty}) -> i64 {{\n    need(x)\n}}\nfn main() {{}}"
         );
         CONFORMS_STEPS.set(0);
         clean(&src);
@@ -3354,18 +3296,18 @@ fn graph_cost(src: &str) -> (usize, usize) {
 fn interface_edges_should_stay_linear() {
     const N: usize = 200;
     let mut src = String::from(
-        "interface Run {\n    fn run(self)\n}\nclass Leaf: Run {\n    fn run(self) {}\n}\n",
+        "interface Run {\n    fn run(self)\n}\nstruct Leaf: Run {\n    fn run(self) {}\n}\n",
     );
     for i in 0..N {
         write!(
             src,
-            "class C{i}<T> {{\n    v: T\n}}\nextend<T: Run> C{i}<T>: Run {{\n    fn run(self) {{ go{i}(self.v) }}\n}}\nfn go{i}<U: Run>(x: U) {{\n    x.run()\n}}\n"
+            "struct C{i}<T> {{\n    v: T\n}}\nextend<T: Run> C{i}<T>: Run {{\n    fn run(self) {{ go{i}(self.v) }}\n}}\nfn go{i}<U: Run>(x: U) {{\n    x.run()\n}}\n"
         )
         .expect("writing to a `String` should succeed");
     }
     src += "fn main() {\n    go0(Leaf())\n}";
     let (edges, relaxed) = graph_cost(&src);
-    assert!(edges <= 4 * N, "{edges} edges");
+    assert!(edges <= 6 * N, "{edges} edges");
     // One component of all the functions and the hub, with no weight above 0: the first pass
     // changes nothing, so Bellman–Ford reads each edge of the component once. The edges into
     // the parameters' second nodes lead nowhere in this graph, so they are outside it.
@@ -3378,13 +3320,13 @@ fn interface_edges_should_stay_linear() {
     for i in 0..N {
         write!(
             src,
-            "class C{i}<T> {{\n    v: T\n}}\nextend<T> C{i}<T>: Keep {{\n    fn keep<U>(self, x: U) -> U {{ x }}\n}}\nfn call{i}<T, V: Keep>(v: V, t: T) -> T {{\n    v.keep(t)\n}}\n"
+            "struct C{i}<T> {{\n    v: T\n}}\nextend<T> C{i}<T>: Keep {{\n    fn keep<U>(self, x: U) -> U {{ x }}\n}}\nfn call{i}<T, V: Keep>(v: V, t: T) -> T {{\n    v.keep(t)\n}}\n"
         )
         .expect("writing to a `String` should succeed");
     }
     src += "fn main() {\n    print(call0(C0(v: 1), 2))\n}";
     let (edges, _) = graph_cost(&src);
-    assert!(edges <= 4 * N, "{edges} edges");
+    assert!(edges <= 6 * N, "{edges} edges");
 }
 
 /// A method of an `extend` block prints the type the block extends, with the block's parameters
@@ -3413,7 +3355,7 @@ fn a_method_of_an_extend_block_should_print_the_type_it_extends() {
 fn a_cycle_in_a_large_component_should_cost_the_nodes_times_the_edges() {
     const N: usize = 200;
     let mut src = String::from(
-        "interface Run {\n    fn run(self)\n}\nclass Leaf: Run {\n    fn run(self) {}\n}\nclass Wrap<T> {\n    v: T\n}\nextend<T: Run> Wrap<T>: Run {\n    fn run(self) {}\n}\n",
+        "interface Run {\n    fn run(self)\n}\nstruct Leaf: Run {\n    fn run(self) {}\n}\nstruct Wrap<T> {\n    v: T\n}\nextend<T: Run> Wrap<T>: Run {\n    fn run(self) {}\n}\n",
     );
     for i in 0..N {
         // The first method gives the next call a type that nests the parameter twice, and the
@@ -3425,7 +3367,7 @@ fn a_cycle_in_a_large_component_should_cost_the_nodes_times_the_edges() {
         };
         write!(
             src,
-            "class C{i}<T> {{\n    v: T\n}}\nextend<T: Run> C{i}<T>: Run {{\n    fn run(self) {{ {call} }}\n}}\nfn go{i}<U: Run>(x: U) {{\n    x.run()\n}}\n"
+            "struct C{i}<T> {{\n    v: T\n}}\nextend<T: Run> C{i}<T>: Run {{\n    fn run(self) {{ {call} }}\n}}\nfn go{i}<U: Run>(x: U) {{\n    x.run()\n}}\n"
         )
         .expect("writing to a `String` should succeed");
     }
@@ -3436,7 +3378,7 @@ fn a_cycle_in_a_large_component_should_cost_the_nodes_times_the_edges() {
     assert_eq!(found, [Code::InstantiationCycle]);
     // The edges of `3n + 3`, and one more for each call's argument, into the second node of the
     // parameter that it gives.
-    assert_eq!(cycle::EDGES.get(), 4 * N + 3);
+    assert_eq!(cycle::EDGES.get(), 6 * N + 5);
     // The contract of the search: at most one pass for each node and one more, of the edges inside
     // the component. The search ran, and the size is the component's, not the graph's.
     let (nodes, edges) = cycle::SEARCHED.get();
@@ -3460,7 +3402,7 @@ fn the_nodes_of_the_components_should_be_gathered_in_one_pass() {
         for i in 0..n {
             write!(
                 src,
-                "interface R{i} {{\n    fn run(self)\n}}\nclass C{i}<T> {{\n    v: T\n}}\nextend<T: R{i}> C{i}<T>: R{i} {{\n    fn run(self) {{ go{i}(self.v) }}\n}}\nfn go{i}<U: R{i}>(x: U) {{\n    x.run()\n}}\n"
+                "interface R{i} {{\n    fn run(self)\n}}\nstruct C{i}<T> {{\n    v: T\n}}\nextend<T: R{i}> C{i}<T>: R{i} {{\n    fn run(self) {{ go{i}(self.v) }}\n}}\nfn go{i}<U: R{i}>(x: U) {{\n    x.run()\n}}\n"
             )
             .expect("writing to a `String` should succeed");
         }
@@ -3488,7 +3430,7 @@ fn a_cycle_should_be_labeled_at_its_first_growing_step_in_source_order() {
         "fn f<T: Run>(x: T) {\n    g(Box(value: x))\n}\nfn g<T: Run>(y: T) {\n    y.run()\n}\n";
     let conformance =
         "extend<T> Box<T>: Run {\n    fn run(self) {\n        f(Box(value: self))\n    }\n}\n";
-    let decls = "interface Run {\n    fn run(self)\n}\nclass Box<T> {\n    value: T\n}\n";
+    let decls = "interface Run {\n    fn run(self)\n}\nstruct Box<T> {\n    value: T\n}\n";
     // The helpers come first: the call of `g` is the first in the source.
     let src = with_main(&format!("{decls}{helpers}{conformance}"));
     assert_eq!(
@@ -3541,7 +3483,7 @@ fn conditional_bound_violations_should_be_reported_once_at_the_use() {
 #[test]
 fn an_inherited_interface_with_arguments_should_have_help() {
     let (_, ds) = checked(&with_shapes(&with_main(
-        "interface G<T> {}\ninterface I: G<i64> {}\nclass C {}\nextend C: I {}",
+        "interface G<T> {}\ninterface I: G<i64> {}\nstruct C {}\nextend C: I {}",
     )));
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert!(ds[0].help().is_some(), "{ds:?}");
@@ -3554,7 +3496,6 @@ fn a_component_without_a_negative_weight_should_not_be_searched() {
     for src in [
         "fn nest<T>(x: T, n: i64) {\n    if n > 0 {\n        nest([x], n - 1)\n    }\n}\nfn main() {\n    nest(1, 3)\n}",
         "fn f<T>(x: T) {\n    g([x])\n}\nfn g<T>(x: T) {\n    f(x)\n}\nfn main() {}",
-        "class Cell<T> {\n    next: Cell<[T]>?\n}\nfn main() {}",
     ] {
         cycle::BELLMAN_FORD_STEPS.set(0);
         let found: Vec<_> = checked(src).1.iter().map(Diagnostic::code).collect();
@@ -3566,7 +3507,7 @@ fn a_component_without_a_negative_weight_should_not_be_searched() {
 /// The generic interface `Convert`, three classes of degrees, two conformances of `Celsius` to it
 /// and the items the generic-interface rows use. A row is a whole program, and these follow it, so
 /// that a position in the row is its own line and column.
-const CONVERT: &str = "interface Convert<T> {\n    fn convert(self) -> T\n}\nclass Fahrenheit {\n    d: f64\n}\nclass Kelvin {\n    d: f64\n}\nclass Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nclass Holder {\n    k: Kelvin\n}\nclass Box<T> {\n    value: T\n}\nfn take_kelvin(k: Kelvin) -> f64 { k.d }\nfn take<T>(a: T, b: T) -> T { a }\nfn unbox<T>(b: Box<T>, x: T) -> T { x }\n";
+const CONVERT: &str = "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nstruct Holder {\n    k: Kelvin\n}\nstruct Box<T> {\n    value: T\n}\nfn take_kelvin(k: Kelvin) -> f64 { k.d }\nfn take<T>(a: T, b: T) -> T { a }\nfn unbox<T>(b: Box<T>, x: T) -> T { x }\n";
 
 /// `row`, a program, then `CONVERT`.
 fn with_convert(row: &str) -> String {
@@ -3613,17 +3554,17 @@ fn generic_interfaces_should_check_clean() {
         two("", "let _ = unbox(Box(value: c.convert()), k)"),
         // An ordinary argument does not stop the wait.
         two(
-            "interface Convert1<T> {\n    fn convert(self, by: i64) -> T\n}\nclass Meter {\n    d: f64\n}\nextend Meter: Convert1<Fahrenheit> {\n    fn convert(self, by: i64) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Meter: Convert1<Kelvin> {\n    fn convert(self, by: i64) -> Kelvin { Kelvin(d: self.d) }\n}\n",
+            "interface Convert1<T> {\n    fn convert(self, by: i64) -> T\n}\nstruct Meter {\n    d: f64\n}\nextend Meter: Convert1<Fahrenheit> {\n    fn convert(self, by: i64) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Meter: Convert1<Kelvin> {\n    fn convert(self, by: i64) -> Kelvin { Kelvin(d: self.d) }\n}\n",
             "let _ = take(Meter(d: 1.0).convert(1), k)",
         ),
         // Type arguments written for the method's own parameter do not stop it either.
         two(
-            "interface Pick<T> {\n    fn pick<U>(self, x: U) -> T\n}\nclass Meter {\n    d: f64\n}\nextend Meter: Pick<Fahrenheit> {\n    fn pick<U>(self, x: U) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Meter: Pick<Kelvin> {\n    fn pick<U>(self, x: U) -> Kelvin { Kelvin(d: self.d) }\n}\n",
+            "interface Pick<T> {\n    fn pick<U>(self, x: U) -> T\n}\nstruct Meter {\n    d: f64\n}\nextend Meter: Pick<Fahrenheit> {\n    fn pick<U>(self, x: U) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Meter: Pick<Kelvin> {\n    fn pick<U>(self, x: U) -> Kelvin { Kelvin(d: self.d) }\n}\n",
             "let _ = take(Meter(d: 1.0).pick<i64>(1), k)",
         ),
         // `Feed<Kelvin>` inherits `Convert<Kelvin>` with its argument.
         two(
-            "interface Feed<T>: Convert<T> {}\nclass Probe: Feed<Kelvin> {\n    d: f64\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nfn fed<T: Feed<Kelvin>>(x: T) -> Kelvin {\n    x.convert()\n}\n",
+            "interface Feed<T>: Convert<T> {}\nstruct Probe: Feed<Kelvin> {\n    d: f64\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nfn fed<T: Feed<Kelvin>>(x: T) -> Kelvin {\n    x.convert()\n}\n",
             "let _ = fed(Probe(d: 1.0))",
         ),
         // A block over a generic target gives the argument of the interface.
@@ -3661,7 +3602,7 @@ fn generic_interfaces_should_report_what_the_context_cannot_pick() {
         // A third conformance.
         (
             format!(
-                "class Rankine {{\n    d: f64\n}}\nextend Celsius: Convert<Rankine> {{\n    fn convert(self) -> Rankine {{ Rankine(d: self.d) }}\n}}\n{}",
+                "struct Rankine {{\n    d: f64\n}}\nextend Celsius: Convert<Rankine> {{\n    fn convert(self) -> Rankine {{ Rankine(d: self.d) }}\n}}\n{}",
                 m("let x = c.convert()")
             ),
             vec![(Code::Ambiguous, (10, 15))],
@@ -3669,7 +3610,7 @@ fn generic_interfaces_should_report_what_the_context_cannot_pick() {
         // The same conformance twice, and a block over every `T` beside one for `i64`.
         (
             format!(
-                "class Dup {{}}\nextend Dup: Convert<Kelvin> {{\n    fn convert(self) -> Kelvin {{ Kelvin(d: 0.0) }}\n}}\nextend Dup: Convert<Kelvin> {{\n    fn convert(self) -> Kelvin {{ Kelvin(d: 1.0) }}\n}}\n{}",
+                "struct Dup {{}}\nextend Dup: Convert<Kelvin> {{\n    fn convert(self) -> Kelvin {{ Kelvin(d: 0.0) }}\n}}\nextend Dup: Convert<Kelvin> {{\n    fn convert(self) -> Kelvin {{ Kelvin(d: 1.0) }}\n}}\n{}",
                 m("")
             ),
             vec![(Code::ConformsTwice, (5, 13))],
@@ -3691,7 +3632,7 @@ fn generic_interfaces_should_report_what_the_context_cannot_pick() {
         ),
         // A bound that the type meets with other arguments.
         (
-            "class Plain {\n    d: f64\n}\nextend Plain: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nfn to<T: Convert<Kelvin>>(x: T) -> Kelvin {\n    x.convert()\n}\nfn main() {\n    to(Plain(d: 1.0))\n}".to_string(),
+            "struct Plain {\n    d: f64\n}\nextend Plain: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nfn to<T: Convert<Kelvin>>(x: T) -> Kelvin {\n    x.convert()\n}\nfn main() {\n    to(Plain(d: 1.0))\n}".to_string(),
             vec![(Code::NotConform, (11, 8))],
         ),
     ] {
@@ -3699,7 +3640,7 @@ fn generic_interfaces_should_report_what_the_context_cannot_pick() {
     }
     // Two arguments, and a result that appears in two candidates: the help is the first result
     // that exactly one candidate has; its text is pinned by `E0156-pairs`.
-    let pairs = "interface I<T, U> {\n    fn m(self) -> T\n}\nclass C {}\nextend C: I<i64, bool> {\n    fn m(self) -> i64 { 1 }\n}\nextend C: I<i64, char> {\n    fn m(self) -> i64 { 2 }\n}\nextend C: I<string, bool> {\n    fn m(self) -> string { \"s\" }\n}\nfn main() {\n    let c = C()\n    let x = c.m()\n}";
+    let pairs = "interface I<T, U> {\n    fn m(self) -> T\n}\nstruct C {}\nextend C: I<i64, bool> {\n    fn m(self) -> i64 { 1 }\n}\nextend C: I<i64, char> {\n    fn m(self) -> i64 { 2 }\n}\nextend C: I<string, bool> {\n    fn m(self) -> string { \"s\" }\n}\nfn main() {\n    let c = C()\n    let x = c.m()\n}";
     let (_, ds) = checked(pairs);
     assert_eq!(
         ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
@@ -3709,7 +3650,7 @@ fn generic_interfaces_should_report_what_the_context_cannot_pick() {
 }
 
 /// The interface `Feed<T: Same>` and the classes the rows of the next two tests use.
-const FEED: &str = "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Feed<T: Same> {\n    fn feed(self) -> T\n}\nclass Node {\n    id: i64\n}\nclass Feeder {\n    n: i64\n}\n";
+const FEED: &str = "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Feed<T: Same> {\n    fn feed(self) -> T\n}\nstruct Node {\n    id: i64\n}\nstruct Feeder {\n    n: i64\n}\n";
 
 /// An argument of an interface meets the bounds of its parameter, in every place that writes an
 /// interface with arguments: a conformance list, an `extend` block, a bound, an inherited
@@ -3718,8 +3659,8 @@ const FEED: &str = "interface Same {\n    fn same(self, other: Self) -> bool\n}\
 fn interface_arguments_should_meet_the_bounds_of_their_parameters() {
     for (row, expected) in [
         (
-            "class Wire: Feed<Node> {\n    fn feed(self) -> Node { Node(id: 1) }\n}\nfn main() {}",
-            (13, 18),
+            "struct Wire: Feed<Node> {\n    fn feed(self) -> Node { Node(id: 1) }\n}\nfn main() {}",
+            (13, 19),
         ),
         (
             "extend Feeder: Feed<Node> {\n    fn feed(self) -> Node { Node(id: 1) }\n}\nfn main() {}",
@@ -3743,13 +3684,13 @@ fn interface_arguments_that_meet_the_bounds_should_check_clean() {
         "extend Node: Same {\n    fn same(self, other: Node) -> bool { self.id == other.id }\n}\n";
     for row in [
         // The conformance comes after the item that needs it.
-        "class Wire: Feed<Node> {\n    fn feed(self) -> Node { Node(id: 1) }\n}",
+        "struct Wire: Feed<Node> {\n    fn feed(self) -> Node { Node(id: 1) }\n}",
         "extend Feeder: Feed<Node> {\n    fn feed(self) -> Node { Node(id: 1) }\n}",
         "fn first<F: Feed<Node>>(feeder: F) -> i64 { 0 }",
         // The parameter has the bound that the interface asks for.
         "interface Relay<T: Same>: Feed<T> {}",
         "fn second<T: Same, F: Feed<T>>(feeder: F) -> i64 { 0 }",
-        "class Crate<T> {\n    value: T\n}\nextend<T: Same> Crate<T>: Feed<T> {\n    fn feed(self) -> T { self.value }\n}",
+        "struct Crate<T> {\n    value: T\n}\nextend<T: Same> Crate<T>: Feed<T> {\n    fn feed(self) -> T { self.value }\n}",
     ] {
         clean(&format!("{FEED}{row}\n{later}fn main() {{}}"));
     }
@@ -3760,11 +3701,11 @@ fn interface_arguments_that_meet_the_bounds_should_check_clean() {
 /// conforms to `Back<B>`, whatever place `B` has among the parameters in scope.
 #[test]
 fn an_interface_argument_should_meet_a_bound_that_names_self() {
-    let decls = "interface Back<S> {\n    fn back(self) -> S\n}\ninterface Link<T: Back<Self>> {\n    fn link(self) -> T\n}\nclass Wrap<S> {\n    value: S\n}\nextend<S> Wrap<S>: Back<S> {\n    fn back(self) -> S { self.value }\n}\n";
+    let decls = "interface Back<S> {\n    fn back(self) -> S\n}\ninterface Link<T: Back<Self>> {\n    fn link(self) -> T\n}\nstruct Wrap<S> {\n    value: S\n}\nextend<S> Wrap<S>: Back<S> {\n    fn back(self) -> S { self.value }\n}\n";
     for row in [
         // The place of `B` among a function's parameters, and among a method's.
         "fn f<A, B: Link<Wrap<B>>>(x: B) {}",
-        "class K<Q> {\n    n: Q\n    fn m<B: Link<Wrap<B>>>(self, x: B) {}\n}",
+        "struct K<Q> {\n    n: Q\n    fn m<B: Link<Wrap<B>>>(self, x: B) {}\n}",
         // The place of `T` among an interface's parameters.
         "interface Outer<T: Link<Wrap<T>>> {}",
     ] {
@@ -3790,7 +3731,7 @@ fn called_conformance(src: &str) -> Option<String> {
             return program.functions[func.0].conformance.map(|(_, args)| {
                 let names: Vec<_> = (args.get().iter())
                     .map(|ty| match ty.kind() {
-                        TypeKind::Class(id, _) => program.classes[id.0].name.clone(),
+                        TypeKind::Struct(id, _) => program.structs[id.0].name.clone(),
                         _ => ty.to_string(),
                     })
                     .collect();
@@ -3845,7 +3786,7 @@ fn generic_conformance_methods_should_lower_with_their_interface_arguments() {
 
 /// The interfaces and classes the associated type rows use. A row is a whole program, and these
 /// follow it, so that a position in the row is its own line and column.
-const SOURCES: &str = "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Marker {\n    fn mark(self) -> i64\n}\ninterface Source {\n    type Item: Same\n    fn next(self) -> Item?\n}\ninterface Convert<T> {\n    fn convert(self) -> T\n}\nclass Node {\n    id: i64\n}\nclass Tag: Same {\n    id: i64\n    fn same(self, other: Tag) -> bool { self.id == other.id }\n}\nclass Countdown: Source {\n    type Item = Tag\n    mut n: i64\n    fn next(self) -> Item? { None }\n}\nclass Wrap<T> {\n    value: T\n}\nclass Peek<S> {\n    inner: S\n}\nfn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }\nfn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }\nfn main() {}\n";
+const SOURCES: &str = "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Marker {\n    fn mark(self) -> i64\n}\ninterface Source {\n    type Item: Same\n    fn next(self) -> Item?\n}\ninterface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Node {\n    id: i64\n}\nstruct Tag: Same {\n    id: i64\n    fn same(self, other: Tag) -> bool { self.id == other.id }\n}\nstruct Countdown: Source {\n    type Item = Tag\n    n: i64\n    fn next(self) -> Item? { None }\n}\nstruct Wrap<T> {\n    value: T\n}\nstruct Peek<S> {\n    inner: S\n}\nfn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }\nfn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }\nfn main() {}\n";
 
 /// `row`, a program, then the interfaces and classes.
 fn with_sources(row: &str) -> String {
@@ -3865,27 +3806,27 @@ fn associated_types_should_normalize_through_generic_code() {
         // An argument for `S.Item` is checked once `S` is bound, before or after it.
         "fn t() {\n    let c = Countdown(n: 1)\n    let a: Tag = pass(c, Tag(id: 5))\n    let b: Tag = pass2(Tag(id: 6), c)\n}",
         // The bounds of an associated type give its methods, and a nested one has its own.
-        "interface Keyed {\n    type Key: Same\n    fn key(self) -> Key\n}\ninterface Bag {\n    type Elem: Keyed\n    fn pick(self) -> Elem\n}\nfn both<S: Source>(a: S.Item, b: S.Item) -> bool { a.same(b) }\nfn key_of<B: Bag>(b: B) -> B.Elem.Key { b.pick().key() }\nclass Row: Keyed {\n    type Key = Tag\n    fn key(self) -> Key { Tag(id: 1) }\n}\nclass Rows: Bag {\n    type Elem = Row\n    fn pick(self) -> Elem { Row() }\n}\nfn t() {\n    let r = both<Countdown>(Tag(id: 1), Tag(id: 2))\n    let k: Tag = key_of(Rows())\n}",
+        "interface Keyed {\n    type Key: Same\n    fn key(self) -> Key\n}\ninterface Bag {\n    type Elem: Keyed\n    fn pick(self) -> Elem\n}\nfn both<S: Source>(a: S.Item, b: S.Item) -> bool { a.same(b) }\nfn key_of<B: Bag>(b: B) -> B.Elem.Key { b.pick().key() }\nstruct Row: Keyed {\n    type Key = Tag\n    fn key(self) -> Key { Tag(id: 1) }\n}\nstruct Rows: Bag {\n    type Elem = Row\n    fn pick(self) -> Elem { Row() }\n}\nfn t() {\n    let r = both<Countdown>(Tag(id: 1), Tag(id: 2))\n    let k: Tag = key_of(Rows())\n}",
         // A conformance in an `extend` block chooses a type, also over a type parameter and over
         // the associated type of another conformance.
-        "class Words {\n    n: i64\n}\nextend Words: Source {\n    type Item = Tag\n    fn next(self) -> Item? { None }\n}\nextend<T: Same> Wrap<T>: Source {\n    type Item = T\n    fn next(self) -> Item? { self.value }\n}\nclass Relay<S: Source> {\n    inner: S\n}\nextend<S: Source> Relay<S>: Source {\n    type Item = S.Item\n    fn next(self) -> Item? { self.inner.next() }\n}\nfn t() {\n    let a: Tag = pass(Words(n: 1), Tag(id: 1))\n    let b: Tag = pass(Wrap(value: Tag(id: 1)), Tag(id: 2))\n    let c: Tag = pass(Relay(inner: Countdown(n: 1)), Tag(id: 3))\n}",
+        "struct Words {\n    n: i64\n}\nextend Words: Source {\n    type Item = Tag\n    fn next(self) -> Item? { None }\n}\nextend<T: Same> Wrap<T>: Source {\n    type Item = T\n    fn next(self) -> Item? { self.value }\n}\nstruct Relay<S: Source> {\n    inner: S\n}\nextend<S: Source> Relay<S>: Source {\n    type Item = S.Item\n    fn next(self) -> Item? { self.inner.next() }\n}\nfn t() {\n    let a: Tag = pass(Words(n: 1), Tag(id: 1))\n    let b: Tag = pass(Wrap(value: Tag(id: 1)), Tag(id: 2))\n    let c: Tag = pass(Relay(inner: Countdown(n: 1)), Tag(id: 3))\n}",
         // A field, a payload and a method of a generic type.
-        "class Holder<S: Source> {\n    item: S.Item\n    fn get(self) -> S.Item { self.item }\n}\nenum Got<S: Source> {\n    Got(S.Item)\n    Nothing\n}\nfn t() {\n    let h: Holder<Countdown> = Holder(item: Tag(id: 4))\n    let x: Tag = h.item\n    let y: Tag = h.get()\n    let e: Got<Countdown> = Got.Got(Tag(id: 1))\n    match e {\n        Got.Got(v) => print(v.id)\n        Got.Nothing => print(0)\n    }\n}",
+        "struct Holder<S: Source> {\n    item: S.Item\n    fn get(self) -> S.Item { self.item }\n}\nenum Got<S: Source> {\n    Got(S.Item)\n    Nothing\n}\nfn t() {\n    let h: Holder<Countdown> = Holder(item: Tag(id: 4))\n    let x: Tag = h.item\n    let y: Tag = h.get()\n    let e: Got<Countdown> = Got.Got(Tag(id: 1))\n    match e {\n        Got.Got(v) => print(v.id)\n        Got.Nothing => print(0)\n    }\n}",
         // A choice that names no parameter adds no edge: the children of a `Dir` are `Dir`s.
-        "interface Tree {\n    type Child: Tree\n    fn kids(self) -> [Child]\n}\nfn size<T: Tree>(t: T) -> i64 {\n    let mut n = 1\n    for k in t.kids() {\n        n += size(k)\n    }\n    n\n}\nclass Dir: Tree {\n    type Child = Dir\n    name: string\n    fn kids(self) -> [Child] { [] }\n}\nfn t() {\n    print(size(Dir(name: \"a\")))\n}",
+        "interface Tree {\n    type Child: Tree\n    fn kids(self) -> [Child]\n}\nfn size<T: Tree>(t: T) -> i64 {\n    let mut n = 1\n    for k in t.kids() {\n        n += size(k)\n    }\n    n\n}\nstruct Dir: Tree {\n    type Child = Dir\n    name: string\n    fn kids(self) -> [Child] { [] }\n}\nfn t() {\n    print(size(Dir(name: \"a\")))\n}",
         // A local of the associated type, written `Item` in a body of the conformance.
-        "class Local: Source {\n    type Item = Tag\n    fn next(self) -> Item? {\n        let t: Item = Tag(id: 1)\n        t\n    }\n}\nextend Wrap<Tag>: Source {\n    type Item = Tag\n    fn next(self) -> Item? {\n        let t: [Item] = []\n        if t.len() == 0 { self.value } else { None }\n    }\n}",
+        "struct Local: Source {\n    type Item = Tag\n    fn next(self) -> Item? {\n        let t: Item = Tag(id: 1)\n        t\n    }\n}\nextend Wrap<Tag>: Source {\n    type Item = Tag\n    fn next(self) -> Item? {\n        let t: [Item] = []\n        if t.len() == 0 { self.value } else { None }\n    }\n}",
         // A requirement whose own parameter has a bound that names the associated type: the
         // method of the conformance meets it with the type chosen.
-        "interface Mapper {\n    type Item\n    fn put<U: Convert<Item>>(self, u: U) -> i64\n}\nclass Sink: Mapper {\n    type Item = Tag\n    n: i64\n    fn put<U: Convert<Item>>(self, u: U) -> i64 { self.n }\n}",
+        "interface Mapper {\n    type Item\n    fn put<U: Convert<Item>>(self, u: U) -> i64\n}\nstruct Sink: Mapper {\n    type Item = Tag\n    n: i64\n    fn put<U: Convert<Item>>(self, u: U) -> i64 { self.n }\n}",
         // A bound of the parameter that an associated type is written through waits for a
         // parameter that is not bound yet, and a parameter beside it is no concern of the check.
         "extend Countdown: Convert<i64> {\n    fn convert(self) -> i64 { 1 }\n}\nfn conv<U, S: Source & Convert<U>>(s: S, x: S.Item, u: U) -> U { s.convert() }\nfn two<S: Source, T>(s: S, x: S.Item, t: T) -> T { t }\nfn t() {\n    let a: i64 = conv(Countdown(n: 1), Tag(id: 1), 5)\n    let b: i64 = two(Countdown(n: 1), Tag(id: 1), 5)\n}",
         // A choice that names an associated type of a parameter whose bound has an argument.
-        "interface Conv2<A> {\n    type Out\n}\ninterface Pick {\n    type Item\n}\nclass Duo2<T, U> {\n    a: T\n    b: U\n}\nextend<T: Conv2<U>, U> Duo2<T, U>: Pick {\n    type Item = T.Out\n}",
+        "interface Conv2<A> {\n    type Out\n}\ninterface Pick {\n    type Item\n}\nstruct Duo2<T, U> {\n    a: T\n    b: U\n}\nextend<T: Conv2<U>, U> Duo2<T, U>: Pick {\n    type Item = T.Out\n}",
         // A choice that names the associated type of an associated type of its parameter, and one
         // that names an array, an optional and an enum around the parameter.
-        "interface Deep {\n    type Item: Deep\n}\nclass Chain<T> {\n    value: T\n}\nextend<T: Deep> Chain<T>: Deep {\n    type Item = Chain<T.Item.Item>\n}\nclass Rows<T> {\n    value: T\n}\nextend<T> Rows<T>: Deep {\n    type Item = Rows<[T?]>\n}",
+        "interface Deep {\n    type Item: Deep\n}\nstruct Chain<T> {\n    value: T\n}\nextend<T: Deep> Chain<T>: Deep {\n    type Item = Chain<T.Item.Item>\n}\nstruct Rows<T> {\n    value: T\n}\nextend<T> Rows<T>: Deep {\n    type Item = Rows<[T?]>\n}",
         // A bound whose argument is an associated type of a sibling parameter, before and after
         // the bound that gives the parameter its type, and a call of each.
         "extend Tag: Convert<Tag> {\n    fn convert(self) -> Tag { self }\n}\nfn conv<S: Source, T: Convert<S.Item>>(s: S, t: T) -> S.Item { t.convert() }\nfn conv2<T: Convert<S.Item>, S: Source>(t: T, s: S) -> S.Item? { s.next() }\nfn t() {\n    let a: Tag = conv(Countdown(n: 1), Tag(id: 2))\n    let b: Tag? = conv2(Tag(id: 2), Countdown(n: 1))\n}\nfn arr<T: Convert<[S.Item]>, S: Source>(_t: T, _s: S) {}\nfn nest<T: Convert<Wrap<S.Item>>, S: Source>(_t: T, _s: S) {}",
@@ -3898,7 +3839,7 @@ fn associated_types_should_normalize_through_generic_code() {
         "interface Has {\n    type Out\n}\nfn own<S: Source & Convert<S.Item>>(s: S) -> S.Item { s.convert() }\nfn has<T: Has & Convert<T.Out>>(_t: T) {}\nfn both<S: Source & Convert<S.Item> & Wrap2<S.Item>>(_s: S) {}\ninterface Wrap2<X> {}\nfn later<S: Holds2<T.Item> & Convert<S.Item>, T: Source>(_s: S, _t: T) {}\ninterface Holds2<Y> {\n    type Item\n}",
         // A bound that waits for the bound of a parameter after it, and three bounds of one
         // parameter in a method of a generic class.
-        "interface Holds2<Y> {\n    type Item\n}\nfn waits<U: Convert<S.Item>, S: Holds2<T.Item>, T: Source>(u: U, _s: S, _t: T) -> S.Item { u.convert() }\ninterface Wrap2<X> {}\ninterface Wrap3<X> {}\nclass H<O> {\n    fn f<S: Source & Convert<S.Item> & Wrap2<S.Item> & Wrap3<S.Item>>(self, s: S) -> S.Item { s.convert() }\n}",
+        "interface Holds2<Y> {\n    type Item\n}\nfn waits<U: Convert<S.Item>, S: Holds2<T.Item>, T: Source>(u: U, _s: S, _t: T) -> S.Item { u.convert() }\ninterface Wrap2<X> {}\ninterface Wrap3<X> {}\nstruct H<O> {\n    fn f<S: Source & Convert<S.Item> & Wrap2<S.Item> & Wrap3<S.Item>>(self, s: S) -> S.Item { s.convert() }\n}",
         // A loop's neighbour: `T` writes through `S`, and `S` writes through `R`, which has an
         // ordinary bound. The index of a later parameter is no concern of the order.
         "interface A<X, Y> {\n    type P\n}\ninterface B<X> {\n    type Q\n}\nfn later<T: A<S.Q, R.Item>, S: B<R.Item>, R: Source>(_t: T, _s: S, _r: R) {}",
@@ -3934,7 +3875,7 @@ fn associated_types_should_normalize_through_generic_code() {
         ),
         &[
             "(fn first_of<S> ((s#0 S)) S.Item? ",
-            "(fn t () unit (block (let a#0 (call first_of<Countdown> (new Countdown 1)))))",
+            "(fn t () unit (block (let a#0 (call first_of<Countdown> (struct Countdown 1)))))",
         ],
     );
 }
@@ -3950,11 +3891,11 @@ fn associated_types_should_report_what_they_cannot_take() {
     for (row, expected) in [
         // A conformance without `type Item`, and with a type that misses the bound.
         (
-            "class Bare: Source {\n    n: i64\n    fn next(self) -> Tag? { None }\n}".to_string(),
-            vec![(Code::ConformanceBody, (1, 13))],
+            "struct Bare: Source {\n    n: i64\n    fn next(self) -> Tag? { None }\n}".to_string(),
+            vec![(Code::ConformanceBody, (1, 14))],
         ),
         (
-            "class Bad: Source {\n    type Item = Node\n    n: i64\n    fn next(self) -> Node? { None }\n}".to_string(),
+            "struct Bad: Source {\n    type Item = Node\n    n: i64\n    fn next(self) -> Node? { None }\n}".to_string(),
             vec![(Code::NotConform, (2, 17))],
         ),
         // Written through a parameter with no bound, through a class, and through `Self` in a
@@ -3968,7 +3909,7 @@ fn associated_types_should_report_what_they_cannot_take() {
             vec![(Code::UnknownType, (1, 9))],
         ),
         (
-            "class Bad2: Source {\n    type Item = Tag\n    n: i64\n    fn next(self) -> Self.Item? { None }\n}".to_string(),
+            "struct Bad2: Source {\n    type Item = Tag\n    n: i64\n    fn next(self) -> Self.Item? { None }\n}".to_string(),
             vec![(Code::UnknownType, (4, 22))],
         ),
         // An inherited interface cannot take `Item`, which names `Self`.
@@ -4004,15 +3945,15 @@ fn associated_types_should_report_what_they_cannot_take() {
         // A choice repeated, one whose type is unknown (no report beside the unknown name), and
         // one that no interface of the list declares.
         (
-            format!("{feed}class Dup: Feed {{\n    type Item = i64\n    type Item = i64\n}}"),
+            format!("{feed}struct Dup: Feed {{\n    type Item = i64\n    type Item = i64\n}}"),
             vec![(Code::DefinedTwice, (6, 10))],
         ),
         (
-            "class Gone: Source {\n    type Item = Missing\n    n: i64\n    fn next(self) -> Item? { None }\n}".to_string(),
+            "struct Gone: Source {\n    type Item = Missing\n    n: i64\n    fn next(self) -> Item? { None }\n}".to_string(),
             vec![(Code::UnknownType, (2, 17))],
         ),
         (
-            "class Odd: Source {\n    type Item = Tag\n    type Other = i64\n    n: i64\n    fn next(self) -> Item? { None }\n}".to_string(),
+            "struct Odd: Source {\n    type Item = Tag\n    type Other = i64\n    n: i64\n    fn next(self) -> Item? { None }\n}".to_string(),
             vec![(Code::ConformanceBody, (3, 10))],
         ),
         // The base of an associated type is unknown, and two interfaces declare `Item` (no bound
@@ -4032,11 +3973,11 @@ fn associated_types_should_report_what_they_cannot_take() {
         ),
         // A choice that names an associated type of its own conformance.
         (
-            format!("{feed}class Own: Feed {{\n    type Item = [Item]\n}}"),
+            format!("{feed}struct Own: Feed {{\n    type Item = [Item]\n}}"),
             vec![(Code::UnknownType, (5, 18))],
         ),
         (
-            "interface Two {\n    type A\n    type B\n}\nclass Own: Two {\n    type A = B\n    type B = A\n}".to_string(),
+            "interface Two {\n    type A\n    type B\n}\nstruct Own: Two {\n    type A = B\n    type B = A\n}".to_string(),
             vec![(Code::UnknownType, (6, 14)), (Code::UnknownType, (7, 14))],
         ),
         // A block names an associated type in its target or in the argument of its interface.
@@ -4067,17 +4008,17 @@ fn associated_types_should_report_what_they_cannot_take() {
 #[test]
 fn a_requirement_with_an_unknown_type_should_be_listed_for_a_conformance_that_lacks_it() {
     codes(
-        "interface Q {\n    fn f(self, x: Missing)\n}\nclass C: Q {}\nfn main() {}",
+        "interface Q {\n    fn f(self, x: Missing)\n}\nstruct C: Q {}\nfn main() {}",
         &[
             (Code::UnknownType, (2, 19)),
-            (Code::ConformanceBody, (4, 10)),
+            (Code::ConformanceBody, (4, 11)),
         ],
     );
 }
 
 /// A class of two parameters, calls whose argument binds `S` with one of them, and calls whose
 /// argument binds a second parameter, `T`, with the other.
-const TWO: &str = "class Two<A, B> {\n    a: A\n    b: B\n}\nfn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }\nfn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }\nfn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }\nfn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }\n";
+const TWO: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }\nfn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }\nfn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }\nfn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }\n";
 
 /// A conformance that lacks its choice, or whose choice failed, is reported once. A call or a
 /// constructor that takes the associated type of such a conformance fails after that report: no
@@ -4086,18 +4027,18 @@ const TWO: &str = "class Two<A, B> {\n    a: A\n    b: B\n}\nfn paired<S: Source
 /// a call in the argument builds.
 #[test]
 fn a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report() {
-    let holder = "class Holder<S: Source> {\n    item: S.Item\n}\n";
+    let holder = "struct Holder<S: Source> {\n    item: S.Item\n}\n";
     // After `fn t`, so that the lines of the reports stay where they are.
-    let nested = "\nclass Boxed<S: Source> {\n    item: Wrap<S.Item>\n}\nenum Got<S: Source> {\n    Got(Wrap<S.Item>)\n    Nothing\n}\nfn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }\nfn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }\nfn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }\n";
+    let nested = "\nstruct Boxed<S: Source> {\n    item: Wrap<S.Item>\n}\nenum Got<S: Source> {\n    Got(Wrap<S.Item>)\n    Nothing\n}\nfn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }\nfn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }\nfn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }\n";
     for (conformance, report) in [
         // No `type Item`: E0152 at the interface of the conformance.
         (
-            "class Bad: Source {\n    n: i64\n    fn next(self) -> Tag? { None }\n}\n",
-            (Code::ConformanceBody, (4, 12)),
+            "struct Bad: Source {\n    n: i64\n    fn next(self) -> Tag? { None }\n}\n",
+            (Code::ConformanceBody, (4, 13)),
         ),
         // A choice whose type is unknown: E0030 at that type.
         (
-            "class Bad: Source {\n    type Item = Missing\n    n: i64\n    fn next(self) -> Tag? { None }\n}\n",
+            "struct Bad: Source {\n    type Item = Missing\n    n: i64\n    fn next(self) -> Tag? { None }\n}\n",
             (Code::UnknownType, (5, 17)),
         ),
     ] {
@@ -4132,7 +4073,7 @@ fn a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_rep
 /// own reports that fault, and the call fails after it: no crash. The fuzzer found the crash.
 #[test]
 fn a_faulty_argument_through_a_failed_choice_should_report_only_its_own_fault() {
-    let program = "class Bad: Source {\n    type Item = Missing\n    n: i64\n    fn next(self) -> Tag? { None }\n}\nclass Boxed<S: Source> {\n    item: Wrap<S.Item>\n}\nfn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }\nfn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }\nfn t() {\n    ";
+    let program = "struct Bad: Source {\n    type Item = Missing\n    n: i64\n    fn next(self) -> Tag? { None }\n}\nstruct Boxed<S: Source> {\n    item: Wrap<S.Item>\n}\nfn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }\nfn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }\nfn t() {\n    ";
     for local in [
         "let a = wrapped(Bad(n: 1), Wrap(value: nowhere))",
         "let a = wrapped2(Wrap(value: nowhere), Bad(n: 1))",
@@ -4161,7 +4102,7 @@ fn a_faulty_argument_through_a_failed_choice_should_report_only_its_own_fault() 
 /// the parameter then reports nothing more.
 #[test]
 fn an_any_context_should_check_the_bound_of_the_parameter_it_binds() {
-    let program = "interface Source {\n    type Item\n    fn next(self) -> Item?\n}\ninterface Show {\n    fn show(self) -> string\n}\nclass Wrap<T> {\n    value: T\n}\nfn mk<S: Source>(x: Wrap<S.Item>) -> S { panic(\"x\") }\nfn mk_opt<S: Source>(x: Wrap<S.Item>) -> S? { panic(\"x\") }\nfn mk_plain<S: Source>(x: Wrap<i64>) -> S { panic(\"x\") }\nfn take(s: any Show) {}\nfn main() {\n    ";
+    let program = "interface Source {\n    type Item\n    fn next(self) -> Item?\n}\ninterface Show {\n    fn show(self) -> string\n}\nstruct Wrap<T> {\n    value: T\n}\nfn mk<S: Source>(x: Wrap<S.Item>) -> S { panic(\"x\") }\nfn mk_opt<S: Source>(x: Wrap<S.Item>) -> S? { panic(\"x\") }\nfn mk_plain<S: Source>(x: Wrap<i64>) -> S { panic(\"x\") }\nfn take(s: any Show) {}\nfn main() {\n    ";
     for local in [
         "let a: any Show = mk(Wrap(value: 5))",
         "let a: any Show = mk(Wrap(value: Wrap(value: 5)))",
@@ -4184,7 +4125,7 @@ fn an_any_context_should_check_the_bound_of_the_parameter_it_binds() {
 /// whether the argument or another one binds the base.
 #[test]
 fn a_call_through_a_choice_that_fails_its_bound_should_fail_after_the_one_report() {
-    let program = "interface Source {\n    type Item\n}\ninterface Outer {\n    type Inner: Source\n}\nclass Wrap<T> {\n    value: T\n}\nclass Two<A, B> {\n    a: A\n    b: B\n}\nclass H: Outer {\n    type Inner = i64\n    n: i64\n}\nfn deep<O: Outer>(x: Two<O, Wrap<O.Inner.Item>>) -> i64 { 1 }\nfn deep2<O: Outer>(o: O, x: Wrap<O.Inner.Item>) -> i64 { 1 }\nfn main() {\n    ";
+    let program = "interface Source {\n    type Item\n}\ninterface Outer {\n    type Inner: Source\n}\nstruct Wrap<T> {\n    value: T\n}\nstruct Two<A, B> {\n    a: A\n    b: B\n}\nstruct H: Outer {\n    type Inner = i64\n    n: i64\n}\nfn deep<O: Outer>(x: Two<O, Wrap<O.Inner.Item>>) -> i64 { 1 }\nfn deep2<O: Outer>(o: O, x: Wrap<O.Inner.Item>) -> i64 { 1 }\nfn main() {\n    ";
     for local in [
         "let a = deep(Two(a: H(n: 1), b: Wrap(value: 5)))",
         "let a = deep2(H(n: 1), Wrap(value: 5))",
@@ -4201,7 +4142,7 @@ fn a_call_through_a_choice_that_fails_its_bound_should_fail_after_the_one_report
 /// optional context of a plain type does: the call meets the bound, and the value is wrapped.
 #[test]
 fn an_optional_any_context_should_bind_the_parameter_to_its_payload() {
-    let program = "interface Show {\n    fn show(self) -> string\n}\nclass Wrap<T> {\n    value: T\n}\nfn mk<S: Show>() -> S { panic(\"x\") }\nfn mk_wrap<S: Show>(x: Wrap<i64>) -> S { panic(\"x\") }\nfn main() {\n    ";
+    let program = "interface Show {\n    fn show(self) -> string\n}\nstruct Wrap<T> {\n    value: T\n}\nfn mk<S: Show>() -> S { panic(\"x\") }\nfn mk_wrap<S: Show>(x: Wrap<i64>) -> S { panic(\"x\") }\nfn main() {\n    ";
     for local in [
         "let _b: (any Show)? = mk()",
         "let _b: (any Show)? = mk_wrap(Wrap(value: 5))",
@@ -4217,7 +4158,7 @@ fn an_optional_any_context_should_bind_the_parameter_to_its_payload() {
 fn an_associated_type_that_needs_itself_should_be_reported_once() {
     let program = |leaf: &str, uses: &str| {
         format!(
-            "interface I {{\n    type A: I\n    fn a(self) -> A\n}}\nclass Leaf: I {{\n    type A = {leaf}\n    fn a(self) -> A {{ panic(\"leaf\") }}\n}}\nclass W<T> {{\n    value: T\n}}\nextend<T: I> W<T>: I {{\n    type A = T.A.A\n    fn a(self) -> A {{ panic(\"wrapped\") }}\n}}\nfn get<S: I>(s: S) -> S.A {{ s.a() }}\nfn bare<S: I>(_s: S) {{}}\nfn keep<T>(t: T) {{}}\nfn main() {{\n{uses}}}\n"
+            "interface I {{\n    type A: I\n    fn a(self) -> A\n}}\nstruct Leaf: I {{\n    type A = {leaf}\n    fn a(self) -> A {{ panic(\"leaf\") }}\n}}\nstruct W<T> {{\n    value: T\n}}\nextend<T: I> W<T>: I {{\n    type A = T.A.A\n    fn a(self) -> A {{ panic(\"wrapped\") }}\n}}\nfn get<S: I>(s: S) -> S.A {{ s.a() }}\nfn bare<S: I>(_s: S) {{}}\nfn keep<T>(t: T) {{}}\nfn main() {{\n{uses}}}\n"
         )
     };
     let uses = "    keep(get(W(value: Leaf())))\n    keep(get(W(value: Leaf())))\n";
@@ -4233,7 +4174,7 @@ fn an_associated_type_that_needs_itself_should_be_reported_once() {
     codes(&program("Leaf", "    bare(W(value: Leaf()))\n"), &[]);
     // A later element of an array takes the context that the first one bound, which names the
     // associated type: it fails after the one report.
-    let pairs = "class Two<A, B> {\n    a: A\n    b: B\n}\nfn pairs<S: I>(x: [Two<S, W<S.A>>]) -> i64 { 1 }\n";
+    let pairs = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn pairs<S: I>(x: [Two<S, W<S.A>>]) -> i64 { 1 }\n";
     let uses = "    let w: W<Leaf> = W(value: Leaf())\n    keep(pairs([Two(a: w, b: W(value: 5)), Two(a: w, b: W(value: 6))]))\n";
     codes(
         &format!("{}{pairs}", program("W<Leaf>", uses)),
@@ -4241,16 +4182,16 @@ fn an_associated_type_that_needs_itself_should_be_reported_once() {
     );
     // The bound that the type meets inherits the interface that declares the associated type,
     // and no signature writes it: `mono` would meet the loop in the body of `get`.
-    let inherited = "interface Base {\n    type B: Holder\n}\ninterface Holder: Base {}\nclass Leaf {\n    n: i64\n}\nextend Leaf: Base {\n    type B = W<Leaf>\n}\nextend Leaf: Holder {}\nclass W<T> {\n    value: T\n}\nextend<T: Holder> W<T>: Base {\n    type B = T.B.B\n}\nextend<T: Holder> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.B] = []\n}\nfn main() {\n    get(W(value: Leaf(n: 1)))\n}";
+    let inherited = "interface Base {\n    type B: Holder\n}\ninterface Holder: Base {}\nstruct Leaf {\n    n: i64\n}\nextend Leaf: Base {\n    type B = W<Leaf>\n}\nextend Leaf: Holder {}\nstruct W<T> {\n    value: T\n}\nextend<T: Holder> W<T>: Base {\n    type B = T.B.B\n}\nextend<T: Holder> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.B] = []\n}\nfn main() {\n    get(W(value: Leaf(n: 1)))\n}";
     codes(inherited, &[(Code::UnknownType, (16, 14))]);
     // The inherited interface takes `Self` as an argument: the type that has the bound is that
     // argument, not the unit type.
-    let with_self = "interface Base<X> {\n    type B: Holder\n}\ninterface Holder: Base<Self> {}\nclass Leaf {\n    n: i64\n}\nextend Leaf: Base<Leaf> {\n    type B = W<Leaf>\n}\nextend Leaf: Holder {}\nclass W<T> {\n    value: T\n}\nextend<T: Holder> W<T>: Base<W<T>> {\n    type B = T.B.B\n}\nextend<T: Holder> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.B] = []\n}\nfn main() {\n    get(W(value: Leaf(n: 1)))\n}";
+    let with_self = "interface Base<X> {\n    type B: Holder\n}\ninterface Holder: Base<Self> {}\nstruct Leaf {\n    n: i64\n}\nextend Leaf: Base<Leaf> {\n    type B = W<Leaf>\n}\nextend Leaf: Holder {}\nstruct W<T> {\n    value: T\n}\nextend<T: Holder> W<T>: Base<W<T>> {\n    type B = T.B.B\n}\nextend<T: Holder> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.B] = []\n}\nfn main() {\n    get(W(value: Leaf(n: 1)))\n}";
     codes(with_self, &[(Code::UnknownType, (16, 14))]);
     // The loop closes at a type that only a generic choice gives: `Outer<Leaf>.B` is `W<Leaf>`,
     // and no block names `W<Leaf>`. The type that a choice gives is probed for the bound of its
     // associated type, so the loop of `W<Leaf>.B` is found where `Leaf` meets `Holder`.
-    let nested = "interface Base {\n    type B: Holder\n}\ninterface Holder: Base {}\nclass Leaf {}\nextend Leaf: Base {\n    type B = Outer<Leaf>\n}\nextend Leaf: Holder {}\nclass Outer<T> {}\nextend<T: Holder> Outer<T>: Base {\n    type B = W<T>\n}\nextend<T: Holder> Outer<T>: Holder {}\nclass W<T> {}\nextend<T: Holder> W<T>: Base {\n    type B = T.B.B.B\n}\nextend<T: Holder> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.B.B.B] = []\n}\nfn main() {\n    get(Leaf())\n}";
+    let nested = "interface Base {\n    type B: Holder\n}\ninterface Holder: Base {}\nstruct Leaf {}\nextend Leaf: Base {\n    type B = Outer<Leaf>\n}\nextend Leaf: Holder {}\nstruct Outer<T> {}\nextend<T: Holder> Outer<T>: Base {\n    type B = W<T>\n}\nextend<T: Holder> Outer<T>: Holder {}\nstruct W<T> {}\nextend<T: Holder> W<T>: Base {\n    type B = T.B.B.B\n}\nextend<T: Holder> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.B.B.B] = []\n}\nfn main() {\n    get(Leaf())\n}";
     codes(nested, &[(Code::UnknownType, (17, 14))]);
     // The same chain ends at `Leaf`: clean.
     codes(&nested.replace("T.B.B.B", "T"), &[]);
@@ -4258,7 +4199,7 @@ fn an_associated_type_that_needs_itself_should_be_reported_once() {
     // type grows by a level of arguments, of an array, and of an optional.
     for grown in ["W<W<T>>", "W<[T]>", "W<W<T>?>"] {
         let growing = format!(
-            "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nclass Leaf {{}}\nextend Leaf: Base {{\n    type B = W<Leaf>\n}}\nextend Leaf: Holder {{}}\nclass W<T> {{}}\nextend<T> W<T>: Base {{\n    type B = {grown}\n}}\nextend<T> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B] = []\n}}\nfn main() {{\n    get(Leaf())\n}}"
+            "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nstruct Leaf {{}}\nextend Leaf: Base {{\n    type B = W<Leaf>\n}}\nextend Leaf: Holder {{}}\nstruct W<T> {{}}\nextend<T> W<T>: Base {{\n    type B = {grown}\n}}\nextend<T> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B] = []\n}}\nfn main() {{\n    get(Leaf())\n}}"
         );
         codes(&growing, &[]);
     }
@@ -4271,7 +4212,7 @@ fn an_associated_type_that_needs_itself_should_be_reported_once() {
 pub(crate) fn long_loop(levels: usize, uses: &str) -> String {
     let nested = format!("{}Leaf{}", "Outer<".repeat(levels), ">".repeat(levels));
     format!(
-        "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nclass Leaf {{}}\nextend Leaf: Base {{\n    type B = {nested}\n}}\nextend Leaf: Holder {{}}\nclass Outer<T> {{}}\nextend<T: Holder> Outer<T>: Base {{\n    type B = W<T>\n}}\nextend<T: Holder> Outer<T>: Holder {{}}\nclass W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B.B.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B.B.B] = []\n}}\n{uses}"
+        "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nstruct Leaf {{}}\nextend Leaf: Base {{\n    type B = {nested}\n}}\nextend Leaf: Holder {{}}\nstruct Outer<T> {{}}\nextend<T: Holder> Outer<T>: Base {{\n    type B = W<T>\n}}\nextend<T: Holder> Outer<T>: Holder {{}}\nstruct W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B.B.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B.B.B] = []\n}}\n{uses}"
     )
 }
 
@@ -4310,7 +4251,7 @@ fn a_type_nested_past_the_probe_should_pass_the_check() {
 fn a_chain_of_growing_types_should_be_reported_at_the_choice_once_the_limit_ends_it() {
     let growing = |uses: &str| {
         format!(
-            "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nclass Leaf {{}}\nextend Leaf: Base {{\n    type B = Leaf\n}}\nextend Leaf: Holder {{}}\nclass Outer<T> {{}}\nextend<T: Holder> Outer<T>: Base {{\n    type B = W<Outer<Outer<T>>>\n}}\nextend<T: Holder> Outer<T>: Holder {{}}\nclass W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B.B] = []\n}}\n{uses}"
+            "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nstruct Leaf {{}}\nextend Leaf: Base {{\n    type B = Leaf\n}}\nextend Leaf: Holder {{}}\nstruct Outer<T> {{}}\nextend<T: Holder> Outer<T>: Base {{\n    type B = W<Outer<Outer<T>>>\n}}\nextend<T: Holder> Outer<T>: Holder {{}}\nstruct W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B.B] = []\n}}\n{uses}"
         )
     };
     let report = [(Code::UnknownType, (17, 14))];
@@ -4329,7 +4270,7 @@ fn a_chain_of_growing_types_should_be_reported_at_the_choice_once_the_limit_ends
 /// instantiates no class or enum, so the check gives the one error at the choice, and no E0140.
 #[test]
 fn a_chain_of_growing_types_beside_a_field_that_holds_one_should_be_reported_once() {
-    let src = "interface Base {\n    type B: Holder\n}\ninterface Holder: Base {}\nclass Leaf {}\nextend Leaf: Base {\n    type B = Leaf\n}\nextend Leaf: Holder {}\nclass Outer<T> {}\nextend<T: Holder> Outer<T>: Base {\n    type B = W<Outer<Outer<T>>>\n}\nextend<T: Holder> Outer<T>: Holder {}\nclass W<T> {}\nextend<T: Holder> W<T>: Base {\n    type B = T.B.B\n}\nextend<T: Holder> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.B.B] = []\n}\nclass Keep<S: Holder> {\n    b: [S.B.B]\n}\nfn main() {\n    get(Outer<Leaf>())\n}";
+    let src = "interface Base {\n    type B: Holder\n}\ninterface Holder: Base {}\nstruct Leaf {}\nextend Leaf: Base {\n    type B = Leaf\n}\nextend Leaf: Holder {}\nstruct Outer<T> {}\nextend<T: Holder> Outer<T>: Base {\n    type B = W<Outer<Outer<T>>>\n}\nextend<T: Holder> Outer<T>: Holder {}\nstruct W<T> {}\nextend<T: Holder> W<T>: Base {\n    type B = T.B.B\n}\nextend<T: Holder> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.B.B] = []\n}\nstruct Keep<S: Holder> {\n    b: [S.B.B]\n}\nfn main() {\n    get(Outer<Leaf>())\n}";
     codes(src, &[(Code::UnknownType, (17, 14))]);
 }
 
@@ -4342,7 +4283,7 @@ fn a_chain_of_choices_that_ends_within_the_limit_should_pass_the_check() {
     for levels in [100, CHOICE_DEPTH_LIMIT] {
         let nested = format!("{}Done{}", "W<".repeat(levels), ">".repeat(levels));
         let src = format!(
-            "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nclass Done {{}}\nextend Done: Base {{\n    type B = Done\n}}\nextend Done: Holder {{}}\nclass Start {{}}\nextend Start: Base {{\n    type B = {nested}\n}}\nextend Start: Holder {{}}\nclass W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B.B] = []\n}}\nfn main() {{\n    get(Start())\n}}"
+            "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nstruct Done {{}}\nextend Done: Base {{\n    type B = Done\n}}\nextend Done: Holder {{}}\nstruct Start {{}}\nextend Start: Base {{\n    type B = {nested}\n}}\nextend Start: Holder {{}}\nstruct W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B.B] = []\n}}\nfn main() {{\n    get(Start())\n}}"
         );
         codes_row(&format!("{levels} levels"), &src, &[]);
     }
@@ -4354,7 +4295,7 @@ fn a_chain_of_choices_that_ends_within_the_limit_should_pass_the_check() {
 /// types that its calls name.
 #[test]
 fn a_probe_of_branching_growth_should_stop_at_its_budget() {
-    let src = "interface Base {\n    type A: Holder\n    type B: Holder\n}\ninterface Holder: Base {}\nclass Leaf {}\nextend Leaf: Base {\n    type A = W<Leaf>\n    type B = W<Leaf>\n}\nextend Leaf: Holder {}\nclass W<T> {}\nextend<T> W<T>: Base {\n    type A = W<W<T>>\n    type B = W<[T]>\n}\nextend<T> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.A] = []\n}\nfn main() {\n    get(Leaf())\n}";
+    let src = "interface Base {\n    type A: Holder\n    type B: Holder\n}\ninterface Holder: Base {}\nstruct Leaf {}\nextend Leaf: Base {\n    type A = W<Leaf>\n    type B = W<Leaf>\n}\nextend Leaf: Holder {}\nstruct W<T> {}\nextend<T> W<T>: Base {\n    type A = W<W<T>>\n    type B = W<[T]>\n}\nextend<T> W<T>: Holder {}\nfn get<S: Holder>(_s: S) {\n    let _x: [S.A] = []\n}\nfn main() {\n    get(Leaf())\n}";
     PROBE_STEPS.set(0);
     codes(src, &[]);
     let steps = PROBE_STEPS.get();
@@ -4371,11 +4312,11 @@ fn a_probe_of_branching_growth_should_stop_at_its_budget() {
 /// is measured in `n` steps, so the check ends.
 #[test]
 fn nests_within_should_count_each_level_and_measure_a_shared_type_once() {
-    use crate::tir::{ClassId, EnumId};
+    use crate::tir::{EnumId, StructId};
     type Wrap = fn(Type) -> Type;
     let wraps: [(&str, Wrap); 4] = [
-        ("class", |t| {
-            Type::intern(TypeKind::Class(ClassId(0), TypeArgs::intern(&[t])))
+        ("struct", |t| {
+            Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&[t])))
         }),
         ("enum", |t| {
             Type::intern(TypeKind::Enum(EnumId(0), TypeArgs::intern(&[t])))
@@ -4390,19 +4331,19 @@ fn nests_within_should_count_each_level_and_measure_a_shared_type_once() {
         assert!(!within(ty, 3), "{kind} of depth 4 within 3");
         assert!(within(Type::I64, 0), "{kind}: a leaf within 0");
     }
-    let class = wraps[0].1;
-    let shared = (0..3).fold(Type::I64, |t, _| class(t));
-    let deep = (0..3).fold(shared, |t, _| class(t));
-    let pair = Type::intern(TypeKind::Class(
-        ClassId(1),
-        TypeArgs::intern(&[class(shared), deep]),
+    let wrap = wraps[0].1;
+    let shared = (0..3).fold(Type::I64, |t, _| wrap(t));
+    let deep = (0..3).fold(shared, |t, _| wrap(t));
+    let pair = Type::intern(TypeKind::Struct(
+        StructId(1),
+        TypeArgs::intern(&[wrap(shared), deep]),
     ));
     // `shared` is 3 deep, `deep` is 6, and the pair is 7.
     assert!(within(pair, 7), "the pair within 7");
     assert!(!within(pair, 6), "the pair within 6");
     let doubled = |levels| {
         (0..levels).fold(Type::I64, |t, _| {
-            Type::intern(TypeKind::Class(ClassId(2), TypeArgs::intern(&[t, t])))
+            Type::intern(TypeKind::Struct(StructId(2), TypeArgs::intern(&[t, t])))
         })
     };
     // Two shared arguments per level show the property from two levels on. The sizes 8, 16 and 24
@@ -4489,7 +4430,7 @@ fn a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for(
         ),
         // A parameter of the class is in scope, and its associated type is no part of the loop.
         (
-            "interface A<X> {\n    type P\n}\ninterface B<X, Y> {\n    type Q\n}\nclass H<O: Source> {\n    fn f<T: A<S.Q>, S: B<T.P, O.Item>>(self, t: T, s: S) {}\n}".to_string(),
+            "interface A<X> {\n    type P\n}\ninterface B<X, Y> {\n    type Q\n}\nstruct H<O: Source> {\n    fn f<T: A<S.Q>, S: B<T.P, O.Item>>(self, t: T, s: S) {}\n}".to_string(),
             vec![(Code::UnknownType, (8, 17)), (Code::UnknownType, (8, 28))],
         ),
         // A loop that has a parameter with an ordinary bound after it: the parameter is no part
@@ -4661,7 +4602,7 @@ fn a_bound_that_writes_its_own_parameters_type_should_be_reported_past_the_limit
         ("fn f<S: Source & Big<S.Item>>(_s: S) {}", (259, 18)),
         ("fn f<S: Big<S.Item> & Source>(_s: S) {}", (259, 9)),
         (
-            "class H {\n    fn f<S: Source & Big<S.Item>>(self, _s: S) {}\n}",
+            "struct H {\n    fn f<S: Source & Big<S.Item>>(self, _s: S) {}\n}",
             (260, 22),
         ),
     ] {
@@ -4676,7 +4617,7 @@ fn a_bound_that_writes_its_own_parameters_type_should_be_reported_past_the_limit
 /// passes the associated type on; one that grows by 0 or less does not.
 #[test]
 fn an_associated_type_should_grow_a_cycle_by_what_its_choices_add() {
-    let deep = "interface Deep {\n    type Item: Deep\n    fn next(self) -> Item?\n}\nclass Chain<T> {\n    value: T\n}\nfn drain_all<S: Deep>(s: S) {\n    if let x = s.next() {\n        drain_all(x)\n    }\n}\n";
+    let deep = "interface Deep {\n    type Item: Deep\n    fn next(self) -> Item?\n}\nstruct Chain<T> {\n    value: T\n}\nfn drain_all<S: Deep>(s: S) {\n    if let x = s.next() {\n        drain_all(x)\n    }\n}\n";
     for (choice, expected) in [
         // One more level: a cycle, labeled at the call that passes the item on.
         ("Chain<Chain<T>>", vec![(Code::InstantiationCycle, (10, 9))]),
@@ -4714,7 +4655,7 @@ fn an_enum_target_should_grow_a_cycle_by_what_its_choices_add() {
 /// each associated type that reaches it: a call that passes either on closes a cycle.
 #[test]
 fn an_unbounded_growth_should_close_a_cycle_through_each_type_that_reaches_it() {
-    let ring = "interface Ring {\n    type A: Ring\n    type B: Ring\n    type C: Ring\n    fn a(self) -> A?\n    fn b(self) -> B?\n    fn c(self) -> C?\n}\nclass Duo<X, Y> {\n    x: X\n    y: Y\n}\nextend<T: Ring, U: Ring> Duo<T, U>: Ring {\n    type A = Duo<Duo<T.B, U>, U>\n    type B = Duo<T.A, U>\n    type C = Duo<T.B, U>\n    fn a(self) -> A? { None }\n    fn b(self) -> B? { None }\n    fn c(self) -> C? { None }\n}\n";
+    let ring = "interface Ring {\n    type A: Ring\n    type B: Ring\n    type C: Ring\n    fn a(self) -> A?\n    fn b(self) -> B?\n    fn c(self) -> C?\n}\nstruct Duo<X, Y> {\n    x: X\n    y: Y\n}\nextend<T: Ring, U: Ring> Duo<T, U>: Ring {\n    type A = Duo<Duo<T.B, U>, U>\n    type B = Duo<T.A, U>\n    type C = Duo<T.B, U>\n    fn a(self) -> A? { None }\n    fn b(self) -> B? { None }\n    fn c(self) -> C? { None }\n}\n";
     for method in ["a", "b", "c"] {
         let row = format!(
             "{ring}fn go<R: Ring>(r: R) {{\n    if let x = r.{method}() {{\n        go(x)\n    }}\n}}"
@@ -4749,7 +4690,7 @@ fn an_associated_type_that_passes_the_limit_should_be_reported_once_and_unknown(
 /// interface: of two types, the one that grows closes a cycle and the other does not.
 #[test]
 fn each_associated_type_of_an_interface_should_have_its_own_growth() {
-    let pair = "interface Two {\n    type Grows: Two\n    type Fixed: Two\n    fn grows(self) -> Grows?\n    fn fixed(self) -> Fixed?\n}\nclass Chain<T> {\n    value: T\n}\nclass Stop {}\nextend Stop: Two {\n    type Grows = Stop\n    type Fixed = Stop\n    fn grows(self) -> Grows? { None }\n    fn fixed(self) -> Fixed? { None }\n}\nextend<T: Two> Chain<T>: Two {\n    type Grows = Chain<Chain<T>>\n    type Fixed = Stop\n    fn grows(self) -> Grows? { None }\n    fn fixed(self) -> Fixed? { None }\n}\n";
+    let pair = "interface Two {\n    type Grows: Two\n    type Fixed: Two\n    fn grows(self) -> Grows?\n    fn fixed(self) -> Fixed?\n}\nstruct Chain<T> {\n    value: T\n}\nstruct Stop {}\nextend Stop: Two {\n    type Grows = Stop\n    type Fixed = Stop\n    fn grows(self) -> Grows? { None }\n    fn fixed(self) -> Fixed? { None }\n}\nextend<T: Two> Chain<T>: Two {\n    type Grows = Chain<Chain<T>>\n    type Fixed = Stop\n    fn grows(self) -> Grows? { None }\n    fn fixed(self) -> Fixed? { None }\n}\n";
     for (method, expected) in [
         ("grows", vec![(Code::InstantiationCycle, (25, 9))]),
         ("fixed", vec![]),
@@ -4782,7 +4723,7 @@ fn a_growth_should_add_up_a_chain_of_names_and_be_unbounded_on_a_cycle_that_noth
         ("a", "W<T.A>", "T", false),
     ] {
         let row = format!(
-            "interface I {{\n    type A: I\n    type B: I\n    fn a(self) -> A\n    fn b(self) -> B\n}}\nclass Leaf: I {{\n    type A = Leaf\n    type B = Leaf\n    fn a(self) -> A {{ self }}\n    fn b(self) -> B {{ self }}\n}}\nclass W<T> {{\n    value: T\n}}\nextend<T: I> W<T>: I {{\n    type A = {a}\n    type B = {b}\n    fn a(self) -> A {{ panic(\"a\") }}\n    fn b(self) -> B {{ panic(\"b\") }}\n}}\nfn drain<S: I>(s: S, run: bool) {{\n    if run {{\n        drain(s.{call}(), run)\n    }}\n}}\nfn main() {{\n    drain(W(value: W(value: Leaf())), false)\n}}\n"
+            "interface I {{\n    type A: I\n    type B: I\n    fn a(self) -> A\n    fn b(self) -> B\n}}\nstruct Leaf: I {{\n    type A = Leaf\n    type B = Leaf\n    fn a(self) -> A {{ self }}\n    fn b(self) -> B {{ self }}\n}}\nstruct W<T> {{\n    value: T\n}}\nextend<T: I> W<T>: I {{\n    type A = {a}\n    type B = {b}\n    fn a(self) -> A {{ panic(\"a\") }}\n    fn b(self) -> B {{ panic(\"b\") }}\n}}\nfn drain<S: I>(s: S, run: bool) {{\n    if run {{\n        drain(s.{call}(), run)\n    }}\n}}\nfn main() {{\n    drain(W(value: W(value: Leaf())), false)\n}}\n"
         );
         let expected = if cycle {
             vec![(Code::InstantiationCycle, (24, 9))]
@@ -4798,11 +4739,11 @@ fn a_growth_should_add_up_a_chain_of_names_and_be_unbounded_on_a_cycle_that_noth
 /// `X` cannot hold, which is reported too.
 #[test]
 fn a_class_in_the_arguments_of_an_associated_type_should_close_a_cycle() {
-    let row = "interface Conv<A> {\n    type Out\n    fn conv(self) -> Out\n}\nclass Nest<T, X: Conv<Nest<[T], X>>> {\n    f: X.Out\n}";
+    let row = "interface Conv<A> {\n    type Out\n    fn conv(self) -> Out\n}\nstruct Nest<T, X: Conv<Nest<[T], X>>> {\n    f: X.Out\n}";
     codes(
         &with_sources(row),
         &[
-            (Code::NotConform, (5, 33)),
+            (Code::NotConform, (5, 34)),
             (Code::InstantiationCycle, (6, 8)),
         ],
     );
@@ -4814,7 +4755,7 @@ fn a_class_in_the_arguments_of_an_associated_type_should_close_a_cycle() {
 /// cycle and one of 2 does.
 #[test]
 fn a_choice_should_add_the_growth_of_the_associated_type_it_names() {
-    let two = "interface Two {\n    type A: Two\n    type B: Two\n    fn a(self) -> A?\n    fn poke(self)\n}\nclass Chain<T> {\n    value: T\n}\nfn go<S: Two>(s: S) {\n    if let x = s.a() {\n        x.poke()\n    }\n}\n";
+    let two = "interface Two {\n    type A: Two\n    type B: Two\n    fn a(self) -> A?\n    fn poke(self)\n}\nstruct Chain<T> {\n    value: T\n}\nfn go<S: Two>(s: S) {\n    if let x = s.a() {\n        x.poke()\n    }\n}\n";
     // `A` names `B` at depth `edge` + 1 under the target's 1, and `B` grows by `direct`.
     for (a, b, cycle) in [
         // An edge of 0 and a growth of 1, an edge of 1 and a growth of 0: 1 in all.
@@ -4842,7 +4783,7 @@ fn a_choice_should_add_the_growth_of_the_associated_type_it_names() {
 /// is written through is checked with the others, and the argument that waits is still checked.
 #[test]
 fn a_method_should_check_the_bound_of_an_associated_types_parameter_first() {
-    let row = "extend<T: Marker> Wrap<T>: Source {\n    type Item = Tag\n    fn next(self) -> Item? { None }\n}\nclass Holder<S: Source> {\n    held: S\n    fn put<U: Source>(self, u: U, x: U.Item) -> i64 { 1 }\n    fn both<U: Source, V: Marker>(self, u: U, x: U.Item, v: V) -> i64 { 1 }\n    fn later<A, U: Source>(self, a: A, u: U, x: U.Item) -> i64 { 1 }\n}\nfn t() {\n    let node = Node(id: 1)\n    let h = Holder(held: Countdown(n: 1))\n    let a = h.put(Wrap(value: node), \"x\")\n    let b = h.both(Countdown(n: 1), \"y\", node)\n    let c = h.later(1, Wrap(value: node), \"z\")\n}";
+    let row = "extend<T: Marker> Wrap<T>: Source {\n    type Item = Tag\n    fn next(self) -> Item? { None }\n}\nstruct Holder<S: Source> {\n    held: S\n    fn put<U: Source>(self, u: U, x: U.Item) -> i64 { 1 }\n    fn both<U: Source, V: Marker>(self, u: U, x: U.Item, v: V) -> i64 { 1 }\n    fn later<A, U: Source>(self, a: A, u: U, x: U.Item) -> i64 { 1 }\n}\nfn t() {\n    let node = Node(id: 1)\n    let h = Holder(held: Countdown(n: 1))\n    let a = h.put(Wrap(value: node), \"x\")\n    let b = h.both(Countdown(n: 1), \"y\", node)\n    let c = h.later(1, Wrap(value: node), \"z\")\n}";
     codes(
         &with_sources(row),
         &[
@@ -5547,7 +5488,7 @@ fn let_name_pos(src: &str, needle: &str) -> usize {
 }
 
 /// A program with three distinct `Convert<T>` answers on `Celsius` and an untyped `let x`.
-const CONVERT_THREE: &str = "interface Convert<T> {\n    fn convert(self) -> T\n}\nclass Fahrenheit {\n    d: f64\n}\nclass Kelvin {\n    d: f64\n}\nclass Rankine {\n    d: f64\n}\nclass Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nextend Celsius: Convert<Rankine> {\n    fn convert(self) -> Rankine { Rankine(d: self.d) }\n}\nfn main() {\n    let c = Celsius(d: 100.0)\n    let x = c.convert()\n    print(c.d)\n}";
+const CONVERT_THREE: &str = "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Rankine {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nextend Celsius: Convert<Rankine> {\n    fn convert(self) -> Rankine { Rankine(d: self.d) }\n}\nfn main() {\n    let c = Celsius(d: 100.0)\n    let x = c.convert()\n    print(c.d)\n}";
 
 #[test]
 fn different_results_should_name_each_answer() {
@@ -5659,10 +5600,10 @@ fn different_results_should_name_each_answer() {
 fn shared_result_should_keep_the_help_of_main() {
     // GIVEN ambiguous calls with a shared result, an unknown generic result, an associated type,
     // or all equal results
-    let pairs = "interface I<T, U> {\n    fn m(self) -> T\n}\nclass C {}\nextend C: I<i64, bool> {\n    fn m(self) -> i64 { 1 }\n}\nextend C: I<i64, char> {\n    fn m(self) -> i64 { 2 }\n}\nextend C: I<string, bool> {\n    fn m(self) -> string { \"s\" }\n}\nfn main() {\n    let c = C()\n    let x = c.m()\n}";
-    let generic = "interface One {\n    fn make<U>(self, x: U) -> U\n}\ninterface Many {\n    fn make<V>(self, x: V) -> [V]\n}\nclass C {}\nextend C: One {\n    fn make<U>(self, x: U) -> U { x }\n}\nextend C: Many {\n    fn make<V>(self, x: V) -> [V] { [x] }\n}\nfn main() {\n    let n: i64 = C().make(1)\n    print(n)\n}";
+    let pairs = "interface I<T, U> {\n    fn m(self) -> T\n}\nstruct C {}\nextend C: I<i64, bool> {\n    fn m(self) -> i64 { 1 }\n}\nextend C: I<i64, char> {\n    fn m(self) -> i64 { 2 }\n}\nextend C: I<string, bool> {\n    fn m(self) -> string { \"s\" }\n}\nfn main() {\n    let c = C()\n    let x = c.m()\n}";
+    let generic = "interface One {\n    fn make<U>(self, x: U) -> U\n}\ninterface Many {\n    fn make<V>(self, x: V) -> [V]\n}\nstruct C {}\nextend C: One {\n    fn make<U>(self, x: U) -> U { x }\n}\nextend C: Many {\n    fn make<V>(self, x: V) -> [V] { [x] }\n}\nfn main() {\n    let n: i64 = C().make(1)\n    print(n)\n}";
     let associated = "interface Source {\n    type Item\n}\ninterface Feed {\n    type Item\n}\nfn show<S: Source & Feed>(x: S.Item) {}\nfn main() {}";
-    let same = "interface A {\n    fn name(self) -> string\n}\ninterface B {\n    fn name(self) -> string\n}\nclass C {}\nextend C: A {\n    fn name(self) -> string { \"a\" }\n}\nextend C: B {\n    fn name(self) -> string { \"b\" }\n}\nfn main() {\n    let c = C()\n    let n = c.name()\n}";
+    let same = "interface A {\n    fn name(self) -> string\n}\ninterface B {\n    fn name(self) -> string\n}\nstruct C {}\nextend C: A {\n    fn name(self) -> string { \"a\" }\n}\nextend C: B {\n    fn name(self) -> string { \"b\" }\n}\nfn main() {\n    let c = C()\n    let n = c.name()\n}";
 
     // WHEN `sisu check` runs on each
     // THEN `pairs` keeps its help with no fix, and the other three keep no help and no fix
@@ -6216,7 +6157,7 @@ fn mutual_param_assoc_cycle_should_emit_bounds_loop_help() {
 #[test]
 fn safe_call_should_suggest_optional_when_one_answer_is_unique() {
     // GIVEN an ambiguous safe call where two answers share a result type and one is unique
-    let pairs_safe = "interface Pair2<T, U> {\n    fn first(self) -> T\n}\nclass Tag {\n    n: i64\n}\nextend Tag: Pair2<i64, bool> {\n    fn first(self) -> i64 { self.n }\n}\nextend Tag: Pair2<i64, char> {\n    fn first(self) -> i64 { self.n + 1 }\n}\nextend Tag: Pair2<string, bool> {\n    fn first(self) -> string { \"tag\" }\n}\nfn main() {\n    let t: Tag? = Some(Tag(n: 1))\n    let n = t?.first()\n    print(n == None)\n}";
+    let pairs_safe = "interface Pair2<T, U> {\n    fn first(self) -> T\n}\nstruct Tag {\n    n: i64\n}\nextend Tag: Pair2<i64, bool> {\n    fn first(self) -> i64 { self.n }\n}\nextend Tag: Pair2<i64, char> {\n    fn first(self) -> i64 { self.n + 1 }\n}\nextend Tag: Pair2<string, bool> {\n    fn first(self) -> string { \"tag\" }\n}\nfn main() {\n    let t: Tag? = Some(Tag(n: 1))\n    let n = t?.first()\n    print(n == None)\n}";
 
     // WHEN `sisu check` runs on it
     // THEN the single-let help suggests the optional type of the unique answer

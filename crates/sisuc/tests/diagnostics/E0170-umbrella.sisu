@@ -2,7 +2,7 @@
 // WHEN `sisu check` runs on it
 // THEN it reports E0170 on the argument, with the note that an `Umbrella` cannot hold `None`
 // AND the note says "an `Umbrella`": only `u8` and the like are said as "you"
-class Umbrella {
+struct Umbrella {
     n: i64
 }
 

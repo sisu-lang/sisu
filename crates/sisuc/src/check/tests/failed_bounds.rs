@@ -10,7 +10,7 @@ use Code::{
 };
 
 /// The items that every program of S31 starts with.
-const ITEMS: &str = "interface Y {\n    fn y(self) -> i64\n}\nclass Box2<U: Y> {\n    v: U\n}\nfn needs<U: Y>(u: U) -> i64 { 1 }\nfn int(a: i64) -> i64 { a }\n";
+const ITEMS: &str = "interface Y {\n    fn y(self) -> i64\n}\nstruct Box2<U: Y> {\n    v: U\n}\nfn needs<U: Y>(u: U) -> i64 { 1 }\nfn int(a: i64) -> i64 { a }\n";
 
 /// Asserts that the errors of `src`, in the order of their spans, have the codes `expected`.
 /// A warning is out: the tables list errors. A failure names `row`.
@@ -78,7 +78,7 @@ fn a_bound_that_did_not_parse_should_leave_only_its_error_at_each_use() {
 
 #[test]
 fn a_class_bound_should_leave_only_its_error_at_each_use() {
-    each_use("class K {}\n", "K", NotAnInterface);
+    each_use("struct K {}\n", "K", NotAnInterface);
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn a_redeclared_interface_should_leave_only_its_error() {
         "interface J: Z {}\nfn g<T: J>(x: T) { x.zz() }\n",
         "interface J: Z {}\nfn g<T: J>(x: T) -> bool { x == x }\n",
         "interface J: Z {}\nfn g(x: any J) { x.zz() }\n",
-        "interface J: Z {}\nclass Q: J {}\n",
+        "interface J: Z {}\nstruct Q: J {}\n",
     ] {
         error_codes(form, &program(&format!("{twice}{form}")), &[DefinedTwice]);
     }
@@ -124,7 +124,7 @@ const KINDS: [(&str, &[Code]); 27] = [
     ("fn g<T: Missing>(o: T?) { o?.zz() }", &[UnknownType]),
     ("fn g<T: Missing>(o: T?) -> bool { o == o }", &[UnknownType]),
     (
-        "class C<T: Missing> {\n    v: T\n    fn m(self) { self.v.zz() }\n}",
+        "struct C<T: Missing> {\n    v: T\n    fn m(self) { self.v.zz() }\n}",
         &[UnknownType],
     ),
     (
@@ -132,11 +132,11 @@ const KINDS: [(&str, &[Code]); 27] = [
         &[UnknownType],
     ),
     (
-        "class C {\n    fn m<T: Missing>(self, x: T) { x.zz() }\n}",
+        "struct C {\n    fn m<T: Missing>(self, x: T) { x.zz() }\n}",
         &[UnknownType],
     ),
     (
-        "class B<T> {\n    v: T\n}\nextend<T: Missing> B<T> {\n    fn m(self) { self.v.zz() }\n}",
+        "struct B<T> {\n    v: T\n}\nextend<T: Missing> B<T> {\n    fn m(self) { self.v.zz() }\n}",
         &[UnknownType],
     ),
     (
@@ -170,11 +170,11 @@ const KINDS: [(&str, &[Code]); 27] = [
         &[TypeArguments],
     ),
     (
-        "class B3<T: Missing> {\n    v: T\n}\nfn f() {\n    let _a = B3(v: 1)\n}",
+        "struct B3<T: Missing> {\n    v: T\n}\nfn f() {\n    let _a = B3(v: 1)\n}",
         &[UnknownType],
     ),
     (
-        "interface P {\n    fn m<U: Missing>(self, u: U)\n}\nclass C: P {\n    fn m<U>(self, u: U) {}\n}",
+        "interface P {\n    fn m<U: Missing>(self, u: U)\n}\nstruct C: P {\n    fn m<U>(self, u: U) {}\n}",
         &[UnknownType],
     ),
     (
@@ -199,7 +199,7 @@ const KINDS: [(&str, &[Code]); 27] = [
         &[UnknownType, Mismatch],
     ),
     (
-        "class Q: Missing {}\nfn g(q: Q) { q.other() }",
+        "struct Q: Missing {}\nfn g(q: Q) { q.other() }",
         &[UnknownType, NoMember],
     ),
 ];
@@ -232,7 +232,7 @@ const PROBES: [(&str, &[Code]); 7] = [
     ),
     // A requirement keeps its old cascade.
     (
-        "interface P {\n    fn m<U: Y>(self, u: U)\n}\nclass C: P {\n    fn m<U: Missing>(self, u: U) {}\n}\n",
+        "interface P {\n    fn m<U: Y>(self, u: U)\n}\nstruct C: P {\n    fn m<U: Missing>(self, u: U) {}\n}\n",
         &[ConformanceBody, UnknownType],
     ),
     // A requirement that did not parse leaves its interface without it.
@@ -292,7 +292,7 @@ const INHERITED: [(&str, &[Code]); 31] = [
     ),
     // A conformance header through a failed bound, an old cascade, as today.
     (
-        "interface J: Missing {}\nclass Q: J {}\nfn f() { needs(Q()) }\n",
+        "interface J: Missing {}\nstruct Q: J {}\nfn f() { needs(Q()) }\n",
         &[UnknownType, NotConform],
     ),
     // Two steps.
@@ -368,9 +368,9 @@ const INHERITED: [(&str, &[Code]); 31] = [
         "interface J: Missing {}\ninterface I {\n    type A: J\n    fn a(self) -> Self.A\n}\nfn g<T: I>(x: T) { x.a().zz() }\n",
         &[UnknownType],
     ),
-    // A class parameter.
+    // A struct parameter.
     (
-        "interface J: Missing {}\nclass C<T: J> {\n    v: T\n    fn m(self) { self.v.zz() }\n}\n",
+        "interface J: Missing {}\nstruct C<T: J> {\n    v: T\n    fn m(self) { self.v.zz() }\n}\n",
         &[UnknownType],
     ),
     // The interface is written after its use: the fact is there when the body asks.
@@ -383,7 +383,7 @@ const INHERITED: [(&str, &[Code]); 31] = [
         &[UnknownType],
     ),
     (
-        "class C<T: J> {\n    v: T\n    fn m(self) { self.v.zz() }\n}\ninterface J: Missing {}\n",
+        "struct C<T: J> {\n    v: T\n    fn m(self) { self.v.zz() }\n}\ninterface J: Missing {}\n",
         &[UnknownType],
     ),
     // A signature that reads a parameter whose bound inherits the failure.
@@ -432,7 +432,7 @@ fn a_failed_bound_should_be_read_at_each_position() {
         ),
         // A conformance header reads the list as today.
         (
-            "interface R {\n    type A: Y\n}\nclass C<T: Missing>: R {\n    type A = T\n}\n",
+            "interface R {\n    type A: Y\n}\nstruct C<T: Missing>: R {\n    type A = T\n}\n",
             &[UnknownType, NotConform],
         ),
         // A bound adds an interface with a failed inheritance to a closure that was found before:
@@ -442,7 +442,7 @@ fn a_failed_bound_should_be_read_at_each_position() {
             &[UnknownType],
         ),
         (
-            "interface Conv<A, B> {}\ninterface K { type B }\ninterface JJ<A>: Missing { type X }\nclass C<T: K & JJ<T.B>, U: Conv<T.X, T.Y>> {\n    t: T\n}\n",
+            "interface Conv<A, B> {}\ninterface K { type B }\ninterface JJ<A>: Missing { type X }\nstruct C<T: K & JJ<T.B>, U: Conv<T.X, T.Y>> {\n    t: T\n}\n",
             &[UnknownType],
         ),
         (

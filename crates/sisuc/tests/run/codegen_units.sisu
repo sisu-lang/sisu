@@ -12,7 +12,7 @@ interface Named: Shape {
     fn name(self) -> string
 }
 
-class Square: Named {
+struct Square: Named {
     side: i64
 
     fn area(self) -> i64 {
@@ -24,10 +24,10 @@ class Square: Named {
     }
 }
 
-class Pile<T> {
-    mut items: [T]
+struct Pile<T> {
+    items: [T]
 
-    fn add(self, x: T) {
+    fn add(mut self, x: T) {
         self.items.push(x)
     }
 
@@ -74,7 +74,7 @@ fn main() {
     let named: any Named = Square(side: 4)
     let shape: any Shape = named
     print(total([shape]))                              // 20
-    let pile = Pile(items: [10])
+    let mut pile = Pile(items: [10])
     pile.add(20)
     pile.add(30)
     print(pile.count())                                // 3

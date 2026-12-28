@@ -3,28 +3,28 @@
 // AND `Circle` and `Rect`, which conform to `Shape`
 // AND a generic `biggest` that needs `Shape` and `Ord` together
 // AND `Celsius`, which conforms to `Convert<Fahrenheit>` and to `Convert<Kelvin>`
-// AND two classes that conform to `Source` with a different `Item`
-// AND one generic `drain` that drains both classes
+// AND two structs that conform to `Source` with a different `Item`
+// AND one generic `drain` that drains both structs
 // WHEN `main` uses each of them
 // AND it prints an optional through `.to_string()`, so that the file builds with no warning
 // THEN the stacks, the order and the nested optionals print as the spec lists them
-// AND an `Expr` and a class print their text, and a deep `Expr` also laid out by `{e2:#}`
+// AND an `Expr` and a struct print their text, and a deep `Expr` also laid out by `{e2:#}`
 // AND the prelude's `contains` and `sum` give their answers
 // AND the two conversions print what the annotation chose
 // AND both drains print every item
-class Cell<T> {
+struct Cell<T> {
     value: T
     next: Cell<T>?
 }
 
-class Stack<T> {
-    mut top: Cell<T>?
+struct Stack<T> {
+    top: Cell<T>?
 
-    fn push(self, x: T) {
+    fn push(mut self, x: T) {
         self.top = Cell(value: x, next: self.top)
     }
 
-    fn pop(self) -> T? {
+    fn pop(mut self) -> T? {
         if let cell = self.top {
             self.top = cell.next
             cell.value
@@ -66,7 +66,7 @@ interface Shape: Display {
 }
 
 // Hand-written text, `eq` and `less`.
-class Circle: Shape, Eq, Ord {
+struct Circle: Shape, Eq, Ord {
     r: f64
 
     fn to_string(self) -> string {
@@ -86,8 +86,8 @@ class Circle: Shape, Eq, Ord {
     }
 }
 
-// No `to_string`: it prints its name.
-class Rect: Shape {
+// No `to_string`: it prints its fields.
+struct Rect: Shape {
     w: f64
     h: f64
 
@@ -108,15 +108,15 @@ interface Convert<T> {
     fn convert(self) -> T
 }
 
-class Fahrenheit {
+struct Fahrenheit {
     degrees: f64
 }
 
-class Kelvin {
+struct Kelvin {
     degrees: f64
 }
 
-class Celsius {
+struct Celsius {
     degrees: f64
 }
 
@@ -134,14 +134,14 @@ extend Celsius: Convert<Kelvin> {
 
 interface Source {
     type Item: Display
-    fn next(self) -> Item?
+    fn next(mut self) -> Item?
 }
 
-class Countdown: Source {
+struct Countdown: Source {
     type Item = i64
-    mut n: i64
+    n: i64
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         if self.n > 0 {
             self.n -= 1
             self.n + 1
@@ -151,15 +151,15 @@ class Countdown: Source {
     }
 }
 
-class Words {
+struct Words {
     words: [string]
-    mut at: i64
+    at: i64
 }
 
 extend Words: Source {
     type Item = string
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         if self.at < self.words.len() {
             self.at += 1
             self.words[self.at - 1]
@@ -169,25 +169,25 @@ extend Words: Source {
     }
 }
 
-fn drain<S: Source>(s: S) {
+fn drain<S: Source>(mut s: S) {
     while let x = s.next() {
         print(x)
     }
 }
 
 fn main() {
-    // 1. One stack class at three item types. `pop` on an empty stack gives `None`.
-    let ints: Stack<i64> = Stack(top: None)
+    // 1. One stack struct at three item types. `pop` on an empty stack gives `None`.
+    let mut ints: Stack<i64> = Stack(top: None)
     ints.push(1)
     ints.push(2)
     print(ints.pop().to_string())                         // 2
     print(ints.pop().to_string())                         // 1
     print(ints.pop().to_string())                         // None
-    let words: Stack<string> = Stack(top: None)
+    let mut words: Stack<string> = Stack(top: None)
     words.push("sauna")
     print(words.pop().to_string())                        // sauna
     print(words.pop().to_string())                        // None
-    let exprs: Stack<Expr> = Stack(top: None)
+    let mut exprs: Stack<Expr> = Stack(top: None)
     exprs.push(Expr.Num(7))
     print(exprs.pop().to_string())                        // Num(7)
     print(exprs.pop().to_string())                        // None
@@ -219,8 +219,8 @@ fn main() {
     print(e2)
     print("{e2:#}")
 
-    // 5. A class without `to_string` prints its name, and a class with one prints its text.
-    print(Rect(w: 2.0, h: 3.0))                           // Rect
+    // 5. A struct without `to_string` prints its fields, and one with `to_string` prints its text.
+    print(Rect(w: 2.0, h: 3.0))                           // Rect(w: 2.0, h: 3.0)
     print(Circle(r: 1.5))                                 // circle of radius 1.5
 
     // 6. The prelude's `contains` on `[string]` and `sum` on `[f64]`.
@@ -247,6 +247,10 @@ fn main() {
     print(k.degrees)                                      // 373.0
 
     // 10. One generic `drain` over two associated types.
-    drain(Countdown(n: 3))                                // 3, 2, 1
-    drain(Words(words: ["a" + "b", "c" + "d"], at: 0))    // ab, cd
+    let mut cd = Countdown(n: 3)
+    drain(mut cd)                                         // 3, 2, 1
+    print(cd.n)                                           // 0
+    let mut ws = Words(words: ["a" + "b", "c" + "d"], at: 0)
+    drain(mut ws)                                         // ab, cd
+    print(ws.at)                                          // 2
 }

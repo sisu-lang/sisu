@@ -2,15 +2,15 @@ interface Convert<T> {
     fn convert(self) -> T
 }
 
-class Fahrenheit {
+struct Fahrenheit {
     degrees: f64
 }
 
-class Kelvin {
+struct Kelvin {
     degrees: f64
 }
 
-class Rankine {
+struct Rankine {
     degrees: f64
 }
 

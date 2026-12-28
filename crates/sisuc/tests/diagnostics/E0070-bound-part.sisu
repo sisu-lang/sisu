@@ -1,4 +1,7 @@
-class Node {}
+// GIVEN a bound requirement that `struct NoEq { d: any Display }` does not meet
+// WHEN `sisu check` runs on it
+// THEN it reports `E0070`
+struct Node { d: any Display }
 
 enum Mix<T> {
     A(T)

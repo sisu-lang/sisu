@@ -1,4 +1,4 @@
-class Node {}
+struct Node {}
 enum E<T>: Eq {
     A(T)
     B(Node)

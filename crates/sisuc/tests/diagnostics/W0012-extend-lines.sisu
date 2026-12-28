@@ -1,4 +1,4 @@
-class Pair<A, B> {
+struct Pair<A, B> {
     a: A
     b: B
 }
@@ -9,7 +9,7 @@ extend Pair<i64, // first
 interface Shape {
     fn area(self) -> f64
 }
-class Crate<T, U> {
+struct Crate<T, U> {
     item: T
     other: U
 }

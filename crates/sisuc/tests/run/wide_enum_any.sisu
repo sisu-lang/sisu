@@ -95,13 +95,13 @@ fn sum4(e: E4) -> i64 {
 }
 
 interface Holds {
-    fn held(self, other: E4) -> E4
+    fn held(mut self, other: E4) -> E4
 }
 
-class Holder: Holds {
-    mut e: E4
+struct Holder: Holds {
+    e: E4
 
-    fn held(self, other: E4) -> E4 {
+    fn held(mut self, other: E4) -> E4 {
         let old = self.e
         self.e = other
         old
@@ -115,7 +115,7 @@ fn main() {
     print(e.to_string().len())
     print(e == e4(0))
     print(e == e4(1))
-    let holds: any Holds = Holder(e: e4(2))
+    let mut holds: any Holds = Holder(e: e4(2))
     print(sum4(holds.held(e4(3))))
     print(sum4(holds.held(E4.A)))
 }

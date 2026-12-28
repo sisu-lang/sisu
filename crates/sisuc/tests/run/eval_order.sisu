@@ -2,18 +2,18 @@
 // call arguments: docs/roadmap.md, "Argument labels", says "arguments are evaluated left to
 // right as written, which `mir` lowering already assumes". `values.sisu` and
 // `field_order.sisu` pin index writes and field assignments. Everything here is left to right.
-class Obj {
+struct Obj {
     v: i64
 }
 
-class Pair {
+struct Pair {
     a: Obj
     b: i64
 }
 
 // Codegen sorts fields by alignment, so `b` moves ahead of `a` in memory; the arguments still
 // run in source order.
-class Moved {
+struct Moved {
     a: bool
     b: i64
     c: bool

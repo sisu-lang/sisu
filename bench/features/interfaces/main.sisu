@@ -1,13 +1,13 @@
-// Calls through a bound: `total` is generic over `T: Shape` and runs for two classes, `Square`,
+// Calls through a bound: `total` is generic over `T: Shape` and runs for two structs, `Square`,
 // which lists `Shape`, and `Rect`, which conforms in an `extend` block. Each instantiation is a
-// copy written by hand for its class, so every `area` and `grow` is a direct call. `last` reads
+// copy written by hand for its struct, so every `area` and `grow` is a direct call. `last` reads
 // the items of a `Source` through its associated type `Item`, which is an `i64`.
 interface Shape {
     fn area(self) -> i64
     fn grow(self, by: i64) -> Self
 }
 
-class Square: Shape {
+struct Square: Shape {
     side: i64
 
     fn area(self) -> i64 {
@@ -19,7 +19,7 @@ class Square: Shape {
     }
 }
 
-class Rect {
+struct Rect {
     w: i64
     h: i64
 }
@@ -36,15 +36,15 @@ extend Rect: Shape {
 
 interface Source {
     type Item
-    fn next(self) -> Item?
+    fn next(mut self) -> Item?
 }
 
-class Counter: Source {
+struct Counter: Source {
     type Item = i64
-    mut n: i64
+    n: i64
     limit: i64
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         if self.n == self.limit {
             return None
         }
@@ -63,7 +63,7 @@ fn total<T: Shape>(shapes: [T], rounds: i64) -> i64 {
     acc
 }
 
-fn last<S: Source>(s: S) -> S.Item? {
+fn last<S: Source>(mut s: S) -> S.Item? {
     let mut found = s.next()
     while let x = s.next() {
         found = x
@@ -78,7 +78,8 @@ fn main() {
     print(total(rects, 50_000))
     let mut sum = 0
     for k in 0..20_000 {
-        sum += last(Counter(n: 0, limit: k % 100 + 1)) ?? 0
+        let mut c = Counter(n: 0, limit: k % 100 + 1)
+        sum += last(mut c) ?? 0
     }
     print(sum)
 }

@@ -1,8 +1,8 @@
-// A state machine over an enum whose variants carry nothing, a class and a labeled field; `if let`
-// takes one variant apart, and a `while let` loop walks a recursive list enum. `step` changes
-// `c.count` through the class that `Running(c)` binds, so the change shows in `counter`.
-class Counter {
-    mut count: i64
+// GIVEN a state machine enum and a recursive list enum
+// WHEN `step` advances the state and a `while let` loop walks the list
+// THEN each step prints its counter and the loop prints the total.
+struct Counter {
+    count: i64
 }
 
 enum State {
@@ -20,16 +20,12 @@ fn step(s: State, counter: Counter) -> State {
     match s {
         Idle => State.Running(counter)
         Running(c) if c.count >= 3 => State.Done(steps: c.count)
-        Running(c) => {
-            c.count += 1
-            s
-        }
+        Running(c) => State.Running(Counter(count: c.count + 1))
         Done(_) => s
     }
 }
 
 fn main() {
-    let counter = Counter(count: 0)
     let mut s = State.Idle
     let mut moves = 0
 
@@ -38,9 +34,13 @@ fn main() {
             print("done after {steps} counts and {moves} moves")  // done after 3 counts and 5 moves
             break
         }
-        s = step(s, counter)
+        s = step(s, Counter(count: 0))
         moves += 1
-        print("counter {counter.count}")                         // counter 0, 1, 2, 3, 3
+        match s {
+            Idle => print("idle")
+            Running(c) => print("counter {c.count}")              // counter 0, 1, 2, 3
+            Done(steps) => print("counter {steps}")               // counter 3
+        }
     }
 
     // The list 1, 2, 3 is walked front to back, the `while let` ending at `End`.

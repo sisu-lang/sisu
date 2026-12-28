@@ -1,4 +1,4 @@
-class Cell<T> {
+struct Cell<T> {
     value: T?
 }
 

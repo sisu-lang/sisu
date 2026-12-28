@@ -6,7 +6,7 @@
 
 // Names: a name is an ASCII letter or `_`, then ASCII letters, digits and `_`.
 // Keywords: each one, and `_` alone, which is `Underscore`.
-class Names {
+struct Names {
     let mut x1 = _y_2
     var _
     todo
@@ -231,7 +231,7 @@ fn separators() {
 // A `;` between top-level items. After a `fn`, `class`, `enum`, `interface` or `extend` item
 // the `;` is redundant: the `}` ends the item.
 fn first() {};fn main() {}
-class C { };class D { }
+struct C { };struct D { }
 enum E { };enum F { }
 // After a `const` the `;` separates it from the item after it.
 const X = 1; fn main() {}
@@ -253,7 +253,7 @@ fn first(); { }
 const A = 1; { }
 fn first() { }; { }
 // A `;` between two methods of a class separates them: the item is not at the top level.
-class C { fn f() {}; fn g() {} }
+struct C { fn f() {}; fn g() {} }
 
 // A `>` or `??` that closes a type annotation ends the statement, so a line break after it is a
 // `Newline`. After a comparison it does not.
@@ -292,7 +292,7 @@ fn first<T: A &
     B, U
     : C
     & D>() { }
-class Pair<A, B
+struct Pair<A, B
     : E> { }
 interface Source {
     type Item: A
@@ -357,10 +357,10 @@ fn h5() -> Box<i64> { x: A "{y}" ??
     z }
 // The `}` that ends the body of a `fn`, `class`, `enum`, `interface` or `extend` ends the item.
 // The next item can start on the same line.
-fn f() { } class C<T: A
+fn f() { } struct C<T: A
     & B> { }
 // A block in the body of a class is no `(`: its `}` ends the method too.
-class D { fn f() { } fn g<T: A
+struct D { fn f() { } fn g<T: A
     & B>() { } }
 // The `}` of an `if` ends no item, so the statement goes on, and a `fn` after it is no header.
 fn i() {
@@ -370,7 +370,7 @@ fn i() {
 
 // A bound list is open only where a header or a `type X:` opens it. It ends at its own `>`, so a
 // name after that starts a statement.
-class C<T: Convert<K>>: Shape
+struct C<T: Convert<K>>: Shape
 foo
 // A `??` that ends a bound closes a list that no `<` of its own opened.
 fn t<T: K??
@@ -392,7 +392,7 @@ fn h() {
 }
 fn q() -> Foo<A
     & B> { }
-class A extend<T: B
+struct A extend<T: B
     & C> { }
 // The `=` of `type X = ...` starts a type only as its third token, and only in a `type`. Another
 // token at that place, such as `>=`, starts none.
@@ -502,7 +502,7 @@ enum Kind {
 }
 
 // A token as the dump prints it: its kind, its position, and its text as written in the source.
-class Token: Display {
+struct Token: Display {
     kind: Kind
     line: i64
     col: i64
@@ -516,12 +516,12 @@ class Token: Display {
     }
 }
 
-class Cell<T> {
+struct Cell<T> {
     value: T
     next: Cell<T>?
 }
 
-class Stack<T> {
+struct Stack<T> {
     mut head: Cell<T>?
     mut size: i64
 
@@ -554,7 +554,7 @@ class Stack<T> {
 }
 
 // The cursor over one line: the line's chars, its number, and where the next char is.
-class Text {
+struct Text {
     cs: [char]
     line: i64
     mut at: i64
@@ -610,13 +610,13 @@ fn is_alpha(c: char) -> bool {
 
 // ASCII letters, digits and `_`: what a name takes after its first char, and what a prefixed
 // number takes after its prefix.
-class NameChar: CharClass {
+struct NameChar: CharClass {
     fn has(self, c: char) -> bool {
         is_alpha(c) || is_digit(c) || c == '_'
     }
 }
 
-class DigitOrSeparator: CharClass {
+struct DigitOrSeparator: CharClass {
     fn has(self, c: char) -> bool {
         is_digit(c) || c == '_'
     }
@@ -807,7 +807,7 @@ enum Start {
 
 // What the tokens of a statement so far, outside its closed brackets, show. The compiler's lexer
 // keeps the same facts in its `Statement`.
-class Statement {
+struct Statement {
     mut head: Head
     // After its last `:` or `->` that no `=` follows, how many more `>` than `<` there are.
     mut annotation: i64?
@@ -841,7 +841,7 @@ fn fresh() -> Statement {
 
 // Reads the tokens in order and keeps the statement that they end in, one for each open
 // bracket.
-class Tracker {
+struct Tracker {
     mut current: Statement
     enclosing: Stack<Statement>
     mut prev: Kind
@@ -937,7 +937,7 @@ fn opens_list(prev: Kind, tokens: i64) -> bool {
 }
 
 // A `;` that separates statements, which the second pass judges.
-class Semi {
+struct Semi {
     // Where its token stands among the tokens.
     at: i64
     // Whether it stands between top-level items, after a `fn`, `class`, `enum`, `interface` or
@@ -948,7 +948,7 @@ class Semi {
 }
 
 // A `Newline` that a line break may leave: the next token can still go on with the line.
-class Pending {
+struct Pending {
     line: i64
     col: i64
     // Whether an open bound list lets the line go on with a name, `,`, `:`, `&`, `>`, `]` or `?`.
@@ -989,7 +989,7 @@ fn float_rest(text: Text) -> bool {
 
 // The first pass. It reads the lines and keeps their tokens, with the `Newline`s that line breaks
 // leave.
-class Lexer {
+struct Lexer {
     mut tokens: [Token]
     mut semis: [Semi]
     // The open brackets, innermost on top. An interpolation's `{` is the char `"`.
@@ -1295,7 +1295,7 @@ fn starts_item(kind: Kind) -> bool {
 }
 
 // The second pass: prints the tokens, and the `Eof` after the last one that is not a `Newline`.
-class Printer {
+struct Printer {
     mut eof_line: i64
     mut eof_col: i64
 
@@ -1356,7 +1356,7 @@ fn main() {
 // after the last variant. A nested optional uses the next spare value. Each value is made in
 // each way, kept in an array, read back, and tested with `== None`, `if let` and `match`. A
 // `None` never reads as a value, and no value reads as `None`.
-class Holder<T> {
+struct Holder<T> {
     v: T
 }
 
@@ -2342,14 +2342,14 @@ fn main() {
 // by the Some rule `Some(` wraps only a `None`; a variant has no enum name and keeps its labels;
 // a class is its name with its type arguments; a written `to_string`'s text is raw wherever the
 // value sits. `printing_optionals.sisu` prints an optional at the top level.
-class Node {}
+struct Node {}
 
-class Stack<T> {
+struct Stack<T> {
     _items: [T]
 }
 
 // A written `to_string`, which prints raw: it holds quotes and no escape is added.
-class Celsius {
+struct Celsius {
     degrees: f64
 }
 
@@ -2360,7 +2360,7 @@ extend Celsius: Display {
 }
 
 // A `to_string` that prints: the inner line goes out where the outer line has got to.
-class Loud {
+struct Loud {
     _n: i64
 }
 
@@ -2372,7 +2372,7 @@ extend Loud: Display {
 }
 
 // A conditional record: `Node` has no `Eq`, so a `Box<Node>` prints as the generated rule says.
-class Box<T> {
+struct Box<T> {
     _value: T
 }
 
@@ -2384,7 +2384,7 @@ extend<T: Eq> Box<T>: Display {
 
 // A plain block whose bounds fail for a `Node`: `to_string` falls back to the generated
 // `Display`, which prints the name.
-class Plain<T> {
+struct Plain<T> {
     _value: T
 }
 
@@ -2396,11 +2396,11 @@ extend<T: Eq> Plain<T> {
 
 interface Tag<X> {}
 
-class C: Tag<i64> {}
+struct C: Tag<i64> {}
 
-class D: Tag<string> {}
+struct D: Tag<string> {}
 
-class Label<T> {
+struct Label<T> {
     _value: T
 }
 
@@ -2481,7 +2481,7 @@ extend PB: Display {
     }
 }
 
-class Keeper {
+struct Keeper {
     _n: i64
 }
 
@@ -2738,7 +2738,7 @@ fn main() {
 // a written `Ord` calls its `less`. Every `Circle` holds a counted `string`, so Valgrind and
 // `--rc-checks` see a part that a helper passes to a written method without its own reference.
 // Results print as scalars and strings only.
-class Circle: Eq, Ord {
+struct Circle: Eq, Ord {
     name: string
     r: i64
     fn eq(self, other: Self) -> bool {
@@ -2799,7 +2799,7 @@ enum B: Eq {
     }
 }
 
-class Box<T> {
+struct Box<T> {
     value: T
 }
 
@@ -2813,9 +2813,9 @@ extend<T: Eq> Box<T>: Eq {
 // `Tag` is a bound that the output keeps no record of: `mono` decides it in the input's ids.
 interface Tag {}
 
-class C: Tag {}
+struct C: Tag {}
 
-class Tagged<T> {
+struct Tagged<T> {
     _value: T
 }
 
@@ -2825,7 +2825,7 @@ extend<T: Tag> Tagged<T>: Eq {
     }
 }
 
-class Score: Eq, Ord {
+struct Score: Eq, Ord {
     n: i64
     fn eq(self, other: Self) -> bool {
         self.n == other.n
@@ -2835,7 +2835,7 @@ class Score: Eq, Ord {
     }
 }
 
-class Slot<T> {
+struct Slot<T> {
     value: T
 }
 
@@ -2846,7 +2846,7 @@ extend<T: Ord> Slot<T>: Eq {
 }
 
 // A written `eq` that keeps its parameter: `other` is owned, so a helper retains the part first.
-class Keeper: Eq {
+struct Keeper: Eq {
     mut _last: Keeper?
     name: string
     fn eq(self, other: Self) -> bool {
@@ -2856,7 +2856,7 @@ class Keeper: Eq {
 }
 
 // An `eq` that is not reflexive: the same array or box is not equal to itself.
-class Never: Eq {
+struct Never: Eq {
     _n: i64
     fn eq(self, _other: Self) -> bool {
         false
@@ -3014,11 +3014,11 @@ fn main() {
 // or `while let` unwraps. Counted payloads are matched and released, from owned scrutinees and
 // from borrowed ones, also under the box of a recursive optional field and through a `Some` on
 // a path under a box.
-class Node {
+struct Node {
     n: i64
 }
 
-class Pile {
+struct Pile {
     mut n: i64
 
     fn pop(self) -> string? {
@@ -3472,7 +3472,7 @@ enum Hop {
     Go(Step)
 }
 
-class Holder: Eq {
+struct Holder: Eq {
     m: Maybe
     f: Flag
     n: Named
@@ -3961,7 +3961,7 @@ enum Stmt {
     Seq(Stmt, Stmt)
 }
 
-class Parser {
+struct Parser {
     src: [u8]
     mut pos: i64
 
@@ -4197,7 +4197,7 @@ fn main() {
 // Class layout: codegen sorts a class's fields by alignment, largest first, so a field's place in
 // memory is not its place in the source. Each function proves one property of that layout through
 // what the program prints; `eval_order.sisu`'s `Moved` covers constructor evaluation order.
-class Box: Eq {
+struct Box: Eq {
     v: i64
     fn eq(self, other: Self) -> bool { self.v == other.v }
 }
@@ -4205,7 +4205,7 @@ class Box: Eq {
 // Property 1, a tight sorted layout: sorting moves these fields, so a field stored through the
 // wrong element overlaps a neighbour. In memory they sit as `n`, `s`, `on`, `xs`, `oxs`, `obj`
 // (align 8), `c`, `oc` (align 4), then `a`, `u`, `ou` (align 1).
-class M: Eq {
+struct M: Eq {
     mut a: bool
     mut u: u8
     mut c: char
@@ -4227,7 +4227,7 @@ class M: Eq {
 }
 
 // Property 5, a chain field among mixed alignments: in memory `next` comes first and `flag` last.
-class L: Eq {
+struct L: Eq {
     flag: bool
     next: L?
     n: i64

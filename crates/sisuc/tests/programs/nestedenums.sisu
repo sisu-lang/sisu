@@ -999,10 +999,10 @@ enum E198 {
 
 enum E199 {
     End
-    To(A)
+    To([A])
 }
 
-class A {
+struct A {
     _e: E0
 }
 
@@ -1210,7 +1210,7 @@ fn main() {
     let mut i = 0
     while i < 300_000 {
         i += 1
-        let e199 = E199.To(a)
+        let e199 = E199.To([a])
         let e198 = E198.To(e199)
         let e197 = E197.To(e198)
         let e196 = E196.To(e197)

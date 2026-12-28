@@ -1,0 +1,11 @@
+// GIVEN a move-only `mut` parameter returned without `move`
+// WHEN `sisu check` runs on it
+// THEN it reports E0183 at 8:5
+
+struct File: NoCopy {}
+
+fn keep(mut c: File) -> File {
+    c
+}
+
+fn main() {}

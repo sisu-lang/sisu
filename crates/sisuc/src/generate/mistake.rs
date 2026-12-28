@@ -17,23 +17,28 @@ pub(crate) enum Kind {
     Local,
     Argument,
     Declaration,
-    /// Last, so that the picks of the other kinds stay.
+    /// Last before `UseAfterMove`, so that the picks of the other kinds stay.
     Duplicate,
+    UseAfterMove,
 }
+
+/// Name of the already-moved local substituted by `Kind::UseAfterMove`.
+pub(crate) const DEAD_MOVE_LOCAL: &str = "mv_a";
 
 impl Kind {
     /// Every kind, in kind order.
-    pub(crate) const ALL: [Kind; 6] = [
+    pub(crate) const ALL: [Kind; 7] = [
         Kind::Literal,
         Kind::Callee,
         Kind::Local,
         Kind::Argument,
         Kind::Declaration,
         Kind::Duplicate,
+        Kind::UseAfterMove,
     ];
 
     /// The name printed in single-mistake failure messages: "literal", "callee", "local",
-    /// "argument", "declaration", "duplicate".
+    /// "argument", "declaration", "duplicate", "use-after-move".
     pub(crate) fn name(self) -> &'static str {
         match self {
             Kind::Literal => "literal",
@@ -42,6 +47,7 @@ impl Kind {
             Kind::Argument => "argument",
             Kind::Declaration => "declaration",
             Kind::Duplicate => "duplicate",
+            Kind::UseAfterMove => "use-after-move",
         }
     }
 }
@@ -140,7 +146,6 @@ pub(crate) fn item_sites(program: &str) -> Vec<MistakeSite> {
                 items.push((start, None));
             }
             TokenKind::Fn
-            | TokenKind::Class
             | TokenKind::Struct
             | TokenKind::Enum
             | TokenKind::Interface
@@ -219,6 +224,7 @@ fn edit(
         }
         // The copy comes first, so the error is at the name of the original.
         Kind::Duplicate => (text.to_string(), vec![("E0034", site.error)]),
+        Kind::UseAfterMove => (DEAD_MOVE_LOCAL.to_string(), vec![("E0184", site.error)]),
     };
     let at = if site.kind == Kind::Duplicate {
         site.at.start..site.at.start
@@ -416,12 +422,11 @@ mod tests {
             ),
             ("const c: i64 = 1\n", "c"),
             ("type A = i64\n", "A"),
-            ("class C {\n    x: i64\n}\n", "C"),
             ("struct S {\n    x: i64\n}\n", "S"),
             ("enum E {\n    V\n}\n", "E"),
             ("interface I {\n    type T\n    fn f(self)\n}\n", "I"),
         ];
-        let extend = "extend C {\n    fn m(self) {}\n}\n";
+        let extend = "extend S {\n    fn m(self) {}\n}\n";
         let last = ("fn main() {\n    const d: i64 = 2\n}\n", "main");
         let before: String = items.iter().map(|&(text, _)| text).collect();
         let program = format!("{before}{extend}{}", last.0);
@@ -503,7 +508,7 @@ mod tests {
         for m in &g.mistakes {
             let text = &g.program[m.at.clone()];
             let ok = match m.kind {
-                Kind::Callee | Kind::Declaration => {
+                Kind::Callee | Kind::Declaration | Kind::UseAfterMove => {
                     token_over(&tokens, &m.at, |k| matches!(k, TokenKind::Ident(_)))
                 }
                 Kind::Local => token_over(&tokens, &m.at, |k| {
@@ -549,7 +554,6 @@ mod tests {
                         && [
                             "@",
                             "fn ",
-                            "class ",
                             "struct ",
                             "enum ",
                             "interface ",

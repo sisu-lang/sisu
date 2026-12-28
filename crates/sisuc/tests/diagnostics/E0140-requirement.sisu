@@ -2,7 +2,7 @@ interface Wrap {
     fn wrap<U>(self, x: U)
 }
 
-class Ring {
+struct Ring {
     r: f64
 }
 

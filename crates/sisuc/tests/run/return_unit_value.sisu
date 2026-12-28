@@ -46,7 +46,7 @@ fn held(early: bool) {
     let _: i64? = n
 }
 
-class C {
+struct C {
     fn get<T>(self) -> T {
         panic("unreachable")
     }

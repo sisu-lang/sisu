@@ -1,10 +1,15 @@
 error[E0140]: `W.to_string` instantiates itself without end
- --> E0140-print-grows-pair.sisu:8:9
-  |
-8 |         print(Pair(a: W(x: self.x), b: W(x: [self.x])))
-  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `print` here
-  |
-  = help: `print` is a call through `Display`, and a call through `Display` counts as reaching every conformance to `Display`. `Pair<W<T>, W<[T]>>` holds `W<[T]>`, whose argument grows
+  --> E0140-print-grows-pair.sisu:11:9
+   |
+11 |         print(Pair(a: W(x: self.x), b: W(x: [self.x])))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `print` here
+   |
+  ::: E0140-print-grows-pair.sisu:6:8
+   |
+ 6 |     b: B
+   |        - the `to_string` of `Pair` here may call `W<T>.to_string` through `Display`
+   |
+   = help: a call through `Display` counts as reaching every conformance to `Display`. `Pair<W<T>, W<[T]>>` holds `W<[T]>`, whose argument grows
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0140

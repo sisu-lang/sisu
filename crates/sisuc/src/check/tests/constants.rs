@@ -284,7 +284,7 @@ fn const_string() {
 
 /// Constants share the namespace of functions and classes.
 #[test]
-fn name_errors() {
+fn constant_name_errors_should_report_at_the_declaration() {
     rows(&[
         // A duplicate goes through every step for its own errors.
         (
@@ -299,7 +299,7 @@ fn name_errors() {
             "const A = 1\nconst A = true\nfn main() { let b: i64 = A }",
             &[(Code::DefinedTwice, (2, 7))],
         ),
-        ("class A {}\nconst A = 1", &[(Code::DefinedTwice, (2, 7))]),
+        ("struct A {}\nconst A = 1", &[(Code::DefinedTwice, (2, 7))]),
         ("const A = 1\nfn A() {}", &[(Code::DefinedTwice, (2, 4))]),
         ("const i64 = 1", &[(Code::BuiltInName, (1, 7))]),
     ]);

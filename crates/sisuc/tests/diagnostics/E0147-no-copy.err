@@ -1,0 +1,10 @@
+error[E0147]: `NoCopy` is an interface, not a type
+ --> E0147-no-copy.sisu:5:15
+  |
+5 | fn _check(_x: NoCopy) {
+  |               ^^^^^^
+  |
+  = help: use a type parameter: `T: NoCopy`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0147

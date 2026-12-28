@@ -27,11 +27,10 @@ fn optional(inner: GTy) -> GTy {
     GTy::Optional(Box::new(inner))
 }
 
-fn field(name: &str, ty: GTy, mutable: bool) -> GField {
+fn field(name: &str, ty: GTy) -> GField {
     GField {
         name: name.to_string(),
         ty,
-        mutable,
     }
 }
 
@@ -43,14 +42,14 @@ fn variant(name: &str, fields: Vec<GTy>, recursive: bool) -> GVariant {
     }
 }
 
-/// `class G0<T, U> { g1: T  g2: [U]  g3: T? }`.
+/// `struct G0<T, U> { g1: T  g2: [U]  g3: T? }`.
 fn pair_class() -> Generic {
     Generic {
         params: 2,
-        body: Body::Class(vec![
-            field("g1", param(0), false),
-            field("g2", array(param(1)), true),
-            field("g3", optional(param(0)), false),
+        body: Body::Struct(vec![
+            field("g1", param(0)),
+            field("g2", array(param(1))),
+            field("g3", optional(param(0))),
         ]),
     }
 }
@@ -83,7 +82,7 @@ fn declare(g: &mut Gen<'_>, generics: Vec<Generic>) {
     for (id, generic) in generics.into_iter().enumerate() {
         match generic.body {
             Body::Enum(variants) => g.declare_enum(id, generic.params, variants),
-            Body::Class(_) | Body::Struct(_) => g.scope.generics.push(generic),
+            Body::Struct(_) => g.scope.generics.push(generic),
         }
     }
 }
@@ -165,7 +164,7 @@ fn lift_should_give_an_instance_its_generic_and_arguments() {
     let lifted = GTy::lift(&Ty::Array(Box::new(Ty::Optional(Box::new(ty)))));
     let applied = GTy::Applied(0, vec![plain(Ty::Int(IntType::I64)), plain(Ty::String)]);
     assert_eq!(lifted, array(optional(applied)));
-    assert_eq!(GTy::lift(&Ty::class(0, 9)), plain(Ty::class(0, 9)));
+    assert_eq!(GTy::lift(&Ty::structure(0, 9)), plain(Ty::structure(0, 9)));
 }
 
 #[test]
@@ -201,21 +200,19 @@ fn an_instance_should_put_its_arguments_into_its_fields() {
     declare(&mut g, vec![pair_class()]);
     let ty = g.instance(0, &[Ty::Int(IntType::I64), Ty::String]);
     assert_eq!(ty.to_string(), "G0<i64, string>");
-    let class = &g.scope.classes[0];
-    let types: Vec<String> = class.fields.iter().map(|f| f.ty.to_string()).collect();
+    let structure = &g.scope.structs[0];
+    let types: Vec<String> = structure.fields.iter().map(|f| f.ty.to_string()).collect();
     assert_eq!(types, ["i64", "[string]", "i64?"]);
-    // The object, and the `[string]` field's room: `GCAP` beyond its floor.
-    let caps: Vec<u64> = class.fields.iter().map(|f| f.cap).collect();
+    // The value, and the `[string]` field's room: `GCAP` beyond its floor.
+    let caps: Vec<u64> = structure.fields.iter().map(|f| f.cap).collect();
     assert_eq!(caps, [0, super::GCAP, 0]);
-    assert_eq!(class.size, 1 + super::GCAP);
-    let mutable: Vec<bool> = class.fields.iter().map(|f| f.mutable).collect();
-    assert_eq!(mutable, [false, true, false]);
-    assert_eq!(ty, g.scope.class_ty(0));
-    // The same arguments name the same class; others, another.
+    assert_eq!(structure.size, 1 + super::GCAP);
+    assert_eq!(ty, g.scope.struct_ty(0));
+    // The same arguments name the same struct; others, another.
     assert_eq!(g.instance(0, &[Ty::Int(IntType::I64), Ty::String]), ty);
-    assert_eq!(g.scope.classes.len(), 1);
+    assert_eq!(g.scope.structs.len(), 1);
     assert_ne!(g.instance(0, &[Ty::Int(IntType::U8), Ty::String]), ty);
-    assert_eq!(g.scope.classes.len(), 2);
+    assert_eq!(g.scope.structs.len(), 2);
 }
 
 #[test]
@@ -242,22 +239,6 @@ fn an_enum_instance_should_name_itself_in_a_recursive_variant() {
     assert!(second.recursive);
     assert_eq!(second.fields, [ty, Ty::String]);
     assert_eq!(g.scope.enums.len(), 1);
-}
-
-#[test]
-fn an_enum_instance_should_know_whether_it_may_hold_a_class() {
-    let mut g = Gen::new(&[]);
-    declare(&mut g, vec![wrapper()]);
-    g.scope.classes.push(crate::generate::scope::Class {
-        fields: Vec::new(),
-        size: 1,
-        applied: None,
-        inferable: false,
-    });
-    drop(g.instance(0, &[Ty::class(0, 1)]));
-    drop(g.instance(0, &[Ty::Int(IntType::I64)]));
-    assert!(g.scope.enums[0].has_class);
-    assert!(!g.scope.enums[1].has_class);
 }
 
 #[test]
@@ -308,13 +289,16 @@ fn a_class_should_be_inferable_when_its_fields_name_every_parameter() {
     g.scope.generics.push(pair_class());
     g.scope.generics.push(Generic {
         params: 2,
-        body: Body::Class(vec![field("g1", param(0), false)]),
+        body: Body::Struct(vec![field("g1", param(0))]),
     });
     let first = g.instance(0, &[Ty::Int(IntType::I64), Ty::Int(IntType::I64)]);
     let second = g.instance(1, &[Ty::Int(IntType::I64), Ty::Int(IntType::I64)]);
-    assert!(g.scope.classes[0].inferable);
-    assert!(!g.scope.classes[1].inferable, "`U` is named nowhere");
-    assert_eq!((first, second), (g.scope.class_ty(0), g.scope.class_ty(1)));
+    assert!(g.scope.structs[0].inferable);
+    assert!(!g.scope.structs[1].inferable, "`U` is named nowhere");
+    assert_eq!(
+        (first, second),
+        (g.scope.struct_ty(0), g.scope.struct_ty(1))
+    );
 }
 
 #[test]
@@ -322,13 +306,14 @@ fn a_type_argument_should_be_small_and_no_optional() {
     for byte in 0..=u8::MAX {
         let data = [byte, 0, 0];
         let mut g = Gen::new(&data);
-        g.scope.classes.push(crate::generate::scope::Class {
+        g.scope.structs.push(crate::generate::scope::Struct {
             fields: Vec::new(),
             size: 99,
             applied: None,
             inferable: false,
+            cycle: None,
         });
-        g.scope.types.push(Ty::class(0, 99));
+        g.scope.types.push(Ty::structure(0, 99));
         let ty = g.type_arg();
         assert!(ty.floor() <= super::ARG_FLOOR, "{ty}");
         assert!(!matches!(ty, Ty::Optional(_) | Ty::Unit), "{ty}");
@@ -350,10 +335,7 @@ fn a_body_that_fails_should_leave_the_arguments_unused() {
     // `G0<T, T>` needs two `T`s for its first and its second field; it has one.
     g.scope.generics.push(Generic {
         params: 1,
-        body: Body::Class(vec![
-            field("g1", param(0), false),
-            field("g2", param(0), false),
-        ]),
+        body: Body::Struct(vec![field("g1", param(0)), field("g2", param(0))]),
     });
     let mut env = vec![("a".to_string(), param(0), false)];
     let target = GTy::Applied(0, vec![param(0)]);
@@ -366,7 +348,7 @@ fn a_body_should_write_a_scalar_that_is_of_its_own_type() {
     let mut g = Gen::new(&[3, 0, 5]);
     let text = g.scalar(&plain(Ty::Int(IntType::U8))).unwrap().text;
     assert!(text.starts_with("u8(") && text.ends_with(')'), "{text}");
-    assert!(g.scalar(&plain(Ty::class(0, 1))).is_none());
+    assert!(g.scalar(&plain(Ty::structure(0, 1))).is_none());
     assert!(g.scalar(&param(0)).is_none());
 }
 
@@ -508,8 +490,11 @@ fn a_call_in_main_should_need_the_budget_for_its_cost() {
 fn a_call_should_not_bind_a_parameter_to_a_large_type() {
     let mut g = Gen::new(&[]);
     g.scope.gfuncs.push(identity(1));
-    assert_eq!(g.gcallees(&Ty::class(0, super::ARG_FLOOR), 100), [0]);
-    assert_eq!(g.gcallees(&Ty::class(0, super::ARG_FLOOR + 1), 100), NONE);
+    assert_eq!(g.gcallees(&Ty::structure(0, super::ARG_FLOOR), 100), [0]);
+    assert_eq!(
+        g.gcallees(&Ty::structure(0, super::ARG_FLOOR + 1), 100),
+        NONE
+    );
 }
 
 #[test]
@@ -665,10 +650,10 @@ fn a_class_should_leave_out_type_arguments_only_if_each_field_fits_its_own_type(
         let mut g = Gen::new(&[]);
         g.scope.generics.push(Generic {
             params: 1,
-            body: Body::Class(vec![field("g1", array(param(0)), false)]),
+            body: Body::Struct(vec![field("g1", array(param(0)))]),
         });
         let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
-        g.scope.classes[0].fields[0].cap = cap;
+        g.scope.structs[0].fields[0].cap = cap;
         g.object(&ty);
         assert!(g.w.out.program.starts_with(start), "{}", g.w.out.program);
     }
@@ -765,7 +750,7 @@ fn each_count_of_generics_should_reach_its_most_and_stay_within_it() {
     // fields at most; a generic enum, 3 variants and 3 fields in a variant. A function has 2
     // type parameters, and 4 arguments: the 3 of `(o: G<n><T, U>, d: T, e: U)` and one more.
     let (mut types, mut functions, mut params, mut args) = (0, 0, 0, 0);
-    let (mut fields, mut variants, mut payload, mut mutable) = (0, (usize::MAX, 0), 0, [false; 2]);
+    let (mut fields, mut variants, mut payload) = (0, (usize::MAX, 0), 0);
     for state in 0..256 {
         let data = crate::generate::coverage::seed(state);
         let mut g = Gen::new(&data);
@@ -776,11 +761,8 @@ fn each_count_of_generics_should_reach_its_most_and_stay_within_it() {
         for generic in &g.scope.generics {
             params = params.max(generic.params);
             match &generic.body {
-                Body::Class(list) | Body::Struct(list) => {
+                Body::Struct(list) => {
                     fields = fields.max(list.len());
-                    for field in list {
-                        mutable[usize::from(field.mutable)] = true;
-                    }
                 }
                 Body::Enum(list) => {
                     variants = (variants.0.min(list.len()), variants.1.max(list.len()));
@@ -794,10 +776,8 @@ fn each_count_of_generics_should_reach_its_most_and_stay_within_it() {
         }
     }
     assert_eq!(
-        (
-            types, functions, params, args, fields, variants, payload, mutable
-        ),
-        (5, 3, 2, 4, 3, (2, 3), 3, [true; 2])
+        (types, functions, params, args, fields, variants, payload),
+        (5, 3, 2, 4, 3, (2, 3), 3)
     );
 }
 
@@ -915,8 +895,8 @@ fn a_type_should_follow_the_choices_of_values_declared_types_instances_arrays_an
             ];
             let mut g = Gen::new(&data);
             if declared {
-                g.scope.types.push(Ty::class(0, 1));
-                kinds.push(Ty::class(0, 1));
+                g.scope.types.push(Ty::structure(0, 1));
+                kinds.push(Ty::structure(0, 1));
             }
             if instances {
                 g.scope.generic_types.push(Ty::enumeration(1, 1));
@@ -944,20 +924,20 @@ fn a_declared_class_should_be_built_with_fields_typed_by_the_class() {
     // `u8` literals come bare, not as `(u8(n) ?? n)`, which only a generic class's fields
     // use.
     let mut g = Gen::new(&[]);
-    g.scope.classes.push(crate::generate::scope::Class {
+    g.scope.structs.push(crate::generate::scope::Struct {
         fields: vec![crate::generate::scope::Field {
             name: "g1".to_string(),
             ty: Ty::Int(IntType::U8),
-            mutable: false,
             cap: 0,
         }],
         size: 1,
         applied: None,
         inferable: false,
+        cycle: None,
     });
-    g.object(&Ty::class(0, 1));
+    g.object(&Ty::structure(0, 1));
     assert!(
-        g.w.out.program.starts_with("K0(g1: "),
+        g.w.out.program.starts_with("S0(g1: "),
         "{}",
         g.w.out.program
     );
@@ -1013,7 +993,7 @@ fn a_construction_should_leave_out_its_type_arguments_only_for_fields_that_name_
         let mut g = Gen::new(&data);
         g.scope.generics.push(Generic {
             params: 1,
-            body: Body::Class(vec![field("g1", param(0), false)]),
+            body: Body::Struct(vec![field("g1", param(0))]),
         });
         let mut env = vec![("a".to_string(), param(0), false)];
         let solved = g.construct(0, &[param(0)], &mut env, 0).unwrap();
@@ -1213,11 +1193,11 @@ fn a_type_argument_should_have_a_floor_of_the_most_and_no_more() {
     for byte in 0..=u8::MAX {
         let data = [byte, 0, 0];
         let mut g = Gen::new(&data);
-        g.scope.types.push(Ty::class(0, super::ARG_FLOOR));
-        g.scope.types.push(Ty::class(1, super::ARG_FLOOR + 1));
+        g.scope.types.push(Ty::structure(0, super::ARG_FLOOR));
+        g.scope.types.push(Ty::structure(1, super::ARG_FLOOR + 1));
         match g.type_arg() {
-            Ty::Class { id: 0, .. } => found[0] = true,
-            Ty::Class { id: 1, .. } => found[1] = true,
+            Ty::Struct { id: 0, .. } => found[0] = true,
+            Ty::Struct { id: 1, .. } => found[1] = true,
             _ => {}
         }
     }
@@ -1227,11 +1207,12 @@ fn a_type_argument_should_have_a_floor_of_the_most_and_no_more() {
 #[test]
 fn an_enum_instance_should_count_its_first_variant_as_its_least_value() {
     let mut g = Gen::new(&[]);
-    g.scope.classes.push(crate::generate::scope::Class {
+    g.scope.structs.push(crate::generate::scope::Struct {
         fields: Vec::new(),
         size: 5,
         applied: None,
         inferable: false,
+        cycle: None,
     });
     g.declare_enum(
         0,
@@ -1241,7 +1222,7 @@ fn an_enum_instance_should_count_its_first_variant_as_its_least_value() {
             variant("V2", Vec::new(), false),
         ],
     );
-    let ty = g.instance(0, &[Ty::class(0, 5)]);
+    let ty = g.instance(0, &[Ty::structure(0, 5)]);
     // The node, and the object.
     assert!(matches!(ty, Ty::Enum { least: 6, .. }), "{ty:?}");
     assert_eq!(g.scope.enums[0].least, 6);
@@ -1304,20 +1285,6 @@ fn an_optional_of_an_optional_should_be_built_with_some() {
 }
 
 #[test]
-fn a_generic_class_field_should_be_mutable_by_the_second_choice_only() {
-    let mutable = |data: &[u8]| {
-        let mut g = Gen::new(data);
-        g.generic_struct(false);
-        let Body::Class(fields) = &g.scope.generics[0].body else {
-            panic!("a class")
-        };
-        fields.iter().filter(|f| f.mutable).count()
-    };
-    assert_eq!(mutable(&[]), 0);
-    assert!(mutable(&[1; 16]) > 0);
-}
-
-#[test]
 fn a_signature_type_should_nest_as_deep_as_it_may_and_no_deeper() {
     // The same byte at every level picks an array or an optional at every level it may.
     let depth = |ty: &GTy| {
@@ -1351,7 +1318,7 @@ fn a_nested_value_should_be_one_level_deeper_than_the_value_around_it() {
         declare(g, vec![wrapper()]);
         g.scope.generics.push(Generic {
             params: 1,
-            body: Body::Class(vec![field("g1", param(0), false)]),
+            body: Body::Struct(vec![field("g1", param(0))]),
         });
         g.scope.gfuncs.push(identity(1));
     };
@@ -1474,10 +1441,10 @@ fn a_type_should_be_an_instance_as_often_as_a_declared_type() {
     for byte in 0..=u8::MAX {
         let data = [byte; 8];
         let mut g = Gen::new(&data);
-        g.scope.types.push(Ty::class(0, 1));
+        g.scope.types.push(Ty::structure(0, 1));
         g.scope.generic_types.push(Ty::enumeration(1, 1));
         match g.any_type() {
-            Ty::Class { .. } => counts[0] += 1,
+            Ty::Struct { .. } => counts[0] += 1,
             Ty::Enum { .. } => counts[1] += 1,
             _ => counts[2] += 1,
         }
@@ -1534,100 +1501,4 @@ fn a_pair_should_give_a_late_field() {
     g.w.text("\nfn main() {}\n");
     let ranks = ranks(&g.w.out.program);
     assert_eq!(ranks[1].1, [Rank::Late], "{ranks:?}");
-}
-
-#[test]
-fn open_field_write_stmt_should_assign_no_class_value() {
-    use crate::generate::scope::{Class, Field, Struct};
-    use crate::tir::TypeKind;
-
-    fn holds_class(program: &crate::tir::Program, ty: crate::tir::Type) -> bool {
-        match ty.kind() {
-            TypeKind::Class(..) => true,
-            TypeKind::Struct(id, _) => program.structs[id.0]
-                .fields
-                .iter()
-                .any(|f| holds_class(program, f.ty)),
-            TypeKind::Enum(id, _) => program.enums[id.0]
-                .variants
-                .iter()
-                .flat_map(|v| &v.fields)
-                .any(|f| holds_class(program, f.ty)),
-            TypeKind::Array(inner) | TypeKind::Optional(inner) => holds_class(program, inner),
-            _ => false,
-        }
-    }
-
-    for n in 0..crate::generate::coverage::FUZZ_SEEDS {
-        let data = crate::generate::coverage::seed(n);
-        let mut g = Gen::new(&data);
-        g.scope.classes.push(Class {
-            fields: Vec::new(),
-            size: 1,
-            applied: None,
-            inferable: false,
-        });
-        g.scope.structs.push(Struct {
-            fields: vec![Field {
-                name: "k".to_string(),
-                ty: Ty::class(0, 1),
-                mutable: false,
-                cap: 1,
-            }],
-            size: 2,
-            applied: None,
-            inferable: false,
-            has_class: true,
-            cycle: None,
-        });
-        g.scope.types.push(Ty::class(0, 1));
-        g.scope.types.push(Ty::structure(0, 2));
-        declare(
-            &mut g,
-            vec![
-                Generic {
-                    params: 1,
-                    body: Body::Class(vec![field("f0", param(0), true)]),
-                },
-                Generic {
-                    params: 1,
-                    body: Body::Class(vec![field("f0", optional(param(0)), true)]),
-                },
-                Generic {
-                    params: 1,
-                    body: Body::Struct(vec![field("f0", array(param(0)), false)]),
-                },
-            ],
-        );
-        g.w.out.program.clear();
-        g.open_field_write_stmt();
-        let stmts = std::mem::take(&mut g.w.out.program);
-        g.optional_units();
-        let helpers = std::mem::take(&mut g.w.out.program);
-        let rhs = stmts
-            .split_once(".f0 = ")
-            .and_then(|(_, rest)| rest.rsplit_once("\nlet _ = "))
-            .map(|(rhs, _)| rhs)
-            .expect("open_field_write_stmt should emit a field assignment");
-        let wrapped = format!(
-            "class K0 {{}}\nstruct S0 {{\n    k: K0\n}}\nclass G0<T> {{\n    mut f0: T\n}}\nclass G1<T> {{\n    mut f0: T?\n}}\nstruct G2<T> {{\n    f0: [T]\n}}\nfn main() {{\n    let _val = {rhs}\n    let _ = _val\n}}\n{helpers}"
-        );
-        let (program, diagnostics) = crate::front_end::checked(&wrapped);
-        let program = program.unwrap_or_else(|| panic!("seed {n}: {diagnostics:?}\n{wrapped}"));
-        let main = program
-            .functions
-            .iter()
-            .find(|f| f.name == "main")
-            .expect("main should exist");
-        let val_ty = main
-            .locals
-            .iter()
-            .find(|l| l.name.as_deref() == Some("_val"))
-            .expect("_val should exist")
-            .ty;
-        assert!(
-            !holds_class(&program, val_ty),
-            "seed {n} assigned a class-holding value to a field:\n{stmts}"
-        );
-    }
 }

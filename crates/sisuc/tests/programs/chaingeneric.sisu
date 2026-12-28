@@ -5,8 +5,8 @@ enum Box<N> {
     Full(N)
 }
 
-class A {
-    _next: Box<A>
+struct A {
+    _next: Box<[A]>
 }
 
 fn main() {
@@ -14,7 +14,7 @@ fn main() {
     let mut i = 0
     while i < 300_000 {
         i += 1
-        a = A(_next: Box.Full(a))
+        a = A(_next: Box.Full([a]))
     }
     print(1)
 }

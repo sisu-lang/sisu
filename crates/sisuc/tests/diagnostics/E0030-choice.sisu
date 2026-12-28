@@ -3,9 +3,9 @@ interface Source {
     fn next(self) -> Item?
 }
 
-class Names: Source {
+struct Names: Source {
     type Item = [Item]
-    mut n: i64
+    n: i64
 
     fn next(self) -> Item? {
         None

@@ -1,5 +1,5 @@
-class Counter {
-    mut n: i64
+struct Counter {
+    n: i64
 
     fn add(by: i64, self) {
         self.n += by

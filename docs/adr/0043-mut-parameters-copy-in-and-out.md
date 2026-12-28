@@ -5,13 +5,17 @@ caller's array" of [ADR 0007](0007-arrays-are-values.md) and the sentence
 "there is no `inout`" of [ADR 0011](0011-let-mut-marks-what-can-change.md). It
 retires the error E0019, "a parameter cannot be `mut`".
 
-Changed in part by [ADR 0046](0046-structs-replace-classes.md): the take from
-its step 2, the rest when classes go. "What reaches a place" and `MutLostWrite`
-go. All conditions of a take go except three: the run-time test for two `mut`
-arguments that overlap stays, the condition on a resource type reverses for a
-move-only value, and a call with a `mut` place through a map entry or a user
-`Indexable` type copies each of its `mut` arguments. Otherwise, a `mut` argument
-through struct fields and array elements is taken. None of these is built.
+Changed in part by [ADR 0046](0046-structs-replace-classes.md) (built
+2026-12-27). "What reaches a place" and `MutLostWrite` are gone. Only three
+conditions on a take remain. First, the run-time test for overlapping `mut`
+arguments stays. Second, the resource-type condition reverses for a move-only
+value. Third, a map entry or user `Indexable` place copies each `mut` argument
+of the call. A `mut` argument through struct fields, array elements and boxes
+from a local root is taken. A `mut self` call through `?.` on a local root
+takes when the same rules hold. Using `--no-take`, or more than 6 `mut`
+arguments on one root, copies in. A `?.` `mut self` call that copies in tests
+the optional again on store-back and drops the value if it became `None`. Map
+entries and user `Indexable` places are not built yet.
 
 A function can change an array, a string or a struct that its caller holds. The
 parameter says `mut`, and the call site says `mut` again:

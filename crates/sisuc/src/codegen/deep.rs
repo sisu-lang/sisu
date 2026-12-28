@@ -20,7 +20,7 @@ use inkwell::{AddressSpace, GlobalVisibility, IntPredicate};
 use super::rc::param;
 use super::{Codegen, POSITIONED};
 use crate::conformance::ensure_stack;
-use crate::tir::{ClassId, Inline, Type, TypeKind};
+use crate::tir::{Inline, Type, TypeKind};
 
 /// The drop depth at which a counting drop function stops recursing and defers its block. The
 /// depth counts frames. The value keeps the stack of a drop at the limit, plus the largest
@@ -45,10 +45,9 @@ fn count_read() {
 /// walk over the fields of all types is linear in the program.
 #[derive(Default)]
 pub(super) struct DropMemo {
-    /// Whether the drop function of a class or an array counts. A cycle of classes is one entry,
-    /// under its first class.
+    /// Whether the drop function of an array counts.
     counts: FxHashMap<Type, bool>,
-    /// The drop weight of the drop function of a class or an array, under the same keys.
+    /// The drop weight of the drop function of an array, under the same keys.
     weights: FxHashMap<Type, u32>,
     /// The frames that the release of an enum or a struct opens, for each component under its
     /// first member.
@@ -61,22 +60,18 @@ pub(super) struct DropMemo {
 }
 
 impl Codegen<'_, '_> {
-    /// Whether a counted field, element or payload of type `ty` is a recursing part: its release
-    /// can call a drop function without a bound that the source fixes. `holder` is the class
-    /// whose field this is, and `None` for an array element. Counting is the default: a part is
-    /// bounded only when its type, with each `?` removed, is on this list:
+    /// Whether a counted element or payload of type `ty` is a recursing part: its release
+    /// can call a drop function without a bound that the source fixes. Counting is the default:
+    /// a part is bounded only when its type, with each `?` removed, is on this list:
     /// - not counted, or a `string`: its drop calls nothing;
-    /// - a class in the cycle of `holder`: `define_drop` puts it on a list and frees it in a
-    ///   loop, in one frame;
     /// - an enum with a clear reach flag: the source fixes how deep the enums and strings in it
     ///   nest (see `tir::Enum::reaches`);
     /// - an array whose element, with each `?` removed, is bounded as an array element.
     ///   Examples: `[string]`, `[[i64]]`, `[[Kind]]`. The type fixes how many arrays nest, and
-    ///   each level is a frame of the drop weight. A class element is never bounded, because no
-    ///   array is in a class cycle: `[A]` and `[[A]]` recurse.
+    ///   each level is a frame of the drop weight.
     ///
     /// Any other type is a recursing part, so a new kind of counted reference needs no rule.
-    pub(super) fn recursing(&self, holder: Option<ClassId>, ty: Type) -> bool {
+    pub(super) fn recursing(&self, ty: Type) -> bool {
         let enums = &self.program.enums;
         let ty = ty.without_optionals();
         if !ty.is_counted(enums, &self.program.structs) {
@@ -84,9 +79,6 @@ impl Codegen<'_, '_> {
         }
         match ty.kind() {
             TypeKind::String => false,
-            TypeKind::Class(..) => {
-                holder.is_none_or(|class| self.analyses.class_cycles.link(class, ty).is_none())
-            }
             // The elements are dropped in the frame of the array, so the array is as deep as one
             // element. That is `counts` of the array, which keeps its answer: each level of
             // nested arrays is decided once.
@@ -101,33 +93,25 @@ impl Codegen<'_, '_> {
     }
 
     /// Whether the drop function of the class or array `ty` counts. An array counts when its
-    /// element is a recursing part. A class counts when a field of it, or of a class in its
-    /// cycle, is one: the drop of a cycle frees every object of it in one drain, so a chain can
-    /// leave the cycle at a field of any member and come back through a class that has no such
-    /// field.
-    pub(super) fn counts(&self, ty: Type) -> bool {
-        let key = self.drop_key(ty);
+    /// element is a recursing part.
+    pub(super) fn counts(&self, key: Type) -> bool {
         if let Some(&counts) = self.deep.borrow().counts.get(&key) {
             return counts;
         }
         let counts = match key.kind() {
-            TypeKind::Class(id, _) => self
-                .cycle_fields(id)
-                .any(|(class, field)| self.recursing(Some(class), field)),
-            TypeKind::Array(element) => self.recursing(None, element),
-            _ => unreachable!("only a class or an array should have a drop function"),
+            TypeKind::Array(element) => self.recursing(element),
+            _ => unreachable!("only an array should have a drop function"),
         };
         self.deep.borrow_mut().counts.insert(key, counts);
         counts
     }
 
-    /// The drop weight of the drop function of the class or array `ty`: 1 for the function,
+    /// The drop weight of the drop function of the array `ty`: 1 for the function,
     /// plus the largest number of frames that a part can open before the next counting drop
     /// function starts. The depth counts frames, not objects, so the depth limit bounds the
-    /// stack. The weight is the same for each class of a cycle, because one drain frees them.
-    /// A link of the cycle opens no frame: `define_drop` lists it. A drain adds one frame.
+    /// stack.
     pub(super) fn drop_weight(&self, ty: Type) -> u32 {
-        let key = self.drop_key(ty);
+        let key = ty;
         if let Some(&weight) = self.deep.borrow().weights.get(&key) {
             return weight;
         }
@@ -136,23 +120,8 @@ impl Codegen<'_, '_> {
             "drop_weight should not reach the drop function it works out"
         );
         let parts = match key.kind() {
-            TypeKind::Class(id, _) => {
-                let drain = self
-                    .analyses
-                    .class_cycles
-                    .members(id)
-                    .map_or(0, |m| u32::from(m.len() > 1));
-                let fields = self.cycle_fields(id);
-                let linked = |class, field| self.analyses.class_cycles.link(class, field).is_some();
-                let fields = fields.filter(|&(class, field)| !linked(class, field));
-                drain
-                    + fields
-                        .map(|(_, field)| self.part_frames(field))
-                        .max()
-                        .unwrap_or(0)
-            }
             TypeKind::Array(element) => self.part_frames(element),
-            _ => unreachable!("only a class or an array should have a drop function"),
+            _ => unreachable!("only an array should have a drop function"),
         };
         let weight = 1 + parts;
         let mut memo = self.deep.borrow_mut();
@@ -166,37 +135,7 @@ impl Codegen<'_, '_> {
     /// The memos have no key for a box: the box of `[T]` frees one block more than the array
     /// `[T]`, and `recursing` and `part_frames` keep the answers that this reads.
     pub(super) fn box_drop_weight(&self, value: Type) -> Option<u32> {
-        self.recursing(None, value)
-            .then(|| 1 + self.part_frames(value))
-    }
-
-    /// The type that the memos use for the drop function of `ty`, a class or an array: a class
-    /// of a cycle is the first class of the cycle.
-    fn drop_key(&self, ty: Type) -> Type {
-        let TypeKind::Class(id, args) = ty.kind() else {
-            return ty;
-        };
-        let first = self
-            .analyses
-            .class_cycles
-            .members(id)
-            .map_or(id, |members| members[0]);
-        Type::intern(TypeKind::Class(first, args))
-    }
-
-    /// Each field type of the class `id`, or of each class of its cycle, with the class that
-    /// holds it.
-    fn cycle_fields(&self, id: ClassId) -> impl Iterator<Item = (ClassId, Type)> + '_ {
-        let cycle = self.analyses.class_cycles.members(id);
-        let classes = cycle.into_iter().flatten().copied();
-        let classes = classes.chain(cycle.is_none().then_some(id));
-        classes.flat_map(|class| {
-            let fields = &self.program.classes[class.0].fields;
-            fields.iter().map(move |field| {
-                count_read();
-                (class, field.ty)
-            })
-        })
+        self.recursing(value).then(|| 1 + self.part_frames(value))
     }
 
     /// The number of frames that the release of a value of type `ty` opens before the next
@@ -215,7 +154,7 @@ impl Codegen<'_, '_> {
             // `release` calls the drop function, which counts the next frames if it counts.
             // A drop function that does not count has bounded parts (see `recursing`), so its
             // weight is a constant that the source fixes.
-            TypeKind::Class(..) | TypeKind::Array(_) => {
+            TypeKind::Array(_) => {
                 1 + if self.counts(ty) {
                     0
                 } else {
@@ -394,7 +333,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// parts of a drop. A class is one of them, because a written `eq` can recurse through an
     /// array of its class.
     pub(super) fn grows_stack(&self, element: Type) -> bool {
-        self.recursing(None, element)
+        self.recursing(element)
     }
 
     /// Gives `function`, which has no body yet, a body that runs a new function on a stack with

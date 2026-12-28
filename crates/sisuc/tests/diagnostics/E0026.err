@@ -1,8 +1,8 @@
 error[E0026]: `u8` is a built-in type
- --> E0026.sisu:1:7
+ --> E0026.sisu:1:8
   |
-1 | class u8 {
-  |       ^^
+1 | struct u8 {
+  |        ^^
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0026

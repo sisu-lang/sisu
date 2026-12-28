@@ -6,7 +6,7 @@ enum Two<A, B> {
     P(A, B)
 }
 
-class W: I {
+struct W: I {
     type Item = i64
 }
 

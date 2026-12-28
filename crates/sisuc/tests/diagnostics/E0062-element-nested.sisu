@@ -1,6 +1,9 @@
-class M { mut items: [i64] }
-class O { mut m: M? }
-fn f(o: O?) {
+struct M { items: [i64] }
+struct O { m: M? }
+fn f(mut o: O?) {
     o?.m?.items[0] = 2
 }
-fn main() { f(None) }
+fn main() {
+    let mut o: O? = None
+    f(mut o)
+}

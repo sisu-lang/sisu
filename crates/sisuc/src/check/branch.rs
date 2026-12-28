@@ -172,6 +172,7 @@ impl Checker<'_> {
         let kind = match (scrutinee, then, other.transpose(), bound) {
             (Ok(scrutinee), Ok(then_block), Ok(else_block), LetPattern::Some { bind }) => {
                 tir::ExprKind::IfSome {
+                    origin: Box::new(tir::IfSomeOrigin::IfLet),
                     bind,
                     scrutinee: Box::new(scrutinee),
                     then_block,

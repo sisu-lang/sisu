@@ -1,7 +1,8 @@
-// Arrays: literals, `[v; n]`, reads, `len`, `==`, shared objects, `for`, drops and evaluation
-// order. Valgrind checks that every block is freed exactly once on every path.
-class Node: Eq {
-    mut v: i64
+// GIVEN arrays with literals, fill forms, reads, `len`, `==`, `for`, and early exits
+// WHEN the program evaluates each form and returns from literals and fills
+// THEN each prints the expected value. Valgrind sees each block freed once.
+struct Node: Eq {
+    v: i64
     fn eq(self, other: Self) -> bool { self.v == other.v }
 }
 
@@ -26,7 +27,7 @@ fn fill_exit(c: bool) -> i64 {
     g.len()
 }
 
-// `d`, its inner arrays and their references to `a` are released when `deep` returns.
+// `d`, its inner arrays and their copies of `a` are released when `deep` returns.
 fn deep(a: Node) {
     let d: [[Node?]] = [[a, None], [None], [a]]
     print(d[2][0] == a)               // true
@@ -67,15 +68,16 @@ fn main() {
     print([[1], [2]] == [[1]])        // false
     print([Node(v: 1)] == [Node(v: 1)]) // true
 
-    // Both arrays hold the same object.
-    let first = [a]
+    // Struct arrays are values: changing `first` leaves `second` unchanged.
+    let mut first = [a]
     let second = [a]
     first[0].v = 2
-    print(second[0].v)                // 2
+    print(first[0].v)                 // 2
+    print(second[0].v)                // 1
 
     for n in optional_nodes {
         if let n = n {
-            print(n.v)                // 2, then 3
+            print(n.v)                // 1, then 3
         }
     }
     for i in 0..10 {

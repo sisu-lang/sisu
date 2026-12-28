@@ -1,4 +1,4 @@
-class Stack {
+struct Stack {
     fn push(self, x: i64) -> i64 {
         x
     }

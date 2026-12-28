@@ -1,7 +1,11 @@
-class Box<T> {
+// GIVEN a generic type whose `Display` instantiation grows without bound
+// WHEN `sisu check` runs on it
+// THEN it reports `E0140`
+struct Box<T> {
     v: T
+    fn to_string(self) -> string { "b" }
 }
-class W<T> {
+struct W<T> {
     x: T
     fn to_string(self) -> string {
         dbg(Box(v: W(x: self.x)))

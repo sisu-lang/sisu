@@ -1,10 +1,8 @@
 error[E0070]: `contains` is a method, not a function
- --> E0070-bound-prelude.sisu:8:11
-  |
-8 |     print(contains(nodes, n))
-  |           ^^^^^^^^ `contains` needs `Node: Eq`
-  |
-  = help: make `Node` conform to `Eq`, then call `contains` as a method
+  --> E0070-bound-prelude.sisu:11:11
+   |
+11 |     print(contains(nodes, n))
+   |           ^^^^^^^^ `contains` needs `Node: Eq`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0070

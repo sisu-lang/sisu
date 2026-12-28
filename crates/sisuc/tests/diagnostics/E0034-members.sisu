@@ -1,4 +1,4 @@
-class Point {
+struct Point {
     x: i64
     x: i64
 
@@ -6,7 +6,7 @@ class Point {
     fn show(self) {}
 }
 
-class Point {
+struct Point {
     y: i64
 }
 

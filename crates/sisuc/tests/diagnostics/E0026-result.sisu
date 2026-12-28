@@ -1,4 +1,4 @@
-class Result {
+struct Result {
     ok: bool
 }
 

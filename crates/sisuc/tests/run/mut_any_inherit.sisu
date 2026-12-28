@@ -12,7 +12,7 @@ interface Sub: Base {
     fn other(self) -> i64
 }
 
-class Shout: Sub {
+struct Shout: Sub {
     fn shout(self, mut s: string, n: i64) {
         s = "{s}{n}!"
     }
@@ -22,7 +22,7 @@ class Shout: Sub {
     }
 }
 
-class Holder {
+struct Holder {
     f: any Sub
 }
 

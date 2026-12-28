@@ -4,10 +4,10 @@
 interface Named {
     fn name(self) -> string
 }
-class Node {
-    mut v: i64
+struct Node {
+    v: i64
     w: i64
-    mut xs: [i64]
+    xs: [i64]
     ys: [i64]
     fn get(self) -> i64 { self.v }
 }
@@ -16,27 +16,27 @@ enum E {
     fn tag(self) -> i64 { 1 }
 }
 type M<T> = T?
-class Box {
-    mut o: Node?
+struct Box {
+    o: Node?
     inner: Node
 }
-class Cat: Named {
+struct Cat: Named {
     fn name(self) -> string { "cat" }
 }
-class G {
+struct G {
     fn pick<T>(self, a: T) -> T { a }
 }
 extend Node {
     fn ext(self) -> i64 { 1 }
 }
-class W<T> {
+struct W<T> {
     v: i64
 }
 extend<T: Named> W<T> {
     fn only(self) -> i64 { 1 }
 }
-class H {
-    mut o: Node?
+struct H {
+    o: Node?
 }
 fn mk() -> Node? { None }
 fn id<T>(v: T) -> T { v }

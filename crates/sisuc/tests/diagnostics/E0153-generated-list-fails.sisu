@@ -1,4 +1,7 @@
-class Node {}
+// GIVEN a generated `Eq` failure with a missing conformance
+// WHEN `sisu check` runs on it
+// THEN it reports `E0153`
+struct Node { d: any Display }
 
 enum Flag: Eq, Eq {
     On(Node)

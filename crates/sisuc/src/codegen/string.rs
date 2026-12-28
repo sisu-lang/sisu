@@ -850,15 +850,16 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Trim => self.define_string_trim(function),
             Helper::Concat => self.define_string_concat(function),
             Helper::Words => self.define_string_words(function),
-            Helper::Show(_) => {
+            Helper::Show => {
                 unreachable!("`define_helpers` should define every `show` helper itself")
             }
             Helper::Unique
             | Helper::Fill
+            | Helper::Pop
             | Helper::Walk
             | Helper::Drain
             | Helper::EqComponent
-            | Helper::ShowComponent(_)
+            | Helper::ShowComponent
             | Helper::Unbox
             | Helper::Free
             | Helper::Reuse

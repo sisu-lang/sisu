@@ -1,4 +1,4 @@
-class R {
+struct R {
     y: i64
     fn to_string(self) -> string {
         return "r"

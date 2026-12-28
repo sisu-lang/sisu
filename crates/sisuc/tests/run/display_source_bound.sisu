@@ -3,9 +3,9 @@
 // `mono`'s slow path, and the bound still holds for `C`, so the array prints the written text.
 interface Tag {}
 
-class C: Tag {}
+struct C: Tag {}
 
-class Box<T> {
+struct Box<T> {
     _value: T
 }
 

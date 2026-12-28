@@ -1,4 +1,4 @@
-class Square {
+struct Square {
     side: i64
 
     fn area(self) -> i64 {

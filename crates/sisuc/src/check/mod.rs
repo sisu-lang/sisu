@@ -24,6 +24,7 @@ pub(crate) use infer::test_infer_type;
 mod interface;
 mod join;
 mod member;
+mod moves;
 mod mut_args;
 mod names;
 mod number;
@@ -56,7 +57,7 @@ use crate::ast;
 use crate::conformance::{self, StuckChoices};
 use crate::diagnostic::{
     BuiltIn, Code, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
-    MismatchFix, Severity, Unbuilt, UnknownForm, suggestion,
+    MismatchFix, Severity, UnknownForm, suggestion,
 };
 use crate::front_end::PreludeProgram;
 use crate::payload_limit;
@@ -236,7 +237,6 @@ type CheckedBlock = Result<tir::Block, Poisoned>;
 /// type together, or a numeric type.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Holder {
-    Class(tir::ClassId),
     Struct(tir::StructId),
     Enum(tir::EnumId),
     Array,
@@ -254,16 +254,6 @@ struct HolderDecl<'a> {
 }
 
 impl<'a> HolderDecl<'a> {
-    fn of_class(class: &'a ast::Class) -> Self {
-        Self {
-            name: &class.name,
-            type_params: &class.type_params,
-            assoc: &class.assoc,
-            members: &class.members,
-            broken_methods: &class.broken_methods,
-        }
-    }
-
     fn of_struct(s: &'a ast::Struct) -> Self {
         Self {
             name: &s.name,
@@ -290,11 +280,11 @@ struct Signature {
     bounds: Vec<Bounds>,
     /// Without a method's `self`.
     params: Vec<Option<Type>>,
-    /// Whether each of `params` is `mut`.
-    muts: Vec<bool>,
-    /// Whether a method of a struct or an enum takes `mut self`. A class method's `mut self` is
-    /// E0018, and leaves this false.
-    self_mut: bool,
+    /// How each of `params` receives its value.
+    modes: Vec<ast::ParamMode>,
+    /// How a method of a struct or an enum receives `self`. A class method's `mut self` or
+    /// `move self` is E0018, and leaves this `Plain`.
+    self_mode: ast::ParamMode,
     /// The `self` of a method, where a fix writes `mut` before it.
     self_span: Option<Span>,
     /// The name of each of `params`.
@@ -338,7 +328,6 @@ enum Declared<T> {
 /// The name of the top-level item `item`; an `extend` block has none of its own.
 fn item_name(item: &ast::Item) -> Option<&ast::Ident> {
     match item {
-        ast::Item::Class(class) => Some(&class.name),
         ast::Item::Struct(s) => Some(&s.name),
         ast::Item::Function(f) => Some(&f.name),
         ast::Item::Enum(e) => Some(&e.name),
@@ -353,7 +342,6 @@ fn item_name(item: &ast::Item) -> Option<&ast::Ident> {
 fn broken_definition(kind: ast::BrokenKind) -> Option<Definition> {
     match kind {
         ast::BrokenKind::Function => Some(Definition::Function),
-        ast::BrokenKind::Class => Some(Definition::Class),
         ast::BrokenKind::Struct => Some(Definition::Struct),
         ast::BrokenKind::Interface => Some(Definition::Interface),
         ast::BrokenKind::Enum => Some(Definition::Enum),
@@ -383,7 +371,9 @@ struct ClassInfo {
     /// For a struct: where a type first names it, outside its own declaration
     /// (`Checker::note_struct_named`).
     named: Option<Span>,
-    /// For a struct: its `@deprecated` attribute, if valid. A class keeps `None`.
+    /// Whether a struct declares `NoCopy`.
+    no_copy: bool,
+    /// Its `@deprecated` attribute, if valid.
     pub(super) deprecated: Option<Deprecation>,
 }
 
@@ -401,6 +391,7 @@ impl ClassInfo {
             names_to_string: false,
             assoc: Rc::default(),
             named: None,
+            no_copy: false,
             deprecated: None,
         }
     }
@@ -427,9 +418,8 @@ struct FieldInfo {
     inner: Vec<(Type, Span)>,
     /// `None` is `Error`.
     ty: Option<Type>,
-    /// The type as written, when the class is not generic and the type names an alias.
+    /// The type as written, when the struct is not generic and the type names an alias.
     shown: Option<Rc<str>>,
-    mutable: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -437,6 +427,7 @@ enum BindingKind {
     Let,
     Var,
     Param,
+    MoveParam,
     /// Bound by an `if let` or a `while let`: the keyword.
     Unwrapped(&'static str),
 }
@@ -691,8 +682,6 @@ impl<'src> Source<'src> {
 
 #[cfg(test)]
 thread_local! {
-    /// How many class fields the class-cycle search has read on this thread.
-    pub(super) static FIELD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many comment starts `comment_in` has read on this thread, in its search and in the
     /// check after it.
     pub(super) static COMMENT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -798,8 +787,6 @@ struct Checker<'src> {
     prelude_functions: FxHashSet<Symbol>,
     /// Indexed by `FuncId`, so a duplicate function has a signature of its own.
     signatures: Vec<Signature>,
-    /// Indexed by `ClassId`, so a duplicate class has fields and methods of its own.
-    classes: Vec<ClassInfo>,
     /// Indexed by `StructId`, so a duplicate struct has fields and methods of its own.
     structs: Vec<ClassInfo>,
     /// Indexed by `EnumId`, so a duplicate enum has variants of its own.
@@ -914,16 +901,13 @@ struct Checker<'src> {
     lang: tir::LangInterfaces,
     /// The state of the root query of `conforms` that is open, if one is.
     open: conformance::Open,
-    /// By class, then enum, then struct, whether the declaration has the never-built error.
+    /// By enum, then struct, whether the declaration has the never-built error.
     unbuilt: Vec<bool>,
     /// By `EnumId`, and then by `StructId` after the enums, whether the enum or struct grows
     /// (`enum Nest<T> { End\n Next(Nest<[T]>) }`, E0140) or cannot be built (the never-built
     /// error). The generated rule answers `true` for it with no part query, so its own error is
     /// its only diagnostic.
     marked: Vec<bool>,
-    /// By `ClassId`, whether the class grows (`class Nest<T> { next: Nest<[T]>? }`, E0140). A
-    /// query still expands it, but a query that is too deep at it gets no second report.
-    growing_classes: Vec<bool>,
     /// Whether the type of a field of a class or a payload of an enum holds an associated type:
     /// the choices of the associated types matter to the cycles only then. Set before the marks.
     holds_assoc: bool,
@@ -1020,9 +1004,6 @@ struct TableState {
     /// `PrintsOptional` warnings for expressions whose payload still held an unsettled `Any`,
     /// deferred until `write_back_with_locals` settles or poisons them.
     deferred_prints: Vec<(Type, Span, Option<String>)>,
-    /// `SameObject` checks for non-`None` array fills whose element held an open `Any`, deferred
-    /// until `write_back_with_locals` settles or poisons them.
-    deferred_fills: Vec<(Type, Span)>,
     /// Interpolation format specs on open locals deferred until `write_back_with_locals` settles
     /// them.
     deferred_formats: Vec<string::DeferredFormat>,
@@ -1071,7 +1052,6 @@ struct TableStateMark {
     misfits: usize,
     unused_values: usize,
     deferred_prints: usize,
-    deferred_fills: usize,
     deferred_formats: usize,
     deferred_ops: usize,
     use_conflicts: usize,
@@ -1095,7 +1075,6 @@ impl TableState {
             misfits: self.misfits.len(),
             unused_values: self.unused_values.len(),
             deferred_prints: self.deferred_prints.len(),
-            deferred_fills: self.deferred_fills.len(),
             deferred_formats: self.deferred_formats.len(),
             deferred_ops: self.deferred_ops.len(),
             use_conflicts: self.use_conflicts.len(),
@@ -1118,7 +1097,6 @@ impl TableState {
         self.misfits.truncate(mark.misfits);
         self.unused_values.truncate(mark.unused_values);
         self.deferred_prints.truncate(mark.deferred_prints);
-        self.deferred_fills.truncate(mark.deferred_fills);
         self.deferred_formats.truncate(mark.deferred_formats);
         self.deferred_ops.truncate(mark.deferred_ops);
         while self.conflict_appends.len() > mark.conflict_appends {
@@ -1341,9 +1319,8 @@ struct Body {
     writes: u32,
     /// `writes` at the last write rooted at `self`; 0 for none.
     self_written: u32,
-    /// For a method of a struct or an enum with `mut self` (`Signature.self_mut`): its body may
-    /// change `self`.
-    self_mut: bool,
+    /// For a method of a struct or an enum (`Signature.self_mode`): how its body receives `self`.
+    self_mode: ast::ParamMode,
     /// How many `break`, `continue`, `return`, `panic` and `todo` the body has checked.
     exits: u32,
     /// How many W0005 (a comparison with `f64.nan`) the body has reported.
@@ -1479,7 +1456,6 @@ impl Body {
 fn parser_marked(program: &ast::Program, items: &[&ast::Item]) -> bool {
     !program.broken.is_empty()
         || items.iter().any(|item| match item {
-            ast::Item::Class(class) => !class.broken_methods.is_empty(),
             ast::Item::Struct(s) => !s.broken_methods.is_empty(),
             ast::Item::Enum(e) => !e.broken_methods.is_empty(),
             ast::Item::Extend(extend) => !extend.broken_methods.is_empty(),
@@ -1514,13 +1490,16 @@ pub(crate) fn check<'src>(
     let items: Vec<&ast::Item> = (program.items.iter())
         .chain(prelude.program.items.iter().filter(|item| !option(item)))
         .collect();
-    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
+    let (declared, normalized) =
+        checker.declare_items(&items, program.items.len(), &program.broken);
     checker.fold_constants(&items);
     (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
     }
-    checker.holds_table = checker.holds_table();
+    if normalized {
+        checker.holds_table = checker.holds_table();
+    }
     checker.check_main(&declared);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let functions: Vec<_> = (declared.iter().enumerate())
@@ -1529,7 +1508,6 @@ pub(crate) fn check<'src>(
     let unbuilt = std::mem::take(&mut checker.unbuilt);
     checker.instantiation_cycles(&functions, &unbuilt);
     checker.report_loops();
-    let classes = checker.classes.iter().map(lower_class).collect();
     debug_assert!(
         checker.table_state.misfits.is_empty() && checker.table_state.waits.is_empty(),
         "a misfit or a wait was kept outside a table, so no report of it would stand"
@@ -1588,10 +1566,8 @@ pub(crate) fn check<'src>(
     let program = functions
         .into_iter()
         .collect::<Option<_>>()
-        .zip(classes)
         .filter(|_| !failed)
-        .map(|(functions, classes)| tir::Program {
-            classes,
+        .map(|functions| tir::Program {
             structs,
             enums,
             functions,
@@ -1656,27 +1632,6 @@ fn error_spans(diagnostics: &[Diagnostic]) -> Vec<Span> {
 fn starts_in(spans: &[Span], span: Span) -> bool {
     let first = spans.partition_point(|s| s.start() < span.start());
     spans.get(first).is_some_and(|s| s.start() < span.end())
-}
-
-/// The class, unless a field's type is `Error`.
-fn lower_class(class: &ClassInfo) -> Option<tir::Class> {
-    let fields = class
-        .fields
-        .iter()
-        .map(|f| {
-            Some(tir::Field {
-                name: f.name.name.to_string(),
-                ty: f.ty?,
-                mutable: f.mutable,
-            })
-        })
-        .collect::<Option<_>>()?;
-    Some(tir::Class {
-        name: class.name.name.to_string(),
-        span: class.name.span,
-        type_params: class.type_params.iter().map(Symbol::to_string).collect(),
-        fields,
-    })
 }
 
 /// The type of a checked expression; `None` is `Error`.
@@ -1745,7 +1700,6 @@ impl<'src> Checker<'src> {
             names: NameMaps::default(),
             prelude_functions: FxHashSet::default(),
             signatures: Vec::new(),
-            classes: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
             interfaces: Vec::new(),
@@ -1790,7 +1744,6 @@ impl<'src> Checker<'src> {
             open: conformance::Open::default(),
             unbuilt: Vec::new(),
             marked: Vec::new(),
-            growing_classes: Vec::new(),
             holds_assoc: false,
             failed_block: None,
             lowered_enums: Vec::new(),
@@ -1847,10 +1800,6 @@ impl<'src> Checker<'src> {
     /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
     /// value of a constant call it. No other code takes the table, and each of them has its own
     /// variables.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "table teardown and deferred diagnostics read together in one place"
-    )]
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_state = std::mem::take(&mut self.table_state);
@@ -1889,7 +1838,6 @@ impl<'src> Checker<'src> {
         let mut table = std::mem::replace(&mut self.table, outer);
         let unused_batches = std::mem::take(&mut self.table_state.unused_values);
         let deferred_prints = std::mem::take(&mut self.table_state.deferred_prints);
-        let deferred_fills = std::mem::take(&mut self.table_state.deferred_fills);
         let deferred_formats = std::mem::take(&mut self.table_state.deferred_formats);
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
@@ -1912,8 +1860,9 @@ impl<'src> Checker<'src> {
                 });
             }
             if !deferred_ops.is_empty() {
-                self.finish_deferred_ops(&table, deferred_ops, |walk| {
-                    result.each_root_mut(&mut |e| walk(e));
+                self.finish_deferred_ops(&table, deferred_ops, |walk_expr, walk_stmt| {
+                    result.each_root_mut(&mut |e| walk_expr(e));
+                    result.each_stmt_mut(&mut |s| walk_stmt(s));
                 });
             }
             for batch in unused_batches {
@@ -1926,12 +1875,6 @@ impl<'src> Checker<'src> {
                     && !table.reported_open(ty)
                 {
                     self.warn(DiagnosticKind::PrintsOptional { value, at });
-                }
-            }
-            for (ty, at) in deferred_fills {
-                let resolved = self.normalize_concrete(table.default_open(ty));
-                if !table.reported_open(ty) {
-                    let _reported = self.check_same_object(resolved, at);
                 }
             }
             debug_assert!(
@@ -2109,10 +2052,11 @@ impl Checker<'_> {
         items: &[&'a ast::Item],
         user_items: usize,
         broken: &[ast::Broken],
-    ) -> Vec<(&'a ast::Function, SelfType)> {
+    ) -> (Vec<(&'a ast::Function, SelfType)>, bool) {
         self.collect_names(items, user_items, broken);
-        self.resolve_aliases();
         self.lang = self.language_interfaces();
+        self.mark_no_copy_structs(items);
+        self.resolve_aliases();
         self.interface_signatures(items);
         let declared = self.collect_signatures(items);
         // The first queries for a generated conformance come before the bodies, in
@@ -2120,16 +2064,14 @@ impl Checker<'_> {
         // grow, and those no value can be built of. Each has its own error, which stands alone.
         // The enums that grow are marked in `conformances`, once the choices of the associated
         // types are recorded, which a growth through an associated type needs.
-        let cyclic = self.never_constructed();
-        self.unbuilt = self.never_built(&cyclic);
-        // The enums, then the structs.
-        self.marked = self.unbuilt[self.classes.len()..].to_vec();
-        self.growing_classes = vec![false; self.classes.len()];
+        self.unbuilt = self.never_built();
+        self.marked = self.unbuilt.clone();
         self.read_declared_bounds();
+        self.holds_table = self.holds_table();
         self.conformances(items);
         self.collect_ambiguous_methods();
-        self.normalize_declarations();
-        declared
+        let normalized = self.normalize_declarations();
+        (declared, normalized)
     }
 
     /// Collects every method name that two or more interfaces or conformances can answer.
@@ -2178,8 +2120,9 @@ impl Checker<'_> {
         }
     }
 
-    /// The language interfaces: the prelude's `Display`, `Eq`, `Ord` and `AnyObject`. A prelude
-    /// that lacks one is the compiler's fault: `prelude_program` puts them in every prelude.
+    /// The language interfaces: the prelude's `Display`, `Eq`, `Ord` and `NoCopy`. A
+    /// prelude that lacks one is the compiler's fault: `prelude_program` puts them in every
+    /// prelude.
     fn language_interfaces(&self) -> tir::LangInterfaces {
         let find = |name: &str| {
             let at = (self.interfaces.iter())
@@ -2190,7 +2133,43 @@ impl Checker<'_> {
             display: find("Display"),
             eq: find("Eq"),
             ord: find("Ord"),
-            any_object: find("AnyObject"),
+            no_copy: find("NoCopy"),
+        }
+    }
+
+    /// Whether `interface` is the language interface `NoCopy`. Checks the declaration name and
+    /// prelude origin so unit tests that skip `language_interfaces()` do not match user id 0.
+    pub(super) fn is_no_copy(&self, interface: tir::InterfaceId) -> bool {
+        interface == self.lang.no_copy
+            && self.interfaces.get(interface.0).is_some_and(|info| {
+                info.name.span.in_prelude() && info.name.name.as_str() == "NoCopy"
+            })
+    }
+
+    /// Marks every struct whose conformance list names `NoCopy`, unless a type parameter of that
+    /// struct shadows the name. Running this before `collect_signatures` lets out-of-order
+    /// `extend S: NoCopy` diagnostics know whether `S` already carries the mark.
+    fn mark_no_copy_structs(&mut self, items: &[&ast::Item]) {
+        let mut next = 0;
+        for item in items {
+            let ast::Item::Struct(s) = item else {
+                continue;
+            };
+            let id = next;
+            next += 1;
+            let shadowed = s
+                .type_params
+                .iter()
+                .any(|p| p.name.name.as_str() == "NoCopy");
+            if !shadowed
+                && s.conforms.iter().any(|ty| {
+                    ty.optional == 0
+                        && matches!(&ty.kind, ast::TypeKind::Name(n) if n.as_str() == "NoCopy")
+                })
+            {
+                self.structs[id].no_copy = true;
+                self.holds_table.has_no_copy_structs = true;
+            }
         }
     }
 
@@ -2207,6 +2186,9 @@ impl Checker<'_> {
                     .collect(),
                 inherits: (info.inherits.iter())
                     .map(|bound| (bound.interface, bound.args))
+                    .collect(),
+                move_params: (info.requirements.iter())
+                    .map(|requirement| requirement.modes.iter().map(|m| m.is_move()).collect())
                     .collect(),
             })
             .collect()
@@ -2268,25 +2250,6 @@ impl Checker<'_> {
                 self.take_broken(&mut waiting, Some(name.span.start()), &mut first);
             }
             match item {
-                ast::Item::Class(class) => {
-                    self.attributes(&class.attrs, Target::Class, &class.name);
-                    let type_params = self.type_params(&[], &class.type_params);
-                    let id = tir::ClassId(self.classes.len());
-                    let bounded = class.type_params.iter().any(|p| !p.bounds.is_empty());
-                    self.classes
-                        .push(ClassInfo::new(class.name.clone(), type_params, bounded));
-                    let name = &class.name;
-                    if !self.built_in(name)
-                        && self.first_callable(&mut first, &mut rejected, Definition::Class, name)
-                    {
-                        self.names.add_class(name.name, id);
-                    }
-                    next_function += class
-                        .members
-                        .iter()
-                        .filter(|m| matches!(m, ast::Member::Method(_)))
-                        .count();
-                }
                 ast::Item::Struct(s) => {
                     next_function += self.collect_struct(s, &mut first, &mut rejected);
                 }
@@ -2582,29 +2545,28 @@ impl Checker<'_> {
         Some(self.error(defined_twice(kind, name, first)))
     }
 
-    /// How many classes, enums and functions are declared so far, `functions` being the count of
+    /// How many enums, structs and functions are declared so far, `functions` being the count of
     /// functions.
     fn item_counts(&self, functions: usize) -> tir::ItemCounts {
         tir::ItemCounts {
-            classes: self.classes.len(),
+            structs: self.structs.len(),
             enums: self.enums.len(),
             funcs: functions,
         }
     }
 
-    /// Pass 2: each class's fields, each enum's variants and every signature, in `FuncId`
-    /// order. Returns each function with the type of a method's `self`. A class's fields and
+    /// Pass 2: each struct's fields, each enum's variants and every signature, in `FuncId`
+    /// order. Returns each function with the type of a method's `self`. A struct's fields and
     /// methods share a namespace.
     fn collect_signatures<'a>(
         &mut self,
         items: &[&'a ast::Item],
     ) -> Vec<(&'a ast::Function, SelfType)> {
         let mut declared = Vec::new();
-        let mut next_class = 0;
         let mut next_enum = 0;
         let mut next_struct = 0;
         for item in items {
-            let class = match item {
+            match item {
                 ast::Item::Function(f) => {
                     self.signature(
                         f,
@@ -2614,34 +2576,22 @@ impl Checker<'_> {
                         Target::Function,
                     );
                     declared.push((f, SelfType::Absent));
-                    continue;
                 }
-                ast::Item::Class(class) => class,
                 ast::Item::Enum(e) => {
                     self.enum_signatures(e, tir::EnumId(next_enum), &mut declared);
                     next_enum += 1;
-                    continue;
                 }
                 ast::Item::Extend(extend) => {
                     self.extend_signatures(extend, &mut declared);
-                    continue;
                 }
                 ast::Item::Struct(s) => {
                     let id = tir::StructId(next_struct);
                     next_struct += 1;
                     let decl = HolderDecl::of_struct(s);
                     self.holder_signatures(Holder::Struct(id), decl, &mut declared);
-                    continue;
                 }
-                ast::Item::Const(_) | ast::Item::Alias(_) | ast::Item::Interface(_) => continue,
-            };
-            let id = tir::ClassId(next_class);
-            next_class += 1;
-            self.holder_signatures(
-                Holder::Class(id),
-                HolderDecl::of_class(class),
-                &mut declared,
-            );
+                ast::Item::Const(_) | ast::Item::Alias(_) | ast::Item::Interface(_) => {}
+            }
         }
         declared
     }
@@ -2658,15 +2608,19 @@ impl Checker<'_> {
         let owner_name = decl.name.name.as_str();
         let owner = self.holder_info(holder).type_params.clone();
         let receiver = Type::intern(match holder {
-            Holder::Class(id) => TypeKind::Class(id, own_args(&owner)),
             Holder::Struct(id) => TypeKind::Struct(id, own_args(&owner)),
             Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
-                unreachable!("`collect_signatures` should pass only a class or a struct")
+                unreachable!("`collect_signatures` should pass only a struct")
             }
         });
         self.body.self_type = SelfType::Known(receiver);
         self.body.set_type_params(&owner);
-        let bounds = self.declare_bounds(0, Vec::new(), decl.type_params);
+        let bounds = self.declare_bounds(
+            0,
+            Vec::new(),
+            decl.type_params,
+            interface::NoCopySite::Allowed,
+        );
         if self.holder_info(holder).bounded {
             self.holder_info(holder).bounds = bounds;
         }
@@ -2678,12 +2632,7 @@ impl Checker<'_> {
         for member in decl.members {
             match member {
                 ast::Member::Field(field) => {
-                    let target = if matches!(holder, Holder::Class(_)) {
-                        Target::ClassField
-                    } else {
-                        Target::Field
-                    };
-                    self.attributes(&field.attrs, target, &field.name);
+                    self.attributes(&field.attrs, Target::Field, &field.name);
                     // The parameters stay in scope from one field to the next, and a method takes
                     // them out.
                     if !scoped {
@@ -2703,11 +2652,8 @@ impl Checker<'_> {
                         let at = self.holder_info(holder).fields.len();
                         let slot = match holder {
                             Holder::Struct(id) => Slot::StructField(id, at),
-                            Holder::Class(id) => Slot::Field(id, at),
                             Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
-                                unreachable!(
-                                    "`collect_signatures` should pass only a class or a struct"
-                                )
+                                unreachable!("`collect_signatures` should pass only a struct")
                             }
                         };
                         self.keep_at(queued, slot);
@@ -2722,8 +2668,6 @@ impl Checker<'_> {
                             inner,
                             ty,
                             shown,
-                            // A struct field changes as its holder does.
-                            mutable: field.mutable && matches!(holder, Holder::Class(_)),
                         });
                     }
                 }
@@ -2741,12 +2685,7 @@ impl Checker<'_> {
                     }
                     let name = format!("{owner_name}.{}", method.name.name);
                     let bounds = self.holder_info(holder).bounds.clone();
-                    let target = if matches!(holder, Holder::Class(_)) {
-                        Target::ClassMethod
-                    } else {
-                        Target::Method
-                    };
-                    self.signature(method, name, decl.type_params, bounds, target);
+                    self.signature(method, name, decl.type_params, bounds, Target::Method);
                     declared.push((method, SelfType::Known(receiver)));
                 }
             }
@@ -2763,10 +2702,9 @@ impl Checker<'_> {
     /// The table entry of the class or struct `holder`.
     pub(super) fn holder_info(&mut self, holder: Holder) -> &mut ClassInfo {
         match holder {
-            Holder::Class(id) => &mut self.classes[id.0],
             Holder::Struct(id) => &mut self.structs[id.0],
             Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
-                unreachable!("`collect_signatures` should pass only a class or a struct")
+                unreachable!("`collect_signatures` should pass only a struct")
             }
         }
     }
@@ -2784,7 +2722,12 @@ impl Checker<'_> {
         let facts = self.attributes(&f.attrs, target, &f.name);
         let type_params = self.type_params(owner, &f.type_params);
         self.body.set_type_scope(&type_params, owner_bounds);
-        let bounds = self.declare_bounds(owner.len(), Vec::new(), &f.type_params);
+        let bounds = self.declare_bounds(
+            owner.len(),
+            Vec::new(),
+            &f.type_params,
+            interface::NoCopySite::Allowed,
+        );
         let func = tir::FuncId(self.signatures.len());
         // A mismatch shows an alias as written only where the type is the declaration's own: it
         // names no type parameter, which a call can give another type.
@@ -2811,10 +2754,11 @@ impl Checker<'_> {
         self.keep_at(from..self.queued(), Slot::Ret(func));
         let anys = self.signature_anys.take().unwrap_or_default();
         self.body.clear_type_params();
-        // A class method's `mut self` is E0018, and its `self` stays a value.
-        let self_mut = f.mut_self.is_some()
-            && !matches!(self.body.self_type, SelfType::Known(ty) if matches!(ty.kind(), TypeKind::Class(..)));
-        if self_mut {
+        let self_mode = f
+            .mut_self
+            .as_ref()
+            .map_or(ast::ParamMode::Plain, |m| m.mode);
+        if self_mode.is_mut() {
             self.mut_self_names.insert(f.name.name);
         }
         self.signatures.push(Signature {
@@ -2823,8 +2767,8 @@ impl Checker<'_> {
             own: f.type_params.len(),
             bounds,
             params,
-            muts: f.params.iter().map(|p| p.mutable).collect(),
-            self_mut,
+            modes: f.params.iter().map(|p| p.mode).collect(),
+            self_mode,
             self_span: f.self_param,
             param_names: f.params.iter().map(|p| p.name.clone()).collect(),
             ret,
@@ -2839,69 +2783,6 @@ impl Checker<'_> {
             extension: None,
             facts,
         });
-    }
-
-    /// Reports each strongly connected component of non-optional class fields once
-    /// (overlapping cycles share one error), on the component's first class in source order,
-    /// at its first field into the component: no first object of such a class can exist.
-    /// Returns, by `ClassId`, whether each class is on such a cycle.
-    fn never_constructed(&mut self) -> Vec<bool> {
-        let edges: Vec<Vec<usize>> = self
-            .classes
-            .iter()
-            .map(|class| {
-                class
-                    .fields
-                    .iter()
-                    .filter_map(|f| {
-                        #[cfg(test)]
-                        FIELD_READS.set(FIELD_READS.get() + 1);
-                        match f.ty.map(Type::kind) {
-                            Some(TypeKind::Class(d, _)) => Some(d.0),
-                            _ => None,
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
-        let component = crate::graph::components(&edges);
-        let mut size = vec![0; edges.len()];
-        for &k in &component {
-            size[k] += 1;
-        }
-        let cyclic: Vec<bool> = (0..edges.len())
-            .map(|c| size[component[c]] > 1 || edges[c].contains(&c))
-            .collect();
-        let mut reported = vec![false; edges.len()];
-        let mut reports = Vec::new();
-        for (c, class) in self.classes.iter().enumerate() {
-            if !cyclic[c] || std::mem::replace(&mut reported[component[c]], true) {
-                continue;
-            }
-            let (field, target) = class
-                .fields
-                .iter()
-                .find_map(|f| match f.ty.map(Type::kind) {
-                    Some(TypeKind::Class(d, _)) if component[d.0] == component[c] => Some((f, d)),
-                    _ => None,
-                })
-                .expect(
-                    "a class on a reference cycle should have a field that leads into the cycle",
-                );
-            reports.push(DiagnosticKind::NeverConstructed {
-                name: class.name.name.to_string(),
-                at: field.name.span,
-                cause: Unbuilt::Field {
-                    field: field.name.name.to_string(),
-                    target: self.classes[target.0].name.name.to_string(),
-                    ty: field.ty_span,
-                },
-            });
-        }
-        for report in reports {
-            self.error(report);
-        }
-        cyclic
     }
 
     /// Reports a missing `main`, or one that takes anything but nothing or one `[string]`, or
@@ -3035,19 +2916,8 @@ impl Checker<'_> {
                 None
             }
             Resolved::BuiltinType(named) => plain(self, named),
-            Resolved::Item(ItemId::Class(id)) => {
-                self.reaches_prelude(id.0 >= self.prelude.classes, ident().span);
-                let list = if args.is_empty() && self.classes[id.0].type_params.is_empty() {
-                    TypeArgs::NONE
-                } else {
-                    let declared = self.classes[id.0].type_params.clone();
-                    self.type_args(&ident(), &declared, args, angles).ok()?
-                };
-                let ty = Type::intern(TypeKind::Class(id, list));
-                self.bounded(self.classes[id.0].bounded, ty, args)
-                    .then_some(ty)
-            }
             Resolved::Item(ItemId::Struct(id)) => {
+                self.reaches_prelude(id.0 >= self.prelude.structs, ident().span);
                 self.note_struct_named(id, ty, ident().span);
                 let list = if args.is_empty() && self.structs[id.0].type_params.is_empty() {
                     TypeArgs::NONE
@@ -3100,17 +2970,27 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the applied type `ty` meets the bounds of its class or enum, which is `bounded` when
-    /// its declaration writes one, and `written` are its arguments as written.
+    /// Whether any type visible here can be move-only (a `NoCopy` struct exists or a `<T: NoCopy>`
+    /// parameter is in scope).
+    pub(super) fn may_have_move_only(&self) -> bool {
+        self.holds_table.has_no_copy_structs || self.body.bounds.iter().any(|b| b.no_copy)
+    }
+
+    /// Whether the applied type `ty` meets the bounds of its class, struct or enum, including
+    /// implicit copy requirements on plain type parameters. `written` are its arguments as written.
     fn bounded(&mut self, bounded: bool, ty: Type, written: &[ast::TypeExpr]) -> bool {
-        if !bounded {
+        if written.is_empty() {
             return true;
         }
-        // In an alias body, a type that names a parameter waits for each use of the alias.
+        // In an alias body, a type that names a parameter waits for each use of the alias, even
+        // when the program declares no `NoCopy` struct.
         if self.body.alias.is_some() && ty.has_param() {
             return self
                 .make_check(UseCheck::Applied(ty), Span::new(0, 0))
                 .is_ok();
+        }
+        if !bounded && !self.may_have_move_only() {
+            return true;
         }
         (self.check_applied(ty, written.iter().map(|arg| arg.span).collect())).is_ok()
     }
@@ -3151,13 +3031,14 @@ impl Checker<'_> {
         // The parameters of a method's owner: its class's, or its `extend` block's.
         let owner_params = sig.type_params.len() - sig.own;
         let ret_shown = sig.ret_shown.clone();
-        let self_mut = sig.self_mut;
+        let self_mode = sig.self_mode;
+        let param_modes = sig.modes.clone();
         let mut fresh = Body {
             owner: Some(Owner::Func(id)),
             ret,
             ret_shown,
             self_type: owner.map_or(SelfType::Absent, SelfType::Known),
-            self_mut,
+            self_mode,
             ..Body::default()
         };
         fresh.assoc = self.assoc_scope(id, owner);
@@ -3190,15 +3071,17 @@ impl Checker<'_> {
                 c.body.locals.push(tir::Local {
                     name: Some("self".into()),
                     ty,
-                    mutable: self_mut,
+                    mutable: self_mode.is_mut(),
                 });
                 tir::LocalId(0)
             });
             params = receiver
                 .into_iter()
                 .chain(f.params.iter().zip(param_types).map(|(p, ty)| {
-                    if p.mutable {
+                    if p.mode.is_mut() {
                         c.declare_mut_param(&p.name, ty)
+                    } else if p.mode.is_move() {
+                        c.declare(&p.name, ty, BindingKind::MoveParam, None)
                     } else {
                         c.declare(&p.name, ty, BindingKind::Param, None)
                     }
@@ -3321,7 +3204,18 @@ impl Checker<'_> {
             ret.and_then(|_| body.ok())
         });
         let type_params = state.type_params.iter().map(Symbol::to_string).collect();
-        Some(tir::Function {
+        let body = body?;
+        let needs_move_check = self_mode.is_move()
+            || param_modes.iter().any(|m| m.is_move())
+            || self.holds_table.has_no_copy_structs
+            || state.bounds.iter().any(|b| b.no_copy)
+            || tir::block_has_move(&body);
+        let mut move_params = Vec::with_capacity(params.len());
+        if owner.is_some() {
+            move_params.push(self_mode.is_move());
+        }
+        move_params.extend(param_modes.iter().map(|m| m.is_move()));
+        let func = tir::Function {
             name,
             span: f.name.span,
             owner,
@@ -3334,25 +3228,31 @@ impl Checker<'_> {
             params,
             ret: ret?,
             locals: state.locals,
-            body: body?,
-        })
+            body,
+            needs_move_check,
+            move_params,
+        };
+        if func.needs_move_check {
+            let saved_bounds = std::mem::replace(&mut self.body.bounds, state.bounds);
+            self.check_moves(id, &func, f, &param_modes, self_mode);
+            self.body.bounds = saved_bounds;
+        }
+        Some(func)
     }
 
     /// The bounds of the type parameters of the class or enum `owner`, a method's `self`; empty
     /// for a function, and when none is bounded.
     fn owner_bounds(&self, owner: Option<Type>) -> Vec<Bounds> {
         match owner.map(Type::kind) {
-            Some(TypeKind::Class(id, _)) => self.classes[id.0].bounds.clone(),
             Some(TypeKind::Struct(id, _)) => self.structs[id.0].bounds.clone(),
             Some(TypeKind::Enum(id, _)) => self.enums[id.0].bounds.clone(),
             _ => Vec::new(),
         }
     }
 
-    /// The classes and the structs, as candidates for a name.
+    /// The structs, as candidates for a name.
     fn class_names(&self) -> impl Iterator<Item = (&str, Definition)> {
-        let classes = (self.names.class_names()).map(|class| (class.as_str(), Definition::Class));
-        classes.chain((self.names.struct_names()).map(|s| (s.as_str(), Definition::Struct)))
+        (self.names.struct_names()).map(|s| (s.as_str(), Definition::Struct))
     }
 
     /// The variant `name`, at `span`, written without its enum: `None` when a binding or an item
@@ -3368,7 +3268,6 @@ impl Checker<'_> {
             .scopes
             .iter()
             .any(|scope| scope.contains_key(&name))
-            || self.names.class(name).is_some()
             || self.names.struct_id(name).is_some()
             || self.names.function(name).is_some()
             || self.names.enum_id(name).is_some()
@@ -3514,7 +3413,6 @@ impl Checker<'_> {
     /// The declared name of a class or an enum.
     fn head(&self, head: Head) -> &'static str {
         match head {
-            Head::Class(id) => self.classes[id.0].name.name.as_str(),
             Head::Struct(id) => self.structs[id.0].name.name.as_str(),
             Head::Enum(id) => self.enums[id.0].name.name.as_str(),
             Head::Interface(id) => self.interfaces[id.0].name.name.as_str(),
@@ -3602,7 +3500,7 @@ pub(crate) fn built_in_type(name: &str) -> Option<Type> {
 /// Whether `name` is one of `lang.sisu`'s interfaces, which `Checker::language_interfaces` finds
 /// by name.
 fn is_language_interface(name: &str) -> bool {
-    matches!(name, "Display" | "Eq" | "Ord" | "AnyObject")
+    matches!(name, "Display" | "Eq" | "Ord" | "NoCopy")
 }
 
 /// Whether `name` is the second top-level item of its name that the program writes. `first` holds

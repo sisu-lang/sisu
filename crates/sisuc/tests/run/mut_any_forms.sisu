@@ -16,7 +16,7 @@ interface Bumper {
     fn bump(self, mut n: i64)
 }
 
-class Impl: Shaper, Bumper {
+struct Impl: Shaper, Bumper {
     fn two(self, mut a: [i64], mut b: [i64]) {
         a[0] = b[0] + 10
         b[0] = 7
@@ -41,8 +41,8 @@ class Impl: Shaper, Bumper {
     }
 }
 
-class Board {
-    mut cells: [i64]
+struct Board {
+    cells: [i64]
 }
 
 fn main() {
@@ -64,7 +64,7 @@ fn main() {
         print(s.total(mut ys, i))
     }
     print(ys)
-    let board = Board(cells: [3, 3])
+    let mut board = Board(cells: [3, 3])
     s.middle(1, mut board.cells, "z")
     print(board.cells)
     let mut grid = [[1], [2]]

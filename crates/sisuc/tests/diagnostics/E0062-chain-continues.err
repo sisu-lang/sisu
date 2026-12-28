@@ -4,27 +4,10 @@ error[E0062]: `self.o` may be `None`
 24 |         self.o.ys.push("a")
    |         ^^^^^^
    |
-   = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
 help: to do nothing when it is `None`, use `?.`
    |
 24 |         self.o?.ys.push("a")
    |               +
-
-error[E0001]: cannot change `ys`
-  --> E0062-chain-continues.sisu:24:9
-   |
-24 |         self.o.ys.push("a")
-   |         ^^^^^^^^^ `push` changes `ys`
-   |
-  ::: E0062-chain-continues.sisu:7:5
-   |
- 7 |     ys: [i64]
-   |     -- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut ys: [i64]
-   |     +++
 
 error[E0062]: `self.o` may be `None`
   --> E0062-chain-continues.sisu:28:25
@@ -43,8 +26,6 @@ error[E0062]: `c` may be `None`
    |
 59 |     c.ns[0].ys.push("a")
    |     ^
-   |
-   = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `c` may be `None`
   --> E0062-chain-continues.sisu:63:5
@@ -52,8 +33,7 @@ error[E0062]: `c` may be `None`
 63 |     c.inner.ys.push("a")
    |     ^
    |
-   = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
    |
 63 |     c?.inner.ys.push("a")
    |      +
@@ -76,8 +56,7 @@ error[E0062]: `c` may be `None`
 71 |     c.inner.v = "s"
    |     ^
    |
-   = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
    |
 71 |     c?.inner.v = "s"
    |      +
@@ -88,8 +67,7 @@ error[E0062]: `c` may be `None`
 75 |     c.inner.v += "s"
    |     ^
    |
-   = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
    |
 75 |     c?.inner.v += "s"
    |      +
@@ -160,27 +138,10 @@ error[E0062]: `c` may be `None`
 99 |     c.oa.push(1)
    |     ^
    |
-   = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
 help: to do nothing when it is `None`, use `?.`
    |
 99 |     c?.oa.push(1)
    |      +
-
-error[E0001]: cannot change `oa`
-  --> E0062-chain-continues.sisu:99:5
-   |
-99 |     c.oa.push(1)
-   |     ^^^^ `push` changes `oa`
-   |
-  ::: E0062-chain-continues.sisu:17:5
-   |
-17 |     oa: [i64]?
-   |     -- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
-17 |     mut oa: [i64]?
-   |     +++
 
 error[E0062]: `c.oa` may be `None`
    --> E0062-chain-continues.sisu:103:5
@@ -193,29 +154,11 @@ help: to do nothing when it is `None`, use `?.`
 103 |     c.oa?.push(1)
     |         +
 
-error[E0001]: cannot change `oa`
-   --> E0062-chain-continues.sisu:103:5
-    |
-103 |     c.oa.push(1)
-    |     ^^^^ `push` changes `oa`
-    |
-   ::: E0062-chain-continues.sisu:17:5
-    |
- 17 |     oa: [i64]?
-    |     -- declared without `mut` here
-    |
-help: mark the field `mut`
-    |
- 17 |     mut oa: [i64]?
-    |     +++
-
 error[E0062]: `c` may be `None`
    --> E0062-chain-continues.sisu:107:14
     |
 107 |     bump(mut c.tally.count)
     |              ^
-    |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `c` may be `None`
    --> E0062-chain-continues.sisu:111:14
@@ -446,8 +389,6 @@ error[E0062]: `c` may be `None`
     |
 171 |     c.ns[0].v -= "a"
     |     ^
-    |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `c` may be `None`
    --> E0062-chain-continues.sisu:175:5
@@ -479,8 +420,7 @@ error[E0062]: `c` may be `None`
 183 |     c.inner.ys.push("a")
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 183 |     c?.inner.ys.push("a")
     |      +
@@ -502,8 +442,6 @@ error[E0062]: `c` may be `None`
     |
 191 |     c.inner.ys.push("a")
     |     ^
-    |
-    = help: peel the extra layer first: `(c ?? None)?.inner`
 
 error[E0062]: `c` may be `None`
    --> E0062-chain-continues.sisu:195:21
@@ -578,30 +516,12 @@ error[E0062]: `c?.rows` may be `None`
     |
 235 |     c?.rows[nope][0] = 1
     |     ^^^^^^^
-    |
-    = help: unwrap `c` with `if let`, `let ... else` or `?? return`
 
 error[E0062]: this value may be `None`
    --> E0062-chain-continues.sisu:235:5
     |
 235 |     c?.rows[nope][0] = 1
     |     ^^^^^^^^^^^^^
-
-error[E0001]: cannot assign to an element of `rows`
-   --> E0062-chain-continues.sisu:235:5
-    |
-235 |     c?.rows[nope][0] = 1
-    |     ^^^^^^^^^^^^^^^^^^^^
-    |
-   ::: E0062-chain-continues.sisu:219:5
-    |
-219 |     rows: [[i64]?]
-    |     ---- declared without `mut` here
-    |
-help: mark the field `mut`
-    |
-219 |     mut rows: [[i64]?]
-    |     +++
 
 error[E0033]: cannot find binding `nope`
    --> E0062-chain-continues.sisu:235:13
@@ -615,8 +535,7 @@ error[E0062]: `c` may be `None`
 239 |     c.n?.ys.push(1)
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 239 |     c?.n?.ys.push(1)
     |      +
@@ -627,8 +546,7 @@ error[E0062]: `c` may be `None`
 243 |     c.n?.v = 1
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 243 |     c?.n?.v = 1
     |      +
@@ -639,8 +557,7 @@ error[E0062]: `c` may be `None`
 247 |     c.n?.w = "a"
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 247 |     c?.n?.w = "a"
     |      +
@@ -651,8 +568,7 @@ error[E0062]: `c` may be `None`
 251 |     c.n?.w = 1
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 251 |     c?.n?.w = 1
     |      +
@@ -663,8 +579,7 @@ error[E0062]: `c` may be `None`
 255 |     c.n?.w += "a"
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 255 |     c?.n?.w += "a"
     |      +
@@ -675,8 +590,7 @@ error[E0062]: `c` may be `None`
 259 |     c.n?.mys.push("a")
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 259 |     c?.n?.mys.push("a")
     |      +
@@ -686,8 +600,6 @@ error[E0062]: `c` may be `None`
     |
 263 |     c.n?.ys[0] = 1
     |     ^
-    |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `c` may be `None`
    --> E0062-chain-continues.sisu:267:16
@@ -731,8 +643,7 @@ error[E0062]: `c` may be `None`
 279 |     c.n?.n?.w = "a"
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 279 |     c?.n?.n?.w = "a"
     |      +
@@ -743,8 +654,7 @@ error[E0062]: `c` may be `None`
 283 |     c.n?.n?.mys.push("a")
     |     ^
     |
-    = help: to use the value only when it is present, unwrap it with `if let`, `let ... else` or `?? return`
-help: if a `None` result is fine, use `?.`
+help: to do nothing when it is `None`, use `?.`
     |
 283 |     c?.n?.n?.mys.push("a")
     |      +
@@ -937,5 +847,5 @@ help: if a `None` result is fine, use `?.`
 344 |     let y = if let x = c.n { x.onn } else { c?.onn }
     |                                              +
 
-sisu: 82 errors
-sisu: for more on a code, run `sisu explain <code>`: E0001, E0033, E0062, E0137
+sisu: 78 errors
+sisu: for more on a code, run `sisu explain <code>`: E0033, E0062, E0137

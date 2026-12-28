@@ -2,7 +2,7 @@ interface Convert<T> {
     fn convert(self) -> T
 }
 
-class Node {
+struct Node {
     id: i64
 }
 

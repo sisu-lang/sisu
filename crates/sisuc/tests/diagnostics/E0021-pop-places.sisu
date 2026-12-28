@@ -1,0 +1,26 @@
+// GIVEN temporary, optional, and ranged-element array places called with `pop`
+// WHEN `sisu check` runs on them
+// THEN each E0021 and E0001 diagnostic names `pop` and never `push`
+
+struct H {
+    xs: [i64]
+}
+
+fn mk() -> H {
+    H(xs: [1, 2])
+}
+
+fn mko() -> H? {
+    None
+}
+
+fn main() {
+    let mut xs = [[1], [2], [3]]
+    let o: [i64]? = None
+    let oh: H? = None
+    let _ = mk().xs.pop()
+    let _ = mko()?.xs.pop()
+    let _ = xs[0..2][0].pop()
+    let _ = o.pop()
+    let _ = oh?.xs.pop()
+}

@@ -1,8 +1,11 @@
-class Node {
-    v: i64
+// GIVEN a bound requirement that `struct NoEq { d: any Display }` does not meet
+// WHEN `sisu check` runs on it
+// THEN it reports `E0070`
+struct Node {
+    d: any Display
 }
 fn main() {
-    let n = Node(v: 1)
+    let n = Node(d: 1)
     let nodes: [Node]? = [n]
     print(contains(nodes, n))
 }

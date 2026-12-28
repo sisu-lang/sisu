@@ -1,0 +1,85 @@
+// GIVEN a recursive struct larger than 256 bytes with a boxed optional field
+// WHEN a recursive driver keeps a copy live and updates the copy through `?.`
+// THEN the original stays unchanged and the copy updates cleanly
+// o2-calls: main bump_next 1
+struct Big {
+    a0: i64
+    a1: i64
+    a2: i64
+    a3: i64
+    a4: i64
+    a5: i64
+    a6: i64
+    a7: i64
+    a8: i64
+    a9: i64
+    a10: i64
+    a11: i64
+    a12: i64
+    a13: i64
+    a14: i64
+    a15: i64
+    a16: i64
+    a17: i64
+    a18: i64
+    a19: i64
+    a20: i64
+    a21: i64
+    a22: i64
+    a23: i64
+    a24: i64
+    a25: i64
+    a26: i64
+    a27: i64
+    a28: i64
+    a29: i64
+    a30: i64
+    a31: i64
+    a32: i64
+    s: string
+    next: Big?
+
+    fn bump(mut self) {
+        self.a0 += 1
+        self.a32 += 10
+        self.s += "!"
+    }
+
+    fn pad_sum(self) -> i64 {
+        self.a1 + self.a2 + self.a3 + self.a4 + self.a5 + self.a6 + self.a7 + self.a8 +
+            self.a9 + self.a10 + self.a11 + self.a12 + self.a13 + self.a14 + self.a15 + self.a16 +
+            self.a17 + self.a18 + self.a19 + self.a20 + self.a21 + self.a22 + self.a23 + self.a24 +
+            self.a25 + self.a26 + self.a27 + self.a28 + self.a29 + self.a30 + self.a31
+    }
+}
+
+fn make_big(v: i64, next: Big?) -> Big {
+    Big(
+        a0: v, a1: 0, a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0,
+        a8: 0, a9: 0, a10: 0, a11: 0, a12: 0, a13: 0, a14: 0, a15: 0,
+        a16: 0, a17: 0, a18: 0, a19: 0, a20: 0, a21: 0, a22: 0, a23: 0,
+        a24: 0, a25: 0, a26: 0, a27: 0, a28: 0, a29: 0, a30: 0, a31: 0,
+        a32: v, s: "hi{v}", next: next
+    )
+}
+
+fn bump_next(mut copy: Big, depth: i64) {
+    if depth > 0 {
+        bump_next(mut copy, depth - 1)
+    }
+    copy.next?.bump()
+}
+
+fn main() {
+    let depth = (read_line() ?? "").len()
+    let orig = make_big(1, make_big(2, None))
+    let mut copy = orig
+    bump_next(mut copy, depth)
+    print(orig.next?.a0 ?? 0)           // 2
+    print(orig.next?.a32 ?? 0)          // 2
+    print(orig.next?.s ?? "")           // hi2
+    print(copy.next?.a0 ?? 0)           // 3
+    print(copy.next?.a32 ?? 0)          // 12
+    print(copy.next?.s ?? "")           // hi2!
+    print(copy.next?.pad_sum() ?? 0)    // 0
+}

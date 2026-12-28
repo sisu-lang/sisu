@@ -1,4 +1,4 @@
-class Row {
+struct Row {
     items: [i64]
 }
 

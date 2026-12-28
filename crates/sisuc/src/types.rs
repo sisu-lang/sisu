@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
-use crate::tir::{ClassId, EnumId, InterfaceId, StructId};
+use crate::tir::{EnumId, InterfaceId, StructId};
 
 /// The free stack that a walk over the depth of a type keeps. rustc's `ensure_sufficient_stack`
 /// uses the same value.
@@ -41,8 +41,6 @@ pub(crate) enum TypeKind {
     String,
     Unit,
     Never,
-    /// A class, with the type arguments of a generic one (`TypeArgs::NONE` when it takes none).
-    Class(ClassId, TypeArgs),
     /// A struct, with the type arguments of a generic one (`TypeArgs::NONE` when it takes none).
     Struct(StructId, TypeArgs),
     /// An enum, with the type arguments of a generic one (`TypeArgs::NONE` when it takes none).
@@ -51,7 +49,7 @@ pub(crate) enum TypeKind {
     Param(Symbol, u32),
     /// `[T]`.
     Array(Type),
-    /// Holds `Int`, `Float`, `Bool`, `Char`, `String`, `Unit`, `Class`, `Struct`, `Enum`, `Param`,
+    /// Holds `Int`, `Float`, `Bool`, `Char`, `String`, `Unit`, `Struct`, `Enum`, `Param`,
     /// `Assoc`, `Any`, `Array` or `Infer`.
     Optional(Type),
     /// An associated type of a base: `S.Item`. It is the type at the index of the associated type
@@ -198,14 +196,10 @@ impl TypeKind {
                     args.names().deeper()
                 }
             },
-            TypeKind::Class(_, args) | TypeKind::Struct(_, args) | TypeKind::Enum(_, args)
-                if args == TypeArgs::NONE =>
-            {
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) if args == TypeArgs::NONE => {
                 Names::default()
             }
-            TypeKind::Class(_, args) | TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => {
-                args.names().deeper()
-            }
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => args.names().deeper(),
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -346,7 +340,6 @@ pub(crate) const NAME_LIMIT: usize = 256;
 /// associated type among its), which a type's text names by its head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Head {
-    Class(ClassId),
     Struct(StructId),
     Enum(EnumId),
     Interface(InterfaceId),
@@ -660,10 +653,6 @@ fn write_steps<'n>(
             }
         }
         let args = match ty.kind() {
-            TypeKind::Class(id, args) => {
-                out.push_str(head(Head::Class(id)));
-                args
-            }
             TypeKind::Struct(id, args) => {
                 out.push_str(head(Head::Struct(id)));
                 args
@@ -971,33 +960,74 @@ impl Type {
         if !self.holds_any() {
             return Vec::new();
         }
-        let (mut found, mut seen, mut stack) = (Vec::new(), FxHashSet::default(), vec![self]);
+        let (mut found, mut seen, mut stack) = (Vec::new(), FxHashSet::default(), Vec::new());
+        self.walk_parts(true, &mut seen, &mut stack, |kind| {
+            if let TypeKind::Any(interface, _) = kind
+                && !found.contains(&interface)
+            {
+                found.push(interface);
+            }
+        });
+        found
+    }
+
+    /// Visits every `StructId` and `EnumId` reached from `self`,
+    /// unwrapping arrays and optionals and walking struct and enum type arguments. Each distinct
+    /// type is visited once.
+    pub(crate) fn for_each_value_holder(
+        self,
+        seen: &mut FxHashSet<Type>,
+        stack: &mut Vec<Type>,
+        mut f: impl FnMut(Head),
+    ) {
+        self.walk_parts(false, seen, stack, |kind| {
+            if let TypeKind::Struct(id, _) = kind {
+                f(Head::Struct(id));
+            } else if let TypeKind::Enum(id, _) = kind {
+                f(Head::Enum(id));
+            }
+        });
+    }
+
+    /// Shared iterative descent over `self`: when `any_only` is true, skips subtrees without
+    /// `any` and enters associated types; otherwise skips `any` and associated types.
+    fn walk_parts(
+        self,
+        any_only: bool,
+        seen: &mut FxHashSet<Type>,
+        stack: &mut Vec<Type>,
+        mut visit: impl FnMut(TypeKind),
+    ) {
+        seen.clear();
+        stack.clear();
+        stack.push(self);
         while let Some(ty) = stack.pop() {
             let Entry {
                 kind,
                 names,
                 without_optionals,
             } = ty.entry();
-            if !names.any || !seen.insert(ty) {
+            if (any_only && !names.any) || !seen.insert(ty) {
                 continue;
             }
             match kind {
                 TypeKind::Array(inner) => stack.push(inner),
                 TypeKind::Optional(_) => stack.push(without_optionals),
-                TypeKind::Assoc(base, _, args, _) => {
+                TypeKind::Assoc(base, _, args, _) if any_only => {
                     stack.push(base);
                     stack.extend(args.get());
                 }
-                TypeKind::Class(_, args) | TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => {
+                TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => {
+                    visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Any(interface, args) => {
-                    if !found.contains(&interface) {
-                        found.push(interface);
-                    }
+                TypeKind::Any(_, args) if any_only => {
+                    visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Int(_)
+                TypeKind::Assoc(..)
+                | TypeKind::Any(..)
+                | TypeKind::Int(_)
                 | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
@@ -1008,6 +1038,23 @@ impl Type {
                 | TypeKind::Param(..) => {}
             }
         }
+    }
+
+    /// Whether this monomorphized type is move-only, walking through `Array`, `Optional`,
+    /// structs, and enums without entering classes, `any`, or associated types.
+    pub(crate) fn is_move_only(
+        self,
+        struct_move_only: impl Fn(StructId) -> bool,
+        enum_move_only: impl Fn(EnumId) -> bool,
+    ) -> bool {
+        let mut found = false;
+        self.walk_parts(false, &mut FxHashSet::default(), &mut Vec::new(), |kind| {
+            if let TypeKind::Struct(id, _) = kind {
+                found |= struct_move_only(id);
+            } else if let TypeKind::Enum(id, _) = kind {
+                found |= enum_move_only(id);
+            }
+        });
         found
     }
 
@@ -1150,9 +1197,6 @@ impl Type {
             TypeKind::Param(_, i) => args[i as usize],
             TypeKind::Array(element) => Type::array(element.subst_in(args, memo)),
             TypeKind::Optional(payload) => Type::optional(payload.subst_in(args, memo)),
-            TypeKind::Class(id, list) => {
-                Type::intern(TypeKind::Class(id, list.subst_in(args, memo)))
-            }
             TypeKind::Struct(id, list) => {
                 Type::intern(TypeKind::Struct(id, list.subst_in(args, memo)))
             }
@@ -1205,17 +1249,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn equal_structures_share_a_handle() {
+    fn equal_structures_should_share_a_handle() {
         let a = Type::array(Type::optional(Type::I64));
         assert_eq!(a, Type::array(Type::optional(Type::I64)));
         assert_ne!(a, Type::optional(Type::array(Type::I64)));
         assert_ne!(Type::array(Type::I64), Type::array(Type::U8));
         assert_ne!(Type::optional(Type::I64), Type::optional(Type::U8));
-        let class = |n| Type::intern(TypeKind::Class(ClassId(n), TypeArgs::NONE));
-        assert_eq!(class(0), class(0));
-        assert_ne!(class(0), class(1));
+        let s = |n| Type::intern(TypeKind::Struct(StructId(n), TypeArgs::NONE));
+        assert_eq!(s(0), s(0));
+        assert_ne!(s(0), s(1));
         assert_ne!(
-            class(0),
+            s(0),
             Type::intern(TypeKind::Enum(EnumId(0), TypeArgs::NONE))
         );
         assert_eq!(a.kind(), TypeKind::Array(Type::optional(Type::I64)));
@@ -1233,19 +1277,19 @@ mod tests {
         assert_eq!(one.get(), &[Type::I64]);
         // Kept so that a failing test's message names the types, not a table index.
         assert_eq!(format!("{pair:?}"), "[Int(I64), String]");
-        let stack = |args| Type::intern(TypeKind::Class(ClassId(0), args));
+        let stack = |args| Type::intern(TypeKind::Struct(StructId(0), args));
         assert_ne!(stack(pair), stack(TypeArgs::NONE));
     }
 
-    /// `t_0 = leaf` and `t_{i+1} = P<t_i, t_i>` over one class `P`: `depth + 1` interned types
+    /// `t_0 = leaf` and `t_{i+1} = P<t_i, t_i>` over one struct `P`: `depth + 1` interned types
     /// whose text, written whole, doubles at each level.
     fn doubled(leaf: Type, depth: usize) -> Type {
         (0..depth).fold(leaf, |t, _| {
-            Type::intern(TypeKind::Class(ClassId(0), TypeArgs::intern(&[t, t])))
+            Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&[t, t])))
         })
     }
 
-    /// The text of `ty`, each class named `P`, and whether it was cut.
+    /// The text of `ty`, each struct named `P`, and whether it was cut.
     fn text(ty: Type) -> (String, bool) {
         let mut out = String::new();
         let cut = write_type(&mut out, ty, |_| "P");
@@ -1309,15 +1353,15 @@ mod tests {
         let named = |ty| {
             let mut out = String::new();
             let cut = write_type(&mut out, ty, |head| match head {
-                Head::Class(_) => &long,
+                Head::Struct(_) => &long,
                 Head::Assoc(_, k) => ["B", "C"][k as usize],
-                Head::Enum(_) | Head::Interface(_) | Head::Struct(_) => {
-                    unreachable!("the type holds no enum and no struct")
+                Head::Enum(_) | Head::Interface(_) => {
+                    unreachable!("the type holds no enum and no interface")
                 }
             });
             (out, cut)
         };
-        let base = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
+        let base = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
         let assoc =
             |base, k| Type::intern(TypeKind::Assoc(base, InterfaceId(0), TypeArgs::NONE, k));
         let (text, cut) = named(Type::array(assoc(base, 0)));
@@ -1332,7 +1376,7 @@ mod tests {
     fn steps_held_should_stay_within_the_text_when_a_list_is_wide() {
         let wide = TypeArgs::intern(&vec![Type::I64; 100_000]);
         HELD.set(0);
-        let (text, cut) = text(Type::intern(TypeKind::Class(ClassId(0), wide)));
+        let (text, cut) = text(Type::intern(TypeKind::Struct(StructId(0), wide)));
         assert!(cut && text.len() <= NAME_LIMIT + 64, "{text}");
         assert!(HELD.get() <= text.len(), "{} steps for {text}", HELD.get());
     }
@@ -1364,14 +1408,14 @@ mod tests {
         let args = |ty| TypeArgs::intern(&[ty]);
         let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
         let assoc = |base, args| Type::intern(TypeKind::Assoc(base, InterfaceId(0), args, 0));
-        let class = |ty| Type::intern(TypeKind::Class(ClassId(0), args(ty)));
+        let s = |ty| Type::intern(TypeKind::Struct(StructId(0), args(ty)));
         for (name, ty, want) in [
             ("i64", Type::I64, false),
             ("i64?", optional, true),
             ("[i64?]", Type::array(optional), true),
             ("[i64]", Type::array(Type::I64), false),
-            ("class of i64?", class(optional), true),
-            ("class of i64", class(Type::I64), false),
+            ("struct of i64?", s(optional), true),
+            ("struct of i64", s(Type::I64), false),
             (
                 "enum of i64?",
                 Type::intern(TypeKind::Enum(EnumId(0), args(optional))),
@@ -1401,8 +1445,8 @@ mod tests {
         let hole = Type::intern(TypeKind::Param(Symbol::intern("_"), HOLE_INDEX));
         let rejected = Type::intern(TypeKind::Param(Symbol::intern("_"), REJECTED_INDEX));
         let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
-        let mixed = Type::intern(TypeKind::Class(
-            ClassId(0),
+        let mixed = Type::intern(TypeKind::Struct(
+            StructId(0),
             TypeArgs::intern(&[hole, Type::array(rejected)]),
         ));
         NAMED.set(0);
@@ -1465,18 +1509,18 @@ mod tests {
     fn anys_should_give_an_interface_once() {
         let any = |args| Type::intern(TypeKind::Any(InterfaceId(7), TypeArgs::intern(&[args])));
         let pair = TypeArgs::intern(&[any(Type::I64), any(Type::BOOL)]);
-        let class = Type::intern(TypeKind::Class(ClassId(0), pair));
-        assert_eq!(class.anys(), [InterfaceId(7)]);
+        let s = Type::intern(TypeKind::Struct(StructId(0), pair));
+        assert_eq!(s.anys(), [InterfaceId(7)]);
     }
 
-    /// An `any` type is found inside an array, an optional, the arguments of a class, an enum and
-    /// another `any` type, and an associated type, and nowhere else.
+    /// An `any` type is found inside arrays, optionals, structs, enums, `any` types and
+    /// associated types. It is found nowhere else.
     #[test]
     fn anys_should_find_each_interface_inside_a_type() {
         let any = |i, args| Type::intern(TypeKind::Any(InterfaceId(i), args));
         let inner = any(1, TypeArgs::NONE);
         let outer = any(2, TypeArgs::intern(&[Type::optional(inner)]));
-        let class = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::intern(&[outer])));
+        let s = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&[outer])));
         let assoc = Type::intern(TypeKind::Assoc(
             Type::intern(TypeKind::Enum(
                 EnumId(0),
@@ -1486,15 +1530,18 @@ mod tests {
             TypeArgs::intern(&[any(6, TypeArgs::NONE)]),
             0,
         ));
-        let mut found = Type::array(class).anys();
+        let mut found = Type::array(s).anys();
         found.sort_unstable_by_key(|i| i.0);
         assert_eq!(found, [InterfaceId(1), InterfaceId(2)]);
-        assert!(Type::array(class).holds_any());
+        assert!(Type::array(s).holds_any());
         let mut found = assoc.anys();
         found.sort_unstable_by_key(|i| i.0);
         assert_eq!(found, [InterfaceId(4), InterfaceId(6)]);
         assert!(assoc.holds_any());
-        let plain = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::intern(&[Type::I64])));
+        let plain = Type::intern(TypeKind::Struct(
+            StructId(0),
+            TypeArgs::intern(&[Type::I64]),
+        ));
         assert!(!plain.holds_any() && plain.anys().is_empty());
     }
 
@@ -1503,7 +1550,7 @@ mod tests {
     #[test]
     fn depth_should_count_the_levels_of_a_type() {
         let class =
-            |args: &[Type]| Type::intern(TypeKind::Class(ClassId(0), TypeArgs::intern(args)));
+            |args: &[Type]| Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(args)));
         let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
         let item = |base| Type::intern(TypeKind::Assoc(base, InterfaceId(0), TypeArgs::NONE, 0));
         for (ty, depth) in [
@@ -1588,7 +1635,7 @@ mod tests {
         let t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
         let u = Type::intern(TypeKind::Param(Symbol::intern("U"), 1));
         let class =
-            |args: &[Type]| Type::intern(TypeKind::Class(ClassId(0), TypeArgs::intern(args)));
+            |args: &[Type]| Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(args)));
         let ty = Type::array(class(&[Type::optional(u), t]));
         let args = [Type::STRING, Type::array(Type::I64)];
         assert_eq!(
@@ -1644,22 +1691,22 @@ mod tests {
     }
 
     #[test]
-    fn threads_share_handles() {
+    fn threads_should_share_handles() {
         // Thread k interns the 64 structures starting at k * 8, so a per-thread table, which
         // numbers them in its own order, gives each thread different handles.
         let build = |k: usize| {
             let mut handles = vec![None; 64];
             for i in 0..64 {
                 let n = (k * 8 + i) % 64;
-                handles[n] = Some(Type::array(Type::intern(TypeKind::Class(
-                    ClassId(1000 + n),
+                handles[n] = Some(Type::array(Type::intern(TypeKind::Struct(
+                    StructId(1000 + n),
                     TypeArgs::NONE,
                 ))));
             }
             // Another thread may have interned a handle first, so this reads its kind unlocked.
             for (n, ty) in handles.iter().enumerate() {
-                let class = Type::intern(TypeKind::Class(ClassId(1000 + n), TypeArgs::NONE));
-                assert_eq!(ty.map(Type::kind), Some(TypeKind::Array(class)));
+                let s = Type::intern(TypeKind::Struct(StructId(1000 + n), TypeArgs::NONE));
+                assert_eq!(ty.map(Type::kind), Some(TypeKind::Array(s)));
             }
             handles
         };
@@ -1692,7 +1739,7 @@ mod tests {
         assert!(TypeArgs::intern(&[Type::I64, ty]).has_assoc());
         assert!(!TypeArgs::intern(&[Type::I64, param]).has_assoc());
         // Substituting the base keeps the associated type, which normalizing replaces later.
-        let class = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
+        let class = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
         let substituted = ty.subst(&[class]);
         assert_eq!(substituted, item(class, TypeArgs::NONE));
         assert!(!substituted.has_param() && substituted.has_assoc());
@@ -1752,7 +1799,7 @@ mod tests {
 
     #[test]
     fn write_args_with_should_paste_fitting_whole_names_and_fall_through_on_overflow() {
-        let leaf = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
+        let leaf = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
         let wrapped = doubled(leaf, 4);
         let mut whole_wrapped = String::new();
         assert!(!write_type(&mut whole_wrapped, wrapped, |_| "P"));
@@ -1824,7 +1871,7 @@ mod tests {
         assert!(cut, "{at_limit}");
         assert_eq!(at_limit, format!("...{}", "?".repeat(NAME_LIMIT)));
 
-        let class = |arg| Type::intern(TypeKind::Class(ClassId(0), TypeArgs::intern(&[arg])));
+        let class = |arg| Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&[arg])));
         let (uncut, cut) = text(class(nested_opt(NAME_LIMIT - 4)));
         assert!(!cut, "{uncut}");
         assert_eq!(uncut, format!("P<i64{}>", "?".repeat(NAME_LIMIT - 4)));
@@ -1863,8 +1910,8 @@ mod tests {
     #[test]
     fn popped_closers_should_not_count_toward_later_arguments() {
         let nested_opt = (0..130).fold(Type::I64, |t, _| Type::optional(t));
-        let pair = Type::intern(TypeKind::Class(
-            ClassId(0),
+        let pair = Type::intern(TypeKind::Struct(
+            StructId(0),
             TypeArgs::intern(&[nested_opt, Type::I64]),
         ));
         let (got, cut) = text(pair);
@@ -1874,7 +1921,7 @@ mod tests {
 
     #[test]
     fn write_args_with_should_not_paste_past_limit_when_closers_are_owed() {
-        let leaf = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
+        let leaf = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
         let wrapped = doubled(leaf, 4);
         let mut whole_wrapped = String::new();
         assert!(!write_type(&mut whole_wrapped, wrapped, |_| "P"));
@@ -1926,10 +1973,6 @@ mod tests {
             ("string", Type::STRING),
             ("unit", Type::UNIT),
             ("never", Type::NEVER),
-            (
-                "class",
-                Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE)),
-            ),
             (
                 "struct",
                 Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE)),

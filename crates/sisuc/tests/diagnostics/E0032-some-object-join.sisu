@@ -1,7 +1,7 @@
-class Circle {
+struct Circle {
     r: f64
 }
-class Rect {
+struct Rect {
     w: f64
 }
 fn main() {

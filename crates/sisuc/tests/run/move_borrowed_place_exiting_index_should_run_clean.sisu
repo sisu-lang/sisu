@@ -1,0 +1,71 @@
+// GIVEN arrays of move-only optionals and enums indexed by conditionally exiting expressions
+// WHEN `if let`, `match`, `let ... else`, `while let`, and `?.` borrow the element
+// THEN exiting paths diverge cleanly and non-exiting paths keep the element alive in place
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+}
+
+enum E {
+    A(File)
+    B
+}
+
+fn open(s: string) -> File { File(name: "{s}!") }
+
+fn run_if_let(flag: bool) -> i64 {
+    let opts: [File?] = [open("hello")]
+    if let Some(f) = opts[if flag { return 0 } else { 0 }] {
+        print(f.size()) // 6
+    }
+    if let Some(f2) = opts[0] {
+        print(f2.size()) // 6
+    }
+    1
+}
+
+fn run_match(flag: bool) -> i64 {
+    let es = [E.A(open("abc")), E.B]
+    match es[if flag { return 0 } else { 0 }] {
+        E.A(f) => print(f.size()) // 4
+        E.B => print(0)
+    }
+    match es[0] {
+        E.A(f) => print(f.size()) // 4
+        E.B => print(0)
+    }
+    2
+}
+
+fn run_let_else(flag: bool) -> i64 {
+    let opts: [File?] = [open("xy")]
+    let Some(f) = opts[if flag { return 0 } else { 0 }] else { return 9 }
+    print(f.size()) // 3
+    let Some(f2) = opts[0] else { return 9 }
+    print(f2.size()) // 3
+    3
+}
+
+fn run_while_let(flag: bool) -> i64 {
+    let opts: [File?] = [open("z")]
+    let mut n = 0
+    while let Some(f) = opts[if flag { return 0 } else { 0 }] {
+        n += f.size()
+        break
+    }
+    n
+}
+
+fn run_safe_chain(flag: bool) -> i64 {
+    let opts: [File?] = [open("pqrs")]
+    opts[if flag { return 0 } else { 0 }]?.size() ?? 0
+}
+
+fn main() {
+    print(run_if_let(false)) // 1
+    print(run_match(false)) // 2
+    print(run_let_else(false)) // 3
+    print(run_while_let(false)) // 2
+    print(run_safe_chain(false)) // 5
+}

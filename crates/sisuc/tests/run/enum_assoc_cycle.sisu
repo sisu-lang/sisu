@@ -11,36 +11,36 @@ interface Chain { type Next: Link }
 interface Link { type Item }
 
 // The direct shape: `E1<W1<i64>>.A` holds an `E1<W1<i64>>`.
-class W1<T>: I { type Item = E1<W1<T>> }
+struct W1<T>: I { type Item = E1<W1<T>> }
 enum E1<T: I> {
     End
     A(T.Item)
 }
 
 // A chain of associated types: `T.Next.Item`.
-class W2<T>: Chain { type Next = V2<T> }
-class V2<T>: Link { type Item = E2<W2<T>> }
+struct W2<T>: Chain { type Next = V2<T> }
+struct V2<T>: Link { type Item = E2<W2<T>> }
 enum E2<T: Chain> {
     End
     A(T.Next.Item)
 }
 
 // A ring of two instances: `E3<P3<i64, bool>>` holds `E3<P3<bool, i64>>`, and back.
-class P3<A, B>: I { type Item = E3<P3<B, A>> }
+struct P3<A, B>: I { type Item = E3<P3<B, A>> }
 enum E3<T: I> {
     End
     A(T.Item)
 }
 
 // The choice names `Self`.
-class W4<T>: I { type Item = E4<Self> }
+struct W4<T>: I { type Item = E4<Self> }
 enum E4<T: I> {
     End
     A(T.Item)
 }
 
 // The payload is optional.
-class W5<T>: I { type Item = E5<W5<T>> }
+struct W5<T>: I { type Item = E5<W5<T>> }
 enum E5<T: I> {
     End
     A(T.Item?)
@@ -51,21 +51,21 @@ enum Wrap<T> {
     N
     X(T)
 }
-class W6<T>: I { type Item = E6<W6<T>> }
+struct W6<T>: I { type Item = E6<W6<T>> }
 enum E6<T: I> {
     End
     A(Wrap<T.Item>)
 }
 
 // The choice wraps the enum.
-class W7<T>: I { type Item = Wrap<E7<W7<T>>> }
+struct W7<T>: I { type Item = Wrap<E7<W7<T>>> }
 enum E7<T: I> {
     End
     A(T.Item)
 }
 
 // Two enums: the choice names `F`, and `F` holds `E8`.
-class W8<T>: I { type Item = F8<W8<T>> }
+struct W8<T>: I { type Item = F8<W8<T>> }
 enum F8<T: I> {
     N
     B(E8<T>)

@@ -86,8 +86,7 @@ example.sisu:6:17: double(21) = 42
 
 - The line holds the file, the line and the column of the argument, the source text of the argument as written, and the value.
 - The value is laid out as `{x:#}` lays it out ([The `#` flag](strings.md#the--flag)). The layout starts at column 0, so the prefix does not count toward the 80 columns.
-- For an object, `dbg` shows the fields one level deep: `dbg(node)` shows `Node(value: 3, next: Node)`. A field that is a class shows only its text, which is its name or its own `to_string`. So `dbg` follows no reference.
-- A class with a method `to_string` shows that text instead of its fields.
+- For a struct, `dbg` shows each field. A struct with a written `to_string` shows that text instead of its fields.
 - An enum with a written `to_string` shows that text instead of its payloads.
 - The same holds inside an array, a payload or an optional.
 

@@ -1,0 +1,23 @@
+// GIVEN a struct with a string field and an optional binding
+// WHEN `if let` or `match` binds the value and a `?.` write updates the optional
+// THEN the bound value keeps its original string
+struct Item {
+    name: string
+}
+
+fn main() {
+    let mut o: Item? = Item(name: "a{1}")
+    if let Some(s) = o {
+        o?.name = "y"
+        print(s.name)                 // a1
+    }
+
+    let mut o2: Item? = Item(name: "a{1}")
+    match o2 {
+        Some(s) => {
+            o2?.name = "y"
+            print(s.name)             // a1
+        }
+        None => {}
+    }
+}

@@ -3,7 +3,7 @@ enum E {
     B(i64)
 }
 
-class P {
+struct P {
     x: i64
 }
 

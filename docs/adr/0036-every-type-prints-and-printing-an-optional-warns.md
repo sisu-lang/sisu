@@ -3,11 +3,16 @@
 Status: accepted, 2026-10-28. It builds on
 [ADR 0024](0024-optionals-nest.md), whose rule for the text of an optional
 still holds. It retires [E0060](../diagnostics/E0060.md) (milestone 8).
+Changed in part by [ADR 0046](0046-structs-replace-classes.md) (built
+2026-12-27): structs replace classes, and a `<T: NoCopy>` body has no `Display`
+without an explicit bound ([ADR 0057](0057-move-only-structs.md)).
 
 Every type but `unit` and `never` prints with `print` and `eprint`, and
-interpolates in `"{x}"`. A value prints the way the code that built it reads:
-an array prints as `[1, None]`, an enum variant as `Rect(w: 2, h: 3)`, and an
-object as its class name. A type gets this text from a generated `Display`.
+interpolates in `"{x}"`. A `<T: NoCopy>` body has no `Display` without an
+explicit `Display` bound ([ADR 0057](0057-move-only-structs.md)). A value
+prints the way the code that built it reads: an array prints as `[1, None]`,
+an enum variant as `Rect(w: 2, h: 3)`, and an object as its class name. A type
+gets this text from a generated `Display`.
 
 An optional is a special case, because the text of a missing value is the word
 `None`:

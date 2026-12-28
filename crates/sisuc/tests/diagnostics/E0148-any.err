@@ -1,4 +1,4 @@
-error[E0148]: `Circle` is a class, not an interface
+error[E0148]: `Circle` is a struct, not an interface
  --> E0148-any.sisu:6:22
   |
 6 |     let shapes: [any Circle] = []

@@ -603,13 +603,13 @@ error[E0001]: cannot assign to `n`
     /// nested types, so this test pins its text.
     #[test]
     fn a_conformance_check_that_is_too_deep_should_render_with_its_limit() {
-        let source = "class W<T> {\n    value: T\n}\n";
+        let source = "struct W<T> {\n    value: T\n}\n";
         let expected = "\
 error[E0140]: the check of `Eq` for `E0<i64>` stopped after 262144 nested types
- --> test.sisu:1:7
+ --> test.sisu:1:8
   |
-1 | class W<T> {
-  |       ^ `W` is 262144 types deep here
+1 | struct W<T> {
+  |        ^ `W` is 262144 types deep here
   |
   = help: a type that nests this deep may instantiate itself without end";
         let d: Diagnostic = DiagnosticKind::ConformanceTooDeep {
@@ -617,7 +617,7 @@ error[E0140]: the check of `Eq` for `E0<i64>` stopped after 262144 nested types
             root: "E0<i64>".to_string(),
             limit: 262_144,
             holder: "W".to_string(),
-            at: Span::new(6, 7),
+            at: Span::new(7, 8),
         }
         .into();
         assert_eq!(

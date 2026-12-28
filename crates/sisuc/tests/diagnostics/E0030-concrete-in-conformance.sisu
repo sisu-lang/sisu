@@ -3,9 +3,9 @@ interface Source {
     fn next(self) -> Item?
 }
 
-class Countdown: Source {
+struct Countdown: Source {
     type Item = i64
-    mut n: i64
+    n: i64
 
     fn next(self) -> Item? {
         None

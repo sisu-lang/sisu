@@ -1,4 +1,4 @@
-class Box<A> {
+struct Box<A> {
     value: A
 }
 

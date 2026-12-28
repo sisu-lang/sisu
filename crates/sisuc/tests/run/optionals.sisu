@@ -1,12 +1,13 @@
-// Each function is one case of scalar optionals, `?.`, `??`, `==` and `is`. Valgrind checks
-// that every object is freed exactly once on every path.
-class E: Eq {
+// GIVEN scalar and struct optionals
+// WHEN the program uses `?.`, `??`, `==`, and early returns
+// THEN each case prints the expected value. Valgrind sees each value freed once.
+struct E: Eq {
     fn eq(self, _other: Self) -> bool { true }
 }
 
-class P {
-    mut n: i64?
-    mut b: bool?
+struct P {
+    n: i64?
+    b: bool?
     e: E?
 
     fn get(self) -> i64? {
@@ -22,9 +23,9 @@ class P {
     }
 }
 
-// `Pt.eq` compares `tag`, a class declared later, so the `eq` helper of `Pt` calls a helper
+// `Pt.eq` compares `tag`, a struct declared later, so the `eq` helper of `Pt` calls a helper
 // defined after it.
-class Pt: Eq {
+struct Pt: Eq {
     x: i64
     y: i64?
     tag: Tag?
@@ -34,7 +35,7 @@ class Pt: Eq {
     }
 }
 
-class Tag: Eq {
+struct Tag: Eq {
     k: i64
     fn eq(self, other: Self) -> bool { self.k == other.k }
 }
@@ -84,8 +85,8 @@ fn loud(x: i64) -> i64 {
     x
 }
 
-// Prints `x` and returns a new object.
-fn loud_object(x: i64) -> E {
+// Prints `x` and returns a new value.
+fn loud_value(x: i64) -> E {
     print(x)
     E()
 }
@@ -99,7 +100,7 @@ fn scalar_calls() {
     print(a ?? 0)
     print(b ?? -1)
     print(c ?? 0)
-    let p = P(n: a, b: flip(true), e: None)
+    let mut p = P(n: a, b: flip(true), e: None)
     print(p.n ?? 0)
     print(p.b ?? true)
     p.n = None
@@ -118,7 +119,7 @@ fn scalar_calls() {
     }
 }
 
-// `??` runs its right side only for `None`, on scalars and objects.
+// `??` runs its right side only for `None`, on scalars and structs.
 fn coalesce() {
     let a: i64? = 5
     print(a ?? loud(100))
@@ -126,9 +127,9 @@ fn coalesce() {
     print(b ?? loud(200))
     print(b ?? b ?? 9)
     let e: E? = E()
-    let _f = e ?? loud_object(500)
+    let _f = e ?? loud_value(500)
     let g: E? = None
-    let _h = g ?? loud_object(600)
+    let _h = g ?? loud_value(600)
 }
 
 // `?.` evaluates its arguments only when the receiver holds a value.
@@ -172,26 +173,12 @@ fn equality() {
     let none: Pt? = None
     print(none == None)
     print(o == none)
-    print(p is p)
-    print(p is q)
-    print(o is q)
-    let m: Pt? = None
-    print(m is none)
 }
 
-// A class with no fields and an `eq` that says true: two objects are equal, but not the same
-// object.
-fn empty() {
-    print(E() == E())
-    print(E() is E())
-    print(E() != E())
-}
-
-// `==` and `is` interrupted by `return` after their counted left operand.
+// `==` interrupted by `return` after its left operand.
 fn spill_return(at: i64) -> i64 {
     let same = E() == if at == 1 { return 1 } else { E() }
-    let ident = E() is if at == 2 { return 2 } else { E() }
-    if same && !ident { 3 } else { 4 }
+    if same { 3 } else { 4 }
 }
 
 fn main() {
@@ -199,8 +186,6 @@ fn main() {
     coalesce()
     safe_calls()
     equality()
-    empty()
     print(spill_return(1))
-    print(spill_return(2))
     print(spill_return(0))
 }

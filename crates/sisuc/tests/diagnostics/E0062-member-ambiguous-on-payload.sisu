@@ -9,7 +9,7 @@ interface Label {
 interface Code {
     fn name(self) -> i64
 }
-class Circle {
+struct Circle {
     r: f64
 }
 extend Circle: Label {
@@ -19,7 +19,7 @@ extend Circle: Code {
     fn name(self) -> i64 { 7 }
 }
 type M<T> = T?
-class H {
+struct H {
     o: Circle?
 }
 extend H {
@@ -28,7 +28,7 @@ extend H {
         print(n)
     }
 }
-class G {
+struct G {
     fn mk<U>(self) -> [U] { [] }
 }
 extend i64 {
@@ -43,7 +43,7 @@ extend string {
 extend<T> T {
     fn same(self) -> bool { true }
 }
-class C {
+struct C {
     v: i64
 }
 

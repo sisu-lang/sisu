@@ -2,7 +2,7 @@ interface Source {
     type Item
 }
 
-class Plain: Source {
+struct Plain: Source {
     type Item = i64
 }
 

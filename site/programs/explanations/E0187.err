@@ -1,0 +1,10 @@
+error[E0187]: `File` is move-only, and this needs a copy
+ --> E0187.sisu:6:10
+  |
+6 |     keep(File())
+  |          ^^^^^^ `T` of `keep` can be copied, and `File` cannot
+  |
+  = help: write `T: NoCopy` if `keep` never copies a `T`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0187

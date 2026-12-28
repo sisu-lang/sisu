@@ -1,317 +1,303 @@
 error[E0159]: `Pair<Node>` has no `==`
-  --> E0159-blocked.sisu:35:11
+  --> E0159-blocked.sisu:38:11
    |
-35 |     print(Pair(a: Node(v: 1)) == Pair(a: Node(v: 1)))
+38 |     print(Pair(a: Node(d: 1)) == Pair(a: Node(d: 1)))
    |           ^^^^^^^^^^^^^^^^^^^ this has type `Pair<Node>`
    |
-  ::: E0159-blocked.sisu:13:11
+  ::: E0159-blocked.sisu:16:11
    |
-13 | extend<A: Eq> Pair<A>: Eq {
+16 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0159]: `Pair<Node>` has no `!=`
-  --> E0159-blocked.sisu:39:11
+  --> E0159-blocked.sisu:42:11
    |
-39 |     print(Pair(a: Node(v: 1)) != Pair(a: Node(v: 1)))
+42 |     print(Pair(a: Node(d: 1)) != Pair(a: Node(d: 1)))
    |           ^^^^^^^^^^^^^^^^^^^ this has type `Pair<Node>`
    |
-  ::: E0159-blocked.sisu:13:11
+  ::: E0159-blocked.sisu:16:11
    |
-13 | extend<A: Eq> Pair<A>: Eq {
+16 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0159]: `Pair<Node>?` has no `==`, since `Pair<Node>` has none
-  --> E0159-blocked.sisu:41:11
+  --> E0159-blocked.sisu:44:11
    |
-41 |     print(o == o)
+44 |     print(o == o)
    |           ^ this has type `Pair<Node>?`
    |
-  ::: E0159-blocked.sisu:13:11
+  ::: E0159-blocked.sisu:16:11
    |
-13 | extend<A: Eq> Pair<A>: Eq {
+16 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0159]: `Pair<Node>` has no `<`
-  --> E0159-blocked.sisu:45:11
+  --> E0159-blocked.sisu:48:11
    |
-45 |     print(Pair(a: Node(v: 1)) < Pair(a: Node(v: 1)))
+48 |     print(Pair(a: Node(d: 1)) < Pair(a: Node(d: 1)))
    |           ^^^^^^^^^^^^^^^^^^^ this has type `Pair<Node>`
    |
-  ::: E0159-blocked.sisu:19:11
+  ::: E0159-blocked.sisu:22:11
    |
-19 | extend<A: Ord> Pair<A>: Ord {
+22 | extend<A: Ord> Pair<A>: Ord {
    |           --- this conformance needs `A: Ord`
    |
    = help: make `Node` conform to `Ord`
 
 error[E0159]: `Pair<bool>` has no `<`
-  --> E0159-blocked.sisu:46:11
+  --> E0159-blocked.sisu:49:11
    |
-46 |     print(Pair(a: true) < Pair(a: true))
+49 |     print(Pair(a: true) < Pair(a: true))
    |           ^^^^^^^^^^^^^ this has type `Pair<bool>`
    |
-  ::: E0159-blocked.sisu:19:11
+  ::: E0159-blocked.sisu:22:11
    |
-19 | extend<A: Ord> Pair<A>: Ord {
+22 | extend<A: Ord> Pair<A>: Ord {
    |           --- this conformance needs `A: Ord`
 
 error[E0159]: `[Pair<Node>]` has no `==`, since `Pair<Node>` has none
-  --> E0159-blocked.sisu:50:11
+  --> E0159-blocked.sisu:53:11
    |
-50 |     print([Pair(a: Node(v: 1))] == [Pair(a: Node(v: 1))])
+53 |     print([Pair(a: Node(d: 1))] == [Pair(a: Node(d: 1))])
    |           ^^^^^^^^^^^^^^^^^^^^^ this has type `[Pair<Node>]`
    |
-  ::: E0159-blocked.sisu:13:11
+  ::: E0159-blocked.sisu:16:11
    |
-13 | extend<A: Eq> Pair<A>: Eq {
+16 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0159]: `Outer` has no `==`, since `Pair<Node>` has none
-  --> E0159-blocked.sisu:54:11
+  --> E0159-blocked.sisu:57:11
    |
-54 |     print(Outer.Has(Pair(a: Node(v: 1))) == Outer.Has(Pair(a: Node(v: 1))))
+57 |     print(Outer.Has(Pair(a: Node(d: 1))) == Outer.Has(Pair(a: Node(d: 1))))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this has type `Outer`
    |
-  ::: E0159-blocked.sisu:13:11
+  ::: E0159-blocked.sisu:16:11
    |
-13 | extend<A: Eq> Pair<A>: Eq {
+16 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0159]: `Pair<any Shape>` has no `==`
-  --> E0159-blocked.sisu:58:5
+  --> E0159-blocked.sisu:61:5
    |
-58 |     x == x || y < y
+61 |     x == x || y < y
    |     ^ this has type `Pair<any Shape>`
    |
-  ::: E0159-blocked.sisu:13:11
+  ::: E0159-blocked.sisu:16:11
    |
-13 | extend<A: Eq> Pair<A>: Eq {
+16 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
 
 error[E0159]: `Pair<bool>` has no `<`
-  --> E0159-blocked.sisu:58:15
+  --> E0159-blocked.sisu:61:15
    |
-58 |     x == x || y < y
+61 |     x == x || y < y
    |               ^ this has type `Pair<bool>`
    |
-  ::: E0159-blocked.sisu:19:11
+  ::: E0159-blocked.sisu:22:11
    |
-19 | extend<A: Ord> Pair<A>: Ord {
+22 | extend<A: Ord> Pair<A>: Ord {
    |           --- this conformance needs `A: Ord`
 
 error[E0159]: `Pair<Chain>` has no `==`
-  --> E0159-blocked.sisu:62:11
+  --> E0159-blocked.sisu:65:11
    |
-62 |     print(Pair(a: Chain.Leaf(Node(v: 1))) == Pair(a: Chain.Leaf(Node(v: 1))))
+65 |     print(Pair(a: Chain.Leaf(Node(d: 1))) == Pair(a: Chain.Leaf(Node(d: 1))))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this has type `Pair<Chain>`
    |
-  ::: E0159-blocked.sisu:13:11
+  ::: E0159-blocked.sisu:16:11
    |
-13 | extend<A: Eq> Pair<A>: Eq {
+16 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
 
 error[E0159]: `P<T>` has no `==`
-   --> E0159-blocked.sisu:100:5
+   --> E0159-blocked.sisu:103:5
     |
-100 |     x == x
+103 |     x == x
     |     ^ this has type `P<T>`
     |
-   ::: E0159-blocked.sisu:87:11
+   ::: E0159-blocked.sisu:90:11
     |
- 87 | extend<A: Conv<i64>> P<A>: Eq {
+ 90 | extend<A: Conv<i64>> P<A>: Eq {
     |           --------- this conformance needs `A: Conv<i64>`
 
 error[E0159]: `P<T>` has no `<`
-   --> E0159-blocked.sisu:104:5
+   --> E0159-blocked.sisu:107:5
     |
-104 |     x < x
+107 |     x < x
     |     ^ this has type `P<T>`
     |
-   ::: E0159-blocked.sisu:93:11
+   ::: E0159-blocked.sisu:96:11
     |
- 93 | extend<A: Conv<i64>> P<A>: Ord {
+ 96 | extend<A: Conv<i64>> P<A>: Ord {
     |           --------- this conformance needs `A: Conv<i64>`
 
 error[E0159]: `P<T>?` has no `==`, since `P<T>` has none
-   --> E0159-blocked.sisu:108:5
+   --> E0159-blocked.sisu:111:5
     |
-108 |     x == x
+111 |     x == x
     |     ^ this has type `P<T>?`
     |
-   ::: E0159-blocked.sisu:87:11
+   ::: E0159-blocked.sisu:90:11
     |
- 87 | extend<A: Conv<i64>> P<A>: Eq {
+ 90 | extend<A: Conv<i64>> P<A>: Eq {
     |           --------- this conformance needs `A: Conv<i64>`
 
 error[E0159]: `P<S.Item>` has no `==`
-   --> E0159-blocked.sisu:112:5
+   --> E0159-blocked.sisu:115:5
     |
-112 |     x == x
+115 |     x == x
     |     ^ this has type `P<S.Item>`
     |
-   ::: E0159-blocked.sisu:87:11
+   ::: E0159-blocked.sisu:90:11
     |
- 87 | extend<A: Conv<i64>> P<A>: Eq {
+ 90 | extend<A: Conv<i64>> P<A>: Eq {
     |           --------- this conformance needs `A: Conv<i64>`
 
 error[E0159]: `Two<T, bool>` has no `==`
-   --> E0159-blocked.sisu:158:5
+   --> E0159-blocked.sisu:161:5
     |
-158 |     x == x
+161 |     x == x
     |     ^ this has type `Two<T, bool>`
     |
-   ::: E0159-blocked.sisu:120:11
+   ::: E0159-blocked.sisu:123:11
     |
-120 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
+123 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0159]: `Two<T, Node>` has no `==`
-   --> E0159-blocked.sisu:162:5
+   --> E0159-blocked.sisu:165:5
     |
-162 |     x == x
+165 |     x == x
     |     ^ this has type `Two<T, Node>`
     |
-   ::: E0159-blocked.sisu:120:11
+   ::: E0159-blocked.sisu:123:11
     |
-120 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
+123 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0159]: `Two<Node, bool>` has no `==`
-   --> E0159-blocked.sisu:166:5
+   --> E0159-blocked.sisu:169:5
     |
-166 |     x == x
+169 |     x == x
     |     ^ this has type `Two<Node, bool>`
     |
-   ::: E0159-blocked.sisu:120:11
+   ::: E0159-blocked.sisu:123:11
     |
-120 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
+123 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0159]: `Two<T, U>` has no `==`
-   --> E0159-blocked.sisu:170:5
+   --> E0159-blocked.sisu:173:5
     |
-170 |     x == x
+173 |     x == x
     |     ^ this has type `Two<T, U>`
     |
-   ::: E0159-blocked.sisu:120:11
+   ::: E0159-blocked.sisu:123:11
     |
-120 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
+123 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0159]: `Two<T, T>` has no `==`
-   --> E0159-blocked.sisu:174:5
+   --> E0159-blocked.sisu:177:5
     |
-174 |     x == x
+177 |     x == x
     |     ^ this has type `Two<T, T>`
     |
-   ::: E0159-blocked.sisu:120:11
+   ::: E0159-blocked.sisu:123:11
     |
-120 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
+123 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0159]: `Q<T>` has no `==`
-   --> E0159-blocked.sisu:178:5
+   --> E0159-blocked.sisu:181:5
     |
-178 |     x == x
+181 |     x == x
     |     ^ this has type `Q<T>`
     |
-   ::: E0159-blocked.sisu:130:11
+   ::: E0159-blocked.sisu:133:11
     |
-130 | extend<A: Eq & Conv<i64>> Q<A>: Eq {
+133 | extend<A: Eq & Conv<i64>> Q<A>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0159]: `R<T>` has no `==`
-   --> E0159-blocked.sisu:182:5
+   --> E0159-blocked.sisu:185:5
     |
-182 |     x == x
+185 |     x == x
     |     ^ this has type `R<T>`
     |
-   ::: E0159-blocked.sisu:140:11
+   ::: E0159-blocked.sisu:143:11
     |
-140 | extend<A: Eq & Ord> R<A>: Eq {
+143 | extend<A: Eq & Ord> R<A>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0159]: `Pair<Two<T, bool>>` has no `==`
-   --> E0159-blocked.sisu:186:5
+   --> E0159-blocked.sisu:189:5
     |
-186 |     x == x
+189 |     x == x
     |     ^ this has type `Pair<Two<T, bool>>`
     |
-   ::: E0159-blocked.sisu:13:11
+   ::: E0159-blocked.sisu:16:11
     |
- 13 | extend<A: Eq> Pair<A>: Eq {
+ 16 | extend<A: Eq> Pair<A>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0159]: `Two<T, bool>?` has no `==`, since `Two<T, bool>` has none
-   --> E0159-blocked.sisu:190:5
+   --> E0159-blocked.sisu:193:5
     |
-190 |     x == x
+193 |     x == x
     |     ^ this has type `Two<T, bool>?`
     |
-   ::: E0159-blocked.sisu:120:11
+   ::: E0159-blocked.sisu:123:11
     |
-120 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
+123 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0139]: `Two<T, i64>` has no `==`
-   --> E0159-blocked.sisu:194:5
+   --> E0159-blocked.sisu:197:5
     |
-194 |     x == x
+197 |     x == x
     |     ^ this has type `Two<T, i64>`
     |
     = help: add a bound: `T: Eq`
 
 error[E0159]: `Two<Node, i64>` has no `==`
-   --> E0159-blocked.sisu:198:5
+   --> E0159-blocked.sisu:201:5
     |
-198 |     x == x
+201 |     x == x
     |     ^ this has type `Two<Node, i64>`
     |
-   ::: E0159-blocked.sisu:120:11
+   ::: E0159-blocked.sisu:123:11
     |
-120 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
+123 | extend<A: Eq, B: Ord> Two<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
-    |
-    = help: make `Node` conform to `Eq`
 
 error[E0139]: `Same2<T, T>` has no `==`
-   --> E0159-blocked.sisu:202:5
+   --> E0159-blocked.sisu:205:5
     |
-202 |     x == x
+205 |     x == x
     |     ^ this has type `Same2<T, T>`
     |
     = help: add a bound: `T: Eq`
 
 error[E0139]: `Same2<T, T?>` has no `==`
-   --> E0159-blocked.sisu:206:5
+   --> E0159-blocked.sisu:209:5
     |
-206 |     x == x
+209 |     x == x
     |     ^ this has type `Same2<T, T?>`
     |
     = help: add a bound: `T: Eq`
 
 error[E0159]: `Same2<Node, Node>` has no `==`
-   --> E0159-blocked.sisu:210:5
+   --> E0159-blocked.sisu:213:5
     |
-210 |     x == x
+213 |     x == x
     |     ^ this has type `Same2<Node, Node>`
     |
-   ::: E0159-blocked.sisu:151:11
+   ::: E0159-blocked.sisu:154:11
     |
-151 | extend<A: Eq, B: Eq> Same2<A, B>: Eq {
+154 | extend<A: Eq, B: Eq> Same2<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
-    |
-    = help: make `Node` conform to `Eq`
 
 sisu: 28 errors
 sisu: for more on a code, run `sisu explain <code>`: E0139, E0159

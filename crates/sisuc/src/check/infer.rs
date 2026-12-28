@@ -109,12 +109,11 @@ pub(super) enum Kind {
     Any,
 }
 
-/// The nominal head of a `Struct`, `Enum`, `Class`, or `Any` type.
+/// The nominal head of a `Struct`, `Enum`, or `Any` type.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Nominal {
     Struct(tir::StructId),
     Enum(tir::EnumId),
-    Class(tir::ClassId),
     Any(tir::InterfaceId),
 }
 
@@ -123,7 +122,6 @@ pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
     match ty.kind() {
         TypeKind::Struct(id, args) => Some((Nominal::Struct(id), args)),
         TypeKind::Enum(id, args) => Some((Nominal::Enum(id), args)),
-        TypeKind::Class(id, args) => Some((Nominal::Class(id), args)),
         TypeKind::Any(id, args) => Some((Nominal::Any(id), args)),
         TypeKind::Int(_)
         | TypeKind::Float(_)
@@ -218,7 +216,6 @@ impl LiveAnyDag {
             | TypeKind::Optional(_)
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
-            | TypeKind::Class(..)
             | TypeKind::Any(..)
             | TypeKind::Assoc(..)
                 if !ty.holds_infer() =>
@@ -230,7 +227,7 @@ impl LiveAnyDag {
                 Self::tick();
                 ensure_stack(|| usize::from(self.register_child(table, ty, inner)))
             }
-            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 #[cfg(test)]
                 Self::tick();
                 let (_, args) = nominal_of(ty);
@@ -357,10 +354,7 @@ impl GenericPatTrie {
                     pending.push(inner);
                     node = node.optional.get_or_insert_with(Box::default);
                 }
-                TypeKind::Struct(..)
-                | TypeKind::Enum(..)
-                | TypeKind::Class(..)
-                | TypeKind::Any(..) => {
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                     budget -= 1;
                     let (head, args) = nominal_of(pat);
                     pending.extend(args.get().iter().rev().copied());
@@ -413,10 +407,7 @@ impl GenericPatTrie {
                         pending.pop();
                     }
                 }
-                TypeKind::Struct(..)
-                | TypeKind::Enum(..)
-                | TypeKind::Class(..)
-                | TypeKind::Any(..) => {
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                     let (head, args) = nominal_of(got);
                     if let Some(child) = self.nominal.get(&(head, args.get().len())) {
                         let saved = pending.len();
@@ -527,7 +518,7 @@ fn subst_sparse_in(
                 k,
             ))
         }
-        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
             let (head, args) = nominal_of(ty);
             let mapped: Vec<Type> = args
                 .get()
@@ -554,7 +545,6 @@ pub(super) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
     match head {
         Nominal::Struct(id) => Type::intern(TypeKind::Struct(id, args)),
         Nominal::Enum(id) => Type::intern(TypeKind::Enum(id, args)),
-        Nominal::Class(id) => Type::intern(TypeKind::Class(id, args)),
         Nominal::Any(id) => Type::intern(TypeKind::Any(id, args)),
     }
 }
@@ -585,7 +575,7 @@ pub(super) fn strip_optionals(
                 k,
             ))
         }
-        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
             let (head, args) = nominal_of(ty);
             let args: Vec<_> = args
                 .get()
@@ -630,7 +620,7 @@ pub(super) fn open_infer_mask(ty: Type, hole: Type, memo: &mut FxHashMap<Type, T
                 k,
             ))
         }
-        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
             let (head, args) = nominal_of(ty);
             let args: Vec<_> = args
                 .get()
@@ -677,7 +667,6 @@ pub(super) fn leaf_part(
             | TypeKind::Unit
             | TypeKind::Never
             | TypeKind::Optional(_)
-            | TypeKind::Class(..)
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
             | TypeKind::Any(..)
@@ -698,7 +687,6 @@ pub(super) fn leaf_part(
                 | TypeKind::Unit
                 | TypeKind::Never
                 | TypeKind::Optional(_)
-                | TypeKind::Class(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Enum(..)
                 | TypeKind::Any(..)
@@ -713,7 +701,6 @@ pub(super) fn leaf_part(
             | TypeKind::String
             | TypeKind::Unit
             | TypeKind::Never
-            | TypeKind::Class(..)
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
             | TypeKind::Any(..)
@@ -728,7 +715,6 @@ pub(super) fn leaf_part(
         | TypeKind::String
         | TypeKind::Unit
         | TypeKind::Never
-        | TypeKind::Class(..)
         | TypeKind::Struct(..)
         | TypeKind::Enum(..)
         | TypeKind::Any(..)
@@ -753,7 +739,7 @@ fn leaf_fits_exact(place: Type, ty: Type) -> bool {
         TypeKind::Optional(ours) => {
             matches!(ty.kind(), TypeKind::Optional(theirs) if leaf_fits_exact(ours, theirs))
         }
-        TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
+        TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
             .zip(nominal(ty))
             .is_some_and(|((p, _), (t, _))| p == t),
         TypeKind::Int(_)
@@ -794,7 +780,6 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
                 | TypeKind::Unit
                 | TypeKind::Never
                 | TypeKind::Optional(_)
-                | TypeKind::Class(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Enum(..)
                 | TypeKind::Infer(_) => false,
@@ -806,7 +791,6 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
             | TypeKind::String
             | TypeKind::Unit
             | TypeKind::Never
-            | TypeKind::Class(..)
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
             | TypeKind::Any(..)
@@ -814,7 +798,7 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
             | TypeKind::Assoc(..)
             | TypeKind::Infer(_) => false,
         },
-        TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
+        TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
             .zip(nominal(ty))
             .is_some_and(|((p, _), (t, _))| p == t),
         TypeKind::Int(_)
@@ -847,7 +831,7 @@ fn hole_places_capped(place: Type, hole: Symbol, memo: &mut FxHashMap<Type, u8>)
     let count = ensure_stack(|| match place.kind() {
         TypeKind::Param(name, MARK_INDEX) if name == hole => 1,
         TypeKind::Array(inner) | TypeKind::Optional(inner) => hole_places_capped(inner, hole, memo),
-        TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
             let (_, args) = nominal_of(place);
             let mut total = 0_u8;
             for &arg in args.get() {
@@ -914,7 +898,7 @@ pub(super) fn can_fill_clash(
             }
             _ => false,
         },
-        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
             if let (Some((h1, xs)), Some((h2, ys))) = (nominal(seed), nominal(skeleton))
                 && h1 == h2
             {
@@ -1533,10 +1517,9 @@ impl Table {
                     }
                 }
                 TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
-                TypeKind::Class(_, args)
-                | TypeKind::Struct(_, args)
-                | TypeKind::Enum(_, args)
-                | TypeKind::Any(_, args) => stack.extend(args.get()),
+                TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
+                    stack.extend(args.get());
+                }
                 TypeKind::Assoc(base, _, args, _) => {
                     stack.push(base);
                     stack.extend(args.get());
@@ -1615,10 +1598,9 @@ impl Table {
                 (flags, Reads::or(Some(Reads::of(root)), reads))
             }
             TypeKind::Array(inner) | TypeKind::Optional(inner) => self.open_flags_in(inner, memo),
-            TypeKind::Class(_, args)
-            | TypeKind::Struct(_, args)
-            | TypeKind::Enum(_, args)
-            | TypeKind::Any(_, args) => self.open_flags_args(args, memo),
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
+                self.open_flags_args(args, memo)
+            }
             TypeKind::Assoc(base, _, args, _) => {
                 let (base_flags, base_reads) = self.open_flags_in(base, memo);
                 let (arg_flags, arg_reads) = self.open_flags_args(args, memo);
@@ -1705,10 +1687,7 @@ impl Table {
                     }
                 }
                 TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
-                TypeKind::Struct(..)
-                | TypeKind::Enum(..)
-                | TypeKind::Class(..)
-                | TypeKind::Any(..) => {
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                     let (_, args) = nominal_of(cur);
                     stack.extend(args.get());
                 }
@@ -1783,7 +1762,7 @@ impl Table {
             TypeKind::Array(inner) | TypeKind::Optional(inner) => {
                 self.open_assoc_walk(inner, seen, fallback_int)
             }
-            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 let (_, args) = nominal_of(ty);
                 for &arg in args.get() {
                     if let Some(found) = self.open_assoc_walk(arg, seen, fallback_int) {
@@ -1863,7 +1842,7 @@ impl Table {
             TypeKind::Array(inner) | TypeKind::Optional(inner) => {
                 self.collect_open_assocs_in(inner, seen, seen_watches, pending);
             }
-            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 let (_, args) = nominal_of(ty);
                 for &arg in args.get() {
                     self.collect_open_assocs_in(arg, seen, seen_watches, pending);
@@ -1904,7 +1883,7 @@ impl Table {
             TypeKind::Assoc(..) => Type::assoc_wild(),
             TypeKind::Array(element) => Type::array(Self::open_all_assocs_in(element, memo)),
             TypeKind::Optional(payload) => Type::optional(Self::open_all_assocs_in(payload, memo)),
-            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 let (head, args) = nominal_of(ty);
                 let opened: Vec<Type> = args
                     .get()
@@ -2023,7 +2002,7 @@ impl Table {
             TypeKind::Optional(inner) => {
                 Type::optional(self.open_open_assocs_in(inner, at, opened, memo))
             }
-            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 let (head, args) = nominal_of(ty);
                 let mapped: Vec<Type> = args
                     .get()
@@ -2126,7 +2105,7 @@ impl Table {
             TypeKind::Array(inner) | TypeKind::Optional(inner) => {
                 self.walk_assoc_roots(inner, in_assoc, seen, inside, outside);
             }
-            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 let (_, args) = nominal_of(ty);
                 for &arg in args.get() {
                     self.walk_assoc_roots(arg, in_assoc, seen, inside, outside);
@@ -2442,10 +2421,7 @@ impl Table {
         }
         let call = matches!(
             e.kind,
-            ExprKind::Call { .. }
-                | ExprKind::Struct { .. }
-                | ExprKind::Variant { .. }
-                | ExprKind::New { .. }
+            ExprKind::Call { .. } | ExprKind::Struct { .. } | ExprKind::Variant { .. }
         );
         let index = self.open_spans.get(&e.span).copied();
         index.filter(|_| call).map(OpenCall)
@@ -3321,7 +3297,7 @@ impl Table {
                 };
                 (out, false, inner_open_assoc)
             }
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 if !ty.holds_infer() {
                     return (ty, false, false);
                 }
@@ -3510,10 +3486,7 @@ impl Table {
                 TypeKind::Optional(p) => {
                     matches!(got.kind(), TypeKind::Optional(g) if self.match_defaulting_type(p, g, state))
                 }
-                TypeKind::Class(..)
-                | TypeKind::Struct(..)
-                | TypeKind::Enum(..)
-                | TypeKind::Any(..) => {
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                     let (p_head, p_args) = nominal_of(pat);
                     let Some((g_head, g_args)) = nominal(got) else {
                         return false;
@@ -3570,10 +3543,7 @@ impl Table {
             | (TypeKind::Optional(pa), TypeKind::Optional(pb)) => {
                 self.types_match_defaulting(pa, pb, state)
             }
-            (
-                TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..),
-                _,
-            ) => {
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
                 let (ha, aa) = nominal_of(a);
                 let Some((hb, ab)) = nominal(b) else {
                     return false;
@@ -3821,8 +3791,7 @@ impl Table {
                         }
                     }
                     TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
-                    TypeKind::Class(_, args)
-                    | TypeKind::Struct(_, args)
+                    TypeKind::Struct(_, args)
                     | TypeKind::Enum(_, args)
                     | TypeKind::Any(_, args) => stack.extend(args.get()),
                     TypeKind::Assoc(base, _, args, _) => {
@@ -3946,7 +3915,6 @@ impl Table {
             | TypeKind::String
             | TypeKind::Unit
             | TypeKind::Never
-            | TypeKind::Class(..)
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
             | TypeKind::Any(..)
@@ -3968,7 +3936,6 @@ impl Table {
             | TypeKind::String
             | TypeKind::Unit
             | TypeKind::Never
-            | TypeKind::Class(..)
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
             | TypeKind::Any(..)
@@ -4084,10 +4051,9 @@ impl Table {
                     }
                 }
                 TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
-                TypeKind::Class(_, args)
-                | TypeKind::Struct(_, args)
-                | TypeKind::Enum(_, args)
-                | TypeKind::Any(_, args) => stack.extend(args.get()),
+                TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
+                    stack.extend(args.get());
+                }
                 TypeKind::Assoc(base, _, args, _) => {
                     stack.push(base);
                     stack.extend(args.get());
@@ -4179,10 +4145,6 @@ impl Table {
                 TypeKind::Optional(inner) => {
                     let (inner, reads) = self.rebuild_in(inner, open, memo, budget)?;
                     (Type::optional(inner), reads)
-                }
-                TypeKind::Class(id, args) => {
-                    let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
-                    (Type::intern(TypeKind::Class(id, args)), reads)
                 }
                 TypeKind::Struct(id, args) => {
                     let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
@@ -4758,11 +4720,10 @@ impl Table {
                     slot: None,
                 });
             }
-            (
-                TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..),
-                _,
-            ) if let (Some((from, ours)), Some((to, theirs))) = (nominal(left), nominal(right))
-                && from == to =>
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _)
+                if let (Some((from, ours)), Some((to, theirs))) =
+                    (nominal(left), nominal(right))
+                    && from == to =>
             {
                 state.spend(ours.get().len())?;
                 let local = self.conflict_pair(raw_left, raw_right, left, right);
@@ -5259,9 +5220,9 @@ impl Table {
             TypeKind::Optional(inner) => {
                 Type::optional(self.substitute_root_in(inner, replace, with, memo))
             }
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 let Some((head, args)) = nominal(ty) else {
-                    unreachable!("nominal should match Class, Struct, Enum, and Any");
+                    unreachable!("nominal should match Struct, Enum, and Any");
                 };
                 intern_nominal(head, self.substitute_args(args, replace, with, memo))
             }
@@ -5376,10 +5337,9 @@ impl Table {
                     }
                 }
                 TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
-                TypeKind::Class(_, args)
-                | TypeKind::Struct(_, args)
-                | TypeKind::Enum(_, args)
-                | TypeKind::Any(_, args) => stack.extend(args.get()),
+                TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
+                    stack.extend(args.get());
+                }
                 TypeKind::Assoc(base, _, args, _) => {
                     stack.push(base);
                     stack.extend(args.get());
@@ -5438,10 +5398,7 @@ impl Table {
                     TypeKind::Optional(b) => self.find_mismatch_var_in(a, b, seen),
                     _ => None,
                 },
-                TypeKind::Class(..)
-                | TypeKind::Struct(..)
-                | TypeKind::Enum(..)
-                | TypeKind::Any(..) => {
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                     if let (Some((x, xs)), Some((y, ys))) = (nominal(raw_a), nominal(raw_b))
                         && x == y
                     {
@@ -5559,7 +5516,7 @@ impl Table {
                 TypeKind::Optional(b_in) => self.find_occurs_var_in(a_in, b_in, seen),
                 _ => None,
             },
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 if let (Some((x, xs)), Some((y, ys))) = (nominal(a), nominal(b))
                     && x == y
                 {
@@ -5661,10 +5618,7 @@ fn for_each_open_child_budgeted(
             spend_budget(budget, 1).map_err(|BudgetExhausted| UnifyStop::Budget)?;
             check(inner);
         }
-        TypeKind::Class(_, args)
-        | TypeKind::Struct(_, args)
-        | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => {
+        TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             spend_budget(budget, args.get().len()).map_err(|BudgetExhausted| UnifyStop::Budget)?;
             for &arg in args.get() {
                 check(arg);
@@ -5931,6 +5885,8 @@ pub(super) trait WriteBack {
 
     /// Calls `f` on each expression at the top of the result.
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr));
+    /// Calls `f` on every statement nested inside the result.
+    fn each_stmt_mut(&mut self, _f: &mut impl FnMut(&mut tir::Stmt)) {}
     /// Calls `f` on each type in the result.
     fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type));
     /// Whether the result kept its checked TIR tree (so held arguments can be put back into it).
@@ -5960,6 +5916,10 @@ impl WriteBack for tir::Expr {
         f(self);
     }
 
+    fn each_stmt_mut(&mut self, f: &mut impl FnMut(&mut tir::Stmt)) {
+        tir::Expr::each_stmt_mut(self, f);
+    }
+
     fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
         tir::Expr::each_type_mut(self, f);
     }
@@ -5972,6 +5932,10 @@ impl WriteBack for tir::Block {
 
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         self.each_expr_mut(f);
+    }
+
+    fn each_stmt_mut(&mut self, f: &mut impl FnMut(&mut tir::Stmt)) {
+        tir::Block::each_stmt_mut(self, f);
     }
 
     fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
@@ -5987,6 +5951,12 @@ impl<T: WriteBack> WriteBack for Option<T> {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         if let Some(inner) = self {
             inner.each_root_mut(f);
+        }
+    }
+
+    fn each_stmt_mut(&mut self, f: &mut impl FnMut(&mut tir::Stmt)) {
+        if let Some(inner) = self {
+            inner.each_stmt_mut(f);
         }
     }
 
@@ -6006,6 +5976,12 @@ impl WriteBack for Result<tir::Expr, Poisoned> {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         if let Ok(expr) = self {
             f(expr);
+        }
+    }
+
+    fn each_stmt_mut(&mut self, f: &mut impl FnMut(&mut tir::Stmt)) {
+        if let Ok(expr) = self {
+            expr.each_stmt_mut(f);
         }
     }
 
@@ -6157,9 +6133,7 @@ impl Checker<'_> {
             | ExprKind::Local(_)
             | ExprKind::Call { .. }
             | ExprKind::InterfaceCall { .. }
-            | ExprKind::New { .. }
             | ExprKind::Variant { .. }
-            | ExprKind::Field { .. }
             | ExprKind::Struct { .. }
             | ExprKind::StructField { .. }
             | ExprKind::ToAny(_)
@@ -6177,12 +6151,13 @@ impl Checker<'_> {
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
+            | ExprKind::Move { .. }
+            | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Interpolate { .. }
             | ExprKind::Concat { .. }
             | ExprKind::Compare { .. }
             | ExprKind::Equal { .. }
-            | ExprKind::Is { .. }
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
@@ -6280,7 +6255,7 @@ impl Checker<'_> {
                     Type::array(self.normalize_place_against_all_memo(p, &elem_tys, memo))
                 }
             }
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 let (p_head, p_args) = nominal_of(place);
                 let arity = p_args.get().len();
                 let mut per_arg: Vec<Vec<Type>> = vec![Vec::new(); arity];
@@ -6429,7 +6404,7 @@ impl Checker<'_> {
                     Type::array(self.mask_place_for_open_assoc_memo(p, &elem_tys, memo))
                 }
             }
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 let (p_head, p_args) = nominal_of(place);
                 let arity = p_args.get().len();
                 let mut per_arg: Vec<Vec<Type>> = vec![Vec::new(); arity];
@@ -6534,10 +6509,7 @@ impl Checker<'_> {
                         place
                     }
                 }
-                TypeKind::Class(..)
-                | TypeKind::Struct(..)
-                | TypeKind::Enum(..)
-                | TypeKind::Any(..) => {
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                     let (p_head, p_args) = nominal_of(place);
                     if let Some((t_head, t_args)) = nominal(ty)
                         && p_head == t_head
@@ -6650,6 +6622,29 @@ impl Checker<'_> {
         };
         let obligation = match entry {
             super::generic::DeferredCheck::Bound(obligation) => obligation,
+            super::generic::DeferredCheck::Copy(copy) => {
+                if copy.call.is_some_and(|call| self.table.settled(call)) {
+                    return;
+                }
+                let (at, on, kind) = (copy.at, copy.on, copy.kind.clone());
+                let ty = self.resolved(on);
+                if !ty.holds_infer() && self.is_move_only(ty) {
+                    self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                        ty: self.type_name(ty),
+                        at,
+                        reason: kind.into_reason(),
+                    });
+                }
+                return;
+            }
+            super::generic::DeferredCheck::Display(display) => {
+                let (at, on) = (display.at, display.on);
+                let ty = self.resolved(on);
+                if !ty.holds_infer() {
+                    self.check_display(ty, at);
+                }
+                return;
+            }
             super::generic::DeferredCheck::MutArg(_) => {
                 self.report_mut_arg(id);
                 return;
@@ -6701,6 +6696,31 @@ impl Checker<'_> {
             };
             let obligation = match entry {
                 super::generic::DeferredCheck::Bound(obligation) => obligation,
+                super::generic::DeferredCheck::Copy(copy) => {
+                    let stale = copy.call.is_some_and(|call| self.table.settled(call));
+                    let ty = self.table.default_open(copy.on);
+                    if !stale
+                        && !ty.holds_infer()
+                        && !self.table.reported_open(copy.on)
+                        && self.is_move_only(ty)
+                    {
+                        let (at, kind) = (copy.at, copy.kind.clone());
+                        self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                            ty: self.type_name(ty),
+                            at,
+                            reason: kind.into_reason(),
+                        });
+                    }
+                    continue;
+                }
+                super::generic::DeferredCheck::Display(display) => {
+                    let ty = self.table.default_open(display.on);
+                    if !ty.holds_infer() && !self.table.reported_open(display.on) {
+                        let at = display.at;
+                        self.check_display(ty, at);
+                    }
+                    continue;
+                }
                 super::generic::DeferredCheck::MutArg(_)
                 | super::generic::DeferredCheck::TiedArg(_)
                 | super::generic::DeferredCheck::BinaryOp(_) => {
@@ -6883,6 +6903,17 @@ impl Checker<'_> {
         };
         let obligation = match entry {
             super::generic::DeferredCheck::Bound(obligation) => obligation,
+            super::generic::DeferredCheck::Copy(copy) => {
+                if copy.call.is_some_and(|call| self.table.settled(call)) {
+                    return false;
+                }
+                let ty = self.resolved(copy.on);
+                return !ty.holds_infer() && self.is_move_only(ty);
+            }
+            super::generic::DeferredCheck::Display(display) => {
+                let ty = self.resolved(display.on);
+                return !ty.holds_infer() && !self.conforms(ty, self.lang.display, TypeArgs::NONE);
+            }
             super::generic::DeferredCheck::MutArg(_)
             | super::generic::DeferredCheck::TiedArg(_)
             | super::generic::DeferredCheck::BinaryOp(_) => return false,
@@ -7315,7 +7346,10 @@ mod tests {
         table.obligation(Type::array(a), ObligationId(7));
         table.obligation(Type::optional(b), ObligationId(8));
         table.obligation(
-            Type::intern(TypeKind::Class(tir::ClassId(0), TypeArgs::intern(&[a, b]))),
+            Type::intern(TypeKind::Struct(
+                tir::StructId(0),
+                TypeArgs::intern(&[a, b]),
+            )),
             ObligationId(9),
         );
         let ready = table.unify(a, Type::I64).expect("A should unify");
@@ -7627,8 +7661,9 @@ mod tests {
     fn failed_unify_should_leave_no_partial_bind() {
         let mut table = Table::default();
         let a = table.fresh(Kind::Any, at(0));
-        let class =
-            |args: &[Type]| Type::intern(TypeKind::Class(tir::ClassId(0), TypeArgs::intern(args)));
+        let class = |args: &[Type]| {
+            Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(args)))
+        };
         // `A` binds to `i64` before the second pair, `i64` and `string`, fails.
         assert!(
             table
@@ -8808,7 +8843,7 @@ mod tests {
         let rows = [
             (
                 "exact written conformance",
-                "class Box<T> {\n    v: T\n}\n\
+                "struct Box<T> {\n    v: T\n}\n\
                  extend Box<i64>: Eq {\n    fn eq(self, other: Box<i64>) -> bool {\n        self.v == other.v\n    }\n}\n",
                 "let _c = Box(v: n) == Box(v: 5)",
                 Type::I64,
@@ -8816,7 +8851,7 @@ mod tests {
             ),
             (
                 "generic written conformance",
-                "class Box<T> {\n    v: T\n}\n\
+                "struct Box<T> {\n    v: T\n}\n\
                  extend<T: Eq> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool {\n        self.v == other.v\n    }\n}\n",
                 "let _c = Box(v: n) == Box(v: 5)\n    let b: u8 = n",
                 Type::U8,
@@ -8879,21 +8914,15 @@ mod tests {
             (
                 "generic conformance with i64-only bound",
                 "interface MyTrait {\n    fn tag(self) -> i64\n}\n\
-                 class Wrap<T> {\n    x: T\n}\n\
+                 struct Wrap<T> {\n    x: T\n}\n\
                  extend Wrap<i64>: MyTrait {\n    fn tag(self) -> i64 { self.x }\n}\n\
-                 class Box<T> {\n    v: T\n}\n\
+                 struct Box<T> {\n    v: T\n}\n\
                  extend<T: MyTrait> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool {\n        self.v.tag() == other.v.tag()\n    }\n}\n",
                 "let _c = Box(v: Wrap(x: n)) == Box(v: Wrap(x: 5))\n    let _b: u8 = n",
             ),
             (
-                "generated conformance with i64-only element",
-                "class Inner<T> {\n    x: T\n}\n\
-                 extend Inner<i64>: Eq {\n    fn eq(self, other: Inner<i64>) -> bool {\n        self.x == other.x\n    }\n}\n",
-                "let _c = [Inner(x: n)] == [Inner(x: 5)]\n    let _b: u8 = n",
-            ),
-            (
                 "separate exact conformances for i64 and u8",
-                "class Box<T> {\n    v: T\n}\n\
+                "struct Box<T> {\n    v: T\n}\n\
                  extend Box<i64>: Eq {\n    fn eq(self, other: Box<i64>) -> bool {\n        self.v == other.v\n    }\n}\n\
                  extend Box<u8>: Eq {\n    fn eq(self, other: Box<u8>) -> bool {\n        self.v == other.v\n    }\n}\n",
                 "let _c = Box(v: n) == Box(v: 5)\n    let _b: u8 = n",
@@ -9086,7 +9115,7 @@ mod tests {
 
     #[test]
     fn open_waits_should_leave_local_roots_unpoisoned_and_quiet() {
-        let header = "class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        let header = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
             fn id<T>(x: T) -> T {\n    x\n}\n";
         let span = Span::new(0, 1);
         let run = |body: &str, check: &dyn Fn(&Checker<'_>, Type)| {
@@ -9144,9 +9173,9 @@ mod tests {
 
     #[test]
     fn open_waits_should_keep_unrelated_open_waits_and_prune_settled_waits() {
-        let header = "class Box<T> {\n    v: T\n}\n\
-            class Two<A, B> {\n    a: A\n    b: B\n}\n\
-            class Wrap<A, B, C> {\n    r: Two<A, B>\n    b: Box<C>\n}\n\
+        let header = "struct Box<T> {\n    v: T\n}\n\
+            struct Two<A, B> {\n    a: A\n    b: B\n}\n\
+            struct Wrap<A, B, C> {\n    r: Two<A, B>\n    b: Box<C>\n}\n\
             fn id<T>(x: T) -> T {\n    x\n}\n\
             fn make<T>() -> T {\n    panic(\"\")\n}\n\
             fn make_box<T>() -> Box<T> {\n    panic(\"\")\n}\n";
@@ -9216,8 +9245,8 @@ mod tests {
 
     #[test]
     fn report_waiting_calls_should_leave_local_roots_unpoisoned() {
-        let header = "class Box<T> {\n    v: T\n}\n\
-            class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        let header = "struct Box<T> {\n    v: T\n}\n\
+            struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
             fn mk<A, B>(a: A, b: B) -> Box<Pair<A, B>> {\n    Box(v: Pair(a: a, b: b))\n}\n\
             fn take_box<X>(_b: Box<X>) -> i64 {\n    0\n}\n";
         let main_src = "fn main() {\n    let _r = take_box(mk(v, None))\n}\n";
@@ -9255,7 +9284,7 @@ mod tests {
 
     #[test]
     fn report_waiting_calls_should_ignore_local_only_waits() {
-        let header = "class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        let header = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
             fn id<T>(x: T) -> T {\n    x\n}\n\
             fn take_two<X, Y>(_a: X, _b: Y) -> i64 {\n    0\n}\n";
         let main_src = "fn main() {\n    let _r = take_two(id(x: v), Pair(a: v, b: None))\n}\n";
@@ -10982,7 +11011,7 @@ mod tests {
             table.hold(
                 span,
                 Type::I64,
-                Ok(tir::Expr::placeholder(Type::I64, span, false)),
+                Ok(tir::Expr::placeholder(Type::I64, span, false, false)),
             );
         }
         // Drop [1..2] and [3..4], keeping prefix [0], gap [2], and two tail entries [4, 5].
@@ -12681,8 +12710,8 @@ mod tests {
             hole,
             &mut fill_memo
         ));
-        let c0 = Type::intern(TypeKind::Class(tir::ClassId(0), TypeArgs::NONE));
-        let c1 = Type::intern(TypeKind::Class(tir::ClassId(1), TypeArgs::NONE));
+        let c0 = Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::NONE));
+        let c1 = Type::intern(TypeKind::Struct(tir::StructId(1), TypeArgs::NONE));
         assert!(!can_fill_clash(&table, c0, c1, hole, &mut fill_memo));
     }
 
@@ -13258,6 +13287,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::U8)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let t_root = table.fresh(Kind::Int, at(1));
@@ -13287,6 +13317,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let k = table.fresh(Kind::Int, at(3));
@@ -13313,6 +13344,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let a = table.fresh(Kind::Int, at(5));
@@ -13388,6 +13420,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::I64)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let open_param_assoc = Type::intern(TypeKind::Assoc(
@@ -13499,6 +13532,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::U8)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         assert_eq!(
@@ -13529,6 +13563,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         assert_eq!(
@@ -13566,6 +13601,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         assert_eq!(
@@ -13588,6 +13624,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let (norm, used) = table
@@ -13638,6 +13675,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let (norm, used) = table
@@ -13689,6 +13727,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         assert_eq!(
@@ -13740,6 +13779,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         assert_eq!(
@@ -13769,6 +13809,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         assert_eq!(
@@ -13819,6 +13860,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::U8)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
 
@@ -14034,7 +14076,7 @@ mod tests {
         let mut table = Table::default();
         let s_pair = tir::StructId(0);
         let e_box = tir::EnumId(0);
-        let c_box = tir::ClassId(0);
+        let c_box = tir::StructId(0);
         let iface = tir::InterfaceId(0);
         let a = table.fresh(Kind::Any, at(1));
         let b = table.fresh(Kind::Any, at(2));
@@ -14049,7 +14091,7 @@ mod tests {
         let arr_a = Type::array(a);
         let opt_dead = Type::optional(dead);
         let enum_b = Type::intern(TypeKind::Enum(e_box, TypeArgs::intern(&[b, Type::I64])));
-        let class_node = Type::intern(TypeKind::Class(
+        let class_node = Type::intern(TypeKind::Struct(
             c_box,
             TypeArgs::intern(&[dup_pair, enum_b]),
         ));
@@ -14129,7 +14171,7 @@ mod tests {
         let s_pair = tir::StructId(0);
         let s_box = tir::StructId(1);
         let e_wrap = tir::EnumId(0);
-        let c_wrap = tir::ClassId(0);
+        let c_wrap = tir::StructId(0);
         let iface_tag = tir::InterfaceId(1);
         let iface = tir::InterfaceId(0);
         let iface_clash = tir::InterfaceId(2);
@@ -14138,7 +14180,7 @@ mod tests {
         let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
         let box_of = |t| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[t])));
         let enum_of = |t| Type::intern(TypeKind::Enum(e_wrap, TypeArgs::intern(&[t])));
-        let class_of = |t| Type::intern(TypeKind::Class(c_wrap, TypeArgs::intern(&[t])));
+        let class_of = |t| Type::intern(TypeKind::Struct(c_wrap, TypeArgs::intern(&[t])));
         let any_of = |t| Type::intern(TypeKind::Any(iface_tag, TypeArgs::intern(&[t])));
         let param_assoc = Type::intern(TypeKind::Assoc(p0, iface_tag, TypeArgs::NONE, 0));
         let assoc = |base, id, args| Type::intern(TypeKind::Assoc(base, id, args, 0));
@@ -14178,6 +14220,7 @@ mod tests {
                     methods: Vec::new(),
                     assoc: vec![Some(out)],
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
         }
@@ -14337,6 +14380,7 @@ mod tests {
                     methods: Vec::new(),
                     assoc: vec![Some(out)],
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
         }
@@ -14368,6 +14412,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::U8)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         assert_eq!(
@@ -14519,7 +14564,7 @@ mod tests {
         let iface_other = tir::InterfaceId(3);
         let iface_any = tir::InterfaceId(4);
         let s_pair = tir::StructId(0);
-        let c_box = tir::ClassId(0);
+        let c_box = tir::StructId(0);
         let e_maybe = tir::EnumId(0);
         let p_t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
         let p_w = Type::intern(TypeKind::Param(Symbol::intern("W"), 1));
@@ -14684,9 +14729,9 @@ mod tests {
                 Type::optional(inner_done),
             ),
             (
-                "class",
-                Type::intern(TypeKind::Class(c_box, TypeArgs::intern(&[inner_open]))),
-                Type::intern(TypeKind::Class(c_box, TypeArgs::intern(&[inner_done]))),
+                "struct",
+                Type::intern(TypeKind::Struct(c_box, TypeArgs::intern(&[inner_open]))),
+                Type::intern(TypeKind::Struct(c_box, TypeArgs::intern(&[inner_done]))),
             ),
             (
                 "enum",
@@ -15252,13 +15297,6 @@ mod tests {
             ("bound_var", bound_var),
             ("array", Type::array(inner_var)),
             ("optional", Type::optional(inner_var)),
-            (
-                "class",
-                Type::intern(TypeKind::Class(
-                    tir::ClassId(0),
-                    TypeArgs::intern(&[inner_var]),
-                )),
-            ),
             (
                 "struct",
                 Type::intern(TypeKind::Struct(wide_id, TypeArgs::intern(&[inner_var]))),

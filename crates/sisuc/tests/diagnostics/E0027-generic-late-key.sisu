@@ -1,15 +1,15 @@
-class Y {
+struct Y {
 }
-class X {
+struct X {
     y: Y
 }
-class C<A, B> {
+struct C<A, B> {
     y: Y
 }
-class W<T> {
+struct W<T> {
     t: T
 }
-class N {
+struct N {
     c: C<X, N>
     w: W<N>
 }

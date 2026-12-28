@@ -10,7 +10,7 @@ interface L4<A, B, C, D, E>: L3<A, B, C, D, E>, L3<i64, B, C, D, E>, L3<f64, B, 
 
 interface Wide: L4<string, string, string, string, string> {}
 
-class Tag: Wide {
+struct Tag: Wide {
     text: string
 }
 

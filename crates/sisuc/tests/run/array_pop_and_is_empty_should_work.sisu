@@ -1,0 +1,59 @@
+// GIVEN mutable, empty, shared, zero-sized, and nested arrays
+// WHEN `pop` and `is_empty` run on them
+// THEN each returns the expected element or empty result without modifying shared copies
+
+struct Empty {}
+
+struct Holder {
+    xs: [i64]
+}
+
+struct Box {
+    xs: [i64]
+}
+
+fn id(i: i64) -> i64 {
+    i
+}
+
+fn main(args: [string]) {
+    let i = args.len()
+    let mut xs = [1, 2]
+    print(xs.is_empty()) // false
+    print(xs.pop().to_string()) // 2
+    print(xs) // [1]
+
+    let mut empty: [i64] = []
+    print(empty.pop().to_string()) // None
+    print(empty.is_empty()) // true
+
+    let mut shared = [1, 2]
+    let ys = shared
+    print(shared.pop().to_string()) // 2
+    print(ys) // [1, 2]
+
+    let mut zs = [Empty(), Empty()]
+    print(zs.pop() != None) // true
+    print(zs.len()) // 1
+    print(zs.pop() != None) // true
+    print(zs.pop() == None) // true
+    print(zs.is_empty()) // true
+
+    let mut h = Holder(xs: [10, 20])
+    print(h.xs.pop().to_string()) // 20
+    print(h.xs) // [10]
+
+    let mut grid = [[1, 2], [3, 4]]
+    print(grid[0].pop().to_string()) // 2
+    print(grid[i].pop().to_string()) // 1
+    print(grid[id(1)].pop().to_string()) // 4
+    print(grid) // [[], [3]]
+
+    let mut rows = [Holder(xs: [7, 8])]
+    print(rows[i].xs.pop().to_string()) // 8
+    print(rows[i].xs) // [7]
+
+    let mut b = Box(xs: [5, 6])
+    print(b.xs.pop().to_string()) // 6
+    print(b.xs) // [5]
+}

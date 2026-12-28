@@ -95,8 +95,10 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
         Statement::Free(token) => set.retain(|t| t != token),
         Statement::Assign { .. }
         | Statement::Take { .. }
+        | Statement::MoveOut { .. }
         | Statement::Store { .. }
         | Statement::Push { .. }
+        | Statement::Pop { .. }
         | Statement::Release(_)
         | Statement::ScopeRelease(_)
         | Statement::MakeUnique { .. }

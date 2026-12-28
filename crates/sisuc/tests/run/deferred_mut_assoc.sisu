@@ -34,8 +34,8 @@ struct A: HasU<i64?> {
     type Item = i64
 }
 
-class Holder {
-    mut c: i64
+struct Holder {
+    c: i64
 }
 
 struct IntToU8: HasU<i64> {
@@ -133,7 +133,7 @@ fn main() {
     print(v1) // 1
 
     let n2 = None
-    let h = Holder(c: 2)
+    let mut h = Holder(c: 2)
     bump(A(), n2, mut h.c)
     let _k2: i64? = n2
     bump_set(mut h.c)

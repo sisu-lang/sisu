@@ -53,8 +53,8 @@ pub(crate) enum TokenKind {
     Return,
     Break,
     Continue,
-    Class,
     Struct,
+    Move,
     Const,
     Enum,
     Interface,
@@ -63,7 +63,6 @@ pub(crate) enum TokenKind {
     Type,
     Match,
     NoneKw,
-    Is,
     SelfKw,
     /// `Self`, the type of the declaration around it.
     SelfType,
@@ -161,8 +160,8 @@ impl TokenKind {
             TokenKind::Return => "Return",
             TokenKind::Break => "Break",
             TokenKind::Continue => "Continue",
-            TokenKind::Class => "Class",
             TokenKind::Struct => "Struct",
+            TokenKind::Move => "Move",
             TokenKind::Const => "Const",
             TokenKind::Enum => "Enum",
             TokenKind::Interface => "Interface",
@@ -170,7 +169,6 @@ impl TokenKind {
             TokenKind::Type => "Type",
             TokenKind::Match => "Match",
             TokenKind::NoneKw => "NoneKw",
-            TokenKind::Is => "Is",
             TokenKind::SelfKw => "SelfKw",
             TokenKind::SelfType => "SelfType",
             TokenKind::True => "True",
@@ -247,8 +245,8 @@ impl TokenKind {
             TokenKind::Return => "return",
             TokenKind::Break => "break",
             TokenKind::Continue => "continue",
-            TokenKind::Class => "class",
             TokenKind::Struct => "struct",
+            TokenKind::Move => "move",
             TokenKind::Const => "const",
             TokenKind::Enum => "enum",
             TokenKind::Interface => "interface",
@@ -256,7 +254,6 @@ impl TokenKind {
             TokenKind::Type => "type",
             TokenKind::Match => "match",
             TokenKind::NoneKw => "None",
-            TokenKind::Is => "is",
             TokenKind::SelfKw => "self",
             TokenKind::SelfType => "Self",
             TokenKind::True => "true",
@@ -566,7 +563,7 @@ fn judge(
     statements: &mut Statements,
 ) -> Judgement {
     use TokenKind::{
-        At, Class, Const, Dot, Else, Enum, Extend, Fn, Gt, Interface, LBrace, Newline, QuestionDot,
+        At, Const, Dot, Else, Enum, Extend, Fn, Gt, Interface, LBrace, Newline, QuestionDot,
         QuestionQuestion, RBrace, Struct, Type,
     };
     let (i, end) = (run.start, run.end);
@@ -609,7 +606,7 @@ fn judge(
         || (separator.between_items
             && matches!(
                 next,
-                Some(At | Fn | Class | Struct | Enum | Interface | Extend | Type | Const)
+                Some(At | Fn | Struct | Enum | Interface | Extend | Type | Const)
             ))
     {
         Judgement::Redundant
@@ -751,7 +748,6 @@ pub(crate) fn is_word(kind: &TokenKind) -> bool {
             | TokenKind::Return
             | TokenKind::Break
             | TokenKind::Continue
-            | TokenKind::Class
             | TokenKind::Struct
             | TokenKind::Const
             | TokenKind::Enum
@@ -760,7 +756,6 @@ pub(crate) fn is_word(kind: &TokenKind) -> bool {
             | TokenKind::Type
             | TokenKind::Match
             | TokenKind::NoneKw
-            | TokenKind::Is
             | TokenKind::SelfKw
             | TokenKind::SelfType
             | TokenKind::True
@@ -877,10 +872,6 @@ impl Statement {
 
 impl Statements {
     /// The innermost statement after reading the tokens before `end`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one match arm per statement-tracking token kind"
-    )]
     fn read(&mut self, source: &str, tokens: &[Token], end: usize) -> Statement {
         use TokenKind::{
             Arrow, Colon, Comma, Eq, Ge, Gt, Ident, LBrace, LBracket, LParen, Loop, Lt, Newline,
@@ -904,7 +895,6 @@ impl Statements {
             s.header = s.header.or(Some(matches!(
                 t.kind,
                 TokenKind::Fn
-                    | TokenKind::Class
                     | TokenKind::Struct
                     | TokenKind::Enum
                     | TokenKind::Interface
@@ -1089,7 +1079,6 @@ impl Brackets {
         if !matches!(self.attr, Attr::At | Attr::Dot) && self.open.is_empty() {
             match kind {
                 TokenKind::Fn
-                | TokenKind::Class
                 | TokenKind::Struct
                 | TokenKind::Enum
                 | TokenKind::Interface
@@ -1584,7 +1573,6 @@ fn is_header(t: &Token) -> bool {
     matches!(
         t.kind,
         TokenKind::Fn
-            | TokenKind::Class
             | TokenKind::Struct
             | TokenKind::Enum
             | TokenKind::Interface
@@ -1773,8 +1761,7 @@ pub(crate) fn keyword(text: &str) -> Option<TokenKind> {
         "pub" => TokenKind::Reserved("pub"),
         "type" => TokenKind::Type,
         "struct" => TokenKind::Struct,
-        "move" => TokenKind::Reserved("move"),
-        "weak" => TokenKind::Reserved("weak"),
+        "move" => TokenKind::Move,
         "test" => TokenKind::Reserved("test"),
         "todo" => TokenKind::Todo,
         "extern" => TokenKind::Reserved("extern"),
@@ -1788,14 +1775,13 @@ pub(crate) fn keyword(text: &str) -> Option<TokenKind> {
         "return" => TokenKind::Return,
         "break" => TokenKind::Break,
         "continue" => TokenKind::Continue,
-        "class" => TokenKind::Class,
+        "class" => TokenKind::Reserved("class"),
         "const" => TokenKind::Const,
         "enum" => TokenKind::Enum,
         "interface" => TokenKind::Interface,
         "extend" => TokenKind::Extend,
         "match" => TokenKind::Match,
         "None" => TokenKind::NoneKw,
-        "is" => TokenKind::Is,
         "self" => TokenKind::SelfKw,
         "Self" => TokenKind::SelfType,
         "true" => TokenKind::True,
@@ -1968,7 +1954,7 @@ mod tests {
     #[test]
     fn reserved_words_should_lex_as_reserved_tokens() {
         use TokenKind::{Eof, Reserved};
-        let words = ["import", "pub", "move", "weak", "test", "extern", "as"];
+        let words = ["import", "pub", "class", "test", "extern", "as"];
         let mut expected: Vec<_> = words.iter().map(|w| Reserved(w)).collect();
         expected.extend([
             ident("matches"),
@@ -1977,10 +1963,16 @@ mod tests {
             ident("ask"),
             // `echo` was reserved for `dbg` and is an ordinary name now.
             ident("echo"),
+            // `is` and `weak` are ordinary names since classes went.
+            ident("is"),
+            ident("weak"),
         ]);
         expected.push(Eof);
         assert_eq!(
-            kinds(&format!("{} matches type_ pubx ask echo", words.join(" "))),
+            kinds(&format!(
+                "{} matches type_ pubx ask echo is weak",
+                words.join(" ")
+            )),
             expected
         );
         // `type` is a keyword since aliases.
@@ -1995,6 +1987,14 @@ mod tests {
                 ident("matches"),
                 Eof
             ]
+        );
+    }
+
+    #[test]
+    fn move_should_lex_as_keyword() {
+        assert_eq!(
+            kinds("move moves"),
+            [TokenKind::Move, ident("moves"), TokenKind::Eof]
         );
     }
 
@@ -2027,68 +2027,67 @@ mod tests {
             TokenKind::Return => 22,
             TokenKind::Break => 23,
             TokenKind::Continue => 24,
-            TokenKind::Class => 25,
-            TokenKind::Const => 26,
-            TokenKind::Enum => 27,
-            TokenKind::Interface => 28,
-            TokenKind::Extend => 29,
-            TokenKind::Type => 30,
-            TokenKind::Match => 31,
-            TokenKind::NoneKw => 32,
-            TokenKind::Is => 33,
-            TokenKind::SelfKw => 34,
-            TokenKind::SelfType => 35,
-            TokenKind::True => 36,
-            TokenKind::False => 37,
-            TokenKind::Plus => 38,
-            TokenKind::Minus => 39,
-            TokenKind::Star => 40,
-            TokenKind::StarStar => 41,
-            TokenKind::Slash => 42,
-            TokenKind::Percent => 43,
-            TokenKind::PlusEq => 44,
-            TokenKind::MinusEq => 45,
-            TokenKind::StarEq => 46,
-            TokenKind::SlashEq => 47,
-            TokenKind::PercentEq => 48,
-            TokenKind::EqEq => 49,
-            TokenKind::NotEq => 50,
-            TokenKind::Lt => 51,
-            TokenKind::Le => 52,
-            TokenKind::Gt => 53,
-            TokenKind::Ge => 54,
-            TokenKind::AndAnd => 55,
-            TokenKind::Amp => 56,
-            TokenKind::OrOr => 57,
-            TokenKind::Bang => 58,
-            TokenKind::Eq => 59,
-            TokenKind::LParen => 60,
-            TokenKind::RParen => 61,
-            TokenKind::LBrace => 62,
-            TokenKind::RBrace => 63,
-            TokenKind::Comma => 64,
-            TokenKind::Colon => 65,
-            TokenKind::Arrow => 66,
-            TokenKind::FatArrow => 67,
-            TokenKind::Pipe => 68,
-            TokenKind::Dot => 69,
-            TokenKind::DotDot => 70,
-            TokenKind::DotDotEq => 71,
-            TokenKind::LBracket => 72,
-            TokenKind::RBracket => 73,
-            TokenKind::Semicolon => 74,
-            TokenKind::Question => 75,
-            TokenKind::QuestionDot => 76,
-            TokenKind::QuestionQuestion => 77,
-            TokenKind::Newline => 78,
-            TokenKind::Eof => 79,
-            TokenKind::Struct => 80,
-            TokenKind::At => 81,
+            TokenKind::Const => 25,
+            TokenKind::Enum => 26,
+            TokenKind::Interface => 27,
+            TokenKind::Extend => 28,
+            TokenKind::Type => 29,
+            TokenKind::Match => 30,
+            TokenKind::NoneKw => 31,
+            TokenKind::SelfKw => 32,
+            TokenKind::SelfType => 33,
+            TokenKind::True => 34,
+            TokenKind::False => 35,
+            TokenKind::Plus => 36,
+            TokenKind::Minus => 37,
+            TokenKind::Star => 38,
+            TokenKind::StarStar => 39,
+            TokenKind::Slash => 40,
+            TokenKind::Percent => 41,
+            TokenKind::PlusEq => 42,
+            TokenKind::MinusEq => 43,
+            TokenKind::StarEq => 44,
+            TokenKind::SlashEq => 45,
+            TokenKind::PercentEq => 46,
+            TokenKind::EqEq => 47,
+            TokenKind::NotEq => 48,
+            TokenKind::Lt => 49,
+            TokenKind::Le => 50,
+            TokenKind::Gt => 51,
+            TokenKind::Ge => 52,
+            TokenKind::AndAnd => 53,
+            TokenKind::Amp => 54,
+            TokenKind::OrOr => 55,
+            TokenKind::Bang => 56,
+            TokenKind::Eq => 57,
+            TokenKind::LParen => 58,
+            TokenKind::RParen => 59,
+            TokenKind::LBrace => 60,
+            TokenKind::RBrace => 61,
+            TokenKind::Comma => 62,
+            TokenKind::Colon => 63,
+            TokenKind::Arrow => 64,
+            TokenKind::FatArrow => 65,
+            TokenKind::Pipe => 66,
+            TokenKind::Dot => 67,
+            TokenKind::DotDot => 68,
+            TokenKind::DotDotEq => 69,
+            TokenKind::LBracket => 70,
+            TokenKind::RBracket => 71,
+            TokenKind::Semicolon => 72,
+            TokenKind::Question => 73,
+            TokenKind::QuestionDot => 74,
+            TokenKind::QuestionQuestion => 75,
+            TokenKind::Newline => 76,
+            TokenKind::Eof => 77,
+            TokenKind::Struct => 78,
+            TokenKind::Move => 79,
+            TokenKind::At => 80,
         }
     }
 
     /// How many kinds `slot` has.
-    const KINDS: usize = 82;
+    const KINDS: usize = 81;
 
     /// The file that the check of `selfhost/lexer.sisu` lexes holds a token of each kind and each
     /// reserved word, so that the check sees every one. The reserved words are listed by hand, as
@@ -2107,7 +2106,7 @@ mod tests {
             missing.is_empty(),
             "all_tokens.sisu has no token of the kinds at these places of `slot`: {missing:?}"
         );
-        for word in ["import", "pub", "move", "weak", "test", "extern", "as"] {
+        for word in ["import", "pub", "class", "test", "extern", "as"] {
             assert!(
                 tokens.iter().any(|t| t.kind == TokenKind::Reserved(word)),
                 "all_tokens.sisu has no reserved word `{word}`"
@@ -2190,15 +2189,11 @@ mod tests {
     }
 
     #[test]
-    fn class_and_optional_tokens() {
+    fn optional_and_self_tokens_should_lex() {
         use TokenKind::{
-            Class, Colon, Dot, Eof, Is, Let, Mut, NoneKw, Question, QuestionDot, QuestionQuestion,
-            SelfKw,
+            Colon, Dot, Eof, Let, Mut, NoneKw, Question, QuestionDot, QuestionQuestion, SelfKw,
         };
-        assert_eq!(
-            kinds("class None is self"),
-            [Class, NoneKw, Is, SelfKw, Eof]
-        );
+        assert_eq!(kinds("None self"), [NoneKw, SelfKw, Eof]);
         assert_eq!(kinds("x?.f"), [ident("x"), QuestionDot, ident("f"), Eof]);
         assert_eq!(
             kinds("x ?? y"),
@@ -3468,12 +3463,12 @@ mod tests {
                 .filter(|k| **k == TokenKind::Newline)
                 .count()
         };
-        assert_eq!(newlines("class D {\n    b: Box<[i64]>\n    n: i64\n}"), 3);
-        assert_eq!(newlines("class D {\n    b: Box<i64>;\n    n: i64\n}"), 3);
+        assert_eq!(newlines("struct D {\n    b: Box<[i64]>\n    n: i64\n}"), 3);
+        assert_eq!(newlines("struct D {\n    b: Box<i64>;\n    n: i64\n}"), 3);
         assert_eq!(newlines("fn f() -> bool {\n    x < y >\n        z\n}"), 2);
         // The type of an associated type's choice is one too, and a later `=` is not.
         assert_eq!(
-            newlines("class D: S {\n    type Item = Box<Box<i64>>\n    n: i64\n}"),
+            newlines("struct D: S {\n    type Item = Box<Box<i64>>\n    n: i64\n}"),
             3
         );
         assert_eq!(
@@ -3512,7 +3507,7 @@ mod tests {
                 .filter(|k| **k == TokenKind::Newline)
                 .count()
         };
-        assert_eq!(newlines("class D {\n    b: i64??\n    n: i64\n}"), 3);
+        assert_eq!(newlines("struct D {\n    b: i64??\n    n: i64\n}"), 3);
         assert_eq!(
             newlines("fn f() {\n    let r: i64?? = x ??\n        y\n}"),
             2
@@ -3913,7 +3908,6 @@ mod tests {
             ("fn main()\n{\n}", (9, 10), (2, 1)),
             // A blank first line puts the newline before the header at byte 0.
             ("\nfn main()\n{\n}\n", (10, 11), (3, 1)),
-            ("class A\n{\n}", (7, 8), (2, 1)),
             ("struct A\n{\n}", (8, 9), (2, 1)),
             ("enum A\n{\n}", (6, 7), (2, 1)),
             ("interface Shape\n{}", (15, 16), (2, 1)),
@@ -5141,7 +5135,6 @@ mod tests {
                 "fn f<T: A\n    & B\n    & C>(x: T) {}",
                 "fn f<T: A & B & C>(x: T) {}",
             ),
-            ("class C<T: A\n    & B> {}", "class C<T: A & B> {}"),
             ("struct S<T: A\n    & B> {}", "struct S<T: A & B> {}"),
             ("enum E<T: A\n    & B> {}", "enum E<T: A & B> {}"),
             ("interface I<T: A\n    & B> {}", "interface I<T: A & B> {}"),
@@ -5211,7 +5204,7 @@ mod tests {
     /// starts a new statement.
     #[test]
     fn a_header_list_with_a_bound_should_end_at_its_own_greater_than() {
-        let kinds = all_kinds("class C<T: Convert<K>>: Shape\nfoo");
+        let kinds = all_kinds("struct C<T: Convert<K>>: Shape\nfoo");
         let shape = kinds.iter().position(|k| *k == ident("Shape"));
         assert_eq!(
             shape.and_then(|at| kinds.get(at + 1)),

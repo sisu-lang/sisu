@@ -48,7 +48,7 @@ Ir                  file:function
   258,486 ( 2.17%)  ???:sisuc::lexer::lex [/src/target/release/sisu]
   192,820 ( 1.62%)  ???:sisuc::parser::parse [/src/target/release/sisu]
    50,907 ( 0.43%)  ???:<clap_builder::parser::parser::Parser>::get_matches_with [/src/target/release/sisu]
-   43,557 ( 0.37%)  ???:sisuc::mir::build [/src/target/release/sisu]
+   43,557 ( 0.37%)  ???:sisuc::mir::build_with [/src/target/release/sisu]
    11,406 ( 0.10%)  ???:sisuc::mono::instantiate [/src/target/release/sisu]
     9,705 ( 0.08%)  ???:<core::iter::adapters::filter_map::FilterMap<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<core::option::Option<sisuc::tir::Function>>>, sisuc::check::check::{closure#3}> as core::iter::traits::iterator::Iterator>::next [/src/target/release/sisu]
        80 ( 0.00%)  /home/mikko/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/convert/num.rs:sisuc::lexer::lex
@@ -676,6 +676,8 @@ class ScalingTest(unittest.TestCase):
             ("mut parameters", 250),
             ("mut returns", 250),
             ("mut call width", 1000),
+            ("mut take width", 250),
+            ("mut take pairs", 50),
             ("mut self calls", 250),
             ("mut self chain", 15),
             ("mut exits", 25),
@@ -704,6 +706,15 @@ class ScalingTest(unittest.TestCase):
             ("local array chain", 24),
             ("open lets then closes", 250),
             ("string fills", 50),
+            ("any mut self", 250),
+            ("safe chain depth", 15),
+            ("safe chain writes", 50),
+            ("safe chain mut self", 50),
+            ("many moves", 100),
+            ("nested loop moves", 15),
+            ("mixed index overlap", 25),
+            ("array pop", 100),
+            ("field move", 100),
             ("string words", 50),
             ("inline chain", 300),
         ]
@@ -764,6 +775,8 @@ class ScalingTest(unittest.TestCase):
             "mut parameters": (lambda t: t.count("mut xs, mut n)"), 0),
             "mut returns": (lambda t: t.count("return"), 0),
             "mut call width": (lambda t: t.count("mut a"), 0),
+            "mut take width": (lambda t: t.count("= Holder(xs: [0])"), 0),
+            "mut take pairs": (lambda t: t.count("two(mut xs[i], mut xs[j])"), 0),
             "mut self calls": (lambda t: t.count(".bump()"), 1),
             "mut self chain": (lambda t: t.count(".m()"), 1),
             "mut exits": (lambda t: t.count("return"), 1),
@@ -779,7 +792,7 @@ class ScalingTest(unittest.TestCase):
             "struct paths": (lambda t: t.count("struct Level"), 1),
             "struct writes": (lambda t: t.count("t.i.xs.push"), 1),
             "struct ==": (lambda t: t.count("\n    f"), 0),
-            "never built": (lambda t: t.count("class C"), 0),
+            "never built": (lambda t: t.count("struct S") - t.count("struct S {"), 0),
             "array literal depth beside []": (lambda t: depth(t, "[", "]"), 1),
             "array fill depth": (lambda t: depth(t, "[", "]"), 1),
             "coalesce depth": (lambda t: t.count("Some(1) ??"), 0),
@@ -800,6 +813,15 @@ class ScalingTest(unittest.TestCase):
                 0,
             ),
             "string fills": (lambda t: t.count("[s; n]"), 0),
+            "any mut self": (lambda t: t.count("a.add()"), 1),
+            "safe chain depth": (lambda t: t.count(".next?"), 2),
+            "safe chain writes": (lambda t: t.count("a?.next?.n += 2"), 1),
+            "safe chain mut self": (lambda t: t.count("k?.add()"), 1),
+            "many moves": (lambda t: t.count("total += take(move f"), 1),
+            "nested loop moves": (lambda t: t.count("while i"), 0),
+            "mixed index overlap": (lambda t: t.count("mut xs["), 1),
+            "array pop": (lambda t: t.count("xs.pop()"), 1),
+            "field move": (lambda t: t.count("move a.next"), 1),
             "string words": (lambda t: t.count("s.words()"), 0),
             "inline chain": (lambda t: t.count("while i < 1"), 0),
         }

@@ -1,6 +1,6 @@
 // A name bound by let ... else is dropped once.
-// GIVEN a class `Node` and a function that takes a `Node?`, binds it with
-//   `let n = o else { return 0 }` and reads `n.value`, called in a loop of 1000 turns
+// GIVEN a struct `Node` holding a counted `string` and a function taking `Node?`.
+// It binds with `let n = o else { return 0 }` and reads `n.value` in a 1000-turn loop.
 // WHEN the program runs under Valgrind
 // THEN Valgrind reports no leak and no error
 //
@@ -8,9 +8,10 @@
 // not a tail call. `-O2` then keeps the call from `main`, and the `Node?` crosses a real call.
 // `main` takes its depth from its one argument, so that `-O2` cannot fold the calls.
 // args: x
-// o2-calls: main read 2
-class Node {
+// o2-calls: main read 1
+struct Node {
     value: i64
+    _name: string
 }
 
 fn read(o: Node?, depth: i64) -> i64 {
@@ -24,7 +25,7 @@ fn read(o: Node?, depth: i64) -> i64 {
 fn main(args: [string]) {
     let mut total = 0
     for i in 0..1000 {
-        let o: Node? = if i % 2 == 0 { Some(Node(value: i)) } else { None }
+        let o: Node? = if i % 2 == 0 { Some(Node(value: i, _name: "n{i}")) } else { None }
         total += read(o, args.len())
     }
     print(total) // 250500: (0 + 2 + ... + 998) + 1 for each of 1000 turns

@@ -10,7 +10,7 @@ enum E {
     A(w: Wrap)
     B
 }
-class K { v: i64 }
+struct K { v: i64 }
 extend K: Eq {
     fn eq(self, _other: K) -> bool {
         false

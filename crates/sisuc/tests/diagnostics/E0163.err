@@ -1,8 +1,8 @@
 error[E0163]: the generic items of this program have more than 16,000 instances
- --> E0163.sisu:4:7
+ --> E0163.sisu:4:8
   |
-4 | class C4<T> { a: C3<[T]>; b: C3<T?> }
-  |       ^^ `C4` has the most so far: 7,810 instances
+4 | struct C4<T> { a: C3<[T]>; b: C3<T?> }
+  |        ^^ `C4` has the most so far: 7,810 instances
   |
   = help: use fewer different type arguments, or move shared work into a non-generic item
 

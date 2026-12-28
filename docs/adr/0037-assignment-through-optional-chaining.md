@@ -3,6 +3,13 @@
 Status: accepted, 2026-11-01. It retires [E0022](../diagnostics/E0022.md)
 (milestone 8).
 
+Changed in part by [ADR 0046](0046-structs-replace-classes.md) (built
+2026-12-27): class rules are removed. Assignments, compound assignments, `push`
+and `mut self` calls through `?.` work on structs, enums, boxed optionals and
+`(any K)?`. The program tests each `?.` step before the right side or arguments
+run, and again before it writes or stores back. If a step became `None`, the
+program does nothing and drops the evaluated values.
+
 An assignment or a compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) can go
 through `?.`, as a `push` can. The target `c?.value = 2` writes the field
 `value` of the object that `c` holds. The rule has two parts:

@@ -1,5 +1,8 @@
-class Node {
-    value: i64
+// GIVEN an equality or order operation on a type without `Eq`
+// WHEN `sisu check` runs on it
+// THEN it reports `E0159`
+struct Node {
+    d: any Display
 }
 
 enum Holder {
@@ -8,6 +11,6 @@ enum Holder {
 }
 
 fn main() {
-    let a = Holder.Has(Node(value: 1))
+    let a = Holder.Has(Node(d: 1))
     print(a != Holder.Empty)
 }

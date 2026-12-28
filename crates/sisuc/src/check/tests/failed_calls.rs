@@ -59,7 +59,7 @@ fn a_function_with_a_wrong_argument_should_keep_its_result_type() {
 #[test]
 fn a_method_with_the_wrong_count_should_keep_its_result_type() {
     failed(
-        "class Node {\n    v: i64\n    fn ys(self, n: i64) -> [string] { [] }\n}",
+        "struct Node {\n    v: i64\n    fn ys(self, n: i64) -> [string] { [] }\n}",
         "let n: i64 = Node(v: 1).ys(1, 2)",
         &[(ArgumentCount, (0, VALUE)), (Mismatch, (0, VALUE))],
     );
@@ -68,12 +68,12 @@ fn a_method_with_the_wrong_count_should_keep_its_result_type() {
 #[test]
 fn a_method_of_a_generic_class_should_keep_the_result_of_its_receiver_arguments() {
     failed(
-        "class Bx<T> {\n    v: T\n    fn get(self, n: i64) -> T { self.v }\n}",
+        "struct Bx<T> {\n    v: T\n    fn get(self, n: i64) -> T { self.v }\n}",
         "let s: string = Bx(v: 1).get(1, 2)",
         &[(ArgumentCount, (0, VALUE + 3)), (Mismatch, (0, VALUE + 3))],
     );
     failed(
-        "class Bx<T> {\n    v: T\n    fn get(self, n: i64) -> T { self.v }\n}",
+        "struct Bx<T> {\n    v: T\n    fn get(self, n: i64) -> T { self.v }\n}",
         "let s: string = Bx(v: 1).get(\"s\")",
         &[(Mismatch, (0, VALUE + 3)), (Mismatch, (0, VALUE + 3 + 13))],
     );
@@ -81,7 +81,7 @@ fn a_method_of_a_generic_class_should_keep_the_result_of_its_receiver_arguments(
 
 #[test]
 fn an_interface_requirement_with_the_wrong_count_should_keep_its_result_type() {
-    let decls = "interface Named {\n    fn name(self) -> string\n}\nclass Cat: Named {\n    fn name(self) -> string { \"cat\" }\n}\nfn show(n: any Named) {\n    let k: i64 = n.name(1)\n}";
+    let decls = "interface Named {\n    fn name(self) -> string\n}\nstruct Cat: Named {\n    fn name(self) -> string { \"cat\" }\n}\nfn show(n: any Named) {\n    let k: i64 = n.name(1)\n}";
     codes(
         &format!("{decls}\nfn main() {{}}"),
         &[(ArgumentCount, (8, 18)), (Mismatch, (8, 18))],
@@ -105,7 +105,7 @@ fn a_function_with_written_type_arguments_should_keep_the_result_they_fix() {
 
 #[test]
 fn a_constructor_with_a_mistake_should_keep_its_class() {
-    let decls = "class Pair {\n    a: [string]\n}";
+    let decls = "struct Pair {\n    a: [string]\n}";
     failed(
         decls,
         "let n: i64 = Pair([], [])",
@@ -203,9 +203,9 @@ fn a_generic_function_with_an_unbound_result_should_stay_error_when_it_fails() {
 #[test]
 fn a_call_that_fails_its_block_bound_should_stay_error_when_the_count_is_wrong() {
     with_prelude();
-    let src = "class Node {}\nfn f(xs: [Node], a: Node) {\n    let s: string = xs.contains(a, a)\n}\nfn main() {}";
+    let src = "struct Node { d: any Display }\nfn f(xs: [Node], a: Node) {\n    let s: string = xs.contains(a, a)\n}\nfn main() {}";
     codes(src, &[(ArgumentCount, (3, 21))]);
-    let fixed = "class Node {}\nfn f(xs: [Node], a: Node) {\n    let s: string = xs.contains(a)\n}\nfn main() {}";
+    let fixed = "struct Node { d: any Display }\nfn f(xs: [Node], a: Node) {\n    let s: string = xs.contains(a)\n}\nfn main() {}";
     codes(fixed, &[(NotConform, (3, 21))]);
 }
 
@@ -245,29 +245,29 @@ fn rows(decls: &str, header: &str, table: &[Row<'_>]) {
 
 #[test]
 fn a_count_error_should_not_type_a_call_whose_bound_fails() {
-    let decls = "class Node {}\nclass N {}\nfn bq<T: Eq>(t: T) -> [T] { [t] }\nfn hb<T: Eq>(t: T) -> [string] { [] }\nfn ge<T: Eq>(n: T) -> T { n }\nfn h<T: Eq>(n: T) -> [string] { [] }\nclass Bx<T> {\n    v: T\n    fn mk<U: Eq>(self, u: U) -> T { self.v }\n}\ninterface Keep {\n    fn keep<U: Eq>(self, x: U) -> [U]\n}";
+    let decls = "struct Node { d: any Display }\nstruct N { d: any Display }\nfn bq<T: Eq>(t: T) -> [T] { [t] }\nfn hb<T: Eq>(t: T) -> [string] { [] }\nfn ge<T: Eq>(n: T) -> T { n }\nfn h<T: Eq>(n: T) -> [string] { [] }\nstruct Bx<T> {\n    v: T\n    fn mk<U: Eq>(self, u: U) -> T { self.v }\n}\ninterface Keep {\n    fn keep<U: Eq>(self, x: U) -> [U]\n}";
     rows(
         decls,
         "f<T: Keep>(t: T)",
         &[
             (
                 "a1",
-                "let s: string = bq<Node>(Node(), 2)",
+                "let s: string = bq<Node>(Node(d: 1), 2)",
                 &[(ArgumentCount, CALL)],
             ),
             (
                 "a2",
-                "let s: string = hb(Node(), 1)",
+                "let s: string = hb(Node(d: 1), 1)",
                 &[(ArgumentCount, CALL)],
             ),
             (
                 "a3",
-                "let s: string = Bx(v: 1).mk<Node>(Node(), 2)",
+                "let s: string = Bx(v: 1).mk<Node>(Node(d: 1), 2)",
                 &[(ArgumentCount, CALL)],
             ),
             (
                 "a4",
-                "let s: string = t.keep<Node>(Node(), 1)",
+                "let s: string = t.keep<Node>(Node(d: 1), 1)",
                 &[(ArgumentCount, CALL)],
             ),
             ("a5", "let s: string = ge<N>()", &[(ArgumentCount, CALL)]),
@@ -295,7 +295,7 @@ fn a_count_error_should_not_type_a_call_whose_bound_fails() {
 
 #[test]
 fn a_count_error_should_not_type_a_call_whose_written_list_fails() {
-    let decls = "fn h2<T>(t: T) -> [string] { [] }\nfn gen<T>(t: T) -> [T] { [t] }\nfn k() -> [string] { [] }\nclass B<T> {\n    v: T\n    fn g<U>(self, n: U) -> T { self.v }\n}";
+    let decls = "fn h2<T>(t: T) -> [string] { [] }\nfn gen<T>(t: T) -> [T] { [t] }\nfn k() -> [string] { [] }\nstruct B<T> {\n    v: T\n    fn g<U>(self, n: U) -> T { self.v }\n}";
     rows(
         decls,
         "f()",
@@ -387,7 +387,7 @@ fn a_built_in_call_with_a_label_or_argument_error_should_keep_its_result_type() 
 
 #[test]
 fn a_generic_construction_with_a_written_list_should_keep_its_type_when_it_fails() {
-    let decls = "class B<T> {\n    v: T\n}\nenum E<T> {\n    V(T)\n}\ntype C = E<i64>";
+    let decls = "struct B<T> {\n    v: T\n}\nenum E<T> {\n    V(T)\n}\ntype C = E<i64>";
     rows(
         decls,
         "f()",
@@ -423,7 +423,7 @@ fn a_generic_construction_with_a_written_list_should_keep_its_type_when_it_fails
 
 #[test]
 fn a_failed_construction_should_not_type_a_call_whose_bound_or_written_list_fails() {
-    let decls = "class Node {}\nclass B<T> {\n    v: T\n}\nclass Bq<T: Eq> {\n    v: T\n}\nenum Eq2<T: Eq> {\n    V(T)\n}\nclass Bq2<T: Eq> {\n    a: T\n    b: i64\n}\ntype A<T> = Bq2<T>";
+    let decls = "struct Node { d: any Display }\nstruct B<T> {\n    v: T\n}\nstruct Bq<T: Eq> {\n    v: T\n}\nenum Eq2<T: Eq> {\n    V(T)\n}\nstruct Bq2<T: Eq> {\n    a: T\n    b: i64\n}\ntype A<T> = Bq2<T>";
     rows(
         decls,
         "f()",
@@ -443,16 +443,16 @@ fn a_failed_construction_should_not_type_a_call_whose_bound_or_written_list_fail
             // The bound that the alias's body puts on `T` fails, and an argument fails too.
             (
                 "d16",
-                "let s: string = A(a: Node(), b: \"x\")",
-                &[(NotConform, CALL), (Mismatch, CALL + 16)],
+                "let s: string = A(a: Node(d: 1), b: \"x\")",
+                &[(NotConform, CALL), (Mismatch, CALL + 20)],
             ),
         ],
     );
 }
 
 #[test]
-fn a_class_construction_through_an_alias_should_not_keep_its_type_when_a_bound_fails() {
-    let decls = "class Node {}\nclass Bq2<T: Eq> {\n    a: T\n    b: i64\n}\ntype A<T> = Bq2<T>";
+fn a_struct_construction_through_an_alias_should_not_keep_its_type_when_a_bound_fails() {
+    let decls = "struct Node { d: any Display }\nstruct Bq2<T: Eq> {\n    a: T\n    b: i64\n}\ntype A<T> = Bq2<T>";
     rows(
         decls,
         "f()",
@@ -460,8 +460,8 @@ fn a_class_construction_through_an_alias_should_not_keep_its_type_when_a_bound_f
             // The bound that the alias's body puts on `T` fails, and an argument has no value.
             (
                 "d17",
-                "let s: string = A(a: Node(), b: missing)",
-                &[(NotConform, CALL), (BindingNotFound, CALL + 16)],
+                "let s: string = A(a: Node(d: 1), b: missing)",
+                &[(NotConform, CALL), (BindingNotFound, CALL + 20)],
             ),
         ],
     );
@@ -540,7 +540,7 @@ fn a_some_through_an_alias_should_keep_the_alias_type_when_it_fails() {
 #[test]
 fn a_failed_some_should_get_no_warning_that_it_can_be_none() {
     let decls =
-        "class C {\n    v: i64\n}\ntype O = i64?\ntype P<T> = T?\nfn mk(a: i64) -> i64? { None }";
+        "struct C {\n    v: i64\n}\ntype O = i64?\ntype P<T> = T?\nfn mk(a: i64) -> i64? { None }";
     rows(
         decls,
         "f(c: C?)",
@@ -611,11 +611,11 @@ fn a_some_of_a_failed_call_should_be_untyped() {
 /// THEN it says that the name is a method and keeps the fix, because the hint comes first
 #[test]
 fn a_call_of_a_local_that_is_also_a_method_should_offer_the_method() {
-    let src = "class Num {\n    fn value(self) -> i64 {\n        1\n    }\n}\nfn f(value: i64, n: Num) {\n    value(n)\n}\nfn main() {}";
+    let src = "struct Num {\n    fn value(self) -> i64 {\n        1\n    }\n}\nfn f(value: i64, n: Num) {\n    value(n)\n}\nfn main() {}";
     let d = diagnostic(src, Code::MethodAsFunction, (7, 5, "value"), &[]);
     assert_eq!(
         applied(src, &d),
-        "class Num {\n    fn value(self) -> i64 {\n        1\n    }\n}\nfn f(value: i64, n: Num) {\n    n.value()\n}\nfn main() {}"
+        "struct Num {\n    fn value(self) -> i64 {\n        1\n    }\n}\nfn f(value: i64, n: Num) {\n    n.value()\n}\nfn main() {}"
     );
 }
 

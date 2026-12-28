@@ -1,418 +1,160 @@
 error[E0062]: `c` may be `None`
-  --> E0062-index-continues.sisu:12:5
+  --> E0062-index-continues.sisu:11:5
    |
-12 |     c.yss[0].push("a")
+11 |     c.yss[0].push("a")
    |     ^
-   |
-   = help: unwrap it with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot change `yss`
-  --> E0062-index-continues.sisu:12:5
-   |
-12 |     c.yss[0].push("a")
-   |     ^^^^^^^^ `push` changes `yss`
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0062]: `c` may be `None`
-  --> E0062-index-continues.sisu:16:5
+  --> E0062-index-continues.sisu:15:5
    |
-16 |     c.yss[0] = ["a"]
+15 |     c.yss[0] = ["a"]
    |     ^
-   |
-   = help: unwrap it with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:16:5
-   |
-16 |     c.yss[0] = ["a"]
-   |     ^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0062]: `c` may be `None`
-  --> E0062-index-continues.sisu:20:5
+  --> E0062-index-continues.sisu:19:5
    |
-20 |     c.yss[0][0] = "a"
+19 |     c.yss[0][0] = "a"
    |     ^
-   |
-   = help: unwrap it with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:20:5
-   |
-20 |     c.yss[0][0] = "a"
-   |     ^^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0062]: `c` may be `None`
-  --> E0062-index-continues.sisu:24:5
+  --> E0062-index-continues.sisu:23:5
    |
-24 |     c.yss[0][0] += "a"
+23 |     c.yss[0][0] += "a"
    |     ^
-   |
-   = help: unwrap it with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:24:5
-   |
-24 |     c.yss[0][0] += "a"
-   |     ^^^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0062]: `c` may be `None`
-  --> E0062-index-continues.sisu:28:21
+  --> E0062-index-continues.sisu:27:21
    |
-28 |     let s: string = c.yss[0][0]
+27 |     let s: string = c.yss[0][0]
    |                     ^
    |
    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `c` may be `None`
-  --> E0062-index-continues.sisu:32:5
+  --> E0062-index-continues.sisu:31:5
    |
-32 |     c.oys[0].push("a")
+31 |     c.oys[0].push("a")
    |     ^
-   |
-   = help: unwrap it with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot change `oys`
-  --> E0062-index-continues.sisu:32:5
-   |
-32 |     c.oys[0].push("a")
-   |     ^^^^^^^^ `push` changes `oys`
-   |
-  ::: E0062-index-continues.sisu:8:5
-   |
- 8 |     oys: [[i64]]?
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 8 |     mut oys: [[i64]]?
-   |     +++
-
-error[E0001]: cannot change `yss`
-  --> E0062-index-continues.sisu:36:5
-   |
-36 |     c.yss[0].push("a")
-   |     ^^^^^^^^ `push` changes `yss`
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:36:19
+  --> E0062-index-continues.sisu:35:19
    |
-36 |     c.yss[0].push("a")
+35 |     c.yss[0].push("a")
    |                   ^^^
 
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:40:5
-   |
-40 |     c.yss[0] = ["a"]
-   |     ^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
-
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:40:17
+  --> E0062-index-continues.sisu:39:17
    |
-40 |     c.yss[0] = ["a"]
+39 |     c.yss[0] = ["a"]
    |                 ^^^
 
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:44:5
-   |
-44 |     c.yss[0][0] = "a"
-   |     ^^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
-
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:44:19
+  --> E0062-index-continues.sisu:43:19
    |
-44 |     c.yss[0][0] = "a"
+43 |     c.yss[0][0] = "a"
    |                   ^^^
 
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:48:5
-   |
-48 |     c.yss[0][0] += "a"
-   |     ^^^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
-
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:48:20
+  --> E0062-index-continues.sisu:47:20
    |
-48 |     c.yss[0][0] += "a"
+47 |     c.yss[0][0] += "a"
    |                    ^^^
 
 error[E0032]: expected `string`, found `i64`
-  --> E0062-index-continues.sisu:52:21
+  --> E0062-index-continues.sisu:51:21
    |
-52 |     let s: string = c.yss[0][0]
+51 |     let s: string = c.yss[0][0]
    |            ------   ^^^^^^^^^^^
    |            |
    |            declared as `string` here
 
 error[E0062]: `c.oys` may be `None`
-  --> E0062-index-continues.sisu:56:5
+  --> E0062-index-continues.sisu:55:5
    |
-56 |     c.oys[0].push("a")
+55 |     c.oys[0].push("a")
    |     ^^^^^
 
-error[E0001]: cannot change `oys`
-  --> E0062-index-continues.sisu:56:5
-   |
-56 |     c.oys[0].push("a")
-   |     ^^^^^^^^ `push` changes `oys`
-   |
-  ::: E0062-index-continues.sisu:8:5
-   |
- 8 |     oys: [[i64]]?
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 8 |     mut oys: [[i64]]?
-   |     +++
-
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:56:19
+  --> E0062-index-continues.sisu:55:19
    |
-56 |     c.oys[0].push("a")
+55 |     c.oys[0].push("a")
    |                   ^^^
 
 error[E0062]: `c?.yss` may be `None`
-  --> E0062-index-continues.sisu:60:5
+  --> E0062-index-continues.sisu:59:5
    |
-60 |     c?.yss[0].push("a")
+59 |     c?.yss[0].push("a")
    |     ^^^^^^
-   |
-   = help: unwrap `c` with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot change `yss`
-  --> E0062-index-continues.sisu:60:5
-   |
-60 |     c?.yss[0].push("a")
-   |     ^^^^^^^^^ `push` changes `yss`
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:60:20
+  --> E0062-index-continues.sisu:59:20
    |
-60 |     c?.yss[0].push("a")
+59 |     c?.yss[0].push("a")
    |                    ^^^
 
 error[E0062]: `c?.yss` may be `None`
-  --> E0062-index-continues.sisu:64:5
+  --> E0062-index-continues.sisu:63:5
    |
-64 |     c?.yss[0] = ["a"]
+63 |     c?.yss[0] = ["a"]
    |     ^^^^^^
-   |
-   = help: unwrap `c` with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:64:5
-   |
-64 |     c?.yss[0] = ["a"]
-   |     ^^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:64:18
+  --> E0062-index-continues.sisu:63:18
    |
-64 |     c?.yss[0] = ["a"]
+63 |     c?.yss[0] = ["a"]
    |                  ^^^
 
 error[E0062]: `c?.yss` may be `None`
-  --> E0062-index-continues.sisu:68:5
+  --> E0062-index-continues.sisu:67:5
    |
-68 |     c?.yss[0][0] = "a"
+67 |     c?.yss[0][0] = "a"
    |     ^^^^^^
-   |
-   = help: unwrap `c` with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:68:5
-   |
-68 |     c?.yss[0][0] = "a"
-   |     ^^^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:68:20
+  --> E0062-index-continues.sisu:67:20
    |
-68 |     c?.yss[0][0] = "a"
+67 |     c?.yss[0][0] = "a"
    |                    ^^^
 
 error[E0062]: `c?.yss` may be `None`
-  --> E0062-index-continues.sisu:72:5
+  --> E0062-index-continues.sisu:71:5
    |
-72 |     c?.yss[0][0] += "a"
+71 |     c?.yss[0][0] += "a"
    |     ^^^^^^
-   |
-   = help: unwrap `c` with `if let`, `let ... else` or `?? return`
-
-error[E0001]: cannot assign to an element of `yss`
-  --> E0062-index-continues.sisu:72:5
-   |
-72 |     c?.yss[0][0] += "a"
-   |     ^^^^^^^^^^^^^^^^^^^
-   |
-  ::: E0062-index-continues.sisu:7:5
-   |
- 7 |     yss: [[i64]]
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 7 |     mut yss: [[i64]]
-   |     +++
 
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:72:21
+  --> E0062-index-continues.sisu:71:21
    |
-72 |     c?.yss[0][0] += "a"
+71 |     c?.yss[0][0] += "a"
    |                     ^^^
 
 error[E0062]: `c?.yss` may be `None`
-  --> E0062-index-continues.sisu:76:21
+  --> E0062-index-continues.sisu:75:21
    |
-76 |     let s: string = c?.yss[0][0]
+75 |     let s: string = c?.yss[0][0]
    |                     ^^^^^^
    |
    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0032]: expected `string`, found `i64`
-  --> E0062-index-continues.sisu:76:21
+  --> E0062-index-continues.sisu:75:21
    |
-76 |     let s: string = c?.yss[0][0]
+75 |     let s: string = c?.yss[0][0]
    |            ------   ^^^^^^^^^^^^
    |            |
    |            declared as `string` here
 
 error[E0062]: `c?.oys` may be `None`
-  --> E0062-index-continues.sisu:80:5
+  --> E0062-index-continues.sisu:79:5
    |
-80 |     c?.oys[0].push("a")
+79 |     c?.oys[0].push("a")
    |     ^^^^^^
 
-error[E0001]: cannot change `oys`
-  --> E0062-index-continues.sisu:80:5
-   |
-80 |     c?.oys[0].push("a")
-   |     ^^^^^^^^^ `push` changes `oys`
-   |
-  ::: E0062-index-continues.sisu:8:5
-   |
- 8 |     oys: [[i64]]?
-   |     --- declared without `mut` here
-   |
-help: mark the field `mut`
-   |
- 8 |     mut oys: [[i64]]?
-   |     +++
-
 error[E0032]: expected `i64`, found `string`
-  --> E0062-index-continues.sisu:80:20
+  --> E0062-index-continues.sisu:79:20
    |
-80 |     c?.oys[0].push("a")
+79 |     c?.oys[0].push("a")
    |                    ^^^
 
-sisu: 40 errors
-sisu: for more on a code, run `sisu explain <code>`: E0001, E0032, E0062
+sisu: 25 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032, E0062

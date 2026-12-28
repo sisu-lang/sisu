@@ -1,4 +1,4 @@
-class Node {}
+struct Node {}
 
 fn main() {
     let xs: [Node] = []

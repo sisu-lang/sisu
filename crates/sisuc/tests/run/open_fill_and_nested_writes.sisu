@@ -26,8 +26,8 @@ struct Outer {
     a: Inner
 }
 
-class Holder {
-    mut arr: [i64]
+struct Holder {
+    arr: [i64]
 }
 
 type Opt<T> = T?
@@ -51,8 +51,9 @@ fn main() {
 
     let opt_h: Holder? = Some(Holder(arr: [1]))
     if let h = opt_h {
-        h.arr.push(44)
-        print(h.arr.len()) // 2
+        let mut hm = h
+        hm.arr.push(44)
+        print(hm.arr.len()) // 2
     }
 
     let x: Opt<i64> = Opt.Some(5)

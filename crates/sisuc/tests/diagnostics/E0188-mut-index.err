@@ -1,0 +1,10 @@
+error[E0188]: `rows[i]` is in use here, and this also reaches it
+  --> E0188-mut-index.sisu:16:22
+   |
+16 |     two(mut rows[i], mut rows[i])
+   |         -----------  ^^^^^^^^^^^ this reaches `rows[i]`
+   |         |
+   |         this also reaches `rows[i]`, and the indexes can match
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0188

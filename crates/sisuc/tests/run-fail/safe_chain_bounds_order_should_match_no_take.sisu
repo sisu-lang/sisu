@@ -1,0 +1,27 @@
+// GIVEN an optional counted struct, a 1D array, and a 2D array on a class
+// WHEN `main` calls `o?.f(mut g[99], mut b.grid[0][88])`
+// THEN the first out-of-bounds index `99` panics before `88` in both default and `--no-take` modes
+struct Item {
+    n: i64
+    _s: string
+
+    fn f(mut self, mut a: i64, mut c: i64) {
+        self.n += 1
+        a += self.n
+        c += self.n
+    }
+}
+
+struct Board {
+    grid: [[i64]]
+}
+
+fn main() {
+    let mut o: Item? = Item(n: 1, _s: "x{1}")
+    let mut g = [1]
+    let mut b = Board(grid: [[2]])
+    o?.f(mut g[99], mut b.grid[0][88])
+    print(o?.n ?? -1)
+    print(g[0])
+    print(b.grid[0][0])
+}

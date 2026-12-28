@@ -1,0 +1,20 @@
+// GIVEN a move-only `File` struct and a mutable array of two files
+// WHEN `main` exchanges element 1, closes it, pushes a new file, and pops until empty
+// THEN it prints 2, 4, 3, 1 in order with no leak or memory error
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+fn open(n: string) -> File { File(name: n) }
+
+fn main() {
+    let mut xs = [open("p"), open("qq")]
+    let old = exchange(mut xs[1], open("rrr"))
+    print(old.close()) // 2
+    xs.push(open("ssss"))
+    while let Some(f) = xs.pop() {
+        print(f.close()) // 4, 3, 1
+    }
+}

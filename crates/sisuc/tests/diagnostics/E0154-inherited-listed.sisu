@@ -6,7 +6,7 @@ interface Ord2: Same {
     fn less(self, other: Self) -> bool
 }
 
-class Stack<T>: Ord2 {
+struct Stack<T>: Ord2 {
     items: [T]
 
     fn less(self, other: Self) -> bool {

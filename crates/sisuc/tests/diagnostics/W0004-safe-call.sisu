@@ -1,4 +1,4 @@
-class Counter {
+struct Counter {
     count: i64
 
     fn next(self) -> i64 { self.count + 1 }

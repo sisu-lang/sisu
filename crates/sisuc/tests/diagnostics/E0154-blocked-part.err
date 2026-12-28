@@ -1,166 +1,148 @@
 error[E0154]: `Pair<Node>` does not conform to `Eq`
-  --> E0154-blocked-part.sisu:61:11
+  --> E0154-blocked-part.sisu:64:11
    |
-61 |     print(ps.contains(Pair(a: Node(v: 1))))
+64 |     print(ps.contains(Pair(a: Node(d: 1))))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `Pair<Node>: Eq`
    |
-  ::: E0154-blocked-part.sisu:9:11
+  ::: E0154-blocked-part.sisu:12:11
    |
- 9 | extend<A: Eq> Pair<A>: Eq {
+12 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `Pair<Node>` does not conform to `Eq`
-  --> E0154-blocked-part.sisu:65:13
+  --> E0154-blocked-part.sisu:68:13
    |
-65 |     need_eq(Pair(a: Node(v: 1)))
+68 |     need_eq(Pair(a: Node(d: 1)))
    |             ^^^^^^^^^^^^^^^^^^^
    |
-  ::: E0154-blocked-part.sisu:9:11
+  ::: E0154-blocked-part.sisu:12:11
    |
- 9 | extend<A: Eq> Pair<A>: Eq {
+12 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
    |
-  ::: E0154-blocked-part.sisu:57:15
+  ::: E0154-blocked-part.sisu:60:15
    |
-57 | fn need_eq<T: Eq>(_x: T) {}
+60 | fn need_eq<T: Eq>(_x: T) {}
    |               -- required by this bound
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `[Pair<Node>]` does not conform to `Eq`
-  --> E0154-blocked-part.sisu:70:11
+  --> E0154-blocked-part.sisu:73:11
    |
-70 |     print(ps.contains([Pair(a: Node(v: 1))]))
+73 |     print(ps.contains([Pair(a: Node(d: 1))]))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `[Pair<Node>]: Eq`
    |
-  ::: E0154-blocked-part.sisu:9:11
+  ::: E0154-blocked-part.sisu:12:11
    |
- 9 | extend<A: Eq> Pair<A>: Eq {
+12 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `Pair<[Node]>` does not conform to `Eq`
-  --> E0154-blocked-part.sisu:75:11
+  --> E0154-blocked-part.sisu:78:11
    |
-75 |     print(ps.contains(Pair(a: [Node(v: 1)])))
+78 |     print(ps.contains(Pair(a: [Node(d: 1)])))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `Pair<[Node]>: Eq`
    |
-  ::: E0154-blocked-part.sisu:9:11
+  ::: E0154-blocked-part.sisu:12:11
    |
- 9 | extend<A: Eq> Pair<A>: Eq {
+12 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `Box<Pair<Node>>` does not conform to `Eq`
-  --> E0154-blocked-part.sisu:80:11
+  --> E0154-blocked-part.sisu:83:11
    |
-80 |     print(ps.contains(Box(b: Pair(a: Node(v: 1)))))
+83 |     print(ps.contains(Box(b: Pair(a: Node(d: 1)))))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `Box<Pair<Node>>: Eq`
    |
-  ::: E0154-blocked-part.sisu:19:11
+  ::: E0154-blocked-part.sisu:22:11
    |
-19 | extend<B: Eq> Box<B>: Eq {
+22 | extend<B: Eq> Box<B>: Eq {
    |           -- this conformance needs `B: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `Wrap<Node>` does not conform to `Eq`
-  --> E0154-blocked-part.sisu:85:11
+  --> E0154-blocked-part.sisu:88:11
    |
-85 |     print(ps.contains(Wrap.One(Node(v: 1))))
+88 |     print(ps.contains(Wrap.One(Node(d: 1))))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `Wrap<Node>: Eq`
    |
-  ::: E0154-blocked-part.sisu:29:11
+  ::: E0154-blocked-part.sisu:32:11
    |
-29 | extend<A: Eq> Wrap<A>: Eq {
+32 | extend<A: Eq> Wrap<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `Two<i64, Node>` does not conform to `Eq`
-  --> E0154-blocked-part.sisu:90:11
+  --> E0154-blocked-part.sisu:93:11
    |
-90 |     print(ps.contains(Two(a: 1, b: Node(v: 1))))
+93 |     print(ps.contains(Two(a: 1, b: Node(d: 1))))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `Two<i64, Node>: Eq`
    |
-  ::: E0154-blocked-part.sisu:40:18
+  ::: E0154-blocked-part.sisu:43:18
    |
-40 | extend<A: Eq, B: Eq> Two<A, B>: Eq {
+43 | extend<A: Eq, B: Eq> Two<A, B>: Eq {
    |                  -- this conformance needs `B: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `Pair<Node>?` does not conform to `Eq`
-  --> E0154-blocked-part.sisu:95:11
+  --> E0154-blocked-part.sisu:98:11
    |
-95 |     print(ps.contains(None))
+98 |     print(ps.contains(None))
    |           ^^^^^^^^^^^^^^^^^ `contains` needs `Pair<Node>?: Eq`
    |
-  ::: E0154-blocked-part.sisu:9:11
+  ::: E0154-blocked-part.sisu:12:11
    |
- 9 | extend<A: Eq> Pair<A>: Eq {
+12 | extend<A: Eq> Pair<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `Pair<[Box<Pair<Node>>?]>` does not conform to `Eq`
-   --> E0154-blocked-part.sisu:101:11
+   --> E0154-blocked-part.sisu:104:11
     |
-101 |     print(xs.contains(Pair(a: [o])))
+104 |     print(xs.contains(Pair(a: [o])))
     |           ^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `Pair<[Box<Pair<Node>>?]>: Eq`
     |
-   ::: E0154-blocked-part.sisu:9:11
+   ::: E0154-blocked-part.sisu:12:11
     |
-  9 | extend<A: Eq> Pair<A>: Eq {
+ 12 | extend<A: Eq> Pair<A>: Eq {
     |           -- this conformance needs `A: Eq`
-    |
-    = help: make `Node` conform to `Eq`
 
 error[E0154]: `Mix<T, bool>` does not conform to `Eq`
-   --> E0154-blocked-part.sisu:105:5
+   --> E0154-blocked-part.sisu:108:5
     |
-105 |     [x].contains(x)
+108 |     [x].contains(x)
     |     ^^^^^^^^^^^^^^^ `contains` needs `Mix<T, bool>: Eq`
     |
-   ::: E0154-blocked-part.sisu:51:11
+   ::: E0154-blocked-part.sisu:54:11
     |
- 51 | extend<A: Eq, B: Ord> Mix<A, B>: Eq {
+ 54 | extend<A: Eq, B: Ord> Mix<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
 
 error[E0154]: `Mix<T, bool>` does not conform to `Eq`
-   --> E0154-blocked-part.sisu:109:13
+   --> E0154-blocked-part.sisu:112:13
     |
-109 |     need_eq(x)
+112 |     need_eq(x)
     |             ^
     |
-   ::: E0154-blocked-part.sisu:51:11
+   ::: E0154-blocked-part.sisu:54:11
     |
- 51 | extend<A: Eq, B: Ord> Mix<A, B>: Eq {
+ 54 | extend<A: Eq, B: Ord> Mix<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
     |
-   ::: E0154-blocked-part.sisu:57:15
+   ::: E0154-blocked-part.sisu:60:15
     |
- 57 | fn need_eq<T: Eq>(_x: T) {}
+ 60 | fn need_eq<T: Eq>(_x: T) {}
     |               -- required by this bound
 
 error[E0154]: `Mix<T, i64>` does not conform to `Eq`
-   --> E0154-blocked-part.sisu:113:13
+   --> E0154-blocked-part.sisu:116:13
     |
-113 |     need_eq(x)
+116 |     need_eq(x)
     |             ^
     |
-   ::: E0154-blocked-part.sisu:51:11
+   ::: E0154-blocked-part.sisu:54:11
     |
- 51 | extend<A: Eq, B: Ord> Mix<A, B>: Eq {
+ 54 | extend<A: Eq, B: Ord> Mix<A, B>: Eq {
     |           -- this conformance needs `A: Eq`
     |
-   ::: E0154-blocked-part.sisu:57:15
+   ::: E0154-blocked-part.sisu:60:15
     |
- 57 | fn need_eq<T: Eq>(_x: T) {}
+ 60 | fn need_eq<T: Eq>(_x: T) {}
     |               -- required by this bound
     |
     = help: add a bound: `T: Eq`

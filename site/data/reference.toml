@@ -35,10 +35,6 @@ file = "attributes"
 description = "Attribute form, placement, @inline, @noinline and @deprecated."
 
 [[page]]
-file = "classes"
-description = "Fields, mut fields, constructors, methods, self and object identity."
-
-[[page]]
 file = "structs"
 description = "Struct values, copies, what can change, generated == and print, and links that close a cycle."
 
@@ -52,7 +48,7 @@ description = "Array literals, filled arrays, indexes, for, methods, equality an
 
 [[page]]
 file = "values"
-description = "What is copied and what is shared, is and ==, object lifetime and cycles."
+description = "What is copied, copy-on-write, equality and memory lifetime."
 
 [[page]]
 file = "strings"
@@ -68,7 +64,7 @@ description = "Type parameters and arguments, inference, what a generic body can
 
 [[page]]
 file = "closures"
-description = "Function types, closures, captures, weak captures, iterators and the iterator methods."
+description = "Function types, closures, captures, iterators and the iterator methods."
 
 [[page]]
 file = "errors"

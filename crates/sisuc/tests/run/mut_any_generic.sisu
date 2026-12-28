@@ -7,7 +7,7 @@ interface Putter {
     fn put(self, mut xs: [i64], x: i64)
 }
 
-class Stack<T>: Putter {
+struct Stack<T>: Putter {
     fn put(self, mut xs: [i64], x: i64) {
         xs.push(x)
     }

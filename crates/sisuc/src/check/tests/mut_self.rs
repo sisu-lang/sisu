@@ -4,12 +4,11 @@
 use super::parity::parity_found;
 use super::*;
 use Code::{
-    Ambiguous, AssignToExpression, AssignToImmutable, AssignToSelf, BindingNotFound, CannotBeAny,
-    CannotExtend, CannotInfer, ConformanceBody, ConformsTwice, Expected, FloatNeedsDigits,
-    FunctionNotFound, InterfaceAsType, MayBeNone, MethodNotField, Mismatch, MutArgumentNotPlace,
-    MutMarkerMissing, MutPlaceTwice, MutSelf, NeverReassigned, NoMember, SelfOutsideMethod,
-    TypeArguments, UnchangedLoopCondition, UnexpectedReturnValue, UnknownType, UnusedMember,
-    UnusedVariable,
+    Ambiguous, AssignToExpression, AssignToImmutable, AssignToSelf, BindingNotFound, CannotExtend,
+    CannotInfer, ConformanceBody, ConformsTwice, Expected, FloatNeedsDigits, FunctionNotFound,
+    InterfaceAsType, MayBeNone, MethodNotField, Mismatch, MutArgumentNotPlace, MutMarkerMissing,
+    MutPlaceTwice, NeverReassigned, NoMember, SelfOutsideMethod, TypeArguments,
+    UnchangedLoopCondition, UnexpectedReturnValue, UnknownType, UnusedMember, UnusedVariable,
 };
 
 /// `Point` with the `mut self` method `move_by`, in eight lines.
@@ -62,58 +61,56 @@ fn mut_self_call_should_count_as_a_write_of_its_copy() {
 }
 
 /// GIVEN `Point` with `move_by`, `struct L { p: Point; ps: [Point] }`, `let ps = [...]`,
-/// `fn mk() -> L`, `class D { p: Point; mut q: Point }`, `fn mk_d() -> D` and
-/// `let mut op: Point? = ...`. WHEN the program calls `move_by` on a receiver without a root that
-/// can change. THEN `sisu check` reports the row's code at the row's position.
+/// `fn mk() -> L` and `let mut op: Point? = ...`.
+/// WHEN the program calls `move_by` on a receiver without a root that can change.
+/// THEN `sisu check` reports the row's code at the row's position.
 #[test]
-#[expect(clippy::too_many_lines, reason = "a table of rows")]
 fn receiver_without_a_changeable_root_should_be_rejected() {
-    // Line 9 holds `L`; `main` is at line 13, and its row starts at line 16.
+    // Line 9 holds `L`; `main` is at line 11, and its row starts at line 14.
     let program = |items: &str, body: &str| {
         format!(
-            "{POINT}struct L {{ p: Point; ps: [Point] }}\nclass D {{ p: Point; mut q: Point }}\n\
+            "{POINT}struct L {{ p: Point; ps: [Point] }}\n\
              fn mk() -> L {{ L(p: Point(x: 1, y: 2), ps: []) }}\n\
-             fn mk_d() -> D {{ D(p: Point(x: 1, y: 2), q: Point(x: 1, y: 2)) }}\n\
              fn main() {{\n    let ps = [Point(x: 1, y: 2)]\n    let mut op: Point? = Some(Point(x: 1, y: 2))\n    {body}\n}}\n{items}"
         )
     };
-    // The items go after `main`, at line 18.
+    // The items go after `main`, at line 16.
     let item = |items: &str| program(items, "print(ps)");
     let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
         (
             "a `let`",
             program("", "let p = Point(x: 1, y: 2); p.move_by(1, 1)"),
-            vec![(AssignToImmutable, (16, 32))],
+            vec![(AssignToImmutable, (14, 32))],
         ),
         (
             "a parameter",
             item("fn f(p: Point) { p.move_by(1, 1) }"),
-            vec![(AssignToImmutable, (18, 18))],
+            vec![(AssignToImmutable, (16, 18))],
         ),
         (
             "plain `self`",
             item("extend Point { fn f(self) { self.move_by(1, 1) } }"),
-            vec![(AssignToImmutable, (18, 29))],
+            vec![(AssignToImmutable, (16, 29))],
         ),
         (
             "a field of plain `self`",
             item("extend L { fn f(self) { self.p.move_by(1, 1) } }"),
-            vec![(AssignToImmutable, (18, 25))],
+            vec![(AssignToImmutable, (16, 25))],
         ),
         (
             "a `for` binding",
             program("", "for p in ps { p.move_by(1, 1) }"),
-            vec![(AssignToImmutable, (16, 19))],
+            vec![(AssignToImmutable, (14, 19))],
         ),
         (
             "an `if let` binding",
             program("", "if let Some(p) = op { p.move_by(1, 1) }"),
-            vec![(AssignToImmutable, (16, 27))],
+            vec![(AssignToImmutable, (14, 27))],
         ),
         (
             "a `while let` binding",
             program("", "while let Some(p) = op { p.move_by(1, 1); break }"),
-            vec![(AssignToImmutable, (16, 30))],
+            vec![(AssignToImmutable, (14, 30))],
         ),
         (
             "a `match` binding",
@@ -121,42 +118,31 @@ fn receiver_without_a_changeable_root_should_be_rejected() {
                 "",
                 "match op {\n        Some(p) => p.move_by(1, 1)\n        None => {}\n    }",
             ),
-            vec![(AssignToImmutable, (17, 20))],
+            vec![(AssignToImmutable, (15, 20))],
         ),
         (
             "a `let ... else` binding",
             program("", "let Some(p) = op else { return }\n    p.move_by(1, 1)"),
-            vec![(AssignToImmutable, (17, 5))],
-        ),
-        (
-            "a class field without `mut`",
-            program("", "let d = mk_d(); d.p.move_by(1, 1)"),
-            vec![(AssignToImmutable, (16, 21))],
+            vec![(AssignToImmutable, (15, 5))],
         ),
         (
             "a temporary",
             program("", "Point(x: 1, y: 2).move_by(1, 1)"),
-            vec![(AssignToExpression, (16, 5))],
+            vec![(AssignToExpression, (14, 5))],
         ),
         (
             "a part of a temporary",
             program("", "mk().p.move_by(1, 1)"),
-            vec![(AssignToExpression, (16, 5))],
-        ),
-        (
-            "a `mut` field of an object",
-            program("", "mk_d().q.move_by(1, 1)"),
-            vec![],
+            vec![(AssignToExpression, (14, 5))],
         ),
         (
             "no type on `mut self`",
             item("extend Point { fn f(mut self: Point) {} }"),
-            vec![(Expected, (18, 29))],
+            vec![(Expected, (16, 29))],
         ),
     ];
     error_rows(&rows);
-    // The `let` row has the fix `let mut`, and the class field row the fix "mark the field
-    // `mut`", as a `push` has.
+    // The `let` row has the fix `let mut`.
     let src = program("", "let p = Point(x: 1, y: 2); p.move_by(1, 1)");
     let (_, ds) = checked(&src);
     let d = ds
@@ -165,18 +151,7 @@ fn receiver_without_a_changeable_root_should_be_rejected() {
         .expect("the `let` row should be E0001");
     assert_eq!(
         fixes(&src, d),
-        [(true, vec![(16, 9, "", "mut ".to_string())])],
-        "{d:?}"
-    );
-    let src = program("", "let d = mk_d(); d.p.move_by(1, 1)");
-    let (_, ds) = checked(&src);
-    let d = ds
-        .iter()
-        .find(|d| d.code() == AssignToImmutable)
-        .expect("the class field row should be E0001");
-    assert_eq!(
-        fixes(&src, d),
-        [(true, vec![(10, 11, "", "mut ".to_string())])],
+        [(true, vec![(14, 9, "", "mut ".to_string())])],
         "{d:?}"
     );
 }
@@ -191,13 +166,11 @@ fn only(src: &str, code: Code) -> Diagnostic {
 }
 
 /// GIVEN `Point` with `move_by`, `enum E { A; B; fn flip(mut self) }`, and an optional value.
-/// WHEN the program runs a `mut self` call whose receiver's path holds a `?.`, or a `.` on an
-/// optional. THEN `sisu check` reports one E0062, at the first `?.` or at the optional, and no
-/// other error. A `.` on an optional gets the help and the fixes of the field write of the same
-/// root, and no W0002.
+/// WHEN the program calls a `mut self` method directly through `?.` on a mutable root, it checks
+/// cleanly; a plain `.` on an optional, or `?.` before an index, stays E0062.
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of rows")]
-fn mut_self_call_through_an_optional_value_should_be_e0062() {
+fn mut_self_call_through_optional_chain_should_follow_safe_rules() {
     judge_unused();
     let program = |decl: &str, call: &str| {
         format!(
@@ -205,7 +178,7 @@ fn mut_self_call_through_an_optional_value_should_be_e0062() {
              struct L {{ p: Point }}\nfn main() {{\n    {decl}\n    {call}\n}}\n"
         )
     };
-    let rows = [
+    let allowed = [
         (
             "a struct value",
             program(
@@ -217,39 +190,39 @@ fn mut_self_call_through_an_optional_value_should_be_e0062() {
             "an enum value",
             program("let mut e: E? = Some(E.A)", "e?.flip()"),
         ),
-        (
-            "a field after the `?.`",
-            program(
-                "let mut o: L? = Some(L(p: Point(x: 1, y: 2)))",
-                "o?.p.move_by(1, 1)",
-            ),
-        ),
     ];
-    for (row, src) in &rows {
-        assert_eq!(all_codes(src), [(MayBeNone, (17, 6))], "row `{row}`");
+    for (row, src) in &allowed {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code().as_str().starts_with('E'))
+            .collect();
+        assert!(errors.is_empty(), "row `{row}`: {errors:?}");
     }
-    // A write through `?.` of a field of a `mut self`.
-    let src = "struct In { n: i64 }\nfn bump(mut x: i64) { x = 1 }\n\
-               struct P { n: i64; xs: [i64]; i: In; o: In? }\n\
-               extend P {\n    fn m(mut self) { self.o?.n = 2 }\n}\nfn main() {}";
-    assert_eq!(
-        all_codes(src),
-        [(MayBeNone, (5, 28))],
-        "a write through `?.`"
+    let field_after_safe = program(
+        "let mut o: L? = Some(L(p: Point(x: 1, y: 2)))",
+        "o?.p.move_by(1, 1)",
     );
-    // A receiver whose own check failed at a `?.` has its report: the call adds none. The
-    // payload that a `.` on an optional checks the call on is no failure of its own. The call
-    // writes the root, as the write of a field does, so the root has no W0002.
+    assert_eq!(all_codes(&field_after_safe), [(MayBeNone, (17, 5))]);
+    // A write through `?.` of a field of a `mut self` now succeeds.
+    let src = "struct In { n: i64 }\n\
+               struct P { o: In? }\n\
+               extend P {\n    fn m(mut self) { self.o?.n = 2 }\n}\n\
+               fn main() { let mut p = P(o: In(n: 1)); p.m(); print(p.o?.n ?? 0) }";
+    let (_, ds) = checked(src);
+    assert!(ds.is_empty(), "{ds:?}");
+    // A receiver whose own check failed at a `?.` has its report: the call adds none. Plain `.`
+    // after `?.` and `?.` before an index stay E0062.
     let chained = [
         (
             "an index after the `?.`",
             "struct P { x: i64; fn m(mut self) { self.x = 1 } }\nstruct L { p: P; ps: [P] }\nfn main() { let mut o: L? = Some(L(p: P(x: 1), ps: [P(x: 1)])); o?.ps[0].m(); print(o != None) }",
-            (MayBeNone, (3, 66)),
+            (MayBeNone, (3, 65)),
         ),
         (
             "an index after the `?.`, of an enum",
             "enum D { N; S; fn flip(mut self) { self = D.S } }\nstruct L { ds: [D] }\nfn main() { let mut o: L? = Some(L(ds: [D.N])); o?.ds[0].flip(); print(o != None) }",
-            (MayBeNone, (3, 50)),
+            (MayBeNone, (3, 49)),
         ),
         (
             "`?.` on an optional of an optional",
@@ -259,22 +232,17 @@ fn mut_self_call_through_an_optional_value_should_be_e0062() {
         (
             "a field after the `?.`",
             "struct P { x: i64; fn m(mut self) { self.x = 1 } }\nstruct L { p: P }\nfn main() { let mut o: L? = Some(L(p: P(x: 1))); o?.p.m(); print(o != None) }",
-            (MayBeNone, (3, 51)),
+            (MayBeNone, (3, 50)),
         ),
         (
             "a field after the `?.`, of an enum",
             "enum D { N; S; fn flip(mut self) { self = D.S } }\nstruct L { d: D }\nfn main() { let mut o: L? = Some(L(d: D.N)); o?.d.flip(); print(o != None) }",
-            (MayBeNone, (3, 47)),
-        ),
-        (
-            "two `?.`",
-            "struct P { x: i64; fn m(mut self) { self.x = 1 } }\nstruct L { p: P? }\nfn main() { let mut o: L? = Some(L(p: Some(P(x: 1)))); o?.p?.m(); print(o != None) }",
-            (MayBeNone, (3, 57)),
+            (MayBeNone, (3, 46)),
         ),
         (
             "a struct's `push` after the `?.`",
             "struct S { n: i64; fn push(mut self, k: i64) { self.n += k } }\nstruct H { s: S }\nfn main() { let mut o: H? = None; o?.s.push(1); print(o != None) }",
-            (MayBeNone, (3, 36)),
+            (MayBeNone, (3, 35)),
         ),
         (
             "`?.` on an optional of an optional enum",
@@ -284,17 +252,20 @@ fn mut_self_call_through_an_optional_value_should_be_e0062() {
         (
             "an element of a `mut` parameter after the `?.`",
             "struct P { x: i64; fn m(mut self) { self.x = 1 } }\nstruct L { ps: [P] }\nfn f(mut o: L?) { o?.ps[0].m() }\nfn main() { let mut x: L? = None; f(mut x) }",
-            (MayBeNone, (3, 20)),
+            (MayBeNone, (3, 19)),
         ),
         (
             "an element of an array of arrays before the `?.`",
             "struct P { x: i64; fn m(mut self) { self.x = 1 } }\nstruct L { ps: [P] }\nfn main() { let mut a: [[L?]] = [[None]]; a[0][0]?.ps[0].m(); print(a.len()) }",
-            (MayBeNone, (3, 50)),
+            (MayBeNone, (3, 43)),
         ),
     ];
     for (row, src, wanted) in chained {
         assert_eq!(all_codes(src), [wanted], "row `{row}`");
     }
+    let two_safe = "struct P { x: i64; fn m(mut self) { self.x = 1 } }\nstruct L { p: P? }\nfn main() { let mut o: L? = Some(L(p: Some(P(x: 1)))); o?.p?.m(); print(o?.p?.x ?? 0) }";
+    let (_, ds) = checked(two_safe);
+    assert!(ds.is_empty(), "{ds:?}");
     // A field that is missing after the `?.` has its own error, and the call writes the root.
     let rows = [
         (
@@ -385,13 +356,11 @@ fn mut_self_call_through_an_optional_value_should_be_e0062() {
     for (row, src, wanted) in &rows {
         assert_eq!(all_codes(src), *wanted, "a failed receiver: {row}");
     }
-    // The optional element `o?.pss[0]` reports E0062 at `o?.pss[0]` (as for a plain method)
-    // and the `?.pss` chain reports `ChainCallOnValue` at `?.pss`. The call writes `o`, so `o`
-    // has no W0002.
+    // The optional element `o?.pss[0]` reports E0062 at `o?.pss`.
     let src = "struct P { x: i64; fn m(mut self) { self.x = 1 } }\nstruct L { pss: [P?] }\nfn main() { let mut o: L? = Some(L(pss: [None])); o?.pss[0].m(); print(o != None) }";
     assert_eq!(
         all_codes(src),
-        [(MayBeNone, (3, 51)), (MayBeNone, (3, 52))],
+        [(MayBeNone, (3, 51)), (MayBeNone, (3, 51))],
         "an optional element"
     );
     // The peel help of `?.` on an optional of an optional stays, as on a field write.
@@ -488,7 +457,7 @@ fn mut_self_call_through_an_optional_value_should_be_e0062() {
             "an element of a field of a field",
             "struct P { x: i64; fn len(mut self) -> i64 { self.x = 1; 1 } }\nstruct Q { p: P; ps: [P] }\nstruct L { q: Q }\nfn main() { let mut o: L? = None; print(o.q.ps[0].len()) }",
             (4, 41),
-            replace_o,
+            "struct P { x: i64 }\nstruct Q { ps: [P] }\nstruct L { q: Q }\nfn main() { let mut o: L? = None; o.q.ps[0].x = 2; print(o != None) }",
         ),
         (
             "a `push` onto an array field of a field",
@@ -533,11 +502,6 @@ fn plain_method_with_a_mut_self_name_should_keep_its_receiver_rules() {
             "an array that is never changed",
             "fn main() {\n    let mut xs = [1]\n    print(xs.len())\n}\n",
             vec![(NeverReassigned, (2, 13))],
-        ),
-        (
-            "an array in a class field",
-            "class C { items: [i64] }\nfn main() {\n    let c = C(items: [1])\n    print(c.items.len())\n}\n",
-            vec![],
         ),
         (
             "a `for` binding",
@@ -754,7 +718,6 @@ fn plain_method_with_a_mut_self_name_should_keep_its_receiver_rules() {
 /// WHEN the program is checked. THEN `mut self` has no error where it has meaning, and each
 /// other form keeps its code.
 #[test]
-#[expect(clippy::too_many_lines, reason = "a table of rows")]
 fn mut_self_should_parse_where_it_has_meaning() {
     let assign = |decl: &str, holder: &str, value: &str, recv: &str| {
         format!(
@@ -783,11 +746,6 @@ fn mut_self_should_parse_where_it_has_meaning() {
             "an `extend` of an enum",
             assign("enum E { A; B }", "E", "E.B", "mut self"),
             vec![],
-        ),
-        (
-            "a class body",
-            "class C {\n    fn f(mut self) {}\n}\nfn main() {}".to_string(),
-            vec![(MutSelf, (2, 10))],
         ),
         (
             "a type on `mut self` in a struct body",
@@ -822,23 +780,6 @@ fn mut_self_should_parse_where_it_has_meaning() {
             vec![(AssignToSelf, (3, 18))],
         ),
         (
-            "`self = e` in a `mut self` method of an `extend` of a class",
-            assign("class C {\n    mut n: i64\n}", "C", "C(n: 1)", "mut self"),
-            vec![(MutSelf, (5, 10)), (AssignToSelf, (5, 22))],
-        ),
-        (
-            "`bump(mut self)` in a `mut self` method of an `extend` of a class",
-            "class C {\n    mut n: i64\n}\nextend C {\n    fn f(mut self) { bump(mut self) }\n}\n\
-             fn bump(mut c: C) {}\nfn main() {}"
-                .to_string(),
-            vec![(MutSelf, (5, 10)), (MutArgumentNotPlace, (5, 31))],
-        ),
-        (
-            "`self[0] = 1` in a class body",
-            "class C {\n    n: i64\n    fn f(self) { self[0] = 1 }\n}\nfn main() {}".to_string(),
-            vec![(AssignToExpression, (3, 18))],
-        ),
-        (
             "`self[0] = 1` in a struct body",
             "struct T {\n    n: i64\n    fn f(self) { self[0] = 1 }\n}\nfn main() {}".to_string(),
             vec![(AssignToExpression, (3, 18))],
@@ -849,13 +790,6 @@ fn mut_self_should_parse_where_it_has_meaning() {
              fn main() { let mut p = P(x: 1); p.m(); print(p.x) }"
                 .to_string(),
             vec![],
-        ),
-        (
-            "an `extend` of an alias of a class",
-            "class C { mut n: i64 }\ntype CA = C\nextend CA { fn m(mut self) {} }\n\
-             fn main() { let c = C(n: 1); print(c.n) }"
-                .to_string(),
-            vec![(MutSelf, (3, 18))],
         ),
         (
             "`self[0] = 1` in a free function",
@@ -974,7 +908,6 @@ fn bare_self_should_be_a_place_only_in_a_struct_or_enum_method() {
     let plain = [
         "struct S {\n    n: i64\n    fn len(self) -> i64 { self.n }\n    fn f(self) -> i64 { self.len() }\n}\nfn main() {}\n",
         "enum E {\n    A\n    fn len(self) -> i64 { 1 }\n    fn f(self) -> i64 { self.len() }\n}\nfn main() {}\n",
-        "class C {\n    fn bump(self) {}\n    fn f(self) { self.bump() }\n}\nfn g() { self.bump() }\nfn main() {}\n",
     ];
     for src in plain {
         assert_eq!(codes_without(src, a_len), all_codes(src), "{src}");
@@ -998,7 +931,7 @@ fn bare_self_should_be_a_place_only_in_a_struct_or_enum_method() {
 /// WHEN `fn g<T: Bump>(mut h: H<T>?)` runs `h.v.bump()`. THEN `sisu check` reports one E0062 at
 /// `h`, with no fix, and no W0002: the call may write the generic part.
 #[test]
-fn mut_self_call_on_a_generic_part_behind_an_optional_should_be_e0062_alone() {
+fn mut_self_call_on_a_generic_part_behind_an_optional_should_offer_safe_fix() {
     judge_unused();
     let src = "interface Bump {\n    fn bump(mut self)\n}\nstruct H<T> {\n    v: T\n}\n\
                struct N {\n    n: i64\n}\nextend N: Bump {\n    fn bump(mut self) { self.n = self.n + 1 }\n}\n\
@@ -1006,7 +939,12 @@ fn mut_self_call_on_a_generic_part_behind_an_optional_should_be_e0062_alone() {
     let (_, ds) = checked(src);
     let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
     assert_eq!(found, [(MayBeNone, (14, 5))]);
-    assert_eq!(fixes(src, &ds[0]), [], "{:?}", ds[0]);
+    assert_eq!(
+        fixes(src, &ds[0]),
+        [(false, vec![(14, 6, ".", "?.".to_string())])],
+        "{:?}",
+        ds[0]
+    );
 }
 
 /// GIVEN a struct, an `extend` block or an enum whose `mut self` method `m` has a syntax error in
@@ -1065,15 +1003,6 @@ fn unused_mut_self_safe_fixes_should_keep_their_contract() {
     }
 }
 
-/// GIVEN `class C` with its own plain `push`. WHEN a method runs `self.push(1)`. THEN the
-/// program keeps its value path: W0013 at the field `n` only, as before.
-#[test]
-fn bare_self_push_in_a_class_should_keep_its_value_path() {
-    judge_unused();
-    let src = "class C {\n    n: i64\n    fn push(self, x: i64) { print(x) }\n    fn f(self) { self.push(1) }\n}\nfn main() {\n    C(n: 1).f()\n}\n";
-    codes(src, &[(UnusedMember, (2, 5))]);
-}
-
 /// GIVEN `interface R { fn read(self) }`. WHEN `struct S: R` declares `fn read(mut self)`. THEN
 /// `sisu check` reports E0152 at `read`.
 #[test]
@@ -1111,7 +1040,7 @@ type PlainSelfRow = (&'static str, &'static str, Wanted, Option<(usize, usize)>)
 /// requirement binds has the help to copy `self`. A class has its own text.
 #[test]
 fn assignment_to_plain_self_should_give_the_help_of_its_kind() {
-    let rows: [PlainSelfRow; 5] = [
+    let rows: [PlainSelfRow; 4] = [
         (
             "a struct",
             "struct T {\n    n: i64\n    fn f(self) { self = T(n: 1) }\n}\nfn main() {}",
@@ -1136,33 +1065,10 @@ fn assignment_to_plain_self_should_give_the_help_of_its_kind() {
             (AssignToSelf, (3, 18)),
             Some((3, 10)),
         ),
-        (
-            "an `extend` of a class",
-            "class C {\n    mut n: i64\n}\nextend C {\n    fn f(self) { self = C(n: 1) }\n}\nfn main() {}",
-            (AssignToSelf, (5, 18)),
-            None,
-        ),
     ];
     for (row, src, wanted, take) in rows {
         plain_self_error(row, src, wanted, take);
     }
-    // A class body is a parse error of E0073 alone, with its own help and no fix.
-    let src = "class C {\n    mut n: i64\n    fn f(self) { self = C(n: 1) }\n}\nfn main() {}";
-    let parsed = crate::parser::parse(
-        crate::lexer::lex(src).expect("the source should lex"),
-        false,
-    );
-    let found: Vec<_> = (parsed.diagnostics.iter())
-        .map(|d| {
-            (
-                d.code(),
-                at(src, d.span()),
-                d.fixes().len(),
-                d.help().is_some(),
-            )
-        })
-        .collect();
-    assert_eq!(found, [(AssignToSelf, (3, 18), 0, true)], "a class body");
     // A built-in holder has E0155 alone, whatever its `mut self` method writes.
     let src = "extend i64 {\n    fn inc(mut self) { self += 1 }\n}\nfn main() {}";
     let (_, ds) = checked(src);
@@ -1235,9 +1141,6 @@ fn change_through_plain_self_should_offer_mut_self() {
             take,
         );
     }
-    // A class keeps its text: `self` is a place that no `mut self` can offer.
-    let src = "class C {\n    mut n: i64\n    fn f(self) { bump(mut self) }\n}\nfn bump(mut c: C) {}\nfn main() {}";
-    plain_self_error("a class", src, (MutArgumentNotPlace, (3, 27)), None);
 }
 
 /// GIVEN `enum E { A; B; fn f(self) { be(mut self) } }` and `fn be(mut e: E) {}`. WHEN `sisu
@@ -1319,16 +1222,6 @@ fn interface_should_accept_a_mut_self_requirement() {
             vec![],
         ),
         (
-            "a class's plain `self`",
-            program("class C: K { mut n: i64; fn add(self) { self.n += 1 } }"),
-            vec![],
-        ),
-        (
-            "a class without `add`",
-            program("class C: K {}"),
-            vec![(ConformanceBody, (2, 10))],
-        ),
-        (
             "an enum's `mut self`",
             program("enum E: K { A; fn add(mut self) { self = E.A } }"),
             vec![],
@@ -1387,25 +1280,6 @@ fn method_for_a_mut_self_requirement_should_offer_mut_self() {
     );
 }
 
-/// GIVEN a class method with `mut self`, in the class body or in an `extend`. WHEN `sisu check`
-/// runs on it. THEN it reports E0018 at `mut`.
-#[test]
-fn class_should_still_reject_mut_self() {
-    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
-        (
-            "the body",
-            "class C { fn f(mut self) {} }\nfn main() {}".to_string(),
-            vec![(MutSelf, (1, 16))],
-        ),
-        (
-            "`extend`",
-            "class C {}\nextend C { fn f(mut self) {} }\nfn main() {}".to_string(),
-            vec![(MutSelf, (2, 17))],
-        ),
-    ];
-    error_rows(&rows);
-}
-
 /// GIVEN `interface K { fn add(mut self) }`. WHEN the program has `fn bump<T: K>(t: T) { t.add()
 /// }`. THEN `sisu check` reports E0001 at `t` of the call.
 #[test]
@@ -1417,32 +1291,32 @@ fn plain_parameter_of_a_bound_should_not_take_a_mut_self_call() {
 
 /// GIVEN `interface K { fn add(mut self) }` and `struct S: K` with `fn add(mut self)`. WHEN the
 /// program has `any K` as the type of a local, a parameter or a field, or `any L` with `interface
-/// L: K {}`. THEN `sisu check` reports E0164 at the interface name after `any`. An interface that
-/// cannot be `any` for a lasting reason as well gives that reason: the message is the one that
-/// the program has with a plain `self` in place of the `mut self`.
+/// L: K {}`. THEN `sisu check` accepts each one. An interface that cannot be `any` for a lasting
+/// reason still gives that reason: the message is the one that the program has with a plain `self`
+/// in place of the `mut self`.
 #[test]
-fn any_should_reject_an_interface_with_a_mut_self_requirement() {
+fn any_should_allow_an_interface_with_a_mut_self_requirement() {
     let s = "struct S: K { n: i64; fn add(mut self) { self.n += 1 } }\n";
     let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
         (
             "a local",
             format!("{K_ADD}{s}fn main() {{ let a: any K = S(n: 1) }}"),
-            vec![(CannotBeAny, (3, 24))],
+            vec![],
         ),
         (
             "a parameter",
             format!("{K_ADD}{s}fn f(k: any K) {{}}\nfn main() {{}}"),
-            vec![(CannotBeAny, (3, 13))],
+            vec![],
         ),
         (
             "a field",
             format!("{K_ADD}{s}struct H {{ k: any K }}\nfn main() {{}}"),
-            vec![(CannotBeAny, (3, 19))],
+            vec![],
         ),
         (
             "an inherited requirement",
             format!("{K_ADD}{s}interface L: K {{}}\nfn f(l: any L) {{}}\nfn main() {{}}"),
-            vec![(CannotBeAny, (4, 13))],
+            vec![],
         ),
     ];
     error_rows(&rows);
@@ -1462,6 +1336,40 @@ fn any_should_reject_an_interface_with_a_mut_self_requirement() {
     }
 }
 
+/// GIVEN `interface K { fn add(mut self) }`, a conforming struct `S`, and `fn mk() -> any K`.
+/// WHEN a `mut self` requirement is called on a parameter, a `let`, a `for` binding, or a
+/// temporary. THEN `sisu check` reports E0001 on the bindings and E0021 on the temporary.
+#[test]
+fn any_mut_self_receiver_without_a_changeable_root_should_be_rejected() {
+    let s = "struct S: K { count: i64; fn add(mut self) { self.count += 1 } }\n";
+    let mk = "fn mk() -> any K { S(count: 0) }\n";
+    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
+        (
+            "a parameter",
+            format!("{K_ADD}{s}fn f(k: any K) {{ k.add() }}\nfn main() {{}}"),
+            vec![(AssignToImmutable, (3, 18))],
+        ),
+        (
+            "a `let`",
+            format!("{K_ADD}{s}fn main() {{ let a: any K = S(count: 0); a.add() }}"),
+            vec![(AssignToImmutable, (3, 41))],
+        ),
+        (
+            "a `for` binding",
+            format!(
+                "{K_ADD}{s}fn main() {{ let ks: [any K] = [S(count: 0)]; for k in ks {{ k.add() }} }}"
+            ),
+            vec![(AssignToImmutable, (3, 60))],
+        ),
+        (
+            "a temporary",
+            format!("{K_ADD}{s}{mk}fn main() {{ mk().add() }}"),
+            vec![(AssignToExpression, (4, 13))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
 /// The code, the span and whether a help is present, of each error of `src`.
 fn error_shapes(src: &str) -> Vec<(Code, Span, bool)> {
     let (_, ds) = checked_with(PRELUDE_SOURCE, src);
@@ -1472,71 +1380,49 @@ fn error_shapes(src: &str) -> Vec<(Code, Span, bool)> {
 }
 
 /// GIVEN `interface K { fn add(mut self) }`, and types that conform to it. WHEN a `?.` leads to a
-/// call of `add`. THEN `sisu check` reports one E0062 from the `?.` to the name after it. A
-/// struct or an enum in an optional root gets the help that replaces the root; a type parameter
-/// or an associated type gets none. The fixture `E0062-mut-self-param` holds the texts.
+/// call of `add`. THEN `?.` calls on mutable roots succeed, and plain `.` after `?.` stays E0062.
 #[test]
-fn mut_self_call_after_a_safe_call_should_name_its_receiver() {
+fn mut_self_call_after_a_safe_call_should_allow_direct_chain() {
     let types = "struct P: K { n: i64; fn add(mut self) { self.n += 1 } }\n\
                  enum E: K { A; B; fn add(mut self) { self = E.B } }\n\
                  struct G<T>: K { v: T; fn add(mut self) {} }\n\
                  interface H { type A: K; fn get(self) -> A? }\n\
                  struct W<T: K> { t: T }\n";
-    let rows = [
-        (
-            "a type parameter",
-            "fn f<T: K>(mut o: T?) { o?.add() }",
-            false,
-        ),
+    let allowed = [
+        ("a type parameter", "fn f<T: K>(mut o: T?) { o?.add() }"),
+        ("an `any` value", "fn f(mut o: (any K)?) { o?.add() }"),
         (
             "an associated type",
             "fn f<T: H>(t: T) { let mut o = t.get(); o?.add() }",
-            false,
         ),
         (
             "a type parameter of a method",
             "struct S { n: i64; fn m<U: K>(self, mut o: U?) { o?.add() } }",
-            false,
         ),
         (
             "two layers, one peeled",
             "fn f<T: K>(o: T??) { let mut p = o ?? None; p?.add() }",
-            false,
         ),
-        (
-            "a field of a type parameter",
-            "fn f<T: K>(mut o: W<T>?) { o?.t.add() }",
-            true,
-        ),
-        ("a struct", "fn f(mut o: P?) { o?.add() }", true),
-        ("an enum", "fn f(mut o: E?) { o?.add() }", true),
-        (
-            "a generic struct",
-            "fn f(mut o: G<i64>?) { o?.add() }",
-            true,
-        ),
+        ("a struct", "fn f(mut o: P?) { o?.add() }"),
+        ("an enum", "fn f(mut o: E?) { o?.add() }"),
+        ("a generic struct", "fn f(mut o: G<i64>?) { o?.add() }"),
     ];
-    let mut red = Vec::new();
-    for (row, f, help) in rows {
+    for (row, f) in allowed {
         let src = format!("{K_ADD}{types}{f}\nfn main() {{}}");
-        let start = src.find("?.").expect("the row should hold a `?.`");
-        let name = (src[start + 2..].chars())
-            .take_while(char::is_ascii_alphanumeric)
-            .count();
-        let wanted = [(MayBeNone, Span::new(start, start + 2 + name), help)];
-        let found = error_shapes(&src);
-        if found != wanted {
-            red.push(format!("{row}: found {found:?}, wanted {wanted:?}"));
-        }
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
     }
-    assert!(red.is_empty(), "{}", red.join("\n"));
+    let src = format!("{K_ADD}{types}fn f<T: K>(mut o: W<T>?) {{ o?.t.add() }}\nfn main() {{}}");
+    let found = error_shapes(&src);
+    let start = src.find("o?.t").expect("the row should hold `o?.t`");
+    assert_eq!(found, [(MayBeNone, Span::new(start, start + 4), true)]);
 }
 
 /// GIVEN `interface K { fn add(mut self) }`. WHEN `fn f(k: K)` writes it where a type belongs.
 /// THEN `sisu check` reports E0147 at `K`, with a help. The fixture `E0147-mut-self` holds its
-/// text, which offers a type parameter and no `any K`.
+/// text, which offers both a type parameter and `any K`.
 #[test]
-fn interface_with_a_mut_self_requirement_as_a_type_should_offer_only_a_type_parameter() {
+fn interface_with_a_mut_self_requirement_as_a_type_should_offer_help() {
     let src = format!("{K_ADD}fn f(k: K) {{}}\nfn main() {{}}");
     let start = K_ADD.len() + "fn f(k: ".len();
     let wanted = [(InterfaceAsType, Span::new(start, start + 1), true)];
@@ -1709,11 +1595,11 @@ fn unused_mut_self_fix_should_be_unsafe_when_a_call_needs_the_mut() {
             false,
         ),
         (
-            "E0062 at a `?.` call",
+            "W0014 at a `?.` call",
             format!(
                 "{bump}fn main() {{\n    let mut o: T? = Some(T(n: 0))\n    o?.bump()\n}}\n"
             ),
-            Some(MayBeNone),
+            Some(UnusedVariable),
             false,
         ),
         (
@@ -1817,30 +1703,115 @@ fn mut_self_call_on_a_field_should_read_the_field() {
     codes(&src, &[]);
 }
 
-/// GIVEN `struct P` with `fn bump(mut self)`, and a `struct T` with the fields `o: P?` and `l: L`.
-/// `L` has `o: P?`. WHEN a `mut self` method of `T` calls `bump`, or writes a field of `P`,
-/// through a `?.` on a part of `self`. The same holds in an `if` or a `while`. THEN `sisu check`
-/// reports one E0062 at the `?.` and no W0002. The call counts as a change of `self`.
+/// GIVEN a struct field `bag` whose type defines `mut self` methods `push` and `pop`.
+/// It covers a concrete struct, `T: Pushable`, `any Pushable`, and `?.push()` fields.
+/// WHEN a method calls `push` and `pop` on `bag`, and nothing else reads `bag`.
+/// THEN `sisu check` reports no W0013 on `bag`, and still reports W0014 on an unread local.
 #[test]
-fn mut_self_call_through_an_optional_part_of_self_should_report_only_e0062() {
+fn mut_self_push_and_pop_on_a_field_should_read_the_field() {
+    judge_unused();
+    let push_pop = "\
+interface Pushable {
+    fn push(mut self)
+    fn pop(mut self) -> i64
+}
+struct Bag: Pushable {
+    n: i64
+    fn push(mut self) { self.n += 1 }
+    fn pop(mut self) -> i64 { self.n -= 1; self.n }
+}
+";
+    let opt_bag =
+        "struct Bag {\n    n: i64\n    fn push(mut self) -> i64 { self.n += 1; self.n }\n}\n";
+    let cases = [
+        (
+            "concrete struct field",
+            format!(
+                "{push_pop}struct Holder {{\n    bag: Bag\n    fn step(mut self) -> i64 {{ self.bag.push(); self.bag.pop() }}\n}}\nfn main() {{ let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }}\n"
+            ),
+        ),
+        (
+            "generic T: Pushable field",
+            format!(
+                "{push_pop}struct Holder<T: Pushable> {{\n    bag: T\n    fn step(mut self) -> i64 {{ self.bag.push(); self.bag.pop() }}\n}}\nfn main() {{ let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }}\n"
+            ),
+        ),
+        (
+            "any Pushable field",
+            format!(
+                "{push_pop}struct Holder {{\n    bag: any Pushable\n    fn step(mut self) -> i64 {{ self.bag.push(); self.bag.pop() }}\n}}\nfn main() {{ let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }}\n"
+            ),
+        ),
+        (
+            "optional field with ?.push()",
+            format!(
+                "{opt_bag}struct Holder {{\n    bag: Bag?\n    fn step(mut self) -> i64 {{ self.bag?.push() ?? 0 }}\n}}\nfn main() {{ let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }}\n"
+            ),
+        ),
+        (
+            "nested optional field with ?.bag?.push()",
+            format!(
+                "{opt_bag}struct Inner {{ bag: Bag? }}\nstruct Holder {{\n    inner: Inner?\n    fn step(mut self) -> i64 {{ self.inner?.bag?.push() ?? 0 }}\n}}\nfn main() {{ let mut h = Holder(inner: Inner(bag: Bag(n: 0))); print(h.step()) }}\n"
+            ),
+        ),
+        (
+            "pop-only struct field",
+            "struct Bag {\n    n: i64\n    fn pop(mut self) -> i64 { self.n -= 1; self.n }\n}\nstruct Holder {\n    bag: Bag\n    fn step(mut self) -> i64 { self.bag.pop() }\n}\nfn main() { let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }\n".to_string(),
+        ),
+        (
+            "indexed nested struct field with push",
+            format!(
+                "{opt_bag}struct Inner {{ bag: Bag }}\nstruct Holder {{\n    items: [Inner]\n    fn step(mut self) -> i64 {{ self.items[0].bag.push() }}\n}}\nfn main() {{ let mut h = Holder(items: [Inner(bag: Bag(n: 0))]); print(h.step()) }}\n"
+            ),
+        ),
+    ];
+    for (row, src) in cases {
+        codes_row(row, &src, &[]);
+    }
+    let unread_local = "\
+struct Bag {
+    n: i64
+    fn push(mut self) { self.n += 1 }
+}
+struct Holder {
+    bag: Bag
+    k: i64
+}
+fn main() {
+    let mut h = Holder(bag: Bag(n: 0), k: 1)
+    h.bag.push()
+}
+";
+    codes(
+        unread_local,
+        &[
+            (UnusedMember, (2, 5)),
+            (UnusedMember, (7, 5)),
+            (UnusedVariable, (10, 13)),
+        ],
+    );
+    let direct = "struct Bag {\n    n: i64\n    fn push(mut self) { self.n += 1 }\n}\nfn main() {\n    let mut b = Bag(n: 0)\n    b.push()\n}\n";
+    codes(direct, &[(UnusedMember, (2, 5)), (UnusedVariable, (6, 13))]);
+}
+
+/// GIVEN `struct P` with `fn bump(mut self)`, and a `struct T` with the fields `o: P?` and `l: L`.
+/// `L` has `o: P?`. WHEN a `mut self` method of `T` calls `bump` through a `?.` on a part of
+/// `self`. THEN `sisu check` reports no errors and no W0002.
+#[test]
+fn mut_self_call_through_an_optional_part_of_self_should_succeed() {
     let rows = [
         ("a field", "self.o?.bump()"),
         ("a field of a field", "self.l.o?.bump()"),
         ("in an `if`", "if self.n > 0 { self.o?.bump() }"),
         ("in a `while`", "while self.n > 0 { self.o?.bump(); break }"),
-        ("a write of a field", "self.o?.x = 2"),
-        ("a write in an `if`", "if self.n > 0 { self.o?.x = 2 }"),
     ];
     for (row, body) in rows {
         let src = format!(
             "struct P {{\n    x: i64\n    fn bump(mut self) {{ self.x += 1 }}\n}}\nstruct L {{\n    o: P?\n}}\n\
              struct T {{\n    n: i64\n    o: P?\n    l: L\n    fn f(mut self) {{ {body} }}\n}}\nfn main() {{}}\n"
         );
-        assert_eq!(
-            all_codes(&src),
-            [(MayBeNone, on(&src, 12, "?."))],
-            "row `{row}`"
-        );
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
     }
 }
 
@@ -2305,31 +2276,31 @@ fn safe_chain_index_forms_should_report_one_consistent_error() {
         (
             "field assign, unchanged",
             "fn f(mut o: L<P>?) { o?.ps[0].x = 2 }",
-            "?.ps",
+            "o?.ps",
             vec![MayBeNone],
         ),
         (
             "compound field assign, unchanged",
             "fn f(mut o: L<P>?) { o?.ps[0].x += 1 }",
-            "?.ps",
+            "o?.ps",
             vec![MayBeNone],
         ),
         (
             "mut self call",
             "fn f(mut o: L<P>?) { o?.ps[0].set() }",
-            "?.ps",
+            "o?.ps",
             vec![MayBeNone],
         ),
         (
             "enum mut self call",
             "fn f(mut o: L<P>?) { o?.ds[0].flip() }",
-            "?.ds",
+            "o?.ds",
             vec![MayBeNone],
         ),
         (
             "generic param mut self call",
             "fn g<T: Rm>(mut o: L<T>?) { o?.ts[0].set() }",
-            "?.ts",
+            "o?.ts",
             vec![MayBeNone],
         ),
         (
@@ -2341,37 +2312,37 @@ fn safe_chain_index_forms_should_report_one_consistent_error() {
         (
             "array push",
             "fn f(mut o: L<P>?) { o?.qs[0].push(2) }",
-            "?.qs",
+            "o?.qs",
             vec![MayBeNone],
         ),
         (
             "nested array push",
             "fn f(mut o: L<P>?) { o?.qss[0][0].push(2) }",
-            "?.qss",
+            "o?.qss",
             vec![MayBeNone],
         ),
         (
             "plain struct push, unchanged",
             "fn f(mut o: L<P>?) { let k = o?.sp[0].push(2); print(k) }",
             "o?.sp",
-            vec![MayBeNone],
+            vec![NeverReassigned, MayBeNone],
         ),
         (
             "mut self struct push",
             "fn f(mut o: L<P>?) { o?.mp[0].push(2) }",
-            "?.mp",
+            "o?.mp",
             vec![MayBeNone],
         ),
         (
             "optional array field mut self call",
             "fn f(mut o: Lo?) { o?.ps[0].set() }",
-            "?.ps",
+            "o?.ps",
             vec![MayBeNone],
         ),
         (
             "generic context mut self call",
             "fn f(mut o: L<P>?) { id(o?.ps[0].set()) }",
-            "?.ps",
+            "o?.ps",
             vec![MayBeNone],
         ),
         (
@@ -2425,27 +2396,29 @@ fn safe_chain_index_forms_should_report_one_consistent_error() {
         .expect("colliding should have E0062");
     assert_eq!(at(&colliding, err.span()), on(&colliding, line, "o?.ps"));
 
-    // Immutable parameter roots give 1 E0001.
+    // Immutable parameter roots give E0001 on array push, and E0062 on `?.` before an index.
     let immut_rows = [
         (
             "immutable param mut self call",
             format!("{decls}fn f(o: L<P>?) {{ o?.ps[0].set() }}\nfn main() {{ f(None) }}"),
+            vec![MayBeNone],
         ),
         (
             "immutable param array push",
             format!("{decls}fn f(o: L<P>?) {{ o?.qs[0].push(2) }}\nfn main() {{ f(None) }}"),
+            vec![AssignToImmutable],
         ),
     ];
-    for (row, src) in immut_rows {
+    for (row, src, want) in immut_rows {
         let (_, ds) = checked(&src);
         assert_eq!(
             ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
-            vec![AssignToImmutable],
+            want,
             "row `{row}`: {ds:?}"
         );
     }
 
-    // `self.o?.ps[0].set()` in plain-self method vs duplicate conformance.
+    // `self.o?.ps[0].set()` in plain-self method reports E0062 (`?.` before an index).
     let plain_self_src = format!(
         "{decls}struct H {{ o: L<P>?; fn act(self) {{ self.o?.ps[0].set() }} }}\n\
          fn main() {{ H(o: None).act() }}"
@@ -2453,12 +2426,9 @@ fn safe_chain_index_forms_should_report_one_consistent_error() {
     let (_, ds) = checked(&plain_self_src);
     assert_eq!(
         ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
-        vec![AssignToImmutable]
+        vec![MayBeNone]
     );
-    assert!(
-        !ds[0].fixes().is_empty(),
-        "plain self method should offer self_take fix: {ds:?}"
-    );
+    assert!(ds[0].fixes().is_empty(), "{ds:?}");
 
     let dup_self_src = format!(
         "{decls}struct H {{ o: L<P>? }}\n\
@@ -2467,15 +2437,30 @@ fn safe_chain_index_forms_should_report_one_consistent_error() {
          fn main() {{ H(o: None).act() }}"
     );
     let (_, ds) = checked(&dup_self_src);
-    let e0001 = ds
-        .iter()
-        .find(|d| d.code() == AssignToImmutable)
-        .unwrap_or_else(|| panic!("dup self should have E0001: {ds:?}"));
-    assert!(
-        e0001.fixes().is_empty(),
-        "duplicate conformance should have no self_take fix: {e0001:?}"
+    assert_eq!(
+        ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        vec![ConformsTwice, MayBeNone],
+        "{ds:?}"
     );
-    assert!(e0001.help().is_some());
+}
+
+/// GIVEN `struct P` with `fn bump(mut self)` and `let mut o: P? = P(n: 1)`
+/// WHEN `let u = o?.bump()` reads the `unit?` result vs a bare statement `o?.bump()`
+/// THEN reading `u` suppresses W0014 on `o`, and the bare statement keeps W0014 on `o`
+#[test]
+fn safe_mut_self_unit_result_should_count_as_a_read_when_used() {
+    judge_unused();
+    let decl = "struct P {\n    _n: i64\n    fn bump(mut self) { self._n += 1 }\n}\n";
+    let used = format!(
+        "{decl}fn main() {{\n    let mut o: P? = P(_n: 1)\n    let u = o?.bump()\n    print(u != None)\n}}\n"
+    );
+    let (_, ds) = checked(&used);
+    assert!(
+        ds.is_empty(),
+        "reading `unit?` result should suppress W0014: {ds:?}"
+    );
+    let bare = format!("{decl}fn main() {{\n    let mut o: P? = P(_n: 1)\n    o?.bump()\n}}\n");
+    codes(&bare, &[(UnusedVariable, (6, 13))]);
 }
 
 /// GIVEN `struct P` with `fn set(mut self)`, `interface Rp` with plain `fn set(self)`,
@@ -2500,7 +2485,7 @@ fn chain_mut_self_call_should_check_required_bounds_on_type_parameters() {
             "mut self bound `Rm`, unchanged",
             format!("{decls}fn g<T: Rm>(mut o: Lg<T>?) {{ o?.ts[0].set() }}{main_end}"),
             vec![MayBeNone],
-            "?.ts",
+            "o?.ts",
         ),
         (
             "associated type `T.Item` with `Rm`, unchanged",
@@ -2508,7 +2493,7 @@ fn chain_mut_self_call_should_check_required_bounds_on_type_parameters() {
                 "{decls}fn g<T: HasM>(mut o: Lg<T.Item>?) {{ o?.ts[0].set() }}\nfn main() {{ let mut o: Lg<P>? = None; g<Mm>(mut o); print(o != None) }}"
             ),
             vec![MayBeNone],
-            "?.ts",
+            "o?.ts",
         ),
     ];
     for (row, src, want, needle) in unchanged {
@@ -2610,29 +2595,29 @@ fn nested_array_after_safe_chain_should_report_chain_error_on_leaf_element() {
         (
             "2D struct field assign",
             format!("{decls}fn f(mut o: L<P>?) {{ o?.pss[0][0].x = 2 }}{main_p}"),
-            "?.pss",
+            "o?.pss",
         ),
         (
             "2D struct mut self call",
             format!("{decls}fn f(mut o: L<P>?) {{ o?.pss[0][0].set() }}{main_p}"),
-            "?.pss",
+            "o?.pss",
         ),
         (
             "3D struct mut self call",
             format!("{decls}fn f(mut o: L<P>?) {{ o?.psss[0][0][0].set() }}{main_p}"),
-            "?.psss",
+            "o?.psss",
         ),
         (
             "2D enum mut self call",
             format!("{decls}fn f(mut o: L<P>?) {{ o?.dss[0][0].flip() }}{main_p}"),
-            "?.dss",
+            "o?.dss",
         ),
         (
             "2D generic param mut self call",
             format!(
                 "{decls}fn g<T: Rm>(mut o: L<T>?) {{ o?.tss[0][0].set() }}\nfn main() {{ let mut o: L<P>? = None; g(mut o); print(o != None) }}"
             ),
-            "?.tss",
+            "o?.tss",
         ),
     ];
     for (row, src, needle) in rows {
@@ -2652,7 +2637,7 @@ fn nested_array_after_safe_chain_should_report_chain_error_on_leaf_element() {
 /// function writes or calls `mut self` on an element after `?.`. THEN E0062 offers `replace` help
 /// only when the indexed field is non-optional.
 #[test]
-fn indexed_safe_chain_should_keep_replace_help_only_for_present_array_fields() {
+fn indexed_safe_chain_should_omit_replace_help() {
     judge_unused();
     let decls = "struct P { x: i64; fn set(mut self) { self.x = 1 } }\n\
                  struct L { ps: [P]; pss: [[P]]; qs: [[i64]]; qss: [[P]?]; ops: [P]?; oqs: [[i64]]? }\n";
@@ -2681,16 +2666,14 @@ fn indexed_safe_chain_should_keep_replace_help_only_for_present_array_fields() {
         assert!(d.help().is_none(), "row `{row}` should have no help: {d:?}");
     }
 
-    let with_help = [
-        ("field assign on present array", "o?.ps[0].x = 2"),
+    let present_array_rows = [
         ("mut self call on present array", "o?.ps[0].set()"),
-        ("push on present nested array", "o?.qs[0].push(2)"),
         ("mut self call on present 2D array", "o?.pss[0][0].set()"),
     ];
-    for (row, stmt) in with_help {
+    for (row, stmt) in present_array_rows {
         let src = format!("{decls}fn f(mut o: L?) {{ {stmt} }}{main_call}");
         let d = only(&src, MayBeNone);
-        assert!(d.help().is_some(), "row `{row}` should have help: {d:?}");
+        assert!(d.help().is_none(), "row `{row}` should have no help: {d:?}");
     }
 }
 
@@ -2698,23 +2681,8 @@ fn indexed_safe_chain_should_keep_replace_help_only_for_present_array_fields() {
 fn failed_receiver_call_should_not_depend_on_other_mut_self_methods() {
     judge_unused();
     let decls = "struct P {\n    x: i64\n    fn show(self) { print(self.x) }\n}\n\
-                 struct L<T> { ps: [P] }\n\
-                 class C { x: i64 }\n";
+                 struct L<T> { ps: [P] }\n";
     let unchanged_rows = [
-        (
-            "class missing method, unchanged",
-            format!(
-                "{decls}fn f(mut c: C) {{ c.nope(); print(c.x) }}\nfn main() {{ let mut c = C(x: 1); f(mut c); print(c.x) }}"
-            ),
-            vec![NeverReassigned, NoMember],
-        ),
-        (
-            "class missing field then method, unchanged",
-            format!(
-                "{decls}fn f(mut c: C) {{ c.nope.set(); print(c.x) }}\nfn main() {{ let mut c = C(x: 1); f(mut c); print(c.x) }}"
-            ),
-            vec![NeverReassigned, NoMember],
-        ),
         (
             "i64 missing method, unchanged",
             format!(
@@ -2777,13 +2745,6 @@ fn method_not_field_on_mut_self_should_stamp_receiver_and_keep_safe_fix_sound() 
     let p_decl = "struct P {\n    x: i64\n    fn set(mut self) { self.x = 1 }\n}\n";
     let unchanged_rows = [
         (
-            "crosses class, unchanged",
-            format!(
-                "{p_decl}class C {{\n    mut p: P\n}}\nfn f(mut c: C) {{\n    c.p.set\n}}\nfn main() {{\n    let mut c = C(p: P(x: 0))\n    f(mut c)\n    print(c.p.x)\n}}\n"
-            ),
-            vec![(NeverReassigned, (8, 10)), (MethodNotField, (9, 9))],
-        ),
-        (
             "range slice, unchanged",
             format!(
                 "{p_decl}fn f(mut ps: [P]) {{\n    ps[0..1][0].set\n}}\nfn main() {{\n    let mut ps = [P(x: 0)]\n    f(mut ps)\n    print(ps[0].x)\n}}\n"
@@ -2805,9 +2766,9 @@ fn method_not_field_on_mut_self_should_stamp_receiver_and_keep_safe_fix_sound() 
         ),
         (
             "unmet-bound plain extend, unchanged",
-            "class Rock {}\nstruct Box<T> {\n    v: T\n    n: i64\n}\n\
+            "struct Rock { d: any Display }\nstruct Box<T> {\n    v: T\n    n: i64\n}\n\
              extend<T: Eq> Box<T> {\n    fn set(mut self) { self.n = 1 }\n}\n\
-             fn f(mut b: Box<Rock>) {\n    b.set\n}\nfn main() {\n    let mut b = Box(v: Rock(), n: 0)\n    f(mut b)\n    print(b.n)\n}\n"
+             fn f(mut b: Box<Rock>) {\n    b.set\n}\nfn main() {\n    let mut b = Box(v: Rock(d: 1), n: 0)\n    f(mut b)\n    print(b.n)\n}\n"
                 .to_string(),
             vec![(NeverReassigned, (9, 10)), (MethodNotField, (10, 7))],
         ),
@@ -2815,13 +2776,6 @@ fn method_not_field_on_mut_self_should_stamp_receiver_and_keep_safe_fix_sound() 
             "immutable let, unchanged",
             format!("{p_decl}fn main() {{\n    let p = P(x: 0)\n    p.set\n    print(p.x)\n}}\n"),
             vec![(MethodNotField, (7, 7))],
-        ),
-        (
-            "broken class method, unchanged",
-            "class C {\n    mut x: f64\n    fn set(self) {\n        self.x = .1\n    }\n}\n\
-             fn f(mut c: C) {\n    c.set\n}\nfn main() {\n    let mut c = C(x: 0.0)\n    f(mut c)\n    print(c.x)\n}\n"
-                .to_string(),
-            vec![(FloatNeedsDigits, (4, 18)), (NeverReassigned, (7, 10))],
         ),
     ];
     for (row, src, wanted) in &unchanged_rows {
@@ -2961,19 +2915,6 @@ fn misspelled_mutating_method_should_suppress_never_reassigned() {
     let p_decl = "struct P {\n    x: i64\n    fn inc(mut self) { self.x += 1 }\n}\n";
     let unchanged_rows = [
         (
-            "crosses class typo, unchanged",
-            format!(
-                "{p_decl}class C {{\n    mut p: P\n}}\nfn main() {{\n    let mut c = C(p: P(x: 0))\n    c.p.incc()\n    print(c.p.x)\n}}\n"
-            ),
-            vec![(NeverReassigned, (9, 13)), (NoMember, (10, 9))],
-        ),
-        (
-            "crosses class array typo, unchanged",
-            "class C {\n    mut xs: [i64]\n}\nfn main() {\n    let mut c = C(xs: [1])\n    c.xs.pussh(2)\n    print(c.xs.len())\n}\n"
-                .to_string(),
-            vec![(NeverReassigned, (5, 13)), (NoMember, (6, 10))],
-        ),
-        (
             "range slice typo, unchanged",
             format!(
                 "{p_decl}fn main() {{\n    let mut ps = [P(x: 0)]\n    ps[0..1][0].incc()\n    print(ps[0].x)\n}}\n"
@@ -3005,13 +2946,6 @@ fn misspelled_mutating_method_should_suppress_never_reassigned() {
                 "{p_decl}fn main() {{\n    let mut p = P(x: 0)\n    p.zzzz()\n    print(p.x)\n}}\n"
             ),
             vec![(NeverReassigned, (6, 13)), (NoMember, (7, 7))],
-        ),
-        (
-            "broken class method call, unchanged",
-            "class C {\n    mut x: f64\n    fn set(self) {\n        self.x = .1\n    }\n}\n\
-             fn f(mut c: C) {\n    c.set()\n}\nfn main() {\n    let mut c = C(x: 0.0)\n    f(mut c)\n    print(c.x)\n}\n"
-                .to_string(),
-            vec![(FloatNeedsDigits, (4, 18)), (NeverReassigned, (7, 10))],
         ),
     ];
     for (row, src, wanted) in &unchanged_rows {

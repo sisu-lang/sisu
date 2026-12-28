@@ -38,7 +38,7 @@ impl Use {
     /// The use of the root name of a place that `change` writes or passes.
     pub(super) fn of_change(change: Change) -> Self {
         match change {
-            Change::Assign | Change::Element | Change::Push | Change::Field => Self::Write,
+            Change::Assign | Change::Element | Change::Push(..) | Change::Field => Self::Write,
             Change::MutArg => Self::MutArgument,
             Change::Receiver(..) => Self::Receiver,
         }
@@ -76,7 +76,7 @@ mod tests {
         let table = [
             (Change::Assign, Use::Write),
             (Change::Element, Use::Write),
-            (Change::Push, Use::Write),
+            (Change::Push(None), Use::Write),
             (Change::Field, Use::Write),
             (Change::MutArg, Use::MutArgument),
             (Change::Receiver(method, false), Use::Receiver),

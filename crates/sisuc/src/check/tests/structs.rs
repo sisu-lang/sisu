@@ -5,15 +5,13 @@ use super::*;
 use Code::{
     ArgumentCount, ArgumentNeedsLabel, AssignToExpression, AssignToImmutable, AssignToSelf,
     BindingNotFound, CannotExtend, CannotInfer, CannotMatch, ConstantType, DefinedTwice, Expected,
-    FieldOutOfOrder, FunctionNotFound, InstantiationCycle, IsNeedsObjects, MayBeNone, MemberKind,
-    MethodAsFunction, Mismatch, MissingField, MutArgumentNotPlace, MutArgumentType, MutPlaceTwice,
-    NeverConstructed, NeverReassigned, NoMember, NoOperator, NotAnInterface, ReservedWord,
-    TooManyArguments, TypeArguments, TypeAsValue, UnusedMember, UnusedVariable,
-    UnwrapNeedsOptional,
+    FieldOutOfOrder, FunctionNotFound, InstantiationCycle, MayBeNone, MemberKind, MethodAsFunction,
+    Mismatch, MissingField, MutArgumentNotPlace, MutArgumentType, MutPlaceTwice, NeverConstructed,
+    NeverReassigned, NoMember, NoOperator, NotAnInterface, ReservedWord, TooManyArguments,
+    TypeArguments, TypeAsValue, UnusedMember, UnusedVariable, UnwrapNeedsOptional,
 };
 
-/// The word `record` is a name, the word `struct` is a keyword that no name can be, and the word
-/// `move` is reserved.
+/// The word `record` is a name, and the words `struct` and `move` are keywords that no name can be.
 #[test]
 fn words_should_report_their_code() {
     let rows = [
@@ -30,7 +28,7 @@ fn words_should_report_their_code() {
         (
             "move",
             "fn main() {\n    let move = 1\n}".to_string(),
-            vec![(ReservedWord, (2, 9))],
+            vec![(Expected, (2, 9))],
         ),
     ];
     error_rows(&rows);
@@ -161,9 +159,6 @@ fn construction_should_report_the_class_codes() {
     for (row, body, wanted) in rows {
         codes_row(row, &program(body), &[wanted]);
     }
-    // A field read from the classes with the struct's id would find `s: string`.
-    let src = "class C { s: string }\nstruct P { n: i64 }\nfn main() {\n    let p = P(n: \"x\")\n}";
-    assert_eq!(found(src), [(Mismatch, (4, 18), vec![(2, 15)])]);
 }
 
 /// GIVEN a struct name. WHEN it is declared twice, used where it cannot be, or misspelled. THEN
@@ -196,7 +191,6 @@ fn struct_name_should_resolve_as_a_class_name_does() {
         ),
     ];
     let others = [
-        ("a class", "class P { x: i64 }", 7),
         ("an enum", "enum P { A }", 6),
         ("a function", "fn P() {}", 4),
         ("an interface", "interface P {}", 11),
@@ -226,11 +220,11 @@ fn pattern_on_a_struct_should_be_e0124() {
     );
 }
 
-/// The declarations of the `?.` write rows: a class `C` and an enum `E`, each with its own
+/// The declarations of the `?.` write rows: a struct `C` and an enum `E`, each with its own
 /// `push`, and structs that hold them.
-const CHAIN: &str = "class C {
-    mut n: i64
-    mut p: P
+const CHAIN: &str = "struct C {
+    n: i64
+    p: P
     fn push(self, x: i64) {
         print(x)
     }
@@ -266,65 +260,70 @@ fn chain(setup: &str, write: &str) -> String {
 /// The line of `write` in `chain`.
 const CHAIN_LINE: usize = 30;
 
-/// GIVEN an optional struct. WHEN a write goes through a `?.` on it. THEN a root that cannot
-/// change is E0001. Any other root is one E0062 at that `?.`, with no fix.
+/// GIVEN an optional struct. WHEN a write goes through a `?.` on it. THEN a valid mutable root
+/// succeeds, a temporary is E0021, a root that cannot change is E0001, and `mut` argument is E0170.
 #[test]
+#[expect(clippy::too_many_lines, reason = "table of chain-write root cases")]
 fn chain_write_on_a_struct_should_report_by_its_root() {
     let l = CHAIN_LINE;
     let o = "let mut o: In? = None";
-    // Exactly one diagnostic, E0062 at the first `?.`, with no fix and no W0002.
-    for write in [
-        "o?.n = 1",
-        "o?.n += 1",
-        "o?.xs[0] = 1",
-        "o?.i.n = 1",
-        "o?.xs.push(1)",
-        "o?.xs?.push(1)",
-        "o?.ys[0].n = 1",
-        "o?.i.j.n = 1",
-    ] {
-        let d = only(write, &chain(o, write), MayBeNone, (l, 6));
-        assert!(d.fixes().is_empty(), "row `{write}`: {d:?}");
+    // Valid `?.` writes and pushes through a mutable root produce no errors.
+    for write in ["o?.n = 1", "o?.n += 1", "o?.xs?.push(1)"] {
+        let src = chain(o, write);
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "row `{write}`: {ds:?}");
     }
-    let s = only(
-        "s.o?.n",
-        &chain("let mut s = S(o: None)", "s.o?.n = 1"),
-        MayBeNone,
-        (l, 8),
+    // Plain `.push` and indexing after `?.` stay E0062.
+    for (row, write) in [
+        ("o?.xs[0] = 1", "o?.xs[0] = 1"),
+        ("o?.xs.push(1)", "o?.xs.push(1)"),
+    ] {
+        only(row, &chain(o, write), MayBeNone, (l, 5));
+    }
+    let (_, ds) = checked(&chain("let mut s = S(o: None)", "s.o?.n = 1"));
+    assert!(ds.is_empty(), "{ds:?}");
+    let (_, ds) = checked(&chain("let mut c: C? = None", "c?.p?.n = 1"));
+    assert!(ds.is_empty(), "{ds:?}");
+    let (_, ds) = checked(&chain("let mut s: S? = None", "s?.o?.n = 1"));
+    assert!(ds.is_empty(), "{ds:?}");
+    // A write through a temporary root is E0021.
+    only(
+        "f()?.n",
+        &chain("let x = 1", "f()?.n = x"),
+        AssignToExpression,
+        (l, 5),
     );
-    assert!(s.fixes().is_empty(), "{s:?}");
-    // The form that a help would name is refused too, so there is no help.
-    let unhelped = [
-        ("f()?.n", chain("let x = 1", "f()?.n = x"), (l, 8)),
-        ("h()?.i.n", chain("let x = 1", "h()?.i.n = x"), (l, 8)),
-        ("c?.p?.n", chain("let c: C? = None", "c?.p?.n = 1"), (l, 9)),
+    // Temporary struct `?.` pushes report E0021 instead of panicking.
+    let temp = "struct T { xs: [i64]; ops: [i64]? }\nfn mk() -> T? { None }\nfn main() {\n    ";
+    for (row, call) in [
+        ("mk()?.xs?.push(1)", "mk()?.xs?.push(1)"),
+        ("mk()?.xs.push(1)", "mk()?.xs.push(1)"),
+        ("mk()?.ops?.push(1)", "mk()?.ops?.push(1)"),
         (
-            "s?.o?.n",
-            chain("let mut s: S? = None", "s?.o?.n = 1"),
-            (l, 9),
+            "Some(T)?.xs?.push(1)",
+            "Some(T(xs: [1], ops: None))?.xs?.push(1)",
         ),
-        ("o?.i.c.n", chain(o, "o?.i.c.n = 1"), (l, 6)),
-    ];
-    for (row, src, pos) in unhelped {
+    ] {
+        let src = format!("{temp}{call}\n}}");
+        only(row, &src, AssignToExpression, (4, 5));
+    }
+    // A plain `.` after `?.` stays E0062; non-indexed optional struct fields offer the `?.` fix.
+    for (row, src, pos, fixed) in [
+        ("o?.i.n", chain(o, "o?.i.n = 1"), (l, 5), true),
+        ("o?.ys[0].n", chain(o, "o?.ys[0].n = 1"), (l, 5), false),
+        ("o?.i.j.n", chain(o, "o?.i.j.n = 1"), (l, 5), true),
+        ("h()?.i.n", chain("let x = 1", "h()?.i.n = x"), (l, 5), true),
+        ("o?.i.c.n", chain(o, "o?.i.c.n = 1"), (l, 5), true),
+    ] {
         let d = only(row, &src, MayBeNone, pos);
-        assert!(d.fixes().is_empty(), "row `{row}`: {d:?}");
-        assert!(d.help().is_none(), "row `{row}`: {d:?}");
+        assert_eq!(!d.fixes().is_empty(), fixed, "row `{row}`: {d:?}");
     }
     // A root that cannot change.
     let rooted = [
         ("let o", chain("let o: In? = None", "o?.n = 1")),
-        ("let o, depth 2", chain("let o: In? = None", "o?.i.n = 1")),
-        (
-            "let o, an element",
-            chain("let o: In? = None", "o?.ys[0].n = 1"),
-        ),
         (
             "a parameter",
             format!("{CHAIN}fn g(o: In?) {{\n    o?.n = 1\n}}\nfn main() {{}}"),
-        ),
-        (
-            "a parameter, depth 2",
-            format!("{CHAIN}fn g(o: In?) {{\n    o?.i.n = 1\n}}\nfn main() {{}}"),
         ),
     ];
     for (row, src) in rooted {
@@ -334,6 +333,25 @@ fn chain_write_on_a_struct_should_report_by_its_root() {
             .expect("a write")
             + 1;
         only(row, &src, AssignToImmutable, (line, 5));
+    }
+    // Plain `.` after `?.` on an immutable root still reports E0062.
+    for (row, src) in [
+        ("let o, depth 2", chain("let o: In? = None", "o?.i.n = 1")),
+        (
+            "let o, an element",
+            chain("let o: In? = None", "o?.ys[0].n = 1"),
+        ),
+        (
+            "a parameter, depth 2",
+            format!("{CHAIN}fn g(o: In?) {{\n    o?.i.n = 1\n}}\nfn main() {{}}"),
+        ),
+    ] {
+        let line = src
+            .lines()
+            .position(|x| x.starts_with("    o?."))
+            .expect("a write")
+            + 1;
+        only(row, &src, MayBeNone, (line, 5));
     }
     // A `mut` argument and a `push` of no array write nothing through the `?.`.
     let d = only_error(
@@ -358,7 +376,7 @@ fn chain_write_on_a_struct_should_report_by_its_root() {
         (l, 5),
     );
     only_error("o?.c.push", &chain(o, "o?.c.push(1)"), MayBeNone, (l, 5));
-    // A call or a write past a class object writes nothing in the struct.
+    // A call or a write past a struct or enum field in `mut o` checks clean.
     error_rows(&[
         ("o?.c?.push", chain(o, "o?.c?.push(1)"), vec![]),
         ("o?.e?.push", chain(o, "o?.e?.push(1)"), vec![]),
@@ -374,6 +392,37 @@ fn chain_write_on_a_struct_should_report_by_its_root() {
     assert!(d.help().is_some(), "{d:?}");
 }
 
+/// GIVEN a mutable optional struct or a copy of one. WHEN a `?.` write updates a field without
+/// reading the root. THEN `sisu check` still reports W0014 and W0016.
+#[test]
+fn chain_write_should_keep_unused_and_copy_warnings() {
+    judge_unused();
+    let w14 = "struct P { _n: i64 }\nfn main() {\n    let mut o: P? = P(_n: 1)\n    o?._n = 2\n}";
+    only("W0014", w14, UnusedVariable, (3, 13));
+    let w16 = "struct P { n: i64 }\nfn main() {\n    let o: P? = P(n: 1)\n    let mut copy = o\n    copy?.n = 2\n    print(o?.n ?? 0)\n}";
+    only("W0016", w16, Code::WriteToCopy, (5, 5));
+}
+
+/// GIVEN a function returning an optional struct with nested arrays
+/// WHEN a `push` indexes through a `?.` on that temporary
+/// THEN `sisu check` reports E0062 on the optional array (not accepted and not E0049)
+#[test]
+fn indexed_temporary_chain_push_should_report_may_be_none() {
+    let decls = "struct M { n: i64 }\n\
+                 extend M { fn push(self, x: i64) { print(self.n + x) } }\n\
+                 struct T { ms: [[M]]; oms: [[M?]]; xs: [[i64]] }\n\
+                 fn mk() -> T? { None }\n\
+                 fn main() {\n    ";
+    for (row, call) in [
+        ("mk()?.ms[0][0].push(1)", "mk()?.ms[0][0].push(1)"),
+        ("mk()?.oms[0][0]?.push(1)", "mk()?.oms[0][0]?.push(1)"),
+        ("mk()?.xs[0]?.push(1)", "mk()?.xs[0]?.push(1)"),
+    ] {
+        let src = format!("{decls}{call}\n}}");
+        only(row, &src, MayBeNone, (6, 5));
+    }
+}
+
 /// GIVEN a struct `P`, `fn f() -> P` and `add(mut a: i64, b: i64)`. WHEN a write stays inside the
 /// value that a call or a construction gives. THEN it is E0021, and a `mut` argument is E0169. A
 /// path that crosses a class object, or a `push` of a field's own type, has no error.
@@ -381,9 +430,9 @@ fn chain_write_on_a_struct_should_report_by_its_root() {
 fn write_through_a_temporary_should_be_e0021() {
     let program = |body: &str| {
         format!(
-            "class C {{
-    mut n: i64
-    mut i: In
+            "struct C {{
+    n: i64
+    i: In
     fn push(self, x: i64) {{
         print(x)
     }}
@@ -437,11 +486,7 @@ fn main() {{
             "add(mut f().xs[0], 1)",
             vec![(MutArgumentNotPlace, (l, 13))],
         ),
-        ("f().c.n", "f().c.n = 2", vec![]),
-        ("f().c.i.n", "f().c.i.n = 2", vec![]),
-        ("f().c.push", "f().c.push(1)", vec![]),
         ("f().e.push", "f().e.push(1)", vec![]),
-        ("f().cs[0].push", "f().cs[0].push(1)", vec![]),
     ];
     for (row, body, wanted) in rows {
         codes_row(row, &program(body), &wanted);
@@ -449,22 +494,21 @@ fn main() {{
 }
 
 /// GIVEN `let mut o: In? = None` of a struct `In`. WHEN a `.` write goes through `o`. THEN it is
-/// one E0062 at `o`, with no fix, a help, and no W0002. On a class, the fix and the help stay.
+/// one E0062 at `o`, with the `?.` fix only on direct optional field writes and pushes.
 #[test]
-fn dot_write_on_an_optional_struct_should_offer_no_false_fix() {
+fn dot_write_on_an_optional_struct_should_offer_safe_fix_when_direct() {
     let l = CHAIN_LINE;
     let o = "let mut o: In? = None";
-    for write in [
-        "o.n = 1",
-        "o.xs.push(1)",
-        "o.xs[0] = 1",
-        "o.i.n = 1",
-        "o.ys[0].n = 1",
-        "o.i.xs.push(1)",
+    for (write, fixed) in [
+        ("o.n = 1", true),
+        ("o.xs.push(1)", true),
+        ("o.xs[0] = 1", false),
+        ("o.i.n = 1", true),
+        ("o.ys[0].n = 1", false),
+        ("o.i.xs.push(1)", true),
     ] {
         let d = only(write, &chain(o, write), MayBeNone, (l, 5));
-        assert!(d.fixes().is_empty(), "row `{write}`: {d:?}");
-        assert!(d.help().is_some(), "row `{write}`: {d:?}");
+        assert_eq!(!d.fixes().is_empty(), fixed, "row `{write}`: {d:?}");
     }
     let d = only(
         "h().i.n",
@@ -472,24 +516,10 @@ fn dot_write_on_an_optional_struct_should_offer_no_false_fix() {
         MayBeNone,
         (l, 5),
     );
-    assert!(d.fixes().is_empty(), "{d:?}");
+    assert!(!d.fixes().is_empty(), "{d:?}");
     assert!(d.help().is_none(), "{d:?}");
     let d = only("o.i.c.n", &chain(o, "o.i.c.n = 1"), MayBeNone, (l, 5));
-    assert!(d.fixes().is_empty(), "{d:?}");
-    let class = |write: &str| {
-        format!(
-            "class K {{\n    mut n: i64\n    mut xs: [i64]\n}}\nfn main() {{\n    let mut k: K? = None\n    {write}\n}}"
-        )
-    };
-    for (write, fixed) in [
-        ("k.n = 1", true),
-        ("k.xs.push(1)", true),
-        ("k.xs[0] = 1", false),
-    ] {
-        let d = only_error(write, &class(write), MayBeNone, (7, 5));
-        assert_eq!(!d.fixes().is_empty(), fixed, "row `{write}`: {d:?}");
-        assert!(d.help().is_some(), "row `{write}`: {d:?}");
-    }
+    assert!(!d.fixes().is_empty(), "{d:?}");
 }
 
 /// GIVEN an index that can exit WHEN it is a step of a path THEN the path is a place. A block that
@@ -498,18 +528,15 @@ fn dot_write_on_an_optional_struct_should_offer_no_false_fix() {
 fn index_that_exits_should_keep_the_path() {
     let program = |body: &str| {
         format!(
-            "class K {{
-    mut n: i64
+            "struct K {{
+    n: i64
     fn push(self, x: i64) {{
         print(x)
     }}
 }}
-class C {{
-    mut xs: [P]
-}}
 struct P {{ n: i64; c: K }}
 struct T {{ xs: [P] }}
-fn g(o: i64?, t0: T, c: C, xs: [P]) {{
+fn g(o: i64?, t0: T, xs: [P]) {{
     {body}
 }}
 fn main() {{}}"
@@ -522,11 +549,6 @@ fn main() {{}}"
             vec![],
         ),
         (
-            "c.xs[o ?? return].n",
-            program("c.xs[o ?? return].n = 1"),
-            vec![],
-        ),
-        (
             "t.xs[o ?? return].c.push",
             program("let t = t0\n    t.xs[o ?? return].c.push(1)"),
             vec![],
@@ -534,126 +556,21 @@ fn main() {{}}"
         (
             "a block",
             program("({ let a = xs; a[0] }).n = 1"),
-            vec![(AssignToExpression, (13, 5))],
+            vec![(AssignToExpression, (10, 5))],
         ),
     ]);
 }
 
-/// GIVEN a struct `P` in a `mut` field of a class `C`. WHEN a write goes through that field. THEN
-/// it has no error. Through a field with no `mut`, it is E0001.
-#[test]
-fn struct_under_a_class_should_take_the_field_rule() {
-    let program = |body: &str| {
-        format!(
-            "class C {{
-    mut p: P
-    mut xs: [P]
-    fn m(self) {{
-        self.p.n = 2
-    }}
-}}
-class D {{
-    p: P
-}}
-struct P {{ n: i64; xs: [i64] }}
-struct S {{ c: C }}
-fn f() -> S {{
-    S(c: C(p: P(n: 1, xs: []), xs: []))
-}}
-fn put(mut a: [i64], b: i64) {{
-    a.push(b)
-}}
-fn g(c0: C, cs: [C], d: D) {{
-    let c = c0
-    {body}
-}}
-fn main() {{}}"
-        )
-    };
-    let mut rows = Vec::new();
-    for write in [
-        "c.p.n = 2",
-        "c.xs[0].n = 1",
-        "c.p.xs.push(1)",
-        "c.p.xs[0] = 1",
-        "put(mut c.p.xs, 1)",
-        "cs[0].p.n = 2",
-        "f().c.p.n = 2",
-    ] {
-        rows.push((write, program(write), vec![]));
-        if !write.starts_with("f()") {
-            let param = write.replacen("c.", "c0.", 1);
-            rows.push((write, program(&param), vec![]));
-        }
-    }
-    rows.push((
-        "d.p.n",
-        program("d.p.n = 2"),
-        vec![(AssignToImmutable, (21, 5))],
-    ));
-    error_rows(&rows);
-}
-
-/// GIVEN programs with no struct THEN each has the codes it has today. With a struct, a write
-/// through a class field has no error.
-#[test]
-fn class_program_should_report_as_today() {
-    let program = |body: &str| {
-        format!(
-            "class C {{\n    mut n: i64\n}}\nenum E {{\n    A\n}}\nconst K1: i64 = 1\nfn f() -> C {{\n    C(n: 1)\n}}\nfn add(a: i64) {{}}\nfn main() {{\n    {body}\n}}"
-        )
-    };
-    let rows = [
-        ("let c", "let c = C(n: 1)\n    c.n = 1", vec![]),
-        ("let c = f()", "let c = f()\n    c.n = 1", vec![]),
-        (
-            "let mut c",
-            "let mut c = f()\n    c.n = 1",
-            vec![(NeverReassigned, (13, 13))],
-        ),
-        (
-            "let mut cs",
-            "let mut cs = [f()]\n    cs[0].n = 1",
-            vec![(NeverReassigned, (13, 13))],
-        ),
-        ("add.n", "add.n = 1", vec![(TypeAsValue, (13, 5))]),
-        ("C.n", "C.n = 1", vec![(TypeAsValue, (13, 5))]),
-        ("K1.n", "K1.n = 1", vec![(NoMember, (13, 8))]),
-        ("E.A.n", "E.A.n = 1", vec![(Code::EnumField, (13, 9))]),
-        ("nope.n", "nope.n = 1", vec![(BindingNotFound, (13, 5))]),
-    ];
-    for (row, body, wanted) in rows {
-        codes_row(row, &program(body), &wanted);
-    }
-    let with_struct = |body: &str| format!("{}\nstruct S {{ c: C }}", program(body));
-    codes_row(
-        "let s",
-        &with_struct("let s = S(c: C(n: 1))\n    s.c.n = 1"),
-        &[],
-    );
-    codes_row(
-        "let mut s",
-        &with_struct("let mut s = S(c: C(n: 1))\n    s.c.n = 1"),
-        &[(NeverReassigned, (13, 13))],
-    );
-}
-
-/// GIVEN a `let mut` struct WHEN a write changes it THEN it is not W0002, and a `push` of a
-/// class's own is.
+/// GIVEN a `let mut` struct WHEN a write changes it THEN it is not W0002.
 #[test]
 fn struct_write_should_keep_its_marks() {
-    let decls = "class C {\n    mut n: i64\n    fn push(self, x: i64) {\n        print(x)\n    }\n}\nstruct P { n: i64 }\nstruct T { xs: [i64] }\nstruct S { c: C }\n";
+    let decls = "struct P { n: i64 }\nstruct T { xs: [i64] }\n";
     let program = |body: &str| format!("{decls}fn main() {{\n    {body}\n}}");
     codes_row("t.n", &program("let mut t = P(n: 1)\n    t.n = 1"), &[]);
     codes_row(
         "t.xs.push",
         &program("let mut t = T(xs: [])\n    t.xs.push(1)"),
         &[],
-    );
-    codes_row(
-        "t.c.push",
-        &program("let mut t = S(c: C(n: 1))\n    t.c.push(1)"),
-        &[(NeverReassigned, (11, 13))],
     );
 }
 
@@ -662,10 +579,6 @@ fn struct_write_should_keep_its_marks() {
 /// its own error and no W0002: the fix of that error needs the `mut`. A write through a class
 /// object, a value that fails and a write of the whole binding keep their codes.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one row for each form of write, so the table reads in one place"
-)]
 fn failed_struct_write_should_keep_its_root_reassigned() {
     let decls = "struct In { n: i64 }\nstruct T { n: i64; i: In; ys: [i64] }\nstruct U { t: T? }\nfn f(mut a: i64) {\n    a += 1\n}\n";
     // The local that the write names is the one `let mut` of `main`.
@@ -728,7 +641,11 @@ fn failed_struct_write_should_keep_its_root_reassigned() {
             "struct T { n: i64 }\nfn main() {\n    let mut t = nope()\n    t?.n = 2\n}".to_string(),
             vec![FunctionNotFound],
         ),
-        ("t?.n = 2", made("t?.n = 2"), vec![Code::SafeAccessNotOptional]),
+        (
+            "t?.n = 2",
+            made("t?.n = 2"),
+            vec![Code::SafeAccessNotOptional],
+        ),
         (
             "slice",
             slice("xs[0..1][0].b = 2"),
@@ -744,19 +661,7 @@ fn failed_struct_write_should_keep_its_root_reassigned() {
             slice("f(mut xs[0..1][0].b)"),
             vec![MutArgumentNotPlace],
         ),
-        // The negative rows: a class object, a value that fails, a write of the whole binding.
-        (
-            "class c.m = 2",
-            "class C { mut n: i64 }\nfn main() {\n    let mut c = C(n: 1)\n    c.m = 2\n}"
-                .to_string(),
-            vec![NeverReassigned, NoMember],
-        ),
-        (
-            "class through a slice",
-            "class C { mut ys: [i64] }\nfn main() {\n    let mut xs = [C(ys: [])]\n    xs[0..1][0].ys.push(1)\n    print(xs[0].ys)\n}"
-                .to_string(),
-            vec![NeverReassigned],
-        ),
+        // The negative rows: a value that fails, a write of the whole binding.
         ("t.n = nope", made("t.n = nope"), vec![BindingNotFound]),
         ("t = nope", made("t = nope"), vec![BindingNotFound]),
     ];
@@ -774,62 +679,6 @@ fn failed_struct_write_should_keep_its_root_reassigned() {
         red.len(),
         red.join("\n")
     );
-}
-
-/// GIVEN a class `C` with an array of structs and a struct field, and an optional `C`. WHEN a
-/// write through `?.` on it reaches a field of an element or of the struct field. THEN it is the
-/// E0062 of the optional value that `?.` gives, as a write of a scalar element is. Only a `?.`
-/// that takes out a struct value gives the struct form.
-#[test]
-fn class_chain_write_should_report_its_optional_value() {
-    // `main` declares the one local that the write names.
-    let program = |body: &str| {
-        let local = if body.starts_with('w') {
-            "let mut w: W? = W(xs: [], s: h())"
-        } else {
-            "let c: C? = C(xs: [], s: h())"
-        };
-        format!(
-            "struct S {{ n: i64; ys: [i64] }}\nstruct H {{ k: i64; ys: [i64]; xs: [S] }}\nclass C {{ mut xs: [S]; mut s: H }}\nstruct W {{ xs: [S]; s: H }}\nfn h() -> H {{\n    H(k: 1, ys: [], xs: [])\n}}\nfn get() -> C? {{\n    C(xs: [], s: h())\n}}\nfn main() {{\n    {local}\n    {body}\n}}"
-        )
-    };
-    // Each row: the write, and where its one E0062 is. The optional value is the whole `c?.xs`
-    // or `c?.s`, and the struct form is the `?.xs` or `?.s` of the struct value.
-    let rows = [
-        ("assign", "c?.xs[0].n = 2", (13, 5, "c?.xs")),
-        ("compound", "c?.xs[0].n += 2", (13, 5, "c?.xs")),
-        ("push", "c?.xs[0].ys.push(2)", (13, 5, "c?.xs")),
-        ("call", "get()?.xs[0].n = 2", (13, 5, "get()?.xs")),
-        ("struct", "w?.xs[0].n = 2", (13, 6, "?.xs")),
-        ("field assign", "c?.s.k = 2", (13, 5, "c?.s")),
-        ("field compound", "c?.s.k += 2", (13, 5, "c?.s")),
-        ("field element", "c?.s.ys[0] = 2", (13, 5, "c?.s")),
-        ("field push", "c?.s.ys.push(2)", (13, 5, "c?.s")),
-        ("field element field", "c?.s.xs[0].n = 2", (13, 5, "c?.s")),
-        ("field call", "get()?.s.k = 2", (13, 5, "get()?.s")),
-        ("struct field", "w?.s.k = 2", (13, 6, "?.s")),
-    ];
-    let mut red = Vec::new();
-    for (row, body, (line, col, text)) in rows {
-        let src = program(body);
-        let (_, ds) = checked(&src);
-        let found: Vec<_> = (ds.iter())
-            .map(|d| (d.code(), at(&src, d.span()), &src[d.span().range()]))
-            .collect();
-        let wanted = [(MayBeNone, (line, col), text)];
-        if found != wanted {
-            red.push(format!("row `{row}`: found {found:?}, wanted {wanted:?}"));
-        }
-    }
-    assert!(
-        red.is_empty(),
-        "{} red rows:\n{}",
-        red.len(),
-        red.join("\n")
-    );
-    // The class form has the unwrap help of the optional value.
-    let (_, ds) = checked(&program("c?.s.k = 2"));
-    assert!(matches!(&ds[..], [d] if d.help().is_some()), "{ds:?}");
 }
 
 /// GIVEN a `let`, a plain parameter and a pattern binding of a struct `T`. WHEN `t.n = 2` and
@@ -882,20 +731,19 @@ fn struct_mut_argument_should_report_by_its_root_and_overlap() {
 fn plain_self_write_should_report_by_its_form() {
     let program = |body: &str| {
         format!(
-            "class C {{\n    mut n: i64\n}}\nstruct P {{\n    n: i64\n    xs: [i64]\n    c: C\n    fn m(self) {{\n        {body}\n    }}\n}}\nfn main() {{}}"
+            "struct P {{\n    n: i64\n    xs: [i64]\n    fn m(self) {{\n        {body}\n    }}\n}}\nfn main() {{}}"
         )
     };
     codes_row(
         "push",
         &program("self.xs.push(1)"),
-        &[(AssignToImmutable, (9, 9))],
+        &[(AssignToImmutable, (5, 9))],
     );
     codes_row(
         "+=",
         &program("self.n += 1"),
-        &[(AssignToImmutable, (9, 9))],
+        &[(AssignToImmutable, (5, 9))],
     );
-    codes_row("a class", &program("self.c.n = 2"), &[]);
     // Each struct row has the unsafe fix "take `mut self`".
     for body in ["self.xs.push(1)", "self.n += 1"] {
         let (_, ds) = checked(&program(body));
@@ -908,9 +756,10 @@ fn plain_self_write_should_report_by_its_form() {
 /// one.
 #[test]
 fn broken_base_should_report_once() {
-    let decls = "class Cn {\n    mut n: i64\n}\nclass A {\n    c: Cn\n}\nstruct P { n: i64 }\nstruct T { xs: [P]; n: i64 }\nfn f() -> P {\n    P(n: 1)\n}\n";
+    let decls =
+        "struct P { n: i64 }\nstruct T { xs: [P]; n: i64 }\nfn f() -> P {\n    P(n: 1)\n}\n";
     let program = |body: &str| format!("{decls}fn main() {{\n    {body}\n}}");
-    let l = 14;
+    let l = 8;
     codes_row(
         "t.nope",
         &program("let t = T(xs: [], n: 1)\n    t.nope.n = 1"),
@@ -929,28 +778,18 @@ fn broken_base_should_report_once() {
     codes_row(
         "f(\"x\")",
         &program("f(\"x\").n = 2"),
-        &[(ArgumentCount, (13, 5))],
+        &[(ArgumentCount, (7, 5))],
     );
     let src = format!("{decls}const K: P = P(n: 1)\nfn main() {{\n    K.n = 1\n}}");
-    codes_row("K.n", &src, &[(ConstantType, (12, 10))]);
-    codes_row(
-        "a.c.n",
-        &program("let a = A(c: Cn(n: 1))\n    a.c.n = 1"),
-        &[],
-    );
+    codes_row("K.n", &src, &[(ConstantType, (6, 10))]);
 }
 
-/// GIVEN a path of struct fields, indexes, a class's method and a compound write THEN each walks
+/// GIVEN a path of struct fields, indexes, and a compound write THEN each walks
 /// its steps and reports only the stopgap.
 #[test]
 fn struct_path_should_walk_each_step() {
-    let decls = "class C {\n    mut n: i64\n    fn push(self, x: i64) {\n        print(x)\n    }\n}\nstruct S { c: C }\nstruct V { ys: [i64] }\nstruct W { i: V }\nstruct U { s: string }\n";
+    let decls = "struct V { ys: [i64] }\nstruct W { i: V }\nstruct U { s: string }\n";
     let program = |body: &str| format!("{decls}fn main() {{\n    {body}\n}}");
-    codes_row(
-        "s.c.push",
-        &program("let s = S(c: C(n: 1))\n    s.c.push(1)"),
-        &[],
-    );
     codes_row(
         "xs[0].i.ys[1]",
         &program("let mut xs = [W(i: V(ys: [1, 2]))]\n    xs[0].i.ys[1] = 2"),
@@ -1016,25 +855,24 @@ fn struct_method_call_should_check_as_a_class_method_does() {
 fn struct_self_push_should_report_as_the_class_form() {
     let program = |body: &str| {
         format!(
-            "class C {{\n    fn push(self, x: i64) {{\n        print(x)\n    }}\n}}\nstruct In {{ xs: [[i64]] }}\nstruct P {{\n    c: C\n    n: i64\n    s: string\n    i: In\n    fn m(self) {{\n        {body}\n    }}\n}}\nfn main() {{}}"
+            "struct In {{ xs: [[i64]] }}\nstruct P {{\n    n: i64\n    s: string\n    i: In\n    fn m(self) {{\n        {body}\n    }}\n}}\nfn main() {{}}"
         )
     };
     let rows = [
-        ("self.c.push", program("self.c.push(1)"), vec![]),
         (
             "self.n.push",
             program("self.n.push(1)"),
-            vec![(NoMember, (13, 16))],
+            vec![(NoMember, (7, 16))],
         ),
         (
             "self.s.push",
             program("self.s.push(1)"),
-            vec![(NoMember, (13, 16))],
+            vec![(NoMember, (7, 16))],
         ),
         (
             "self.i.xs[0].push",
             program("self.i.xs[0].push(1)"),
-            vec![(AssignToImmutable, (13, 9))],
+            vec![(AssignToImmutable, (7, 9))],
         ),
     ];
     error_rows(&rows);
@@ -1045,17 +883,11 @@ fn struct_self_push_should_report_as_the_class_form() {
 }
 
 /// GIVEN a path of `.xs[0]`, `.os[0]` or `.os[0]?` steps in a struct `T`, 10, 20 and 30 steps
-/// deep. WHEN the path ends in a class's own `push`, or a `?.` write starts it. THEN the path
+/// deep. WHEN a `?.` write starts it. THEN the path
 /// walks grow in step with the depth.
 #[test]
 fn struct_push_and_chain_path_should_check_each_step_once() {
-    let rows: [(&str, &str, &str, &str); 4] = [
-        (
-            "a class's own push",
-            "let t = T(xs: [], os: [], c: C())\n    t",
-            ".xs[0]",
-            ".c.push(1)",
-        ),
+    let rows: [(&str, &str, &str, &str); 3] = [
         (
             "a `?.` write",
             "let mut o: T? = None\n    o?",
@@ -1079,7 +911,7 @@ fn struct_push_and_chain_path_should_check_each_step_once() {
         let steps = |depth: usize| {
             let path = step.repeat(depth);
             let src = format!(
-                "class C {{\n    fn push(self, x: i64) {{\n        print(x)\n    }}\n}}\nstruct T {{ xs: [T]; os: [T?]; c: C; n: i64 }}\nfn main() {{\n    {root}{path}{end}\n}}"
+                "struct T {{ xs: [T]; os: [T?]; n: i64 }}\nfn main() {{\n    {root}{path}{end}\n}}"
             );
             PATH_STEPS.set(0);
             let (_, ds) = checked(&src);
@@ -1143,41 +975,28 @@ fn struct_order_should_be_e0159() {
     codes_row("P < P", src, &[(NoOperator, (3, 11))]);
 }
 
-/// GIVEN an optional struct at a place. WHEN a `.` or a `?.` write goes through it. THEN the
-/// help "replace the value" comes only when that place can change: a `let mut` root, and a
-/// `mut` field at each class step.
+/// GIVEN an optional struct at a place. WHEN a `.` or a `?.` write goes through it. THEN plain
+/// `.` reports E0062 with the `?.` fix and no replace help, while `?.` succeeds or reports E0001.
 #[test]
-fn replace_help_should_name_only_a_place_that_can_change() {
+fn dot_write_on_an_optional_place_should_offer_safe_fix_without_replace_help() {
     let program = |setup: &str, write: &str| {
         format!(
-            "struct P {{ n: i64 }}\nstruct S {{ o: P? }}\nclass C {{ p: P? }}\nclass M {{ mut p: P? }}\nfn f(o: P?, c: C, m: M) {{\n    {setup}\n    {write}\n}}\nfn main() {{}}"
+            "struct P {{ n: i64 }}\nstruct S {{ o: P? }}\nfn f(o: P?) {{\n    {setup}\n    {write}\n}}\nfn main() {{}}"
         )
     };
     let rows = [
-        ("a parameter", "", "o.n = 1", (7, 5), false),
-        ("a field with no mut", "", "c.p.n = 1", (7, 5), false),
-        ("a mut field", "", "m.p.n = 1", (7, 5), true),
-        ("let s", "let s = S(o: None)", "s.o.n = 1", (7, 5), false),
-        (
-            "let mut s",
-            "let mut s = S(o: None)",
-            "s.o.n = 1",
-            (7, 5),
-            true,
-        ),
-        (
-            "let mut s, ?.",
-            "let mut s = S(o: None)",
-            "s.o?.n = 1",
-            (7, 8),
-            true,
-        ),
-        ("a field with no mut, ?.", "", "c.p?.n = 1", (7, 8), false),
+        ("a parameter", "", "o.n = 1", (5, 5)),
+        ("let s", "let s = S(o: None)", "s.o.n = 1", (5, 5)),
+        ("let mut s", "let mut s = S(o: None)", "s.o.n = 1", (5, 5)),
     ];
-    for (row, setup, write, pos, help) in rows {
+    for (row, setup, write, pos) in rows {
         let d = only_error(row, &program(setup, write), MayBeNone, pos);
-        assert_eq!(d.help().is_some(), help, "row `{row}`: {d:?}");
+        assert!(d.help().is_none(), "row `{row}`: {d:?}");
+        assert!(!d.fixes().is_empty(), "row `{row}`: {d:?}");
     }
+    // `?.` writes on a mutable struct root now succeed.
+    let (_, ds) = checked(&program("let mut s = S(o: None)", "s.o?.n = 1"));
+    assert!(ds.is_empty(), "{ds:?}");
 }
 
 /// GIVEN `struct In { n: i64; os: [In?]; xs: [i64] }`. WHEN a write indexes an optional array
@@ -1202,9 +1021,9 @@ fn optional_struct_element_under_a_write_should_report_once() {
         "i.os[0]?.os[0].xs?.push(1)",
     ];
     for write in writes {
-        let d = only(write, &program("let mut i", write), MayBeNone, (7, 12));
+        let d = only(write, &program("let mut i", write), MayBeNone, (7, 5));
         assert!(d.help().is_none(), "row `{write}`: {d:?}");
-        only(write, &program("let i", write), AssignToImmutable, (7, 5));
+        only(write, &program("let i", write), MayBeNone, (7, 5));
     }
     for write in [
         "add(mut i.os[0]?.os[0]?.n, 1)",
@@ -1219,9 +1038,9 @@ fn optional_struct_element_under_a_write_should_report_once() {
         let path = format!("i.os[0]?{}", ".os[0]".repeat(depth - 1));
         for end in [".n = 1", ".n += 1", ".xs[0] = 1", "?.n = 1", ".xs.push(1)"] {
             let write = format!("{path}{end}");
-            let d = only(&write, &program("let mut i", &write), MayBeNone, (7, 12));
+            let d = only(&write, &program("let mut i", &write), MayBeNone, (7, 5));
             assert!(d.help().is_none(), "row `{write}`: {d:?}");
-            only(&write, &program("let i", &write), AssignToImmutable, (7, 5));
+            only(&write, &program("let i", &write), MayBeNone, (7, 5));
         }
         let write = format!("add(mut {path}.n, 1)");
         for binding in ["let mut i", "let i"] {
@@ -1229,78 +1048,35 @@ fn optional_struct_element_under_a_write_should_report_once() {
             assert!(d.help().is_none(), "row `{write}`: {d:?}");
         }
     }
-    let d = only(
-        "i.os[0]?.n",
-        &program("let mut i", "i.os[0]?.n = 1"),
-        MayBeNone,
-        (7, 12),
-    );
-    assert!(d.help().is_some(), "{d:?}");
+    let (_, ds) = checked(&program("let mut i", "i.os[0]?.n = 1"));
+    assert!(ds.is_empty(), "{ds:?}");
 }
 
-/// GIVEN `class In` with a field `mut os: [In?]`. WHEN a write goes through `?.` and then
-/// through two `.os[0]` steps, each of which gives an optional. THEN each of the two `.` steps
-/// on an optional is E0062: the chain of a write skips a failed base only under a struct, so
-/// this class form reports as today.
-#[test]
-fn optional_class_element_under_a_write_should_report_each_step() {
-    let src = "class In {\n    mut n: i64\n    mut os: [In?]\n}\nfn main() {\n    let i = In(n: 1, os: [])\n    i.os[0]?.os[0].os[0].n = 1\n}";
-    codes_row(
-        "i.os[0]?.os[0].os[0].n",
-        src,
-        &[(MayBeNone, (7, 5)), (MayBeNone, (7, 5))],
-    );
-}
-
-/// GIVEN a struct `P` or a class `P`. WHEN an `extend` block names `P?`, by itself or through an
+/// GIVEN a struct `P`. WHEN an `extend` block names `P?`, by itself or through an
 /// alias. THEN it is E0155, as for any optional type.
 #[test]
 fn extend_of_an_optional_should_be_e0155() {
-    for kw in ["struct", "class"] {
-        let rows = [
-            (
-                "an alias of `P?`",
-                format!("{kw} P {{ x: i64 }}\ntype A = P?\nextend A {{}}\nfn main() {{}}"),
-                vec![(CannotExtend, (3, 8))],
-            ),
-            (
-                "`P?`",
-                format!("{kw} P {{ x: i64 }}\nextend P? {{}}\nfn main() {{}}"),
-                vec![(CannotExtend, (2, 8))],
-            ),
-        ];
-        error_rows(&rows);
-    }
-}
-
-/// GIVEN `struct S { s: string }`, and `struct S { c: C }` with a class `C`. WHEN `is` compares
-/// two values of `S`. THEN it is E0046 at the left operand: a struct is a value, and has no
-/// object for `is` to compare, even when a counted field makes it counted.
-#[test]
-fn is_on_a_struct_should_be_e0046() {
     let rows = [
         (
-            "a string field",
-            "struct S { s: string }\nfn main() {\n    print(S(s: \"a\") is S(s: \"a\"))\n}",
-            (3, 11),
+            "an alias of `P?`",
+            "struct P { x: i64 }\ntype A = P?\nextend A {}\nfn main() {}".to_string(),
+            vec![(CannotExtend, (3, 8))],
         ),
         (
-            "a class field",
-            "class C {}\nstruct S { c: C }\nfn main() {\n    print(S(c: C()) is S(c: C()))\n}",
-            (4, 11),
+            "`P?`",
+            "struct P { x: i64 }\nextend P? {}\nfn main() {}".to_string(),
+            vec![(CannotExtend, (2, 8))],
         ),
     ];
-    for (row, src, at) in rows {
-        codes_row(row, src, &[(IsNeedsObjects, at)]);
-    }
+    error_rows(&rows);
 }
 
 /// GIVEN `struct S { f: <field> }`. WHEN `main` compares two values of `S`. THEN a field that has
-/// `==` gives no diagnostic. An `any I` field and a class with no `Eq` are E0159 at the left
+/// `==` gives no diagnostic. An `any I` field is E0159 at the left
 /// operand. So is a field of a struct that holds one, also through an array or an optional.
 #[test]
 fn struct_equality_should_follow_its_field_types() {
-    let decls = "enum E {\n    A\n    B\n}\nstruct In { n: i64 }\ninterface I {\n    fn n(self) -> i64\n}\nclass Q {}\n";
+    let decls = "enum E {\n    A\n    B\n}\nstruct In { n: i64 }\ninterface I {\n    fn n(self) -> i64\n}\n";
     let compare = |field: &str| {
         format!(
             "{decls}struct S {{ f: {field} }}\nfn same(a: S, b: S) -> bool {{\n    return a == b\n}}\nfn main() {{}}"
@@ -1321,21 +1097,20 @@ fn struct_equality_should_follow_its_field_types() {
     }
     let bad = [
         ("any I", "no `==`"),
-        ("Q", "a class with no `Eq`"),
         ("[any I]", "an array of values with no `==`"),
         ("(any I)?", "an optional of a value with no `==`"),
     ];
     for (field, row) in bad {
         let src = compare(field);
-        codes_row(row, &src, &[(NoOperator, (12, 12))]);
+        codes_row(row, &src, &[(NoOperator, (11, 12))]);
     }
     let nested = format!(
-        "{decls}struct W {{ a: any I }}\nstruct S {{ w: W }}\nfn main() {{\n    print(S(w: W(a: x())) == S(w: W(a: x())))\n}}\nfn x() -> any I {{\n    return Z()\n}}\nclass Z: I {{\n    fn n(self) -> i64 {{ 1 }}\n}}"
+        "{decls}struct W {{ a: any I }}\nstruct S {{ w: W }}\nfn main() {{\n    print(S(w: W(a: x())) == S(w: W(a: x())))\n}}\nfn x() -> any I {{\n    return Z()\n}}\nstruct Z: I {{\n    fn n(self) -> i64 {{ 1 }}\n}}"
     );
     codes_row(
         "a struct inside a struct",
         &nested,
-        &[(NoOperator, (13, 11))],
+        &[(NoOperator, (12, 11))],
     );
 }
 
@@ -1385,11 +1160,6 @@ fn struct_cycle_should_need_a_way_out() {
             "an enum's type argument with no way out",
             "enum W<T> {\n    A(x: T)\n}\nstruct S { w: W<S> }\nfn main() {}".to_string(),
             vec![(NeverConstructed, (4, 8))],
-        ),
-        (
-            "a class and a struct",
-            "class C { s: S }\nstruct S { c: C }\nfn main() {}".to_string(),
-            vec![(NeverConstructed, (2, 8))],
         ),
     ];
     error_rows(&rows);
@@ -1467,7 +1237,7 @@ fn eq_through_a_generated_eq_should_be_a_cycle() {
 /// generated `Eq` of a struct asks each field type for it.
 #[test]
 fn conditional_struct_equality_should_follow_its_argument() {
-    let decls = "struct Pair<T> { a: T; b: T }\ninterface I {\n    fn n(self) -> i64\n}\nclass Z: I {\n    fn n(self) -> i64 { 1 }\n}\nfn z() -> any I {\n    Z()\n}\n";
+    let decls = "struct Pair<T> { a: T; b: T }\ninterface I {\n    fn n(self) -> i64\n}\nstruct Z: I {\n    fn n(self) -> i64 { 1 }\n}\nfn z() -> any I {\n    Z()\n}\n";
     codes_row(
         "Pair<i64>",
         &format!("{decls}fn main() {{\n    print(Pair(a: 1, b: 2) == Pair(a: 1, b: 2))\n}}"),
@@ -1640,70 +1410,24 @@ fn struct_bound_failure_should_report_each_code() {
         ),
         (
             "E0159, a written `Eq` whose bound fails",
-            "class Q {}\nKW Pair<T> { a: T }\nextend<T: Ord> Pair<T>: Eq {\n    fn eq(self, o: Pair<T>) -> bool {\n        self.a < o.a\n    }\n}\nfn main() {\n    print(Pair(a: Q()) == Pair(a: Q()))\n}",
+            "struct Q { d: any Display }\nKW Pair<T> { a: T }\nextend<T: Ord> Pair<T>: Eq {\n    fn eq(self, o: Pair<T>) -> bool {\n        self.a < o.a\n    }\n}\nfn main() {\n    print(Pair(a: Q(d: 1)) == Pair(a: Q(d: 1)))\n}",
             NoOperator,
             (9, 11),
             (9, 11),
         ),
     ];
     let mut rows = Vec::new();
-    for (page, src, code, class_at, struct_at) in table {
-        for (kw, pos) in [("class", class_at), ("struct", struct_at)] {
-            rows.push((
-                format!("{page}, a {kw}"),
-                src.replace("KW", kw),
-                vec![(code, pos)],
-            ));
-        }
+    for (page, src, code, _class_at, struct_at) in table {
+        rows.push((
+            format!("{page}, a struct"),
+            src.replace("KW", "struct"),
+            vec![(code, struct_at)],
+        ));
     }
     let rows: Vec<ErrorRow<'_>> = (rows.iter())
         .map(|(name, src, wanted)| (name.as_str(), src.clone(), wanted.clone()))
         .collect();
     error_rows(&rows);
-}
-
-/// `==` on a struct runs the written `eq` of a class that it holds, directly, through an enum or
-/// through a type argument. A call in the body could change what that `eq` reads. A struct that
-/// holds the poison type gets no W0011 either. A struct of numbers gets W0011.
-#[test]
-fn struct_that_holds_a_class_should_not_get_w0011() {
-    use Code::{UnchangedLoopCondition, UnknownType};
-    let node = "class Node: Eq {\n    v: i64\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\n";
-    let tail = "fn f(a: S, b: S) {\n    while a == b { print(1) }\n}";
-    for (row, decls, wanted) in [
-        ("a class field", "struct S { n: Node }", vec![]),
-        (
-            "an enum field that holds a class",
-            "enum E {\n    V(Node)\n}\nstruct S { e: E }",
-            vec![],
-        ),
-        (
-            "an enum payload that holds the struct",
-            "struct T { n: [Node] }\nenum S {\n    V(T)\n}",
-            vec![],
-        ),
-        (
-            "a type argument",
-            "struct G<T> { t: T? }\nstruct S { g: G<Node> }",
-            vec![],
-        ),
-        (
-            "an unknown type",
-            "struct S { n: Fooo }",
-            vec![(UnknownType, (5, 15))],
-        ),
-        (
-            "numbers",
-            "struct S { n: i64 }",
-            vec![(UnchangedLoopCondition, (7, 11))],
-        ),
-    ] {
-        codes_row(
-            row,
-            &format!("{node}{decls}\n{tail}\nfn main() {{}}"),
-            &wanted,
-        );
-    }
 }
 
 /// A `push` of a struct's own method writes nothing to its receiver, as for an enum, so the
@@ -1714,44 +1438,6 @@ fn own_push_of_a_struct_should_not_change_its_receiver() {
         "struct S { n: i64 }\nextend S {\n    fn push(self, x: i64) { print(x + self.n) }\n}\nfn main() {\n    let mut t = S(n: 1)\n    t.push(3)\n}",
         &[(NeverReassigned, (6, 13))],
     );
-}
-
-/// GIVEN `class C { mut n: i64; mut p: P }`, `struct P { n: i64 }` and `class D { p: P }`. WHEN a
-/// program writes a field of a struct that a class holds, or uses a struct as an object. THEN a
-/// field without `mut` is E0001, `is` is E0046, a bound `AnyObject` is E0154, and a conformance to
-/// `AnyObject` is E0158.
-#[test]
-fn struct_should_keep_its_rules_beside_a_class() {
-    use Code::{ClassOnly, NotConform};
-    let decls = "class C { mut n: i64; mut p: P }\nstruct P { n: i64 }\nclass D { p: P }\n";
-    let main = |body: &str| format!("{decls}fn main() {{\n    {body}\n}}");
-    let rows = [
-        (
-            "a field without mut",
-            main("let d = D(p: P(n: 1))\n    d.p.n = 2"),
-            vec![(AssignToImmutable, (6, 5))],
-        ),
-        (
-            "is",
-            main("print(P(n: 1) is P(n: 1))"),
-            vec![(IsNeedsObjects, (5, 11))],
-        ),
-        (
-            "a bound AnyObject",
-            format!("{decls}fn f<T: AnyObject>(x: T) {{}}\nfn main() {{\n    f(P(n: 1))\n}}"),
-            vec![(NotConform, (6, 7))],
-        ),
-        (
-            "a conformance to AnyObject",
-            format!("{decls}extend P: AnyObject {{}}\nfn main() {{}}"),
-            vec![(ClassOnly, (4, 11))],
-        ),
-    ];
-    for (row, src, wanted) in rows {
-        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
-        let found = errors(&src, &ds);
-        assert_eq!(found, wanted, "row `{row}`");
-    }
 }
 
 /// The warnings W0012 and W0013 of `src`, with the places of their secondary labels, in order of
@@ -1965,14 +1651,6 @@ fn generated_read_should_count_each_shown_field() {
             "a function that nothing calls and a struct that nothing builds",
             main("fn dead(t: T) { print(t) }\n", ""),
             vec![(UnusedItem, (1, 8), vec![(2, 12)]), (UnusedItem, (2, 4), vec![])],
-        ),
-        (
-            "a class prints its name",
-            main(
-                "class C { t: T }\n",
-                &format!("let c = C(t: {built})\n    print(c.t.n)\n    print(c)"),
-            ),
-            vec![(m.0, m.1, vec![])],
         ),
         (
             "a written Eq",
@@ -2247,12 +1925,12 @@ fn for_over_a_struct_field_should_read_it_in_place_when_the_root_cannot_change()
             "struct In {{ xs: [i64] }}\nstruct T {{ i: In }}\nfn main() {{\n    {decl} t = T(i: In(xs: [1, 2]))\n    {root}\n    for x in t.i.xs {{\n        print(x)\n    }}\n}}"
         )
     };
-    contains(
-        &program("", "let"),
-        &["(index (. (. t#0 i) xs) #2)", "(len (. (. t#0 i) xs))"],
-    );
+    contains(&program("", "let"), &["(for-array x#1 (. (. t#0 i) xs)"]);
     let copied = lowered(&program("t.i.xs.push(3)", "let mut"));
-    assert!(!copied.contains("(index (. (. t#0 i) xs)"), "{copied}");
+    assert!(
+        copied.contains("(for-array x#1 (. (. t#0 i) xs)"),
+        "{copied}"
+    );
 }
 
 /// GIVEN a struct `S` with a method `m`. WHEN nothing calls `m`. THEN a built `S` gets W0012 for
@@ -2318,7 +1996,8 @@ fn struct_should_cite_its_dead_uses() {
 }
 
 /// The items that the rows of `write_to_a_copy_should_warn_only_when_nothing_reads_it` share.
-const COPY_GIVEN: &str = "struct A { b: i64 }\nclass C { mut n: i64 }\nstruct H { c: C }\nstruct W { xs: [i64] }\nfn set(mut a: A) { a.b = 0 }\n";
+const COPY_GIVEN: &str =
+    "struct A { b: i64 }\nstruct W { xs: [i64] }\nfn set(mut a: A) { a.b = 0 }\n";
 
 /// A row of the table of a write to a copy. It holds its name, the items beside `run`, the type
 /// that `run` returns and the lines of its body. It also holds the warnings W0002, W0014 and W0016
@@ -2332,7 +2011,7 @@ type CopyRow = (
 );
 
 /// The rows of a write to a copy.
-const COPY_ROWS: [CopyRow; 25] = [
+const COPY_ROWS: [CopyRow; 23] = [
     (
         "an element",
         "",
@@ -2346,20 +2025,6 @@ const COPY_ROWS: [CopyRow; 25] = [
         "",
         "let mut a = xs[0]",
         &[("W0014", "let mut a", 8)],
-    ),
-    (
-        "a shared object changes",
-        "",
-        "",
-        "let mut a = c\na.n = 2",
-        &[("W0002", "let mut a", 8)],
-    ),
-    (
-        "the path crosses a class",
-        "",
-        "",
-        "let mut a = h\na.c.n = 2",
-        &[("W0002", "let mut a", 8)],
     ),
     (
         "an element of a copy",
@@ -2514,7 +2179,7 @@ fn copy_program((_, items, ret, body, _): &CopyRow) -> String {
     };
     let lines: String = body.lines().flat_map(|line| ["    ", line, "\n"]).collect();
     format!(
-        "{COPY_GIVEN}{items}fn run(){arrow} {{\n    let xs = [A(b: 1)]\n    let ys = [[1]]\n    let c = C(n: 1)\n    let h = H(c: c)\n    let w = W(xs: [1])\n    print(xs[0].b + ys[0][0] + c.n + h.c.n + w.xs[0])\n{lines}}}\nfn main() {{\n    {call}\n}}"
+        "{COPY_GIVEN}{items}fn run(){arrow} {{\n    let xs = [A(b: 1)]\n    let ys = [[1]]\n    let w = W(xs: [1])\n    print(xs[0].b + ys[0][0] + w.xs[0])\n{lines}}}\nfn main() {{\n    {call}\n}}"
     )
 }
 
@@ -2599,40 +2264,6 @@ fn write_to_a_copy_should_offer_no_fix() {
         [("W0002", (5, 13)), ("W0016", (8, 5))],
         "the root keeps its W0002"
     );
-}
-
-/// GIVEN a class `C` with a `mut` field of the struct `P`. WHEN a `let mut` copies the field, with
-/// `let mut c` or with `let c`, and writes to the copy; or copies an array of classes and writes
-/// to a field of an element. THEN there is no W0016, because the place or the write crosses a
-/// class object. The `let mut` root keeps its W0002.
-#[test]
-fn write_to_a_copy_across_a_class_should_not_warn() {
-    let p = "struct P { n: i64 }\nclass C { mut p: P }\n";
-    let rows = [
-        (
-            "a place through a class, a let mut root",
-            format!("{p}fn main() {{\n    let mut c = C(p: P(n: 1))\n    let mut a = c.p\n    a.n = 2\n}}"),
-            vec![("W0002", (4, 13)), ("W0014", (5, 13))],
-        ),
-        (
-            "a place through a class, a let root",
-            format!("{p}fn main() {{\n    let c = C(p: P(n: 1))\n    let mut a = c.p\n    a.n = 2\n}}"),
-            vec![("W0014", (5, 13))],
-        ),
-        (
-            "a write through a class, read after",
-            "class C { mut n: i64 }\nfn main() {\n    let mut h = [C(n: 1)]\n    let mut b = h\n    b[0].n = 3\n    print(b[0].n)\n}".to_string(),
-            vec![("W0002", (3, 13)), ("W0002", (4, 13))],
-        ),
-        (
-            "a write through a class, never read",
-            "class C { mut n: i64 }\nfn main() {\n    let mut h = [C(n: 1)]\n    let mut b = h\n    b[0].n = 3\n}".to_string(),
-            vec![("W0002", (3, 13)), ("W0002", (4, 13))],
-        ),
-    ];
-    for (row, src, wanted) in rows {
-        assert_eq!(copy_warnings(&src), wanted, "row `{row}`");
-    }
 }
 
 /// GIVEN a function with `n` copies of a place, or a copy with `n` writes. WHEN `n` is 10, 20 and
@@ -2806,4 +2437,23 @@ fn a_call_of_a_field_should_offer_to_read_it() {
             read(("p.", "x"), "((p.x()))", "((p.x))"),
         ),
     ]);
+}
+
+/// GIVEN programs using `class`, `is`, `weak`, and `AnyObject`
+/// WHEN they are checked
+/// THEN `class` is E0083 naming `struct`, `is` and `weak` are plain identifiers, and `AnyObject` is
+/// E0030
+#[test]
+fn deleted_class_words_and_any_object_should_match_post_class_rules() {
+    let class_src = "class C {}\nfn main() {}";
+    let (_, ds) = crate::front_end::front_end(class_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(
+        (ds[0].code(), at(class_src, ds[0].span())),
+        (ReservedWord, (1, 1))
+    );
+    clean("fn main() {\n    let is = 1\n    print(is)\n}");
+    clean("fn main() {\n    let weak = 1\n    print(weak)\n}");
+    let any_src = "fn f<T: AnyObject>(x: T) {}\nfn main() {}";
+    drop(only_error("AnyObject", any_src, Code::UnknownType, (1, 9)));
 }

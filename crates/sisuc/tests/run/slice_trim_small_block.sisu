@@ -1,7 +1,7 @@
 fn iterations() -> i64 { 1000 }
 
-class Holder {
-    mut top: [i64]
+struct Holder {
+    top: [i64]
 }
 
 // GIVEN a block of 31 elements, 248 bytes, below 256, and a slice of its first element
@@ -9,7 +9,7 @@ class Holder {
 // THEN the store keeps the slice in the block of `all`, because the block is small: each round
 // allocates 1 block
 fn main() {
-    let h = Holder(top: [])
+    let mut h = Holder(top: [])
     for i in 0..iterations() {
         let all = [i; 31]
         h.top = all[..1]

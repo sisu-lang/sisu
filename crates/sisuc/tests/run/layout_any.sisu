@@ -8,7 +8,7 @@ interface Picker {
     fn pick_text(self, xs: [i64], s: string) -> string
 }
 
-class Chooser: Picker {
+struct Chooser: Picker {
     _n: i64
 
     fn pick_items(self, xs: [i64], _s: string) -> [i64] {

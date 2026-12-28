@@ -1,8 +1,7 @@
-// GIVEN generic classes with a written `Display` or `Eq` whose block has a bound `T: I`, and
-// values of `any I`, of `any J` where `J` inherits `I`, of `any Sink<string>`, and of an `any`
-// interface that has `AnyObject`, standing for `T`
+// GIVEN generic structs with written `Display` or `Eq` bounded by `T: I`.
+// Values include `any I`, `any J` (where `J: I`), and `any Sink<string>`.
 // WHEN the program prints them, compares them and passes them to a function with the bound
-// THEN each behaves as the value inside it: the written methods run, as for the object itself,
+// THEN each behaves as the value inside it: the written methods run, as for the value itself,
 // and an `any` value whose interface is not the bound gets the generated `Display`
 interface Shape {
     fn area(self) -> f64
@@ -20,15 +19,7 @@ interface Sink<T> {
     fn put(self, x: T) -> i64
 }
 
-interface Obs: AnyObject {
-    fn hit(self) -> i64
-}
-
-interface Deep: Obs {
-    fn deep(self) -> i64
-}
-
-class Circle: Shape {
+struct Circle: Shape {
     r: f64
 
     fn area(self) -> f64 {
@@ -36,7 +27,7 @@ class Circle: Shape {
     }
 }
 
-class Cube: Solid {
+struct Cube: Solid {
     side: f64
 
     fn name(self) -> string {
@@ -48,7 +39,7 @@ class Cube: Solid {
     }
 }
 
-class Log: Sink<string> {
+struct Log: Sink<string> {
     n: i64
 
     fn put(self, x: string) -> i64 {
@@ -56,19 +47,7 @@ class Log: Sink<string> {
     }
 }
 
-class E: Deep {
-    n: i64
-
-    fn hit(self) -> i64 {
-        self.n
-    }
-
-    fn deep(self) -> i64 {
-        self.n
-    }
-}
-
-class Wrap<T> {
+struct Wrap<T> {
     v: T
 }
 
@@ -84,7 +63,7 @@ extend<T: Shape> Wrap<T>: Eq {
     }
 }
 
-class Named_<T> {
+struct Named_<T> {
     v: T
 }
 
@@ -94,7 +73,7 @@ extend<T: Named> Named_<T>: Display {
     }
 }
 
-class Put<T> {
+struct Put<T> {
     v: T
 }
 
@@ -104,22 +83,8 @@ extend<T: Sink<string>> Put<T>: Display {
     }
 }
 
-class Obj<T> {
-    v: T
-}
-
-extend<T: AnyObject> Obj<T>: Display {
-    fn to_string(self) -> string {
-        "object wrap {same_object(self.v, self.v)}"
-    }
-}
-
 fn same<T: Eq>(a: T, b: T) -> bool {
     a == b
-}
-
-fn same_object<T: AnyObject>(a: T, b: T) -> bool {
-    a is b
 }
 
 fn main() {
@@ -150,13 +115,7 @@ fn main() {
     let sink: any Sink<string> = Log(n: 4)
     print(Put(v: sink)) // sink 4
 
-    // `AnyObject` through an inherited interface.
-    let deep: any Deep = E(n: 1)
-    let obs: any Obs = deep
-    print(Obj(v: deep)) // object wrap true
-    print(same_object(obs, obs)) // true
-
     // An `any` value of another interface does not meet the bound, so the generated `Display`
-    // shows: the name of the class and of its type argument.
-    print(Named_(v: s)) // Named_<any Shape>
+    // shows the struct and its field.
+    print(Named_(v: s)) // Named_(v: Circle(r: 1.0))
 }

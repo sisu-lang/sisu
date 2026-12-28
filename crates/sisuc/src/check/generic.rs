@@ -119,10 +119,7 @@ fn mark_params(ty: Type, named: &mut [bool], seen: &mut WalkMemo<Type, ()>) {
     }
     match ty.kind() {
         TypeKind::Array(inner) | TypeKind::Optional(inner) => mark_params(inner, named, seen),
-        TypeKind::Class(_, args)
-        | TypeKind::Struct(_, args)
-        | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => {
+        TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             for &arg in args.get() {
                 mark_params(arg, named, seen);
             }
@@ -173,10 +170,7 @@ pub(super) fn params_named(ty: Type, reach: Reach) -> Vec<usize> {
         }
         match ty.kind() {
             TypeKind::Array(inner) | TypeKind::Optional(inner) => walk(inner, reach, found, seen),
-            TypeKind::Class(_, args)
-            | TypeKind::Struct(_, args)
-            | TypeKind::Enum(_, args)
-            | TypeKind::Any(_, args) => {
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                 for &arg in args.get() {
                     walk(arg, reach, found, seen);
                 }
@@ -234,10 +228,7 @@ fn names_outside_in(ty: Type, param: usize, seen: &mut WalkMemo<Type, ()>) -> bo
     }
     let names = match ty.kind() {
         TypeKind::Array(inner) | TypeKind::Optional(inner) => names_outside_in(inner, param, seen),
-        TypeKind::Class(_, args)
-        | TypeKind::Struct(_, args)
-        | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => {
+        TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             (args.get().iter()).any(|&arg| names_outside_in(arg, param, seen))
         }
         TypeKind::Assoc(..) => false,
@@ -277,10 +268,7 @@ fn mark_by_assoc(
         TypeKind::Array(t) | TypeKind::Optional(t) => {
             mark_by_assoc(t, under, inside, outside, seen);
         }
-        TypeKind::Class(_, args)
-        | TypeKind::Struct(_, args)
-        | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => {
+        TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             for &arg in args.get() {
                 mark_by_assoc(arg, under, inside, outside, seen);
             }
@@ -627,10 +615,7 @@ fn holds_param(ty: Type, param: Type, seen: &mut WalkMemo<Type, ()>) -> bool {
     }
     let holds = match ty.kind() {
         TypeKind::Array(t) => t == param || holds_param(t, param, seen),
-        TypeKind::Class(_, args)
-        | TypeKind::Struct(_, args)
-        | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => {
+        TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             (args.get().iter()).any(|&arg| arg == param || holds_param(arg, param, seen))
         }
         TypeKind::Int(_)
@@ -678,10 +663,7 @@ fn names_marked_in(
     let names = match ty.kind() {
         TypeKind::Array(inner) => names_marked_in(inner, marked, optionals, seen),
         TypeKind::Optional(inner) => optionals && names_marked_in(inner, marked, optionals, seen),
-        TypeKind::Class(_, args)
-        | TypeKind::Struct(_, args)
-        | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => {
+        TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             (args.get().iter()).any(|&arg| names_marked_in(arg, marked, optionals, seen))
         }
         TypeKind::Assoc(..) => false,
@@ -693,12 +675,13 @@ fn names_marked_in(
     names
 }
 
-/// The places of the `mut` parameters among `muts`, as bits.
-fn mut_places(muts: &[bool]) -> u64 {
-    muts.iter()
+/// The places of the `mut` parameters among `modes`, as bits.
+fn mut_places(modes: &[ast::ParamMode]) -> u64 {
+    modes
+        .iter()
         .take(u64::BITS as usize)
         .enumerate()
-        .filter(|&(_, &m)| m)
+        .filter(|&(_, m)| m.is_mut())
         .fold(0, |bits, (i, _)| bits | 1 << i)
 }
 
@@ -844,9 +827,6 @@ fn fill_holes(ty: Type, want: Type) -> Type {
         (TypeKind::Optional(t), _) => Type::optional(fill_holes(t, want)),
         (_, TypeKind::Optional(w)) => fill_holes(ty, w),
         (TypeKind::Array(t), TypeKind::Array(w)) => Type::array(fill_holes(t, w)),
-        (TypeKind::Class(a, ta), TypeKind::Class(b, wa)) if a == b => {
-            Type::intern(TypeKind::Class(a, fill_args(ta, wa)))
-        }
         (TypeKind::Struct(a, ta), TypeKind::Struct(b, wa)) if a == b => {
             Type::intern(TypeKind::Struct(a, fill_args(ta, wa)))
         }
@@ -880,7 +860,7 @@ static REJECTED: LazyLock<Type> =
 fn has_type_args(kind: TypeKind) -> bool {
     matches!(
         kind,
-        TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..)
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..)
     )
 }
 
@@ -996,7 +976,6 @@ impl Bindings {
             }
             (TypeKind::Array(p), TypeKind::Array(v))
             | (TypeKind::Optional(p), TypeKind::Optional(v)) => self.bind(p, v),
-            (TypeKind::Class(a, p), TypeKind::Class(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Struct(a, p), TypeKind::Struct(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Enum(a, p), TypeKind::Enum(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Any(a, p), TypeKind::Any(b, v)) if a == b => self.bind_all(p, v),
@@ -1014,7 +993,6 @@ impl Bindings {
                 | TypeKind::Infer(_)
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
-                | TypeKind::Class(..)
                 | TypeKind::Enum(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Any(..),
@@ -1061,10 +1039,7 @@ impl Bindings {
         }
         let unknown = match ty.kind() {
             TypeKind::Array(inner) | TypeKind::Optional(inner) => self.unknown_in(inner, seen),
-            TypeKind::Class(_, args)
-            | TypeKind::Struct(_, args)
-            | TypeKind::Enum(_, args)
-            | TypeKind::Any(_, args) => args
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => args
                 .get()
                 .iter()
                 .find_map(|&arg| self.unknown_in(arg, seen)),
@@ -1143,9 +1118,6 @@ impl Bindings {
             },
             TypeKind::Array(element) => Type::array(self.resolve(element, unbound, seen)?),
             TypeKind::Optional(payload) => Type::optional(self.resolve(payload, unbound, seen)?),
-            TypeKind::Class(id, args) => {
-                Type::intern(TypeKind::Class(id, self.resolve_all(args, unbound, seen)?))
-            }
             TypeKind::Struct(id, args) => {
                 Type::intern(TypeKind::Struct(id, self.resolve_all(args, unbound, seen)?))
             }
@@ -1394,10 +1366,6 @@ impl Declarer {
                 function: Origin::id(f.0),
                 index,
             },
-            Self::Fields(FieldOwner::Class(class)) => Origin::Field {
-                class: Origin::id(class.0),
-                index,
-            },
             Self::Fields(FieldOwner::Struct(id)) => Origin::StructField {
                 id: Origin::id(id.0),
                 index,
@@ -1501,9 +1469,64 @@ pub(super) struct TiedArgCheck {
     pub(super) pending: super::infer::PendingWatches,
 }
 
+/// What triggered a deferred copy check for `E0187`.
+#[derive(Clone)]
+pub(super) enum CopyObligationKind {
+    PlainParam {
+        param: Symbol,
+        owner: String,
+        help: crate::diagnostic::PlainParamHelp,
+    },
+    ExtendNeedsCopy {
+        param: Symbol,
+    },
+    Slice,
+    ArrayFill {
+        written: String,
+    },
+    Dbg,
+}
+
+impl CopyObligationKind {
+    /// Converts this deferred kind into the diagnostic reason for `MoveOnlyNeedsCopy`.
+    pub(super) fn into_reason(self) -> crate::diagnostic::MoveOnlyReason {
+        match self {
+            Self::PlainParam { param, owner, help } => {
+                crate::diagnostic::MoveOnlyReason::PlainParam {
+                    param: param.to_string(),
+                    owner,
+                    help,
+                }
+            }
+            Self::ExtendNeedsCopy { param } => crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
+                param: param.to_string(),
+            },
+            Self::Slice => crate::diagnostic::MoveOnlyReason::Slice,
+            Self::ArrayFill { written } => crate::diagnostic::MoveOnlyReason::ArrayFill { written },
+            Self::Dbg => crate::diagnostic::MoveOnlyReason::Dbg,
+        }
+    }
+}
+
+/// A deferred copy check for a type that may settle to a move-only type.
+pub(super) struct CopyObligation {
+    pub(super) at: Span,
+    pub(super) on: Type,
+    pub(super) kind: CopyObligationKind,
+    pub(super) call: Option<Span>,
+}
+
+/// A deferred `Display` check (`E0191`) for a type that may settle to a move-only type.
+pub(super) struct DisplayObligation {
+    pub(super) at: Span,
+    pub(super) on: Type,
+}
+
 /// A deferred check queued in `TableState::obligations` and watched through `Table::obligation`.
 pub(super) enum DeferredCheck {
     Bound(BoundObligation),
+    Copy(CopyObligation),
+    Display(DisplayObligation),
     MutArg(super::mut_args::DeferredMutArg),
     TiedArg(TiedArgCheck),
     BinaryOp(super::operator::DeferredBinaryOp),
@@ -1517,7 +1540,7 @@ impl DeferredCheck {
             Self::MutArg(entry) => Some((entry.arg_span, entry.want, entry.write)),
             Self::TiedArg(entry) => Some((entry.at, entry.want, entry.arg_ty)),
             Self::BinaryOp(entry) => Some((entry.op_span, entry.lhs_ty, entry.rhs_ty)),
-            Self::Bound(_) => None,
+            Self::Bound(_) | Self::Copy(_) | Self::Display(_) => None,
         }
     }
 
@@ -1527,7 +1550,7 @@ impl DeferredCheck {
             Self::MutArg(entry) => Some(&mut entry.pending),
             Self::TiedArg(entry) => Some(&mut entry.pending),
             Self::BinaryOp(entry) => Some(&mut entry.pending),
-            Self::Bound(_) => None,
+            Self::Bound(_) | Self::Copy(_) | Self::Display(_) => None,
         }
     }
 }
@@ -1609,8 +1632,7 @@ impl<'e> ArgumentsAt<'e> {
     fn of(e: &'e mut tir::Expr) -> Option<Self> {
         let (tir::ExprKind::Call { args, .. }
         | tir::ExprKind::Struct { args, .. }
-        | tir::ExprKind::Variant { args, .. }
-        | tir::ExprKind::New { args, .. }) = &mut e.kind
+        | tir::ExprKind::Variant { args, .. }) = &mut e.kind
         else {
             return None;
         };
@@ -3543,9 +3565,10 @@ impl Checker<'_> {
                         let range_start = self.table.held_len();
                         let value = self.value(&arg.value, Expectation::Member);
                         let exits = value.as_ref().is_ok_and(tir::Expr::exits);
+                        let has_move = value.as_ref().is_ok_and(tir::Expr::has_move);
                         self.table.hold(at, want, value);
                         held_ranges.push(range_start..self.table.held_len());
-                        Ok(tir::Expr::placeholder(want, at, exits))
+                        Ok(tir::Expr::placeholder(want, at, exits, has_move))
                     } else {
                         mark(self.operand(&arg.value, Expectation::Poisoned))
                     }
@@ -3653,9 +3676,12 @@ impl Checker<'_> {
             .filter(|&(t, _)| !index.bound_named[t].iter().any(|&q| hushed[q]))
             .collect();
         let first_obligation = self.table_state.obligations.len();
-        if let Some(reported) =
-            self.bound_obligations(&call, (sig, &index, &by_context), &bounded, (span, failed))
-        {
+        if let Some(reported) = self.bound_obligations(
+            &call,
+            (sig, &index, &by_context, &hushed),
+            &bounded,
+            (span, failed),
+        ) {
             failed = Some(reported);
         }
         if failed.is_some() && !sig.checks.is_empty() {
@@ -4247,7 +4273,6 @@ impl Checker<'_> {
                 }
                 (TypeKind::Optional(r), TypeKind::Optional(w))
                 | (TypeKind::Array(r), TypeKind::Array(w)) => pairs.push((r, w)),
-                (TypeKind::Class(a, r), TypeKind::Class(b, w)) if a == b => list(&mut pairs, r, w),
                 (TypeKind::Struct(a, r), TypeKind::Struct(b, w)) if a == b => {
                     list(&mut pairs, r, w);
                 }
@@ -4298,9 +4323,6 @@ impl Checker<'_> {
                 | (TypeKind::Array(g), TypeKind::Array(w)) => self.meet_parts(g, w),
                 (TypeKind::Optional(g), _) => self.meet_parts(g, want),
                 (_, TypeKind::Optional(w)) => self.meet_parts(got, w),
-                (TypeKind::Class(a, ga), TypeKind::Class(b, wa)) if a == b => {
-                    self.meet_args(ga, wa);
-                }
                 (TypeKind::Struct(a, ga), TypeKind::Struct(b, wa)) if a == b => {
                     self.meet_args(ga, wa);
                 }
@@ -4572,6 +4594,33 @@ impl Checker<'_> {
                 },
             ) {
                 return false;
+            }
+            if self.may_have_move_only()
+                && let Some((owner, args)) = super::infer::nominal(ty)
+                && !matches!(owner, super::infer::Nominal::Any(_))
+            {
+                let (params_len, bounds) = match owner {
+                    super::infer::Nominal::Struct(id) => {
+                        (&self.structs[id.0].type_params, &self.structs[id.0].bounds)
+                    }
+                    super::infer::Nominal::Enum(id) => {
+                        (&self.enums[id.0].type_params, &self.enums[id.0].bounds)
+                    }
+                    super::infer::Nominal::Any(_) => unreachable!("filtered out above"),
+                };
+                let default_bounds = Bounds::default();
+                for k in 0..params_len.len() {
+                    let bound = bounds.get(k).unwrap_or(&default_bounds);
+                    if !bound.no_copy
+                        && !bound.poisoned_no_copy
+                        && let Some(&arg) = args.get().get(k)
+                    {
+                        let arg = self.resolve_open_wait_type(arg);
+                        if !arg.holds_infer() && self.is_move_only(arg) {
+                            return false;
+                        }
+                    }
+                }
             }
         }
         true
@@ -4855,7 +4904,11 @@ impl Checker<'_> {
                     entry.wrapped,
                 ),
                 Some(
-                    DeferredCheck::Bound(_) | DeferredCheck::MutArg(_) | DeferredCheck::BinaryOp(_),
+                    DeferredCheck::Bound(_)
+                    | DeferredCheck::Copy(_)
+                    | DeferredCheck::Display(_)
+                    | DeferredCheck::MutArg(_)
+                    | DeferredCheck::BinaryOp(_),
                 )
                 | None => return,
             };
@@ -4904,7 +4957,8 @@ impl Checker<'_> {
             Some(DeferredCheck::MutArg(_)) => self.report_mut_arg(id),
             Some(DeferredCheck::TiedArg(_)) => self.report_tied_arg(id),
             Some(DeferredCheck::BinaryOp(_)) => self.report_binary_op(id),
-            Some(DeferredCheck::Bound(_)) | None => {}
+            Some(DeferredCheck::Bound(_) | DeferredCheck::Copy(_) | DeferredCheck::Display(_))
+            | None => {}
         }
     }
 
@@ -4976,9 +5030,7 @@ impl Checker<'_> {
             | tir::ExprKind::Local(_)
             | tir::ExprKind::Call { .. }
             | tir::ExprKind::InterfaceCall { .. }
-            | tir::ExprKind::New { .. }
             | tir::ExprKind::Variant { .. }
-            | tir::ExprKind::Field { .. }
             | tir::ExprKind::Struct { .. }
             | tir::ExprKind::StructField { .. }
             | tir::ExprKind::ToAny(_)
@@ -4996,12 +5048,13 @@ impl Checker<'_> {
             | tir::ExprKind::FromChars(_)
             | tir::ExprKind::Math { .. }
             | tir::ExprKind::Unary { .. }
+            | tir::ExprKind::Move { .. }
+            | tir::ExprKind::Pop { .. }
             | tir::ExprKind::Binary { .. }
             | tir::ExprKind::Interpolate { .. }
             | tir::ExprKind::Concat { .. }
             | tir::ExprKind::Compare { .. }
             | tir::ExprKind::Equal { .. }
-            | tir::ExprKind::Is { .. }
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
@@ -5223,7 +5276,8 @@ impl Checker<'_> {
             K::Unary {
                 op: ast::UnaryOp::Neg,
                 operand,
-            } => self.mentions_ambiguous_method(operand),
+            }
+            | K::Move { operand, .. } => self.mentions_ambiguous_method(operand),
             K::Binary {
                 op:
                     ast::BinaryOp::Add
@@ -5249,7 +5303,6 @@ impl Checker<'_> {
             | K::Field { .. }
             | K::Index { .. }
             | K::Range(_)
-            | K::Is { .. }
             | K::Compare { .. }
             | K::Binary {
                 op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
@@ -5454,6 +5507,7 @@ impl Checker<'_> {
                 K::ArrayLit(els) => els.iter().all(|el| self.is_pick_neutral(el)),
                 K::ArrayFill { value, .. } => self.is_pick_neutral(value),
                 K::Block(block) => self.block_is_pick_neutral(block),
+                K::Move { operand, .. } => self.is_pick_neutral(operand),
                 K::If {
                     then_block,
                     else_block: Some(else_block),
@@ -5500,7 +5554,6 @@ impl Checker<'_> {
                 | K::Field { .. }
                 | K::Index { .. }
                 | K::Range(_)
-                | K::Is { .. }
                 | K::Compare { .. }
                 | K::Binary { .. }
                 | K::Unary { .. }
@@ -5599,7 +5652,8 @@ impl Checker<'_> {
             K::Unary {
                 op: ast::UnaryOp::Neg,
                 operand,
-            } => self.pick_wait(operand) == PickWait::PureWaiting,
+            }
+            | K::Move { operand, .. } => self.pick_wait(operand) == PickWait::PureWaiting,
             K::Binary {
                 op:
                     ast::BinaryOp::Add
@@ -5644,7 +5698,6 @@ impl Checker<'_> {
             | K::Field { .. }
             | K::Index { .. }
             | K::Range(_)
-            | K::Is { .. }
             | K::Compare { .. }
             | K::Binary {
                 op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
@@ -5764,6 +5817,7 @@ impl Checker<'_> {
             K::ArrayFill { value, .. } => self
                 .takes_member_mode(value, carried_only)
                 .map(|_| Expectation::Member),
+            K::Move { operand, .. } => self.takes_member_mode(operand, carried_only),
             K::Call { types, args, .. } => {
                 if !carried_only {
                     return (args
@@ -5955,7 +6009,6 @@ impl Checker<'_> {
             | K::Field { .. }
             | K::Index { .. }
             | K::Range(_)
-            | K::Is { .. }
             | K::Compare { .. }
             | K::Binary {
                 op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
@@ -6041,9 +6094,7 @@ impl Checker<'_> {
             | tir::ExprKind::Local(_)
             | tir::ExprKind::Call { .. }
             | tir::ExprKind::InterfaceCall { .. }
-            | tir::ExprKind::New { .. }
             | tir::ExprKind::Variant { .. }
-            | tir::ExprKind::Field { .. }
             | tir::ExprKind::Struct { .. }
             | tir::ExprKind::StructField { .. }
             | tir::ExprKind::ToAny(_)
@@ -6061,12 +6112,13 @@ impl Checker<'_> {
             | tir::ExprKind::FromChars(_)
             | tir::ExprKind::Math { .. }
             | tir::ExprKind::Unary { .. }
+            | tir::ExprKind::Move { .. }
+            | tir::ExprKind::Pop { .. }
             | tir::ExprKind::Binary { .. }
             | tir::ExprKind::Interpolate { .. }
             | tir::ExprKind::Concat { .. }
             | tir::ExprKind::Compare { .. }
             | tir::ExprKind::Equal { .. }
-            | tir::ExprKind::Is { .. }
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
@@ -6285,10 +6337,14 @@ impl Checker<'_> {
     /// first failure, which poisons the call. Each other bound becomes an obligation on its
     /// variable, which runs once the variable's type holds no open variable (see
     /// `Checker::report_waiting`). A bound of a parameter in `by_context` reports at the call.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks plain-parameter copy rules and deferred interface bounds together"
+    )]
     fn bound_obligations(
         &mut self,
         call: &Inference<'_>,
-        (sig, index, by_context): (&GenericSig<'_>, &CallIndex, &[bool]),
+        (sig, index, by_context, hushed): (&GenericSig<'_>, &CallIndex, &[bool], &[bool]),
         decided: &[(usize, Type)],
         (span, failed): (Span, Option<Reported>),
     ) -> Option<Reported> {
@@ -6299,17 +6355,87 @@ impl Checker<'_> {
             Some(_) => c.table.default_open(ty),
             None => c.table.resolve(ty),
         };
+        let default_bounds = Bounds::default();
+        // Check copy rules for every own type parameter with a binding (written, `mut`-bound, or
+        // decided), so explicit type arguments and `mut` arguments cannot bypass `E0187`.
+        if self.may_have_move_only() && !matches!(sig.declarer, Declarer::None) {
+            let owner_name = sig.name.name.to_string();
+            let allow_add = match sig.declarer {
+                Declarer::Function(func_id) => {
+                    let s = &self.signatures[func_id.0];
+                    !s.span.in_prelude()
+                        && s.conformance.is_none()
+                        && !self.named_for_requirement.contains(&func_id)
+                }
+                Declarer::Fields(FieldOwner::Struct(_)) | Declarer::Variant(_, _) => {
+                    !sig.name.span.in_prelude()
+                }
+                Declarer::None => false,
+            };
+            for t in owned..sig.declared.len() {
+                if hushed.get(t).copied().unwrap_or(false) {
+                    continue;
+                }
+                let Some(var) = call.bindings.found[t] else {
+                    continue;
+                };
+                if var == *REJECTED {
+                    continue;
+                }
+                let bounds = sig.bounds.get(t - owned).unwrap_or(&default_bounds);
+                if bounds.no_copy || bounds.poisoned_no_copy {
+                    continue;
+                }
+                let at = call.origin.get(t).unwrap_or_else(|| {
+                    if by_context.get(t).copied().unwrap_or(false) {
+                        span
+                    } else {
+                        bound_site(call, &index.members[t], span)
+                    }
+                });
+                let param = sig.declared[t];
+                let help = self.plain_param_help(bounds, param, &owner_name, allow_add);
+                let ty = close(self, var);
+                if ty.holds_infer() {
+                    self.record_copy_obligation(
+                        CopyObligation {
+                            at,
+                            on: var,
+                            kind: CopyObligationKind::PlainParam {
+                                param,
+                                owner: owner_name.clone(),
+                                help,
+                            },
+                            call: None,
+                        },
+                        self.table.resolve(var),
+                    );
+                } else if let Err(reported) =
+                    self.check_copy_param(at, ty, bounds, param, &owner_name, help)
+                {
+                    broken.get_or_insert(reported);
+                }
+            }
+        }
         // The type arguments are the same for each parameter: they are made once.
         let mut with = None;
         for &(t, var) in decided {
-            let Some(bounds) = sig.bounds.get(t - owned).filter(|b| !b.list.is_empty()) else {
+            let Some(declared_idx) = t.checked_sub(owned) else {
                 continue;
             };
+            if t >= sig.declared.len() {
+                continue;
+            }
+            let bounds = sig.bounds.get(declared_idx).unwrap_or(&default_bounds);
+            if bounds.list.is_empty() {
+                continue;
+            }
             let at = if by_context[t] {
                 span
             } else {
                 bound_site(call, &index.members[t], span)
             };
+            let ty = close(self, var);
             let (with, open) = with.get_or_insert_with(|| {
                 let with: Vec<Type> = (call.bindings.found.iter())
                     .map(|&ty| close(self, listed(ty)))
@@ -6317,7 +6443,6 @@ impl Checker<'_> {
                 let open = with.iter().any(|t| t.holds_infer());
                 (with, open)
             });
-            let ty = close(self, var);
             for &bound in &bounds.list {
                 let applied = self.apply_bound(bound, with);
                 // A bound on a closed type is checked at the call: a failed one poisons it.
@@ -6733,7 +6858,6 @@ impl Checker<'_> {
                     tir::ExprKind::Call { .. }
                         | tir::ExprKind::Struct { .. }
                         | tir::ExprKind::Variant { .. }
-                        | tir::ExprKind::New { .. }
                 ) && holds(&self.table, e.ty)
             })
             .map(|e| e.span)
@@ -7495,6 +7619,7 @@ impl Checker<'_> {
                 nested: false,
                 ..combine([self.rank_value(value, fit)]).or_literal_if_waiting()
             },
+            K::Move { operand, .. } => self.rank_value(operand, fit),
             K::Binary { op, lhs, rhs, .. }
                 if super::expr::operator(*op).is_some_and(|(_, ty)| ty == Type::I64) =>
             {
@@ -7595,7 +7720,6 @@ impl Checker<'_> {
             | K::Coalesce { .. }
             | K::Index { .. }
             | K::Range(_)
-            | K::Is { .. }
             | K::If {
                 else_block: None, ..
             }
@@ -7661,7 +7785,7 @@ impl Checker<'_> {
         // A `push` on a place checks its receiver as the place that it writes. A receiver checked
         // ahead is a value, which leaves the call no place to write: it is not ranked. A branch
         // that ends in such a call is ranked, so this must hold.
-        // shortcut: a method named `push` that a class writes with type parameters of its own, on
+        // shortcut: a method named `push` that a struct writes with type parameters of its own, on
         // a field, is not ranked as a waiting call; upgrade if such a call needs the context.
         // The receiver of a call that may take `mut self` is such a place too.
         // shortcut: a plain generic method that shares a `mut self` name is not ranked, and a
@@ -7675,7 +7799,7 @@ impl Checker<'_> {
         } = &e.kind
             && self.skips_ranking(receiver, method.name, *safe)
         {
-            if method.name.as_str() != "push" {
+            if !matches!(method.name.as_str(), "push" | "pop") {
                 self.unranked_mut_self.insert(method.name);
             }
             return None;
@@ -7954,7 +8078,7 @@ impl Checker<'_> {
             return CallShape::default();
         };
         match ty.kind() {
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {}
+            TypeKind::Struct(..) | TypeKind::Enum(..) => {}
             TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => {
                 return self.bound_shape(ty, method, types, args);
             }
@@ -8127,12 +8251,7 @@ impl Checker<'_> {
             ty = payload;
         }
         match super::infer::nominal(ty) {
-            Some((
-                super::infer::Nominal::Class(_)
-                | super::infer::Nominal::Struct(_)
-                | super::infer::Nominal::Enum(_),
-                _,
-            )) => {
+            Some((super::infer::Nominal::Struct(_) | super::infer::Nominal::Enum(_), _)) => {
                 if self.applicable_method(ty, method.name).is_some() {
                     return false;
                 }
@@ -8303,9 +8422,8 @@ impl Checker<'_> {
                 ..CallShape::default()
             };
         }
-        let holder = match (self.names.struct_id(name), self.names.class(name)) {
-            (Some(Declared::Known(id)), _) => Some(FieldOwner::Struct(id)),
-            (_, Some(Declared::Known(class))) => Some(FieldOwner::Class(class)),
+        let holder = match self.names.struct_id(name) {
+            Some(Declared::Known(id)) => Some(FieldOwner::Struct(id)),
             _ => None,
         };
         match (holder, self.names.function(name)) {
@@ -8349,7 +8467,7 @@ impl Checker<'_> {
                         0,
                         track_groups,
                     ),
-                    muts: mut_places(&sig.muts),
+                    muts: mut_places(&sig.modes),
                 }
             }
             // `Some<T>(x: T) -> T?`, and the prelude's `Ok` and `Err`, which no user item can
@@ -8541,7 +8659,6 @@ impl Checker<'_> {
         if let ast::TypeKind::Name(name) = arg.kind
             && name.as_str() == "never"
             && self.body.type_param(name).is_none()
-            && self.names.class(name).is_none()
             && self.names.struct_id(name).is_none()
             && self.names.enum_id(name).is_none()
             && self.names.alias(name).is_none()
@@ -8620,7 +8737,6 @@ impl Checker<'_> {
         };
         arg.optional == 0
             && built_in_type(n.as_str()).is_none()
-            && self.names.class(n).is_none()
             && self.names.struct_id(n).is_none()
             && self.names.enum_id(n).is_none()
             && self.names.alias(n).is_none()
@@ -8671,14 +8787,12 @@ impl Checker<'_> {
         let first = types.first()?;
         let n = name.name;
         let params = match (
-            self.names.class(n),
             self.names.function(n),
             self.names.enum_id(n),
             self.names.struct_id(n),
         ) {
-            (Some(Declared::Known(id)), ..) => Some(self.classes[id.0].type_params.len()),
-            (_, Some(Declared::Known(id)), ..) => Some(self.signatures[id.0].type_params.len()),
-            (.., Some(Declared::Known(id)), _) => Some(self.enums[id.0].type_params.len()),
+            (Some(Declared::Known(id)), ..) => Some(self.signatures[id.0].type_params.len()),
+            (_, Some(Declared::Known(id)), _) => Some(self.enums[id.0].type_params.len()),
             (.., Some(Declared::Known(id))) => Some(self.structs[id.0].type_params.len()),
             _ => None,
         };
@@ -8877,7 +8991,6 @@ fn walk_parts(
             | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
                 return walk_parts(ours, theirs, parts, seen);
             }
-            (TypeKind::Class(a, ours), TypeKind::Class(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Enum(a, ours), TypeKind::Enum(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Any(a, ours), TypeKind::Any(b, theirs)) if a == b => (ours, theirs),
@@ -9137,12 +9250,14 @@ mod tests {
                     value = Type::array(value);
                 }
                 _ => {
-                    pattern = Type::intern(TypeKind::Class(
-                        tir::ClassId(0),
+                    pattern = Type::intern(TypeKind::Struct(
+                        tir::StructId(0),
                         TypeArgs::intern(&[pattern]),
                     ));
-                    value =
-                        Type::intern(TypeKind::Class(tir::ClassId(0), TypeArgs::intern(&[value])));
+                    value = Type::intern(TypeKind::Struct(
+                        tir::StructId(0),
+                        TypeArgs::intern(&[value]),
+                    ));
                 }
             }
         }
@@ -9209,11 +9324,6 @@ mod tests {
         let p_args = TypeArgs::intern(&[p0]);
         let v_args = TypeArgs::intern(&[Type::I64]);
         let pairs = [
-            (
-                "Class",
-                Type::intern(TypeKind::Class(tir::ClassId(0), p_args)),
-                Type::intern(TypeKind::Class(tir::ClassId(1), v_args)),
-            ),
             (
                 "Struct",
                 Type::intern(TypeKind::Struct(tir::StructId(0), p_args)),

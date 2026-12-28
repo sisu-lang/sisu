@@ -1,10 +1,8 @@
-error[E0159]: `Wide<T>` has no `==`, since `Node` has none
-  --> E0159-generic-enum.sisu:11:5
+error[E0159]: `Wide<T>` has no `==`, since `any Display` has none
+  --> E0159-generic-enum.sisu:14:5
    |
-11 |     a == b
+14 |     a == b
    |     ^ this has type `Wide<T>`
-   |
-   = help: make `Node` conform to `Eq`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0159

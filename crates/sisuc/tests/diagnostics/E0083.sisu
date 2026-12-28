@@ -1,3 +1,5 @@
+class C {}
+
 fn main() {
     let extern = 1
 }

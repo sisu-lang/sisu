@@ -38,11 +38,11 @@ use std::iter::once;
 use std::ptr;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
     Block as MirBlock, BlockId, Const, Function, Local, Loop, Operand, Place as MirPlace,
-    Projection, Rvalue, Side, Statement, Terminator, UniqueStart,
+    Projection, Rvalue, Side, Statement, Takes, Terminator, UniqueStart,
 };
 use crate::conformance::{Written, calls_written, prints_by_helper};
 use crate::source::Span;
@@ -62,7 +62,9 @@ pub(crate) fn lower(program: &tir::Program, modes: &[Vec<bool>]) -> super::Progr
         functions: modes
             .iter()
             .enumerate()
-            .map(|(id, borrowed)| function(program, FuncId(id), borrowed, &mut written).0)
+            .map(|(id, borrowed)| {
+                function(program, FuncId(id), borrowed, &mut written, Takes::On).0
+            })
             .collect(),
         main: None,
     }
@@ -76,6 +78,7 @@ pub(super) fn function(
     id: FuncId,
     borrowed: &[bool],
     written: &mut Written,
+    takes: Takes,
 ) -> (Function, Vec<bool>, Vec<bool>) {
     let f = &program.functions[id.0];
     debug_assert_eq!(
@@ -83,7 +86,7 @@ pub(super) fn function(
         f.params.len(),
         "a function should have one flag per parameter"
     );
-    Lowering::function(program, f, borrowed, written)
+    Lowering::function(program, f, borrowed, written, takes)
 }
 
 /// What lowering an expression gave: `None` when it cannot fall through, and otherwise the
@@ -100,6 +103,8 @@ enum Step<'p> {
     Index(&'p Expr, Operand),
     /// A field of a struct, and whether its value is in a box (`opens_box`).
     Field(usize, bool),
+    /// An optional unwrap (`?.`), and whether it unwraps a single-layer boxed optional field.
+    Some(bool),
 }
 
 struct Lowering<'a> {
@@ -110,6 +115,8 @@ struct Lowering<'a> {
     written: &'a mut Written,
     /// Per parameter, whether lowering takes it as borrowed.
     borrowed: &'a [bool],
+    /// Whether marked `mut` arguments take their place instead of copying it in.
+    takes: Takes,
     /// The indexes of the `mut` parameters, in order: each return hands on their final values.
     mut_params: Vec<usize>,
     /// Per parameter, whether its flag decided the form of a `match` or an `if let`.
@@ -235,6 +242,7 @@ impl<'a> Lowering<'a> {
         f: &'a tir::Function,
         borrowed: &'a [bool],
         written: &'a mut Written,
+        takes: Takes,
     ) -> (Function, Vec<bool>, Vec<bool>) {
         let locals = f
             .locals
@@ -243,6 +251,10 @@ impl<'a> Lowering<'a> {
                 name: local.name.clone(),
                 ty: local.ty,
                 counted: local.ty.is_counted(&program.enums, &program.structs),
+                move_only: local.ty.is_move_only(
+                    |id| program.structs[id.0].move_only,
+                    |id| program.enums[id.0].move_only,
+                ),
                 scope: BlockId(0),
                 token: false,
             })
@@ -252,6 +264,7 @@ impl<'a> Lowering<'a> {
             declared: &f.locals,
             written,
             borrowed,
+            takes,
             mut_params: (0..f.params.len())
                 .filter(|&i| f.locals[i].mutable)
                 .collect(),
@@ -298,6 +311,7 @@ impl<'a> Lowering<'a> {
             params: f.params.len(),
             borrowed: vec![false; f.params.len()],
             muts: f.params.iter().map(|p| f.locals[p.0].mutable).collect(),
+            move_params: (0..f.params.len()).map(|i| f.is_move_param(i)).collect(),
             ret: f.ret,
             prelude: f.prelude,
             quiet: false,
@@ -319,32 +333,29 @@ impl<'a> Lowering<'a> {
     /// Whether comparing values of `ty` may call a written `eq`: the type, or a part of it, has
     /// a written `Eq`. The answer is kept for the program (`calls_written`).
     fn calls_eq(&mut self, ty: Type) -> bool {
-        self.calls_interface(ty, self.program.lang.eq, false)
+        self.calls_interface(ty, self.program.lang.eq)
     }
 
     /// Whether printing a value of `ty` may call a written `to_string`: the type, or a part of
     /// it, has a written `Display`.
     fn calls_display(&mut self, ty: Type) -> bool {
-        prints_by_helper(ty) && self.calls_interface(ty, self.program.lang.display, false)
+        prints_by_helper(ty) && self.calls_interface(ty, self.program.lang.display)
     }
 
-    /// Whether `dbg` of a value of `ty` may call a written `to_string`. It may when the type, or
-    /// a part of it, has a written `Display`, or a class with none has such a field.
+    /// Whether `dbg` of a value of `ty` may call a written `to_string`.
     fn calls_dbg(&mut self, ty: Type) -> bool {
-        self.calls_interface(ty, self.program.lang.display, true)
+        self.calls_interface(ty, self.program.lang.display)
     }
 
-    fn calls_interface(&mut self, ty: Type, interface: tir::InterfaceId, dbg: bool) -> bool {
+    fn calls_interface(&mut self, ty: Type, interface: tir::InterfaceId) -> bool {
         calls_written(
             &self.program.conformances,
             (
                 self.program.enums.as_slice(),
                 self.program.structs.as_slice(),
-                self.program.classes.as_slice(),
             ),
             ty,
             interface,
-            dbg,
             self.written,
         )
     }
@@ -380,7 +391,7 @@ impl<'a> Lowering<'a> {
     /// `base`. When the field is a boxed struct field of a type that is not optional, it also
     /// pushes `Box`. So the place reaches the field's value.
     fn push_field(&self, place: &mut MirPlace, base: Type, index: usize) {
-        place.projections.push(self.field(base, index));
+        place.projections.push(Self::field(base, index));
         if self.opens_box(base, index) {
             place.projections.push(Projection::Box);
         }
@@ -396,15 +407,11 @@ impl<'a> Lowering<'a> {
         field.boxed && !matches!(field.ty.kind(), TypeKind::Optional(_))
     }
 
-    /// The projection to field `index` of a value of the class or struct type `base`.
-    fn field(&self, base: Type, index: usize) -> Projection {
+    /// The projection to field `index` of a value of the struct type `base`.
+    fn field(base: Type, index: usize) -> Projection {
         match base.kind() {
-            TypeKind::Class(class, _) => Projection::Field {
-                index,
-                mutable: self.program.classes[class.0].fields[index].mutable,
-            },
             TypeKind::Struct(..) => Projection::StructField { index },
-            _ => unreachable!("the checker should allow a field only on a class or a struct"),
+            _ => unreachable!("the checker should allow a field only on a struct"),
         }
     }
 
@@ -437,6 +444,13 @@ impl<'a> Lowering<'a> {
         self.terminate(Terminator::Goto(to));
     }
 
+    fn is_move_only(&self, ty: Type) -> bool {
+        ty.is_move_only(
+            |id| self.program.structs[id.0].move_only,
+            |id| self.program.enums[id.0].move_only,
+        )
+    }
+
     /// A new temporary of type `ty`, whose scope is the current block.
     fn temp(&mut self, ty: Type) -> LocalId {
         let scope = self.here();
@@ -444,6 +458,7 @@ impl<'a> Lowering<'a> {
             name: None,
             ty,
             counted: self.counted(ty),
+            move_only: self.is_move_only(ty),
             scope,
             token: false,
         });
@@ -457,6 +472,7 @@ impl<'a> Lowering<'a> {
             name: None,
             ty,
             counted: true,
+            move_only: self.is_move_only(ty),
             scope,
             token: true,
         });
@@ -539,33 +555,1141 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// `call` with its `mut` arguments: each one copied in (`read` into its temporary, which the
-    /// call then moves in), the call, the final value of each temporary (`out`), then `back`,
-    /// the store-backs.
-    fn mut_call(
+    /// Rebuilds the root and steps of a taken `mut` argument's `read` expression.
+    /// The checker already bound each index to a literal or an immutable local, so this adds no
+    /// temporaries.
+    fn taken_place<'p>(&self, read: &'p Expr) -> (MirPlace, Vec<Step<'p>>) {
+        enum Raw<'p> {
+            Index(&'p Expr),
+            Field(usize),
+        }
+        let mut path = Vec::new();
+        let mut root = read;
+        loop {
+            if let ExprKind::Index { base, index } = &root.kind {
+                path.push(Raw::Index(index));
+                root = base;
+            } else if let ExprKind::StructField { base, index } = &root.kind {
+                path.push(Raw::Field(*index));
+                root = base;
+            } else {
+                break;
+            }
+        }
+        path.reverse();
+        let ExprKind::Local(local) = root.kind else {
+            unreachable!("a taken `mut` argument should start at a local")
+        };
+        let mut ty = self.locals[local.0].ty;
+        let mut steps = Vec::with_capacity(path.len());
+        for step in path {
+            steps.push(match step {
+                Raw::Index(index) => {
+                    let op = self.leaf(index).expect(
+                        "the checker should bind each index of a taken place to a literal or immutable local",
+                    );
+                    let TypeKind::Array(element) = ty.kind() else {
+                        unreachable!("the checker should index only an array")
+                    };
+                    ty = element;
+                    Step::Index(index, op)
+                }
+                Raw::Field(index) => {
+                    let boxed = self.opens_box(ty, index);
+                    ty = Projection::StructField { index }.projected(self.program, ty);
+                    Step::Field(index, boxed)
+                }
+            });
+        }
+        (whole(local), steps)
+    }
+
+    /// Copies an unmarked `mut` argument's value into its temporary.
+    fn copy_in_part(&mut self, m: &tir::MutArg) -> Option<()> {
+        self.locals[m.temp.0].scope = self.here();
+        let temp = valued(self.locals[m.temp.0].ty).then_some(m.temp);
+        self.into(&m.read, temp)?;
+        Some(())
+    }
+
+    /// Take flags for a fallback copy path: copyable parts fall back, move-only parts stay taken.
+    fn no_take_flags(&self, muts: &[tir::MutArg]) -> Vec<bool> {
+        muts.iter()
+            .map(|m| m.take && self.locals[m.temp.0].move_only)
+            .collect()
+    }
+
+    /// Computes per-part take flags using `root0` for part 0 when it is a `?.` `mut self`
+    /// receiver instead of a plain `taken_root`.
+    fn mut_take_flags(&self, muts: &[tir::MutArg], root0: Option<LocalId>) -> Vec<bool> {
+        if self.takes != Takes::On {
+            return self.no_take_flags(muts);
+        }
+        // Demote copyable parts on a root when any marked copyable part is uncounted after
+        // monomorphization. This keeps ADR 0043's store order unchanged. Move-only parts are
+        // always taken.
+        let part_root = |i: usize, m: &tir::MutArg| {
+            if i == 0
+                && let Some(root) = root0
+            {
+                root
+            } else {
+                taken_root(&m.read)
+            }
+        };
+        let mut demoted: FxHashSet<LocalId> = FxHashSet::default();
+        for (i, m) in muts.iter().enumerate() {
+            if m.take && !self.locals[m.temp.0].counted && !self.locals[m.temp.0].move_only {
+                demoted.insert(part_root(i, m));
+            }
+        }
+        muts.iter()
+            .enumerate()
+            .map(|(i, m)| {
+                if self.locals[m.temp.0].move_only {
+                    m.take
+                } else {
+                    m.take && !demoted.contains(&part_root(i, m))
+                }
+            })
+            .collect()
+    }
+
+    /// Lowers a `?.` `mut self` call in the two-test order. It tests the receiver path, runs
+    /// `safe.lets`, re-tests the path, branches on `apart` when needed, calls, and wraps.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "the two-test order, apart branch, scope reset, and single join block stay together"
+    )]
+    fn safe_mut_call(
         &mut self,
         call: &Expr,
         muts: &[tir::MutArg],
         back: &Block,
+        apart: &[tir::ApartTest],
+        safe: &tir::SafeReceiver,
+        opt_ty: Type,
         dest: Option<LocalId>,
     ) -> Lowered {
+        let (ExprKind::Call { .. } | ExprKind::DynCall { .. }) = &call.kind else {
+            panic!(
+                "the call of a `?.` `mut self` call should be a call of a function or through a table"
+            );
+        };
+        let dest = valued(opt_ty).then(|| dest.unwrap_or_else(|| self.temp(opt_ty)));
+        let join = self.new_block();
+        let write_none = |lowering: &mut Self| {
+            if let Some(d) = dest {
+                lowering.assign(
+                    opt_ty,
+                    Some(d),
+                    Rvalue::Use(Operand::Const(Const::None {
+                        ty: opt_ty,
+                        counted: lowering.counted(opt_ty),
+                    })),
+                );
+            }
+            lowering.goto(join);
+        };
+        let marker = safe
+            .lets
+            .stmts
+            .iter()
+            .chain(muts.iter().flat_map(|m| &m.setup))
+            .find_map(|stmt| match stmt {
+                Stmt::Let { init, .. } if init.exits() => Some(init),
+                _ => None,
+            })
+            .unwrap_or(call);
+        let (root, steps, temp) = self.written_root(&safe.place, Some(marker))?;
+        self.if_present_all(&root, &steps, |lowering| {
+            lowering.release(temp);
+            write_none(lowering);
+        });
+        let step2_mark = self.scope.len();
+        for stmt in &safe.lets.stmts {
+            if self.stmt(stmt).is_none() {
+                debug_assert!(
+                    temp.is_none(),
+                    "exiting `safe.lets` should bind any class base to a TIR local"
+                );
+                self.scope.truncate(step2_mark);
+                self.current = Some(join);
+                return Some(dest);
+            }
+        }
+        let Some(prelude_temps) = self.eval_mut_call_prelude(call, muts) else {
+            self.scope.truncate(step2_mark);
+            self.current = Some(join);
+            return Some(dest);
+        };
         let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
             panic!(
                 "the call of a `mut` argument should be a call of a function or through a table"
             );
         };
+        let root0 = safe.plain.is_none().then_some(root.local);
+        let take_flags = self.mut_take_flags(muts, root0);
+        let active_apart: Vec<&tir::ApartTest> = apart
+            .iter()
+            .filter(|test| take_flags[test.first] && take_flags[test.second])
+            .collect();
+        if !take_flags.iter().any(|&t| t) || active_apart.is_empty() {
+            self.safe_mut_call_body(
+                call,
+                args,
+                &prelude_temps,
+                muts,
+                back,
+                safe,
+                &root,
+                &steps,
+                temp,
+                &take_flags,
+                step2_mark,
+                opt_ty,
+                dest,
+                join,
+            );
+            self.scope.truncate(step2_mark);
+            self.current = Some(join);
+            return Some(dest);
+        }
+        // Re-test the receiver path before `apart_test` so a `None` step 3 never evaluates it.
+        self.if_present_all(&root, &steps, |lowering| {
+            lowering.release_scope(step2_mark);
+            lowering.release(temp);
+            write_none(lowering);
+        });
+        let cond = self.apart_test(&active_apart, call.span);
+        let test_block = self.here();
+        let (take_block, copy_block) = (self.new_block(), self.new_block());
+        self.terminate(Terminator::Branch {
+            cond: Operand::Read(whole(cond)),
+            then: take_block,
+            else_: copy_block,
+        });
+        self.current = Some(take_block);
+        self.safe_mut_call_body(
+            call,
+            args,
+            &prelude_temps,
+            muts,
+            back,
+            safe,
+            &root,
+            &steps,
+            temp,
+            &take_flags,
+            step2_mark,
+            opt_ty,
+            dest,
+            join,
+        );
+        let no_take = self.no_take_flags(muts);
+        self.current = Some(copy_block);
+        self.safe_mut_call_body(
+            call,
+            args,
+            &prelude_temps,
+            muts,
+            back,
+            safe,
+            &root,
+            &steps,
+            temp,
+            &no_take,
+            step2_mark,
+            opt_ty,
+            dest,
+            join,
+        );
+        // Reset scopes of TIR locals lowered on both edges to `test_block` so it dominates both.
+        if let Some(plain_temp) = safe.plain {
+            self.locals[plain_temp.0].scope = test_block;
+        }
         for m in muts {
-            for (object, read) in &m.keep {
-                self.locals[object.0].scope = self.here();
-                self.into(read, Some(*object))?;
+            self.locals[m.temp.0].scope = test_block;
+        }
+        reset_block_let_scopes(&mut self.locals, back, test_block);
+        self.scope.truncate(step2_mark);
+        self.current = Some(join);
+        Some(dest)
+    }
+
+    /// Lowers one edge of a `?.` `mut self` call in two phases. It walks or copies parts,
+    /// emits all `Take`s, calls, stores taken parts, then runs branching store-backs.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "one edge of a safe mut call shares the receiver proof, join block, and two-phase take/store order"
+    )]
+    fn safe_mut_call_body(
+        &mut self,
+        call: &Expr,
+        args: &[Expr],
+        prelude_temps: &[ArgPrelude],
+        muts: &[tir::MutArg],
+        back: &Block,
+        safe: &tir::SafeReceiver,
+        root: &MirPlace,
+        steps: &[Step<'_>],
+        temp: Option<LocalId>,
+        take_flags: &[bool],
+        step2_mark: usize,
+        opt_ty: Type,
+        dest: Option<LocalId>,
+        join: BlockId,
+    ) {
+        let rest_offset = usize::from(safe.plain.is_none());
+        let write_none = |lowering: &mut Self| {
+            if let Some(d) = dest {
+                lowering.assign(
+                    opt_ty,
+                    Some(d),
+                    Rvalue::Use(Operand::Const(Const::None {
+                        ty: opt_ty,
+                        counted: lowering.counted(opt_ty),
+                    })),
+                );
             }
-            self.locals[m.temp.0].scope = self.here();
-            let temp = valued(self.locals[m.temp.0].ty).then_some(m.temp);
-            self.into(&m.read, temp)?;
+            lowering.goto(join);
+        };
+        let take_receiver = safe.plain.is_none() && take_flags[0];
+        let walked_receiver = if take_receiver {
+            // Take the receiver right after `rewalk_optional_place` so sibling `copy_in_part`
+            // releases cannot sit between `TestPresent` and `Take`.
+            let place = self.rewalk_optional_place(root, steps, |lowering| {
+                lowering.release_scope(step2_mark);
+                lowering.release(temp);
+                write_none(lowering);
+            });
+            let m0 = &muts[0];
+            let ty = self.locals[m0.temp.0].ty;
+            self.locals[m0.temp.0].scope = self.here();
+            debug_assert!(valued(ty), "a taken `mut` receiver should hold a value");
+            self.push(Statement::Take {
+                dest: m0.temp,
+                place: place.clone(),
+            });
+            Some(place)
+        } else {
+            self.if_present_all(root, steps, |lowering| {
+                lowering.release_scope(step2_mark);
+                lowering.release(temp);
+                write_none(lowering);
+            });
+            let read_place = Self::indexed(root, steps);
+            if let Some(plain_temp) = safe.plain {
+                let ty = self.locals[plain_temp.0].ty;
+                self.locals[plain_temp.0].scope = self.here();
+                let target = valued(ty).then_some(plain_temp);
+                self.read_place(ty, read_place, None, target);
+            } else {
+                let m0 = &muts[0];
+                let ty = self.locals[m0.temp.0].ty;
+                self.locals[m0.temp.0].scope = self.here();
+                let target = valued(ty).then_some(m0.temp);
+                self.read_place(ty, read_place, None, target);
+            }
+            None
+        };
+        // Phase 1: walk all taken sibling parts and copy in all non-taken sibling parts in order.
+        let mut rest_walked = Vec::with_capacity(muts.len() - rest_offset);
+        for (m, &take_part) in muts[rest_offset..].iter().zip(&take_flags[rest_offset..]) {
+            if take_part {
+                let (m_root, m_steps) = self.taken_place(&m.read);
+                rest_walked.push(Some(self.walk(m_root, &m_steps)));
+            } else {
+                if self.copy_in_part(m).is_none() {
+                    return;
+                }
+                rest_walked.push(None);
+            }
+        }
+        // Phase 2: emit all sibling `Statement::Take`s together after every walk and copy-in.
+        for (m, place) in muts[rest_offset..].iter().zip(&rest_walked) {
+            if let Some(place) = place {
+                self.locals[m.temp.0].scope = self.here();
+                debug_assert!(
+                    valued(self.locals[m.temp.0].ty),
+                    "a taken `mut` argument should hold a value"
+                );
+                self.push(Statement::Take {
+                    dest: m.temp,
+                    place: place.clone(),
+                });
+            }
+        }
+        // Phase 3: run the call and read `Out` values into temporaries.
+        let call_dest = valued(call.ty).then(|| self.temp(call.ty));
+        let Some(call_value) = self.call_with_prelude(call, prelude_temps, call_dest) else {
+            return;
+        };
+        let mut rest = muts.iter().peekable();
+        for (index, arg) in args.iter().enumerate() {
+            #[cfg(test)]
+            OUT_STEPS.set(OUT_STEPS.get() + 1);
+            if let Some(m) = rest.next_if(|m| local_of(arg) == Some(m.temp))
+                && valued(self.locals[m.temp.0].ty)
+            {
+                self.push(Statement::Assign {
+                    dest: Some(m.temp),
+                    value: Rvalue::Out { index },
+                });
+            }
+        }
+        assert!(
+            rest.next().is_none(),
+            "each `mut` argument of the call should be its temporary, in order"
+        );
+        // Phase 4a: store back all taken parts in the same block before any branching store-back.
+        if let Some(place) = walked_receiver {
+            let m0 = &muts[0];
+            let ty = self.locals[m0.temp.0].ty;
+            let op = if ty.is_trimmable() {
+                let trimmed = self.assign(ty, None, Rvalue::Trim(self.owned(m0.temp)));
+                self.owned(trimmed.expect("a trimmed value should have a value"))
+            } else {
+                self.owned(m0.temp)
+            };
+            self.push(Statement::Store { place, value: op });
+        }
+        for (m, place) in muts[rest_offset..].iter().zip(&rest_walked) {
+            if let Some(place) = place {
+                let ty = self.locals[m.temp.0].ty;
+                let op = if ty.is_trimmable() {
+                    let trimmed = self.assign(ty, None, Rvalue::Trim(self.owned(m.temp)));
+                    self.owned(trimmed.expect("a trimmed value should have a value"))
+                } else {
+                    self.owned(m.temp)
+                };
+                self.push(Statement::Store {
+                    place: place.clone(),
+                    value: op,
+                });
+            }
+        }
+        // Phase 4b: run branching store-backs for non-taken receiver and non-taken siblings.
+        if let Some(plain_temp) = safe.plain {
+            if self.locals[plain_temp.0].counted {
+                self.push(Statement::ScopeRelease(plain_temp));
+            }
+        } else if !take_receiver {
+            let m0 = &muts[0];
+            let ty = self.locals[m0.temp.0].ty;
+            let op = if ty.is_trimmable() {
+                let trimmed = self.assign(ty, None, Rvalue::Trim(self.owned(m0.temp)));
+                self.owned(trimmed.expect("a trimmed value should have a value"))
+            } else {
+                self.owned(m0.temp)
+            };
+            let store_join = self.new_block();
+            self.guard_steps_in_range(root, steps, call.span, |lowering| {
+                lowering.discard_operand(&op);
+                lowering.goto(store_join);
+            });
+            let place = self.rewalk_optional_place(root, steps, |lowering| {
+                lowering.discard_operand(&op);
+                lowering.goto(store_join);
+            });
+            self.store(place, op, ty);
+            self.goto(store_join);
+            self.current = Some(store_join);
+        }
+        for (i, place) in rest_walked.iter().enumerate() {
+            if place.is_none() && self.stmt(&back.stmts[rest_offset + i]).is_none() {
+                return;
+            }
+        }
+        for (m, place) in muts[rest_offset..].iter().zip(&rest_walked).rev() {
+            if place.is_none() && self.locals[m.temp.0].counted {
+                self.push(Statement::ScopeRelease(m.temp));
+            }
+        }
+        self.release_scope(step2_mark);
+        self.release(temp);
+        if let Some(d) = dest {
+            let wrapped = if call.ty == opt_ty {
+                Rvalue::Use(
+                    self.owned(call_value.expect("an optional call result should hold a local")),
+                )
+            } else if call.ty == Type::UNIT {
+                Rvalue::Wrap(Operand::Const(Const::Unit))
+            } else {
+                Rvalue::Wrap(
+                    self.owned(call_value.expect("a valued call result should hold a local")),
+                )
+            };
+            self.assign(opt_ty, Some(d), wrapped);
+        }
+        self.goto(join);
+    }
+
+    /// Guards each `Step::Some` and `Step::Index` before a non-taken optional store-back. It
+    /// jumps through `on_skip` if an optional is `None` or an index is out of range.
+    fn guard_steps_in_range(
+        &mut self,
+        root: &MirPlace,
+        steps: &[Step<'_>],
+        span: Span,
+        mut on_skip: impl FnMut(&mut Self),
+    ) {
+        let mut prefix = root.clone();
+        for step in steps {
+            match step {
+                Step::Some(_) => {
+                    let (some, none) = (self.new_block(), self.new_block());
+                    self.terminate(Terminator::TestPresent {
+                        place: prefix.clone(),
+                        some,
+                        none,
+                    });
+                    self.current = Some(none);
+                    on_skip(self);
+                    self.current = Some(some);
+                    prefix.projections.push(Self::projection(step));
+                }
+                Step::Index(_, index) => {
+                    let len = self
+                        .assign(Type::I64, None, Rvalue::Len(Operand::Read(prefix.clone())))
+                        .expect("array length should produce a local");
+                    let ge_zero = self
+                        .assign(
+                            Type::BOOL,
+                            None,
+                            Rvalue::Compare {
+                                op: CompareOp::Ge,
+                                lhs: index.clone(),
+                                rhs: Operand::Const(Const::Int(0, Type::I64)),
+                            },
+                        )
+                        .expect("lower bound check should produce a local");
+                    let lt_len = self
+                        .assign(
+                            Type::BOOL,
+                            None,
+                            Rvalue::Compare {
+                                op: CompareOp::Lt,
+                                lhs: index.clone(),
+                                rhs: Operand::Read(whole(len)),
+                            },
+                        )
+                        .expect("upper bound check should produce a local");
+                    let ok = self
+                        .assign(
+                            Type::BOOL,
+                            None,
+                            Rvalue::Binary {
+                                op: tir::BinaryOp::And,
+                                lhs: Operand::Read(whole(ge_zero)),
+                                rhs: Operand::Read(whole(lt_len)),
+                                span,
+                            },
+                        )
+                        .expect("range check should produce a local");
+                    let (in_range, out_of_range) = (self.new_block(), self.new_block());
+                    self.terminate(Terminator::Branch {
+                        cond: Operand::Read(whole(ok)),
+                        then: in_range,
+                        else_: out_of_range,
+                    });
+                    self.current = Some(out_of_range);
+                    on_skip(self);
+                    self.current = Some(in_range);
+                    prefix.projections.push(Self::projection(step));
+                }
+                Step::Field(_, boxed) => {
+                    prefix.projections.push(Self::projection(step));
+                    if *boxed {
+                        prefix.projections.push(Projection::Box);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `call` with its `mut` arguments: each marked part is walked, taken, passed, trimmed if
+    /// needed, and stored back with no release when `self.takes` is `Takes::On`. When `apart` is
+    /// non-empty and at least one part is taken, a straight-line index test branches between the
+    /// take path and the copy path.
+    /// Evaluates per-`MutArg` `setup` statements and complex non-mut arguments left-to-right
+    /// before any `Take` or `copy_in_part`. Returns `Vec::new()` when nothing needed prelude
+    /// evaluation so callers keep the original `Expr` pointers for `Mentions`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps mut-call argument evaluation order and receiver snapshotting in one place"
+    )]
+    fn eval_mut_call_prelude(
+        &mut self,
+        call: &Expr,
+        muts: &[tir::MutArg],
+    ) -> Option<Vec<ArgPrelude>> {
+        let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
+            panic!(
+                "the call of a `mut` argument should be a call of a function or through a table"
+            );
+        };
+        let args = args.as_slice();
+        let mut later_has_move = vec![false; args.len()];
+        let mut seen_move = false;
+        let mut mut_idx = muts.len();
+        for arg in args.iter().rev() {
+            if mut_idx > 0 && local_of(arg) == Some(muts[mut_idx - 1].temp) {
+                mut_idx -= 1;
+            }
+        }
+        for m in &muts[..mut_idx] {
+            seen_move |= m.setup.iter().any(tir::stmt_has_move);
+        }
+        let mut back_mut = muts.len();
+        for i in (0..args.len()).rev() {
+            later_has_move[i] = seen_move;
+            if back_mut > mut_idx && local_of(&args[i]) == Some(muts[back_mut - 1].temp) {
+                back_mut -= 1;
+                seen_move |= muts[back_mut].setup.iter().any(tir::stmt_has_move);
+            } else {
+                seen_move |= args[i].has_move();
+            }
+        }
+        let has_setup = muts.iter().any(|m| !m.setup.is_empty());
+        let mut rest_check = muts.iter().peekable();
+        let has_complex_arg = args.iter().enumerate().any(|(i, arg)| {
+            if rest_check
+                .next_if(|m| local_of(arg) == Some(m.temp))
+                .is_some()
+            {
+                return false;
+            }
+            !self.is_simple_call_arg(arg, later_has_move[i]) || self.has_non_simple_index(arg)
+        });
+        let is_move_self_call = matches!(&call.kind, ExprKind::Call { func, .. }
+            if self.program.functions[func.0].owner.is_some()
+                && self.program.functions[func.0].is_move_param(0));
+        let copyable_move_self_place = is_move_self_call
+            && args.first().is_some_and(is_place_expr)
+            && !self.is_move_only(args[0].ty);
+        if !has_setup && !has_complex_arg && !copyable_move_self_place {
+            return Some(Vec::new());
+        }
+        let mut rest = muts.iter().peekable();
+        let mut temps = Vec::with_capacity(args.len());
+        for (i, arg) in args.iter().enumerate() {
+            if let Some(m) = rest.next_if(|m| local_of(arg) == Some(m.temp)) {
+                for stmt in &m.setup {
+                    self.stmt(stmt)?;
+                }
+                temps.push(ArgPrelude::None);
+            } else if self.is_move_only_place_read(arg)
+                || (is_move_self_call && i == 0 && is_place_expr(arg))
+            {
+                let (_, steps) = collect_place_steps(arg);
+                let mut idx_temps = Vec::new();
+                let mut any = false;
+                for step in steps {
+                    if let PlaceStep::Index(index) = step {
+                        if self.is_simple_index(index) {
+                            idx_temps.push(None);
+                        } else {
+                            let t = self.temp(index.ty);
+                            self.locals[t.0].scope = self.here();
+                            self.into(index, Some(t))?;
+                            idx_temps.push(Some(t));
+                            any = true;
+                        }
+                    }
+                }
+                temps.push(if any {
+                    ArgPrelude::IndexTemps(idx_temps)
+                } else {
+                    ArgPrelude::None
+                });
+            } else if self.is_simple_call_arg(arg, later_has_move[i]) {
+                temps.push(ArgPrelude::None);
+            } else {
+                let t = self.temp(arg.ty);
+                self.locals[t.0].scope = self.here();
+                self.into(arg, Some(t))?;
+                if self.locals[t.0].counted {
+                    self.scope.push((t, false));
+                }
+                temps.push(ArgPrelude::Temp(t));
+            }
+        }
+        for m in rest {
+            for stmt in &m.setup {
+                self.stmt(stmt)?;
+            }
+        }
+        // Snapshot copyable `move self` receivers after later args run and before `Take`.
+        if copyable_move_self_place {
+            let t0 = match &temps[0] {
+                ArgPrelude::IndexTemps(idx_temps) => {
+                    let Operand::Read(place) =
+                        self.prelude_place_operand(&args[0], idx_temps, true)?
+                    else {
+                        unreachable!("a place prelude operand should return a read place");
+                    };
+                    self.read_place(args[0].ty, place, None, None)?
+                }
+                ArgPrelude::None => {
+                    let t = self.temp(args[0].ty);
+                    self.locals[t.0].scope = self.here();
+                    self.into(&args[0], Some(t))?;
+                    t
+                }
+                ArgPrelude::Temp(t) => *t,
+            };
+            self.locals[t0.0].scope = self.here();
+            if self.locals[t0.0].counted {
+                self.scope.push((t0, false));
+            }
+            temps[0] = ArgPrelude::Temp(t0);
+        }
+        Some(temps)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles Call, move self, and DynCall prelude modes in one place"
+    )]
+    fn call_with_prelude(
+        &mut self,
+        call: &Expr,
+        prelude_temps: &[ArgPrelude],
+        dest: Option<LocalId>,
+    ) -> Lowered {
+        if prelude_temps.is_empty() {
+            return self.into(call, dest);
+        }
+        let value = if let ExprKind::Call { func, args, .. } = &call.kind {
+            let is_move_self = self.program.functions[func.0].owner.is_some()
+                && self.program.functions[func.0].is_move_param(0);
+            let defer_receiver = is_move_self
+                && args.first().is_some_and(is_place_expr)
+                && self.is_move_only(args[0].ty);
+            let mut ops = Vec::with_capacity(args.len());
+            if defer_receiver {
+                let prepared = match &prelude_temps[0] {
+                    ArgPrelude::IndexTemps(idx_temps) => {
+                        Some(self.prelude_place_operand(&args[0], idx_temps, true)?)
+                    }
+                    ArgPrelude::None | ArgPrelude::Temp(_) => None,
+                };
+                ops.push(Operand::Const(Const::Unit));
+                for (arg, pt) in args[1..].iter().zip(&prelude_temps[1..]) {
+                    match pt {
+                        ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
+                        ArgPrelude::IndexTemps(idx_temps) => {
+                            ops.push(self.prelude_place_operand(arg, idx_temps, true)?);
+                        }
+                        ArgPrelude::None => ops.push(self.operand(arg)?),
+                    }
+                }
+                ops[0] = if let Some(Operand::Read(place)) = prepared {
+                    self.finish_move_self_receiver((place, None), &args[0], &args[1..])?
+                } else {
+                    let prep = self.prepare_move_self_receiver(&args[0], &args[1..])?;
+                    self.finish_move_self_receiver(prep, &args[0], &args[1..])?
+                };
+            } else {
+                for (arg, pt) in args.iter().zip(prelude_temps) {
+                    match pt {
+                        ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
+                        ArgPrelude::IndexTemps(idx_temps) => {
+                            ops.push(self.prelude_place_operand(arg, idx_temps, true)?);
+                        }
+                        ArgPrelude::None => ops.push(self.operand(arg)?),
+                    }
+                }
+            }
+            Rvalue::Call {
+                func: *func,
+                args: ops,
+                borrowed: vec![false; args.len()],
+                span: call.span,
+                quiet: false,
+            }
+        } else if let ExprKind::DynCall {
+            interface,
+            iargs,
+            method,
+            args,
+            modes,
+        } = &call.kind
+        {
+            let (receiver, rest) = args
+                .split_first()
+                .expect("a call through a table should have a receiver");
+            let (mut ops, mut temps) = match &prelude_temps[0] {
+                ArgPrelude::Temp(t) if modes.first() == Some(&tir::DynArgMode::Mut) => {
+                    (vec![self.prelude_operand(*t)], Vec::new())
+                }
+                ArgPrelude::Temp(t) => (vec![Operand::Read(whole(*t))], Vec::new()),
+                ArgPrelude::IndexTemps(idx_temps) => (
+                    vec![self.prelude_place_operand(
+                        receiver,
+                        idx_temps,
+                        modes.first() != Some(&tir::DynArgMode::Mut),
+                    )?],
+                    Vec::new(),
+                ),
+                ArgPrelude::None if modes.first() == Some(&tir::DynArgMode::Mut) => {
+                    (self.operands(&[receiver])?, Vec::new())
+                }
+                ArgPrelude::None => self.borrowed(&[receiver])?,
+            };
+            for ((arg, pt), &mode) in rest.iter().zip(&prelude_temps[1..]).zip(&modes[1..]) {
+                match pt {
+                    ArgPrelude::Temp(t) if mode == tir::DynArgMode::MoveOnlyRead => {
+                        ops.push(Operand::Read(whole(*t)));
+                    }
+                    ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
+                    ArgPrelude::IndexTemps(idx_temps) => {
+                        ops.push(self.prelude_place_operand(
+                            arg,
+                            idx_temps,
+                            mode == tir::DynArgMode::MoveOnlyRead,
+                        )?);
+                    }
+                    ArgPrelude::None if mode == tir::DynArgMode::MoveOnlyRead => {
+                        let (mut arg_ops, mut arg_temps) = self.borrowed(&[arg])?;
+                        ops.append(&mut arg_ops);
+                        temps.append(&mut arg_temps);
+                    }
+                    ArgPrelude::None => ops.push(self.operand(arg)?),
+                }
+            }
+            let out = self.assign(
+                call.ty,
+                dest,
+                Rvalue::DynCall {
+                    interface: *interface,
+                    iargs: *iargs,
+                    method: *method,
+                    args: ops,
+                    modes: modes.clone(),
+                },
+            );
+            for temp in temps {
+                self.release(Some(temp));
+            }
+            return Some(out);
+        } else {
+            panic!(
+                "the call of a `mut` argument should be a call of a function or through a table"
+            );
+        };
+        Some(self.assign(call.ty, dest, value))
+    }
+
+    fn prelude_place_operand(
+        &mut self,
+        arg: &Expr,
+        idx_temps: &[Option<LocalId>],
+        borrow: bool,
+    ) -> Option<Operand> {
+        let (root, steps) = collect_place_steps(arg);
+        let mut place = if self.locals[root.0].counted {
+            MirPlace {
+                borrow: true,
+                guard: self.is_guarded(root),
+                ..whole(root)
+            }
+        } else {
+            whole(root)
+        };
+        let mut idx_iter = idx_temps.iter().copied();
+        for step in steps {
+            match step {
+                PlaceStep::Field(base_ty, index) => self.push_field(&mut place, base_ty, index),
+                PlaceStep::Index(index) => {
+                    let at = match idx_iter.next().flatten() {
+                        Some(t) => Operand::Read(whole(t)),
+                        None => self.leaf(index)?,
+                    };
+                    place.projections.push(Projection::Index {
+                        index: at,
+                        span: index.span,
+                    });
+                }
+            }
+        }
+        if borrow {
+            Some(Operand::Read(place))
+        } else {
+            let value = self.read_place(arg.ty, place, None, None)?;
+            Some(self.owned(value))
+        }
+    }
+
+    fn is_simple_index(&self, e: &Expr) -> bool {
+        if matches!(
+            e.kind,
+            ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Char(_)
+                | ExprKind::Str(_)
+                | ExprKind::None
+                | ExprKind::Unit
+        ) {
+            return true;
+        }
+        matches!(e.kind, ExprKind::Local(id) if !self.declared[id.0].mutable)
+    }
+
+    fn has_non_simple_index(&self, e: &Expr) -> bool {
+        if !self.is_move_only_place_read(e) {
+            return false;
+        }
+        let (_, steps) = collect_place_steps(e);
+        steps
+            .iter()
+            .any(|step| matches!(step, PlaceStep::Index(index) if !self.is_simple_index(index)))
+    }
+
+    fn prelude_operand(&mut self, t: LocalId) -> Operand {
+        let ty = self.locals[t.0].ty;
+        if self.locals[t.0].counted {
+            let copy = self.temp(ty);
+            self.push(Statement::Assign {
+                dest: Some(copy),
+                value: Rvalue::Copy(whole(t)),
+            });
+            Operand::Move(copy)
+        } else {
+            Operand::Read(whole(t))
+        }
+    }
+
+    /// Whether `e` is a constant, an immutable local with no later move, or a move-only place
+    /// read. Such arguments need no prelude temporary before a `MutCall`.
+    fn is_simple_call_arg(&self, e: &Expr, later_has_move: bool) -> bool {
+        if matches!(
+            e.kind,
+            ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Char(_)
+                | ExprKind::Str(_)
+                | ExprKind::None
+                | ExprKind::Unit
+        ) {
+            return true;
+        }
+        if let ExprKind::Local(id) = e.kind
+            && !self.declared[id.0].mutable
+            && !later_has_move
+        {
+            return true;
+        }
+        self.is_move_only_place_read(e)
+    }
+
+    /// Whether `e` reads a move-only value directly from a local place.
+    fn is_move_only_place_read(&self, e: &Expr) -> bool {
+        if !e.ty.is_move_only(
+            |id| self.program.structs[id.0].move_only,
+            |id| self.program.enums[id.0].move_only,
+        ) {
+            return false;
+        }
+        let mut cur = e;
+        loop {
+            if matches!(cur.kind, ExprKind::Local(_)) {
+                return true;
+            }
+            if let ExprKind::StructField { base, .. } | ExprKind::Index { base, .. } = &cur.kind {
+                cur = base;
+            } else {
+                return false;
+            }
+        }
+    }
+
+    fn mut_call(
+        &mut self,
+        call: &Expr,
+        muts: &[tir::MutArg],
+        back: &Block,
+        apart: &[tir::ApartTest],
+        dest: Option<LocalId>,
+    ) -> Lowered {
+        let prelude_mark = self.scope.len();
+        let Some(prelude_temps) = self.eval_mut_call_prelude(call, muts) else {
+            self.scope.truncate(prelude_mark);
+            return None;
+        };
+        let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
+            panic!(
+                "the call of a `mut` argument should be a call of a function or through a table"
+            );
+        };
+        let take_flags = self.mut_take_flags(muts, None);
+        let active_apart: Vec<&tir::ApartTest> = apart
+            .iter()
+            .filter(|test| take_flags[test.first] && take_flags[test.second])
+            .collect();
+        if !take_flags.iter().any(|&t| t) || active_apart.is_empty() {
+            let res = self.mut_call_body(call, args, &prelude_temps, muts, back, &take_flags, dest);
+            if self.current.is_some() {
+                self.release_scope(prelude_mark);
+            }
+            self.scope.truncate(prelude_mark);
+            return res;
+        }
+        let cond = self.apart_test(&active_apart, call.span);
+        let dest = valued(call.ty).then(|| dest.unwrap_or_else(|| self.temp(call.ty)));
+        let test_block = self.here();
+        let (take_block, copy_block) = (self.new_block(), self.new_block());
+        self.terminate(Terminator::Branch {
+            cond: Operand::Read(whole(cond)),
+            then: take_block,
+            else_: copy_block,
+        });
+        let mut join = None;
+        self.current = Some(take_block);
+        if self
+            .mut_call_body(call, args, &prelude_temps, muts, back, &take_flags, dest)
+            .is_some()
+        {
+            let to = *join.get_or_insert_with(|| self.new_block());
+            self.goto(to);
+        }
+        let no_take = self.no_take_flags(muts);
+        self.current = Some(copy_block);
+        if self
+            .mut_call_body(call, args, &prelude_temps, muts, back, &no_take, dest)
+            .is_some()
+        {
+            let to = *join.get_or_insert_with(|| self.new_block());
+            self.goto(to);
+        }
+        // Reset scopes of TIR locals lowered on both edges to `test_block` so it dominates both.
+        for m in muts {
+            self.locals[m.temp.0].scope = test_block;
+        }
+        reset_block_let_scopes(&mut self.locals, back, test_block);
+        self.current = join;
+        if self.current.is_some() {
+            self.release_scope(prelude_mark);
+        }
+        self.scope.truncate(prelude_mark);
+        join.map(|_| dest)
+    }
+
+    /// Emits straight-line `&&` of `||` of `!=` tests for `apart` and returns the `bool` local.
+    fn apart_test(&mut self, apart: &[&tir::ApartTest], span: Span) -> LocalId {
+        let mut combined: Option<LocalId> = None;
+        for entry in apart {
+            let mut clause: Option<LocalId> = None;
+            for (lhs, rhs) in &entry.pairs {
+                let lhs = self
+                    .leaf(lhs)
+                    .expect("the checker should bind each index in `apart` to a leaf");
+                let rhs = self
+                    .leaf(rhs)
+                    .expect("the checker should bind each index in `apart` to a leaf");
+                let ne = self
+                    .assign(
+                        Type::BOOL,
+                        None,
+                        Rvalue::Equal {
+                            negated: true,
+                            lhs,
+                            rhs,
+                            calls: false,
+                            none: None,
+                        },
+                    )
+                    .expect("a boolean comparison should produce a local");
+                clause = Some(match clause {
+                    None => ne,
+                    Some(prev) => self
+                        .assign(
+                            Type::BOOL,
+                            None,
+                            Rvalue::Binary {
+                                op: tir::BinaryOp::Or,
+                                lhs: Operand::Read(whole(prev)),
+                                rhs: Operand::Read(whole(ne)),
+                                span,
+                            },
+                        )
+                        .expect("a boolean or should produce a local"),
+                });
+            }
+            let clause = clause.expect("an `apart` entry should hold at least one index pair");
+            combined = Some(match combined {
+                None => clause,
+                Some(prev) => self
+                    .assign(
+                        Type::BOOL,
+                        None,
+                        Rvalue::Binary {
+                            op: tir::BinaryOp::And,
+                            lhs: Operand::Read(whole(prev)),
+                            rhs: Operand::Read(whole(clause)),
+                            span,
+                        },
+                    )
+                    .expect("a boolean and should produce a local"),
+            });
+        }
+        combined.expect("`apart_test` should be called only when `apart` is non-empty")
+    }
+
+    /// Lowers one edge of a `MutCall`, taking each part whose entry in `take_flags` is true.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the call, prelude temps, mut arguments, take flags, and destination stay together"
+    )]
+    fn mut_call_body(
+        &mut self,
+        call: &Expr,
+        args: &[Expr],
+        prelude_temps: &[ArgPrelude],
+        muts: &[tir::MutArg],
+        back: &Block,
+        take_flags: &[bool],
+        dest: Option<LocalId>,
+    ) -> Lowered {
+        let take = take_flags.iter().any(|&t| t);
+        let mut walked = Vec::new();
+        if take {
+            walked.reserve(muts.len());
+            for (m, &take_part) in muts.iter().zip(take_flags) {
+                if take_part {
+                    let (root, steps) = self.taken_place(&m.read);
+                    walked.push(Some(self.walk(root, &steps)));
+                } else {
+                    self.copy_in_part(m)?;
+                    walked.push(None);
+                }
+            }
+            for (m, place) in muts.iter().zip(&walked) {
+                if let Some(place) = place {
+                    self.locals[m.temp.0].scope = self.here();
+                    debug_assert!(
+                        valued(self.locals[m.temp.0].ty),
+                        "a taken `mut` argument should hold a value"
+                    );
+                    self.push(Statement::Take {
+                        dest: m.temp,
+                        place: place.clone(),
+                    });
+                }
+            }
+        } else {
+            for m in muts {
+                self.copy_in_part(m)?;
+            }
         }
         // No temporary joins the scope: no exit comes between a copy-in and its store-back, and a
         // call in the branch of an `&&` has no block of its own to release in.
-        let value = self.into(call, dest)?;
+        let value = self.call_with_prelude(call, prelude_temps, dest)?;
         // The temporaries stand in the arguments in the order of `muts`: one pass finds them.
         let mut rest = muts.iter().peekable();
         for (index, arg) in args.iter().enumerate() {
@@ -585,14 +1709,40 @@ impl<'a> Lowering<'a> {
             rest.next().is_none(),
             "each `mut` argument of the call should be its temporary, in order"
         );
-        self.block(back, None)?;
+        if take {
+            for (m, place) in muts.iter().zip(&walked) {
+                if let Some(place) = place {
+                    let ty = self.locals[m.temp.0].ty;
+                    let op = if ty.is_trimmable() {
+                        let trimmed = self.assign(ty, None, Rvalue::Trim(self.owned(m.temp)));
+                        self.owned(trimmed.expect("a trimmed value should have a value"))
+                    } else {
+                        self.owned(m.temp)
+                    };
+                    self.push(Statement::Store {
+                        place: place.clone(),
+                        value: op,
+                    });
+                }
+            }
+            debug_assert_eq!(
+                back.stmts.len(),
+                muts.len(),
+                "the store-back should hold one statement per part"
+            );
+            for (place, stmt) in walked.iter().zip(&back.stmts) {
+                if place.is_none() {
+                    self.stmt(stmt)?;
+                }
+            }
+        } else {
+            self.block(back, None)?;
+        }
         // A store-back that its index test skipped leaves the temporary owned: the lost write. The
         // kept objects live until here.
-        for m in muts.iter().rev() {
-            for local in once(m.temp).chain(m.keep.iter().rev().map(|k| k.0)) {
-                if self.locals[local.0].counted {
-                    self.push(Statement::ScopeRelease(local));
-                }
+        for (i, m) in muts.iter().enumerate().rev() {
+            if (!take || walked[i].is_none()) && self.locals[m.temp.0].counted {
+                self.push(Statement::ScopeRelease(m.temp));
             }
         }
         Some(value)
@@ -662,6 +1812,7 @@ impl<'a> Lowering<'a> {
             Stmt::Assign {
                 place: Place::Local(local),
                 value,
+                ..
             } => {
                 // The new value first, then the release of the old one.
                 if self.locals[local.0].counted {
@@ -680,24 +1831,29 @@ impl<'a> Lowering<'a> {
                 }
             }
             Stmt::Assign {
-                place: Place::Field { base, index },
+                place: place @ (Place::Index { .. } | Place::StructField { .. } | Place::Some(_)),
                 value,
-            } => self.field_store(base, *index, value)?,
-            Stmt::Assign {
-                place: place @ (Place::Index { .. } | Place::StructField { .. }),
-                value,
-            } => self.element_write(place, value)?,
-            Stmt::Assign {
-                place: Place::Some(_),
                 ..
-            } => unreachable!("only a `push` should write through `Some`"),
+            } => self.element_write(place, value)?,
             Stmt::Append { place, value } => self.append(place, value)?,
             Stmt::Push { place, value, span } => self.array_push(place, value, *span)?,
+            Stmt::Compound {
+                place,
+                op,
+                value,
+                span,
+            } => self.compound(place, *op, value, *span)?,
             Stmt::LetElse {
                 scrutinee,
                 test,
                 else_block,
             } => self.let_else(scrutinee, test, else_block)?,
+            Stmt::ForArray {
+                item,
+                iterable,
+                body,
+                span,
+            } => self.for_array(*item, iterable, body, *span)?,
             Stmt::Expr(e) => {
                 let value = self.into(e, None)?;
                 self.discard(value);
@@ -728,13 +1884,30 @@ impl<'a> Lowering<'a> {
         temp
     }
 
-    /// `e` as an operand: a constant, a read of a source local, or a temporary.
+    /// `e` as an operand: a constant, a read of a source local, an in-place read of a projected
+    /// move-only place, or a temporary.
     fn operand(&mut self, e: &Expr) -> Option<Operand> {
         if let Some(leaf) = self.leaf(e) {
             return Some(leaf);
         }
+        if self.is_projected_move_only_place_read(e) {
+            let (place, temp) = self.path(e)?;
+            debug_assert!(
+                temp.is_none(),
+                "a move-only place read should borrow its root in place"
+            );
+            return Some(Operand::Read(place));
+        }
         let value = self.temp_of(e)?;
         Some(self.owned(value))
+    }
+
+    /// Whether `e` is a projected (`StructField`, `Index`) move-only place read.
+    fn is_projected_move_only_place_read(&self, e: &Expr) -> bool {
+        matches!(
+            e.kind,
+            ExprKind::StructField { .. } | ExprKind::Index { .. }
+        ) && self.is_move_only_place_read(e)
     }
 
     /// `e` as an operand that is placed inside another value, at a trim point: when its type is
@@ -761,10 +1934,18 @@ impl<'a> Lowering<'a> {
     /// `op`, an operand of a statement whose later operands are `later`. When `op` reads a whole
     /// source local and a later operand mentions that local, `op` is read into a temporary now.
     /// Then the statement sees the value the local had here.
-    fn pinned(&mut self, op: Operand, later: &[&Expr]) -> Operand {
-        let local = match &op {
+    fn pinned(&mut self, mut op: Operand, later: &[&Expr]) -> Operand {
+        let local = match &mut op {
             Operand::Use(local) | Operand::Guarded(local) => *local,
-            // An operand reads a whole local: `operand` never gives a projection.
+            Operand::Read(place) if !place.projections.is_empty() => {
+                for projection in &mut place.projections {
+                    if let Projection::Index { index, .. } = projection {
+                        let prev = std::mem::replace(index, Operand::Const(Const::Unit));
+                        *index = self.pinned(prev, later);
+                    }
+                }
+                return op;
+            }
             Operand::Read(place) => place.local,
             Operand::Const(_) | Operand::Move(_) => return op,
         };
@@ -778,10 +1959,27 @@ impl<'a> Lowering<'a> {
 
     /// The operands of one statement, in order, each pinned against the ones after it.
     fn operands(&mut self, es: &[&Expr]) -> Option<Vec<Operand>> {
+        let track = es.iter().any(|e| e.exits());
+        let mark = self.scope.len();
         let mut ops = Vec::with_capacity(es.len());
         for (i, e) in es.iter().enumerate() {
-            let op = self.operand(e)?;
-            ops.push(self.pinned(op, &es[i + 1..]));
+            let Some(op) = self.operand(e) else {
+                if track {
+                    self.scope.truncate(mark);
+                }
+                return None;
+            };
+            let op = self.pinned(op, &es[i + 1..]);
+            if track
+                && let Operand::Move(t) = op
+                && self.locals[t.0].counted
+            {
+                self.scope.push((t, false));
+            }
+            ops.push(op);
+        }
+        if track {
+            self.scope.truncate(mark);
         }
         Some(ops)
     }
@@ -789,10 +1987,27 @@ impl<'a> Lowering<'a> {
     /// `operands` for the values placed by a statement that is a trim point: each goes through
     /// `placed`.
     fn placed_operands(&mut self, es: &[&Expr]) -> Option<Vec<Operand>> {
+        let track = es.iter().any(|e| e.exits());
+        let mark = self.scope.len();
         let mut ops = Vec::with_capacity(es.len());
         for (i, e) in es.iter().enumerate() {
-            let op = self.placed(e)?;
-            ops.push(self.pinned(op, &es[i + 1..]));
+            let Some(op) = self.placed(e) else {
+                if track {
+                    self.scope.truncate(mark);
+                }
+                return None;
+            };
+            let op = self.pinned(op, &es[i + 1..]);
+            if track
+                && let Operand::Move(t) = op
+                && self.locals[t.0].counted
+            {
+                self.scope.push((t, false));
+            }
+            ops.push(op);
+        }
+        if track {
+            self.scope.truncate(mark);
         }
         Some(ops)
     }
@@ -800,19 +2015,67 @@ impl<'a> Lowering<'a> {
     /// The operands of a statement that reads them without consuming them. A counted one is
     /// read into a temporary that owns it, which the caller releases after the statement, as
     /// codegen releases these operands today; a borrowed binding is read in place.
+    fn borrowed_one(
+        &mut self,
+        e: &Expr,
+        later: &[&Expr],
+        track: bool,
+        mark: usize,
+    ) -> Option<(Operand, Option<LocalId>)> {
+        if !self.counted(e.ty) {
+            let Some(op) = self.operand(e) else {
+                if track {
+                    self.scope.truncate(mark);
+                }
+                return None;
+            };
+            let op = self.pinned(op, later);
+            if track
+                && let Operand::Move(t) = op
+                && self.locals[t.0].counted
+            {
+                self.scope.push((t, false));
+            }
+            Some((op, None))
+        } else if self.is_move_only_place_read(e) {
+            let Some((place, temp)) = self.path(e) else {
+                if track {
+                    self.scope.truncate(mark);
+                }
+                return None;
+            };
+            debug_assert!(
+                temp.is_none(),
+                "a move-only place read should borrow its root in place"
+            );
+            Some((self.pinned(Operand::Read(place), later), None))
+        } else if let Some(local) = local_of(e).filter(|&local| self.is_guarded(local)) {
+            Some((Operand::Read(whole(local)), None))
+        } else {
+            let Some(temp) = self.temp_of(e) else {
+                if track {
+                    self.scope.truncate(mark);
+                }
+                return None;
+            };
+            if track && self.locals[temp.0].counted {
+                self.scope.push((temp, false));
+            }
+            Some((Operand::Read(whole(temp)), Some(temp)))
+        }
+    }
+
     fn borrowed(&mut self, es: &[&Expr]) -> Option<(Vec<Operand>, Vec<LocalId>)> {
+        let track = es.iter().any(|e| e.exits());
+        let mark = self.scope.len();
         let (mut ops, mut temps) = (Vec::with_capacity(es.len()), Vec::new());
         for (i, e) in es.iter().enumerate() {
-            if !self.counted(e.ty) {
-                let op = self.operand(e)?;
-                ops.push(self.pinned(op, &es[i + 1..]));
-            } else if let Some(local) = local_of(e).filter(|&local| self.is_guarded(local)) {
-                ops.push(Operand::Read(whole(local)));
-            } else {
-                let temp = self.temp_of(e)?;
-                temps.push(temp);
-                ops.push(Operand::Read(whole(temp)));
-            }
+            let (op, temp) = self.borrowed_one(e, &es[i + 1..], track, mark)?;
+            ops.push(op);
+            temps.extend(temp);
+        }
+        if track {
+            self.scope.truncate(mark);
         }
         Some((ops, temps))
     }
@@ -835,12 +2098,26 @@ impl<'a> Lowering<'a> {
                 *reads += 1;
             }
         }
+        let track = es.iter().any(|e| e.exits());
+        let mark = self.scope.len();
         let (mut ops, mut temps) = (Vec::with_capacity(es.len()), Vec::new());
         for (i, e) in es.iter().enumerate() {
             let later = &es[i + 1..];
             if !self.counted(e.ty) {
-                let op = self.operand(e)?;
-                ops.push(self.pinned(op, later));
+                let Some(op) = self.operand(e) else {
+                    if track {
+                        self.scope.truncate(mark);
+                    }
+                    return None;
+                };
+                let op = self.pinned(op, later);
+                if track
+                    && let Operand::Move(t) = op
+                    && self.locals[t.0].counted
+                {
+                    self.scope.push((t, false));
+                }
+                ops.push(op);
                 continue;
             }
             let bare = local_of(e)
@@ -853,9 +2130,24 @@ impl<'a> Lowering<'a> {
                 }));
                 continue;
             }
-            let (mut op, mut owned) = self.borrowed(&[e])?;
+            let Some((mut op, mut owned)) = self.borrowed(&[e]) else {
+                if track {
+                    self.scope.truncate(mark);
+                }
+                return None;
+            };
+            if track {
+                for &t in &owned {
+                    if self.locals[t.0].counted {
+                        self.scope.push((t, false));
+                    }
+                }
+            }
             ops.append(&mut op);
             temps.append(&mut owned);
+        }
+        if track {
+            self.scope.truncate(mark);
         }
         Some((ops, temps))
     }
@@ -870,6 +2162,9 @@ impl<'a> Lowering<'a> {
             let (mut place, temp) = self.path(inner)?;
             self.push_field(&mut place, inner.ty, *index);
             return Some((place, temp));
+        }
+        if borrow && self.is_move_only(base.ty) && matches!(base.kind, ExprKind::Index { .. }) {
+            return self.path(base);
         }
         if borrow && let Some(local) = local_of(base) {
             if !self.locals[local.0].counted {
@@ -891,14 +2186,25 @@ impl<'a> Lowering<'a> {
     /// An element borrows its base only when its index runs no code that can write the base.
     fn path(&mut self, e: &Expr) -> Option<(MirPlace, Option<LocalId>)> {
         match &e.kind {
-            ExprKind::Field { base, index } => {
-                let (mut place, temp) = self.base(base, true)?;
-                self.push_field(&mut place, base.ty, *index);
-                Some((place, temp))
-            }
             ExprKind::Index { base, index } => {
-                let (mut place, temp) = self.base(base, leaves_locals(index))?;
-                let at = self.operand(index)?;
+                let borrow_base = leaves_locals(index) || self.is_move_only(base.ty);
+                let (mut place, temp) = self.base(base, borrow_base)?;
+                let mark = self.scope.len();
+                if let Some(t) = temp
+                    && self.locals[t.0].counted
+                {
+                    self.scope.push((t, false));
+                }
+                if !leaves_locals(index) && self.is_move_only(base.ty) {
+                    let Operand::Read(pinned_place) = self.pinned(Operand::Read(place), &[index])
+                    else {
+                        unreachable!("pinning a place operand should return a place operand");
+                    };
+                    place = pinned_place;
+                }
+                let at = self.operand(index);
+                self.scope.truncate(mark);
+                let at = at?;
                 place.projections.push(Projection::Index {
                     index: at,
                     span: index.span,
@@ -909,8 +2215,9 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// A field or element read of `place` into `dest`: a copy of a counted value, a read of
-    /// an uncounted one. Then the release of the base's temporary.
+    /// A field or element read of `place` into `dest`: a move-out from a temporary move-only
+    /// base, a copy of a counted copyable value, or a read of an uncounted one. Then the release
+    /// of the base's temporary.
     fn read_place(
         &mut self,
         ty: Type,
@@ -918,6 +2225,23 @@ impl<'a> Lowering<'a> {
         base: Option<LocalId>,
         dest: Option<LocalId>,
     ) -> Option<LocalId> {
+        if self.counted(ty) && self.is_move_only(ty) {
+            debug_assert!(
+                base.is_some() || self.locals[place.local.0].name.is_none(),
+                "a counted move-only read from a live local should borrow in place"
+            );
+            let out = dest.unwrap_or_else(|| self.temp(ty));
+            self.push(Statement::MoveOut {
+                dest: out,
+                place: MirPlace {
+                    borrow: false,
+                    guard: false,
+                    ..place
+                },
+            });
+            self.release(base);
+            return Some(out);
+        }
         let value = if self.counted(ty) {
             Rvalue::Copy(place)
         } else {
@@ -964,13 +2288,28 @@ impl<'a> Lowering<'a> {
                     .expect("a constant or a local should be a leaf operand"),
             ),
             ExprKind::Str(text) => Rvalue::CopyStr(Arc::clone(text)),
-            ExprKind::Call { func, args, .. } => Rvalue::Call {
-                func: *func,
-                args: self.operands(&args.iter().collect::<Vec<_>>())?,
-                borrowed: vec![false; args.len()],
-                span: e.span,
-                quiet: false,
-            },
+            ExprKind::Call { func, args, .. } => {
+                let is_move_self = self.program.functions[func.0].owner.is_some()
+                    && self.program.functions[func.0].is_move_param(0);
+                let call_args = if is_move_self && args.first().is_some_and(is_place_expr) {
+                    let prep = self.prepare_move_self_receiver(&args[0], &args[1..])?;
+                    let mut ops = Vec::with_capacity(args.len());
+                    ops.push(Operand::Const(Const::Unit));
+                    let rest_ops = self.operands(&args[1..].iter().collect::<Vec<_>>())?;
+                    ops.extend(rest_ops);
+                    ops[0] = self.finish_move_self_receiver(prep, &args[0], &args[1..])?;
+                    ops
+                } else {
+                    self.operands(&args.iter().collect::<Vec<_>>())?
+                };
+                Rvalue::Call {
+                    func: *func,
+                    args: call_args,
+                    borrowed: vec![false; args.len()],
+                    span: e.span,
+                    quiet: false,
+                }
+            }
             ExprKind::InterfaceCall { .. } => {
                 panic!("mono should replace every interface call")
             }
@@ -980,15 +2319,65 @@ impl<'a> Lowering<'a> {
                 iargs,
                 method,
                 args,
-                muts,
+                modes,
             } => {
-                // The receiver is read in place, as `is` reads its operands, and the other
-                // arguments are consumed.
+                // The receiver is consumed when `modes[0]` is `Mut`, so `out 0` restores the
+                // updated `any` value; otherwise it is read in place. `MoveOnlyRead` arguments
+                // are read in place too; other arguments are consumed.
                 let (receiver, rest) = args
                     .split_first()
                     .expect("a call through a table should have a receiver");
-                let (mut operands, temps) = self.borrowed(&[receiver])?;
-                operands.extend(self.operands(&rest.iter().collect::<Vec<_>>())?);
+                let (mut operands, mut temps) = if modes.first() == Some(&tir::DynArgMode::Mut) {
+                    (self.operands(&[receiver])?, Vec::new())
+                } else {
+                    self.borrowed(&[receiver])?
+                };
+                let track = rest.iter().any(Expr::exits);
+                let mark = self.scope.len();
+                if track {
+                    if let Some(Operand::Move(t)) = operands.first()
+                        && self.locals[t.0].counted
+                    {
+                        self.scope.push((*t, false));
+                    }
+                    for &t in &temps {
+                        if self.locals[t.0].counted {
+                            self.scope.push((t, false));
+                        }
+                    }
+                }
+                let mut rest_ops = Vec::with_capacity(rest.len());
+                let mut failed = false;
+                for (i, (arg, &mode)) in rest.iter().zip(&modes[1..]).enumerate() {
+                    let later: Vec<&Expr> = rest[i + 1..].iter().collect();
+                    let next = if mode == tir::DynArgMode::MoveOnlyRead {
+                        self.borrowed_one(arg, &later, track, mark)
+                            .map(|(op, temp)| {
+                                temps.extend(temp);
+                                op
+                            })
+                    } else {
+                        self.operand(arg).map(|op| self.pinned(op, &later))
+                    };
+                    let Some(op) = next else {
+                        failed = true;
+                        break;
+                    };
+                    if track
+                        && let Operand::Move(t) = op
+                        && self.locals[t.0].counted
+                    {
+                        self.scope.push((t, false));
+                    }
+                    rest_ops.push(op);
+                }
+                if track {
+                    self.scope.truncate(mark);
+                }
+                if failed {
+                    return None;
+                }
+                operands.extend(rest_ops);
                 let dest = self.assign(
                     e.ty,
                     dest,
@@ -997,7 +2386,7 @@ impl<'a> Lowering<'a> {
                         iargs: *iargs,
                         method: *method,
                         args: operands,
-                        muts: muts.clone(),
+                        modes: modes.clone(),
                     },
                 );
                 for temp in temps {
@@ -1013,10 +2402,6 @@ impl<'a> Lowering<'a> {
                 let (place, temp) = self.base(e, true)?;
                 return Some(self.read_place(e.ty, place, temp, dest));
             }
-            ExprKind::New { class, args } => Rvalue::New {
-                class: *class,
-                args: self.placed_operands(&args.iter().collect::<Vec<_>>())?,
-            },
             ExprKind::Variant { id, variant, args } => {
                 let args = self.placed_operands(&args.iter().collect::<Vec<_>>())?;
                 self.count_built(*id, *variant);
@@ -1026,11 +2411,6 @@ impl<'a> Lowering<'a> {
                     reuse: vec![None; args.len()],
                     args,
                 }
-            }
-            ExprKind::Field { base, index } => {
-                let (mut place, temp) = self.base(base, true)?;
-                self.push_field(&mut place, base.ty, *index);
-                return Some(self.read_place(e.ty, place, temp, dest));
             }
             ExprKind::Wrap(operand) => Rvalue::Wrap(self.operand(operand)?),
             ExprKind::Convert { operand, wrapping } => Rvalue::Convert {
@@ -1124,8 +2504,24 @@ impl<'a> Lowering<'a> {
                 }
             }
             ExprKind::Index { base, index } => {
-                let (mut place, temp) = self.base(base, leaves_locals(index))?;
-                let at = self.operand(index)?;
+                let borrow_base = leaves_locals(index) || self.is_move_only(base.ty);
+                let (mut place, temp) = self.base(base, borrow_base)?;
+                let mark = self.scope.len();
+                if let Some(t) = temp
+                    && self.locals[t.0].counted
+                {
+                    self.scope.push((t, false));
+                }
+                if !leaves_locals(index) && self.is_move_only(base.ty) {
+                    let Operand::Read(pinned_place) = self.pinned(Operand::Read(place), &[index])
+                    else {
+                        unreachable!("pinning a place operand should return a place operand");
+                    };
+                    place = pinned_place;
+                }
+                let at = self.operand(index);
+                self.scope.truncate(mark);
+                let at = at?;
                 place.projections.push(Projection::Index {
                     index: at,
                     span: index.span,
@@ -1151,6 +2547,12 @@ impl<'a> Lowering<'a> {
                 operand: self.operand(operand)?,
                 span: e.span,
             },
+            ExprKind::Move { operand } => {
+                return self.move_expr(operand, e.ty, dest);
+            }
+            ExprKind::Pop { place, span } => {
+                return self.array_pop(place, e.ty, dest, *span).map(Some);
+            }
             ExprKind::Binary { op, lhs, rhs } => match op {
                 tir::BinaryOp::And => return self.short_circuit(true, lhs, rhs, dest),
                 tir::BinaryOp::Or => return self.short_circuit(false, lhs, rhs, dest),
@@ -1207,10 +2609,6 @@ impl<'a> Lowering<'a> {
                     none,
                 });
             }
-            ExprKind::Is { lhs, rhs } => {
-                return self
-                    .borrowed_pair(e.ty, lhs, rhs, dest, |lhs, rhs| Rvalue::Is { lhs, rhs });
-            }
             ExprKind::If {
                 cond,
                 then_block,
@@ -1231,6 +2629,7 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 then_block,
                 else_block,
+                ..
             } => {
                 return self.if_some(
                     *bind,
@@ -1283,7 +2682,18 @@ impl<'a> Lowering<'a> {
                 return None;
             }
             ExprKind::Block(block) => return self.block(block, dest),
-            ExprKind::MutCall { call, muts, back } => return self.mut_call(call, muts, back, dest),
+            ExprKind::MutCall {
+                call,
+                muts,
+                back,
+                apart,
+                safe,
+            } => {
+                if let Some(safe) = safe {
+                    return self.safe_mut_call(call, muts, back, apart, safe, e.ty, dest);
+                }
+                return self.mut_call(call, muts, back, apart, dest);
+            }
         };
         Some(self.assign(e.ty, dest, value))
     }
@@ -1499,6 +2909,208 @@ impl<'a> Lowering<'a> {
     }
 
     /// `loop`: the current block enters the header, the body runs and jumps back to it, and
+    /// Lowers `for item in iterable { body }` over an array to a counted loop.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "lowers counted array loop in place without cloning body"
+    )]
+    fn for_array(
+        &mut self,
+        item: LocalId,
+        iterable: &Expr,
+        body: &Block,
+        span: Span,
+    ) -> Option<()> {
+        let is_move_only_place = self.is_move_only(iterable.ty) && is_place_expr(iterable);
+        let pinned_iterable = if is_move_only_place {
+            Some(self.pin_place_for_loop(iterable)?)
+        } else {
+            None
+        };
+        let is_fixed = if is_move_only_place {
+            true
+        } else {
+            let mut cur = iterable;
+            loop {
+                if let ExprKind::Local(id) = &cur.kind {
+                    break !self.declared[id.0].mutable;
+                } else if let ExprKind::StructField { base, .. } = &cur.kind {
+                    cur = base;
+                } else {
+                    break false;
+                }
+            }
+        };
+        let array_mark = self.scope.len();
+        let array_temp = if is_fixed {
+            None
+        } else {
+            let arr = self.temp(iterable.ty);
+            self.locals[arr.0].scope = self.here();
+            self.into(iterable, Some(arr))?;
+            if self.locals[arr.0].counted {
+                self.scope.push((arr, false));
+            }
+            Some(arr)
+        };
+        let temp_expr;
+        let array_ref = match array_temp {
+            Some(arr) => {
+                temp_expr = Expr::new(ExprKind::Local(arr), iterable.ty, iterable.span);
+                &temp_expr
+            }
+            None => iterable,
+        };
+        let len_local = self.temp(Type::I64);
+        let (len_op, len_temps) = if let Some(ref place) = pinned_iterable {
+            (Operand::Read(place.clone()), Vec::new())
+        } else if let Some(arr) = array_temp {
+            (Operand::Read(whole(arr)), Vec::new())
+        } else {
+            let (len_ops, len_temps) = self.borrowed(&[array_ref])?;
+            let op = len_ops
+                .into_iter()
+                .next()
+                .expect("`borrowed` should return one operand per expression");
+            (op, len_temps)
+        };
+        self.push(Statement::Assign {
+            dest: Some(len_local),
+            value: Rvalue::Len(len_op),
+        });
+        for temp in len_temps {
+            self.release(Some(temp));
+        }
+        let counter = self.temp(Type::I64);
+        self.push(Statement::Assign {
+            dest: Some(counter),
+            value: Rvalue::Use(Operand::Const(Const::Int(0, Type::I64))),
+        });
+        let pre_header = self.here();
+        let header = self.new_block();
+        self.goto(header);
+        self.current = Some(header);
+        let loop_index = self.loops.len();
+        self.loops.push(Loop {
+            pre_header,
+            header,
+            blocks: Vec::new(),
+        });
+        let cond = self.temp(Type::BOOL);
+        self.push(Statement::Assign {
+            dest: Some(cond),
+            value: Rvalue::Compare {
+                op: CompareOp::Lt,
+                lhs: Operand::Read(whole(counter)),
+                rhs: Operand::Read(whole(len_local)),
+            },
+        });
+        let then_block = self.new_block();
+        let exit_block = self.new_block();
+        self.terminate(Terminator::Branch {
+            cond: Operand::Read(whole(cond)),
+            then: then_block,
+            else_: exit_block,
+        });
+        self.frames.push(Frame {
+            header,
+            exit: Some(exit_block),
+            mark: self.scope.len(),
+            guards: self.guard.len(),
+            dest: None,
+        });
+        self.current = Some(then_block);
+        let item_mark = self.scope.len();
+        let item_ty = self.locals[item.0].ty;
+        let item_move_only = self.is_move_only(item_ty);
+        self.locals[item.0].scope = self.here();
+        if item_move_only {
+            let mut place = if let Some(place) = pinned_iterable {
+                place
+            } else {
+                let (place, temp) = self.path(array_ref)?;
+                debug_assert!(
+                    temp.is_none(),
+                    "a move-only `for` iterable should be a local or a fixed temporary"
+                );
+                place
+            };
+            place.projections.push(Projection::Index {
+                index: Operand::Read(whole(counter)),
+                span,
+            });
+            if valued(item_ty) {
+                if self.locals[item.0].counted {
+                    self.owners.insert(item, place.local);
+                    self.guarded[item.0] = true;
+                    self.push(Statement::Assign {
+                        dest: Some(item),
+                        value: Rvalue::Borrow(place),
+                    });
+                    self.scope.push((item, true));
+                } else {
+                    self.push(Statement::Assign {
+                        dest: Some(item),
+                        value: Rvalue::Use(Operand::Read(place)),
+                    });
+                }
+            }
+        } else {
+            let item_expr = Expr::new(
+                ExprKind::Index {
+                    base: Box::new(array_ref.clone()),
+                    index: Box::new(Expr::new(ExprKind::Local(counter), Type::I64, span)),
+                },
+                item_ty,
+                span,
+            );
+            let item_dest = valued(item_ty).then_some(item);
+            self.into(&item_expr, item_dest)?;
+            if self.locals[item.0].counted {
+                self.scope.push((item, false));
+            }
+        }
+        self.push(Statement::Assign {
+            dest: Some(counter),
+            value: Rvalue::Binary {
+                op: tir::BinaryOp::AddUnchecked,
+                lhs: Operand::Read(whole(counter)),
+                rhs: Operand::Const(Const::Int(1, Type::I64)),
+                span,
+            },
+        });
+        if let Some(value) = self.block(body, None) {
+            self.discard(value);
+            self.release_scope(item_mark);
+            self.goto(header);
+        }
+        if item_move_only && self.locals[item.0].counted {
+            self.guarded[item.0] = false;
+        }
+        self.scope.truncate(item_mark);
+        let exit = self
+            .frames
+            .pop()
+            .expect("the loop's frame should still be there")
+            .exit;
+        let outer_exits: Vec<BlockId> = self
+            .frames
+            .iter()
+            .filter_map(|frame| frame.exit)
+            .filter(|block| block.0 >= header.0)
+            .collect();
+        self.loops[loop_index].blocks = (header.0..self.blocks.len())
+            .map(BlockId)
+            .filter(|block| Some(*block) != exit && !outer_exits.contains(block))
+            .collect();
+        self.current = exit;
+        if array_temp.is_some() {
+            self.release_scope(array_mark);
+            self.scope.truncate(array_mark);
+        }
+        Some(())
+    }
+
     /// `break` jumps to an exit block that exists only once a `break` does. A loop of type `ty`,
     /// whose `break`s write its value to `dest`, or to a fresh local.
     fn loop_expr(&mut self, body: &Block, ty: Type, dest: Option<LocalId>) -> Lowered {
@@ -1544,18 +3156,6 @@ impl<'a> Lowering<'a> {
         exit.map(|_| dest)
     }
 
-    /// `base.index = value`. A source local base is a borrow site when the value leaves every
-    /// local as it was (B5); any other base is read into a temporary first and released after
-    /// the store.
-    fn field_store(&mut self, base: &Expr, index: usize, value: &Expr) -> Option<()> {
-        let (mut place, temp) = self.base(base, leaves_locals(value))?;
-        self.push_field(&mut place, base.ty, index);
-        let value_op = self.placed(value)?;
-        self.store(place, value_op, value.ty);
-        self.release(temp);
-        Some(())
-    }
-
     /// The store of `value` into `place`; for a counted type, the old value is taken out first
     /// and released after.
     fn store(&mut self, place: MirPlace, value: Operand, ty: Type) {
@@ -1568,45 +3168,41 @@ impl<'a> Lowering<'a> {
             dest: old,
             place: place.clone(),
         });
+        let has_struct_field = place
+            .projections
+            .iter()
+            .any(|p| matches!(p, Projection::StructField { .. }));
         self.push(Statement::Store { place, value });
-        self.push(Statement::Release(old));
+        if self.locals[old.0].counted && has_struct_field {
+            self.push(Statement::ScopeRelease(old));
+        } else {
+            self.push(Statement::Release(old));
+        }
     }
 
     /// The root of a written place, and its steps from the root outwards: each struct field,
     /// and each index operand, pinned against the indexes after it and `value`. A field root's
     /// base is read into a temporary, never borrowed; the caller releases it after the store.
     /// The exception is a `value` that exits (see below).
-    fn written_root<'p>(&mut self, place: &'p Place, value: &Expr) -> Option<WrittenRoot<'p>> {
+    fn written_root<'p>(
+        &mut self,
+        place: &'p Place,
+        value: Option<&Expr>,
+    ) -> Option<WrittenRoot<'p>> {
         let mut path = Vec::new();
         let mut root = place;
-        while let Place::Index { base, .. } | Place::StructField { base, .. } = root {
+        while let Place::Index { base, .. } | Place::StructField { base, .. } | Place::Some(base) =
+            root
+        {
             path.push(root);
             root = base;
         }
         path.reverse();
         let (root, temp) = match root {
             Place::Local(local) => (whole(*local), None),
-            // A value that exits would leak a temporary at the exit. The checker has bound the
-            // base of such a place to a local of its own, which nothing writes and which the exit
-            // releases, so the place reads it in place (`spill_before`).
-            Place::Field { base, index } if value.exits() => {
-                let ExprKind::Local(local) = base.kind else {
-                    unreachable!("the checker should bind the base of a place whose value exits")
-                };
-                let mut root = whole(local);
-                self.push_field(&mut root, base.ty, *index);
-                (root, None)
-            }
-            Place::Field { base, index } => {
-                let temp = self.temp_of(base)?;
-                let mut root = whole(temp);
-                self.push_field(&mut root, base.ty, *index);
-                (root, Some(temp))
-            }
-            Place::Index { .. } | Place::StructField { .. } => {
+            Place::Index { .. } | Place::StructField { .. } | Place::Some(_) => {
                 unreachable!("the loop above should stop at the root")
             }
-            Place::Some(_) => unreachable!("a `Some` should end a written place, never lead it"),
         };
         let indexes: Vec<&Expr> = (path.iter())
             .filter_map(|step| match step {
@@ -1614,13 +3210,14 @@ impl<'a> Lowering<'a> {
                 _ => None,
             })
             .collect();
-        let later: Vec<&Expr> = indexes.iter().copied().chain([value]).collect();
+        let later: Vec<&Expr> = indexes.iter().copied().chain(value).collect();
         let mut steps = Vec::with_capacity(path.len());
         let mut i = 0;
         let program = self.program;
         let mut ty = (root.projections.iter()).fold(self.locals[root.local.0].ty, |ty, p| {
             p.projected(program, ty)
         });
+        let mut boxed_opt = false;
         for step in path {
             steps.push(match step {
                 Place::Index { index, .. } => {
@@ -1630,14 +3227,32 @@ impl<'a> Lowering<'a> {
                         unreachable!("the checker should index only an array")
                     };
                     ty = element;
+                    boxed_opt = false;
                     Step::Index(index, self.pinned(op, &later[i..]))
                 }
                 Place::StructField { index, .. } => {
-                    let boxed = self.opens_box(ty, *index);
-                    ty = Projection::StructField { index: *index }.projected(program, ty);
+                    let TypeKind::Struct(id, _) = ty.kind() else {
+                        unreachable!("the checker should access a struct field only on a struct")
+                    };
+                    let field = &self.program.structs[id.0].fields[*index];
+                    let boxed = field.boxed && !matches!(field.ty.kind(), TypeKind::Optional(_));
+                    boxed_opt = field.boxed && matches!(field.ty.kind(), TypeKind::Optional(_));
+                    ty = field.ty;
                     Step::Field(*index, boxed)
                 }
-                _ => unreachable!("the loop above should collect only indexes and struct fields"),
+                Place::Some(_) => {
+                    let TypeKind::Optional(payload) = ty.kind() else {
+                        unreachable!("the checker should unwrap only an optional")
+                    };
+                    let is_nested = matches!(payload.kind(), TypeKind::Optional(_));
+                    let boxed_leaf = boxed_opt && !is_nested;
+                    boxed_opt = boxed_opt && is_nested;
+                    ty = payload;
+                    Step::Some(boxed_leaf)
+                }
+                Place::Local(_) => {
+                    unreachable!("the loop above should collect only indexes, fields, and `Some`s")
+                }
             });
         }
         Some((root, steps, temp))
@@ -1651,6 +3266,7 @@ impl<'a> Lowering<'a> {
                 span: index.span,
             },
             Step::Field(index, _) => Projection::StructField { index: *index },
+            Step::Some(_) => Projection::Some,
         }
     }
 
@@ -1689,12 +3305,12 @@ impl<'a> Lowering<'a> {
         for step in rest {
             place.projections.push(Self::projection(step));
             match step {
-                Step::Index(..) => last_active = Some(place.projections.len()),
+                Step::Index(..) | Step::Some(true) => last_active = Some(place.projections.len()),
                 Step::Field(_, true) => {
                     place.projections.push(Projection::Box);
                     last_active = Some(place.projections.len());
                 }
-                Step::Field(_, false) => {}
+                Step::Field(_, false) | Step::Some(false) => {}
             }
         }
         if let Some(len) = last_active {
@@ -1708,54 +3324,61 @@ impl<'a> Lowering<'a> {
 
     /// `p[i]... = value` or `p.f... = value`: a field root's base, the indexes, the value, then
     /// the write-path `walk` (`check` and `make_unique`), then the store, then the release of the
-    /// base.
+    /// base. When the place holds a `Some`, tests each `Some` before and after `value`.
     fn element_write(&mut self, place: &Place, value: &Expr) -> Option<()> {
-        let (root, indexes, temp) = self.written_root(place, value)?;
+        let (root, steps, temp) = self.written_root(place, Some(value))?;
+        let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
+        if !has_some {
+            let value_op = self.placed(value)?;
+            let place = self.walk(root, &steps);
+            self.store(place, value_op, value.ty);
+            self.release(temp);
+            return Some(());
+        }
+        let join = self.new_block();
+        self.if_present_all(&root, &steps, |lowering| {
+            lowering.release(temp);
+            lowering.goto(join);
+        });
         let value_op = self.placed(value)?;
-        let place = self.walk(root, &indexes);
+        let place = self.rewalk_optional_place(&root, &steps, |lowering| {
+            lowering.discard_operand(&value_op);
+            lowering.release(temp);
+            lowering.goto(join);
+        });
         self.store(place, value_op, value.ty);
         self.release(temp);
+        self.goto(join);
+        self.current = Some(join);
         Some(())
     }
 
-    /// `p.push(value)`, in the order of an element write. The order is a field root's base, the
-    /// indexes and the value. Then come the write-path `walk` (`check` and `make_unique`), the
-    /// push, and the release of the base. The push decides on the count of the array `p` holds.
-    ///
-    /// A place that ends in `Some` holds an optional array. The push tests it before the value,
-    /// so an absent array runs nothing, and again after the value, which may have cleared it. The
-    /// second test is the last step before the push: it proves the write (`certify`). When it
-    /// finds `None`, the value is released and the base with it.
+    /// `p.push(value)`, in the order of an element write. When the place holds one or more `Some`
+    /// steps, tests each before `value` and again after `value`.
     fn array_push(&mut self, place: &Place, value: &Expr, at: Span) -> Option<()> {
-        let (place, some) = match place {
-            Place::Some(array) => (&**array, true),
-            place => (place, false),
-        };
-        let (root, indexes, temp) = self.written_root(place, value)?;
-        if !some {
+        let (root, steps, temp) = self.written_root(place, Some(value))?;
+        let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
+        if !has_some {
             let value = self.placed(value)?;
-            let place = self.walk(root, &indexes);
+            let place = self.walk(root, &steps);
             self.push(Statement::Push { place, value, at });
             self.release(temp);
             return Some(());
         }
         // The test reads the element of an indexed place, so a bad index panics here, before the
         // value runs. A push of an array that is not optional runs the value first.
-        let optional = Self::indexed(&root, &indexes);
         let join = self.new_block();
-        self.if_present(&optional, |lowering| {
+        self.if_present_all(&root, &steps, |lowering| {
             lowering.release(temp);
             lowering.goto(join);
         });
         // The checker rejects a value that never finishes (E0043), so the join stays reachable.
         let value = self.placed(value)?;
-        self.if_present(&optional, |lowering| {
+        let place = self.rewalk_optional_place(&root, &steps, |lowering| {
             lowering.discard_operand(&value);
             lowering.release(temp);
             lowering.goto(join);
         });
-        let mut place = self.walk(root, &indexes);
-        place.projections.push(Projection::Some);
         self.push(Statement::Push { place, value, at });
         self.release(temp);
         self.goto(join);
@@ -1763,16 +3386,266 @@ impl<'a> Lowering<'a> {
         Some(())
     }
 
-    /// Ends the block with a test of the optional at `place`. `absent` lowers the branch where it
-    /// holds none, which must leave the block. Lowering goes on in the branch where it holds a
-    /// value, a block that nothing else enters.
-    fn if_present(&mut self, place: &MirPlace, absent: impl FnOnce(&mut Self)) {
-        let (some, none) = (self.new_block(), self.new_block());
-        self.terminate(Terminator::TestPresent {
-            place: place.clone(),
-            some,
-            none,
+    /// `move operand`: moves a whole local into a fresh temporary (or `dest`), or emits
+    /// `Statement::MoveOut` for a struct field path, making any outer copyable box unique first.
+    fn move_expr(&mut self, operand: &Expr, ty: Type, dest: Option<LocalId>) -> Lowered {
+        if !valued(ty) {
+            return Some(None);
+        }
+        if let ExprKind::Local(local) = operand.kind {
+            let value = if self.locals[local.0].counted {
+                Rvalue::Use(Operand::Move(local))
+            } else {
+                Rvalue::Use(Operand::Read(whole(local)))
+            };
+            return Some(self.assign(ty, dest, value));
+        }
+        let (place, temp) = self.path(operand)?;
+        debug_assert!(
+            temp.is_none(),
+            "a `move` operand should be rooted at a local"
+        );
+        if let Some(last_box) = place
+            .projections
+            .iter()
+            .rposition(|p| matches!(p, Projection::Box))
+        {
+            self.push(Statement::MakeUnique {
+                place: MirPlace {
+                    local: place.local,
+                    projections: place.projections[..=last_box].to_vec(),
+                    borrow: false,
+                    guard: false,
+                },
+                start: UniqueStart::Root,
+            });
+        }
+        let out = dest.unwrap_or_else(|| self.temp(ty));
+        self.push(Statement::MoveOut {
+            dest: out,
+            place: MirPlace {
+                borrow: false,
+                guard: false,
+                ..place
+            },
         });
+        Some(Some(out))
+    }
+
+    /// Evaluates every index operand of a move-only place once into a fresh immutable temporary.
+    fn pin_place_for_loop(&mut self, iterable: &Expr) -> Option<MirPlace> {
+        let (root, steps) = collect_place_steps(iterable);
+        let mut place = if self.locals[root.0].counted {
+            MirPlace {
+                borrow: true,
+                guard: self.is_guarded(root),
+                ..whole(root)
+            }
+        } else {
+            whole(root)
+        };
+        for step in steps {
+            match step {
+                PlaceStep::Field(base_ty, index) => self.push_field(&mut place, base_ty, index),
+                PlaceStep::Index(index) => {
+                    let at = match self.leaf(index) {
+                        Some(Operand::Const(c)) => Operand::Const(c),
+                        Some(Operand::Read(p))
+                            if p.projections.is_empty()
+                                && p.local.0 < self.declared.len()
+                                && !self.declared[p.local.0].mutable =>
+                        {
+                            Operand::Read(p)
+                        }
+                        _ => {
+                            let t = self.temp(index.ty);
+                            self.locals[t.0].scope = self.here();
+                            self.into(index, Some(t))?;
+                            Operand::Read(whole(t))
+                        }
+                    };
+                    place.projections.push(Projection::Index {
+                        index: at,
+                        span: index.span,
+                    });
+                }
+            }
+        }
+        Some(place)
+    }
+
+    /// Moves a value out of an already-prepared `MirPlace` (used by `move self` calls).
+    fn move_self_from_place(
+        &mut self,
+        place: MirPlace,
+        ty: Type,
+        dest: Option<LocalId>,
+    ) -> Option<Operand> {
+        if !valued(ty) {
+            return Some(Operand::Const(Const::Unit));
+        }
+        if place.projections.is_empty() {
+            let value = if self.locals[place.local.0].counted {
+                Rvalue::Use(Operand::Move(place.local))
+            } else {
+                Rvalue::Use(Operand::Read(whole(place.local)))
+            };
+            let out = self.assign(ty, dest, value)?;
+            return Some(self.owned(out));
+        }
+        if let Some(last_box) = place
+            .projections
+            .iter()
+            .rposition(|p| matches!(p, Projection::Box))
+        {
+            self.push(Statement::MakeUnique {
+                place: MirPlace {
+                    local: place.local,
+                    projections: place.projections[..=last_box].to_vec(),
+                    borrow: false,
+                    guard: false,
+                },
+                start: UniqueStart::Root,
+            });
+        }
+        let out = dest.unwrap_or_else(|| self.temp(ty));
+        self.push(Statement::MoveOut {
+            dest: out,
+            place: MirPlace {
+                borrow: false,
+                guard: false,
+                ..place
+            },
+        });
+        Some(self.owned(out))
+    }
+
+    /// Evaluates index operands of a `move self` place receiver before `args[1..]`.
+    fn prepare_move_self_receiver(
+        &mut self,
+        receiver: &Expr,
+        later: &[Expr],
+    ) -> Option<(MirPlace, Option<LocalId>)> {
+        let (root, steps) = collect_place_steps(receiver);
+        let mut place = if self.locals[root.0].counted {
+            MirPlace {
+                borrow: true,
+                guard: self.is_guarded(root),
+                ..whole(root)
+            }
+        } else {
+            whole(root)
+        };
+        for (k, step) in steps.iter().enumerate() {
+            match *step {
+                PlaceStep::Field(base_ty, index) => self.push_field(&mut place, base_ty, index),
+                PlaceStep::Index(index) => {
+                    let mut later_refs: Vec<&Expr> = steps[k + 1..]
+                        .iter()
+                        .filter_map(|s| match s {
+                            PlaceStep::Index(e) => Some(*e),
+                            PlaceStep::Field(..) => None,
+                        })
+                        .collect();
+                    later_refs.extend(later);
+                    let at = self.operand(index)?;
+                    let at = self.pinned(at, &later_refs);
+                    place.projections.push(Projection::Index {
+                        index: at,
+                        span: index.span,
+                    });
+                }
+            }
+        }
+        Some((place, None))
+    }
+
+    /// Reads, copies, or moves a `move self` place receiver after its arguments have run.
+    fn finish_move_self_receiver(
+        &mut self,
+        (place, temp): (MirPlace, Option<LocalId>),
+        receiver: &Expr,
+        rest: &[Expr],
+    ) -> Option<Operand> {
+        if self.is_move_only(receiver.ty) {
+            debug_assert!(
+                temp.is_none(),
+                "a move-only receiver should be rooted at a local"
+            );
+            return self.move_self_from_place(place, receiver.ty, None);
+        }
+        if place.projections.is_empty() && temp.is_none() {
+            if self.locals[place.local.0].counted
+                && self
+                    .mentions
+                    .within(place.local, &rest.iter().collect::<Vec<_>>())
+            {
+                let copy = self.assign(receiver.ty, None, Rvalue::Copy(whole(place.local)))?;
+                return Some(self.owned(copy));
+            }
+            return self.operand(receiver);
+        }
+        let val = self.read_place(receiver.ty, place, temp, None)?;
+        Some(self.owned(val))
+    }
+
+    /// `p.pop()`: removes and returns the last element of `place` as `T?`, or `None`.
+    fn array_pop(
+        &mut self,
+        place: &Place,
+        ty: Type,
+        dest: Option<LocalId>,
+        _span: Span,
+    ) -> Option<LocalId> {
+        let (root, steps, temp) = self.written_root(place, None)?;
+        let place = self.walk(root, &steps);
+        let dest = dest.unwrap_or_else(|| self.temp(ty));
+        self.push(Statement::Pop { dest, place });
+        self.release(temp);
+        Some(dest)
+    }
+
+    /// Step 3 of a `?.` write, append, push, or `mut self` call: tests every `Step::Some`
+    /// first so a `None` no-op never copies a shared array or box, then walks `steps` once.
+    fn rewalk_optional_place(
+        &mut self,
+        root: &MirPlace,
+        steps: &[Step<'_>],
+        on_none: impl FnMut(&mut Self),
+    ) -> MirPlace {
+        self.if_present_all(root, steps, on_none);
+        self.walk(root.clone(), steps)
+    }
+
+    /// Ends the block with a test of every `Step::Some` in `steps`, outermost first. `absent`
+    /// lowers the single branch where any optional holds none, which must leave its block.
+    fn if_present_all(
+        &mut self,
+        root: &MirPlace,
+        steps: &[Step<'_>],
+        mut absent: impl FnMut(&mut Self),
+    ) {
+        let Some(last_some) = steps.iter().rposition(|step| matches!(step, Step::Some(_))) else {
+            return;
+        };
+        let mut place = copy_place(root);
+        let mut nested = false;
+        for step in &steps[..last_some] {
+            if matches!(step, Step::Some(_)) {
+                nested = true;
+            }
+            place.projections.push(Self::projection(step));
+            if let Step::Field(_, true) = step {
+                place.projections.push(Projection::Box);
+            }
+        }
+        let (some, none) = (self.new_block(), self.new_block());
+        let term = if nested {
+            Terminator::TestPresentChain { place, some, none }
+        } else {
+            Terminator::TestPresent { place, some, none }
+        };
+        self.terminate(term);
         self.current = Some(none);
         absent(self);
         self.current = Some(some);
@@ -1786,29 +3659,261 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// `p += value` on a string field or element, in the spec's order: a copy of `p`, the
-    /// value, the walk, the release of `p`'s own reference, the `concat`, the store, then the
-    /// release of a field root's base.
+    /// `p += value` on a string field or element. Copies `p`, evaluates `value`, walks `p`,
+    /// releases `p`'s own reference, concatenates, stores, and releases a field root's base.
+    /// When `place` holds a `Some`, tests each `Some` before reading `p` and after `value`.
     fn append(&mut self, place: &Place, value: &Expr) -> Option<()> {
-        let (root, indexes, temp) = self.written_root(place, value)?;
-        let read = Self::indexed(&root, &indexes);
-        let old_text = self.assign(Type::STRING, None, Rvalue::Copy(read));
-        let value_op = self.operand(value)?;
-        let place = self.walk(root, &indexes);
+        let (root, steps, temp) = self.written_root(place, Some(value))?;
+        let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
+        if !has_some {
+            let read = Self::indexed(&root, &steps);
+            let old_text = self.assign(Type::STRING, None, Rvalue::Copy(read));
+            let value_op = self.operand(value)?;
+            let place = self.walk(root, &steps);
+            let old = self.temp(Type::STRING);
+            self.push(Statement::Take {
+                dest: old,
+                place: place.clone(),
+            });
+            self.push(Statement::Release(old));
+            let lhs = Operand::Move(old_text.expect("a string should have a value"));
+            let joined = self.assign(Type::STRING, None, Rvalue::Concat { lhs, rhs: value_op });
+            self.push(Statement::Store {
+                place,
+                value: Operand::Move(joined.expect("a string should have a value")),
+            });
+            self.release(temp);
+            return Some(());
+        }
+        let join = self.new_block();
+        self.if_present_all(&root, &steps, |lowering| {
+            lowering.release(temp);
+            lowering.goto(join);
+        });
+        let read = Self::indexed(&root, &steps);
+        let old_text = self
+            .assign(Type::STRING, None, Rvalue::Copy(read))
+            .expect("a string should have a value");
+        let mark = self.scope.len();
+        self.scope.push((old_text, false));
+        let value_op = self.operand(value);
+        self.scope.truncate(mark);
+        let value_op = value_op?;
+        let place = self.rewalk_optional_place(&root, &steps, |lowering| {
+            lowering.push(Statement::Release(old_text));
+            lowering.discard_operand(&value_op);
+            lowering.release(temp);
+            lowering.goto(join);
+        });
         let old = self.temp(Type::STRING);
         self.push(Statement::Take {
             dest: old,
             place: place.clone(),
         });
         self.push(Statement::Release(old));
-        let lhs = Operand::Move(old_text.expect("a string should have a value"));
+        let lhs = Operand::Move(old_text);
         let joined = self.assign(Type::STRING, None, Rvalue::Concat { lhs, rhs: value_op });
         self.push(Statement::Store {
             place,
             value: Operand::Move(joined.expect("a string should have a value")),
         });
         self.release(temp);
+        self.goto(join);
+        self.current = Some(join);
         Some(())
+    }
+
+    /// `p op= value` where `p` contains a `Some` step: tests each `Some`, reads the old value,
+    /// evaluates `value`, re-tests each `Some`, and runs `op` only when still present.
+    fn compound(
+        &mut self,
+        place: &Place,
+        op: tir::BinaryOp,
+        value: &Expr,
+        span: Span,
+    ) -> Option<()> {
+        let (root, steps, temp) = self.written_root(place, Some(value))?;
+        let join = self.new_block();
+        self.if_present_all(&root, &steps, |lowering| {
+            lowering.release(temp);
+            lowering.goto(join);
+        });
+        let read = Self::indexed(&root, &steps);
+        let elem_ty = value.ty;
+        debug_assert!(
+            !self.counted(elem_ty),
+            "arithmetic compound write should hold an uncounted type"
+        );
+        let old_val = self
+            .assign(elem_ty, None, Rvalue::Use(Operand::Read(read)))
+            .expect("a compound write place should have a value");
+        let value_op = self.operand(value)?;
+        let place = self.rewalk_optional_place(&root, &steps, |lowering| {
+            lowering.discard_operand(&value_op);
+            lowering.release(temp);
+            lowering.goto(join);
+        });
+        let result = self
+            .assign(
+                elem_ty,
+                None,
+                Rvalue::Binary {
+                    op,
+                    lhs: Operand::Read(whole(old_val)),
+                    rhs: value_op,
+                    span,
+                },
+            )
+            .expect("a compound operator should produce a value");
+        self.store(place, Operand::Read(whole(result)), elem_ty);
+        self.release(temp);
+        self.goto(join);
+        self.current = Some(join);
+        Some(())
+    }
+}
+
+/// Whether `e` is a place rooted at a local (`Local`, `StructField`, `Index`).
+fn is_place_expr(mut e: &Expr) -> bool {
+    loop {
+        if matches!(e.kind, ExprKind::Local(_)) {
+            return true;
+        }
+        if let ExprKind::StructField { base, .. } | ExprKind::Index { base, .. } = &e.kind {
+            e = base;
+        } else {
+            return false;
+        }
+    }
+}
+
+/// Returns the root local of a taken `mut` argument's `read` expression.
+fn taken_root(mut read: &Expr) -> LocalId {
+    while let ExprKind::Index { base, .. } | ExprKind::StructField { base, .. } = &read.kind {
+        read = base;
+    }
+    if let ExprKind::Local(local) = read.kind {
+        local
+    } else {
+        unreachable!("a taken `mut` argument should start at a local")
+    }
+}
+
+/// Resets the scope of every `Stmt::Let` local inside `block` and its nested expressions to
+/// `scope`.
+fn reset_block_let_scopes(locals: &mut [Local], block: &Block, scope: BlockId) {
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Let { local, init } => {
+                locals[local.0].scope = scope;
+                reset_expr_let_scopes(locals, init, scope);
+            }
+            Stmt::Assign {
+                place: _,
+                value,
+                span: _,
+            }
+            | Stmt::Append { place: _, value }
+            | Stmt::Push {
+                place: _,
+                value,
+                span: _,
+            }
+            | Stmt::Compound {
+                place: _,
+                op: _,
+                value,
+                span: _,
+            } => reset_expr_let_scopes(locals, value, scope),
+            Stmt::LetElse {
+                scrutinee,
+                test: _,
+                else_block,
+            } => {
+                reset_expr_let_scopes(locals, scrutinee, scope);
+                reset_block_let_scopes(locals, else_block, scope);
+            }
+            Stmt::ForArray {
+                item,
+                iterable,
+                body,
+                span: _,
+            } => {
+                locals[item.0].scope = scope;
+                reset_expr_let_scopes(locals, iterable, scope);
+                reset_block_let_scopes(locals, body, scope);
+            }
+            Stmt::Expr(expr) => reset_expr_let_scopes(locals, expr, scope),
+        }
+    }
+    if let Some(value) = &block.value {
+        reset_expr_let_scopes(locals, value, scope);
+    }
+}
+
+fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
+    match &expr.kind {
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            reset_expr_let_scopes(locals, cond, scope);
+            reset_block_let_scopes(locals, then_block, scope);
+            if let Some(else_block) = else_block {
+                reset_block_let_scopes(locals, else_block, scope);
+            }
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            reset_expr_let_scopes(locals, lhs, scope);
+            reset_expr_let_scopes(locals, rhs, scope);
+        }
+        ExprKind::Block(block) => reset_block_let_scopes(locals, block, scope),
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
+        | ExprKind::None
+        | ExprKind::Unit
+        | ExprKind::Local(_)
+        | ExprKind::Call { .. }
+        | ExprKind::InterfaceCall { .. }
+        | ExprKind::DynCall { .. }
+        | ExprKind::Struct { .. }
+        | ExprKind::StructField { .. }
+        | ExprKind::Variant { .. }
+        | ExprKind::Wrap(_)
+        | ExprKind::ToAny(_)
+        | ExprKind::Convert { .. }
+        | ExprKind::Print { .. }
+        | ExprKind::Dbg { .. }
+        | ExprKind::Panic(_)
+        | ExprKind::ReadLine
+        | ExprKind::ArrayLit(_)
+        | ExprKind::ArrayFill { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::Slice { .. }
+        | ExprKind::Len(_)
+        | ExprKind::Chars(_)
+        | ExprKind::Bytes(_)
+        | ExprKind::Words(_)
+        | ExprKind::FromChars(_)
+        | ExprKind::Math { .. }
+        | ExprKind::Unary { .. }
+        | ExprKind::Move { .. }
+        | ExprKind::Pop { .. }
+        | ExprKind::Interpolate { .. }
+        | ExprKind::Concat { .. }
+        | ExprKind::Compare { .. }
+        | ExprKind::Equal { .. }
+        | ExprKind::IfSome { .. }
+        | ExprKind::Match { .. }
+        | ExprKind::Loop { .. }
+        | ExprKind::Break { .. }
+        | ExprKind::Continue { .. }
+        | ExprKind::Return(_)
+        | ExprKind::MutCall { .. } => {}
     }
 }
 
@@ -1820,13 +3925,13 @@ fn leaves_locals(expr: &Expr) -> bool {
         ExprKind::Unary { operand, .. }
         | ExprKind::Convert { operand, .. }
         | ExprKind::Len(operand)
-        | ExprKind::Field { base: operand, .. }
         | ExprKind::StructField { base: operand, .. } => leaves_locals(operand),
         ExprKind::Struct { args, .. } => args.iter().all(leaves_locals),
         ExprKind::Binary { lhs, rhs, .. } => leaves_locals(lhs) && leaves_locals(rhs),
         ExprKind::Compare { operands, .. } => operands.iter().all(leaves_locals),
         ExprKind::Float(_)
         | ExprKind::Bool(_)
+        | ExprKind::Move { .. }
         | ExprKind::Char(_)
         | ExprKind::Str(_)
         | ExprKind::None
@@ -1834,7 +3939,6 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Call { .. }
         | ExprKind::InterfaceCall { .. }
         | ExprKind::DynCall { .. }
-        | ExprKind::New { .. }
         | ExprKind::Variant { .. }
         | ExprKind::Wrap(_)
         | ExprKind::ToAny(_)
@@ -1854,7 +3958,6 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Interpolate { .. }
         | ExprKind::Concat { .. }
         | ExprKind::Equal { .. }
-        | ExprKind::Is { .. }
         | ExprKind::If { .. }
         | ExprKind::IfSome { .. }
         | ExprKind::Match { .. }
@@ -1863,7 +3966,8 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Continue { .. }
         | ExprKind::Return(_)
         | ExprKind::Block(_)
-        | ExprKind::MutCall { .. } => false,
+        | ExprKind::MutCall { .. }
+        | ExprKind::Pop { .. } => false,
     }
 }
 
@@ -2044,7 +4148,6 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         ExprKind::InterfaceCall { .. } => unreachable!("mono should replace every interface call"),
         ExprKind::Call { args, .. }
         | ExprKind::DynCall { args, .. }
-        | ExprKind::New { args, .. }
         | ExprKind::Struct { args, .. }
         | ExprKind::Variant { args, .. }
         | ExprKind::ArrayLit(args)
@@ -2055,8 +4158,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
                 mentions(arg, found);
             }
         }
-        ExprKind::Field { base: operand, .. }
-        | ExprKind::StructField { base: operand, .. }
+        ExprKind::StructField { base: operand, .. }
         | ExprKind::Len(operand)
         | ExprKind::Chars(operand)
         | ExprKind::Bytes(operand)
@@ -2068,16 +4170,17 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::Print { operand, .. }
         | ExprKind::Dbg { operand, .. }
         | ExprKind::Unary { operand, .. }
+        | ExprKind::Move { operand }
         | ExprKind::Panic(operand)
         | ExprKind::Break {
             value: Some(operand),
             ..
         }
         | ExprKind::Return(Some(operand)) => mentions(operand, found),
+        ExprKind::Pop { place, .. } => place_mentions(place, found),
         ExprKind::Binary { lhs, rhs, .. }
         | ExprKind::Concat { lhs, rhs }
         | ExprKind::Equal { lhs, rhs, .. }
-        | ExprKind::Is { lhs, rhs }
         | ExprKind::ArrayFill {
             value: lhs,
             len: rhs,
@@ -2126,17 +4229,91 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             }
         }
         ExprKind::Loop { body: block, .. } | ExprKind::Block(block) => block_mentions(block, found),
-        ExprKind::MutCall { call, muts, back } => {
+        ExprKind::MutCall {
+            call,
+            muts,
+            back,
+            apart,
+            safe,
+        } => {
+            if let Some(safe) = safe {
+                place_mentions(&safe.place, found);
+                block_mentions(&safe.lets, found);
+                if let Some(plain) = safe.plain {
+                    found.found.push(plain.0);
+                }
+            }
             for m in muts {
-                for (local, object) in &m.keep {
-                    found.found.push(local.0);
-                    mentions(object, found);
+                for stmt in &m.setup {
+                    match stmt {
+                        Stmt::Let { local, init } => {
+                            found.found.push(local.0);
+                            mentions(init, found);
+                        }
+                        Stmt::Assign { place, value, .. }
+                        | Stmt::Append { place, value }
+                        | Stmt::Push { place, value, .. }
+                        | Stmt::Compound { place, value, .. } => {
+                            place_mentions(place, found);
+                            mentions(value, found);
+                        }
+                        Stmt::LetElse {
+                            scrutinee,
+                            else_block,
+                            ..
+                        } => {
+                            mentions(scrutinee, found);
+                            block_mentions(else_block, found);
+                        }
+                        Stmt::ForArray { iterable, body, .. } => {
+                            mentions(iterable, found);
+                            block_mentions(body, found);
+                        }
+                        Stmt::Expr(e) => mentions(e, found),
+                    }
                 }
                 found.found.push(m.temp.0);
                 mentions(&m.read, found);
             }
+            for test in apart {
+                for (lhs, rhs) in &test.pairs {
+                    mentions(lhs, found);
+                    mentions(rhs, found);
+                }
+            }
             mentions(call, found);
             block_mentions(back, found);
+        }
+    }
+}
+
+/// Prelude evaluation recorded for one argument of a `MutCall`.
+enum ArgPrelude {
+    None,
+    Temp(LocalId),
+    IndexTemps(Vec<Option<LocalId>>),
+}
+
+/// One projection step of a local-rooted place read.
+enum PlaceStep<'e> {
+    Field(Type, usize),
+    Index(&'e Expr),
+}
+
+fn collect_place_steps(mut e: &Expr) -> (LocalId, Vec<PlaceStep<'_>>) {
+    let mut steps = Vec::new();
+    loop {
+        if let ExprKind::StructField { base, index } = &e.kind {
+            steps.push(PlaceStep::Field(base.ty, *index));
+            e = base;
+        } else if let ExprKind::Index { base, index } = &e.kind {
+            steps.push(PlaceStep::Index(index));
+            e = base;
+        } else if let ExprKind::Local(id) = e.kind {
+            steps.reverse();
+            return (id, steps);
+        } else {
+            unreachable!("a move-only place read should start at a local");
         }
     }
 }
@@ -2149,9 +4326,10 @@ fn block_mentions(block: &Block, found: &mut Mentions) {
                 found.found.push(local.0);
                 mentions(init, found);
             }
-            Stmt::Assign { place, value }
+            Stmt::Assign { place, value, .. }
             | Stmt::Append { place, value }
-            | Stmt::Push { place, value, .. } => {
+            | Stmt::Push { place, value, .. }
+            | Stmt::Compound { place, value, .. } => {
                 place_mentions(place, found);
                 mentions(value, found);
             }
@@ -2162,6 +4340,10 @@ fn block_mentions(block: &Block, found: &mut Mentions) {
             } => {
                 mentions(scrutinee, found);
                 block_mentions(else_block, found);
+            }
+            Stmt::ForArray { iterable, body, .. } => {
+                mentions(iterable, found);
+                block_mentions(body, found);
             }
             Stmt::Expr(e) => mentions(e, found),
         }
@@ -2175,7 +4357,6 @@ fn block_mentions(block: &Block, found: &mut Mentions) {
 fn place_mentions(place: &Place, found: &mut Mentions) {
     match place {
         Place::Local(local) => found.found.push(local.0),
-        Place::Field { base, .. } => mentions(base, found),
         Place::Index { base, index } => {
             place_mentions(base, found);
             mentions(index, found);

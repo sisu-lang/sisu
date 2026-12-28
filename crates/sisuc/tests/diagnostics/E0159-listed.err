@@ -1,10 +1,8 @@
-error[E0159]: `Wrap<Node>` has no `==`, since `Node` has none
-  --> E0159-listed.sisu:11:11
+error[E0159]: `Wrap<Node>` has no `==`, since `any Display` has none
+  --> E0159-listed.sisu:14:11
    |
-11 |     print(Wrap.Has(Node(value: 1)) == Wrap.Has(Node(value: 1)))
-   |           ^^^^^^^^^^^^^^^^^^^^^^^^ this has type `Wrap<Node>`
-   |
-   = help: make `Node` conform to `Eq`
+14 |     print(Wrap.Has(Node(d: 1)) == Wrap.Has(Node(d: 1)))
+   |           ^^^^^^^^^^^^^^^^^^^^ this has type `Wrap<Node>`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0159

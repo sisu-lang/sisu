@@ -32,6 +32,7 @@ use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PhiValue, PointerValue,
 };
 
+use super::abi::RC_FAULT_RELEASE;
 use super::layout::{HeapBlock, Niche, Storage, is_nonnull_counted, next_niche, three_words};
 use super::rc::{Helper, param};
 use super::structs::StructLayout;
@@ -40,7 +41,7 @@ use crate::mir::{Place, Projection};
 use crate::tir::{
     Enum, EnumId, Inline, LocalId, Payload, Struct, StructId, Type, TypeArgs, TypeKind, held_inline,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// An enum's LLVM types.
 pub(super) struct EnumLayout<'ctx> {
@@ -1087,12 +1088,13 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             | Helper::Trim
             | Helper::Concat
             | Helper::Words
-            | Helper::Fill => {
+            | Helper::Fill
+            | Helper::Pop => {
                 unreachable!(
                     "`helper` should queue for an enum or a struct only a helper that `define_inline_helper` defines"
                 )
             }
-            Helper::Show(_) | Helper::ShowComponent(_) => {
+            Helper::Show | Helper::ShowComponent => {
                 unreachable!("`define_helpers` should define every `show` helper itself")
             }
         }
@@ -1417,6 +1419,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .expect(POSITIONED)
             .into_pointer_value();
         let count = self.load_count(boxed, "count");
+        self.check_loaded_count(count, RC_FAULT_RELEASE);
         let one = self.int_compare(
             IntPredicate::EQ,
             count,
@@ -1460,13 +1463,22 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             out: vec![None],
         };
         for (token, place) in tokens {
-            let Some((&Projection::Payload { variant, field }, outer)) =
-                place.projections.split_last()
-            else {
-                unreachable!("lowering should make a token only of a payload field")
+            let slot = match place.projections.split_last() {
+                Some((&Projection::Payload { variant, field }, outer)) => {
+                    let (parent, ty, _) = self.unboxed_at(scrutinee, outer, &unboxed);
+                    self.field_slot(parent, Inline::Enum(enum_of(ty)), variant, field)
+                }
+                Some((&Projection::Some, _)) => {
+                    self.unboxed_at(scrutinee, &place.projections, &unboxed).0
+                }
+                Some((
+                    Projection::Index { .. } | Projection::StructField { .. } | Projection::Box,
+                    _,
+                ))
+                | None => {
+                    unreachable!("lowering should make a token only of a payload or optional")
+                }
             };
-            let (parent, ty, _) = self.unboxed_at(scrutinee, outer, &unboxed);
-            let slot = self.field_slot(parent, Inline::Enum(enum_of(ty)), variant, field);
             let inner = self.types[token.0];
             let value_ty = self
                 .llvm_type(inner)
@@ -1484,7 +1496,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                 .basic()
                 .expect("`unbox` should return a pointer, as `helper` declares it");
             self.store(self.slot(*token).0, boxed);
-            unboxed.insert(&place.projections, out);
+            unboxed.insert(&place.projections, out, inner);
         }
         // Each rest's address, and whether each value keeps a rest.
         let mut kept = vec![false; unboxed.out.len()];
@@ -1498,11 +1510,32 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         for (binding, place) in bindings {
             let (address, _, value) = self.unboxed_at(scrutinee, &place.projections, &unboxed);
             let (slot, ty) = self.slot(*binding);
-            let moved = self.load_live_place(self.types[binding.0], address, "moved", None);
+            let binding_ty = self.types[binding.0];
+            let boxed_opt = matches!(binding_ty.kind(), TypeKind::Optional(..)) && {
+                let mut outer = place.projections.as_slice();
+                while let Some((Projection::Some, rest_proj)) = outer.split_last() {
+                    outer = rest_proj;
+                }
+                outer.split_last().is_some_and(|(last, parent_proj)| {
+                    if let &Projection::Payload { variant, field } = last {
+                        let (_, parent_ty, _) = self.unboxed_at(scrutinee, parent_proj, &unboxed);
+                        let id = enum_of(parent_ty);
+                        self.program.enums[id.0].variants[variant].fields[field].boxed
+                    } else {
+                        false
+                    }
+                })
+            };
+            let moved = if boxed_opt {
+                self.take_boxed(address, binding_ty)
+            } else {
+                let loaded = self.load_live_place(binding_ty, address, "moved", None);
+                if kept[value] {
+                    self.store_zero(address, ty);
+                }
+                loaded
+            };
             self.store(slot, moved);
-            if kept[value] {
-                self.store_zero(address, ty);
-            }
         }
         for (address, ty) in rest {
             self.release_at(address, ty);
@@ -1525,24 +1558,35 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
     ) -> (PointerValue<'ctx>, Type, usize) {
         let (mut address, _) = self.slot(scrutinee);
         let mut ty = self.types[scrutinee.0];
+        let mut boxed = false;
         let mut node = Some(0);
         let mut value = 0;
-        for projection in projections {
-            // A `some` here is inline: the box of a boxed `F?` is never taken apart.
-            let &Projection::Payload { variant, field } = projection else {
-                (address, ty, _) = self.some_place(address, ty, false);
+        let mut i = 0;
+        while i < projections.len() {
+            let Projection::Payload { variant, field } = projections[i] else {
+                (address, ty, boxed) = self.some_place(address, ty, boxed);
+                i += 1;
                 continue;
             };
             let id = enum_of(ty);
-            ty = self.program.enums[id.0].variants[variant].fields[field].ty;
+            let payload = &self.program.enums[id.0].variants[variant].fields[field];
+            ty = payload.ty;
+            boxed = payload.boxed;
             node = node.and_then(|node| unboxed.child(node, variant, field));
-            address = match node.and_then(|node| Some((node, unboxed.out[node]?))) {
-                Some((node, out)) => {
-                    value = node;
-                    out
+            if let Some((n, (out, out_ty))) = node.and_then(|n| Some((n, unboxed.out[n]?))) {
+                value = n;
+                address = out;
+                ty = out_ty;
+                boxed = false;
+                i += 1;
+                // Skip `Some` projections already peeled when unboxing this token.
+                while i < projections.len() && matches!(projections[i], Projection::Some) {
+                    i += 1;
                 }
-                None => self.field_slot(address, Inline::Enum(id), variant, field),
-            };
+            } else {
+                address = self.field_slot(address, Inline::Enum(id), variant, field);
+                i += 1;
+            }
         }
         (address, ty, value)
     }
@@ -1828,7 +1872,8 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             popped,
         };
         let mut resumes = Vec::new();
-        for (&id, &start) in eq.members.iter().zip(&starts) {
+        let no_eq = self.eq_unreachable_members(&eq.members);
+        for (member_at, (&id, &start)) in eq.members.iter().zip(&starts).enumerate() {
             self.builder.position_at_end(start);
             let a = current[1].as_basic_value().into_pointer_value();
             let b = current[2].as_basic_value().into_pointer_value();
@@ -1838,6 +1883,10 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                 let borrowed = &self.mir.functions[method.0].borrowed;
                 let same = self.call_written_eq(method, ty, [a, b], borrowed);
                 self.branch_on(same, pop, unequal);
+                continue;
+            }
+            if no_eq[member_at] {
+                self.builder.build_unreachable().expect(POSITIONED);
                 continue;
             }
             let tag = self.variant_tag(id, a);
@@ -1864,6 +1913,82 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .map(|(index, &at)| (super::int_const(self.context.i32_type(), index + 1), at));
         let resume = popped[0].as_basic_value().into_int_value();
         self.switch(resume, default, cases);
+    }
+
+    /// Marks each member of `members` that cannot be compared structurally because it reaches an
+    /// `any` value without passing through a written `eq`. Such a member is unreachable in
+    /// `eq_component`: a written `eq` stops the walk before it.
+    fn eq_unreachable_members(&self, members: &[Inline]) -> Vec<bool> {
+        let mut visited = FxHashSet::default();
+        let mut pending = Vec::new();
+        for &id in members {
+            let ty = type_of(id);
+            if visited.insert(ty) {
+                pending.push(ty);
+            }
+        }
+        let mut rev: FxHashMap<Type, Vec<Type>> = FxHashMap::default();
+        let mut bad = FxHashSet::default();
+        let mut bad_queue = Vec::new();
+        while let Some(ty) = pending.pop() {
+            match ty.kind() {
+                TypeKind::Any(..) => {
+                    bad.insert(ty);
+                    bad_queue.push(ty);
+                }
+                TypeKind::Enum(..) | TypeKind::Struct(..) if self.written_eq(ty).is_some() => {}
+                TypeKind::Enum(..) | TypeKind::Struct(..) => {
+                    let id = ty
+                        .inline_type()
+                        .expect("an enum or struct should have an inline id");
+                    let variants = match id {
+                        Inline::Enum(e) => self.program.enums[e.0].variants.len(),
+                        Inline::Struct(_) => 1,
+                    };
+                    for variant in 0..variants {
+                        for payload in self.fields_of(id, variant) {
+                            let child = payload.ty;
+                            rev.entry(child).or_default().push(ty);
+                            if visited.insert(child) {
+                                pending.push(child);
+                            }
+                        }
+                    }
+                }
+                TypeKind::Optional(child) | TypeKind::Array(child) => {
+                    rev.entry(child).or_default().push(ty);
+                    if visited.insert(child) {
+                        pending.push(child);
+                    }
+                }
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never => {}
+                TypeKind::Param(..) | TypeKind::Assoc(..) => {
+                    unreachable!("only concrete types reach codegen")
+                }
+                TypeKind::Infer(..) => {
+                    unreachable!("the checker's write_back should leave no inference variable")
+                }
+            }
+        }
+        while let Some(cur) = bad_queue.pop() {
+            if let Some(parents) = rev.get(&cur) {
+                for &parent in parents {
+                    if bad.insert(parent) {
+                        bad_queue.push(parent);
+                    }
+                }
+            }
+        }
+        members
+            .iter()
+            .map(|&id| bad.contains(&type_of(id)))
+            .collect()
     }
 
     /// Whether payload field `payload` of the enum or struct `id` is a link: a box, or an inline
@@ -2324,8 +2449,8 @@ pub(super) struct Pending<'ctx> {
 /// node and the payload projection that reaches it.
 struct Unboxed<'ctx> {
     child: FxHashMap<(usize, usize, usize), usize>,
-    /// The slot each node's token's box went to, for a node that is a token's place.
-    out: Vec<Option<PointerValue<'ctx>>>,
+    /// The slot and unboxed type for each node that is a token's place.
+    out: Vec<Option<(PointerValue<'ctx>, Type)>>,
 }
 
 impl<'ctx> Unboxed<'ctx> {
@@ -2335,8 +2460,8 @@ impl<'ctx> Unboxed<'ctx> {
         self.child.get(&(node, variant, field)).copied()
     }
 
-    /// Records that the box at `projections`, a token's place, went to `out`.
-    fn insert(&mut self, projections: &[Projection], out: PointerValue<'ctx>) {
+    /// Records that the box at `projections`, a token's place, went to `out` with type `ty`.
+    fn insert(&mut self, projections: &[Projection], out: PointerValue<'ctx>, ty: Type) {
         let mut node = 0;
         for projection in projections {
             // An inline `some` stays at its optional's node.
@@ -2351,6 +2476,6 @@ impl<'ctx> Unboxed<'ctx> {
                 self.out.push(None);
             }
         }
-        self.out[node] = Some(out);
+        self.out[node] = Some((out, ty));
     }
 }

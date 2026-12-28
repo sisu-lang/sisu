@@ -5,12 +5,12 @@ use std::fmt::Write as _;
 
 use super::*;
 
-/// The interfaces and classes that the rows name. A row's program follows it, so a position in a
+/// The interfaces and structs that the rows name. A row's program follows it, so a position in a
 /// row is counted from the end of this text: `lines` gives the number of its lines.
-const DECLS: &str = "interface Shape {\n    fn area(self) -> f64\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Solid: Named {\n    fn volume(self) -> f64\n}\ninterface Convert<T> {\n    fn convert(self) -> T\n}\ninterface Observer: AnyObject {\n    fn notify(self, event: string)\n}\nclass Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nclass Rect: Shape {\n    w: f64\n    fn area(self) -> f64 { self.w }\n}\nclass Cube: Solid {\n    s: f64\n    fn name(self) -> string { \"cube\" }\n    fn volume(self) -> f64 { self.s }\n}\nclass Kelvin {\n    k: f64\n}\nclass Celsius: Convert<Kelvin> {\n    c: f64\n    fn convert(self) -> Kelvin { Kelvin(k: self.c) }\n}\nclass Button: Observer {\n    fn notify(self, event: string) {}\n}\n";
+const DECLS: &str = "interface Shape {\n    fn area(self) -> f64\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Solid: Named {\n    fn volume(self) -> f64\n}\ninterface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nstruct Rect: Shape {\n    w: f64\n    fn area(self) -> f64 { self.w }\n}\nstruct Cube: Solid {\n    s: f64\n    fn name(self) -> string { \"cube\" }\n    fn volume(self) -> f64 { self.s }\n}\nstruct Kelvin {\n    k: f64\n}\nstruct Celsius: Convert<Kelvin> {\n    c: f64\n    fn convert(self) -> Kelvin { Kelvin(k: self.c) }\n}\n";
 
 /// The number of lines of `DECLS`.
-const LINES: usize = 38;
+const LINES: usize = 32;
 
 /// `codes` for a row after `DECLS`, whose lines start at line 1.
 fn codes_after(row: &str, src: &str, expected: &[(Code, (usize, usize))]) {
@@ -60,7 +60,7 @@ fn any_values_should_check_clean_where_a_value_converts() {
         ),
         (
             "a field initializer",
-            "class Holder {\n    s: any Shape\n}\nfn main() {\n    let h = Holder(s: Circle(r: 1.0))\n}",
+            "struct Holder {\n    s: any Shape\n}\nfn main() {\n    let h = Holder(s: Circle(r: 1.0))\n}",
         ),
         (
             "an assignment",
@@ -83,10 +83,6 @@ fn any_values_should_check_clean_where_a_value_converts() {
             "fn total<T: Shape>(xs: [T]) -> f64 { 0.0 }\nfn main() {\n    let xs: [any Shape] = [Circle(r: 1.0)]\n    let t = total(xs)\n}",
         ),
         (
-            "two interface values of a class-only interface for `AnyObject`",
-            "fn same<T: AnyObject>(a: T, b: T) -> bool { a is b }\nfn main() {\n    let a: any Observer = Button()\n    let b: any Observer = Button()\n    let t = same(a, b)\n}",
-        ),
-        (
             "a call and an interpolation on an interface value",
             "fn main() {\n    let s: any Shape = Circle(r: 1.0)\n    let a = s.area()\n    let t = \"{s}\"\n}",
         ),
@@ -95,12 +91,8 @@ fn any_values_should_check_clean_where_a_value_converts() {
             "fn main() {\n    let c: any Convert<Kelvin> = Celsius(c: 1.0)\n    let k = c.convert()\n}",
         ),
         (
-            "`is` on two interface values, and on an interface value and an object",
-            "fn main() {\n    let a: any Observer = Button()\n    let b: any Observer = Button()\n    let t = a is b\n    let button = Button()\n    let u = a is button\n    let v = button is a\n}",
-        ),
-        (
-            "an interface value in a generic class",
-            "class Stack<T> {\n    items: [T]\n}\nfn main() {\n    let s: Stack<any Shape> = Stack(items: [])\n}",
+            "an interface value in a generic struct",
+            "struct Stack<T> {\n    items: [T]\n}\nfn main() {\n    let s: Stack<any Shape> = Stack(items: [])\n}",
         ),
         (
             "an alias of an array of interface values",
@@ -112,7 +104,7 @@ fn any_values_should_check_clean_where_a_value_converts() {
         ),
         (
             "a result of a bounded parameter that the interface value lacks",
-            "class Point: Eq, Shape {\n    x: f64\n    fn eq(self, other: Self) -> bool { self.x == other.x }\n    fn area(self) -> f64 { self.x }\n}\nfn keep<T: Eq>(x: T) -> T { x }\nfn main() {\n    let p = Point(x: 1.0)\n    let s: any Shape = keep(p)\n}",
+            "struct Point: Eq, Shape {\n    x: f64\n    fn eq(self, other: Self) -> bool { self.x == other.x }\n    fn area(self) -> f64 { self.x }\n}\nfn keep<T: Eq>(x: T) -> T { x }\nfn main() {\n    let p = Point(x: 1.0)\n    let s: any Shape = keep(p)\n}",
         ),
         (
             "a result of inference that converts to an optional interface value",
@@ -179,7 +171,7 @@ fn any_values_should_check_clean_where_a_value_converts() {
 /// `Self` beside the receiver cannot be `any`: one report where `any` is written, at the interface.
 #[test]
 fn interfaces_should_not_be_any_when_a_requirement_needs_the_type() {
-    let items = "interface Mapper {\n    fn map<U>(self, u: U) -> U\n}\ninterface Holds {\n    type Item\n}\ninterface Dup {\n    fn dup(self) -> Self\n}\ninterface Dups {\n    fn dups(self) -> [Self]\n}\ninterface Sorted: Ord {}\ninterface Deep: Sorted {}\ninterface Opt {\n    fn opt(self) -> Self?\n}\ninterface Many {\n    fn many(self, xs: [Self])\n}\nclass Cell<T> {\n    v: T\n}\ninterface Wrap {\n    fn wrap(self) -> Cell<Self>\n}\nenum Pick<T> {\n    One(T)\n    Nil\n}\ninterface Choose {\n    fn choose(self) -> Pick<Self>\n}\ninterface Back {\n    fn back(self) -> any Convert<Self>\n}\n";
+    let items = "interface Mapper {\n    fn map<U>(self, u: U) -> U\n}\ninterface Holds {\n    type Item\n}\ninterface Dup {\n    fn dup(self) -> Self\n}\ninterface Dups {\n    fn dups(self) -> [Self]\n}\ninterface Sorted: Ord {}\ninterface Deep: Sorted {}\ninterface Opt {\n    fn opt(self) -> Self?\n}\ninterface Many {\n    fn many(self, xs: [Self])\n}\nstruct Cell<T> {\n    v: T\n}\ninterface Wrap {\n    fn wrap(self) -> Cell<Self>\n}\nenum Pick<T> {\n    One(T)\n    Nil\n}\ninterface Choose {\n    fn choose(self) -> Pick<Self>\n}\ninterface Back {\n    fn back(self) -> any Convert<Self>\n}\n";
     // `let` is the second line of `main`, after `items`.
     let line = items.lines().count() + 2;
     for (row, ty) in [
@@ -209,16 +201,8 @@ fn interfaces_should_not_be_any_when_a_requirement_needs_the_type() {
             "fn main() {\n    let x: any Display = Circle(r: 1.0)\n}",
         ),
         (
-            "`AnyObject`",
-            "fn main() {\n    let x: any AnyObject = Button()\n}",
-        ),
-        (
             "a generic interface with its arguments",
             "fn main() {\n    let x: any Convert<Kelvin> = Celsius(c: 1.0)\n}",
-        ),
-        (
-            "a class-only interface",
-            "fn main() {\n    let x: any Observer = Button()\n}",
         ),
     ] {
         clean_row(row, &format!("{DECLS}{src}"));
@@ -364,28 +348,6 @@ fn a_value_should_convert_to_any_only_where_it_conforms() {
     ]);
 }
 
-/// `[v; n]` shares one object, so a fill of an object or an interface value is `SameObject`.
-#[test]
-fn an_array_fill_of_an_object_should_be_reported_for_a_class_or_an_interface_value() {
-    rows_after(&[
-        (
-            "an array fill of an object, which stays the same object",
-            "fn main() {\n    let c = Circle(r: 1.0)\n    let xs: [any Shape] = [c; 3]\n}",
-            vec![(Code::SameObject, (3, 28))],
-        ),
-        (
-            "an array fill of an interface value that may hold an object",
-            "fn f(s: any Shape) {\n    let xs = [s; 3]\n}\nfn main() {}",
-            vec![(Code::SameObject, (2, 15))],
-        ),
-        (
-            "an array fill of an interface value that holds an object",
-            "fn f(s: any Observer) {\n    let xs = [s; 3]\n}\nfn main() {}",
-            vec![(Code::SameObject, (2, 15))],
-        ),
-    ]);
-}
-
 /// An interface value has no `==` and no `<`.
 #[test]
 fn an_interface_value_should_have_no_equality_or_order() {
@@ -396,31 +358,9 @@ fn an_interface_value_should_have_no_equality_or_order() {
             vec![(Code::NoOperator, (2, 13))],
         ),
         (
-            "`==` on an interface value of a class-only interface",
-            "fn f(a: any Observer, b: any Observer) {\n    let x = a == b\n}\nfn main() {}",
-            vec![(Code::NoOperator, (2, 13))],
-        ),
-        (
             "`<` on an interface value",
             "fn f(a: any Shape, b: any Shape) {\n    let x = a < b\n}\nfn main() {}",
             vec![(Code::NoOperator, (2, 13))],
-        ),
-    ]);
-}
-
-/// `is` takes objects, or interface values whose interface has `AnyObject`.
-#[test]
-fn is_should_need_interface_values_that_hold_objects() {
-    rows_after(&[
-        (
-            "`is` on an interface value that may hold anything",
-            "fn f(a: any Shape, b: any Shape) {\n    let x = a is b\n}\nfn main() {}",
-            vec![(Code::IsNeedsObjects, (2, 13))],
-        ),
-        (
-            "`is` on an interface value of the prelude",
-            "fn f(a: any Display, b: any Display) {\n    let x = a is b\n}\nfn main() {}",
-            vec![(Code::IsNeedsObjects, (2, 13))],
         ),
     ]);
 }
@@ -475,17 +415,13 @@ fn a_call_should_open_at_an_any_context_that_its_arguments_convert_to() {
     clean(&format!(
         "{DECLS}fn make<T>(x: T?) -> T? {{ x }}\nfn main() {{\n    let s: (any Shape)? = make(None)\n}}"
     ));
-    // `keep` converts nothing for an interface value: its `T` is the interface value already.
-    clean(&format!(
-        "{DECLS}fn keep<T: Observer>(x: T) -> any Observer {{ x }}\nfn main() {{\n    let a: any Observer = Button()\n    let b = keep(a)\n}}"
-    ));
 }
 
 /// A conversion to `any I` reaches the methods of the table of the converted type, so a cycle of
 /// instantiations through one is found where the conversion is.
 #[test]
 fn a_conversion_should_close_an_instantiation_cycle() {
-    let run = "interface Run {\n    fn run(self)\n}\nclass Box<T> {\n    value: T\n}\n";
+    let run = "interface Run {\n    fn run(self)\n}\nstruct Box<T> {\n    value: T\n}\n";
     codes_after(
         "a conversion of a deeper box inside the method",
         &format!(
@@ -573,7 +509,10 @@ fn a_written_any_type_should_make_the_program_go_through_mono() {
         ("a local", "fn main() {\n    let o: (any Shape)? = None\n}"),
         ("an array", "fn main() {\n    let xs: [any Shape] = []\n}"),
         ("a parameter", "fn f(s: any Shape) {}\nfn main() {}"),
-        ("a field", "class H {\n    s: (any Shape)?\n}\nfn main() {}"),
+        (
+            "a field",
+            "struct H {\n    s: (any Shape)?\n}\nfn main() {}",
+        ),
         ("a payload", "enum E {\n    A(any Shape)\n}\nfn main() {}"),
         (
             "an alias",
@@ -1084,8 +1023,8 @@ fn an_interface_value_should_be_named_as_one_where_an_interface_belongs() {
         ),
         (
             "an interface that a class meets",
-            "class Sq: any Shape {\n    s: f64\n    fn area(self) -> f64 { self.s }\n}\nfn main() {}",
-            vec![(Code::NotAnInterface, (1, 11))],
+            "struct Sq: any Shape {\n    s: f64\n    fn area(self) -> f64 { self.s }\n}\nfn main() {}",
+            vec![(Code::NotAnInterface, (1, 12))],
         ),
         (
             "an interface that an interface inherits",
@@ -1166,7 +1105,7 @@ fn a_join_should_not_depend_on_the_order_of_its_members() {
         ),
     ];
     // `Tag` conforms to `Named` only, so it does not convert to `x`, an `any Solid`.
-    let tag = "class Tag: Named {\n    fn name(self) -> string { \"tag\" }\n}\n";
+    let tag = "struct Tag: Named {\n    fn name(self) -> string { \"tag\" }\n}\n";
     for (site, shape) in sites {
         for (members, ann, read, skip) in sets {
             if skip.contains(&site) {
@@ -1199,7 +1138,7 @@ fn a_join_should_not_depend_on_the_order_of_its_members() {
 /// fixed.
 #[test]
 fn a_branch_should_steer_the_inference_of_the_branches_after_it() {
-    let decls = "class G<T> {\n    x: T\n}\nfn mk<T>(v: T) -> G<T> { G(x: v) }\n";
+    let decls = "struct G<T> {\n    x: T\n}\nfn mk<T>(v: T) -> G<T> { G(x: v) }\n";
     for (row, join) in [
         ("an `if`", "if c { G(x: u) } else { G(x: 1) }"),
         (
@@ -2052,7 +1991,7 @@ fn a_some_beside_an_any_should_build_only_when_its_argument_is_not_optional() {
 const OPTIONAL_LOCALS: &str = "fn main() {\n    let c = true\n    let d: any Display = 1\n    let o: (any Display)? = Some(d)\n    let x: i64? = Some(5)\n    let y: i64? = None\n    let cx: Circle? = Some(Circle(r: 1.0))\n";
 
 /// The declarations after `main` in the rows of an optional and a bare `any` type.
-const OPTIONAL_DECLS: &str = "fn pick<T>(a: T, b: T) -> T { b }\nclass P<T> {\n    a: T\n    b: T\n}\nenum Cs<T> {\n    Two(T, T)\n}\nfn wrap<T: Display>(v: T) -> any Display { v }\nfn show(v: any Display) {}\nclass B {\n    v: any Display\n}\n";
+const OPTIONAL_DECLS: &str = "fn pick<T>(a: T, b: T) -> T { b }\nstruct P<T> {\n    a: T\n    b: T\n}\nenum Cs<T> {\n    Two(T, T)\n}\nfn wrap<T: Display>(v: T) -> any Display { v }\nfn show(v: any Display) {}\nstruct B {\n    v: any Display\n}\n";
 
 /// An optional never converts to a bare `any I`, whether a type is written or a generic call
 /// infers it from an earlier argument: each place reports it at the optional. A `Some` of a
@@ -2278,7 +2217,7 @@ const WITH_CS: &str =
 const WITH_X: &str = "fn main() {\n    let _x: any Sh = En.A\n";
 
 /// The interfaces and classes of issue 377, then `main` up to line 17.
-const NAMED: &str = "interface Named {\n    fn name(self) -> string\n}\n\nclass Dog: Named {\n    fn name(self) -> string { \"dog\" }\n}\n\nclass Cat: Named {\n    fn name(self) -> string { \"cat\" }\n}\n\nfn show(n: any Named) -> string { n.name() }\n\nfn main() {\n    let c = true\n    let n: any Named = Cat()\n";
+const NAMED: &str = "interface Named {\n    fn name(self) -> string\n}\n\nstruct Dog: Named {\n    fn name(self) -> string { \"dog\" }\n}\n\nstruct Cat: Named {\n    fn name(self) -> string { \"cat\" }\n}\n\nfn show(n: any Named) -> string { n.name() }\n\nfn main() {\n    let c = true\n    let n: any Named = Cat()\n";
 
 /// The rows of `a_conversion_that_fails_should_label_where_its_any_type_comes_from`, from the
 /// rows of one place each: the `any` type is declared, a parameter, a return, a field, a payload,
@@ -2335,10 +2274,10 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "a field",
             sh(&format!(
-                "class P {{ s: any Sh }}\n{WITH_X}    let _p = P(s: 1)\n}}"
+                "struct P {{ s: any Sh }}\n{WITH_X}    let _p = P(s: 1)\n}}"
             )),
             (7, 19, "1"),
-            vec![(4, 14, "any Sh")],
+            vec![(4, 15, "any Sh")],
         ),
         (
             "a payload",
@@ -2463,7 +2402,7 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "a loop that gives a `Some` of an object",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = loop {{ if c {{ break s }}; break Some(D()) }}\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = loop {{ if c {{ break s }}; break Some(D()) }}\n}}"
             )),
             (9, 14, "loop"),
             vec![(9, 34, "s"), (9, 50, "D()")],
@@ -2471,7 +2410,7 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "an array join of a `Some` of an object",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = [s, Some(D())]\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = [s, Some(D())]\n}}"
             )),
             (9, 14, "["),
             vec![(9, 15, "s"), (9, 23, "D()")],
@@ -2479,7 +2418,7 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "an `else if` chain whose seed gives the type",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = if c {{ s }} else if c {{ D() }} else {{ 1 }}\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = if c {{ s }} else if c {{ D() }} else {{ 1 }}\n}}"
             )),
             (9, 14, "if"),
             vec![(9, 21, "s"), (9, 37, "D()"), (9, 50, "1")],
@@ -2487,21 +2426,21 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "a loop whose later break gives the type",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = loop {{ if c {{ break D() }}; break s }}\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = loop {{ if c {{ break D() }}; break s }}\n}}"
             )),
             (9, 14, "loop"),
             vec![(9, 34, "D()"), (9, 47, "s")],
         ),
         (
             "an array whose wider `any` value comes first",
-            "interface Sh { fn n(self) -> i64 }\ninterface Wi: Sh {}\nenum En: Wi, Sh { A\n    fn n(self) -> i64 { 1 } }\nclass D {}\nfn main() {\n    let w: any Wi = En.A\n    let s: any Sh = En.A\n    let _a = [w, s, D()]\n}".to_string(),
+            "interface Sh { fn n(self) -> i64 }\ninterface Wi: Sh {}\nenum En: Wi, Sh { A\n    fn n(self) -> i64 { 1 } }\nstruct D {}\nfn main() {\n    let w: any Wi = En.A\n    let s: any Sh = En.A\n    let _a = [w, s, D()]\n}".to_string(),
             (9, 14, "["),
             vec![(9, 15, "w"), (9, 18, "s"), (9, 21, "D()")],
         ),
         (
             "a loop that the sibling of an `if` hints",
             sh(&format!(
-                "class D {{}}\nclass K: Sh {{ fn n(self) -> i64 {{ 1 }} }}\n{WITH_CS}    let _a = if c {{ s }} else {{ loop {{ if c {{ break D() }}; break K() }} }}\n}}"
+                "struct D {{}}\nstruct K: Sh {{ fn n(self) -> i64 {{ 1 }} }}\n{WITH_CS}    let _a = if c {{ s }} else {{ loop {{ if c {{ break D() }}; break K() }} }}\n}}"
             )),
             (10, 14, "if"),
             vec![(10, 21, "s"), (10, 52, "D()"), (10, 65, "K()")],
@@ -2509,7 +2448,7 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "a loop that a sibling of the same type hints",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = if c {{ s }} else {{ loop {{ if c {{ break s }}; break D() }} }}\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = if c {{ s }} else {{ loop {{ if c {{ break s }}; break D() }} }}\n}}"
             )),
             (9, 14, "if"),
             vec![(9, 21, "s"), (9, 52, "s"), (9, 63, "D()")],
@@ -2517,7 +2456,7 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "a branch that a sibling of the same type hints",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = [s, if c {{ s }} else {{ D() }}]\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = [s, if c {{ s }} else {{ D() }}]\n}}"
             )),
             (9, 14, "["),
             vec![(9, 15, "s"), (9, 25, "s"), (9, 36, "D()")],
@@ -2525,7 +2464,7 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "a match arm that a sibling of the same type hints",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = [s, match c {{ true => s; false => D() }}]\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = [s, match c {{ true => s; false => D() }}]\n}}"
             )),
             (9, 14, "["),
             vec![(9, 15, "s"), (9, 36, "s"), (9, 48, "D()")],
@@ -2533,7 +2472,7 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "two branches of one type, the nearer one gives it",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = if c {{ s }} else if c {{ s }} else {{ D() }}\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = if c {{ s }} else if c {{ s }} else {{ D() }}\n}}"
             )),
             (9, 14, "if"),
             vec![(9, 21, "s"), (9, 37, "s"), (9, 48, "D()")],
@@ -2541,7 +2480,7 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "two elements of one type, the first gives it",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = [s, s, D()]\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = [s, s, D()]\n}}"
             )),
             (9, 14, "["),
             vec![(9, 15, "s"), (9, 18, "s"), (9, 21, "D()")],
@@ -2549,26 +2488,26 @@ fn label_rows() -> Vec<LabelRow<'static>> {
         (
             "an array in a branch beside an array of an `any` value",
             sh(&format!(
-                "class D {{}}\n{WITH_CS}    let _a = if c {{ [s] }} else {{ [1] }}\n}}"
+                "struct D {{}}\n{WITH_CS}    let _a = if c {{ [s] }} else {{ [1] }}\n}}"
             )),
             (9, 14, "if"),
             vec![(9, 22, "s"), (9, 35, "1")],
         ),
         (
             "a generic payload, which has no label as its twin has none",
-            sh("class Bx<T> { v: T }\nfn main() {\n    let _x: any Sh = En.A\n    let _b: Bx<any Sh> = Bx(v: 1)\n}"),
+            sh("struct Bx<T> { v: T }\nfn main() {\n    let _x: any Sh = En.A\n    let _b: Bx<any Sh> = Bx(v: 1)\n}"),
             (7, 32, "1"),
             vec![],
         ),
         (
             "the first let of an array type in issue 645",
-            "interface Sh {}\nclass C {}\nfn main() {\n    let _x: [any Sh] = [1]\n}".to_string(),
+            "interface Sh {}\nstruct C {}\nfn main() {\n    let _x: [any Sh] = [1]\n}".to_string(),
             (4, 25, "1"),
             vec![(4, 13, "[any Sh]")],
         ),
         (
             "the second let of an array type in issue 645",
-            "interface Sh {}\nclass C {}\nclass K: Sh {}\nfn main() {\n    let _x: [any Sh] = [K()]\n    let _y: [any Sh] = [C()]\n}".to_string(),
+            "interface Sh {}\nstruct C {}\nstruct K: Sh {}\nfn main() {\n    let _x: [any Sh] = [K()]\n    let _y: [any Sh] = [C()]\n}".to_string(),
             (6, 25, "C()"),
             vec![(6, 13, "[any Sh]")],
         ),

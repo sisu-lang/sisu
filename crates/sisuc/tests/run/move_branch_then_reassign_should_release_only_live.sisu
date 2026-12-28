@@ -1,0 +1,27 @@
+// GIVEN a mutable move-only `File` local moved in only one branch and then reassigned
+// WHEN `main` calls the helper with both `true` and `false`
+// THEN the old value is released only when live with no leak or double-free
+// o2-calls: main run_case 2
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+fn open(n: i64) -> File { File(name: "name-{n}") }
+fn g(move f: File) { print(f.close()) } // 6 on flag=true
+
+fn run_case(flag: bool, a: i64, b: i64) {
+    let mut c = open(a)
+    if flag {
+        g(move c)
+    }
+    c = open(b)
+    print(c.size()) // 7 on flag=true, 9 on flag=false
+}
+
+fn main() {
+    run_case(true, 1, 22)
+    run_case(false, 333, 4444)
+}

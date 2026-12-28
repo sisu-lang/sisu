@@ -1,25 +1,18 @@
+// GIVEN a type holding `struct NoEq { d: any Display }` where `Eq` is required
+// WHEN `sisu check` runs on it
+// THEN it reports `E0154`
 interface Seq {
     type Item
     fn first(self) -> Item
 }
 
-class Pair<A> {
+struct Pair<A> {
     a: A
 }
 
 extend<A: Eq> Pair<A>: Eq {
     fn eq(self, other: Pair<A>) -> bool {
         self.a == other.a
-    }
-}
-
-class Held<A> {
-    a: A
-}
-
-extend<A: AnyObject> Held<A>: Eq {
-    fn eq(self, other: Held<A>) -> bool {
-        self.a is other.a
     }
 }
 
@@ -32,10 +25,6 @@ fn shown<T: Display>(x: Pair<T>) -> bool {
 }
 
 fn item<S: Seq>(x: Pair<S.Item>) -> bool {
-    [x].contains(x)
-}
-
-fn held<T>(x: Held<T>) -> bool {
     [x].contains(x)
 }
 

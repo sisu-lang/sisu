@@ -42,7 +42,6 @@ use rustc_hash::FxHashMap;
 
 use super::certify::{self, Effect};
 use super::{Function, LocalId, Operand, Place, Projection, Rvalue, Statement};
-use crate::tir::TypeKind;
 
 /// What one statement is to the pass.
 enum Kind<'a> {
@@ -243,7 +242,7 @@ fn pairs(function: &Function) -> (Vec<(usize, Vec<Option<Rewrite>>)>, Vec<(Local
 /// Condition 2: whether `member`, its candidate's last member when `current`, may have
 /// `effect` in a statement of `kind` and its candidate stay a pair.
 fn allowed(
-    function: &Function,
+    _function: &Function,
     kind: &Kind<'_>,
     open: &FxHashMap<LocalId, usize>,
     member: LocalId,
@@ -252,12 +251,12 @@ fn allowed(
 ) -> bool {
     match effect {
         Effect::Read | Effect::ReadInPlace => true,
-        Effect::Write => matches!(function.locals[member.0].ty.kind(), TypeKind::Class(..)),
         Effect::Consume => {
             current && matches!(*kind, Kind::Step(u, m) if m == member && !open.contains_key(&u))
         }
         Effect::Release => current,
-        Effect::ReadConsumed
+        Effect::Write
+        | Effect::ReadConsumed
         | Effect::ScopeRelease
         | Effect::Assign
         | Effect::AssignBorrowed
@@ -287,8 +286,10 @@ fn kind<'a>(function: &Function, stmt: &'a Statement) -> Kind<'a> {
         Statement::Release(local) | Statement::Free(local) => Kind::Release(*local),
         Statement::Assign { .. }
         | Statement::Take { .. }
+        | Statement::MoveOut { .. }
         | Statement::Store { .. }
         | Statement::Push { .. }
+        | Statement::Pop { .. }
         | Statement::ScopeRelease(_)
         | Statement::MakeUnique { .. }
         | Statement::Check(_)
@@ -352,7 +353,6 @@ fn borrowed(stmt: Statement) -> Statement {
                 | Rvalue::DynCall { .. }
                 | Rvalue::ToAny(_)
                 | Rvalue::Trim(_)
-                | Rvalue::New { .. }
                 | Rvalue::Struct { .. }
                 | Rvalue::Variant { .. }
                 | Rvalue::ArrayLit(_)
@@ -376,7 +376,6 @@ fn borrowed(stmt: Statement) -> Statement {
                 | Rvalue::Binary { .. }
                 | Rvalue::Compare { .. }
                 | Rvalue::Equal { .. }
-                | Rvalue::Is { .. }
                 | Rvalue::Print { .. }
                 | Rvalue::Dbg { .. } => {
                     panic!("a pair's step should be a copy, a move or a slice")
@@ -388,8 +387,10 @@ fn borrowed(stmt: Statement) -> Statement {
             }
         }
         Statement::Take { .. }
+        | Statement::MoveOut { .. }
         | Statement::Store { .. }
         | Statement::Push { .. }
+        | Statement::Pop { .. }
         | Statement::Release(_)
         | Statement::ScopeRelease(_)
         | Statement::MakeUnique { .. }

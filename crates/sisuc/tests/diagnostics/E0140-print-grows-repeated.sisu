@@ -1,9 +1,12 @@
-class Triple<A, B, C> {
+// GIVEN a generic type whose `Display` instantiation grows without bound
+// WHEN `sisu check` runs on it
+// THEN it reports `E0140`
+struct Triple<A, B, C> {
     a: A
     b: B
     c: C
 }
-class W<T> {
+struct W<T> {
     x: T
     fn to_string(self) -> string {
         print(Triple(a: [self.x], b: [self.x], c: W(x: [self.x])))

@@ -4,7 +4,7 @@ error[E0161]: type alias `A` refers to itself
 1 | type A = [A]
   |      ^    - `A` uses `A` here
   |
-  = help: use an enum or a class for a type that holds itself
+  = help: use an enum or a struct for a type that holds itself
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0161

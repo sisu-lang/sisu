@@ -1,6 +1,6 @@
 // A list of 100 000 nodes, run under a 256 KiB stack. Its drop follows `next` in a loop,
 // in one frame; a recursive drop needs a frame per node and overflows that stack.
-class Node {
+struct Node {
     _value: i64
     next: Node?
 }

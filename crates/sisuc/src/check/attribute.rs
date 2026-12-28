@@ -27,9 +27,6 @@ pub(super) enum Target {
     AssocType,
     Choice,
     Extend,
-    Class,
-    ClassMethod,
-    ClassField,
 }
 
 impl Target {
@@ -49,9 +46,6 @@ impl Target {
             Target::AssocType => "an associated type",
             Target::Choice => "a choice",
             Target::Extend => "an `extend` block",
-            Target::Class => "a class",
-            Target::ClassMethod => "a method of a class",
-            Target::ClassField => "a field of a class",
         }
     }
 
@@ -60,13 +54,6 @@ impl Target {
         name.strip_prefix("an ")
             .or_else(|| name.strip_prefix("a "))
             .unwrap_or(name)
-    }
-
-    fn is_class(self) -> bool {
-        matches!(
-            self,
-            Target::Class | Target::ClassMethod | Target::ClassField
-        )
     }
 }
 
@@ -355,7 +342,7 @@ impl Checker<'_> {
             };
             let def = &ATTRIBUTES[def_idx];
             if !def.targets.contains(&target) {
-                let allowed = (!target.is_class()).then(|| allowed_targets(def.targets));
+                let allowed = allowed_targets(def.targets);
                 self.error(DiagnosticKind::AttributeNotAllowed {
                     attr: def.name,
                     target: target.name(),

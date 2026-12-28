@@ -1,0 +1,41 @@
+// GIVEN a move-only connection struct, a listener, and a worker function
+// WHEN `main` accepts six connections into an optional queue and exchanges each into `worker`
+// THEN it prints 56 with no leak or memory error
+
+struct Conn: NoCopy {
+    fd: i64
+    seen: [i64]
+    fn read_into(mut self, x: i64) { self.seen.push(x) }
+    fn sum(self) -> i64 {
+        let mut s = 0
+        for x in self.seen { s += x }
+        s + self.fd
+    }
+}
+
+struct Listener {
+    next: i64
+    fn accept(mut self) -> Conn {
+        self.next += 1
+        Conn(fd: self.next, seen: [])
+    }
+}
+
+fn worker(move conn: Conn) -> i64 {
+    let mut c = move conn
+    for x in 0..c.fd { c.read_into(x) }
+    c.sum()
+}
+
+fn main() {
+    let mut l = Listener(next: 0)
+    let mut queue: [Conn?] = []
+    for _ in 0..6 { queue.push(l.accept()) }
+    let mut total = 0
+    for i in 0..queue.len() {
+        if let Some(conn) = exchange(mut queue[i], None) {
+            total += worker(move conn)
+        }
+    }
+    print(total) // 56
+}

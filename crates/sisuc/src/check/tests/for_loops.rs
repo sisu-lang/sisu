@@ -3,12 +3,10 @@
 use super::*;
 
 #[test]
-fn lowers_for_over_array() {
+fn for_over_array_should_preserve_for_array() {
     contains(
         "fn f(xs: [i64]) { for x in xs { print(x) } }\nfn main() {}",
-        &[
-            "(block (let #1 (len xs#0)) (let mut #2 0) (loop (block (if (< #2 #1) (block (let x#3 (index xs#0 #2)) (= #2 (+unchecked #2 1)) (block (print x#3))) (block (break))))))",
-        ],
+        &["(for-array x#1 xs#0 (block (print x#1)))"],
     );
 }
 
@@ -16,7 +14,7 @@ fn lowers_for_over_array() {
 fn for_over_a_mut_local_should_copy_the_array() {
     contains(
         "fn f() { let mut xs = [1]\n    for x in xs { xs[0] = x } }\nfn main() {}",
-        &["(let #1 xs#0) (let #2 (len #1))"],
+        &["(for-array x#1 xs#0 (block (= (index xs#0 0) x#1)))"],
     );
 }
 

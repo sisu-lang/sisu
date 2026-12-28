@@ -5,7 +5,7 @@
 // guard that returns releases the temporary and no binding, since none is retained before the
 // commit. Strings are built at run time, so Valgrind and `--rc-checks` see every binding and
 // temporary released exactly once.
-class Counter {
+struct Counter {
     count: i64
 }
 

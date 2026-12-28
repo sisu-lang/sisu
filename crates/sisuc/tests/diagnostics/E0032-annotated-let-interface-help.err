@@ -4,7 +4,7 @@ error[E0030]: cannot find type `Niller`
 18 |     let f: any Niller = if c { A() } else { B() }
    |                ^^^^^^
    |
-   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`
 help: an interface with a similar name exists: `Filler`
    |
 18 -     let f: any Niller = if c { A() } else { B() }
@@ -25,7 +25,7 @@ error[E0030]: cannot find type `Niller`
 19 |     let mut fm: any Niller = if c { B() } else { A() }
    |                     ^^^^^^
    |
-   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`
 help: an interface with a similar name exists: `Filler`
    |
 19 -     let mut fm: any Niller = if c { B() } else { A() }
@@ -46,7 +46,7 @@ error[E0030]: cannot find type `Niller`
 20 |     let fl: any Niller = if let Some(_) = Some(1) { A() } else { B() }
    |                 ^^^^^^
    |
-   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`
 help: an interface with a similar name exists: `Filler`
    |
 20 -     let fl: any Niller = if let Some(_) = Some(1) { A() } else { B() }
@@ -67,7 +67,7 @@ error[E0030]: cannot find type `Niller`
 21 |     let fmatch: any Niller = match c { true => A(); false => B() }
    |                     ^^^^^^
    |
-   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`
 help: an interface with a similar name exists: `Filler`
    |
 21 -     let fmatch: any Niller = match c { true => A(); false => B() }
@@ -88,7 +88,7 @@ error[E0030]: cannot find type `Niller`
 22 |     let floop: any Niller = loop { if c { break A() }; break B() }
    |                    ^^^^^^
    |
-   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`
 help: an interface with a similar name exists: `Filler`
    |
 22 -     let floop: any Niller = loop { if c { break A() }; break B() }
@@ -109,7 +109,7 @@ error[E0030]: cannot find type `Niller`
 23 |     let fa: [any Niller] = [A(), B()]
    |                  ^^^^^^
    |
-   = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+   = help: the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`
 help: an interface with a similar name exists: `Filler`
    |
 23 -     let fa: [any Niller] = [A(), B()]

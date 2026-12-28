@@ -1,44 +1,44 @@
-class A
+struct A
 {
 }
 
-class A {}
+struct A {}
 
-class A {}
+struct A {}
 
-class B {}
+struct B {}
 
-class B
+struct B
 {
 }
 
-class B {}
+struct B {}
 
-class C {}
+struct C {}
 
-class C {}
+struct C {}
 
-class C
+struct C
 {
 }
 
-class D
+struct D
 {
 }
 
-class D
+struct D
 {
 }
 
-class D {}
+struct D {}
 
-class E {}
+struct E {}
 
-class E
+struct E
 {
 }
 
-class E
+struct E
 {
 }
 
@@ -46,7 +46,7 @@ fn F()
 {
 }
 
-class F {}
+struct F {}
 
 enum F { X }
 

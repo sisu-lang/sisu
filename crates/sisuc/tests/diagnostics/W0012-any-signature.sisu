@@ -38,7 +38,7 @@ interface I12<T> {
     fn get(self) -> T
 }
 enum P<A, B> { X(A, B) }
-class Cls {
+struct Cls {
     _v: i64
     fn dead_method(self, _x: P<any I10<i64>, any I10<bool>>?) {}
 }
@@ -46,7 +46,7 @@ enum En {
     Leaf
     fn dead_variant_method(self, _x: P<any I11<i64>, any I11<bool>>?) {}
 }
-class Ext {
+struct Ext {
     _v: i64
 }
 type Al4 = (any I4<i64>)?

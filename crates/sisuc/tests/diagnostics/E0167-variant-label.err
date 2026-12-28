@@ -4,7 +4,7 @@ error[E0167]: `Shape.Circle(…)` takes no `mut` argument: it copies each value 
 12 |     let s = Shape.Circle(r: mut x)
    |                             ^^^ no `mut` here
    |
-   = help: an enum value never changes after it is built
+   = help: a constructor takes plain values, never `mut` arguments
 help: remove `mut`
    |
 12 -     let s = Shape.Circle(r: mut x)

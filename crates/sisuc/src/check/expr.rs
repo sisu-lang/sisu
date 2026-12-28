@@ -506,7 +506,6 @@ impl Checker<'_> {
                 checked
             }
             ExprKind::Coalesce { lhs, rhs } => self.coalesce(e.span, (lhs, rhs), expected),
-            ExprKind::Is { lhs, rhs } => self.is(e.span, lhs, rhs),
             ExprKind::Unary { op, operand } => {
                 let (want, (operand, mismatched)) = match op {
                     UnaryOp::Neg => self.negated(e.span, operand, expected)?,
@@ -551,6 +550,17 @@ impl Checker<'_> {
                             },
                         }),
                 )
+            }
+            ExprKind::Move { operand, .. } => {
+                let operand = self.expr(operand, expected)?;
+                let ty = operand.ty;
+                Ok(tir::Expr::new(
+                    tir::ExprKind::Move {
+                        operand: Box::new(operand),
+                    },
+                    ty,
+                    e.span,
+                ))
             }
             ExprKind::Binary {
                 op,
@@ -1276,6 +1286,7 @@ pub(super) fn local(local: tir::LocalId, ty: Type, span: Span) -> tir::Expr {
 
 /// An `IfSome` over `scrutinee` whose blocks hold only `then` and `other`, of `then`'s type.
 pub(super) fn if_some(
+    origin: tir::IfSomeOrigin,
     bind: tir::LocalId,
     scrutinee: tir::Expr,
     then: tir::Expr,
@@ -1291,6 +1302,7 @@ pub(super) fn if_some(
     let (then_block, else_block) = (block(Some(then)), Some(block(other)));
     tir::Expr::new(
         tir::ExprKind::IfSome {
+            origin: Box::new(origin),
             bind,
             scrutinee: Box::new(scrutinee),
             then_block,
@@ -1526,9 +1538,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Local(_)
         | tir::ExprKind::Call { .. }
         | tir::ExprKind::InterfaceCall { .. }
-        | tir::ExprKind::New { .. }
         | tir::ExprKind::Variant { .. }
-        | tir::ExprKind::Field { .. }
         | tir::ExprKind::Struct { .. }
         | tir::ExprKind::StructField { .. }
         | tir::ExprKind::ToAny(_)
@@ -1549,12 +1559,13 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::FromChars(_)
         | tir::ExprKind::Math { .. }
         | tir::ExprKind::Unary { .. }
+        | tir::ExprKind::Move { .. }
+        | tir::ExprKind::Pop { .. }
         | tir::ExprKind::Binary { .. }
         | tir::ExprKind::Interpolate { .. }
         | tir::ExprKind::Concat { .. }
         | tir::ExprKind::Compare { .. }
         | tir::ExprKind::Equal { .. }
-        | tir::ExprKind::Is { .. }
         | tir::ExprKind::Break { .. }
         | tir::ExprKind::Continue { .. }
         | tir::ExprKind::Return(_)
@@ -1677,9 +1688,7 @@ pub(super) fn array_branches(
             | tir::ExprKind::Local(_)
             | tir::ExprKind::Call { .. }
             | tir::ExprKind::InterfaceCall { .. }
-            | tir::ExprKind::New { .. }
             | tir::ExprKind::Variant { .. }
-            | tir::ExprKind::Field { .. }
             | tir::ExprKind::Struct { .. }
             | tir::ExprKind::StructField { .. }
             | tir::ExprKind::ToAny(_)
@@ -1697,12 +1706,13 @@ pub(super) fn array_branches(
             | tir::ExprKind::FromChars(_)
             | tir::ExprKind::Math { .. }
             | tir::ExprKind::Unary { .. }
+            | tir::ExprKind::Move { .. }
+            | tir::ExprKind::Pop { .. }
             | tir::ExprKind::Binary { .. }
             | tir::ExprKind::Interpolate { .. }
             | tir::ExprKind::Concat { .. }
             | tir::ExprKind::Compare { .. }
             | tir::ExprKind::Equal { .. }
-            | tir::ExprKind::Is { .. }
             | tir::ExprKind::Loop { .. }
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }

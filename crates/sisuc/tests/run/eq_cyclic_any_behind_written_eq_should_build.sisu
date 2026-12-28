@@ -1,0 +1,43 @@
+// GIVEN boxed `Eq` components behind written `Eq` boundaries whose unreachable members reach cyclic `any`-bearing types
+// WHEN `main` compares values of those outer enums with `==`
+// THEN the program builds and prints `true` for each case.
+interface _Empty {}
+struct _D: _Empty {}
+
+// Case 1: mutually recursive array-held structs `_ArrA <-> _ArrB` (`_N1` before `_N2`).
+struct _ArrA { _b: [_ArrB]; _x: any _Empty }
+struct _ArrB { _a: [_ArrA] }
+
+struct W { _n1: _N1?; _n2: _N2? }
+extend W: Eq { fn eq(self, _other: W) -> bool { true } }
+enum H { P(W) }
+struct _N1 { _h: H?; _a: _ArrA }
+struct _N2 { _h: H?; _b: _ArrB }
+
+// Case 2: same shape with reversed member order (`_R2` before `_R1`).
+struct RevW { _r2: _R2?; _r1: _R1? }
+extend RevW: Eq { fn eq(self, _other: RevW) -> bool { true } }
+enum RevH { P(RevW) }
+struct _R2 { _h: RevH?; _b: _ArrB }
+struct _R1 { _h: RevH?; _a: _ArrA }
+
+// Case 3: 3-node enum/struct cycle `_EA -> _EB -> _EC(any)` behind `TriW: Eq`.
+enum _EA { Next(_EB) }
+struct _EB { _c: [_EC] }
+enum _EC { Back(_EA); Leaf(any _Empty) }
+
+struct TriW { _ta: _TA?; _tb: _TB?; _tc: _TC? }
+extend TriW: Eq { fn eq(self, _other: TriW) -> bool { true } }
+enum TriH { P(TriW) }
+struct _TA { _h: TriH?; _e: _EA }
+struct _TB { _h: TriH?; _e: _EB }
+struct _TC { _h: TriH?; _e: _EC }
+
+fn main() {
+    let h = H.P(W(_n1: None, _n2: None))
+    print(h == h)
+    let rh = RevH.P(RevW(_r2: None, _r1: None))
+    print(rh == rh)
+    let th = TriH.P(TriW(_ta: None, _tb: None, _tc: None))
+    print(th == th)
+}

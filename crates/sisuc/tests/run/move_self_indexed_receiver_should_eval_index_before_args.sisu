@@ -1,0 +1,34 @@
+// GIVEN copyable and move-only structs with `move self` methods called on indexed and local receivers
+// WHEN receiver indexes have side effects or are mutated by call arguments
+// THEN receiver indexes run before arguments, and receiver moves or copies run after arguments
+
+struct S {
+    n: i64
+    fn done(move self, x: i64) -> i64 { self.n + x }
+}
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { self.name.len() + n }
+}
+
+fn idx() -> i64 { print("idx"); 0 } // idx
+fn idx1() -> i64 { print("idx1"); 0 } // idx1
+fn idx2() -> i64 { print("idx2"); 1 } // idx2
+fn arg() -> i64 { print("arg"); 10 } // arg
+
+fn main() {
+    let xs = [S(n: 1)]
+    print(xs[idx()].done(arg())) // 11
+
+    let ys = [S(n: 2), S(n: 90)]
+    let mut i = 0
+    print(ys[i].done({ i = 1; 5 })) // 7
+
+    let grid = [[S(n: 3), S(n: 4)]]
+    print(grid[idx1()][idx2()].done(arg())) // 14
+
+    let f = File(name: "abc")
+    print(f.close_with(f.size())) // 6
+}

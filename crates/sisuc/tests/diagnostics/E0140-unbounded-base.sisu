@@ -3,17 +3,17 @@ interface S {
     type Item
 }
 
-class Z: S {
+struct Z: S {
     type Next = Z
     type Item = i64
 }
 
-class U<T: S>: S {
+struct U<T: S>: S {
     type Next = U<U<T.Next>>
     type Item = i64
 }
 
-class W<T>: S {
+struct W<T>: S {
     type Next = W<T>
     type Item = E<W<W<T>>>
 }

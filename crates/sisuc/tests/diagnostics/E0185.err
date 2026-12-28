@@ -1,0 +1,10 @@
+error[E0185]: `f` cannot give up its value
+ --> E0185.sisu:8:5
+  |
+8 |     f
+  |     ^ `f` is a plain parameter, so it only reads
+  |
+  = help: take it as `move f: File`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0185

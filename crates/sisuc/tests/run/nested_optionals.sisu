@@ -1,14 +1,14 @@
 // Optionals of optionals: each `?` is a layer of its own. A value converts through one `?`
 // only, `??`, `if let` and `?.` take one layer off, and `==` compares layer by layer. Each
 // value is made at each layer: `None`, a `None` inside (the middle state) and a value.
-class Node {
+struct Node {
     n: i64
 }
 
-class Holder {
-    mut i: i64??
-    mut s: string??
-    mut node: Node??
+struct Holder {
+    i: i64??
+    s: string??
+    node: Node??
 }
 
 enum E {
@@ -67,7 +67,7 @@ fn describe_e(x: E??) -> string {
 }
 
 // A `string??` that a branch moves into a field, and that the end releases otherwise.
-fn keep_if(h: Holder, s: string??, keep: bool) {
+fn keep_if(mut h: Holder, s: string??, keep: bool) {
     let t = s
     if keep {
         h.s = t
@@ -142,7 +142,7 @@ fn main() {
         print((o ?? None)?.n ?? 0)       // 0, 0, 3
     }
 
-    let h = Holder(i: n1, s: s1, node: o2)
+    let mut h = Holder(i: n1, s: s1, node: o2)
     print(describe(h.i))                 // Some(None)
     print(describe_string(h.s))          // Some(None)
     print(describe_node(h.node))         // Some(Some(Node 3))
@@ -150,11 +150,11 @@ fn main() {
     h.node = None
     print(describe(h.i))                 // Some(Some(5))
     print(describe_node(h.node))         // None
-    keep_if(h, s2, true)
+    keep_if(mut h, s2, true)
     print(describe_string(h.s))          // Some(Some(hi))
     let bye: string? = "b" + "ye"
     let s3: string?? = bye
-    keep_if(h, s3, false)
+    keep_if(mut h, s3, false)
     print(describe_string(h.s))          // Some(Some(hi))
 
     let no_e: E? = None

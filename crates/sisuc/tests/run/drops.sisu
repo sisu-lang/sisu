@@ -1,29 +1,34 @@
 // Each function is one drop case. Valgrind checks that every object is freed exactly once.
-class Node {
+struct Node {
     value: i64
     next: Node?
 }
 
-class Tag {
+struct Tag {
     n: i64
+    _xs: [i64]
+}
+
+fn tag(n: i64) -> Tag {
+    Tag(n: n, _xs: [n])
 }
 
 // A chain node with another class field: the drop releases `tag`, then follows `next`.
-class Tagged {
+struct Tagged {
     tag: Tag
     value: i64
     next: Tagged?
 }
 
 // The chain field comes before the other fields.
-class Rev {
+struct Rev {
     next: Rev?
     value: i64
     tag: Tag
 }
 
 // The drop lists `left` and `right` and frees them in its loop.
-class Tree {
+struct Tree {
     left: Tree?
     value: i64
     right: Tree?
@@ -54,7 +59,7 @@ fn tagged() {
     let mut i = 0
     while i < 3 {
         i += 1
-        head = Tagged(tag: Tag(n: i * 10), value: i, next: head)
+        head = Tagged(tag: tag(i * 10), value: i, next: head)
     }
     let mut total = 0
     let mut node = head
@@ -70,7 +75,7 @@ fn rev() {
     let mut i = 0
     while i < 3 {
         i += 1
-        head = Rev(next: head, value: i, tag: Tag(n: i * 100))
+        head = Rev(next: head, value: i, tag: tag(i * 100))
     }
     let mut total = 0
     let mut node = head

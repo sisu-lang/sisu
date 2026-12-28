@@ -1,0 +1,21 @@
+fn iterations() -> i64 { 1000 }
+
+// o2-calls: main set 1
+fn set(mut xs: [i64], i: i64, depth: i64) {
+    if depth > 0 {
+        set(mut xs, i, depth - 1)
+    }
+    xs[0] = i
+}
+
+fn main() {
+    let mut grid = [[0; 100], [0; 100]]
+    for i in 0..iterations() {
+        set(mut grid[1], i, i % 2 + 1)
+    }
+    print(grid[1][0]) // 999
+}
+
+// GIVEN a loop of `iterations()` calls `set(mut grid[1], i, ...)` on an array element holding 100 elements
+// WHEN the allocation count of k = 1000 and k = 0 is compared
+// THEN the difference is 0: the element is taken with no copy

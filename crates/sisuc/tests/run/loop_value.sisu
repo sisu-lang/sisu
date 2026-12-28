@@ -4,7 +4,7 @@
 // every `break`, and a `None` after a `5` and a `6` makes the loop optional and wraps both,
 // the `6` given from an inner loop; and a `loop` with no `break` can be a whole function body
 // that leaves by `return`.
-class Item {
+struct Item {
     name: string
     weight: i64
 }

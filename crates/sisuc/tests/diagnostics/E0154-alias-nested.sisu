@@ -1,12 +1,12 @@
-class Heap<T: Ord> {
+struct Heap<T: Ord> {
     value: T
 }
 
-class Box<U> {
+struct Box<U> {
     value: U?
 }
 
-class Tag<T, K> {
+struct Tag<T, K> {
     first: T
 }
 

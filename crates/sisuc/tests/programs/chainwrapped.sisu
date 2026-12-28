@@ -1,10 +1,10 @@
 // A chain of 300 000 objects of `N`, each in an object of the generic class `W<N>`, which holds
 // an array `[T]`. The drop of `W<N>` counts after `mono`, as the drop of `[N]` does.
-class W<T> {
+struct W<T> {
     _v: [T]
 }
 
-class N {
+struct N {
     _next: W<N>?
 }
 

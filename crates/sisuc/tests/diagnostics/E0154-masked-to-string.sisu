@@ -1,6 +1,11 @@
-class Node {}
+// GIVEN a type holding `struct NoEq { d: any Display }` where `Eq` is required
+// WHEN `sisu check` runs on it
+// THEN it reports `E0154`
+struct Node {
+    d: any Display
+}
 
-class Own<T> {
+struct Own<T> {
     _value: T
 }
 
@@ -11,5 +16,5 @@ extend<T: Eq> Own<T> {
 }
 
 fn main() {
-    print(Own(_value: Node()).to_string<i64>())
+    print(Own(_value: Node(d: 1)).to_string<i64>())
 }

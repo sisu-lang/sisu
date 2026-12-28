@@ -8,11 +8,11 @@ interface Pairs<X> {
     fn pair(self) -> i64
 }
 
-class Leaf {
+struct Leaf {
     n: i64
 }
 
-class Crate<T> {
+struct Crate<T> {
     inner: T
 }
 

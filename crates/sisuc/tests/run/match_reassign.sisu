@@ -1,10 +1,8 @@
-// An arm body reassigns the scrutinee's variable while its bindings are live. The `Idle` arm
-// leaves `s` as it is, and `s` is read again after the `match` and on the loop's next iteration,
-// so the scrutinee is never moved into the `match`: it is a live variable copied into the `match`'s
-// retained temporary. The bindings keep their counter and string after `s` drops the old value,
-// which is released exactly once.
-class Counter {
-    mut count: i64
+// GIVEN a live enum variable matched across a loop and a guard block
+// WHEN an arm or guard reassigns the scrutinee variable while bindings stay live
+// THEN bindings keep their old values. Valgrind sees each value freed once.
+struct Counter {
+    count: i64
 }
 
 enum State {
@@ -27,8 +25,9 @@ fn main() {
         match s {
             Running(c) => {
                 s = State.Done("fini" + "shed")
-                c.count += 1
-                print(c.count)                     // 1
+                let mut next = c
+                next.count += 1
+                print(next.count)                  // 1
             }
             Done(why) => {
                 s = State.Idle
@@ -45,8 +44,9 @@ fn main() {
             t = State.Idle
             true
         } => {
-            c.count += 1
-            print(c.count)                         // 11
+            let mut next = c
+            next.count += 1
+            print(next.count)                      // 11
         }
         _ => print("other")
     }

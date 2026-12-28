@@ -1,0 +1,46 @@
+// GIVEN a recursive copyable struct `Node` with an optional child and a mutually recursive boxed pair `A`/`B`
+// WHEN `let b = a` shares the box and `move a.next` or `move x.b.s` moves a field out
+// THEN both copies stay intact, `move x.b.s` makes the box unique, and Valgrind reports no error or leak
+
+struct Node {
+    v: i64
+    s: string
+    next: Node?
+}
+
+struct A {
+    b: B
+    v: i64
+}
+
+struct B {
+    a: A?
+    s: string
+}
+
+fn show_next(o: Node?) -> i64 {
+    match o {
+        Some(n) => n.v + n.s.len()
+        None => 0
+    }
+}
+
+fn main() {
+    let inner = Node(v: 20, s: "lo-{2}", next: None)
+    let a = Node(v: 1, s: "hi-{1}", next: inner)
+    let b = a
+    let rest = move a.next
+    print(show_next(b.next)) // 24
+    print(show_next(rest)) // 24
+    print(a.v) // 1
+    print(b.v) // 1
+    print(b.s) // hi-1
+
+    let x = A(b: B(a: None, s: "hi-{1}"), v: 10)
+    let y = x
+    let taken = move x.b.s
+    print(taken) // hi-1
+    print(y.b.s) // hi-1
+    print(x.v) // 10
+    print(y.b.a == None) // true
+}

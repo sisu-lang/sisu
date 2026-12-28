@@ -204,7 +204,6 @@ impl Checker<'_> {
         let constants = items.iter().filter_map(|item| match item {
             ast::Item::Const(c) => Some(c),
             ast::Item::Function(_)
-            | ast::Item::Class(_)
             | ast::Item::Struct(_)
             | ast::Item::Enum(_)
             | ast::Item::Alias(_)

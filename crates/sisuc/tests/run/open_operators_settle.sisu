@@ -1,10 +1,6 @@
-// GIVEN open locals used in `+`, `<`, `is`, format specs, `mut` generic calls, and deferred bounds
+// GIVEN open locals used in `+`, `<`, format specs, `mut` generic calls, and deferred bounds
 // WHEN later pushes settle each open local and the program runs
 // THEN each deferred operation lowers to its settled type and prints the expected value
-class Cell<T> {
-    val: T
-}
-
 interface Match<U> {
     fn ok(self, u: U) -> bool
 }
@@ -60,22 +56,6 @@ fn main() {
     let k1 = Key(v: 1)
     let k2 = Key(v: 2)
     print(k1 < k2) // true
-
-    let concrete = Cell(val: 10)
-    print(concrete.val) // 10
-    let mut left = []
-    let mut right = []
-    for step in 0..2 {
-        if step == 1 {
-            let opt_l = Some(Cell(val: left[0]))
-            print(opt_l is concrete) // false
-            let opt_r = Some(Cell(val: right[0]))
-            print(concrete is opt_r) // false
-        } else {
-            left.push(1)
-            right.push(2)
-        }
-    }
 
     let mut nums = []
     for step in 0..2 {

@@ -8,7 +8,7 @@ enum E {
     Nil
 }
 
-class P<T> {
+struct P<T> {
     x: T
 }
 

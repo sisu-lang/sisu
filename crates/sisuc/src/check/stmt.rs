@@ -4,10 +4,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::array::must_unwrap;
 use super::branch::{branch_expectation, whole_members};
-use super::enums::unwrapped;
 use super::expectation::own_name;
 use super::expr::local;
-use super::extend::mut_self_removal;
 use super::generic::Ahead;
 use super::join::{Heading, JoinForm};
 use super::pattern::LetPattern;
@@ -21,7 +19,6 @@ use super::{
     built_in_type, starts_in, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
-use crate::conformance::ensure_stack;
 use crate::diagnostic::{
     ClashForm, ClashKind, Diagnostic, DiagnosticKind, NeverReassignedForm, NoReturn, RangePlace,
     Unwrap, UnwrapHelp, closest,
@@ -683,6 +680,7 @@ impl Checker<'_> {
                             body,
                             stmt.span,
                             |then_block, exit| ExprKind::IfSome {
+                                origin: Box::new(tir::IfSomeOrigin::IfLet),
                                 bind,
                                 scrutinee: Box::new(scrutinee),
                                 then_block,
@@ -864,6 +862,10 @@ impl Checker<'_> {
     /// with `i < s.len()`, over a range through `i < end`, and over `start..=end` through a
     /// flag, cleared on the last value, so `end` may be `i64::MAX`. The locals are the source's,
     /// the fresh ones, then the loop variable.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles both preserved array loops and range loops in one place"
+    )]
     fn for_loop(
         &mut self,
         span: Span,
@@ -873,10 +875,80 @@ impl Checker<'_> {
         body: &ast::Block,
     ) -> Result<tir::Stmt, Poisoned> {
         let expr = |kind, ty| tir::Expr::new(kind, ty, span);
-        let (header, bound) = self.in_header(keyword, label.cloned(), |c| match source {
-            ast::ForSource::Array(e) => c.for_array(span, e),
-            ast::ForSource::Range(range) => c.for_range(span, range),
-        });
+        if let ast::ForSource::Array(e) = source {
+            let (checked, bound) = self.in_header(keyword, label.cloned(), |c| {
+                let outer = std::mem::replace(&mut c.body.indexed, true);
+                let checked = c.value_as(e, Use::Receiver);
+                c.body.indexed = outer;
+                let (element, reported) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
+                    Some((_, TypeKind::Array(element))) => (Some(element), None),
+                    Some((_, TypeKind::Optional(payload)))
+                        if matches!(payload.kind(), TypeKind::Array(_)) =>
+                    {
+                        (
+                            None,
+                            Some(c.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
+                        )
+                    }
+                    Some((ty, TypeKind::Optional(payload))) if c.table.is_open_any(payload) => {
+                        c.table.poison(ty);
+                        (
+                            None,
+                            Some(c.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
+                        )
+                    }
+                    Some((ty, _)) if c.table.is_open_any(ty) => {
+                        (None, Some(c.report_open_use(e.span, ty)))
+                    }
+                    Some((ty, _)) => {
+                        let shown = c.table.default_open(ty);
+                        if ty.holds_infer() {
+                            c.table.poison(ty);
+                        }
+                        let found = c.type_name(shown);
+                        let from_zero =
+                            shown == Type::I64 && !c.source.text(e.span).starts_with('{');
+                        let d = DiagnosticKind::ForNeedsArray {
+                            found,
+                            at: e.span,
+                            from_zero,
+                        };
+                        (None, Some(c.error(d)))
+                    }
+                    None => (None, None),
+                };
+                let checked = match checked {
+                    Ok(expr) if element.is_some() => Ok(expr),
+                    Ok(_) => Err(reported.expect("a `for` over no array should report it")),
+                    Err(failed) => Err(failed.reported),
+                };
+                (checked, element)
+            });
+            let frame = LoopFrame::new(LoopKind::For, keyword, label.cloned(), Expectation::None);
+            let ((x, body_checked), _) = self.loop_body(frame, |c| {
+                c.body.dropped = Some(body.span);
+                c.unwrapping_block("for", name, bound, body, Expectation::None)
+            });
+            if let Ok(body_checked) = &body_checked {
+                self.discard_tail(body, body_checked);
+            }
+            let (iterable, body) = match (checked, body_checked) {
+                (Ok(iterable), Ok(body)) => (iterable, body),
+                (Err(reported), _) | (_, Err(Poisoned { reported, .. })) => {
+                    return Err(Poisoned::typed(Type::UNIT, reported));
+                }
+            };
+            return Ok(tir::Stmt::ForArray {
+                item: x,
+                iterable,
+                body,
+                span,
+            });
+        }
+        let ast::ForSource::Range(range) = source else {
+            unreachable!("array `for` loops return `Stmt::ForArray` above");
+        };
+        let (header, bound) = self.in_header(keyword, label.cloned(), |c| c.for_range(span, range));
         let frame = LoopFrame::new(LoopKind::For, keyword, label.cloned(), Expectation::None);
         let ((x, checked), _) = self.loop_body(frame, |c| {
             c.body.dropped = Some(body.span);
@@ -911,6 +983,7 @@ impl Checker<'_> {
         let step = tir::Stmt::Assign {
             place: tir::Place::Local(counter),
             value: expr(next, Type::I64),
+            span,
         };
         let block = |stmts| tir::Block {
             stmts,
@@ -930,6 +1003,7 @@ impl Checker<'_> {
                 tir::Stmt::Assign {
                     place: tir::Place::Local(go),
                     value: expr(last, Type::BOOL),
+                    span,
                 },
                 tir::Stmt::Expr(expr(
                     ExprKind::If {
@@ -965,122 +1039,6 @@ impl Checker<'_> {
             },
         )));
         Ok(tir::Stmt::Expr(block_expr(stmts, None, Type::UNIT, span)))
-    }
-
-    /// The header of `for x in e`, and the type of `x`: the element type, `None` (`Error`) when
-    /// `e` is no array.
-    fn for_array(
-        &mut self,
-        span: Span,
-        e: &ast::Expr,
-    ) -> (Result<ForHeader, Reported>, Option<Type>) {
-        // The subject is indexed in the loop: a `?.` fix of an E0062 in it leads to a `for` on an
-        // optional, as an index does.
-        let outer = std::mem::replace(&mut self.body.indexed, true);
-        let checked = self.value_as(e, Use::Receiver);
-        self.body.indexed = outer;
-        let (element, reported) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
-            Some((_, TypeKind::Array(element))) => (Some(element), None),
-            Some((_, TypeKind::Optional(payload)))
-                if matches!(payload.kind(), TypeKind::Array(_)) =>
-            {
-                (
-                    None,
-                    Some(self.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
-                )
-            }
-            Some((ty, TypeKind::Optional(payload))) if self.table.is_open_any(payload) => {
-                self.table.poison(ty);
-                (
-                    None,
-                    Some(self.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
-                )
-            }
-            Some((ty, _)) if self.table.is_open_any(ty) => {
-                (None, Some(self.report_open_use(e.span, ty)))
-            }
-            Some((ty, _)) => {
-                let shown = self.table.default_open(ty);
-                if ty.holds_infer() {
-                    self.table.poison(ty);
-                }
-                let found = self.type_name(shown);
-                // `0..{ n } {` does not parse.
-                let from_zero = shown == Type::I64 && !self.source.text(e.span).starts_with('{');
-                let d = DiagnosticKind::ForNeedsArray {
-                    found,
-                    at: e.span,
-                    from_zero,
-                };
-                (None, Some(self.error(d)))
-            }
-            None => (None, None),
-        };
-        let ty = type_of(&checked).unwrap_or(Type::UNIT);
-        // A place that cannot change during the loop is read in place, not copied into a local
-        // that parameter inference would take for a consume.
-        let fixed = checked.as_ref().is_ok_and(|e| self.fixed_place(e));
-        let array = (!fixed).then(|| self.fresh(ty));
-        let len = self.fresh(Type::I64);
-        let counter = self.fresh_var(Type::I64);
-        let (checked, element) = match (checked, element) {
-            (Ok(checked), Some(element)) => (checked, element),
-            (checked, element) => {
-                let failed = (checked.err().map(|failed| failed.reported))
-                    .or(reported)
-                    .expect("a `for` over no array should report it or fail its subject");
-                return (Err(failed), element);
-            }
-        };
-        let expr = |kind, ty| tir::Expr::new(kind, ty, span);
-        let read = || match array {
-            Some(array) => local(array, ty, e.span),
-            None => reread(&checked),
-        };
-        let mut stmts = Vec::new();
-        let (len_init, item_base) = (read(), read());
-        if let Some(array) = array {
-            stmts.push(tir::Stmt::Let {
-                local: array,
-                init: checked,
-            });
-        }
-        stmts.push(tir::Stmt::Let {
-            local: len,
-            init: expr(ExprKind::Len(Box::new(len_init)), Type::I64),
-        });
-        stmts.push(tir::Stmt::Let {
-            local: counter,
-            init: expr(ExprKind::Int(0), Type::I64),
-        });
-        let item = ExprKind::Index {
-            base: Box::new(item_base),
-            index: Box::new(local(counter, Type::I64, span)),
-        };
-        let header = ForHeader {
-            stmts,
-            counter,
-            limit: len,
-            go: None,
-            item: expr(item, element),
-        };
-        (Ok(header), Some(element))
-    }
-
-    /// Whether `e` names a value that no code can change while a `for` over it runs. A local
-    /// without `mut` is one. So is a field without `mut` of such a place (W0002 and ADR 0011). So
-    /// is a field of a struct in such a place: a struct has no field that can change alone.
-    fn fixed_place(&self, e: &tir::Expr) -> bool {
-        match &e.kind {
-            ExprKind::Local(local) => !self.body.locals[local.0].mutable,
-            ExprKind::Field { base, index } => {
-                matches!(base.ty.kind(), TypeKind::Class(class, _)
-                    if !self.classes[class.0].fields[*index].mutable)
-                    && self.fixed_place(base)
-            }
-            ExprKind::StructField { base, .. } => self.fixed_place(base),
-            _ => false,
-        }
     }
 
     /// The header of `for x in start..end`, or `start..=end` when `inclusive`, and the type of
@@ -1473,10 +1431,6 @@ impl Checker<'_> {
                 at(constant, |id| self.const_infos[id.0].span),
             ));
         }
-        if let Some(id) = self.names.class(name) {
-            let span = at(id, |id| self.classes[id.0].name.span);
-            return Some((ClashKind::Class, span));
-        }
         if let Some(id) = self.names.struct_id(name) {
             let span = at(id, |id| self.structs[id.0].name.span);
             return Some((ClashKind::Struct, span));
@@ -1812,9 +1766,47 @@ impl Checker<'_> {
         let inner_depth = 1 + body_depth(&self.body.loops);
         // `frame` was popped from `self.body.loops`, so open outer loops have index `< target`.
         let target = self.body.loops.len();
-        body.each_expr_mut(&mut |e| {
-            put_back_breaks(e, 0, frame.crossed, (&mut values, bare));
-        });
+        let mut on_before = |e: &mut tir::Expr, depth: usize, nested: bool| {
+            #[cfg(test)]
+            {
+                super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
+                if nested {
+                    super::WRAP_LOOPS.set(super::WRAP_LOOPS.get() + 1);
+                }
+            }
+            let _ = nested;
+            let span = e.span;
+            if let ExprKind::Break {
+                depth: target,
+                value,
+            } = &mut e.kind
+                && *target == depth
+            {
+                match value {
+                    Some(placeholder) if matches!(placeholder.kind, ExprKind::None) => {
+                        if let Some(put) = values.remove(&span) {
+                            **placeholder = put;
+                        }
+                    }
+                    None if bare => {
+                        *value = Some(Box::new(tir::Expr::new(ExprKind::Unit, Type::UNIT, span)));
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let mut on_for_array = || {
+            #[cfg(test)]
+            super::WRAP_LOOPS.set(super::WRAP_LOOPS.get() + 1);
+        };
+        super::join::each_loop_break_block_mut(
+            body,
+            0,
+            frame.crossed,
+            &mut on_before,
+            &mut |_, _| {},
+            &mut on_for_array,
+        );
         let mut visited = FxHashSet::default();
         for node_id in std::mem::take(&mut frame.stashed) {
             #[cfg(test)]
@@ -1832,11 +1824,13 @@ impl Checker<'_> {
                     "`resolve_stashed` should return only a `BreakSlot::Value(_, Ok(_))` slot"
                 );
             };
-            put_back_breaks(
+            super::join::each_loop_break_expr_mut(
                 expr,
                 dest.depth - inner_depth,
                 frame.crossed,
-                (&mut values, bare),
+                &mut on_before,
+                &mut |_, _| {},
+                &mut on_for_array,
             );
         }
         debug_assert!(values.is_empty(), "each `break` value should be put back");
@@ -2045,26 +2039,58 @@ impl Checker<'_> {
     /// last exiting one to a fresh local, in source order, so each read of them comes after
     /// every exit. The bindings, and the operands with those reads in place.
     pub(super) fn spill(&mut self, operands: Vec<tir::Expr>) -> (Vec<tir::Stmt>, Vec<tir::Expr>) {
-        self.spill_before(operands, false)
+        self.spill_inner(operands, false, true)
+    }
+
+    /// `spill` for a place write: skips `keep_move` so counted bases and exiting indexes bind.
+    pub(super) fn spill_place(
+        &mut self,
+        operands: Vec<tir::Expr>,
+    ) -> (Vec<tir::Stmt>, Vec<tir::Expr>) {
+        self.spill_inner(operands, false, false)
+    }
+
+    /// `spill_place` for place operands that an expression after them follows, exiting when
+    /// `later_exits`.
+    pub(super) fn spill_place_before(
+        &mut self,
+        operands: Vec<tir::Expr>,
+        later_exits: bool,
+    ) -> (Vec<tir::Stmt>, Vec<tir::Expr>) {
+        self.spill_inner(operands, later_exits, false)
     }
 
     /// `spill` of `operands` that an expression after them follows, which exits when
     /// `later_exits`: then each operand is bound if one of them is counted, as that expression is
     /// the last exit. The expression itself is not an operand and stays where it is.
-    pub(super) fn spill_before(
+    fn spill_inner(
         &mut self,
         operands: Vec<tir::Expr>,
         later_exits: bool,
+        keep_move_reads: bool,
     ) -> (Vec<tir::Stmt>, Vec<tir::Expr>) {
         let Some(last_exit) = self.last_spilled(operands.iter(), later_exits) else {
             return (Vec::new(), operands);
         };
         let mut spills = Vec::new();
+        let mut saw_move_only = false;
+        let last_move = keep_move_reads
+            .then(|| operands.iter().rposition(tir::Expr::has_move))
+            .flatten();
         let operands = operands
             .into_iter()
             .enumerate()
             .map(|(i, operand)| {
-                if i > last_exit {
+                let keep_move = last_move.is_some_and(|lm| i < lm)
+                    && is_place_read(self, &operand)
+                    && operand
+                        .ty
+                        .may_be_counted(&self.lowered_enums, &self.lowered_structs);
+                if is_move_only_place_read(self, &operand) || keep_move {
+                    saw_move_only = true;
+                    return operand;
+                }
+                if i > last_exit || saw_move_only {
                     return operand;
                 }
                 let bind = self.fresh(operand.ty);
@@ -2088,6 +2114,7 @@ impl Checker<'_> {
         let (mut first_counted, mut last_exit, mut len) = (None, None, 0);
         for (i, e) in operands.enumerate() {
             if first_counted.is_none()
+                && !is_move_only_place_read(self, e)
                 && (e.ty).may_be_counted(&self.lowered_enums, &self.lowered_structs)
             {
                 first_counted = Some(i);
@@ -2295,7 +2322,7 @@ impl Checker<'_> {
         (func, name): (tir::FuncId, Symbol),
         mut_self: &ast::MutSelf,
     ) {
-        if !self.body.self_mut
+        if !self.body.self_mode.is_mut()
             || self.body.self_written != 0
             || self.body.todo
             || mut_self.annotation.is_some()
@@ -2303,7 +2330,14 @@ impl Checker<'_> {
         {
             return;
         }
-        let remove = mut_self_removal(self.source.comments, mut_self);
+        let remove = Span::new(
+            mut_self.keyword.start(),
+            removal_end(
+                self.source.comments,
+                mut_self.keyword.end(),
+                mut_self.receiver.start(),
+            ),
+        );
         self.unused_mut_self
             .push((func, name, mut_self.receiver, remove));
     }
@@ -2336,14 +2370,7 @@ impl Checker<'_> {
         {
             return None;
         }
-        Some(NeverReassignedForm::Param {
-            class: b.ty.is_some_and(|ty| {
-                matches!(
-                    unwrapped(self.resolve_local(ty)).kind(),
-                    TypeKind::Class(..)
-                )
-            }),
-        })
+        Some(NeverReassignedForm::Param)
     }
 
     /// Reports W0011 for the checked condition `cond` at `at` of a `while` whose body checked,
@@ -2354,7 +2381,7 @@ impl Checker<'_> {
         if self.diagnostics.errors() != errors || self.body.exits != exits {
             return;
         }
-        let Some(locals) = self.condition_locals(cond).filter(|l| !l.is_empty()) else {
+        let Some(locals) = Self::condition_locals(cond).filter(|l| !l.is_empty()) else {
             return;
         };
         if !locals.iter().all(|&id| self.unchanged(id, writes)) {
@@ -2378,14 +2405,14 @@ impl Checker<'_> {
 
     /// The locals `cond` reads, each once, in source order; `None` when it holds a node that
     /// can see a change the body makes through an object or a function (W0011's rule 1).
-    fn condition_locals(&self, cond: &tir::Expr) -> Option<Vec<tir::LocalId>> {
+    fn condition_locals(cond: &tir::Expr) -> Option<Vec<tir::LocalId>> {
         let mut locals = (Vec::new(), FxHashSet::default());
-        self.read_locals(cond, &mut locals).then_some(locals.0)
+        Self::read_locals(cond, &mut locals).then_some(locals.0)
     }
 
     /// Adds the locals `e` reads to `locals`, in order and with the set of those already in it;
     /// false at a node rule 1 does not allow.
-    fn read_locals(&self, e: &tir::Expr, locals: &mut Locals) -> bool {
+    fn read_locals(e: &tir::Expr, locals: &mut Locals) -> bool {
         match &e.kind {
             ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -2400,36 +2427,29 @@ impl Checker<'_> {
                 true
             }
             ExprKind::Wrap(operand) | ExprKind::Unary { operand, .. } | ExprKind::Len(operand) => {
-                self.read_locals(operand, locals)
+                Self::read_locals(operand, locals)
             }
             ExprKind::Equal { lhs, rhs, .. } => {
-                // `==` on a value that holds a class runs the class's written `eq`, which reads
-                // fields that can change with no write of a local.
-                // Both sides have one type, up to an optional, so `lhs` tells for both.
-                let none = matches!(lhs.kind, ExprKind::None) || matches!(rhs.kind, ExprKind::None);
-                (none || !self.holds(lhs.ty).class)
-                    && self.read_locals(lhs, locals)
-                    && self.read_locals(rhs, locals)
+                Self::read_locals(lhs, locals) && Self::read_locals(rhs, locals)
             }
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
-            | ExprKind::Is { lhs, rhs }
             | ExprKind::Index {
                 base: lhs,
                 index: rhs,
-            } => self.read_locals(lhs, locals) && self.read_locals(rhs, locals),
+            } => Self::read_locals(lhs, locals) && Self::read_locals(rhs, locals),
             ExprKind::Slice {
                 base, start, end, ..
             } => {
-                self.read_locals(base, locals)
+                Self::read_locals(base, locals)
                     && start
                         .iter()
                         .chain(end)
-                        .all(|bound| self.read_locals(bound, locals))
+                        .all(|bound| Self::read_locals(bound, locals))
             }
             ExprKind::Compare { operands, .. } => operands
                 .iter()
-                .all(|operand| self.read_locals(operand, locals)),
+                .all(|operand| Self::read_locals(operand, locals)),
             _ => false,
         }
     }
@@ -2501,75 +2521,12 @@ fn is_plain_exit(block: &ast::Block) -> bool {
     }
 }
 
-/// A new expression for the fixed place `e` (see `fixed_place`).
-fn reread(e: &tir::Expr) -> tir::Expr {
-    let kind = match &e.kind {
-        ExprKind::Local(local) => ExprKind::Local(*local),
-        ExprKind::Field { base, index } => ExprKind::Field {
-            base: Box::new(reread(base)),
-            index: *index,
-        },
-        ExprKind::StructField { base, index } => ExprKind::StructField {
-            base: Box::new(reread(base)),
-            index: *index,
-        },
-        _ => unreachable!("a fixed place should be a local or a field of one"),
-    };
-    tir::Expr::new(kind, e.ty, e.span)
-}
-
 /// How many open loop bodies lie in `loops`.
 fn body_depth(loops: &[LoopContext]) -> usize {
     loops
         .iter()
         .filter(|entry| matches!(entry, LoopContext::Body(_)))
         .count()
-}
-
-/// Puts each value of `values` back in its `break` in `e`, by the span of that `break`. Each such
-/// `break` ends the loop `depth` loops out from `e`. With `bare`, it gives each bare `break` there
-/// a `unit` value. It enters nested loops only when `crossed`: when a `break` in one targets that
-/// loop.
-fn put_back_breaks(
-    e: &mut tir::Expr,
-    depth: usize,
-    crossed: bool,
-    (values, bare): (&mut FxHashMap<Span, tir::Expr>, bool),
-) {
-    let nested = matches!(e.kind, ExprKind::Loop { .. });
-    if nested && !crossed {
-        return;
-    }
-    #[cfg(test)]
-    {
-        super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
-        if nested {
-            super::WRAP_LOOPS.set(super::WRAP_LOOPS.get() + 1);
-        }
-    }
-    let span = e.span;
-    if let ExprKind::Break {
-        depth: target,
-        value,
-    } = &mut e.kind
-        && *target == depth
-    {
-        match value {
-            Some(placeholder) if matches!(placeholder.kind, ExprKind::None) => {
-                if let Some(put) = values.remove(&span) {
-                    **placeholder = put;
-                }
-            }
-            None if bare => {
-                *value = Some(Box::new(tir::Expr::new(ExprKind::Unit, Type::UNIT, span)));
-            }
-            _ => {}
-        }
-    }
-    let inner = depth + usize::from(nested);
-    ensure_stack(|| {
-        e.each_child_mut(&mut |child| put_back_breaks(child, inner, crossed, (values, bare)));
-    });
 }
 
 /// Whether `value` is a conversion: a wrap to an optional, a box to `any` or a number
@@ -2592,7 +2549,9 @@ fn stmt_type(stmt: &tir::Stmt) -> Type {
         | tir::Stmt::Assign { .. }
         | tir::Stmt::Append { .. }
         | tir::Stmt::Push { .. }
-        | tir::Stmt::LetElse { .. } => Type::UNIT,
+        | tir::Stmt::Compound { .. }
+        | tir::Stmt::LetElse { .. }
+        | tir::Stmt::ForArray { .. } => Type::UNIT,
         tir::Stmt::Expr(e) => e.ty,
     }
 }
@@ -2630,6 +2589,37 @@ fn lower_loop(
         crossed: false,
     };
     expr(loop_kind, Type::UNIT)
+}
+
+/// Whether `e` reads a place or projection directly, or wraps one in a spill block.
+pub(super) fn is_place_read(checker: &Checker<'_>, e: &tir::Expr) -> bool {
+    if matches!(
+        e.kind,
+        ExprKind::Local(_) | ExprKind::StructField { .. } | ExprKind::Index { .. }
+    ) {
+        return true;
+    }
+    if let ExprKind::Block(block) = &e.kind
+        && !block.stmts.is_empty()
+        && block.stmts.iter().all(|s| {
+            matches!(
+                s,
+                tir::Stmt::Let { local, .. }
+                    if checker.body.locals.get(local.0).is_some_and(|l| l.name.is_none())
+            )
+        })
+        && let Some(val) = &block.value
+        && val.span == e.span
+    {
+        return is_place_read(checker, val);
+    }
+    false
+}
+
+/// Whether `e` reads a move-only place or projection directly, or wraps one in a spill block.
+/// These reads must stay inline instead of being hoisted into a value-copying `Stmt::Let`.
+pub(super) fn is_move_only_place_read(checker: &Checker<'_>, e: &tir::Expr) -> bool {
+    checker.is_move_only(e.ty) && is_place_read(checker, e)
 }
 
 /// A value that `discard` warns about: its type, the span the warning points at, the span its
