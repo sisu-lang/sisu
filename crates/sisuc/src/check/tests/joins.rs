@@ -4909,6 +4909,7 @@ struct Rh {
     fn opt<T>(self, x: T?) -> T { x ?? panic(\"no\") }
 }
 fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
 fn pick<T>(a: T, b: T) -> T { a }
 fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
 fn opt<T>(x: T?) -> T { x ?? panic(\"no\") }
@@ -5429,6 +5430,7 @@ extend S: Tag {
     fn name(self) -> bool { true }
 }
 fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
 fn pick<T>(a: T, b: T) -> T { a }
 fn f_str(x: string) -> string { x }
 ";
@@ -6981,6 +6983,7 @@ struct BoxI { v: i64 }
 enum OptE { One(i64) }
 fn g() {}
 fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
 fn pick<T>(a: T, b: T) -> T { a }
 fn open_none<T>() -> T? { None }
 fn bump<T>(mut x: T, y: T) -> T { x = y; x }
@@ -7762,6 +7765,93 @@ fn coalesce_lhs_should_prefer_double_optional_over_non_optional() {
     let built: Vec<(&str, String, &str)> = COALESCE_LHS_DOUBLE_OPT_ROWS
         .iter()
         .map(|&(row, body, call)| (row, coalesce_lhs_pick_program("", body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+const COALESCE_LHS_GENERIC_MODE_EXTRA: &str = "\
+struct Box<T> { v: T? }
+fn mk_box<T>(v: T?) -> Box<T>? { Some(Box(v: v)) }
+fn mk_box2<T>(a: T, b: T) -> Box<T>? { Some(Box(v: None)) }
+fn arr_opt<T>(v: T?) -> [T]? { None }
+fn wrap_opt<T>(v: T) -> T? { Some(v) }
+fn id_opt2<T>(a: T?, b: T?) -> T? { a }
+extend S {
+    fn pass_box<T>(self, x: T?) -> Box<T> { Box(v: x) }
+    fn pass<T>(self, x: T) -> T { x }
+}
+";
+
+const COALESCE_LHS_GENERIC_MODE_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "first with Some(1) first downgrades PreferOptional on second arg",
+        "let _x: i64? = first(Some(1), s.val_dbl()) ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "first with Some(1) second downgrades PreferOptional on first arg",
+        "let _x: i64? = first(s.val_dbl(), Some(1)) ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "first with Some(1) and literal rhs downgrades PreferOptional",
+        "let _x: i64? = first(Some(1), s.val_dbl()) ?? 1",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "first with Some(1) inside array join downgrades PreferOptional",
+        "let _ = [first(Some(1), s.val_dbl()) ?? None, 2]",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "mk_box2 with Some(1) downgrades PreferOptional on second arg",
+        "let _x: Box<i64?>? = mk_box2(Some(1), s.val_dbl()) ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "mk_box wrapping T in Box<T>? downgrades PreferOptional",
+        "let _x: Box<i64>? = mk_box(s.val_dbl()) ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "arr_opt wrapping T in [T]? downgrades PreferOptional",
+        "let _x: [i64]? = arr_opt(s.val_dbl()) ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "safe pass_box wrapping T in Box<T> downgrades PreferOptional",
+        "let _x: Box<i64>? = os?.pass_box(s.val_dbl()) ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "wrap_opt returning T? for bare T param downgrades PreferOptional",
+        "let _ = [wrap_opt(s.val_dbl()) ?? None, Some(Some(1))]",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "id_opt2 with T? param and Some(1) downgrades PreferOptional",
+        "let _x: i64? = id_opt2(Some(1), s.val_dbl()) ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "safe pass returning bare T downgrades PreferOptional",
+        "let _ = [os?.pass(s.val_dbl()) ?? None, Some(Some(1))]",
+        "(call S.A.val_dbl",
+    ),
+];
+
+#[test]
+fn coalesce_lhs_generic_call_should_downgrade_prefer_optional_when_wrapped_or_constrained() {
+    with_prelude();
+    let built: Vec<(&str, String, &str)> = COALESCE_LHS_GENERIC_MODE_ROWS
+        .iter()
+        .map(|&(row, body, call)| {
+            (
+                row,
+                coalesce_lhs_pick_program(COALESCE_LHS_GENERIC_MODE_EXTRA, body),
+                call,
+            )
+        })
         .collect();
     assert_pick_clean_rows(&built);
 }
