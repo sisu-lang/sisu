@@ -148,7 +148,6 @@ check/infer.rs	<sisuc::check::infer::Table>::settled
 check/branch.rs	sisuc::check::branch::effective_pick_guide
 check/generic.rs	<sisuc::check::Checker>::block_is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::call_is_pure_pick_wait
-check/generic.rs	<sisuc::check::Checker>::guided_call_bindings
 check/generic.rs	<sisuc::check::Checker>::is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::meets_late
