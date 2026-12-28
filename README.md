@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/sisu-logo.png" alt="Sisu logo: a letter S folded from a ribbon that shades from blue to orange, with the word sisu on its lower curve" width="160">
+  <img src="docs/images/sisu-logo-readme.jpeg" alt="Sisu hero: a brushed metallic S folded from blue to orange rising from dark basalt stone" width="640">
 </p>
 
 <h1 align="center">Sisu</h1>
