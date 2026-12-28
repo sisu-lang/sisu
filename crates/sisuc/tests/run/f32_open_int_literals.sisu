@@ -1,0 +1,20 @@
+// GIVEN open integer literals beside `f32` values in operators, joins, calls, and constants
+// WHEN checked, compiled, and executed
+// THEN each open integer literal becomes an `f32` value without panicking
+const A: f32 = 1.0
+const B: f32 = 1 + A
+
+fn pick<T>(_a: T, b: T) -> T {
+    b
+}
+
+fn main() {
+    let x: f32 = 1.0
+    print(1 + x)
+    print([1, x])
+    print(if true { 1 } else { x })
+    print(match true { true => 1; false => x })
+    print(loop { if true { break 1 }; break x })
+    print(pick(1, x))
+    print(B)
+}

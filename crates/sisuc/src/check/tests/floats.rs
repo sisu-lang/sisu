@@ -960,3 +960,36 @@ fn f32_should_reject_struct_name_and_type_argument_parse() {
     codes(struct_src, &[(Code::BuiltInName, (1, 8))]);
     codes(compare_src, &[(Code::TypeArguments, (2, 26))]);
 }
+
+#[test]
+fn closed_int_beside_f32_should_report_e0032() {
+    // GIVEN a Rule-J closed integer local `n = 5` beside an `f32` value `x`
+    let cases = [
+        (
+            "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(x + n)\n}",
+            (4, 13),
+        ),
+        (
+            "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(n + x)\n}",
+            (4, 13),
+        ),
+        (
+            "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(x < n)\n}",
+            (4, 13),
+        ),
+        (
+            "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(1 < n < x)\n}",
+            (4, 17),
+        ),
+        (
+            "fn main() {\n    let n = 5\n    let mut x: f32 = 2.0\n    x += n\n}",
+            (4, 7),
+        ),
+    ];
+
+    // WHEN checked
+    // THEN every form reports E0032 instead of panicking in `join_operands`
+    for (src, at) in cases {
+        codes(src, &[(Code::Mismatch, at)]);
+    }
+}
