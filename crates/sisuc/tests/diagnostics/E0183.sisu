@@ -1,5 +1,10 @@
-// GIVEN `@test` placed above `fn main`
+// GIVEN a move-only local used in an owned `let` position with no `move`
 // WHEN `sisu check` runs on it
-// THEN it reports E0183 at 5:4
-@test
-fn main() {}
+// THEN it reports E0183 at 9:13
+
+struct File: NoCopy {}
+
+fn main() {
+    let a = File()
+    let b = a
+}

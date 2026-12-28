@@ -30,14 +30,7 @@ source.rs	<sisuc::source::LineIndex>::render_line
 mono.rs	sisuc::mono::prelude_method_of_outside_type
 types.rs	sisuc::types::write_method
 ## Only a value over 256 bytes reaches these: it stays in memory (ADR 0048). The generator makes no type that large; the `wide_enum` cases of `tests/run` reach them.
-codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
-codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::pair_field
-codegen/layout.rs	<sisuc::codegen::Codegen>::zeroed_slot
-## Only a write or a `mut` argument through `?.` on a struct value reaches these. Part 1 reports E0062 for it, or accepts it past a class object, and part 5 adds the generator rule for `?.` writes.
-check/place.rs	<sisuc::check::Checker>::chain_root_cause
-check/place.rs	<sisuc::check::Checker>::chain_write
-check/place.rs	<sisuc::check::Checker>::safe_struct_place
 ## Only a place with an operand that exits (`return`, `break` or `continue`) is spilled into a block. The generator writes a literal index in a place.
 check/place.rs	sisuc::check::place::spilled_base
 check/place.rs	sisuc::check::place::spilled_index
@@ -160,7 +153,6 @@ check/generic.rs	<sisuc::check::Checker>::is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::meets_late
 check/generic.rs	<sisuc::check::Checker>::meets_whole
-check/generic.rs	<sisuc::check::generic::Ranked>::or_literal_if_waiting
 ## Only printing an open-local field path reaches `ast::dot` on valid programs. The generator prints plain names. `open_assoc_arithmetic_settles.sisu` reaches it.
 ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.

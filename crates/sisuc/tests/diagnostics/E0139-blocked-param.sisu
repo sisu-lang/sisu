@@ -1,4 +1,4 @@
-class Pair<A> {
+struct Pair<A> {
     a: A
 }
 

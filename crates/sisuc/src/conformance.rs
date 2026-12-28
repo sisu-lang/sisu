@@ -1,5 +1,5 @@
 //! Where conformances meet types: which conformance covers a type, and whether two conformances
-//! cover a type together. A conformance's target is a class or an enum, with the type parameters
+//! cover a type together. A conformance's target is a struct or an enum, with the type parameters
 //! of its `extend` block in it; they are the `Param`s numbered from 0.
 
 use std::cmp::Ordering;
@@ -10,8 +10,8 @@ use rustc_hash::FxHashMap;
 use crate::graph::components;
 use crate::symbol::Symbol;
 use crate::tir::{
-    ChoicePlace, Class, ClassId, Conformance, Conformances, Enum, EnumId, Interface, InterfaceId,
-    LangInterfaces, Struct, StructId, Type, TypeArgs, TypeKind, head_of,
+    ChoicePlace, Conformance, Conformances, Enum, EnumId, Interface, InterfaceId, LangInterfaces,
+    Struct, StructId, Type, TypeArgs, TypeKind, head_of,
 };
 
 #[cfg(test)]
@@ -234,8 +234,8 @@ pub(crate) fn generated(lang: LangInterfaces, ty: Type, interface: InterfaceId) 
     if interface == lang.display {
         return holds(kind != TypeKind::Never);
     }
-    if interface == lang.any_object {
-        return holds(matches!(kind, TypeKind::Class(..)));
+    if interface == lang.no_copy {
+        return Generated::Holds;
     }
     let number = matches!(
         kind,
@@ -435,24 +435,19 @@ impl Payloads for [Vec<Type>] {
 /// compares by identity, or through a written `Eq`), a type parameter or an `any` value. A part
 /// whose associated type has no choice is poison, and is left out. A generated `Display`, which
 /// asks no part, still lists them.
-pub(crate) fn parts<P: Payloads + ?Sized, S: StructFields + ?Sized>(
-    conformances: &Conformances,
-    (enums, structs): (&P, &S),
-    ty: Type,
-    mut each: impl FnMut(Type),
-) {
+enum TypeShape {
+    Wrap(Type),
+    Struct(StructId, TypeArgs),
+    Enum(EnumId, TypeArgs),
+    Leaf,
+}
+
+/// Classifies `ty` by its top-level structural parts with an exhaustive `TypeKind` match.
+fn type_shape(ty: Type) -> TypeShape {
     match ty.kind() {
-        TypeKind::Array(part) | TypeKind::Optional(part) => each(part),
-        TypeKind::Enum(id, args) => enums.each(id, &mut |payload| {
-            if let Some(part) = normalize(conformances, payload.subst(args.get())) {
-                each(part);
-            }
-        }),
-        TypeKind::Struct(id, args) => structs.each(id, &mut |field| {
-            if let Some(part) = normalize(conformances, field.subst(args.get())) {
-                each(part);
-            }
-        }),
+        TypeKind::Array(part) | TypeKind::Optional(part) => TypeShape::Wrap(part),
+        TypeKind::Struct(id, args) => TypeShape::Struct(id, args),
+        TypeKind::Enum(id, args) => TypeShape::Enum(id, args),
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -461,22 +456,42 @@ pub(crate) fn parts<P: Payloads + ?Sized, S: StructFields + ?Sized>(
         | TypeKind::Unit
         | TypeKind::Never
         | TypeKind::Infer(_)
-        | TypeKind::Class(..)
         | TypeKind::Param(..)
         | TypeKind::Assoc(..)
-        | TypeKind::Any(..) => {}
+        | TypeKind::Any(..) => TypeShape::Leaf,
+    }
+}
+
+pub(crate) fn parts<P: Payloads + ?Sized, S: StructFields + ?Sized>(
+    conformances: &Conformances,
+    (enums, structs): (&P, &S),
+    ty: Type,
+    mut each: impl FnMut(Type),
+) {
+    match type_shape(ty) {
+        TypeShape::Wrap(part) => each(part),
+        TypeShape::Enum(id, args) => enums.each(id, &mut |payload| {
+            if let Some(part) = normalize(conformances, payload.subst(args.get())) {
+                each(part);
+            }
+        }),
+        TypeShape::Struct(id, args) => structs.each(id, &mut |field| {
+            if let Some(part) = normalize(conformances, field.subst(args.get())) {
+                each(part);
+            }
+        }),
+        TypeShape::Leaf => {}
     }
 }
 
 /// Whether `print` of a value of type `ty` writes it through a helper that may reach a written
-/// `to_string`: an array, an optional, a class, an enum or an `any` value, whose table holds the
+/// `to_string`: an array, an optional, a struct, an enum or an `any` value, whose table holds the
 /// helper of the type inside. A scalar and a `string` print as they always did and reach none.
 pub(crate) fn prints_by_helper(ty: Type) -> bool {
     matches!(
         ty.kind(),
         TypeKind::Array(_)
             | TypeKind::Optional(_)
-            | TypeKind::Class(..)
             | TypeKind::Enum(..)
             | TypeKind::Struct(..)
             | TypeKind::Any(..)
@@ -533,6 +548,8 @@ pub(crate) struct Source<'a, P: Payloads + ?Sized, S: StructFields + ?Sized> {
     pub(crate) conformances: &'a Conformances,
     pub(crate) enums: &'a P,
     pub(crate) structs: &'a S,
+    pub(crate) move_only_enums: &'a [bool],
+    pub(crate) move_only_structs: &'a [bool],
     pub(crate) lang: LangInterfaces,
     /// The interfaces of the program, for those that an `any` type inherits.
     pub(crate) interfaces: &'a [Interface],
@@ -548,6 +565,33 @@ pub(crate) struct Decide {
     held: FxHashMap<Key, Holds>,
     /// The interfaces that each `any` type conforms to, read once (see `any_closure`).
     any_closures: FxHashMap<Type, Rc<[(InterfaceId, TypeArgs)]>>,
+    /// Cached transitive move-only status for concrete types.
+    move_only: FxHashMap<Type, bool>,
+}
+
+/// Whether `ty` is transitively move-only under `src`, memoized in `cx`.
+fn is_move_only<P: Payloads + ?Sized, S: StructFields + ?Sized>(
+    cx: &mut Decide,
+    src: &Source<'_, P, S>,
+    ty: Type,
+) -> bool {
+    if let Some(&yes) = cx.move_only.get(&ty) {
+        return yes;
+    }
+    let yes = ensure_stack(|| match type_shape(ty) {
+        TypeShape::Wrap(inner) => is_move_only(cx, src, inner),
+        TypeShape::Struct(id, args) => {
+            src.move_only_structs.get(id.0).copied().unwrap_or(false)
+                || args.get().iter().any(|&arg| is_move_only(cx, src, arg))
+        }
+        TypeShape::Enum(id, args) => {
+            src.move_only_enums.get(id.0).copied().unwrap_or(false)
+                || args.get().iter().any(|&arg| is_move_only(cx, src, arg))
+        }
+        TypeShape::Leaf => false,
+    });
+    cx.move_only.insert(ty, yes);
+    yes
 }
 
 /// How `interface` holds for the concrete type `ty` with the arguments `args`: the rule of the
@@ -567,10 +611,11 @@ pub(crate) fn holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     if interface == src.lang.display {
         return display_holds(cx, src, ty, args);
     }
+    if interface == src.lang.no_copy {
+        return Holds::Generated;
+    }
     ensure_stack(|| match ty.kind() {
-        TypeKind::Class(..) | TypeKind::Enum(..) | TypeKind::Struct(..) => {
-            holder_holds(cx, src, ty, interface, args)
-        }
+        TypeKind::Enum(..) | TypeKind::Struct(..) => holder_holds(cx, src, ty, interface, args),
         // An `any` value has the interface that it is made from, and those that it inherits.
         TypeKind::Any(..) => {
             let closure = cx.any_closures.entry(ty).or_insert_with(|| {
@@ -587,7 +632,9 @@ pub(crate) fn holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
         _ => match generated(src.lang, ty, interface) {
             Generated::Holds => Holds::Generated,
             Generated::Element(part) => {
-                if holds(cx, src, part, interface, args).is_yes() {
+                if interface == src.lang.eq && is_move_only(cx, src, ty) {
+                    Holds::No
+                } else if holds(cx, src, part, interface, args).is_yes() {
                     Holds::Generated
                 } else {
                     Holds::No
@@ -610,15 +657,13 @@ fn display_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     args: TypeArgs,
 ) -> Holds {
     let display = src.lang.display;
-    let generated = if generated(src.lang, ty, display) == Generated::Holds {
-        Holds::Generated
-    } else {
-        Holds::No
-    };
-    if !matches!(
-        ty.kind(),
-        TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..)
-    ) {
+    let generated =
+        if generated(src.lang, ty, display) == Generated::Holds && !is_move_only(cx, src, ty) {
+            Holds::Generated
+        } else {
+            Holds::No
+        };
+    if !matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)) {
         return generated;
     }
     let key = (ty, display, args);
@@ -688,6 +733,9 @@ fn expanded<P: Payloads + ?Sized, S: StructFields + ?Sized>(
             Holds::No
         };
     }
+    if interface == src.lang.eq && is_move_only(cx, src, ty) {
+        return Holds::No;
+    }
     match generated(src.lang, ty, interface) {
         Generated::Holds => Holds::Generated,
         Generated::Fails | Generated::Element(_) => Holds::No,
@@ -736,6 +784,12 @@ fn record_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     stands: TypeArgs,
 ) -> bool {
     let record = src.conformances.get(interface, k);
+    for (i, &part) in stands.get().iter().enumerate() {
+        let allows_no_copy = record.no_copy.get(i).copied().unwrap_or(false);
+        if !allows_no_copy && is_move_only(cx, src, part) {
+            return false;
+        }
+    }
     for (i, bounds) in record.bounds.iter().enumerate() {
         for bound in bounds {
             let args: Option<Vec<Type>> = (bound.args.get().iter())
@@ -744,8 +798,9 @@ fn record_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
             let Some(args) = args else { continue };
             let args = TypeArgs::intern(&args);
             let part = stands.get()[i];
-            // A bound on `Display` holds for every type that can stand for a parameter.
-            let yes = if bound.interface == src.lang.display {
+            // A bound on `Display` holds for copyable types; move-only types need a written
+            // conformance.
+            let yes = if bound.interface == src.lang.display && !is_move_only(cx, src, part) {
                 generated(src.lang, part, bound.interface) == Generated::Holds
             } else {
                 holds(cx, src, part, bound.interface, args).is_yes()
@@ -759,34 +814,10 @@ fn record_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
 }
 
 /// The types whose `Eq` or `Display` reaches a written method, settled for a program: the keys
-/// `calls_written` has decided. The flag of a key is whether a `dbg` helper writes the type.
+/// `calls_written` has decided.
 #[derive(Debug, Default)]
 pub(crate) struct Written {
-    settled: FxHashMap<(Type, InterfaceId, bool), bool>,
-}
-
-/// The field types of each class, declared: what [`calls_written`] and [`holds_class`] read of a
-/// class to find what `dbg` shows of it. The output of `mono` has `Class`es; `mono` also keeps the
-/// field types of the input.
-pub(crate) trait Fields {
-    /// Calls `each` with the type of each field of the class `id`.
-    fn each(&self, id: ClassId, each: &mut dyn FnMut(Type));
-}
-
-impl Fields for [Class] {
-    fn each(&self, id: ClassId, each: &mut dyn FnMut(Type)) {
-        for field in &self[id.0].fields {
-            each(field.ty);
-        }
-    }
-}
-
-impl Fields for [Vec<Type>] {
-    fn each(&self, id: ClassId, each: &mut dyn FnMut(Type)) {
-        for &ty in &self[id.0] {
-            each(ty);
-        }
-    }
+    settled: FxHashMap<(Type, InterfaceId), bool>,
 }
 
 /// The field types of each struct, declared: what [`parts`] reads of a struct. The output of
@@ -813,93 +844,40 @@ impl StructFields for [Vec<Type>] {
     }
 }
 
-/// The field types of the class `ty`, with its arguments in place of its parameters, as `dbg`
-/// shows them: in `print` mode. Nothing for any other type.
-pub(crate) fn fields_of<F: Fields + ?Sized>(
-    conformances: &Conformances,
-    classes: &F,
-    ty: Type,
-    mut each: impl FnMut(Type),
-) {
-    if let TypeKind::Class(id, args) = ty.kind() {
-        classes.each(id, &mut |field| {
-            if let Some(part) = normalize(conformances, field.subst(args.get())) {
-                each(part);
-            }
-        });
-    }
-}
-
 /// Whether the helper for `interface` on the concrete type `ty` may call a written method:
-/// `ty`, or a part of it through [`parts`], is a class or an enum with a written conformance. The
+/// `ty`, or a part of it through [`parts`], is a struct or an enum with a written conformance. The
 /// keys are the pairs of a type and `interface`; the key of a type with a conformance in
 /// `conformances` is a leaf, and the key of any other type reaches the keys of its parts. A key
 /// is true exactly when it reaches a leaf. The keys that are not settled yet are listed once, with
 /// their parts, and settled by their strongly connected components in completion order, so each
 /// key of a program is decided once (see [`reaches`]).
-///
-/// With `dbg`, the helper is the one that `dbg` calls. A class with no written conformance also
-/// writes its fields, each in `print` mode, so each field type is a part of the class.
-pub(crate) fn calls_written<P, S, F>(
+pub(crate) fn calls_written<P, S>(
     conformances: &Conformances,
-    (enums, structs, classes): (&P, &S, &F),
+    (enums, structs): (&P, &S),
     ty: Type,
     interface: InterfaceId,
-    dbg: bool,
     written: &mut Written,
 ) -> bool
 where
     P: Payloads + ?Sized,
     S: StructFields + ?Sized,
-    F: Fields + ?Sized,
 {
     reaches(
         &mut written.settled,
-        (ty, interface, dbg),
-        |(key, _, dbg), parts_of| {
+        (ty, interface),
+        |(key, _), parts_of| {
             // A written `eq` is the whole comparison: the helper compares no part of the type.
             // The table of an `any` value may hold the written method of any conforming type.
             if has_written(conformances, interface, key) || matches!(key.kind(), TypeKind::Any(..))
             {
                 return true;
             }
-            if dbg && matches!(key.kind(), TypeKind::Class(..)) {
-                fields_of(conformances, classes, key, |part| {
-                    parts_of((part, interface, false));
-                });
-            } else {
-                parts(conformances, (enums, structs), key, |part| {
-                    parts_of((part, interface, dbg));
-                });
-            }
+            parts(conformances, (enums, structs), key, |part| {
+                parts_of((part, interface));
+            });
             false
         },
     )
-}
-
-/// Whether the concrete type `ty` holds a class with no written `Display`. It does when it is
-/// one, or an `any` value, whose table may hold one. It also does when an array, an optional, an
-/// enum payload or a struct field (any depth) is one. Only such a class is written with its
-/// fields by `dbg`. A class or an enum with a written `Display` shows that text, so the walk
-/// stops at it. A `dbg` helper of a type that holds none is the `print` helper. The answers of
-/// `held` are the types decided so far, which later queries read.
-pub(crate) fn holds_class<P: Payloads + ?Sized, S: StructFields + ?Sized>(
-    (conformances, display): (&Conformances, InterfaceId),
-    (enums, structs): (&P, &S),
-    ty: Type,
-    held: &mut FxHashMap<Type, bool>,
-) -> bool {
-    reaches(held, ty, |key, parts_of| {
-        if has_written(conformances, display, key) {
-            return false;
-        }
-        // The table of an `any` value may hold a class.
-        if matches!(key.kind(), TypeKind::Class(..) | TypeKind::Any(..)) {
-            return true;
-        }
-        parts(conformances, (enums, structs), key, parts_of);
-        false
-    })
 }
 
 /// Whether `conformances` holds a written conformance to `interface` for the concrete type `ty`.
@@ -1199,9 +1177,6 @@ impl Normalizer<'_> {
             Ok(match ty.kind() {
                 TypeKind::Array(element) => self.walk(element)?.map(Type::array),
                 TypeKind::Optional(payload) => self.walk(payload)?.map(Type::optional),
-                TypeKind::Class(id, args) => self
-                    .all(args)?
-                    .map(|args| Type::intern(TypeKind::Class(id, args))),
                 TypeKind::Struct(id, args) => self
                     .all(args)?
                     .map(|args| Type::intern(TypeKind::Struct(id, args))),
@@ -1244,13 +1219,11 @@ impl Normalizer<'_> {
         };
         let assoc = Type::intern(TypeKind::Assoc(base, interface, args, k));
         Ok(match base.kind() {
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {
-                self.choice(assoc)?.or_else(|| {
-                    (self.stuck.is_empty()
-                        && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
-                    .then_some(assoc)
-                })
-            }
+            TypeKind::Struct(..) | TypeKind::Enum(..) => self.choice(assoc)?.or_else(|| {
+                (self.stuck.is_empty()
+                    && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
+                .then_some(assoc)
+            }),
             TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
             _ => (self.keep_infer && assoc.holds_infer()).then_some(assoc),
         })
@@ -1426,9 +1399,6 @@ fn matches_budgeted(
         }
         (TypeKind::Array(p), TypeKind::Array(t))
         | (TypeKind::Optional(p), TypeKind::Optional(t)) => matches_budgeted(p, t, slots, budget),
-        (TypeKind::Class(a, p), TypeKind::Class(b, t)) if a == b => {
-            matches_all_budgeted(p, t, slots, budget)
-        }
         (TypeKind::Struct(a, p), TypeKind::Struct(b, t)) if a == b => {
             matches_all_budgeted(p, t, slots, budget)
         }
@@ -1449,7 +1419,6 @@ fn matches_budgeted(
             | TypeKind::Infer(_)
             | TypeKind::Array(_)
             | TypeKind::Optional(_)
-            | TypeKind::Class(..)
             | TypeKind::Enum(..)
             | TypeKind::Struct(..)
             | TypeKind::Assoc(..)
@@ -1482,7 +1451,6 @@ fn matches_all_budgeted(
 /// The type argument lists of `left` and `right` when both name the same nominal type.
 fn same_nominal_args(left: Type, right: Type) -> Option<(TypeArgs, TypeArgs)> {
     match (left.kind(), right.kind()) {
-        (TypeKind::Class(a, l), TypeKind::Class(b, r)) if a == b => Some((l, r)),
         (TypeKind::Struct(a, l), TypeKind::Struct(b, r)) if a == b => Some((l, r)),
         (TypeKind::Enum(a, l), TypeKind::Enum(b, r)) if a == b => Some((l, r)),
         (TypeKind::Any(a, l), TypeKind::Any(b, r)) if a == b => Some((l, r)),
@@ -1637,9 +1605,6 @@ impl Unifier {
                 }
                 TypeKind::Array(element) => Type::array(self.resolve(element)?),
                 TypeKind::Optional(payload) => Type::optional(self.resolve(payload)?),
-                TypeKind::Class(id, args) => {
-                    Type::intern(TypeKind::Class(id, self.resolve_all(args)?))
-                }
                 TypeKind::Struct(id, args) => {
                     Type::intern(TypeKind::Struct(id, self.resolve_all(args)?))
                 }
@@ -1700,8 +1665,7 @@ impl Unifier {
             | (TypeKind::Optional(l), TypeKind::Optional(r)) => {
                 self.join(left, right) || self.unify(l, r)
             }
-            (TypeKind::Class(..), TypeKind::Class(..))
-            | (TypeKind::Struct(..), TypeKind::Struct(..))
+            (TypeKind::Struct(..), TypeKind::Struct(..))
             | (TypeKind::Enum(..), TypeKind::Enum(..))
             | (TypeKind::Any(..), TypeKind::Any(..)) => {
                 let Some((l, r)) = same_nominal_args(left, right) else {
@@ -1720,7 +1684,6 @@ impl Unifier {
                 | TypeKind::Infer(_)
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
-                | TypeKind::Class(..)
                 | TypeKind::Enum(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Assoc(..)
@@ -1740,7 +1703,7 @@ impl Unifier {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
-    use crate::tir::{ClassId, Conformance, EnumId, FuncId};
+    use crate::tir::{Conformance, EnumId, FuncId};
 
     const BOX: usize = 0;
     const PAIR: usize = 1;
@@ -1751,7 +1714,7 @@ mod tests {
     const NO_STRUCTS: &[Vec<Type>] = &[];
 
     fn class(id: usize, args: &[Type]) -> Type {
-        Type::intern(TypeKind::Class(ClassId(id), TypeArgs::intern(args)))
+        Type::intern(TypeKind::Struct(StructId(id), TypeArgs::intern(args)))
     }
 
     fn param(i: u32) -> Type {
@@ -1784,6 +1747,7 @@ mod tests {
                     methods: Vec::<FuncId>::new(),
                     assoc: Vec::new(),
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
         }
@@ -2259,6 +2223,7 @@ mod tests {
                     methods: Vec::<FuncId>::new(),
                     assoc: Vec::new(),
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
         }
@@ -2372,6 +2337,7 @@ mod tests {
                     methods: Vec::<FuncId>::new(),
                     assoc,
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
         }
@@ -2482,6 +2448,7 @@ mod tests {
                     methods: Vec::<FuncId>::new(),
                     assoc,
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
         }
@@ -2531,6 +2498,7 @@ mod tests {
                     methods: Vec::<FuncId>::new(),
                     assoc,
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
         }
@@ -2614,7 +2582,7 @@ mod tests {
     fn written_program(n: usize) -> String {
         use std::fmt::Write as _;
         let mut src = String::from(
-            "class Holder: Eq {\n    mut items: [string]\n    fn eq(self, other: Self) -> bool {\n        self.items = [\"y\"]\n        true\n    }\n}\n",
+            "struct Holder: Eq {\n    items: [string]\n    fn eq(self, other: Self) -> bool {\n        self.items.len() == other.items.len()\n    }\n}\n",
         );
         for k in 0..n - 1 {
             writeln!(src, "enum F{k} {{\n    A(F{})\n    End\n}}", k + 1)
@@ -2652,7 +2620,7 @@ mod tests {
     #[test]
     fn calls_written_should_list_each_key_once() {
         let (keys, printed) = keys_listed(&written_program(200));
-        assert_eq!(keys, 401, "keys listed");
+        assert_eq!(keys, 402, "keys listed");
         assert_eq!(
             printed.matches(" [calls]").count(),
             200,
@@ -2688,21 +2656,25 @@ mod tests {
         let (program, diagnostics) =
             crate::check::check_alone(&crate::parser::parse_ok(src), src, &[]);
         let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        let move_only_enums: Vec<bool> = program.enums.iter().map(|e| e.move_only).collect();
+        let move_only_structs: Vec<bool> = program.structs.iter().map(|s| s.move_only).collect();
         let source = Source {
             conformances: &program.conformances,
             enums: program.enums.as_slice(),
             structs: program.structs.as_slice(),
+            move_only_enums: move_only_enums.as_slice(),
+            move_only_structs: move_only_structs.as_slice(),
             lang: program.lang,
             interfaces: program.interfaces.as_slice(),
         };
         ask(&program, &mut Decide::default(), &source)
     }
 
-    /// The class named `name` of `program`, as a type with the arguments `args`.
-    fn class_named(program: &crate::tir::Program, name: &str, args: &[Type]) -> Type {
-        let at = program.classes.iter().position(|c| c.name == name);
-        Type::intern(TypeKind::Class(
-            ClassId(at.expect("the program should hold the class")),
+    /// The struct named `name` of `program`, as a type with the arguments `args`.
+    fn struct_named(program: &crate::tir::Program, name: &str, args: &[Type]) -> Type {
+        let at = program.structs.iter().position(|s| s.name == name);
+        Type::intern(TypeKind::Struct(
+            StructId(at.expect("the program should hold the struct")),
             TypeArgs::intern(args),
         ))
     }
@@ -2724,12 +2696,9 @@ mod tests {
         let src = "interface Named {\n    fn name(self) -> string\n}\n\
                    interface Solid: Named {\n    fn volume(self) -> f64\n}\n\
                    interface Sink<T> {\n    fn put(self, x: T) -> i64\n}\n\
-                   interface Obs: AnyObject {\n    fn hit(self) -> i64\n}\n\
-                   interface Deep: Obs {\n    fn deep(self) -> i64\n}\n\
-                   class Cube: Solid {\n    fn name(self) -> string { \"c\" }\n    fn volume(self) -> f64 { 1.0 }\n}\n\
-                   class Log: Sink<string> {\n    fn put(self, x: string) -> i64 { 1 }\n}\n\
-                   class B: Deep {\n    fn hit(self) -> i64 { 1 }\n    fn deep(self) -> i64 { 2 }\n}\n\
-                   fn main() {\n    let a: any Solid = Cube()\n    let b: any Sink<string> = Log()\n    let c: any Deep = B()\n}";
+                   struct Cube: Solid {\n    fn name(self) -> string { \"c\" }\n    fn volume(self) -> f64 { 1.0 }\n}\n\
+                   struct Log: Sink<string> {\n    fn put(self, x: string) -> i64 { 1 }\n}\n\
+                   fn main() {\n    let a: any Solid = Cube()\n    let b: any Sink<string> = Log()\n}";
         deciding(src, |program, cx, source| {
             let lang = program.lang;
             let id = |name: &str| {
@@ -2752,7 +2721,6 @@ mod tests {
                 ask(solid, id("Sink"), TypeArgs::intern(&[Type::STRING])),
                 Holds::No
             );
-            assert_eq!(ask(solid, lang.any_object, TypeArgs::NONE), Holds::No);
             assert_eq!(ask(solid, lang.ord, TypeArgs::NONE), Holds::No);
             // The arguments of the interface are part of the answer.
             let sink = any("Sink", &[Type::STRING]);
@@ -2762,11 +2730,6 @@ mod tests {
                 ask(sink, id("Sink"), TypeArgs::intern(&[Type::I64])),
                 Holds::No
             );
-            // `AnyObject` is in the closure of an interface that inherits it, at any depth.
-            let deep = any("Deep", &[]);
-            assert_eq!(ask(deep, lang.any_object, TypeArgs::NONE), Holds::Generated);
-            assert_eq!(ask(deep, id("Obs"), TypeArgs::NONE), Holds::Generated);
-            assert_eq!(ask(deep, id("Named"), TypeArgs::NONE), Holds::No);
             // An optional or an array of an `any` value is no `any` value.
             assert_eq!(
                 ask(Type::optional(solid), id("Named"), TypeArgs::NONE),
@@ -2783,30 +2746,25 @@ mod tests {
     /// covers a type: `holds` follows `Checker::conforms` over the ids of the input.
     #[test]
     fn holds_should_follow_the_rule_of_the_checker() {
-        let src = "class Node {}\nclass Circle: Eq {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n}\n\
+        let src = "struct Circle: Eq {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n}\n\
                    enum Expr {\n    Num(i64)\n    Add(Expr, Expr)\n}\n\
-                   enum Holds {\n    N(Node)\n}\n\
                    enum Mine {\n    C(Circle)\n}\n\
-                   enum A {\n    X(B)\n    Y(Node)\n}\nenum B {\n    Z(A)\n}\n\
-                   class Pair<T> {\n    v: T\n}\nextend<T: Ord> Pair<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\n\
+                   struct Pair<T> {\n    v: T\n}\nextend<T: Ord> Pair<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\n\
                    enum Outer<T> {\n    P(Pair<T>)\n}\n\
-                   interface Tag {}\nclass Tagged: Tag {}\n\
-                   class Label<T> {\n    v: T\n}\nextend<T: Tag> Label<T>: Eq {\n    fn eq(self, other: Self) -> bool { false }\n}\n\
+                   interface Tag {}\nstruct Tagged: Tag {}\n\
+                   struct Label<T> {\n    v: T\n}\nextend<T: Tag> Label<T>: Eq {\n    fn eq(self, other: Self) -> bool { false }\n}\n\
                    fn main() {}";
         deciding(src, |program, cx, source| {
             let lang = program.lang;
             let mut ask = |ty, interface| holds(cx, source, ty, interface, TypeArgs::NONE);
-            let node = class_named(program, "Node", &[]);
-            let circle = class_named(program, "Circle", &[]);
+            let circle = struct_named(program, "Circle", &[]);
             // Scalars and the parts of a type.
             assert_eq!(ask(Type::I64, lang.eq), Holds::Generated);
             assert_eq!(ask(Type::BOOL, lang.ord), Holds::No);
             assert_eq!(ask(Type::array(Type::I64), lang.eq), Holds::Generated);
-            assert_eq!(ask(Type::array(node), lang.eq), Holds::No);
             assert_eq!(ask(Type::optional(Type::STRING), lang.eq), Holds::Generated);
             assert_eq!(ask(Type::array(Type::I64), lang.ord), Holds::No);
-            // A class has `Eq` only through a written conformance, which the type's record names.
-            assert_eq!(ask(node, lang.eq), Holds::No);
+            // A written conformance is named by the type's record.
             assert!(matches!(ask(circle, lang.eq), Holds::Written(..)));
             assert_eq!(ask(Type::array(circle), lang.eq), Holds::Generated);
             // An enum holds when its payloads do, itself included.
@@ -2814,95 +2772,37 @@ mod tests {
                 ask(enum_named(program, "Expr", &[]), lang.eq),
                 Holds::Generated
             );
-            assert_eq!(ask(enum_named(program, "Holds", &[]), lang.eq), Holds::No);
             assert_eq!(
                 ask(enum_named(program, "Mine", &[]), lang.eq),
                 Holds::Generated
             );
-            // A cycle that meets a class fails in both enums, whichever is asked first.
-            assert_eq!(ask(enum_named(program, "B", &[]), lang.eq), Holds::No);
-            assert_eq!(ask(enum_named(program, "A", &[]), lang.eq), Holds::No);
             // A written record whose bound fails decides: no fallback to the generated rule.
-            let pair = class_named(program, "Pair", &[Type::BOOL]);
+            let pair = struct_named(program, "Pair", &[Type::BOOL]);
             assert_eq!(ask(pair, lang.eq), Holds::No);
             let outer = enum_named(program, "Outer", &[Type::BOOL]);
             assert_eq!(ask(outer, lang.eq), Holds::No);
-            let good = class_named(program, "Pair", &[Type::I64]);
+            let good = struct_named(program, "Pair", &[Type::I64]);
             assert!(matches!(ask(good, lang.eq), Holds::Written(..)));
             // A bound that names a user interface sees the record of the type that has it.
-            let tagged = class_named(program, "Tagged", &[]);
-            let label = class_named(program, "Label", &[tagged]);
+            let tagged = struct_named(program, "Tagged", &[]);
+            let label = struct_named(program, "Label", &[tagged]);
             assert!(matches!(ask(label, lang.eq), Holds::Written(..)));
             assert_eq!(
-                ask(class_named(program, "Label", &[node]), lang.eq),
+                ask(struct_named(program, "Label", &[Type::I64]), lang.eq),
                 Holds::No
             );
             // `Display` holds for everything but `never`.
-            assert_eq!(ask(node, lang.display), Holds::Generated);
+            assert_eq!(ask(Type::I64, lang.display), Holds::Generated);
             assert_eq!(ask(Type::UNIT, lang.display), Holds::Generated);
             assert_eq!(ask(Type::NEVER, lang.display), Holds::No);
         });
     }
 
-    /// A written `Display` whose bound fails falls back to the generated one: only `Display`
-    /// does, as `Eq` and `Ord` have a fallback nowhere.
-    #[test]
-    fn holds_should_fall_back_to_the_generated_display() {
-        let src = "class Node {}\nclass Box<T> {\n    v: T\n}\nextend<T: Eq> Box<T>: Display {\n    fn to_string(self) -> string { \"box\" }\n}\nfn main() {}";
-        deciding(src, |program, cx, source| {
-            let display = program.lang.display;
-            let mut ask = |ty| holds(cx, source, ty, display, TypeArgs::NONE);
-            let node = class_named(program, "Node", &[]);
-            assert!(matches!(
-                ask(class_named(program, "Box", &[Type::I64])),
-                Holds::Written(..)
-            ));
-            assert_eq!(ask(class_named(program, "Box", &[node])), Holds::Generated);
-        });
-    }
-
-    /// The answer to a query does not depend on the queries before it. Here `Display` of `Wr<B>`
-    /// and `Eq` of `H` meet in `Eq` of `A`, which fails after `B` has left it as pending: a
-    /// written `Display` whose bound fails must not make that pending answer final.
-    #[test]
-    fn holds_should_give_one_answer_in_either_order_of_queries() {
-        let src = "class Node {}\nclass Box<T> {\n    v: T\n}\nclass Wr<T> {\n    v: T\n}\n\
-                   extend<T: Display> Box<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\n\
-                   extend<T: Eq> Wr<T>: Display {\n    fn to_string(self) -> string { \"w\" }\n}\n\
-                   enum H {\n    P(Box<Wr<A>>)\n}\n\
-                   enum A {\n    X(B)\n    Y(Node)\n}\n\
-                   enum B {\n    Z(A)\n    M(H)\n}\nfn main() {}";
-        // Each row asks the three keys in its own order, on a fresh state.
-        for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [1, 2, 0]] {
-            deciding(src, |program, cx, source| {
-                let lang = program.lang;
-                let h = enum_named(program, "H", &[]);
-                let b = enum_named(program, "B", &[]);
-                let wr_b = class_named(program, "Wr", &[b]);
-                let mut answers = [Holds::No; 3];
-                for key in order {
-                    answers[key] = match key {
-                        0 => holds(cx, source, h, lang.eq, TypeArgs::NONE),
-                        1 => holds(cx, source, wr_b, lang.display, TypeArgs::NONE),
-                        _ => holds(cx, source, b, lang.eq, TypeArgs::NONE),
-                    };
-                }
-                // `A` lacks `Eq` through `Node`, so `B` does; `Wr<B>` then prints as `Display`
-                // generates it. `H` holds `Box<Wr<A>>`, whose `Eq` needs only a `Display`.
-                assert!(matches!(answers[0], Holds::Written(..) | Holds::Generated));
-                assert_eq!(answers[1], Holds::Generated, "order {order:?}");
-                assert_eq!(answers[2], Holds::No, "order {order:?}");
-            });
-        }
-    }
-
-    /// `parts` lists the element of an array, the contents of an optional and each payload type of
-    /// an enum with its arguments in place, and nothing for the other types, a class included:
-    /// a class compares by identity or through a written `Eq`, and prints its name.
+    /// `parts` lists the element of an array, the contents of an optional, and each payload type
+    /// of an enum. It gives nothing for other types.
     #[test]
     fn parts_should_list_what_a_type_holds() {
-        let src = "enum Two<T> {\n    A(T, [T])\n    B\n}\nclass C {}\n\
-                   class Holds<T> {\n    first: T\n    rest: [T?]\n}\nfn main() {}";
+        let src = "enum Two<T> {\n    A(T, [T])\n    B\n}\nfn main() {}";
         deciding(src, |program, _, source| {
             let parts = |ty| {
                 let mut out = Vec::new();
@@ -2921,9 +2821,6 @@ mod tests {
             let two = enum_named(program, "Two", &[Type::CHAR]);
             assert_eq!(parts(two), [Type::CHAR, Type::array(Type::CHAR)]);
             assert_eq!(parts(Type::I64), Vec::<Type>::new());
-            assert_eq!(parts(class_named(program, "C", &[])), Vec::<Type>::new());
-            let holds = class_named(program, "Holds", &[Type::STRING]);
-            assert_eq!(parts(holds), Vec::<Type>::new());
         });
     }
 
@@ -2932,14 +2829,14 @@ mod tests {
     /// `Tag<B>`.
     #[test]
     fn holds_should_substitute_the_arguments_of_a_bound() {
-        let src = "interface Tag<X> {}\nclass Two<A, B> {\n    a: A\n    b: B\n}\n\
+        let src = "interface Tag<X> {}\nstruct Two<A, B> {\n    a: A\n    b: B\n}\n\
                    extend<A: Tag<B>, B> Two<A, B>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\n\
-                   class K {}\nextend K: Tag<[i64]> {}\nfn main() {}";
+                   struct K {}\nextend K: Tag<[i64]> {}\nfn main() {}";
         deciding(src, |program, cx, source| {
             let eq = program.lang.eq;
-            let k = class_named(program, "K", &[]);
+            let k = struct_named(program, "K", &[]);
             let mut ask = |args: &[Type]| {
-                let two = class_named(program, "Two", args);
+                let two = struct_named(program, "Two", args);
                 holds(cx, source, two, eq, TypeArgs::NONE)
             };
             assert!(matches!(
@@ -2959,19 +2856,19 @@ mod tests {
             display: InterfaceId(0),
             eq: interface,
             ord: InterfaceId(2),
-            any_object: InterfaceId(3),
+            no_copy: InterfaceId(3),
         };
-        // `enum E { A(C.Item) }` where nothing chooses the `Item` of the class `C`.
-        let class = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
-        let item = Type::intern(TypeKind::Assoc(class, InterfaceId(4), TypeArgs::NONE, 0));
+        // `enum E { A(S.Item) }` where nothing chooses the `Item` of the struct `S`.
+        let s = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
+        let item = Type::intern(TypeKind::Assoc(s, InterfaceId(4), TypeArgs::NONE, 0));
         let mut conformances = Conformances::default();
-        // A record of `Eq` for the class `C` whose bound names the same missing choice.
+        // A record of `Eq` for the struct `S` whose bound names the same missing choice.
         conformances.add(
             interface,
             Conformance {
                 type_params: 1,
-                target: Type::intern(TypeKind::Class(
-                    ClassId(1),
+                target: Type::intern(TypeKind::Struct(
+                    StructId(1),
                     TypeArgs::intern(&[Type::intern(TypeKind::Param(Symbol::intern("T"), 0))]),
                 )),
                 args: TypeArgs::NONE,
@@ -2981,13 +2878,17 @@ mod tests {
                     interface: InterfaceId(5),
                     args: TypeArgs::intern(&[item]),
                 }]],
+                no_copy: Vec::new(),
             },
         );
         let payloads: Vec<Vec<Type>> = vec![vec![item]];
+        let fields: Vec<Vec<Type>> = vec![vec![item, Type::I64]];
         let source = Source {
             conformances: &conformances,
             enums: payloads.as_slice(),
-            structs: NO_STRUCTS,
+            structs: fields.as_slice(),
+            move_only_enums: &[],
+            move_only_structs: &[],
             lang,
             interfaces: &[],
         };
@@ -2996,15 +2897,10 @@ mod tests {
         // One collector for the calls: the array has a part; the payload and the field have none.
         let mut listed = Vec::new();
         let mut collect = |part| listed.push(part);
-        let enums = (payloads.as_slice(), NO_STRUCTS);
-        parts(&conformances, enums, Type::array(Type::I64), &mut collect);
-        parts(&conformances, enums, enum_type, &mut collect);
-        parts(&conformances, enums, class, &mut collect);
-        // The fields of the class `C`: one with no choice for its `Item`, and an `i64`.
-        let fields: Vec<Vec<Type>> = vec![vec![item, Type::I64]];
-        fields_of(&conformances, fields.as_slice(), class, &mut collect);
-        // Only a class has fields.
-        fields_of(&conformances, fields.as_slice(), Type::I64, &mut collect);
+        let holders = (payloads.as_slice(), fields.as_slice());
+        parts(&conformances, holders, Type::array(Type::I64), &mut collect);
+        parts(&conformances, holders, enum_type, &mut collect);
+        parts(&conformances, holders, s, &mut collect);
         assert_eq!(
             listed,
             [Type::I64, Type::I64],
@@ -3014,7 +2910,10 @@ mod tests {
             holds(&mut cx, &source, enum_type, interface, TypeArgs::NONE),
             Holds::Generated
         );
-        let boxed = Type::intern(TypeKind::Class(ClassId(1), TypeArgs::intern(&[Type::I64])));
+        let boxed = Type::intern(TypeKind::Struct(
+            StructId(1),
+            TypeArgs::intern(&[Type::I64]),
+        ));
         assert!(matches!(
             holds(&mut cx, &source, boxed, interface, TypeArgs::NONE),
             Holds::Written(..)
@@ -3035,187 +2934,44 @@ mod tests {
         crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"))
     }
 
-    /// The type of the enum or class `name` of `program`, which takes no type argument.
+    /// The type of the enum or struct `name` of `program`, which takes no type argument.
     fn named(program: &crate::tir::Program, name: &str) -> Type {
         if let Some(id) = program.enums.iter().position(|e| e.name == name) {
             return tree(id, &[]);
         }
-        if let Some(id) = program.structs.iter().position(|s| s.name == name) {
-            return Type::intern(TypeKind::Struct(StructId(id), TypeArgs::NONE));
-        }
-        let id = (program.classes.iter())
-            .position(|c| c.name == name)
+        let id = (program.structs.iter())
+            .position(|s| s.name == name)
             .unwrap_or_else(|| panic!("no type {name}"));
-        class(id, &[])
+        Type::intern(TypeKind::Struct(StructId(id), TypeArgs::NONE))
     }
 
-    /// `holds_class` on `ty`, from the answers `held`.
-    fn holds_a_class(
-        program: &crate::tir::Program,
-        ty: Type,
-        held: &mut FxHashMap<Type, bool>,
-    ) -> bool {
-        holds_class(
-            (&program.conformances, program.lang.display),
-            (program.enums.as_slice(), program.structs.as_slice()),
-            ty,
-            held,
-        )
-    }
-
-    /// `A` reaches `Node` through its own payload, and `B` through `A`, whichever is asked first.
-    /// The pair `C` and `D` reaches no class, whichever is asked first. A walk that kept a
-    /// `false` it met while the query on the same cycle was open would answer `false` for `B`
-    /// after `A`.
-    #[test]
-    fn holds_a_class_should_not_depend_on_the_query_order() {
-        let program = instantiated(
-            "class Node {\n    v: i64\n}\nenum A {\n    B(B)\n    N(Node)\n}\nenum B {\n    A(A)\n}\nenum C {\n    D(D)\n}\nenum D {\n    C(C)\n    End\n}",
-        );
-        let [a, b, c, d] = ["A", "B", "C", "D"].map(|name| named(&program, name));
-        for (first, second) in [(a, b), (b, a)] {
-            let mut held = FxHashMap::default();
-            assert!(holds_a_class(&program, first, &mut held));
-            assert!(holds_a_class(&program, second, &mut held));
-        }
-        for (first, second) in [(c, d), (d, c)] {
-            let mut held = FxHashMap::default();
-            assert!(!holds_a_class(&program, first, &mut held));
-            assert!(!holds_a_class(&program, second, &mut held));
-        }
-    }
-
-    /// A class or an enum with a written `Display` shows its text, so `dbg` writes no field of it.
-    /// A value that holds only such types holds none, and one that also holds a class with no
-    /// written `Display` does.
-    #[test]
-    fn holds_a_class_should_not_count_a_class_or_an_enum_with_a_written_display() {
-        let program = instantiated(
-            "class Leaf {\n    v: i64\n}\nextend Leaf: Display {\n    fn to_string(self) -> string {\n        \"leaf\"\n    }\n}\nclass Plain {\n    v: i64\n}\nenum Pick {\n    One(Leaf)\n}\nenum Both {\n    One(Leaf)\n    Two(Plain)\n}\nenum Slot {\n    Full(Plain)\n}\nextend Slot: Display {\n    fn to_string(self) -> string {\n        \"slot\"\n    }\n}\nenum Row {\n    One(Slot)\n    Two(Plain)\n}\nenum Held {\n    One(Slot)\n}",
-        );
-        let [leaf, plain, pick, both, slot, row, held] =
-            ["Leaf", "Plain", "Pick", "Both", "Slot", "Row", "Held"].map(|n| named(&program, n));
-        for (row, ty, expected) in [
-            ("a class with a written Display", leaf, false),
-            ("an array of it", Type::array(leaf), false),
-            ("an optional of it", Type::optional(leaf), false),
-            ("an enum payload of it", pick, false),
-            ("a class with none", plain, true),
-            ("an enum that holds one of each", both, true),
-            ("an enum with a written Display", slot, false),
-            ("an array of it", Type::array(slot), false),
-            ("an enum that holds only it", held, false),
-            ("an enum that holds it and a class with none", row, true),
-        ] {
-            let mut held = FxHashMap::default();
-            assert_eq!(holds_a_class(&program, ty, &mut held), expected, "{row}");
-        }
-    }
-
-    /// A chain of 50 enums that hold each other in a ring is walked once. Each type is visited
-    /// once for the first query, and the other 49 queries visit none.
-    #[test]
-    fn holds_a_class_should_visit_each_type_once() {
-        use std::fmt::Write as _;
-        let n = 50;
-        let mut src = String::new();
-        for k in 0..n {
-            let end = if k == n - 1 { "\n    End" } else { "" };
-            writeln!(src, "enum E{k} {{\n    Next(E{}){end}\n}}", (k + 1) % n)
-                .expect("writing to a `String` should succeed");
-        }
-        let program = instantiated(&src);
-        let mut held = FxHashMap::default();
-        CALLS_KEYS.set(0);
-        assert!(!holds_a_class(&program, named(&program, "E0"), &mut held));
-        assert_eq!(CALLS_KEYS.get(), n);
-        for k in 1..n {
-            assert!(!holds_a_class(
-                &program,
-                named(&program, &format!("E{k}")),
-                &mut held
-            ));
-        }
-        assert_eq!(
-            CALLS_KEYS.get(),
-            n,
-            "the other queries read the answers kept"
-        );
-    }
-
-    /// `calls_written` for `Display` of `ty`, in `print` mode or in `dbg` mode.
-    fn calls_display(program: &crate::tir::Program, ty: Type, dbg: bool) -> bool {
+    /// `calls_written` for `Display` of `ty`.
+    fn calls_display(program: &crate::tir::Program, ty: Type) -> bool {
         calls_written(
             &program.conformances,
-            (
-                program.enums.as_slice(),
-                program.structs.as_slice(),
-                program.classes.as_slice(),
-            ),
+            (program.enums.as_slice(), program.structs.as_slice()),
             ty,
             program.lang.display,
-            dbg,
             &mut Written::default(),
         )
     }
 
-    /// The `to_string` of `Leaf` is written. `dbg` of an `Outer` shows its field `inner`, a
-    /// `Leaf`, by that text, so it may run it where `print` of an `Outer` does not. A `Shell`
-    /// holds the `Outer` in a field, which `dbg` shows by its name, so it runs nothing.
-    #[test]
-    fn calls_written_should_follow_the_fields_of_one_class_only_for_dbg() {
-        let program = instantiated(
-            "class Leaf {\n    v: i64\n}\nextend Leaf: Display {\n    fn to_string(self) -> string {\n        \"leaf\"\n    }\n}\nclass Outer {\n    inner: Leaf\n}\nclass Shell {\n    outer: Outer\n}\nenum Pick {\n    One(Outer)\n}\nenum Slot {\n    Full(Outer)\n}\nextend Slot: Display {\n    fn to_string(self) -> string {\n        \"slot\"\n    }\n}",
-        );
-        let outer = named(&program, "Outer");
-        let shell = named(&program, "Shell");
-        let pick = named(&program, "Pick");
-        for (row, ty, print, dbg) in [
-            ("a class that holds a written one", outer, false, true),
-            ("an array of it", Type::array(outer), false, true),
-            ("an optional of it", Type::optional(outer), false, true),
-            ("an enum payload", pick, false, true),
-            ("a class that holds that class", shell, false, false),
-            ("a written one itself", named(&program, "Leaf"), true, true),
-            (
-                "an enum with a written one",
-                named(&program, "Slot"),
-                true,
-                true,
-            ),
-        ] {
-            assert_eq!(calls_display(&program, ty, false), print, "{row}, print");
-            assert_eq!(calls_display(&program, ty, true), dbg, "{row}, dbg");
-        }
-    }
-
-    /// The `to_string` of `Leaf` is written. A struct has no written one, so `print` of it runs
-    /// one only through a field: a `Leaf`, or a struct, an array or an optional that holds one.
-    /// `dbg` shows a class by its fields, so a struct that holds a class with a `Leaf` runs it.
+    /// The `to_string` of `Leaf` is written. A struct runs one only through a field: a `Leaf`,
+    /// or a struct or optional that holds one.
     #[test]
     fn calls_written_should_follow_the_fields_of_a_struct() {
         let program = instantiated(
-            "class Leaf {\n    v: i64\n}\nextend Leaf: Display {\n    fn to_string(self) -> string {\n        \"leaf\"\n    }\n}\nclass Outer {\n    inner: Leaf\n}\nstruct Plain {\n    n: i64\n    xs: [string]\n}\nstruct Wrap {\n    leaf: Leaf\n}\nstruct Deep {\n    w: Wrap?\n}\nstruct Hold {\n    o: Outer\n}\nstruct Empty {}",
+            "struct Leaf {\n    v: i64\n}\nextend Leaf: Display {\n    fn to_string(self) -> string {\n        \"leaf\"\n    }\n}\nstruct Plain {\n    n: i64\n    xs: [string]\n}\nstruct Wrap {\n    leaf: Leaf\n}\nstruct Deep {\n    w: Wrap?\n}\nstruct Empty {}",
         );
-        for (row, name, print, dbg) in [
-            ("a struct of scalars and strings", "Plain", false, false),
-            ("a struct with no field", "Empty", false, false),
-            ("a struct that holds a written one", "Wrap", true, true),
-            ("a struct that holds one deeper", "Deep", true, true),
-            ("a struct that holds a class", "Hold", false, true),
+        for (row, name, print) in [
+            ("a struct of scalars and strings", "Plain", false),
+            ("a struct with no field", "Empty", false),
+            ("a struct that holds a written one", "Wrap", true),
+            ("a struct that holds one deeper", "Deep", true),
         ] {
             let ty = named(&program, name);
-            assert_eq!(calls_display(&program, ty, false), print, "{row}, print");
-            assert_eq!(calls_display(&program, ty, true), dbg, "{row}, dbg");
+            assert_eq!(calls_display(&program, ty), print, "{row}");
         }
-        let mut held = FxHashMap::default();
-        assert!(holds_a_class(&program, named(&program, "Hold"), &mut held));
-        assert!(!holds_a_class(&program, named(&program, "Wrap"), &mut held));
-        assert!(!holds_a_class(
-            &program,
-            named(&program, "Plain"),
-            &mut held
-        ));
     }
 
     #[test]
@@ -3232,6 +2988,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::I64)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let open_infer = crate::check::test_infer_type(0);
@@ -3284,6 +3041,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::I64)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let open_infer = crate::check::test_infer_type(0);
@@ -3347,6 +3105,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::I64)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let param_u = Type::intern(TypeKind::Param(Symbol::intern("U"), 0));
@@ -3446,6 +3205,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: Vec::new(),
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         assert!(
@@ -3474,6 +3234,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(p0)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let k = crate::check::test_infer_type(1);
@@ -3531,6 +3292,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::I64)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let assoc = Type::intern(TypeKind::Assoc(
@@ -3777,6 +3539,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(Type::BOOL)],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         all.add(
@@ -3788,6 +3551,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(param(0))],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
 
@@ -3884,6 +3648,7 @@ mod tests {
                 methods: Vec::new(),
                 assoc: vec![Some(class(PILE, &[param(0); 10]))],
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
         let wide_assoc = Type::intern(TypeKind::Assoc(

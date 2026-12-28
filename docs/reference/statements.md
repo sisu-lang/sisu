@@ -102,7 +102,7 @@ fn main() {
 }
 ```
 
-A binding can also take the name of a function, such as `print`, or of a class. A call still finds the function or the class, because a binding is never called.
+A binding can also take the name of a function, such as `print`, or of a struct. A call still finds the function or the struct, because a binding is never called.
 
 ```sisu
 const LIMIT = 3
@@ -228,21 +228,20 @@ nothing
 An assignment `place = value` stores a value in a place. These are the places:
 
 - a binding of a `let mut`, or a `mut` parameter ([`mut` parameters](functions.md#mut-parameters))
-- a `mut` field of an object ([Classes](classes.md#fields))
 - a field of a struct in one of these places, such as `p.x` or `t.leader.name` ([Structs](structs.md#what-can-change))
 - an element of an array in one of these places, such as `xs[i]` or `grid[i][j]` ([Arrays](arrays.md#indexes))
 
-The object of a field can come from any expression, a call too, because a class is shared. So `p().hits = 5` writes to the object that `p` returns, and `p().v[0] = 9` is valid when `v` is a `mut` array field. An element of an array that a call returns is not a place, because an array is a value: `q()[0] = 2` is an error ([E0021](../diagnostics/E0021.md)).
+An element of an array or a field of a struct that a call returns is not a place, because values are copied: `q()[0] = 2` is an error ([E0021](../diagnostics/E0021.md)).
 
 ```sisu
-class Counter {
-    mut hits: i64
+struct Counter {
+    hits: i64
 }
 
 fn main() {
     let mut xs = [1, 2, 3]
     xs[0] = 10
-    let c = Counter(hits: 0)
+    let mut c = Counter(hits: 0)
     c.hits = 5
     print(xs[0] + c.hits)        // 15
 }
@@ -255,9 +254,8 @@ fn main() {
 
 **The place**
 
-- A binding without `mut`, such as one of a `let` or a `for`, cannot change. Neither can a plain parameter, a field without `mut` or a constant. [E0001](../diagnostics/E0001.md)
-- To write a `mut` field, the binding that holds the object does not need `mut`. To write an element, the array must be in a place that can change.
-- A place can go through `?.`: the assignment writes only when every `?.` step holds a value ([Optional chaining](operators.md#optional-chaining)).
+- A binding without `mut`, such as one of a `let` or a `for`, cannot change. Neither can a plain parameter or a constant. [E0001](../diagnostics/E0001.md)
+- A place can go through `?.`: the assignment tests each `?.` step before the right side runs, and again before it writes ([Optional chaining](operators.md#optional-chaining)). On a temporary value, `f()?.n = 1` is an error. [E0021](../diagnostics/E0021.md)
 - An expression that is not a place, such as `a + 1`, is an error. [E0021](../diagnostics/E0021.md)
 - A function is not a place. [E0074](../diagnostics/E0074.md)
 - An assignment is a statement. It has no value, so it cannot be part of an expression, and `a = b = 1` is an error.
@@ -281,30 +279,21 @@ fn main() {
 sisu: panic at example.sisu:8:8: index 5 out of bounds for length 2
 ```
 
-When the index of an element changes the place, the path decides where the value goes. Through a struct, the program writes into the new value of the struct. Through a class, it writes into the object that it found before it calculated the index.
+When the index of an element changes the place, the program writes into the new value of the struct.
 
 ```sisu
 struct P {
     xs: [i64]
 }
 
-class Q {
-    mut xs: [i64]
-}
-
-class C {
-    mut p: P
-    mut q: Q
+struct C {
+    p: P
 }
 
 fn main() {
-    let c = C(p: P(xs: [1]), q: Q(xs: [1]))
+    let mut c = C(p: P(xs: [1]))
     c.p.xs[{ c.p = P(xs: [9]); 0 }] = 5
     print(c.p.xs[0])             // 5
-    let old = c.q
-    c.q.xs[{ c.q = Q(xs: [9]); 0 }] = 5
-    print(old.xs[0])             // 5
-    print(c.q.xs[0])             // 9
 }
 ```
 
@@ -377,7 +366,7 @@ fn main() {
 
 **Names**
 
-- Functions, classes, enums and constants share one set of names. [E0034](../diagnostics/E0034.md)
+- Functions, structs, enums and constants share one set of names. [E0034](../diagnostics/E0034.md)
 - A constant cannot take the name of a built-in type, or `Option`, `Result`, `Some`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
 - A constant cannot take the name of a built-in function, such as `print` or `dbg`. [E0034](../diagnostics/E0034.md)
 - A constant cannot be named `_`. [E0080](../diagnostics/E0080.md)
@@ -620,7 +609,7 @@ fn main() {
 - A loop label can be before `loop`, `while` or `for`, and on a line of its own.
 - A loop label before an `if`, a `match` or a block is an error. So is the loop label `_`. [E0145](../diagnostics/E0145.md)
 - A loop cannot take the loop label of a loop around it. Two loops one after the other can have the same loop label. [E0143](../diagnostics/E0143.md)
-- At a jump that names a loop label, no binding, function, constant, class, struct, enum or built-in type in scope can have that name. [E0142](../diagnostics/E0142.md)
+- At a jump that names a loop label, no binding, function, constant, struct, enum or built-in type in scope can have that name. [E0142](../diagnostics/E0142.md)
 - A `continue` that names no loop label around it is an error. [E0144](../diagnostics/E0144.md)
 - A loop label that no `break` or `continue` names builds with a warning. [W0008](../diagnostics/W0008.md)
 

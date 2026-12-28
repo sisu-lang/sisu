@@ -1,11 +1,11 @@
-// GIVEN structs that hold a class, an enum, an array, a string and other structs
+// GIVEN structs that hold a struct, an enum, an array, a string and other structs
 // WHEN `main` writes through paths of fields and elements, and through a `mut` argument.
-// It also writes through a method of a class, `self` across a class, and `?.` past a class or an
-// enum.
+// It also writes through a `mut self` method, `self` across a struct, and `?.` past a struct or
+// an enum.
 // THEN each write reaches its place, and each row prints the place after it
-class C {
-    mut n: i64
-    fn push(self, x: i64) {
+struct C {
+    n: i64
+    fn push(mut self, x: i64) {
         self.n += x
     }
 }
@@ -24,7 +24,7 @@ struct T { i: In }
 struct AB { a: i64; b: i64 }
 struct Q {
     c: C
-    fn set(self) {
+    fn set(mut self) {
         self.c.n = 2
     }
 }
@@ -45,7 +45,7 @@ fn _show(i: In) {
 }
 
 fn main() {
-    let s = S(c: C(n: 0))
+    let mut s = S(c: C(n: 0))
     s.c.push(1)
     print(s.c.n)                     // 1
 
@@ -66,13 +66,12 @@ fn main() {
     print(ab.a)                      // 2
     print(ab.b)                      // 3
 
-    let q = Q(c: C(n: 0))
+    let mut q = Q(c: C(n: 0))
     q.set()
     print(q.c.n)                     // 2
 
-    let c = C(n: 0)
-    let o: O? = O(c: c, e: E.A)
+    let mut o: O? = O(c: C(n: 0), e: E.A)
     o?.c?.push(5)
-    print(c.n)                       // 5: `o` holds the object of `c`
+    print(o?.c?.n ?? -1)             // 5
     o?.e?.push(7)                    // 7, from `E.push`
 }

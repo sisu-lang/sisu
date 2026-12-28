@@ -1,7 +1,7 @@
 // Enum values of every non-recursive payload kind are built, passed to and returned from
 // functions, called through methods, held in class fields and arrays, and compared with `==` and
 // `!=`. Strings are built at run time, so Valgrind sees each one freed exactly once.
-class C: Eq {
+struct C: Eq {
     n: i64
     fn eq(self, other: Self) -> bool { self.n == other.n }
 }
@@ -29,7 +29,7 @@ enum Shape {
     }
 }
 
-class Holder: Eq {
+struct Holder: Eq {
     s: Shape
     fn eq(self, other: Self) -> bool { self.s == other.s }
 }

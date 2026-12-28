@@ -1,18 +1,14 @@
-error[E0062]: `?.` cannot write a field of a struct value yet
-  --> E0062-chain-index-struct.sisu:33:6
+error[E0062]: `o?.ps` may be `None`
+  --> E0062-chain-index-struct.sisu:33:5
    |
 33 |     o?.ps[0].x = 2
-   |      ^^^^
-   |
-   = help: replace the value: `o = Some(...)`
+   |     ^^^^^
 
-error[E0062]: `?.` cannot call `set` on a struct value yet
-  --> E0062-chain-index-struct.sisu:37:6
+error[E0062]: `o?.ps` may be `None`
+  --> E0062-chain-index-struct.sisu:37:5
    |
 37 |     o?.ps[0].set()
-   |      ^^^^
-   |
-   = help: replace the value: `o = Some(...)`
+   |     ^^^^^
 
 error[E0062]: `o?.ps` may be `None`
   --> E0062-chain-index-struct.sisu:41:5
@@ -22,51 +18,41 @@ error[E0062]: `o?.ps` may be `None`
    |
    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
-error[E0062]: `?.` cannot write a field of a struct value yet
-  --> E0062-chain-index-struct.sisu:45:6
+error[E0062]: `o?.qs` may be `None`
+  --> E0062-chain-index-struct.sisu:45:5
    |
 45 |     o?.qs[0].push(2)
-   |      ^^^^
-   |
-   = help: replace the value: `o = Some(...)`
+   |     ^^^^^
 
-error[E0062]: `?.` cannot call `flip` on an enum value yet
-  --> E0062-chain-index-struct.sisu:49:6
+error[E0062]: `o?.ds` may be `None`
+  --> E0062-chain-index-struct.sisu:49:5
    |
 49 |     o?.ds[0].flip()
-   |      ^^^^
-   |
-   = help: replace the value: `o = Some(...)`
+   |     ^^^^^
 
-error[E0062]: `?.` cannot call `set` on a value of type `T` yet
-  --> E0062-chain-index-struct.sisu:53:6
+error[E0062]: `o?.ts` may be `None`
+  --> E0062-chain-index-struct.sisu:53:5
    |
 53 |     o?.ts[0].set()
-   |      ^^^^
-   |
-   = help: replace the value: `o = Some(...)`
+   |     ^^^^^
 
-error[E0062]: `?.` cannot write a field of a struct value yet
-  --> E0062-chain-index-struct.sisu:57:6
+error[E0062]: `o?.pss` may be `None`
+  --> E0062-chain-index-struct.sisu:57:5
    |
 57 |     o?.pss[0][0].x = 2
-   |      ^^^^^
-   |
-   = help: replace the value: `o = Some(...)`
+   |     ^^^^^^
 
-error[E0062]: `?.` cannot call `set` on a struct value yet
-  --> E0062-chain-index-struct.sisu:61:6
+error[E0062]: `o?.pss` may be `None`
+  --> E0062-chain-index-struct.sisu:61:5
    |
 61 |     o?.pss[0][0].set()
-   |      ^^^^^
-   |
-   = help: replace the value: `o = Some(...)`
+   |     ^^^^^^
 
-error[E0062]: `?.` cannot write a field of a struct value yet
-  --> E0062-chain-index-struct.sisu:65:6
+error[E0062]: `o?.ops` may be `None`
+  --> E0062-chain-index-struct.sisu:65:5
    |
 65 |     o?.ops[0].x = 2
-   |      ^^^^^
+   |     ^^^^^^
 
 sisu: 9 errors
 sisu: for more on a code, run `sisu explain <code>`: E0062

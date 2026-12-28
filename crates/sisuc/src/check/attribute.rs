@@ -27,9 +27,6 @@ pub(super) enum Target {
     AssocType,
     Choice,
     Extend,
-    Class,
-    ClassMethod,
-    ClassField,
 }
 
 impl Target {
@@ -49,9 +46,6 @@ impl Target {
             Target::AssocType => "an associated type",
             Target::Choice => "a choice",
             Target::Extend => "an `extend` block",
-            Target::Class => "a class",
-            Target::ClassMethod => "a method of a class",
-            Target::ClassField => "a field of a class",
         }
     }
 
@@ -60,13 +54,6 @@ impl Target {
         name.strip_prefix("an ")
             .or_else(|| name.strip_prefix("a "))
             .unwrap_or(name)
-    }
-
-    fn is_class(self) -> bool {
-        matches!(
-            self,
-            Target::Class | Target::ClassMethod | Target::ClassField
-        )
     }
 }
 
@@ -371,7 +358,7 @@ impl Checker<'_> {
             };
             let def = &ATTRIBUTES[def_idx];
             if !def.targets.contains(&target) {
-                let allowed = (!target.is_class()).then(|| allowed_targets(def.targets));
+                let allowed = allowed_targets(def.targets);
                 self.error(DiagnosticKind::AttributeNotAllowed {
                     attr: def.name,
                     target: target.name(),
@@ -641,7 +628,7 @@ impl Checker<'_> {
             DeprecatedDecl::Func(id) => {
                 let sig = &self.signatures[id.0];
                 let dep = sig.facts.deprecated.as_ref()?;
-                if self.body.owner == Some(Owner::Func(id)) {
+                if self.body.state.owner == Some(Owner::Func(id)) {
                     return None;
                 }
                 let kind = if sig.self_span.is_some() {
@@ -655,7 +642,8 @@ impl Checker<'_> {
                 let info = &self.structs[id.0];
                 let dep = info.deprecated.as_ref()?;
                 if self.extend_head == Some(at.start())
-                    || self.body.self_type.known().and_then(holder_of) == Some(Holder::Struct(id))
+                    || self.body.types.self_type.known().and_then(holder_of)
+                        == Some(Holder::Struct(id))
                 {
                     return None;
                 }
@@ -665,7 +653,8 @@ impl Checker<'_> {
                 let info = &self.enums[id.0];
                 let dep = info.deprecated.as_ref()?;
                 if self.extend_head == Some(at.start())
-                    || self.body.self_type.known().and_then(holder_of) == Some(Holder::Enum(id))
+                    || self.body.types.self_type.known().and_then(holder_of)
+                        == Some(Holder::Enum(id))
                 {
                     return None;
                 }
@@ -706,9 +695,10 @@ impl Checker<'_> {
     }
 
     fn in_self_interface(&self, id: tir::InterfaceId) -> bool {
-        matches!(self.body.self_type, SelfType::Known(ty) if matches!(ty.kind(), TypeKind::Param(_, 0)))
+        matches!(self.body.types.self_type, SelfType::Known(ty) if matches!(ty.kind(), TypeKind::Param(_, 0)))
             && self
                 .body
+                .types
                 .bounds
                 .first()
                 .and_then(|b| b.list.first())

@@ -1,4 +1,4 @@
-class Heap<T: Ord> {
+struct Heap<T: Ord> {
     item: T
 }
 

@@ -3,7 +3,7 @@ enum Wrap<T> {
     Item(T)
     Nothing
 }
-class W<T> {
+struct W<T> {
     x: T
 }
 extend<T: Display> W<T>: Display {

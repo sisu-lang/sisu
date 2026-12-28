@@ -4,6 +4,11 @@ warning[W0013]: field `x` is never read
 2 |     x: i64
   |     ^ never read
   |
+ ::: W0013-dbg-nested.sisu:8:5
+  |
+8 |     dbg(Q(p: P(x: 1)))
+  |     ------------------ `dbg` can show `x` here, but `dbg` is not a read
+  |
   = help: delete it, or name it `_x` if it is kept on purpose
 
 warning[W0013]: field `p` is never read

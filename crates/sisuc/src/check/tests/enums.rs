@@ -14,14 +14,14 @@ fn with_main(decls: &str) -> String {
 type Row<'a> = (&'a str, &'a [(Code, (usize, usize))]);
 
 #[test]
-fn enum_declarations_lower() {
+fn enum_declarations_should_lower() {
     let rows = [
         (
             "enum Shape {\n    Circle(radius: i64)\n    Rect(w: i64, h: i64)\n}",
             "(enum Shape (Circle i64) (Rect i64 i64))",
         ),
         (
-            "class C { mut n: i64 }\nenum State {\n    Idle\n    Running(C)\n}",
+            "struct C { n: i64 }\nenum State {\n    Idle\n    Running(C)\n}",
             "(enum State Idle (Running C))",
         ),
         (
@@ -79,7 +79,7 @@ fn boxes_follow_components() {
 }
 
 #[test]
-fn enum_declaration_errors() {
+fn enum_declaration_errors_should_report_their_codes() {
     let rows: [(&str, _); 9] = [
         ("enum D {\n    north\n}", (Code::VariantCase, (2, 5))),
         (
@@ -93,8 +93,8 @@ fn enum_declaration_errors() {
             (Code::DefinedTwice, (2, 15)),
         ),
         ("enum E {\n    V(Nope)\n}", (Code::UnknownType, (2, 7))),
-        ("enum E { A }\nclass E {}", (Code::DefinedTwice, (2, 7))),
-        ("class E {}\nenum E { A }", (Code::DefinedTwice, (2, 6))),
+        ("enum E { A }\nstruct E {}", (Code::DefinedTwice, (2, 8))),
+        ("struct E {}\nenum E { A }", (Code::DefinedTwice, (2, 6))),
         (
             "enum E {\n    A\n    fn A(self) {}\n}",
             (Code::DefinedTwice, (3, 8)),
@@ -111,7 +111,7 @@ fn enum_declaration_errors() {
 #[test]
 fn reserved_names_should_be_reported_where_they_are_declared() {
     let rows: [Row<'_>; 8] = [
-        ("class Result {}", &[(Code::BuiltInName, (1, 7))]),
+        ("struct Result {}", &[(Code::BuiltInName, (1, 8))]),
         ("fn Option() {}", &[(Code::BuiltInName, (1, 4))]),
         ("enum E {\n    Ok(i64)\n}", &[(Code::BuiltInName, (2, 5))]),
         (
@@ -119,10 +119,10 @@ fn reserved_names_should_be_reported_where_they_are_declared() {
             &[(Code::BuiltInName, (2, 9))],
         ),
         ("fn f(Err: i64) {}", &[(Code::BuiltInName, (1, 6))]),
-        ("class C {\n    Ok: i64\n    fn Some(self) {}\n}", &[]),
+        ("struct C {\n    Ok: i64\n    fn Some(self) {}\n}", &[]),
         (
-            "class Result {}\nfn f(r: Result) {}",
-            &[(Code::BuiltInName, (1, 7)), (Code::UnknownType, (2, 9))],
+            "struct Result {}\nfn f(r: Result) {}",
+            &[(Code::BuiltInName, (1, 8)), (Code::UnknownType, (2, 9))],
         ),
         (
             "fn g() {\n    let Err = 1\n    print(Err)\n}",
@@ -153,7 +153,7 @@ fn enum_named_local() {
 }
 
 #[test]
-fn never_built() {
+fn never_built_enums_should_be_reported() {
     let rows: [Row<'_>; 11] = [
         (
             "enum Bad { Wrap(Bad) }",
@@ -173,14 +173,14 @@ fn never_built() {
             &[(Code::NeverConstructed, (1, 6))],
         ),
         (
-            "enum D { Q(K, K) }\nclass K {\n    d: D\n    x: Nope\n}",
+            "enum D { Q(K, K) }\nstruct K {\n    d: D\n    x: Nope\n}",
             &[
                 (Code::NeverConstructed, (1, 6)),
                 (Code::UnknownType, (4, 8)),
             ],
         ),
         (
-            "enum D { Q(K) }\nclass K { d: D }",
+            "enum D { Q(K) }\nstruct K { d: D }",
             &[(Code::NeverConstructed, (1, 6))],
         ),
         (
@@ -191,7 +191,7 @@ fn never_built() {
         ("enum E {}\nenum F { G(E) }", &[(Code::EmptyEnum, (1, 6))]),
         // The empty enum's node lies past the classes and the enums before it.
         (
-            "class C { n: i64 }\nenum A { X }\nenum E {}\nenum F { G(E) }",
+            "struct C { n: i64 }\nenum A { X }\nenum E {}\nenum F { G(E) }",
             &[(Code::EmptyEnum, (3, 6))],
         ),
         ("enum A { X(B) }\nenum B {\n    Y(A)\n    Z\n}", &[]),
@@ -267,20 +267,7 @@ fn long_declaration_chain_checks() {
     codes(&with_main(&decls), &[]);
 }
 
-#[test]
-fn class_cycle_not_repeated() {
-    codes(
-        &with_main("class N { next: N }\nenum E { V(N) }"),
-        &[(Code::NeverConstructed, (1, 11))],
-    );
-    // `N` and `E` need each other, but only through `N`'s own cycle.
-    codes(
-        &with_main("class N {\n    next: N\n    e: E\n}\nenum E { V(N) }"),
-        &[(Code::NeverConstructed, (2, 5))],
-    );
-}
-
-/// The enums and the class the construction tests build and name.
+/// The enums and the struct the construction tests build and name.
 const BUILT: &str = "enum Expr {
     Num(i64)
     Add(Expr, Expr)
@@ -301,7 +288,7 @@ enum Shape {
     Boxed(Size)
     Pair([i64], i64)
 }
-class Size {
+struct Size {
     width: i64
     height: i64
 }";
@@ -313,7 +300,7 @@ fn in_g(stmt: &str) -> String {
 }
 
 #[test]
-fn construction_lowers() {
+fn enum_construction_should_lower() {
     let rows = [
         ("Expr.Num(2)", "(variant Expr.Num 2)"),
         (
@@ -324,7 +311,7 @@ fn construction_lowers() {
         ("Shape.Rect(w: 2, h: 3)", "(variant Shape.Rect 2 3)"),
         (
             "Shape.Boxed(Size(width: 2, height: 3))",
-            "(variant Shape.Boxed (new Size 2 3))",
+            "(variant Shape.Boxed (struct Size 2 3))",
         ),
     ];
     for (value, printed) in rows {
@@ -332,9 +319,9 @@ fn construction_lowers() {
     }
     // A variant lives inside its enum, so a class of its name is another thing.
     let src = format!(
-        "class Num {{}}\nfn main() {{\n    let _ = Num()\n    let _ = Expr.Num(1)\n}}\n{BUILT}"
+        "struct Num {{}}\nfn main() {{\n    let _ = Num()\n    let _ = Expr.Num(1)\n}}\n{BUILT}"
     );
-    contains(&src, &["(new Num) (variant Expr.Num 1)"]);
+    contains(&src, &["(struct Num) (variant Expr.Num 1)"]);
 }
 
 #[test]
@@ -787,28 +774,20 @@ fn enum_name_shadowed() {
 }
 
 #[test]
-fn enum_value_rules_should_give_an_enum_the_code_of_a_class() {
-    // Each row: the statement, and the code it reports at the column of line 2. An enum gets the
-    // code a class gets for each rule.
+fn enum_value_rules_should_give_an_enum_the_value_codes() {
     let rows = [
-        ("let _ = e is e", Code::IsNeedsObjects, 13),
-        ("let _ = o is o", Code::IsNeedsObjects, 13),
         ("let _ = e < e", Code::NoOperator, 13),
-        ("let _ = p < p", Code::NoOperator, 13),
         ("let _ = e == f", Code::CannotCompare, 13),
     ];
-    let decls = "enum E {\n    A(string)\n    B\n}\nenum F { C }\nclass P { x: i64 }";
+    let decls = "enum E {\n    A(string)\n    B\n}\nenum F { C }";
     for (stmt, code, col) in rows {
-        let src =
-            format!("fn g(e: E, o: E?, f: F, p: P) {{\n    {stmt}\n}}\n{decls}\nfn main() {{}}");
+        let src = format!("fn g(e: E, f: F) {{\n    {stmt}\n}}\n{decls}\nfn main() {{}}");
         codes(&src, &[(code, (2, col))]);
     }
-    for value in ["State.Idle", "P(x: 1)"] {
-        let src = format!(
-            "const S = {value}\nenum State {{ Idle }}\nclass P {{ x: i64 }}\nfn main() {{}}"
-        );
-        codes(&src, &[(Code::ConstantNotKnown, (1, 11))]);
-    }
+    codes(
+        "const S = State.Idle\nenum State { Idle }\nfn main() {}",
+        &[(Code::ConstantNotKnown, (1, 11))],
+    );
 }
 
 /// A bare variant in parentheses: the fix replaces the whole name, parentheses included, and
@@ -920,7 +899,7 @@ fn bare_variant_recovery_should_keep_its_enum_type_and_preserve_other_diagnostic
         ),
         (
             "generic wrapper Bq(v: A)",
-            "enum E {\n    A\n    B\n}\nclass Bq<T> {\n    v: T\n}\nfn main() {\n    let x = 3\n    let v = x > Bq(v: A)\n    print(v == E.A)\n}",
+            "enum E {\n    A\n    B\n}\nstruct Bq<T> {\n    v: T\n}\nfn main() {\n    let x = 3\n    let v = x > Bq(v: A)\n    print(v == E.A)\n}",
             &[(Code::Mismatch, (10, 15)), (Code::BareVariant, (10, 23))],
         ),
         (

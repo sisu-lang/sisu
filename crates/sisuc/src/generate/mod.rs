@@ -110,13 +110,10 @@ pub(crate) struct BoundSite {
     pub(crate) broken: &'static str,
 }
 
-/// The class that `NO_BOUND` builds. It conforms to no interface.
-pub(crate) const NO_BOUND_CLASS: &str = "class NoBound {}\n";
-/// A value of that class: it breaks every bound but `Display`.
-const NO_BOUND: &str = "NoBound()";
-/// A value that is no class, which breaks `AnyObject`. It is not `5`: when another argument gives
-/// `T` a class, `5` takes that class as its type and the error is E0032, not E0154.
-const NOT_A_CLASS: &str = "true";
+/// The struct that `NO_BOUND` builds. It conforms to no interface.
+pub(crate) const NO_BOUND_CLASS: &str = "struct NoBound { x: any Display }\n";
+/// A value of that struct: it breaks every bound but `Display`.
+const NO_BOUND: &str = "NoBound(x: 0)";
 
 impl Generated {
     /// `program` with the argument of `site` replaced by `site.broken`, and `NO_BOUND_CLASS`
@@ -722,7 +719,8 @@ mod tests {
     /// W0013 on both. THEN only the field of the struct is an unread struct field.
     #[test]
     fn unread_struct_fields_should_name_only_a_field_of_a_struct() {
-        let source = "struct S {\n    a: i64\n    b: i64\n}\n\nclass K {\n    c: i64\n    d: i64\n}\n\nfn main() {\n    print(S(a: 1, b: 2).a)\n    print(K(c: 3, d: 4).c)\n}\n";
+        let source =
+            "struct S {\n    a: i64\n    b: i64\n}\n\nfn main() {\n    print(S(a: 1, b: 2).a)\n}\n";
         let (_, diagnostics) = crate::front_end::checked(source);
         let unread = unread_struct_fields(source, &diagnostics);
         let found: Vec<(&str, &str)> = unread

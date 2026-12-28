@@ -2,7 +2,7 @@ enum Shape {
     Dot
 }
 
-class Shape {
+struct Shape {
     n: i64
 }
 

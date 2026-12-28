@@ -1,0 +1,16 @@
+// GIVEN an array of optional structs holding one element
+// WHEN `main` calls `xs[0]?.change({ xs = []; 1 })`
+// THEN it panics with "index 0 out of bounds"
+struct P {
+    _n: i64
+
+    fn change(mut self, x: i64) {
+        self._n = x
+    }
+}
+
+fn main() {
+    let mut xs: [P?] = [P(_n: 1)]
+    xs[0]?.change({ xs = []; 1 })
+    print(xs.len())
+}

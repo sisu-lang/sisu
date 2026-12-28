@@ -95,7 +95,7 @@ compile-speed: ## Compare compile speed with rustc, clang++ and Go (ARGS='--chec
 scaling: ## Find the shapes of program for which a compiler stage is superlinear (ARGS='--shapes ...')
 	scripts/heavy-run.sh sh -c 'cargo build --release --quiet -p sisuc -p sisu-runtime-mimalloc && python3 scripts/scaling.py "$$@"' _ $(ARGS)
 
-structs-gate: ## Run the gates of the structs spec on bench/structs/ (ARGS='--class-only' runs the class versions only)
+structs-gate: ## Run the struct scaling gates on bench/structs/
 	cargo build --release --quiet -p sisuc -p sisu-runtime-system
 	python3 scripts/structs_gate.py $(ARGS)
 

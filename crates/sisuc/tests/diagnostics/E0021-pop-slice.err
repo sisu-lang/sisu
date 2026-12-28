@@ -1,0 +1,10 @@
+error[E0021]: cannot call `pop` on a temporary value
+ --> E0021-pop-slice.sisu:7:13
+  |
+7 |     let _ = xs[0..2].pop()
+  |             ^^^^^^^^ a range index gives a new value
+  |
+  = help: keep the slice in a variable first: `let mut t = xs[0..2]`, then `t.pop()`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0021

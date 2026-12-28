@@ -12,7 +12,7 @@ error[E0161]: type alias `A0` refers to itself through `A1`, `A2`, `A3`, `A4`, `
 5 | type A4 = [A5]
   |            -- `A4` uses `A5` here
   |
-  = help: use an enum or a class for a type that holds itself
+  = help: use an enum or a struct for a type that holds itself
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0161

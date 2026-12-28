@@ -6,7 +6,8 @@
 //!
 //! A read through any projection uses its root, and so do `check`, `make_unique`, `take` and a
 //! store through a place rooted at it: `f(a); a[0] = 1` keeps `a` live across the call. A
-//! whole assignment writes the local. `end` and `release?` neither read nor write it.
+//! whole assignment writes the local. `release?` neither reads nor writes it. `end` reads the
+//! root of a live borrow so ownership does not move the root while the binding stays live.
 
 use rustc_hash::FxHashMap;
 
@@ -115,6 +116,11 @@ pub(super) fn liveness(function: &Function) -> Liveness {
         };
         for (at, stmt) in block.stmts.iter().enumerate() {
             statement(stmt, &mut |local| note(at, local, true));
+            if let Statement::End(local) = stmt
+                && let Some(root) = super::certify::root(function, *local)
+            {
+                note(at, root, true);
+            }
             written(stmt, |dest| note(at, dest, false));
         }
         terminator(&block.term, &mut |local| {
@@ -179,7 +185,9 @@ fn written(stmt: &Statement, mut f: impl FnMut(LocalId)) {
                 f(dest);
             }
         }
-        Statement::Take { dest, .. } => f(*dest),
+        Statement::Take { dest, .. }
+        | Statement::MoveOut { dest, .. }
+        | Statement::Pop { dest, .. } => f(*dest),
         Statement::TakeApart {
             tokens, bindings, ..
         } => {
@@ -205,6 +213,8 @@ fn statement(stmt: &Statement, read: &mut impl FnMut(LocalId)) {
     match stmt {
         Statement::Assign { value, .. } => rvalue(value, read),
         Statement::Take { place, .. }
+        | Statement::MoveOut { place, .. }
+        | Statement::Pop { place, .. }
         | Statement::MakeUnique { place, .. }
         | Statement::Check(place) => {
             self::place(place, read);
@@ -255,7 +265,6 @@ fn rvalue(value: &Rvalue, read: &mut impl FnMut(LocalId)) {
         }
         Rvalue::Call { args, .. }
         | Rvalue::DynCall { args, .. }
-        | Rvalue::New { args, .. }
         | Rvalue::Struct { args, .. }
         | Rvalue::ArrayLit(args)
         | Rvalue::Interpolate { parts: args, .. }
@@ -280,8 +289,7 @@ fn rvalue(value: &Rvalue, read: &mut impl FnMut(LocalId)) {
         | Rvalue::Concat { lhs, rhs }
         | Rvalue::Binary { lhs, rhs, .. }
         | Rvalue::Compare { lhs, rhs, .. }
-        | Rvalue::Equal { lhs, rhs, .. }
-        | Rvalue::Is { lhs, rhs } => {
+        | Rvalue::Equal { lhs, rhs, .. } => {
             operand(lhs, read);
             operand(rhs, read);
         }
@@ -304,7 +312,9 @@ fn terminator(term: &Terminator, read: &mut impl FnMut(LocalId)) {
             }
         }
         Terminator::IfPresent { optional, .. } => read(*optional),
-        Terminator::SwitchTag { place, .. } | Terminator::TestPresent { place, .. } => {
+        Terminator::SwitchTag { place, .. }
+        | Terminator::TestPresent { place, .. }
+        | Terminator::TestPresentChain { place, .. } => {
             self::place(place, read);
         }
         Terminator::Goto(_) | Terminator::Return(None) | Terminator::Unreachable => {}

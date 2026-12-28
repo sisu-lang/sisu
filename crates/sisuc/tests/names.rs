@@ -125,7 +125,7 @@ const MEANINGS: [Meaning; 24] = [
         codes: ["E0105", "E0052", "ok", "E0125", "E0105", "E0105", "E0052", "E0105"] },
     Meaning { name: "function", shape: "fn N() -> i64 { 1 }\nfn f() { U }", spelled: None, declaration: &[],
         codes: ["E0105", "E0053", "E0030", "E0125", "E0105", "E0105", "E0053,E0137", "E0105,E0137"] },
-    Meaning { name: "class", shape: "class N {}\nfn f() { U }", spelled: None, declaration: &[],
+    Meaning { name: "class", shape: "struct N {}\nfn f() { U }", spelled: None, declaration: &[],
         codes: ["E0105", "E0064", "ok", "E0125", "E0105", "E0105", "E0137,E0064", "E0105,E0137"] },
     Meaning { name: "enum", shape: "enum N { A }\nfn f() { U }", spelled: None, declaration: &[],
         codes: ["E0105", "E0105", "ok", "E0125", "E0118", "E0118", "E0105,E0137", "E0137,E0118"] },
@@ -137,7 +137,7 @@ const MEANINGS: [Meaning; 24] = [
         codes: ["E0105", "ok", "ok", "E0125", "E0063", "E0105", "E0137", "E0105,E0137"] },
     Meaning { name: "alias of an enum", shape: "enum E { A }\ntype N = E\nfn f() { U }", spelled: None, declaration: &[],
         codes: ["E0105", "E0105", "ok", "E0125", "E0118", "E0118", "E0105,E0137", "E0137,E0118"] },
-    Meaning { name: "alias of a class", shape: "class C { v: i64 }\ntype N = C\nfn f() { U }", spelled: None, declaration: &[],
+    Meaning { name: "alias of a class", shape: "struct C { v: i64 }\ntype N = C\nfn f() { U }", spelled: None, declaration: &[],
         codes: ["E0105", "E0065", "ok", "E0125", "E0105", "E0105", "E0137,E0065", "E0105,E0137"] },
     Meaning { name: "built-in type i64", shape: "fn f() { U }", spelled: Some("i64"), declaration: &[],
         codes: ["E0105", "ok", "ok", "ok", "E0063", "E0105", "E0137", "E0105,E0137"] },
@@ -151,13 +151,13 @@ const MEANINGS: [Meaning; 24] = [
         codes: ["E0119", "ok", "E0030", "E0026", "E0119", "E0119", "ok", "E0119"] },
     Meaning { name: "Ok", shape: "fn f() { U }", spelled: Some("Ok"), declaration: &[],
         codes: ["E0119", "E0050", "E0030", "E0026", "E0119", "E0119", "E0137", "E0119"] },
-    Meaning { name: "associated type", shape: "interface I { type N\n fn m(self) }\nclass C: I {\n type N = i64\n fn m(self) { U }\n}", spelled: None, declaration: &[],
+    Meaning { name: "associated type", shape: "interface I { type N\n fn m(self) }\nstruct C: I {\n type N = i64\n fn m(self) { U }\n}", spelled: None, declaration: &[],
         codes: ["E0105", "E0052", "ok", "E0125", "E0105", "E0105", "E0052", "E0105"] },
     Meaning { name: "poisoned item", shape: "enum N\n{ A }\nfn f() { U }", spelled: None, declaration: &["E0004"],
         codes: ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok"] },
     Meaning { name: "poisoned enum hidden by a local", shape: "enum N\n{ A }\nfn f(N: i64) { U }", spelled: None, declaration: &["E0004"],
         codes: ["ok", "ok", "ok", "ok", "ok", "ok", "E0137", "E0137"] },
-    Meaning { name: "poisoned class hidden by a local", shape: "class N\n{ }\nfn f(N: i64) { U }", spelled: None, declaration: &["E0004"],
+    Meaning { name: "poisoned struct hidden by a local", shape: "struct N\n{ }\nfn f(N: i64) { U }", spelled: None, declaration: &["E0004"],
         codes: ["ok", "ok", "ok", "ok", "E0063", "E0063", "E0137", "E0137"] },
     Meaning { name: "poisoned constant hidden by a local", shape: "const N =\n\nfn f(N: i64) { U }", spelled: None, declaration: &["E0011"],
         codes: ["ok", "ok", "ok", "ok", "E0063", "E0063", "E0137", "E0137"] },
@@ -274,8 +274,8 @@ fn a_name_at_its_position_should_give_one_true_answer() {
             &["E0116 2:6"],
         ),
         row(
-            "alias class local (control)",
-            "class C { v: i64 }\ntype N = C\nfn f(N: i64) { let _a = N.v }\nfn main() {}",
+            "alias struct local (control)",
+            "struct C { v: i64 }\ntype N = C\nfn f(N: i64) { let _a = N.v }\nfn main() {}",
             &["E0063 3:27"],
         ),
         row(
@@ -290,7 +290,7 @@ fn a_name_at_its_position_should_give_one_true_answer() {
         ),
         row(
             "interface method (control)",
-            "interface N {}\nclass C {\n    fn N(self) {}\n}\nfn main() {\n    let _a = N(C())\n}",
+            "interface N {}\nstruct C {\n    fn N(self) {}\n}\nfn main() {\n    let _a = N(C())\n}",
             &["E0105 6:14"],
         ),
         row(
@@ -300,7 +300,7 @@ fn a_name_at_its_position_should_give_one_true_answer() {
         ),
         row(
             "assign class (control)",
-            "class C {}\nfn main() {\n    C = 1\n}",
+            "struct C {}\nfn main() {\n    C = 1\n}",
             &["E0105 3:5"],
         ),
         row(
@@ -330,18 +330,18 @@ fn a_name_at_its_position_should_give_one_true_answer() {
         ),
         row(
             "P6b",
-            "interface Eq\n{}\nclass Eq {}\nfn g(x: Eq) {}\nfn main() {}",
-            &["E0026 1:11", "E0004 2:1", "E0026 3:7", "E0034 3:7"],
+            "interface Eq\n{}\nstruct Eq {}\nfn g(x: Eq) {}\nfn main() {}",
+            &["E0026 1:11", "E0004 2:1", "E0026 3:8", "E0034 3:8"],
         ),
         row(
             "R1",
-            "class A {}\nconst A = 1\n\nfn main() {\n    let _a = A\n}",
+            "struct A {}\nconst A = 1\n\nfn main() {\n    let _a = A\n}",
             &["E0034 2:7"],
         ),
         row(
             "R2",
-            "const A = 1\nclass A {}\n\nfn main() {\n    let _a: A = A()\n}",
-            &["E0034 2:7"],
+            "const A = 1\nstruct A {}\n\nfn main() {\n    let _a: A = A()\n}",
+            &["E0034 2:8"],
         ),
         row(
             "R3",
@@ -355,8 +355,8 @@ fn a_name_at_its_position_should_give_one_true_answer() {
         ),
         row(
             "R5",
-            "class A { v: i64 }\nclass A { w: i64 }\n\nfn main() {\n    let a = A(w: 1)\n    print(a.w)\n}",
-            &["E0034 2:7"],
+            "struct A { v: i64 }\nstruct A { w: i64 }\n\nfn main() {\n    let a = A(w: 1)\n    print(a.w)\n}",
+            &["E0034 2:8"],
         ),
         row(
             "R6",
@@ -365,7 +365,7 @@ fn a_name_at_its_position_should_give_one_true_answer() {
         ),
         row(
             "R7",
-            "interface I {}\ninterface I {}\nclass C {}\nfn g<T: I>(x: T) { x.m() }\nfn main() { g(C()) }",
+            "interface I {}\ninterface I {}\nstruct C {}\nfn g<T: I>(x: T) { x.m() }\nfn main() { g(C()) }",
             &["E0034 2:11"],
         ),
         row(
@@ -390,8 +390,8 @@ fn a_name_at_its_position_should_give_one_true_answer() {
         ),
         row(
             "A5",
-            "class R {}\nclass R {}\ntype N = R\nfn main() {\n    let _a = N(1)\n}",
-            &["E0034 2:7"],
+            "struct R {}\nstruct R {}\ntype N = R\nfn main() {\n    let _a = N(1)\n}",
+            &["E0034 2:8"],
         ),
         row(
             "I1",
@@ -405,18 +405,18 @@ fn a_name_at_its_position_should_give_one_true_answer() {
         ),
         row(
             "I3 (control)",
-            "interface Eq {}\nclass Eq {}\nfn g<T: Eq>(x: T) {}\nclass R: Eq {}\nfn main() {}",
-            &["E0026 1:11", "E0026 2:7", "E0034 2:7", "E0152 4:10"],
+            "interface Eq {}\nstruct Eq {}\nfn g<T: Eq>(x: T) {}\nstruct R: Eq {}\nfn main() {}",
+            &["E0026 1:11", "E0026 2:8", "E0034 2:8"],
         ),
         row(
             "I4 (control)",
-            "interface Eq {}\ninterface Eq {}\nclass C: Eq {\n    fn eq(self, other: C) -> bool { true }\n}\nfn main() {\n    print(C() == C())\n}",
+            "interface Eq {}\ninterface Eq {}\nstruct C: Eq {\n    fn eq(self, other: C) -> bool { true }\n}\nfn main() {\n    print(C() == C())\n}",
             &["E0026 1:11", "E0026 2:11", "E0034 2:11"],
         ),
         row(
             "I5 (control)",
-            "interface Eq {}\nclass Eq {}\nfn g<T: Eq>(x: T) -> bool { x == x }\nfn main() {}",
-            &["E0026 1:11", "E0026 2:7", "E0034 2:7"],
+            "interface Eq {}\nstruct Eq {}\nfn g<T: Eq>(x: T) -> bool { x == x }\nfn main() {}",
+            &["E0026 1:11", "E0026 2:8", "E0034 2:8"],
         ),
         row(
             "I6 (control)",
@@ -425,7 +425,7 @@ fn a_name_at_its_position_should_give_one_true_answer() {
         ),
         row(
             "I7 (control)",
-            "interface Display {}\ninterface Display {}\nclass C: Display {\n    fn display(self) -> string { \"\" }\n}\nfn main() {\n    print(C())\n}",
+            "interface Display {}\ninterface Display {}\nstruct C: Display {\n    fn display(self) -> string { \"\" }\n}\nfn main() {\n    print(C())\n}",
             &["E0026 1:11", "E0026 2:11", "E0034 2:11"],
         ),
         row(
@@ -469,7 +469,7 @@ fn a_type_parameter_used_as_a_value_should_give_one_error_and_no_fix() {
 #[test]
 fn an_associated_type_used_as_a_function_should_give_one_error_and_no_fix() {
     let records = records_of(
-        "interface I { type Item\n fn m(self) }\nclass C: I {\n    type Item = i64\n    fn m(self) { let _c = Item(1) }\n}\nfn main() {}",
+        "interface I { type Item\n fn m(self) }\nstruct C: I {\n    type Item = i64\n    fn m(self) { let _c = Item(1) }\n}\nfn main() {}",
     );
     let seen: Vec<_> = records.iter().map(|r| (r.place(), r.fixes)).collect();
     assert_eq!(seen, [("E0052 5:27".to_string(), 0)]);
@@ -516,7 +516,7 @@ fn a_path_should_keep_its_order() {
         ),
         row(
             "alias of a class",
-            "class C { v: i64 }\ntype N = C\nfn main() {\n    let _a = N.v\n}",
+            "struct C { v: i64 }\ntype N = C\nfn main() {\n    let _a = N.v\n}",
             &["E0105 4:14"],
         ),
         row(
@@ -567,11 +567,11 @@ fn a_path_should_keep_its_order() {
 #[test]
 fn an_assignment_to_a_prelude_names_item_should_keep_its_wrong_kind_error() {
     let declarations = [
-        ("class", "class N {}"),
+        ("class", "struct N {}"),
         ("enum", "enum N { A }"),
         ("interface", "interface N {}"),
         ("alias of a number", "type N = i64"),
-        ("alias of a class", "class C {}\ntype N = C"),
+        ("alias of a class", "struct C {}\ntype N = C"),
     ];
     let uses = [
         ("assignment", "N = 1"),
@@ -633,8 +633,8 @@ fn a_redeclared_name_should_leave_only_its_error() {
         ),
         row(
             "forward alias",
-            "type N = R\nclass R {}\nclass R {}\nfn main() {\n    let _a = N(1)\n}",
-            &["E0034 3:7"],
+            "type N = R\nstruct R {}\nstruct R {}\nfn main() {\n    let _a = N(1)\n}",
+            &["E0034 3:8"],
         ),
         row(
             "main twice (control)",
@@ -658,7 +658,7 @@ fn a_redeclared_name_should_leave_only_its_error() {
         ),
         row(
             "header twice (control)",
-            "interface I {}\ninterface I {}\nclass C: I {}\nfn main() { let _c = C() }",
+            "interface I {}\ninterface I {}\nstruct C: I {}\nfn main() { let _c = C() }",
             &["E0034 2:11"],
         ),
         row(
@@ -680,9 +680,9 @@ fn a_redeclared_name_should_leave_only_its_error() {
             &eq_twice,
         ),
         row(
-            "duplicate class read",
-            "class C {}\nclass C {}\nfn main() { let p = C }\n",
-            &["E0034 2:7"],
+            "duplicate struct read",
+            "struct C {}\nstruct C {}\nfn main() { let p = C }\n",
+            &["E0034 2:8"],
         ),
         row(
             "duplicate fn read",
@@ -732,12 +732,12 @@ fn an_error_a_poisoned_name_cannot_remove_should_stay() {
         ),
         row(
             "method twice (control)",
-            "class C {\n    fn m(self) {}\n    fn m(self, x: i64) {}\n}\nfn main() {\n    C().m(true)\n}",
+            "struct C {\n    fn m(self) {}\n    fn m(self, x: i64) {}\n}\nfn main() {\n    C().m(true)\n}",
             &["E0034 3:8", "E0053 6:5"],
         ),
         row(
             "field twice (control)",
-            "class C {\n    v: i64\n    v: string\n}\nfn main() {\n    let _a: string = C(v: 1).v\n}",
+            "struct C {\n    v: i64\n    v: string\n}\nfn main() {\n    let _a: string = C(v: 1).v\n}",
             &["E0034 3:5", "E0032 6:22"],
         ),
         row(
@@ -770,8 +770,8 @@ fn the_type_args_of_a_poisoned_name_should_keep_their_errors() {
         ),
         row(
             "class, type",
-            "class N<T> {}\nclass N<T> {}\nfn g(x: N<Missing>) {}\nfn main() {}",
-            &["E0034 2:7", "E0030 3:11"],
+            "struct N<T> {}\nstruct N<T> {}\nfn g(x: N<Missing>) {}\nfn main() {}",
+            &["E0034 2:8", "E0030 3:11"],
         ),
         row(
             "enum, type",
@@ -790,18 +790,18 @@ fn the_type_args_of_a_poisoned_name_should_keep_their_errors() {
         ),
         row(
             "class, bound",
-            "class N<T> {}\nclass N<T> {}\nfn g<U: N<Missing>>(x: U) {}\nfn main() {}",
-            &["E0034 2:7", "E0030 3:11"],
+            "struct N<T> {}\nstruct N<T> {}\nfn g<U: N<Missing>>(x: U) {}\nfn main() {}",
+            &["E0034 2:8", "E0030 3:11"],
         ),
         row(
             "broken class, type",
-            "class N<T>\n{}\nfn g(x: N<Missing>) {}\nfn main() {}",
+            "struct N<T>\n{}\nfn g(x: N<Missing>) {}\nfn main() {}",
             &["E0004 2:1", "E0030 3:11"],
         ),
         row(
             "class, callee (control)",
-            "class N<T> {}\nclass N<T> {}\nfn main() { let _a = N<Missing>(1) }",
-            &["E0034 2:7"],
+            "struct N<T> {}\nstruct N<T> {}\nfn main() { let _a = N<Missing>(1) }",
+            &["E0034 2:8"],
         ),
     ];
     assert_rows(&rows);
@@ -825,8 +825,8 @@ fn a_never_type_arg_of_a_poisoned_name_should_give_e0138() {
         ),
         (
             "class, type",
-            format!("class N<T> {{}}\nclass N<T> {{}}\nfn g(x: N<{t}>) {{}}"),
-            "E0034 2:7",
+            format!("struct N<T> {{}}\nstruct N<T> {{}}\nfn g(x: N<{t}>) {{}}"),
+            "E0034 2:8",
             "E0138 3:11",
         ),
         (
@@ -849,20 +849,20 @@ fn a_never_type_arg_of_a_poisoned_name_should_give_e0138() {
         ),
         (
             "class, bound",
-            format!("class N<T> {{}}\nclass N<T> {{}}\nfn g<U: N<{t}>>(x: U) {{}}"),
-            "E0034 2:7",
+            format!("struct N<T> {{}}\nstruct N<T> {{}}\nfn g<U: N<{t}>>(x: U) {{}}"),
+            "E0034 2:8",
             "E0138 3:11",
         ),
         (
             "broken class, type",
-            format!("class N<T>\n{{}}\nfn g(x: N<{t}>) {{}}"),
+            format!("struct N<T>\n{{}}\nfn g(x: N<{t}>) {{}}"),
             "E0004 2:1",
             "E0138 3:11",
         ),
         (
             "class, second argument",
-            format!("class N<T, U> {{}}\nclass N<T, U> {{}}\nfn g(x: N<i64, {t}>) {{}}"),
-            "E0034 2:7",
+            format!("struct N<T, U> {{}}\nstruct N<T, U> {{}}\nfn g(x: N<i64, {t}>) {{}}"),
+            "E0034 2:8",
             "E0138 3:16",
         ),
     ];
@@ -875,24 +875,24 @@ fn a_never_type_arg_of_a_poisoned_name_should_give_e0138() {
     }
     let controls = [
         (
-            "class named",
-            format!("class {t} {{}}\nclass N<T> {{}}\nclass N<T> {{}}\nfn g(x: N<{t}>) {{}}"),
-            "E0034 3:7",
+            "struct named",
+            format!("struct {t} {{}}\nstruct N<T> {{}}\nstruct N<T> {{}}\nfn g(x: N<{t}>) {{}}"),
+            "E0034 3:8",
         ),
         (
             "enum named",
-            format!("enum {t} {{ A }}\nclass N<T> {{}}\nclass N<T> {{}}\nfn g(x: N<{t}>) {{}}"),
-            "E0034 3:7",
+            format!("enum {t} {{ A }}\nstruct N<T> {{}}\nstruct N<T> {{}}\nfn g(x: N<{t}>) {{}}"),
+            "E0034 3:8",
         ),
         (
             "alias named",
-            format!("type {t} = i64\nclass N<T> {{}}\nclass N<T> {{}}\nfn g(x: N<{t}>) {{}}"),
-            "E0034 3:7",
+            format!("type {t} = i64\nstruct N<T> {{}}\nstruct N<T> {{}}\nfn g(x: N<{t}>) {{}}"),
+            "E0034 3:8",
         ),
         (
             "type parameter named",
-            format!("class N<T> {{}}\nclass N<T> {{}}\nfn g<{t}>(x: N<{t}>) {{}}"),
-            "E0034 2:7",
+            format!("struct N<T> {{}}\nstruct N<T> {{}}\nfn g<{t}>(x: N<{t}>) {{}}"),
+            "E0034 2:8",
         ),
     ];
     for (name, src, error) in controls {
@@ -905,13 +905,13 @@ fn a_never_type_arg_of_a_poisoned_name_should_give_e0138() {
 
     rows.push(row(
         "array of never (control)",
-        "class N<T> {}\nclass N<T> {}\nfn g(x: N<[never]>) {}\nfn main() {}",
-        &["E0034 2:7", "E0030 3:12"],
+        "struct N<T> {}\nstruct N<T> {}\nfn g(x: N<[never]>) {}\nfn main() {}",
+        &["E0034 2:8", "E0030 3:12"],
     ));
     rows.push(row(
         "applied never (control)",
-        "class M<T> {}\nclass N<T> {}\nclass N<T> {}\nfn g(x: N<M<never>>) {}\nfn main() {}",
-        &["E0034 3:7", "E0138 4:13"],
+        "struct M<T> {}\nstruct N<T> {}\nstruct N<T> {}\nfn g(x: N<M<never>>) {}\nfn main() {}",
+        &["E0034 3:8", "E0138 4:13"],
     ));
     assert_rows(&rows);
 }
@@ -922,7 +922,7 @@ fn a_never_type_arg_of_a_poisoned_name_should_give_e0138() {
 /// THEN the only error is the bound's E0154, as for the first alias.
 #[test]
 fn an_alias_of_an_alias_with_a_failed_bound_should_give_only_that_error() {
-    let items = "interface I {}\nclass C<T: I> {}\ntype M = C<i64>\n";
+    let items = "interface I {}\nstruct C<T: I> {}\ntype M = C<i64>\n";
     let rows = [
         row(
             "direct (control)",

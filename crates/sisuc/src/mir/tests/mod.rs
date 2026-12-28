@@ -13,22 +13,19 @@ mod reuse;
 mod structs;
 
 /// A program whose `f` holds every kind of expression and statement lowering handles.
-pub(super) const EVERY_KIND: &str = "class O {\n    mut n: i64\n    mut s: string\n}\n\
-    enum E {\n    V(i64)\n    W\n}\n\
+pub(super) const EVERY_KIND: &str = "enum E {\n    V(i64)\n    W\n}\n\
     fn g(x: i64) -> i64 { x }\n\
     fn name() -> string { \"n\" }\n\
-    fn f(o: O, p: O, xs: [i64], s: string, cs: [char], c: bool, x: f64, k: char) {\n\
-        let m = O(n: 1, s: \"\")\n\
+    fn f(n: i64, xs: [i64], s: string, cs: [char], c: bool, x: f64, k: char) {\n\
         let v = E.V(2)\n\
         let w: i64? = g(3)\n\
         let none: i64? = None\n\
-        let b = u8(o.n)\n\
+        let b = u8(n)\n\
         print(x.abs())\n\
-        print(-o.n)\n\
+        print(-n)\n\
         print(1.5 * x)\n\
         print(k == 'a')\n\
         print(s != \"t\")\n\
-        print(o is p)\n\
         print(1 < xs[0] < 3)\n\
         print(c && xs.len() > 0)\n\
         print(c || false)\n\
@@ -164,6 +161,7 @@ impl Builder {
                 params: 0,
                 borrowed: Vec::new(),
                 muts: Vec::new(),
+                move_params: Vec::new(),
                 ret: Type::UNIT,
                 is_test: false,
                 prelude: false,
@@ -207,6 +205,7 @@ impl Builder {
             name: Some(name.to_owned()),
             ty,
             counted: ty.inline_type().is_none() && ty.is_counted(&[], &[]),
+            move_only: false,
             scope: BlockId(0),
             token: false,
         });
@@ -385,12 +384,12 @@ pub(crate) fn assert_near_linear_for_at(
     );
 }
 
-/// An interface `Shape`, the class `Circle` that conforms to it, and `Tag`, a class-only
-/// interface with an argument that `Label` conforms to: the interface values of the `any` rows.
+/// An interface `Shape`, the struct `Circle` that conforms to it, and `Tag`, an interface
+/// with an argument that `Label` conforms to: the interface values of the `any` rows.
 pub(super) const ANY_SHAPE: &str = "interface Shape {\n    fn area(self) -> f64\n}\n\
-    class Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\n\
-    interface Tag: AnyObject {\n    fn mark(self, s: string) -> string\n}\n\
-    class Label: Tag {\n    n: string\n    fn mark(self, s: string) -> string { s }\n}\n";
+    struct Circle: Shape {\n    r: f64\n    n: string\n    fn area(self) -> f64 { self.r }\n}\n\
+    interface Tag {\n    fn mark(self, s: string) -> string\n}\n\
+    struct Label: Tag {\n    n: string\n    fn mark(self, s: string) -> string { s }\n}\n";
 
 #[test]
 #[expect(
@@ -407,10 +406,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
     let one = || Operand::Const(Const::Int(1, Type::I64));
     let projected = Place {
         local: counted,
-        projections: vec![Projection::Field {
-            index: 0,
-            mutable: false,
-        }],
+        projections: vec![Projection::StructField { index: 0 }],
         borrow: false,
         guard: false,
     };
@@ -445,7 +441,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
                 iargs: tir::TypeArgs::NONE,
                 method: 0,
                 args: vec![read(counted)],
-                muts: vec![false],
+                modes: vec![tir::DynArgMode::Owned],
             }),
             true,
         ),
@@ -552,17 +548,6 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             false,
         ),
         ("unwrap", assign(plain, Rvalue::Unwrap(one())), false),
-        (
-            "new",
-            assign(
-                counted,
-                Rvalue::New {
-                    class: ClassId(0),
-                    args: Vec::new(),
-                },
-            ),
-            false,
-        ),
         (
             "struct",
             assign(
@@ -732,17 +717,6 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
                     op: CompareOp::Lt,
                     lhs: one(),
                     rhs: one(),
-                },
-            ),
-            false,
-        ),
-        (
-            "is",
-            assign(
-                plain,
-                Rvalue::Is {
-                    lhs: read(counted),
-                    rhs: read(counted),
                 },
             ),
             false,

@@ -115,7 +115,7 @@ Toolchains: `sisu build -O2 --codegen-units 1` (LLVM 23), Ubuntu clang 18.1.3 wi
 | [binary_trees](../bench/binary_trees) | The [binary-trees](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/binarytrees.html) program of the Benchmarks Game, depth 18 | Allocating and freeing many small objects |
 | [hello](../bench/hello) | Prints `Hello, World!` | The time from source to output: build and startup |
 | [quicksort](../bench/quicksort) | Sorts 10 000 000 pseudo-random integers with a textbook quicksort, then prints a checksum that depends on their order | Element writes, and in Sisu whether an array passed and returned is written in place |
-| [nbody](../bench/nbody) | The [n-body](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/nbody.html) program of the Benchmarks Game, 5 000 000 steps | `f64` arithmetic and `sqrt`, and field writes through shared objects |
+| [nbody](../bench/nbody) | The [n-body](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/nbody.html) program of the Benchmarks Game, 5 000 000 steps | `f64` arithmetic and `sqrt`, and field writes on structs in an array |
 | [mandelbrot](../bench/mandelbrot) | Counts the points of a 4000 by 4000 grid that stay in the Mandelbrot set for 50 iterations, the test of the Benchmarks Game's [mandelbrot](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/mandelbrot.html) without its bitmap output | `f64` arithmetic in a tight loop |
 | [fannkuch_redux](../bench/fannkuch_redux) | The [fannkuch-redux](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/fannkuchredux.html) program of the Benchmarks Game, n = 10 | Reads and writes of small arrays, with short loops |
 | [log_aggregate](../bench/log_aggregate) | Aggregates a generated 50 MiB UTF-8 log stream from stdin by level, service, 5xx status and payload byte length | Streaming line I/O, space splitting, string matching and UTF-8 byte lengths |
@@ -379,11 +379,11 @@ bullet describes snapshots under value semantics.
   1 623 M at 20 000. A direct path cost 1.38 M and 4.83 M instructions at
   those counts.
 - **Snapshots across writes.** Value semantics apply to arrays
-  ([ADR 0007](adr/0007-arrays-are-values.md)) and structs today. Once class
-  removal finishes (ADR 0046), value semantics cover all named data with
-  fields. A snapshot held across a write forces a copy on the first write. A
-  loop becomes quadratic when each iteration keeps a new snapshot before
-  writing.
+  ([ADR 0007](adr/0007-arrays-are-values.md)) and structs
+  ([ADR 0046](adr/0046-structs-replace-classes.md)), so they cover all named
+  data with fields. A snapshot held across a write forces a copy on the first
+  write. A loop becomes quadratic when each iteration keeps a new snapshot
+  before writing.
 
 ## Compile speed
 
@@ -394,7 +394,7 @@ where the Sisu compiler stands. It does not show which compiler is better,
 because the compilers do different work.
 
 `bench/compile/` holds one unit in each language: the same program. It has
-generic classes, an interface with an associated type, a generic function
+generic structs, an interface with an associated type, a generic function
 with a bound, an enum, string interpolation and a `run` function. It also has a
 struct of 100 `i64` fields (800 bytes), once. A function `wide` builds the
 struct, copies it, writes a field of the copy, reads every field and compares
@@ -646,7 +646,9 @@ prints each known case on stdout. It exits with code 1 when:
 
 The pull request that fixes a known case removes its row. The gaps between
 the numbers keep a row from changing between known and fixed when a change
-moves a ratio a little. `KNOWN` has 16 rows. Seven are for the shapes mut
+moves a ratio a little. `KNOWN` has 24 rows. Six are for mut take width,
+mut take pairs and safe chain writes (#502, #612, #687). One is for nested
+loop moves (`-O0` `optimize` under #612). Seven are for the shapes mut
 exits and owned exits (#502), in `mir`, `codegen` and the LLVM stages. Each
 `return` writes its own cleanup, so n exits and n values give n² statements.
 Real programs have few of these: no exit in the benchmark programs or the
@@ -663,18 +665,19 @@ because `ComputeValueVTs` and `DataLayout::getStructLayout` of the instruction
 selection do the same. Its `object` gives r3 = 2.29 locally and 2.38 on the CI
 runners, so the row keeps the job from failing on the runners. Struct writes at
 `-O2` (#687) is a function with hundreds of writes to struct paths. LLVM's
-passes grow faster than the writes, in `optimize` and in `object`. Never built is a tree of aliases over `k` classes, with `k` enums and one
+passes grow faster than the writes, in `optimize` and in `object`. Never built is a tree of aliases over `k` structs, with `k` enums and one
 struct that hold its root. The `check` stage grows with the product of the enums
-and the classes, as the register says ([docs/register.md](register.md)). The
+and the leaf structs, as the register says ([docs/register.md](register.md)). The
 struct adds 1.4% of that growth at 8n, and nothing of its own. The shape struct
 fields is linear. The shape struct `==` at `-O2` passes the rule only because its
 ratios fall, from 3.1 to 2.7. Its `optimize` stage takes 1.2 billion instructions
 at 400 fields, and 48 million at 50.
 
-One row is for body inference: open pair nest (#686) nests generic `Pair`
-structs, so its `codegen` grows for the same `StructType::checkBody` reason as
-struct paths while `check` stays linear. The two stage 2 body inference shapes,
-local array chain and open lets then closes, stay linear in every stage.
+Two rows are for nested generic `Pair` structs (`type depth` and `open pair
+nest`, #686). Their `codegen` grows for the same `StructType::checkBody`
+reason as struct paths while `check` stays linear. The two stage 2 body
+inference shapes, local array chain and open lets then closes, stay linear in
+every stage.
 
 Each interned `Type` entry stores its type with leading `?` removed. So optional
 wrap chain (#835) is linear in `check` and `mir`, and `mono` stays linear
@@ -707,23 +710,52 @@ This table lists each feature or path and the benchmark that measures it:
 | --- | --- |
 | Calls, integer arithmetic | fib |
 | Array indexing in a loop | sieve |
-| Class allocation and release, `?.` and `??` | binary_trees |
+| Boxed struct allocation and release, `?.` and `??` | binary_trees |
 | Writes to an array with one holder, passed and returned | quicksort |
 | Copy-on-write of an array with a live copy, and `push` onto an array and onto one with a live copy | shared_arrays |
-| A small slice of each of many large arrays kept in a class field, where the trim pays; slices taken and dropped in a loop, where no trim runs | slice_keep, slice_loop |
-| String `==` on array elements and class fields that stay live | compare |
+| A small slice of each of many large arrays kept in a struct field, where the trim pays; slices taken and dropped in a loop, where no trim runs | slice_keep, slice_loop |
+| String `==` on array elements and struct fields that stay live | compare |
 | `f64` arithmetic | nbody, mandelbrot |
 | Short loops over small arrays | fannkuch_redux |
 | String `+=`, interpolation with format specs, `words`, `chars`, `bytes`, non-ASCII text | strings |
 | Enum payloads under `match`: inline in an array of optionals, whose `None` is a spare tag, and boxed in a recursive tree | enum_match |
 | A match that takes boxes apart and builds new ones of the same enum | tree_rewrite |
 | Text scanned from `bytes()` into a boxed tree, rewritten and evaluated | interp |
-| Calls through a bound, static at two conforming classes, and an associated type read through a bound | interfaces |
-| Calls through the table of an `any Shape` over classes and enums, and the box that each enum value takes when it converts | any_shapes |
+| Calls through a bound, static at two conforming structs, and an associated type read through a bound | interfaces |
+| Calls through the table of an `any Shape` over structs and enums, and the box that each value takes when it converts | any_shapes |
 | Printing compound values; `==` through a written `Eq` | show |
-| Lexing as a real program does it: `read_line`, `chars()`, an enum of tokens with a generated `Display`, `Stack<T>` over a linked class, an interface bound, and `push` onto arrays, on a fixed input of `.sisu` source | selfhost_lexer |
+| Lexing as a real program does it: `read_line`, `chars()`, an enum of tokens with a generated `Display`, `Stack<T>` over a linked struct, an interface bound, and `push` onto arrays, on a fixed input of `.sisu` source | selfhost_lexer |
 | The front end | check_binary_trees, check_large |
 | An `-O2` build | build_hello, build_binary_trees, build_selfhost_lexer, build_large_20; build_large on `main` only |
+
+## Structs gate
+
+`make structs-gate` runs `scripts/structs_gate.py` on the six programs under
+`bench/structs/`. Each program builds with `--allocator system --codegen-units 1`.
+Callgrind counts instructions at 1x and 4x input sizes. All six programs pass,
+and both versions print the same bytes on every input.
+
+| Program | Version | 1x | 4x | Ratio | Result |
+| --- | --- | ---: | ---: | ---: | --- |
+| lexer | class | 32,058,668 | 124,030,226 | 3.87 | - |
+| lexer | struct | 41,199,435 | 163,640,623 | 3.97 | pass |
+| tree | class | 14,780,065 | 57,771,647 | 3.91 | - |
+| tree | struct | 14,596,934 | 55,957,733 | 3.83 | pass |
+| server | class | 75,919,576 | 301,558,278 | 3.97 | - |
+| server | struct | 56,634,027 | 224,547,515 | 3.96 | pass |
+| parser | class | 9,092,130 | 36,353,530 | 4.00 | - |
+| parser | struct | 20,088,051 | 78,665,647 | 3.92 | pass |
+| board | class | 98,360,732 | 390,348,983 | 3.97 | - |
+| board | struct | 107,520,923 | 424,598,787 | 3.95 | pass |
+| observer | class | 1,009,677 | 3,326,233 | 3.29 | - |
+| observer | struct | 1,221,545 | 4,152,811 | 3.40 | pass |
+
+For `parser`, the counts are `dump` less `lex`. For `observer`, 4x is
+20,000 events, well below the 100,000,000 instruction limit.
+
+Migrating `selfhost/`, `bench/`, `site/`, and the tests in ADR 0046 part 7
+found 6 writes to a copy. `W0016` caught 1 of them and missed 5. The same
+migration found 4 index-only mutation loops.
 
 ## Running them
 

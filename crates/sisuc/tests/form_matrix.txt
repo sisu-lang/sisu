@@ -38,14 +38,14 @@ interface Named {
 interface Pet: Named {
     fn tail(self) -> i64
 }
-class Cat: Named {
+struct Cat: Named {
     fn name(self) -> string { "cat" }
 }
-class Fox: Pet {
+struct Fox: Pet {
     fn name(self) -> string { "fox" }
     fn tail(self) -> i64 { 1 }
 }
-class Rock {}
+struct Rock {}
 // `peek` takes `mut self` and never changes `self`, so its W0002 fix is safe, unless a call of it
 // needs the `mut`. It gives no value: a `let mut` that only its call writes is then W0014.
 struct Stone {
@@ -55,14 +55,25 @@ struct Point {
     x: i64
     y: i64
 }
-class P {
+struct MvFile: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn close(move self) -> i64 { self.name.len() }
+}
+struct MvHolder {
+    f: MvFile
+}
+const MV_X: i64 = 1
+fn mv_take(move _f: MvFile) {}
+fn mv_read(x: i64) -> i64 { x }
+struct P {
     v: i64
 }
 enum E {
     A
     fn push(self, x: i64) -> i64 { x }
 }
-class Bx {
+struct Bx {
     fn wrap<T>(self, v: T) -> T { v }
     fn none<T>(self) -> T? { None }
     fn put<T>(self, mut x: T?, n: i64) { x = None }
@@ -75,7 +86,7 @@ type M<T> = T?
 type Mi = i64?
 type MM<T> = T??
 type OP = (any Pet)??
-class Bq<T> {
+struct Bq<T> {
     v: T
 }
 enum E2 {
@@ -84,7 +95,7 @@ enum E2 {
 interface Has {
     type Item
 }
-class Box<A, B> {
+struct Box<A, B> {
     a: A
 }
 type Alias<T> = Box<T, T.Item>
@@ -109,7 +120,7 @@ fn n3<T>() -> T??? { None }
 // A call whose arguments do not decide its bounded type parameter: a unification that breaks the
 // bound makes it wrap.
 fn named_none<T: Named>() -> T? { None }
-class Oa {
+struct Oa {
     oa: [i64]?
 }
 fn oa_none() -> Oa? { None }
@@ -156,11 +167,11 @@ extend Tw: Lb {
 extend Tw: Cd {
     fn name(self) -> i64 { 7 }
 }
-class Sn {
+struct Sn {
     name: string?
 }
 fn sn() -> Sn? { None }
-class Pc {
+struct Pc {
     fn push(self, x: i64) -> i64 { x }
 }
 struct Sc {
@@ -189,8 +200,8 @@ struct Sxs {
     n: i64
     xs: [i64]
 }
-class Ocs {
-    mut s: Sxs
+struct Ocs {
+    s: Sxs
 }
 fn ocs() -> Ocs? { None }
 // The positions where a bare `self` is a place: in a `mut self` method of a struct and of an
@@ -235,7 +246,7 @@ struct Ms: Km {
         0
     }
 }
-// `Km` requires `mut self`, so `any Km` is E0164 until part 3. `Ms` conforms to it, and the
+// `Km` requires `mut self`. `Ms` conforms to it, and the
 // generic function's `w` is an optional of a type parameter that it bounds.
 interface Km {
     fn bump(mut self) -> i64
@@ -383,6 +394,14 @@ fn generic<U: Named, V, W: Km>(u: U, v: V, c: bool, d: bool, k: i64, n: any Name
     }
     let hw = AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)
     let ohw = if c { Some(AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)) } else { None }
+    let _mv_const = mv_read(MV_X)
+    let _mv_f = MvFile(name: "a")
+    let _mv_h: MvHolder? = MvHolder(f: MvFile(name: "b"))
+    let _mv_xs: [MvFile] = [MvFile(name: "c")]
+    let _mv_s = _mv_f.size()
+    let _mv_hs = if let h = _mv_h { h.f.size() } else { 0 }
+    let _mv_xl = _mv_xs.len()
+    let _mv_taken = mv_take(MvFile(name: "d"))
     {stmt}
 }
 fn main() {
@@ -396,6 +415,14 @@ fn main() {
     let st = St(n: 1)
     let hw = AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)
     let ohw = if c { Some(AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)) } else { None }
+    let _mv_const = mv_read(MV_X)
+    let _mv_f = MvFile(name: "a")
+    let _mv_h: MvHolder? = MvHolder(f: MvFile(name: "b"))
+    let _mv_xs: [MvFile] = [MvFile(name: "c")]
+    let _mv_s = _mv_f.size()
+    let _mv_hs = if let h = _mv_h { h.f.size() } else { 0 }
+    let _mv_xl = _mv_xs.len()
+    let _mv_taken = mv_take(MvFile(name: "d"))
     generic(Cat(), Rock(), c, d, k, n, p, op, ob, Some(Ms(n: 1)), st)
     let mut mq: (any Pet)? = op
     let mut mu = g()
@@ -643,6 +670,17 @@ OptEqBoxAlias.None
 AssocPairAlias(a: Some(HasInt(v: 1)), b: None)
 [[p], None]
 [[Cat()]]
+# Move-only and `move` operand probes (no ADR 0049 cascade on `nothing`/unknown/`zz.x`).
+move (c)
+move None
+move nothing
+move unknown_mv
+move zz.x
+move E.A
+move _mv_xs[0]
+move _mv_h?.f
+move _mv_f
+move MV_X
 
 [failed values]
 # A type parameter read: in the function whose bound failed, `u` is unknown.
@@ -1174,6 +1212,11 @@ ohw ?? AssocPairAlias(a: None, b: Some($))
 let _v = $; let _a: i64 = ({ let _bad: char = true; _v })
 let _v = $; let _a: i64? = ({ let _bad: char = true; _v })
 let _v = $; let _a = with_int(_v, nope)
+# Move operand contexts: `Some(...)`, `let _ = ...`, labeled argument, and `move` param.
+let _a = Some(move $)
+let _ = move $
+let _a = MvHolder(f: move $)
+mv_take(move $)
 # `assert` condition (plain and 2-operand comparison) and optional message.
 assert($)
 assert($, "msg")

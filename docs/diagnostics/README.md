@@ -29,14 +29,13 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0015](E0015.md) | error | `,` between fields, variants or arms |
 | [E0016](E0016.md) | error | `let` in front of a field |
 | [E0017](E0017.md) | error | method without `self` |
-| [E0018](E0018.md) | error | `mut self` on a class method |
 | [E0020](E0020.md) | error | `self` that is not the first parameter |
 | [E0021](E0021.md) | error | assignment to something that is not a place |
 | [E0023](E0023.md) | error | range outside a `for`, a pattern, an index or a string's `get` |
-| [E0024](E0024.md) | error | chained `==`, `!=` or `is` |
+| [E0024](E0024.md) | error | chained `==` or `!=` |
 | [E0025](E0025.md) | error | comparison chain that turns around |
 | [E0026](E0026.md) | error | name taken by a built-in |
-| [E0027](E0027.md) | error | class that can never be constructed |
+| [E0027](E0027.md) | error | struct or enum that can never be constructed |
 | [E0028](E0028.md) | error | program without `main` |
 | [E0029](E0029.md) | error | `main` with a wrong signature |
 | [E0030](E0030.md) | error | type that does not exist |
@@ -54,8 +53,6 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0042](E0042.md) | error | unsigned integer that is negated |
 | [E0043](E0043.md) | error | expression without a value |
 | [E0044](E0044.md) | error | comparison of a value that is never `None` with `None` |
-| [E0045](E0045.md) | error | `is` used to test for `None` |
-| [E0046](E0046.md) | error | `is` on something that is not an object |
 | [E0047](E0047.md) | error | comparison of values of different types |
 | [E0048](E0048.md) | error | `??` on a value that is not optional |
 | [E0049](E0049.md) | error | `?.` on a value that is not optional |
@@ -75,7 +72,6 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0064](E0064.md) | error | constructor with more arguments than fields |
 | [E0065](E0065.md) | error | constructor argument without a label |
 | [E0066](E0066.md) | error | constructor that names its fields out of order |
-| [E0067](E0067.md) | error | array filled with one object |
 | [E0068](E0068.md) | error | index of a value that is not an array, or a single index of a string |
 | [E0069](E0069.md) | error | `sum` of an array that is not a number array |
 | [E0070](E0070.md) | error | method called as a function |
@@ -91,7 +87,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0080](E0080.md) | error | `_` used as a name |
 | [E0081](E0081.md) | error | block that stands alone as a statement |
 | [E0082](E0082.md) | error | `break` or `continue` in a loop header |
-| [E0083](E0083.md) | error | word reserved for a later version |
+| [E0083](E0083.md) | error | reserved word or removed `class` keyword |
 | [E0084](E0084.md) | error | `const` inside a function |
 | [E0085](E0085.md) | error | constant of a type that cannot be folded |
 | [E0086](E0086.md) | error | constant value not known at compile time |
@@ -162,10 +158,9 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0152](E0152.md) | error | conformance that a type does not meet |
 | [E0153](E0153.md) | error | second conformance to an interface |
 | [E0154](E0154.md) | error | type that does not conform to an interface that is needed |
-| [E0155](E0155.md) | error | `extend` of a type that is not a class, a struct or an enum |
+| [E0155](E0155.md) | error | `extend` of a type that is not a struct or an enum |
 | [E0156](E0156.md) | error | call or type that more than one conformance answers |
 | [E0157](E0157.md) | error | bound that gives too many interfaces |
-| [E0158](E0158.md) | error | only classes conform to `AnyObject` |
 | [E0159](E0159.md) | error | operator on a type that has none |
 | [E0160](E0160.md) | error | enum payload or struct that is too large |
 | [E0161](E0161.md) | error | type alias that refers to itself |
@@ -190,9 +185,18 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0180](E0180.md) | error | attribute that cannot go on its declaration |
 | [E0181](E0181.md) | error | attribute written twice |
 | [E0182](E0182.md) | error | attributes that conflict |
-| [E0183](E0183.md) | error | `@test` on `main` |
-| [E0184](E0184.md) | error | invalid `@test` signature |
-| [E0185](E0185.md) | error | direct call to a `@test` function |
+| [E0183](E0183.md) | error | move-only place without `move` |
+| [E0184](E0184.md) | error | use of a place that may be empty |
+| [E0185](E0185.md) | error | cannot move this value |
+| [E0186](E0186.md) | error | `mut` parameter empty at exit |
+| [E0187](E0187.md) | error | move-only value in a position that needs a copy |
+| [E0188](E0188.md) | error | overlapping access to a value |
+| [E0189](E0189.md) | error | `move self` in an interface requirement |
+| [E0190](E0190.md) | error | `NoCopy` where it has no meaning |
+| [E0191](E0191.md) | error | move-only type without `Display` |
+| [E0192](E0192.md) | error | `@test` on `main` |
+| [E0193](E0193.md) | error | invalid `@test` signature |
+| [E0194](E0194.md) | error | direct call to a `@test` function |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |
@@ -204,7 +208,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [W0009](W0009.md) | warning | `while` with the condition `true` |
 | [W0010](W0010.md) | warning | function that calls itself on every path |
 | [W0011](W0011.md) | warning | `while` condition that nothing in the loop changes |
-| [W0012](W0012.md) | warning | function, method, class, enum, struct, interface, `extend` block or constant that no live code uses |
+| [W0012](W0012.md) | warning | function, method, enum, struct, interface, `extend` block or constant that no live code uses |
 | [W0013](W0013.md) | warning | field that no live code reads, or variant that no live code builds |
 | [W0014](W0014.md) | warning | local or parameter that nothing reads |
 | [W0015](W0015.md) | warning | optional that `print` or an interpolation may write as `None` |
@@ -225,7 +229,7 @@ both, and apply every safe fix to the Broken program.
 A new code takes the next free number in its series, in the order codes land
 on `main`. A code is never reused or renumbered.
 
-E0012, E0014, E0019, E0022, E0060 and E0098 are the retired codes. When the compiler stops reporting a code,
+E0012, E0014, E0018, E0019, E0022, E0045, E0046, E0060, E0067, E0098 and E0158 are the retired codes. When the compiler stops reporting a code,
 its variant leaves `DiagnosticKind` and its row leaves the table above. Its
 file stays here and gains a `Status: retired` line after its title, naming
 the ADR that retired it, and `sisu explain` serves it from `RETIRED`, the

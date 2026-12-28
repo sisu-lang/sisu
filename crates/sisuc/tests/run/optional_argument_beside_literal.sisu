@@ -27,11 +27,11 @@ fn two<T>(a: T, _b: i64) -> [T] { [a] }
 fn mk<T>(x: T) -> Bx<T> { Bx(v: x) }
 fn unbox<T>(b: Bx<T>) -> T { b.v }
 
-class Bx<T> {
+struct Bx<T> {
     v: T
 }
 
-class B {
+struct B {
     fn m<T>(self, x: T) -> T { x }
 }
 
@@ -39,7 +39,7 @@ interface R {
     fn r<T>(self, x: T) -> T
 }
 
-class Q: R {
+struct Q: R {
     fn r<T>(self, x: T) -> T { x }
 }
 

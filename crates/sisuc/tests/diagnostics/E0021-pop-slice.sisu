@@ -1,0 +1,8 @@
+// GIVEN a range slice popped directly without storing it in a variable
+// WHEN `sisu check` runs on it
+// THEN it reports E0021 naming `pop` at 7:13
+
+fn main() {
+    let mut xs = [1, 2, 3]
+    let _ = xs[0..2].pop()
+}

@@ -1,7 +1,7 @@
-class P {
+struct P {
     x: i64
 }
-class R {
+struct R {
     y: i64
 }
 fn main() {

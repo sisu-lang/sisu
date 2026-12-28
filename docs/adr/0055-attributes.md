@@ -109,3 +109,5 @@ It also closes the roadmap's open decision "Attribute syntax".
 - The testing design needs an attribute that changes what a program computes, such as an expected-panic test.
 - A library needs its own attributes.
 - Conditional compilation lands and removes declarations, which requires a new ADR to amend the rule on what an attribute may do.
+
+Note (2026-12-28, ADR 0051): `@from` on an `Error` enum is a named exception to "never changes what a correct program computes". It also sets the enum's generated `to_string` and `source` as [ADR 0051](0051-a-failure-is-written-t-or-e.md) states.

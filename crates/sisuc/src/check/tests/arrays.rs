@@ -3,9 +3,9 @@
 
 use super::*;
 
-const NODE: &str = "class Node {\n    v: i64\n}\n";
+const NODE: &str = "struct Node {\n    v: i64\n}\n";
 
-/// `src` after the `Node` class, with an empty `main`.
+/// `src` after the `Node` struct, with an empty `main`.
 fn with_node(src: &str) -> String {
     format!("{NODE}{src}\nfn main() {{}}")
 }
@@ -306,56 +306,6 @@ fn array_of_t_is_not_array_of_optional_t() {
 }
 
 #[test]
-fn fill_with_one_object() {
-    diagnostic(
-        &format!("{NODE}fn main() {{ let a = [Node(v: 1); 3] }}"),
-        Code::SameObject,
-        (4, 22, "Node(v: 1)"),
-        &[],
-    );
-    diagnostic(
-        &with_node("fn f(m: Node?) { let a = [m; 3] }"),
-        Code::SameObject,
-        (4, 27, "m"),
-        &[],
-    );
-}
-
-/// A fill reports an object under any layers of optional, of a class or a type parameter.
-/// Every spelling of `None` holds no object, so it fills.
-#[test]
-fn fill_should_report_an_object_under_every_layer_of_optional() {
-    for (src, expected) in [
-        (
-            "fn f(m: Node??) { let a = [m; 3] }",
-            vec![(Code::SameObject, (4, 28))],
-        ),
-        (
-            "fn f(m: Node???) { let a = [m; 3] }",
-            vec![(Code::SameObject, (4, 29))],
-        ),
-        (
-            "fn f<T>(m: T??) { let a = [m; 3] }",
-            vec![(Code::SameObject, (4, 28))],
-        ),
-        ("fn f() { let a: [Node??] = [None; 3] }", vec![]),
-        ("fn f() { let a: [Node?] = [Option.None; 3] }", vec![]),
-        ("fn f() { let a = [Option<Node>.None; 3] }", vec![]),
-        ("fn f<T>() { let a = [Option<T??>.None; 3] }", vec![]),
-    ] {
-        codes(&with_node(src), &expected);
-    }
-}
-
-#[test]
-fn fill_applies_the_class_rule_before_the_element_type() {
-    codes(
-        &with_node("fn f(n: Node) { let a: [i64] = [n; 3] }"),
-        &[(Code::SameObject, (4, 33)), (Code::Mismatch, (4, 33))],
-    );
-}
-
-#[test]
 fn fill_length_is_i64() {
     codes(
         "fn main() { let a = [0; true] }",
@@ -399,7 +349,7 @@ fn index_a_non_array() {
 #[test]
 fn unknown_members_should_be_reported() {
     codes(
-        "fn f(xs: [i64]) { xs.pop(1) }\nfn main() {}",
+        "fn f(xs: [i64]) { xs.clear(1) }\nfn main() {}",
         &[(Code::NoMember, (1, 22))],
     );
     codes(
@@ -509,7 +459,7 @@ fn a_wrong_count_of_method_arguments_should_be_the_general_count_error() {
     );
     // A bound that fails does not change the count error of the call.
     codes(
-        "class Node {}\nfn f(xs: [Node]) { print(xs.contains()) }\nfn main() {}",
+        "struct Node { d: any Display }\nfn f(xs: [Node]) { print(xs.contains()) }\nfn main() {}",
         &[(Code::ArgumentCount, (2, 26))],
     );
 }
@@ -521,7 +471,7 @@ fn a_misread_comparison_should_explain_a_wrong_method_argument_count() {
     for (element, col) in [("i64", 53), ("Node", 54)] {
         codes(
             &format!(
-                "class Node {{}}\nfn f(a: i64, b: i64, xs: [{element}]) {{ print(xs.contains(a < b, a > (b), 1)) }}\nfn main() {{}}"
+                "struct Node {{ d: any Display }}\nfn f(a: i64, b: i64, xs: [{element}]) {{ print(xs.contains(a < b, a > (b), 1)) }}\nfn main() {{}}"
             ),
             &[(Code::TypeArguments, (2, col))],
         );
@@ -537,22 +487,6 @@ fn len_of_an_optional_array() {
         [(false, vec![(1, 26, ".", "?.".to_owned())])]
     );
     applied(src, &d);
-}
-
-#[test]
-fn is_on_arrays() {
-    diagnostic(
-        "fn f(a: [i64], b: [i64]) { print(a is b) }\nfn main() {}",
-        Code::IsNeedsObjects,
-        (1, 34, "a"),
-        &[],
-    );
-    diagnostic(
-        "fn f(a: [i64]?, b: [i64]) { print(a is b) }\nfn main() {}",
-        Code::IsNeedsObjects,
-        (1, 35, "a"),
-        &[],
-    );
 }
 
 #[test]
@@ -609,11 +543,6 @@ fn a_failed_value_of_an_unannotated_let_should_give_no_second_error() {
             "fn main() {\n    let x = [1, []]\n    print(x + true)\n}".to_owned(),
             Code::Mismatch,
             (2, 13),
-        ),
-        (
-            format!("{NODE}fn main() {{\n    let x = [Node(v: 1); 3]\n    print(x + true)\n}}"),
-            Code::SameObject,
-            (5, 14),
         ),
         (
             "fn f(xs: [i64], b: u8) {\n    let x = xs[b]\n    print(x + true)\n}\nfn main() {}"
@@ -705,8 +634,8 @@ fn idiom_keeps_a_parenthesised_operator_receiver() {
 
 /// The receivers that take `.len()` as written; a parenthesised one keeps its parentheses.
 #[test]
-fn idiom_leaves_postfix_receivers_unwrapped() {
-    let pre = "class Box {\n    xs: [i64]\n\n    fn all(self) -> [i64] {\n        self.xs\n    }\n}\nfn make() -> [i64] { [1] }\nfn f(b: Box, g: [[i64]], m: [i64]?) {\n    print(";
+fn len_idiom_should_leave_postfix_receivers_unwrapped() {
+    let pre = "struct Box {\n    xs: [i64]\n\n    fn all(self) -> [i64] {\n        self.xs\n    }\n}\nfn make() -> [i64] { [1] }\nfn f(b: Box, g: [[i64]], m: [i64]?) {\n    print(";
     for (arg, receiver) in [
         ("b.xs", "b.xs"),
         ("make()", "make()"),
@@ -912,7 +841,7 @@ fn labeled_argument_is_not_the_idiom() {
 fn each_argument_of_the_idiom_should_be_checked_once() {
     with_prelude();
     let class_len =
-        "class len {\n    xs: [i64]\n}\nfn f(xs: [i64]) {\n    len(xs)\n}\nfn main() {}";
+        "struct len {\n    xs: [i64]\n}\nfn f(xs: [i64]) {\n    len(xs)\n}\nfn main() {}";
     for (src, expected) in [
         (
             "fn f(g: [[i64]]) -> i64 { len(g[nope], bad) }\nfn main() {}",
@@ -1399,13 +1328,17 @@ fn settled_demand_steps(row: &str, n: usize, src: &str) -> (usize, usize, usize)
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every settled-demand chain shape"
+)]
 fn settled_demand_chains_should_cost_linear_value_walk_steps() {
     type DepthSource = fn(usize) -> String;
     // Smallest depth showing repeated fast-exit or descent is 2.
     // Depths [16, 32, 48] give an 8x to 24x margin for 1-level-per-step chains.
-    // Depths [8, 16, 24] give a 4x to 12x margin for 2-level-per-step alternating chains while
-    // staying below the parser nesting cap.
-    let rows: [(&str, [usize; 3], bool, DepthSource); 5] = [
+    // Depths [8, 16, 24] give a 4x to 12x margin for alternating chains while staying below the
+    // parser nesting cap.
+    let rows: [(&str, [usize; 3], bool, DepthSource); 11] = [
         ("else-if chain of unit", [16, 32, 48], false, |n| {
             let mut expr = "if c { g() }".to_string();
             for _ in 1..n {
@@ -1453,6 +1386,79 @@ fn settled_demand_chains_should_cost_linear_value_walk_steps() {
                 )
             },
         ),
+        (
+            "alternating no-else loop if-else",
+            [8, 16, 24],
+            false,
+            |n| {
+                let mut expr = "g()".to_string();
+                for _ in 0..n {
+                    expr = format!(
+                        "if c {{ loop {{ if c {{ break if c {{ {expr} }} else {{ g() }} }} else {{ break g() }} }} }}"
+                    );
+                }
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = {expr}\n}}\n"
+                )
+            },
+        ),
+        (
+            "nested loop in no-else if with clean leaf",
+            [16, 32, 48],
+            false,
+            |n| {
+                let mut expr = "g()".to_string();
+                for _ in 0..n {
+                    expr = format!("loop {{ break {expr} }}");
+                }
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = if c {{ {expr} }}\n}}\n"
+                )
+            },
+        ),
+        (
+            "nested loop in no-else if with unit-if leaf",
+            [16, 32, 48],
+            false,
+            |n| {
+                let mut expr = "if c { g() }".to_string();
+                for _ in 0..n {
+                    expr = format!("loop {{ break {expr} }}");
+                }
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = if c {{ {expr} }}\n}}\n"
+                )
+            },
+        ),
+        ("nested array of no-else if loop", [16, 32, 48], true, |n| {
+            let expr = format!(
+                "{}if c {{ loop {{ break g() }} }}{}",
+                "[".repeat(n),
+                "]".repeat(n)
+            );
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = {expr}\n}}\n")
+        }),
+        (
+            "nested array of open loop in if-else",
+            [16, 32, 48],
+            true,
+            |n| {
+                let left = format!("{}loop {{ break g() }}{}", "[".repeat(n), "]".repeat(n));
+                let right = format!("{}g(){}", "[".repeat(n), "]".repeat(n));
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = if c {{ {left} }} else {{ {right} }}\n}}\n"
+                )
+            },
+        ),
+        ("nested if-else in no-else if", [16, 32, 48], false, |n| {
+            let mut expr = "g()".to_string();
+            for _ in 0..n {
+                expr = format!("if c {{ {expr} }} else {{ g() }}");
+            }
+            format!(
+                "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = if c {{ {expr} }}\n}}\n"
+            )
+        }),
     ];
     let mut red = Vec::new();
     let mut check = |label: String, counts: [usize; 3]| {

@@ -2,7 +2,7 @@
 // WHEN `sisu check` runs on it
 // THEN it reports E0166 on the argument and nothing else
 // AND there is no help: a `mut` field passed `mut` through `?.` would be E0170
-class Board {
+struct Board {
     cells: [i64]
 }
 

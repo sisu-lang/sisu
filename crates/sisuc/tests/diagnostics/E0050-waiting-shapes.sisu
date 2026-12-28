@@ -2,7 +2,7 @@
 // of the outer call that its context lacks (`waits_for`). A call that waits is checked when
 // those parameters are bound. A call that does not wait is checked in argument order. Each row
 // has a shape that decides if a call waits. The diagnostic of the row shows the answer.
-class Two<A, B> {
+struct Two<A, B> {
     a: A
     b: B
 }

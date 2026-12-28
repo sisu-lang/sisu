@@ -2,7 +2,7 @@ interface Shape {
     fn area(self) -> f64
 }
 
-class Dot {
+struct Dot {
     x: f64
 }
 

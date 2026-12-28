@@ -61,7 +61,7 @@ fn arithmetic_on_a_char_should_have_no_fix() {
             (3, 7, "+="),
         ),
         (
-            "class P {\n    mut c: char\n}\nfn f(p: P) {\n    p.c -= 1\n}",
+            "struct P {\n    c: char\n}\nfn f(mut p: P) {\n    p.c -= 1\n}",
             (5, 9, "-="),
         ),
         // A `char` on the right of a number's compound assignment is reported at the operator,
@@ -71,7 +71,7 @@ fn arithmetic_on_a_char_should_have_no_fix() {
             (3, 7, "+="),
         ),
         (
-            "class P {\n    mut n: i64\n}\nfn f(p: P, c: char) {\n    p.n += c\n}",
+            "struct P {\n    n: i64\n}\nfn f(mut p: P, c: char) {\n    p.n += c\n}",
             (5, 9, "+="),
         ),
         (
@@ -89,7 +89,7 @@ fn arithmetic_on_a_char_should_have_no_fix() {
         ),
         // A place nested through a field and an element.
         (
-            "class P {\n    mut cs: [char]\n}\nfn f(p: P) {\n    p.cs[0] += 1\n}",
+            "struct P {\n    cs: [char]\n}\nfn f(mut p: P) {\n    p.cs[0] += 1\n}",
             (5, 13, "+="),
         ),
         // A compound assignment nested in the value leaves the outer one a statement still.
@@ -126,7 +126,7 @@ fn char_compound_inside_arithmetic() {
 /// A `char` value in a compound assignment to an element or a field is reported alone, at the
 /// operator, as it is for a local: the place's own mismatch is not reported beside it.
 #[test]
-fn char_value_on_an_element_or_field_is_reported_alone() {
+fn char_value_on_element_or_field_should_be_reported_alone() {
     let rows = [
         ("string?", "+="),
         ("bool", "+="),
@@ -140,10 +140,11 @@ fn char_value_on_an_element_or_field_is_reported_alone() {
             ("p.f", String::new()),
         ] {
             for value in ["'x'", "c"] {
+                let p_param = if place == "p.f" { "mut p: P" } else { "p: P" };
                 let src = with_main(&format!(
-                    "class P {{\n    mut f: {ty}\n}}\nfn f(c: char, p: P) {{\n{local}    {place} {op} {value}\n}}"
+                    "struct P {{\n    f: {ty}\n}}\nfn f(c: char, {p_param}) {{\n{local}    {place} {op} {value}\n}}"
                 ));
-                // Past the class, the function, the local if any, four spaces, the place, a space.
+                // Past the struct, the function, the local if any, four spaces, the place, a space.
                 codes(
                     &src,
                     &[(
@@ -468,8 +469,8 @@ fn char_copy_compound_assignment() {
 }
 
 #[test]
-fn char_built_in_names() {
-    for (src, col) in [("fn char() {}", 4), ("class char {}", 7)] {
+fn char_built_in_name_should_be_rejected() {
+    for (src, col) in [("fn char() {}", 4), ("struct char {}", 8)] {
         codes(&with_main(src), &[(Code::BuiltInName, (1, col))]);
     }
 }

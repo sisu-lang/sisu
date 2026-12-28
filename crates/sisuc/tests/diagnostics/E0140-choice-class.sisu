@@ -1,14 +1,14 @@
-// A class holds the associated type. The error names `C`, the class that holds the field, and
-// not `W`, the class that makes the choice.
+// A struct holds the associated type. The error names `C`, the struct that holds the field, and
+// not `W`, the struct that makes the choice.
 interface I {
     type Item
 }
 
-class W<T>: I {
+struct W<T>: I {
     type Item = C<W<W<T>>>
 }
 
-class C<T: I> {
+struct C<T: I> {
     f: [T.Item]
 }
 

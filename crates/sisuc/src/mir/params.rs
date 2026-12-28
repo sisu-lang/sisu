@@ -51,9 +51,11 @@ pub(super) fn assumed(program: &tir::Program) -> Vec<Vec<bool>> {
         .map(|f| {
             f.params
                 .iter()
-                .map(|param| {
+                .enumerate()
+                .map(|(i, param)| {
                     f.name != "main"
                         && !f.locals[param.0].mutable
+                        && !f.is_move_param(i)
                         && f.locals[param.0]
                             .ty
                             .is_counted(&program.enums, &program.structs)
@@ -94,14 +96,19 @@ pub(super) fn infer(
         }
     }
     // A `mut` parameter hands its value back (`SetOut`), so the function owns it.
+    // A `move` parameter is also owned by the callee.
     for (id, function) in functions.iter().enumerate() {
         for (param, _) in function.muts.iter().enumerate().filter(|&(_, &m)| m) {
+            graph.seed(first[id] + param);
+        }
+        for (param, _) in function.move_params.iter().enumerate().filter(|&(_, &m)| m) {
             graph.seed(first[id] + param);
         }
     }
     for (id, function) in functions.iter().enumerate() {
         Walk {
             function,
+            functions,
             id,
             first: &first,
             component: &component,
@@ -329,6 +336,7 @@ enum Exit {
 /// The edges and seeds of one function.
 struct Walk<'a> {
     function: &'a Function,
+    functions: &'a [Function],
     id: usize,
     first: &'a [usize],
     component: &'a [usize],
@@ -403,7 +411,7 @@ impl Walk<'_> {
                         let Some(local) = named(arg) else { continue };
                         let param = self.first[func.0] + i;
                         self.graph.edge(param, self.node(local));
-                        if tail {
+                        if tail && !self.is_plain_move_only_param(func.0, i) {
                             self.tail_argument(alias(local).unwrap_or(local), param, &borrows);
                         }
                     }
@@ -424,6 +432,14 @@ impl Walk<'_> {
         for (&binding, &owner) in &function.owners {
             self.graph.edge(self.node(binding), self.node(owner));
         }
+    }
+
+    fn is_plain_move_only_param(&self, func: usize, i: usize) -> bool {
+        let callee = &self.functions[func];
+        i < callee.params
+            && callee.locals[i].move_only
+            && !callee.muts.get(i).copied().unwrap_or(false)
+            && !callee.move_params.get(i).copied().unwrap_or(false)
     }
 
     /// The tail rule for `local`, passed at the callee's node `param`.
@@ -485,6 +501,7 @@ fn exits_of(function: &Function) -> Vec<Exit> {
                 | Terminator::IfPresent { .. }
                 | Terminator::SwitchTag { .. }
                 | Terminator::TestPresent { .. }
+                | Terminator::TestPresentChain { .. }
                 | Terminator::SwitchValue { .. }
                 | Terminator::Panic { .. }
                 | Terminator::AssertPanic { .. }

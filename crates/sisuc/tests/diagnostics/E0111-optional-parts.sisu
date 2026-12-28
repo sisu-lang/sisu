@@ -1,4 +1,4 @@
-class P {
+struct P {
     price: f64?
 }
 fn h() -> f64? {

@@ -1,0 +1,26 @@
+fn iterations() -> i64 { 1000 }
+
+// o2-calls: main two 2
+fn two(mut a: [i64], mut b: [i64], n: i64, depth: i64) {
+    if depth > 0 {
+        two(mut a, mut b, n, depth - 1)
+    }
+    a[0] = n
+    b[0] = n
+}
+
+fn main() {
+    let mut xs = [[0; 100], [0; 100]]
+    let k = iterations()
+    let base = (read_line() ?? "").len()
+    let i = base
+    let j = base + 1
+    for n in 0..k {
+        two(mut xs[i], mut xs[j], n, n % 2 + 1)
+    }
+    print(xs[1][0]) // 999
+}
+
+// GIVEN a loop of `iterations()` calls `two(mut xs[i], mut xs[j], ...)` with `i` = 0 and `j` = 1
+// WHEN the allocation count of k = 1000 and k = 0 is compared
+// THEN the difference is 0: both elements are taken with no copy

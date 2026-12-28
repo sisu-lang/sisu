@@ -682,7 +682,7 @@ fn verify_loops_logical_and_optionals_should_report_exact_misses() {
         },
         CoverageCase {
             name: "opt_chain_read",
-            func: "class Box { mut n: i64 }\nfn f(c: Box?) -> i64? { c?.n }\n",
+            func: "struct Box { n: i64 }\nfn f(c: Box?) -> i64? { c?.n }\n",
             partial_test: "@test\nfn t1() { assert(f(Box(n: 1)) == Some(1)) }\n",
             full_test: "@test\nfn t2() { assert(f(None) == None) }\n",
             kind: "optional_chain_none",
@@ -691,12 +691,12 @@ fn verify_loops_logical_and_optionals_should_report_exact_misses() {
         },
         CoverageCase {
             name: "opt_chain_assign",
-            func: "class Box { mut n: i64 }\nfn f(c: Box?) { c?.n = 2 }\n",
-            partial_test: "@test\nfn t1() { let b = Box(n: 1); f(b); assert(b.n == 2) }\n",
-            full_test: "@test\nfn t2() { f(None); assert(true) }\n",
+            func: "struct Box { n: i64 }\nfn f(mut c: Box?) { c?.n = 2 }\n",
+            partial_test: "@test\nfn t1() { let mut b: Box? = Box(n: 1); f(mut b); assert(b?.n == Some(2)) }\n",
+            full_test: "@test\nfn t2() { let mut b: Box? = None; f(mut b); assert(b == None) }\n",
             kind: "optional_chain_none",
             line: 2,
-            col: 18,
+            col: 22,
         },
     ]);
 }
@@ -1216,27 +1216,54 @@ fn t() {
     assert_eq!(c_summary["passed"], true, "{c_summary}");
 }
 
-/// GIVEN a test that creates a cyclic class leak
+/// Installs a wrapper `cc` in `dir/bin/cc` that compiles `c_source` into whatever `-o <out>`
+/// path `sisu` requests (forwarding `-fsanitize=address` when present) and returns the `PATH`
+/// string with `dir/bin` prepended.
+fn fake_cc_path(dir: &Path, c_source: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).expect("creates fake bin dir");
+    let stub = dir.join("stub.c");
+    fs::write(&stub, c_source).expect("writes C stub");
+    let orig_path = std::env::var("PATH").unwrap_or_default();
+    let real_cc = orig_path
+        .split(':')
+        .map(|entry| Path::new(entry).join("cc"))
+        .find(|candidate| candidate.is_file())
+        .expect("system PATH should contain `cc`");
+    let wrapper = bin.join("cc");
+    let script = format!(
+        "#!/bin/sh\nset -e\nout=\"\"\nsan=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift 2 ;;\n    -fsanitize=address) san=\"-fsanitize=address\"; shift ;;\n    *) shift ;;\n  esac\ndone\nexec '{}' $san -o \"$out\" '{}'\n",
+        real_cc.display(),
+        stub.display()
+    );
+    fs::write(&wrapper, script).expect("writes cc wrapper");
+    let mut perms = fs::metadata(&wrapper)
+        .expect("reads metadata")
+        .permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&wrapper, perms).expect("marks wrapper executable");
+    format!("{}:{orig_path}", bin.display())
+}
+
+/// GIVEN a test child that exits with `RC_CHECK_EXIT` (102)
 /// WHEN `sisu verify --no-asan --format json` runs on it
 /// THEN the `tests` gate fails with reason `"rc_check failed"`
 #[test]
 fn verify_should_fail_leaking_test_with_rc_check_exit() {
     let src = "\
-class Node {
-    mut next: Node?
-}
-
 @test
 fn leaks() {
-    let a = Node(next: None)
-    a.next = a
     assert(true)
 }
 ";
     let dir = TempDir::new("rc_leak", &[("leak.sisu", src)]);
-    let out = run_sisu(
+    let path_env = fake_cc_path(dir.path(), "int main(void) { return 102; }\n");
+    let out = run_sisu_env(
         dir.path(),
         &["verify", "--no-asan", "--format", "json", "leak.sisu"],
+        &[("PATH", &path_env)],
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let lines = parse_json_lines(&out.stdout);
@@ -1334,30 +1361,29 @@ fn verify_should_fail_check_on_invalid_utf8_and_report_pre_check_abort() {
     );
 }
 
-/// GIVEN a cyclic-class leak test run with `ASAN_OPTIONS=detect_leaks=0` and
-/// `LSAN_OPTIONS=exitcode=0`
+/// GIVEN an ASan-linked test child that leaks heap memory, run with `ASAN_OPTIONS=detect_leaks=0`
+/// and `LSAN_OPTIONS=exitcode=0`
 /// WHEN `sisu verify --format json` runs on Linux
 /// THEN the test fails with `reason == "sanitizer error"` and stderr contains `LeakSanitizer`
 #[cfg(target_os = "linux")]
 #[test]
 fn verify_should_override_caller_asan_and_remove_lsan_on_leaking_test() {
     let src = "\
-class Node {
-    mut next: Node?
-}
-
 @test
 fn leaks() {
-    let a = Node(next: None)
-    a.next = a
     assert(true)
 }
 ";
     let dir = TempDir::new("asan_hardened_leak", &[("leak.sisu", src)]);
+    let path_env = fake_cc_path(
+        dir.path(),
+        "#include <stdlib.h>\nstatic void leak(void) { volatile char *p = (volatile char *)malloc(64); if (p) p[0] = 1; }\nint main(void) { leak(); return 0; }\n",
+    );
     let out = run_sisu_env(
         dir.path(),
         &["verify", "--format", "json", "leak.sisu"],
         &[
+            ("PATH", &path_env),
             ("ASAN_OPTIONS", "detect_leaks=0"),
             ("LSAN_OPTIONS", "exitcode=0"),
         ],
@@ -1379,26 +1405,21 @@ fn leaks() {
     );
 }
 
-/// GIVEN an expected-panic test that leaks a cyclic class before calling `panic("boom")`
+/// GIVEN an expected-panic test that allocates a heap string before calling `panic("boom")`
 /// WHEN `sisu verify --format json` runs on Linux with `ASAN_OPTIONS` and `LSAN_OPTIONS` unset
 /// THEN the test passes because leak detection is disabled for expected-panic tests
 #[cfg(target_os = "linux")]
 #[test]
 fn verify_should_disable_leak_detection_for_expected_panic_test() {
     let src = "\
-class Node {
-    mut _next: Node?
-}
-
-fn make_cycle() {
-    let a = Node(_next: None)
-    a._next = a
+fn alloc_and_panic(tag: string) {
+    let _msg = tag + \"!\"
+    panic(\"boom\")
 }
 
 @test(panic: \"boom\")
 fn panic_with_leak() {
-    make_cycle()
-    panic(\"boom\")
+    alloc_and_panic(\"hello\")
 }
 ";
     let dir = TempDir::new("asan_panic_leak", &[("panic_leak.sisu", src)]);

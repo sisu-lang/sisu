@@ -1,12 +1,14 @@
-error[E0183]: `main` cannot carry `@test`
- --> E0183.sisu:5:4
+error[E0183]: `a` is move-only, so this needs `move`
+ --> E0183.sisu:9:13
   |
-4 | @test
-  | ----- marked as a test here
-5 | fn main() {}
-  |    ^^^^ program entry point
+9 |     let b = a
+  |             ^ this would copy `a`, and `a` has no copy
   |
-  = help: move the test into a separate `@test` function
+  = help: write `move a` to hand it over, and `a` is then empty
+help: write `move a`
+  |
+9 |     let b = move a
+  |             ++++
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0183

@@ -574,7 +574,7 @@ enum Wide {
     W299
 }
 
-class Box<T> {
+struct Box<T> {
     item: T
 }
 

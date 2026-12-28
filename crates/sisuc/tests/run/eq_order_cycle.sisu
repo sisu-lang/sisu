@@ -1,14 +1,12 @@
-// `==` on two enum values compares depth first. In each variant it compares the fields in
-// order and stops at the first difference. Here the mismatch is in an early field. The later
-// fields hold two distinct class objects that each point to themselves. The written `eq` of
-// their class follows `next`, so `==` on those two objects never ends. So an `==` that called
-// it before it found the mismatch would never finish. The first pair differs in the first field
-// of `Node`, and its second field is the last link. Each other pair differs in a link that a
-// class field follows: a box in `Pair`, a box of an optional in `Maybe`, and an inline link in
-// `Both`, which holds an `Expr` inline.
-class C: Eq {
-    mut next: C?
-    fn eq(self, other: Self) -> bool { self.next == other.next }
+// GIVEN enum pairs that differ in an early field and hold `C` in a later field
+// WHEN `main` compares each pair with `==`
+// THEN `==` returns `false` and never calls `C.eq`.
+struct C: Eq {
+    id: i64
+    fn eq(self, other: Self) -> bool {
+        print("C.eq called")
+        self.id == other.id
+    }
 }
 
 enum E {
@@ -34,10 +32,8 @@ enum Expr {
 }
 
 fn main() {
-    let a = C(next: None)
-    let b = C(next: None)
-    a.next = a
-    b.next = b
+    let a = C(id: 1)
+    let b = C(id: 2)
     let x = E.Node(E.Node(E.Leaf, E.Leaf), E.Value(a))
     let y = E.Node(E.Node(E.Node(E.Leaf, E.Leaf), E.Leaf), E.Value(b))
     print(x == y)    // false
@@ -50,6 +46,4 @@ fn main() {
     let e = Expr.Pair(Two.Both(Expr.Lit(1), a))
     let f = Expr.Pair(Two.Both(Expr.Pair(Two.Both(Expr.Lit(1), a)), b))
     print(e == f)    // false
-    a.next = None
-    b.next = None
 }

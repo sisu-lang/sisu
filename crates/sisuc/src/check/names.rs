@@ -10,7 +10,9 @@ use super::enums::reserved_name;
 use super::prelude::{self, PRELUDE};
 use super::reports::Reported;
 use super::use_kind::Use;
-use super::{Binding, Body, Checker, Declared, Definition, built_in_type, is_language_interface};
+use super::{
+    Binding, Checker, Declared, Definition, TypeScope, built_in_type, is_language_interface,
+};
 use crate::diagnostic::DiagnosticKind;
 use crate::source::Span;
 use crate::symbol::Symbol;
@@ -62,7 +64,7 @@ impl Site {
         }
     }
 
-    /// A read of a name, which is `quiet` where the caller is (`Body::quiet`).
+    /// A read of a name, which is `quiet` where the caller is (`ExprFlags::quiet`).
     pub(super) fn value(quiet: bool) -> Self {
         Self {
             at: Position::Value,
@@ -76,7 +78,6 @@ impl Site {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ItemKind {
     Function,
-    Class,
     Struct,
     Enum,
     Interface,
@@ -88,7 +89,6 @@ pub(super) enum ItemKind {
 #[derive(Clone, Copy)]
 pub(super) enum ItemId {
     Function(tir::FuncId),
-    Class(tir::ClassId),
     Struct(tir::StructId),
     Enum(tir::EnumId),
     Interface(tir::InterfaceId),
@@ -111,7 +111,7 @@ pub(super) enum Resolved {
         hidden: Option<ItemKind>,
     },
     Constant(ConstantId),
-    /// The type parameter at this place of `Body::type_params`.
+    /// The type parameter at this place of `TypeScope::type_params`.
     TypeParam(usize),
     AssocType,
     Item(ItemId),
@@ -143,7 +143,6 @@ pub(super) enum Resolved {
 )]
 pub(super) struct NameMaps {
     functions: FxHashMap<Symbol, Declared<tir::FuncId>>,
-    classes: FxHashMap<Symbol, Declared<tir::ClassId>>,
     structs: FxHashMap<Symbol, Declared<tir::StructId>>,
     enums: FxHashMap<Symbol, Declared<tir::EnumId>>,
     interfaces: FxHashMap<Symbol, Declared<tir::InterfaceId>>,
@@ -161,11 +160,6 @@ impl NameMaps {
     /// Records `id` as the function of `name`.
     pub(super) fn add_function(&mut self, name: Symbol, id: tir::FuncId) {
         self.functions.insert(name, Declared::Known(id));
-    }
-
-    /// Records `id` as the class of `name`.
-    pub(super) fn add_class(&mut self, name: Symbol, id: tir::ClassId) {
-        self.classes.insert(name, Declared::Known(id));
     }
 
     /// Records `id` as the struct of `name`.
@@ -204,9 +198,6 @@ impl NameMaps {
             Definition::Function => {
                 self.functions.insert(name, Declared::Poisoned(reported));
             }
-            Definition::Class => {
-                self.classes.insert(name, Declared::Poisoned(reported));
-            }
             Definition::Struct => {
                 self.structs.insert(name, Declared::Poisoned(reported));
             }
@@ -233,9 +224,6 @@ impl NameMaps {
         }
         if !language && let Some(interface) = self.interfaces.get_mut(&name) {
             *interface = Declared::Poisoned(reported);
-        }
-        if let Some(class) = self.classes.get_mut(&name) {
-            *class = Declared::Poisoned(reported);
         }
         if let Some(s) = self.structs.get_mut(&name) {
             *s = Declared::Poisoned(reported);
@@ -268,11 +256,6 @@ impl NameMaps {
         self.functions.get(&name).copied()
     }
 
-    /// What `name` stands for as a class, if it is the name of one.
-    pub(super) fn class(&self, name: Symbol) -> Option<Declared<tir::ClassId>> {
-        self.classes.get(&name).copied()
-    }
-
     /// What `name` stands for as a struct, if it is the name of one.
     pub(super) fn struct_id(&self, name: Symbol) -> Option<Declared<tir::StructId>> {
         self.structs.get(&name).copied()
@@ -301,11 +284,6 @@ impl NameMaps {
     /// The names of the functions, in no fixed order.
     pub(super) fn function_names(&self) -> impl Iterator<Item = Symbol> + '_ {
         self.functions.keys().copied()
-    }
-
-    /// The names of the classes, in no fixed order.
-    pub(super) fn class_names(&self) -> impl Iterator<Item = Symbol> + '_ {
-        self.classes.keys().copied()
     }
 
     /// The names of the structs, in no fixed order.
@@ -340,7 +318,7 @@ impl NameMaps {
     }
 }
 
-impl Body {
+impl TypeScope {
     /// Where the type parameter `name` is in `type_params`, if it is one.
     pub(super) fn type_param(&self, name: Symbol) -> Option<usize> {
         #[cfg(test)]
@@ -354,10 +332,6 @@ impl Checker<'_> {
     /// token of its error. A use of the name gives no error of its own.
     fn poison_kind(&self, name: Symbol) -> Option<(ItemKind, Option<Reported>)> {
         let kinds = [
-            (
-                poisoned(self.names.class(name).as_ref()).map(Some),
-                ItemKind::Class,
-            ),
             (
                 poisoned(self.names.struct_id(name).as_ref()).map(Some),
                 ItemKind::Struct,
@@ -397,10 +371,8 @@ impl Checker<'_> {
     fn poison_kind_use(&self, name: Symbol) -> Option<(ItemKind, Option<Reported>)> {
         self.poison_kind(name).or_else(|| {
             let reported = poisoned(self.names.enum_id(Symbol::RESULT).as_ref())?;
-            ((name == Symbol::OK || name == Symbol::ERR)
-                && self.names.function(name).is_none()
-                && self.names.class(name).is_none())
-            .then_some((ItemKind::Enum, Some(reported)))
+            ((name == Symbol::OK || name == Symbol::ERR) && self.names.function(name).is_none())
+                .then_some((ItemKind::Enum, Some(reported)))
         })
     }
 
@@ -426,7 +398,7 @@ impl Checker<'_> {
     pub(super) fn binding(&self, name: Symbol) -> Option<&Binding> {
         #[cfg(test)]
         super::BINDING_STEPS.set(super::BINDING_STEPS.get() + 1);
-        (self.body.scopes.iter().rev()).find_map(|scope| scope.get(&name))
+        (self.body.state.scopes.iter().rev()).find_map(|scope| scope.get(&name))
     }
 
     /// The answer `Local` for `name`, bound as `b`.
@@ -456,7 +428,7 @@ impl Checker<'_> {
 
     /// Whether `name` is an associated type in scope.
     fn assoc_type(&self, name: Symbol) -> bool {
-        self.body.choosing.contains(&name) || self.body.assoc.get(name).is_some()
+        self.body.types.choosing.contains(&name) || self.body.types.assoc.get(name).is_some()
     }
 
     /// What `name` stands for at `site`. Each position has an order of answers of its own, and a
@@ -513,14 +485,13 @@ impl Checker<'_> {
     /// What `name` stands for in a read, when it is no local, constant or prelude variant: the
     /// wrong-kind answers. An inner scope wins, so a type parameter comes first.
     pub(super) fn value_kind(&self, name: Symbol) -> Resolved {
-        if let Some(place) = self.body.type_param(name) {
+        if let Some(place) = self.body.types.type_param(name) {
             return Resolved::TypeParam(place);
         }
         if self.assoc_type(name) {
             return Resolved::AssocType;
         }
-        let taken = self.names.class(name).is_some()
-            || self.names.struct_id(name).is_some()
+        let taken = self.names.struct_id(name).is_some()
             || self.names.enum_id(name).is_some()
             || self.names.alias(name).is_some()
             || self.names.function(name).is_some();
@@ -532,9 +503,6 @@ impl Checker<'_> {
         }
         if name == Symbol::OPTION {
             return Resolved::OptionType;
-        }
-        if let Some(Declared::Known(id)) = self.names.class(name) {
-            return Resolved::Item(ItemId::Class(id));
         }
         if let Some(Declared::Known(id)) = self.names.struct_id(name) {
             return Resolved::Item(ItemId::Struct(id));
@@ -571,9 +539,6 @@ impl Checker<'_> {
         {
             return Resolved::BuiltinType(ty);
         }
-        if let Some(Declared::Known(id)) = self.names.class(name) {
-            return Resolved::Item(ItemId::Class(id));
-        }
         if let Some(Declared::Known(id)) = self.names.struct_id(name) {
             return Resolved::Item(ItemId::Struct(id));
         }
@@ -592,7 +557,7 @@ impl Checker<'_> {
         if let Some(Declared::Known(id)) = self.names.constant(name) {
             return Resolved::Constant(id);
         }
-        if let Some(place) = self.body.type_param(name) {
+        if let Some(place) = self.body.types.type_param(name) {
             return Resolved::TypeParam(place);
         }
         if self.assoc_type(name) {
@@ -611,21 +576,17 @@ impl Checker<'_> {
     }
 
     fn type_meaning(&self, name: Symbol) -> Resolved {
-        if let Some(place) = self.body.type_param(name) {
+        if let Some(place) = self.body.types.type_param(name) {
             return Resolved::TypeParam(place);
         }
         // The caller asks `assoc_named`, which reports a name whose choice is being resolved.
         if self.assoc_type(name) {
             return Resolved::AssocType;
         }
-        let declared = (self.names.class(name), self.names.enum_id(name));
-        if let (Some(Declared::Poisoned(reported)), _) = declared {
-            return Resolved::Poisoned(ItemKind::Class, Some(reported));
-        }
         if let Some(Declared::Poisoned(reported)) = self.names.struct_id(name) {
             return Resolved::Poisoned(ItemKind::Struct, Some(reported));
         }
-        if let (_, Some(Declared::Poisoned(reported))) = declared {
+        if let Some(Declared::Poisoned(reported)) = self.names.enum_id(name) {
             return Resolved::Poisoned(ItemKind::Enum, Some(reported));
         }
         match self.names.alias(name) {
@@ -635,9 +596,8 @@ impl Checker<'_> {
             Some(Declared::Known(id)) => return Resolved::Item(ItemId::Alias(id)),
             None => {}
         }
-        // A class or an enum that took a language interface's name is the type.
-        let structure = self.names.struct_id(name);
-        let taken = declared.0.is_some() || declared.1.is_some() || structure.is_some();
+        // A struct or an enum that took a language interface's name is the type.
+        let taken = self.names.enum_id(name).is_some() || self.names.struct_id(name).is_some();
         if let (false, Some(found)) = (taken, self.names.interface(name)) {
             return match (found, self.poison_kind(name)) {
                 (Declared::Known(id), None) => Resolved::Item(ItemId::Interface(id)),
@@ -652,13 +612,10 @@ impl Checker<'_> {
         if let Some(ty) = built_in_type(name.as_str()) {
             return Resolved::BuiltinType(ty);
         }
-        if let (Some(Declared::Known(id)), _) = declared {
-            return Resolved::Item(ItemId::Class(id));
-        }
-        if let Some(Declared::Known(id)) = structure {
+        if let Some(Declared::Known(id)) = self.names.struct_id(name) {
             return Resolved::Item(ItemId::Struct(id));
         }
-        if let (_, Some(Declared::Known(id))) = declared {
+        if let Some(Declared::Known(id)) = self.names.enum_id(name) {
             return Resolved::Item(ItemId::Enum(id));
         }
         if name == Symbol::OPTION {
@@ -673,7 +630,7 @@ impl Checker<'_> {
     }
 
     fn bound_meaning(&self, name: Symbol) -> Resolved {
-        if let Some(place) = self.body.type_param(name) {
+        if let Some(place) = self.body.types.type_param(name) {
             return Resolved::TypeParam(place);
         }
         match self.names.interface(name) {
@@ -747,9 +704,6 @@ impl Checker<'_> {
         if let Some(Declared::Known(id)) = self.names.constant(name) {
             return Resolved::Constant(id);
         }
-        if let Some(Declared::Known(id)) = self.names.class(name) {
-            return Resolved::Item(ItemId::Class(id));
-        }
         if let Some(Declared::Known(id)) = self.names.struct_id(name) {
             return Resolved::Item(ItemId::Struct(id));
         }
@@ -793,9 +747,7 @@ impl Checker<'_> {
                     what: "an associated type",
                     at,
                 },
-                Resolved::Item(
-                    ItemId::Class(_) | ItemId::Struct(_) | ItemId::Enum(_) | ItemId::Alias(_),
-                )
+                Resolved::Item(ItemId::Struct(_) | ItemId::Enum(_) | ItemId::Alias(_))
                 | Resolved::BuiltinType(_)
                 | Resolved::OptionType => DiagnosticKind::TypeAsValue {
                     name: text(),

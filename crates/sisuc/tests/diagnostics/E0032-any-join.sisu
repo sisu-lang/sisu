@@ -1,5 +1,5 @@
 // GIVEN a `main` with three joins: a branch, an element and a `break`
-// AND each joins a value of type `any Sh` and a `D`, a class that does not conform to `Sh`
+// AND each joins a value of type `any Sh` and a `D`, a struct that does not conform to `Sh`
 // WHEN `sisu check` runs on it
 // THEN it reports E0032 at the `if` (21:14), with a label at each branch (ADR 0052)
 // AND it reports E0032 at the array (22:14), with a label at each element (ADR 0052)
@@ -13,7 +13,7 @@ enum En: Sh {
     fn n(self) -> i64 { 1 }
 }
 
-class D {}
+struct D {}
 
 fn main() {
     let c = true

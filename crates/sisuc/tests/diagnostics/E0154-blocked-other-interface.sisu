@@ -2,11 +2,11 @@ interface Conv<T> {
     fn conv(self) -> T
 }
 
-class Node {
+struct Node {
     v: i64
 }
 
-class Pair<A> {
+struct Pair<A> {
     a: A
 }
 
@@ -16,7 +16,7 @@ extend<A: Ord> Pair<A>: Eq {
     }
 }
 
-class Wrap<A> {
+struct Wrap<A> {
     a: A
 }
 

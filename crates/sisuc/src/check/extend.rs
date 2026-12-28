@@ -10,10 +10,12 @@ use super::reports::Reported;
 use super::{Checker, Choices, Declared, Definition, DiagnosticKind, Holder, SelfType, Symbol};
 use crate::ast;
 use crate::conformance::{bind, overlap};
-use crate::diagnostic::{BlockBound, BlockNeed, BoundLabel, CannotExtendForm, Earlier};
+use crate::diagnostic::{
+    BlockBound, BlockNeed, BoundLabel, CannotExtendForm, Earlier, NoCopyReason,
+};
 use crate::lexer::{TokenKind, lex};
 use crate::number::NumberType;
-use crate::source::{Span, removal_end};
+use crate::source::Span;
 use crate::tir::{self, Type, TypeKind};
 
 /// A definition of a method name, among those of a class or an enum: where its name is, its
@@ -62,7 +64,7 @@ impl<'a> Checker<'_> {
         declared: &mut Vec<(&'a ast::Function, SelfType)>,
     ) {
         let params = self.type_params(&[], &extend.type_params);
-        self.body.set_type_params(&params);
+        self.body.types.set_type_params(&params);
         // `Self` is the target in the bounds of the block's parameters, in the interface the block
         // names, and in its methods. A target that writes an associated type of a parameter is
         // reported, and needs the bounds of the parameters to find it, so it comes after them.
@@ -73,8 +75,13 @@ impl<'a> Checker<'_> {
         } else {
             self.extend_target(extend)
         };
-        self.body.self_type = early.map_or(SelfType::Failed, SelfType::Known);
-        let bounds = self.declare_bounds(0, Vec::new(), &extend.type_params);
+        self.body.types.self_type = early.map_or(SelfType::Failed, SelfType::Known);
+        let bounds = self.declare_bounds(
+            0,
+            Vec::new(),
+            &extend.type_params,
+            super::interface::NoCopySite::Allowed,
+        );
         let target = if reported_late {
             self.extend_target(extend)
         } else {
@@ -82,9 +89,30 @@ impl<'a> Checker<'_> {
             self.rescope(queued..self.queued());
             early
         };
-        self.body.self_type = target.map_or(SelfType::Failed, SelfType::Known);
+        self.body.types.self_type = target.map_or(SelfType::Failed, SelfType::Known);
         let interface = (extend.interface.as_ref()).map(|ty| {
             let bound = self.bound(ty, target)?;
+            if self.is_no_copy(bound.interface) {
+                if let Some(target) = target {
+                    let reason = match super::infer::nominal(target) {
+                        Some((super::infer::Nominal::Struct(id), _)) => {
+                            NoCopyReason::ExtendStruct {
+                                name: self.structs[id.0].name.name.to_string(),
+                                already_marked: self.structs[id.0].no_copy,
+                            }
+                        }
+                        Some((super::infer::Nominal::Enum(_), _)) => NoCopyReason::Enum,
+                        Some((super::infer::Nominal::Any(..), _)) | None => {
+                            unreachable!("extend target should be a struct or enum")
+                        }
+                    };
+                    self.error(DiagnosticKind::NoCopyNotAllowed {
+                        at: bound.at,
+                        reason,
+                    });
+                }
+                return None;
+            }
             // The block's parameters could not be found from the receiver (see `extend_target`).
             if bound.args.has_assoc() {
                 self.cannot_extend_assoc(ty);
@@ -102,8 +130,8 @@ impl<'a> Checker<'_> {
         let usable = target.filter(|_| !failed);
         let receiver = usable.map_or(SelfType::Failed, SelfType::Known);
         let holder = usable.and_then(method_holder);
-        self.body.self_type = receiver;
-        self.body.assoc = std::rc::Rc::clone(&assoc);
+        self.body.types.self_type = receiver;
+        self.body.types.assoc = std::rc::Rc::clone(&assoc);
         let name = self.type_name(usable.unwrap_or(Type::NEVER));
         let at = self.extensions.len();
         let mut methods = FxHashMap::default();
@@ -123,18 +151,12 @@ impl<'a> Checker<'_> {
                 }
             }
             let signature = format!("{name}.{}", method.name.name);
-            let method_target = if matches!(target.and_then(method_holder), Some(Holder::Class(_)))
-            {
-                Target::ClassMethod
-            } else {
-                Target::Method
-            };
             self.signature(
                 method,
                 signature,
                 &extend.type_params,
                 bounds.clone(),
-                method_target,
+                Target::Method,
             );
             if usable.is_some() {
                 self.signatures[func.0].extension = Some(at);
@@ -142,37 +164,27 @@ impl<'a> Checker<'_> {
             if let Some(Some((bound, _))) = interface {
                 self.signatures[func.0].conformance = Some((bound.interface, bound.args));
             }
-            match (&method.mut_self, holder) {
-                (Some(mut_self), Some(Holder::Class(_))) => {
-                    self.error(DiagnosticKind::MutSelf {
-                        keyword: mut_self.keyword,
-                        remove: mut_self_removal(self.source.comments, mut_self),
-                        annotation: mut_self.annotation,
-                        safe: mut_self.annotation.is_none(),
-                    });
-                }
-                // A struct or an enum takes `mut self` with no type: the `:` is E0011, as the
-                // parser reports it after `self` in the body. The twin is in `Parser::signature`.
-                (
-                    Some(ast::MutSelf {
-                        annotation: Some(annotation),
-                        ..
-                    }),
-                    Some(_),
-                ) => {
-                    self.error(DiagnosticKind::Expected {
-                        what: "`)`".to_string(),
-                        found: "`:`".to_string(),
-                        at: Span::new(annotation.start(), annotation.start() + 1),
-                    });
-                }
-                _ => {}
+            // A struct or an enum takes `mut self` with no type: the `:` is E0011, as the
+            // parser reports it after `self` in the body. The twin is in `Parser::signature`.
+            if let (
+                Some(ast::MutSelf {
+                    annotation: Some(annotation),
+                    ..
+                }),
+                Some(_),
+            ) = (&method.mut_self, holder)
+            {
+                self.error(DiagnosticKind::Expected {
+                    what: "`)`".to_string(),
+                    found: "`:`".to_string(),
+                    at: Span::new(annotation.start(), annotation.start() + 1),
+                });
             }
             declared.push((method, receiver));
         }
-        self.body.clear_type_params();
-        self.body.self_type = SelfType::Absent;
-        self.body.assoc = std::rc::Rc::default();
+        self.body.types.clear_type_params();
+        self.body.types.self_type = SelfType::Absent;
+        self.body.types.assoc = std::rc::Rc::default();
         if let (Some(target), Some(holder)) = (usable, holder) {
             for method in &extend.broken_methods {
                 let reported = self.proof(method.span); // proof: parser mark
@@ -235,8 +247,8 @@ impl<'a> Checker<'_> {
                 .expect("the block of a method that a call found should cover the receiver");
         }
         match ty.kind() {
-            TypeKind::Class(_, args) | TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => args,
-            _ => unreachable!("only a class, a struct or an enum has methods"),
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => args,
+            _ => unreachable!("only a struct or an enum has methods"),
         }
     }
 
@@ -252,24 +264,27 @@ impl<'a> Checker<'_> {
         &mut self,
         extension: usize,
         stands: tir::TypeArgs,
-    ) -> Option<(usize, Bound)> {
-        if self.extensions[extension]
-            .bounds
-            .iter()
-            .all(|b| b.list.is_empty())
-        {
-            return None;
-        }
+    ) -> Option<(usize, Result<Bound, Symbol>)> {
         let bounds = self.extensions[extension].bounds.clone();
-        for (i, bounds) in bounds.iter().enumerate() {
+        let params = self.extensions[extension].type_params.clone();
+        let default_bounds = Bounds::default();
+        for (i, &param) in params.iter().enumerate() {
+            let bounds = bounds.get(i).unwrap_or(&default_bounds);
+            let on = self.table.resolve(stands.get()[i]);
+            if !bounds.no_copy
+                && !bounds.poisoned_no_copy
+                && !on.holds_infer()
+                && self.is_move_only(on)
+            {
+                return Some((i, Err(param)));
+            }
             for &b in &bounds.list {
                 let args = self.subst_args(b.args, stands.get());
-                let on = self.table.resolve(stands.get()[i]);
                 if on.holds_infer() || args.holds_infer() {
                     continue;
                 }
                 if !self.conforms(on, b.interface, args) {
-                    return Some((i, b));
+                    return Some((i, Ok(b)));
                 }
             }
         }
@@ -291,9 +306,23 @@ impl<'a> Checker<'_> {
             .expect("a block that fails its bounds should cover the receiver");
         let (i, bound) = (self.first_failed_bound(extension, stands))
             .expect("a block that fails its bounds should have a bound that fails");
-        let need = self.block_need(method, stands.get()[i]);
-        (self.check_bound_of(span, stands.get()[i], bound, stands.get(), Some(need), None))
-            .expect_err("a bound that fails should be reported")
+        match bound {
+            Ok(bound) => {
+                let need = self.block_need(method, stands.get()[i]);
+                (self.check_bound_of(span, stands.get()[i], bound, stands.get(), Some(need), None))
+                    .expect_err("a bound that fails should be reported")
+            }
+            Err(param) => {
+                let on = self.table.resolve(stands.get()[i]);
+                self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                    ty: self.type_name(on),
+                    at: span,
+                    reason: crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
+                        param: param.to_string(),
+                    },
+                })
+            }
+        }
     }
 
     /// What a call of `method` needs of `ty`, the type that stands for a type parameter of its
@@ -317,7 +346,9 @@ impl<'a> Checker<'_> {
         takes: bool,
     ) -> Option<BlockBound> {
         let extension = self.signatures[func.0].extension?;
-        let (i, bound) = self.first_failed_bound(extension, stands)?;
+        let (i, Ok(bound)) = self.first_failed_bound(extension, stands)? else {
+            return None;
+        };
         let ty = stands.get()[i];
         let args = self.subst_args(bound.args, stands.get());
         let need = self.block_need(method, ty);
@@ -405,17 +436,12 @@ impl<'a> Checker<'_> {
         self.extend_head = None;
         let resolved = resolved?;
         let form = match resolved.kind() {
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..)
-                if !resolved.has_assoc() =>
-            {
+            TypeKind::Struct(..) | TypeKind::Enum(..) if !resolved.has_assoc() => {
                 return Some(resolved);
             }
             // An associated type in the target: the block's parameters could not be found from
             // the receiver, and `overlap` and `find` compare types structurally.
-            TypeKind::Class(..)
-            | TypeKind::Struct(..)
-            | TypeKind::Enum(..)
-            | TypeKind::Assoc(..) => {
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Assoc(..) => {
                 self.cannot_extend_assoc(ty);
                 return None;
             }
@@ -447,7 +473,6 @@ impl<'a> Checker<'_> {
     /// The name of the class or enum `holder`; for a built-in type, a name no item can take.
     pub(super) fn holder_name(&self, holder: Holder) -> Symbol {
         match holder {
-            Holder::Class(c) => self.classes[c.0].name.name,
             Holder::Struct(s) => self.structs[s.0].name.name,
             Holder::Enum(e) => self.enums[e.0].name.name,
             Holder::Array => Symbol::intern("[]"),
@@ -544,12 +569,8 @@ impl<'a> Checker<'_> {
     fn body_definition(&self, holder: Holder, name: Symbol) -> Option<(Span, Definition)> {
         match holder {
             Holder::Array | Holder::Number(_) => None,
-            Holder::Class(_) | Holder::Struct(_) => {
-                let info = match holder {
-                    Holder::Struct(s) => &self.structs[s.0],
-                    Holder::Class(c) => &self.classes[c.0],
-                    _ => unreachable!("this arm should take a class or a struct"),
-                };
+            Holder::Struct(s) => {
+                let info = &self.structs[s.0];
                 match info.methods.get(&name) {
                     Some(&Declared::Known(f)) => {
                         Some((self.signatures[f.0].span, Definition::Method))
@@ -579,7 +600,6 @@ impl<'a> Checker<'_> {
 /// walks of the conformances never meet a built-in type here.
 pub(super) fn holder_of(ty: Type) -> Option<Holder> {
     match ty.kind() {
-        TypeKind::Class(id, _) => Some(Holder::Class(id)),
         TypeKind::Struct(id, _) => Some(Holder::Struct(id)),
         TypeKind::Enum(id, _) => Some(Holder::Enum(id)),
         _ => None,
@@ -594,14 +614,4 @@ pub(super) fn method_holder(ty: Type) -> Option<Holder> {
         TypeKind::Int(i) => Some(Holder::Number(NumberType::Int(i))),
         _ => holder_of(ty),
     }
-}
-
-/// What the fix of E0018 and of W0002 removes for `mut_self`: the `mut` and the white space after
-/// it, up to a comment.
-pub(super) fn mut_self_removal(comments: &[usize], mut_self: &ast::MutSelf) -> Span {
-    let (keyword, receiver) = (mut_self.keyword, mut_self.receiver);
-    Span::new(
-        keyword.start(),
-        removal_end(comments, keyword.end(), receiver.start()),
-    )
 }

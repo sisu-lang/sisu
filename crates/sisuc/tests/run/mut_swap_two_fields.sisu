@@ -2,11 +2,11 @@
 // whose method `flip` calls `swap(mut self.a, mut self.b)`
 // WHEN `main` calls `flip` on `Pair(a: [1], b: [2, 3])` and prints both fields
 // THEN it prints "[2, 3]", then "[1]": the two fields swap
-class Pair {
-    mut a: [i64]
-    mut b: [i64]
+struct Pair {
+    a: [i64]
+    b: [i64]
 
-    fn flip(self) {
+    fn flip(mut self) {
         swap(mut self.a, mut self.b)
     }
 }
@@ -18,7 +18,7 @@ fn swap<T>(mut a: T, mut b: T) {
 }
 
 fn main() {
-    let p = Pair(a: [1], b: [2, 3])
+    let mut p = Pair(a: [1], b: [2, 3])
     p.flip()
     print(p.a)
     print(p.b)

@@ -352,12 +352,12 @@ enum MaybeKind {
     Just(Kind)
 }
 
-class Holder {
+struct Holder {
     kind: Kind
-    mut wide: Wide
+    wide: Wide
 }
 
-class Box<T> {
+struct Box<T> {
     item: T
 }
 
@@ -736,7 +736,7 @@ fn main() {
     let mk = MaybeKind.Just(Kind.Large)
     print(mk)   // Just(Large)
     print(MaybeKind.Nothing == mk)   // false
-    let h = Holder(kind: Kind.Large, wide: Wide.W1)
+    let mut h = Holder(kind: Kind.Large, wide: Wide.W1)
     h.wide = Wide.W2
     print(h.kind)   // Large
     print(h.wide)   // W2

@@ -1,0 +1,52 @@
+// GIVEN `interface P { fn put(self, move f: File) -> i64 }` and two conforming types
+// WHEN `main` chooses a type at run time and passes moved files into a recursive driver through `any P`
+// THEN each file is released exactly once with no leak or memory error, and `-O2` keeps the indirect call
+// o2-calls: main drive 1
+// o2-indirect-calls: drive 1
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+interface P {
+    fn put(self, move f: File) -> i64
+}
+
+struct Closer: P {
+    bonus: i64
+    fn put(self, move f: File) -> i64 { f.close() + self.bonus }
+}
+
+struct Dropper: P {
+    fn put(self, move f: File) -> i64 {
+        f.name.len()
+    }
+}
+
+fn open(n: i64) -> File { File(name: "f-{n}") }
+
+fn pick(use_closer: bool) -> any P {
+    if use_closer {
+        Closer(bonus: 1)
+    } else {
+        Dropper()
+    }
+}
+
+fn drive(a: any P, depth: i64) -> i64 {
+    if depth <= 0 {
+        0
+    } else {
+        let f = open(depth)
+        a.put(move f) + drive(a, depth - 1)
+    }
+}
+
+fn main() {
+    let a = pick(true)
+    print(drive(a, 3)) // 12
+    let b = pick(false)
+    let f = open(100)
+    print(b.put(move f)) // 5
+}

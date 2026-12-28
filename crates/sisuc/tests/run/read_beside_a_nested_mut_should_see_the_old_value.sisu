@@ -1,0 +1,28 @@
+// GIVEN `struct S { rows: [[i64]] }`, `fn h(mut r: [[i64]]) -> i64 { r[0] = []; 1 }`, `fn f(r: [i64], n: i64) { print(r) }` and `let mut s = S(rows: [[1]])`
+// WHEN `main` runs `f(s.rows[0], h(mut s.rows))` and prints `s.rows`
+// THEN it prints "[1]" and "[[]]"
+// o2-calls: main h 1
+// o2-calls: main f 1
+struct S { rows: [[i64]] }
+
+fn h(mut r: [[i64]], depth: i64) -> i64 {
+    if depth > 0 {
+        return h(mut r, depth - 1)
+    }
+    r[0] = []
+    1
+}
+
+fn f(r: [i64], _n: i64, depth: i64) {
+    if depth > 0 {
+        f(r, _n, depth - 1)
+    }
+    print(r) // [1]
+}
+
+fn main() {
+    let depth = (read_line() ?? "").len()
+    let mut s = S(rows: [[1]])
+    f(s.rows[0], h(mut s.rows, depth), depth)
+    print(s.rows) // [[]]
+}

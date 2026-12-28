@@ -58,7 +58,7 @@ fn main() {}
 - {#attributes.form.unknown} Only the compiler defines attributes. Any other name, including a dotted name such as `@json.derive`, is an error. [E0179](../diagnostics/E0179.md)
 - {#attributes.form.duplicate} The same attribute cannot appear twice on one declaration, even with different arguments. [E0181](../diagnostics/E0181.md)
 - {#attributes.form.conflict} Two attributes that conflict cannot appear on the same declaration. [E0182](../diagnostics/E0182.md)
-- {#attributes.form.target} An attribute on a declaration kind that does not take it is an error. A class and its members take no attribute. [E0180](../diagnostics/E0180.md)
+- {#attributes.form.target} An attribute on a declaration kind that does not take it is an error. [E0180](../diagnostics/E0180.md)
 - {#attributes.form.arguments} An attribute argument is a labelled plain literal: a string, an integer, `true` or `false`. Any other form, a missing or unknown label, a duplicate label, or a wrong kind is an error. [E0178](../diagnostics/E0178.md)
 
 ## Where each attribute goes
@@ -72,7 +72,7 @@ This table lists every attribute that `sisu` defines:
 | `@deprecated` | function, method, struct, enum, constant, interface, method requirement, type alias | `reason`: string (required) | none |
 | `@test` | top-level function (not `main`) | `timeout`: integer, `panic`: string, `skip`: string (all optional) | none |
 
-A method can be in a struct, an enum or an `extend` block. A method requirement has no body, so `@inline` and `@noinline` cannot go on it. A class, a class member, a field, a variant, an associated type, a choice and an `extend` block take no attribute.
+A method can be in a struct, an enum or an `extend` block. A method requirement has no body, so `@inline` and `@noinline` cannot go on it. A field, a variant, an associated type, a choice and an `extend` block take no attribute.
 
 ## `@inline` and `@noinline`
 

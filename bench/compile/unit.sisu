@@ -319,21 +319,21 @@ fn wide(base: i64) -> i64 {
     total
 }
 
-class NodeXX<T> {
+struct NodeXX<T> {
     value: T
     next: NodeXX<T>?
 }
 
-class StackXX<T> {
-    mut top: NodeXX<T>?
-    mut size: i64
+struct StackXX<T> {
+    top: NodeXX<T>?
+    size: i64
 
-    fn push(self, x: T) {
+    fn push(mut self, x: T) {
         self.top = NodeXX(value: x, next: self.top)
         self.size += 1
     }
 
-    fn pop(self) -> T? {
+    fn pop(mut self) -> T? {
         if let node = self.top {
             self.top = node.next
             self.size -= 1
@@ -346,14 +346,14 @@ class StackXX<T> {
 
 interface SourceXX {
     type Item: Display
-    fn next(self) -> Item?
+    fn next(mut self) -> Item?
 }
 
-class CountdownXX: SourceXX {
+struct CountdownXX: SourceXX {
     type Item = i64
-    mut left: i64
+    left: i64
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         if self.left == 0 {
             return None
         }
@@ -362,12 +362,12 @@ class CountdownXX: SourceXX {
     }
 }
 
-class LettersXX: SourceXX {
+struct LettersXX: SourceXX {
     type Item = string
-    mut taken: i64
+    taken: i64
     limit: i64
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         if self.taken == self.limit {
             return None
         }
@@ -376,7 +376,7 @@ class LettersXX: SourceXX {
     }
 }
 
-fn drainXX<S: SourceXX>(s: S) -> i64 {
+fn drainXX<S: SourceXX>(mut s: S) -> i64 {
     let mut total = 0
     while let x = s.next() {
         total = total * 3 + "{x}".len()
@@ -412,11 +412,11 @@ fn areaXX(s: ShapeXX) -> i64 {
     }
 }
 
-class TallyXX {
-    mut count: i64
-    mut sum: i64
+struct TallyXX {
+    count: i64
+    sum: i64
 
-    fn add(self, n: i64) {
+    fn add(mut self, n: i64) {
         self.count += 1
         self.sum += n
     }
@@ -431,8 +431,8 @@ class TallyXX {
 }
 
 fn runXX() -> i64 {
-    let ints: StackXX<i64> = StackXX(top: None, size: 0)
-    let words: StackXX<string> = StackXX(top: None, size: 0)
+    let mut ints: StackXX<i64> = StackXX(top: None, size: 0)
+    let mut words: StackXX<string> = StackXX(top: None, size: 0)
     for i in 0..4 {
         ints.push(i * 3 + 1)
         words.push("w{i}")
@@ -445,13 +445,15 @@ fn runXX() -> i64 {
         total += w.len()
     }
     total += ints.size + words.size
-    total += drainXX(CountdownXX(left: 5))
-    total += drainXX(LettersXX(taken: 0, limit: 4))
+    let mut countdown = CountdownXX(left: 5)
+    total += drainXX(mut countdown)
+    let mut letters = LettersXX(taken: 0, limit: 4)
+    total += drainXX(mut letters)
     total += largestXX([3, 9, 2]) ?? 0
     total += (largestXX(["b", "ccc", "a"]) ?? "").len()
     let bytes: [u8] = [4, 8, 1]
     total += i64(largestXX(bytes) ?? 0)
-    let tally = TallyXX(count: 0, sum: 0)
+    let mut tally = TallyXX(count: 0, sum: 0)
     let shapes = [ShapeXX.Dot, ShapeXX.Line(4), ShapeXX.Rect(3, 5)]
     for s in shapes {
         tally.add(areaXX(s))

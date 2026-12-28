@@ -50,6 +50,20 @@ pub(in crate::check) fn with_params<R>(
     let types: Vec<Type> = (checker.signatures[probe].params.iter())
         .map(|ty| ty.expect("each parameter of `probe` should name a type"))
         .collect();
+    // Initialize `lowered_structs` so `is_counted` works when tests type-check struct operators.
+    checker.lowered_structs = (checker.structs.iter())
+        .map(|s| tir::Struct {
+            name: s.name.name.to_string(),
+            type_params: Vec::new(),
+            fields: Vec::new(),
+            counted: true,
+            move_only: false,
+            instance: false,
+            cycle: None,
+            reaches: false,
+            span: s.name.span,
+        })
+        .collect();
     // The reads that the `local` helper of the join tests makes are of named locals.
     let named = tir::Local {
         name: Some(String::new()),
@@ -57,8 +71,11 @@ pub(in crate::check) fn with_params<R>(
         mutable: false,
     };
     let body = Body {
-        owner: Some(Owner::Func(tir::FuncId(main))),
-        locals: vec![named; 2048],
+        state: BodyState {
+            owner: Some(Owner::Func(tir::FuncId(main))),
+            locals: vec![named; 2048],
+            ..BodyState::default()
+        },
         ..Body::default()
     };
     checker.with_body_table(body, |c| Nothing(f(c, &types))).0.0
@@ -103,30 +120,29 @@ fn cache_should_not_keep_an_inference_variable_across_functions() {
 
 #[test]
 fn cache_should_not_keep_a_conformance_leaf_or_probe_of_a_type_that_holds_a_variable() {
-    // GIVEN a generic class and an interface with an associated type
+    // GIVEN a generic struct and an interface with an associated type
     // The first interface stands for each language interface, which `conforms` answers at once.
-    let src = "interface Pad {\n    fn pad(self) -> bool\n}\ninterface Source {\n    type Item\n    fn next(self) -> Item\n}\nclass Box<T> {\n    item: T\n}\n";
+    let src = "interface Pad {\n    fn pad(self) -> bool\n}\ninterface Source {\n    type Item\n    fn next(self) -> Item\n}\nstruct Box<T> {\n    item: T\n}\n";
     let program = parse_ok(src);
     let mut checker = Checker::new(&program, src, "");
     let items: Vec<&ast::Item> = program.items.iter().collect();
     checker.collect_names(&items, items.len(), &program.broken);
     checker.interface_signatures(&items);
+    checker.marked = vec![false; checker.enums.len() + checker.structs.len()];
     let Some(Declared::Known(source)) = checker.names.interface(Symbol::intern("Source")) else {
         panic!("Source should be an interface");
     };
-    let Some(Declared::Known(boxed)) = checker.names.class(Symbol::intern("Box")) else {
-        panic!("Box should be a class");
+    let Some(Declared::Known(boxed)) = checker.names.struct_id(Symbol::intern("Box")) else {
+        panic!("Box should be a struct");
     };
-    // The marks that the pass before the bodies makes: `Box` does not grow.
-    checker.growing_classes = vec![false];
     checker.with_body_table(Body::default(), |c| {
         let var = c.table.fresh(Kind::Any, Span::new(0, 1));
-        let held = Type::intern(TypeKind::Class(boxed, TypeArgs::intern(&[var])));
+        let held = Type::intern(TypeKind::Struct(boxed, TypeArgs::intern(&[var])));
         // WHEN the checker asks about `Box<A>`: a conformance, its failing part and its probe
         c.conforms(held, source, TypeArgs::NONE);
         c.failing_leaf(held, source, TypeArgs::NONE);
         c.probe_associated(held, source, TypeArgs::NONE);
-        let closed = Type::intern(TypeKind::Class(boxed, TypeArgs::intern(&[Type::I64])));
+        let closed = Type::intern(TypeKind::Struct(boxed, TypeArgs::intern(&[Type::I64])));
         c.conforms(closed, source, TypeArgs::NONE);
         c.failing_leaf(closed, source, TypeArgs::NONE);
         // The key with no variable is kept, as before.
@@ -4579,7 +4595,7 @@ fn member_walk_should_survive_deep_nesting_on_small_stack() {
                 };
                 checker
                     .with_body_table(Body::default(), |c| {
-                        c.body.scopes.push(FxHashMap::default());
+                        c.body.state.scopes.push(FxHashMap::default());
                         let mut so_far = stmt::BlockSoFar::default();
                         let end = main_fn.body.stmts.len() - 1;
                         c.block_statements(&main_fn.body, Expectation::None, &mut so_far, end);
@@ -4592,7 +4608,7 @@ fn member_walk_should_survive_deep_nesting_on_small_stack() {
                                 PickWait::Ready
                             }
                         });
-                        c.body.scopes.pop();
+                        c.body.state.scopes.pop();
                         Nothing(wait)
                     })
                     .0

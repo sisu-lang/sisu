@@ -20,8 +20,6 @@ pub(super) enum Origin {
     Returns { function: u32 },
     /// The type `ty` that a `let` or a constant writes at `at`.
     Declared { at: Span, ty: Type },
-    /// Field `index` of the class `class` (a `ClassId`).
-    Field { class: u32, index: u32 },
     /// Field `index` of the struct `id` (a `StructId`).
     StructField { id: u32, index: u32 },
     /// Payload field `field` of the variant `variant` of the enum `enum_` (an `EnumId`).
@@ -124,7 +122,7 @@ impl Checker<'_> {
     /// The origin of the return type of the function that the body is in; `Origin::None` in a
     /// constant.
     pub(super) fn returns(&self) -> Origin {
-        match self.body.owner {
+        match self.body.state.owner {
             Some(Owner::Func(f)) => Origin::Returns {
                 function: Origin::id(f.0),
             },
@@ -164,17 +162,8 @@ impl Checker<'_> {
                 at,
                 ty: self.want_name(at, ty),
             }),
-            Origin::Field {
-                class: owner,
-                index,
-            }
-            | Origin::StructField { id: owner, index } => {
-                let table = if matches!(origin, Origin::Field { .. }) {
-                    &self.classes
-                } else {
-                    &self.structs
-                };
-                let field = &table[owner as usize].fields[index as usize];
+            Origin::StructField { id: owner, index } => {
+                let field = &self.structs[owner as usize].fields[index as usize];
                 let ty = field.ty.filter(|ty| !ty.has_param())?;
                 Some(MismatchOrigin::Field {
                     at: field.ty_span,

@@ -10,6 +10,7 @@ kp
 ["kp"]
 ["none"]
 counter
+true
 5
 ["ab", "cd"]
 element
@@ -43,7 +44,3 @@ next maybe
 0
 2
 2
-clear
-["gone"]
-clear
-["gone"]

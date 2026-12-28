@@ -24,6 +24,7 @@ pub(crate) use infer::test_infer_type;
 mod interface;
 mod join;
 mod member;
+mod moves;
 mod mut_args;
 mod names;
 mod number;
@@ -56,7 +57,7 @@ use crate::ast;
 use crate::conformance::{self, StuckChoices};
 use crate::diagnostic::{
     BuiltIn, Code, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
-    MismatchFix, Severity, TestForm, Unbuilt, UnknownForm, suggestion,
+    MismatchFix, Severity, TestForm, UnknownForm, suggestion,
 };
 use crate::front_end::PreludeProgram;
 use crate::payload_limit;
@@ -150,7 +151,7 @@ struct Poisoned {
     /// where `ty` is the type of the members that state one. So a later `??` does not report that
     /// the join is not optional. A block tail, a branch and an untyped join that leaves such a
     /// member out pass the mark on. An array does not, as `[Some(..)]` is not optional.
-    /// `Body::failed_some_spans` is the record that W0015 reads. It cannot reach a member of a
+    /// `SpanMemos::failed_some_spans` is the record that W0015 reads. It cannot reach a member of a
     /// join.
     failed_some: bool,
     /// The proof of the report, or of the promise, that made the value poisoned.
@@ -236,7 +237,6 @@ type CheckedBlock = Result<tir::Block, Poisoned>;
 /// type together, or a numeric type.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Holder {
-    Class(tir::ClassId),
     Struct(tir::StructId),
     Enum(tir::EnumId),
     Array,
@@ -254,16 +254,6 @@ struct HolderDecl<'a> {
 }
 
 impl<'a> HolderDecl<'a> {
-    fn of_class(class: &'a ast::Class) -> Self {
-        Self {
-            name: &class.name,
-            type_params: &class.type_params,
-            assoc: &class.assoc,
-            members: &class.members,
-            broken_methods: &class.broken_methods,
-        }
-    }
-
     fn of_struct(s: &'a ast::Struct) -> Self {
         Self {
             name: &s.name,
@@ -290,11 +280,11 @@ struct Signature {
     bounds: Vec<Bounds>,
     /// Without a method's `self`.
     params: Vec<Option<Type>>,
-    /// Whether each of `params` is `mut`.
-    muts: Vec<bool>,
-    /// Whether a method of a struct or an enum takes `mut self`. A class method's `mut self` is
-    /// E0018, and leaves this false.
-    self_mut: bool,
+    /// How each of `params` receives its value.
+    modes: Vec<ast::ParamMode>,
+    /// How a method of a struct or an enum receives `self`. A class method's `mut self` or
+    /// `move self` is E0018, and leaves this `Plain`.
+    self_mode: ast::ParamMode,
     /// The `self` of a method, where a fix writes `mut` before it.
     self_span: Option<Span>,
     /// The name of each of `params`.
@@ -338,7 +328,6 @@ enum Declared<T> {
 /// The name of the top-level item `item`; an `extend` block has none of its own.
 fn item_name(item: &ast::Item) -> Option<&ast::Ident> {
     match item {
-        ast::Item::Class(class) => Some(&class.name),
         ast::Item::Struct(s) => Some(&s.name),
         ast::Item::Function(f) => Some(&f.name),
         ast::Item::Enum(e) => Some(&e.name),
@@ -353,7 +342,6 @@ fn item_name(item: &ast::Item) -> Option<&ast::Ident> {
 fn broken_definition(kind: ast::BrokenKind) -> Option<Definition> {
     match kind {
         ast::BrokenKind::Function => Some(Definition::Function),
-        ast::BrokenKind::Class => Some(Definition::Class),
         ast::BrokenKind::Struct => Some(Definition::Struct),
         ast::BrokenKind::Interface => Some(Definition::Interface),
         ast::BrokenKind::Enum => Some(Definition::Enum),
@@ -383,7 +371,9 @@ struct ClassInfo {
     /// For a struct: where a type first names it, outside its own declaration
     /// (`Checker::note_struct_named`).
     named: Option<Span>,
-    /// For a struct: its `@deprecated` attribute, if valid. A class keeps `None`.
+    /// Whether a struct declares `NoCopy`.
+    no_copy: bool,
+    /// Its `@deprecated` attribute, if valid.
     pub(super) deprecated: Option<Deprecation>,
 }
 
@@ -401,6 +391,7 @@ impl ClassInfo {
             names_to_string: false,
             assoc: Rc::default(),
             named: None,
+            no_copy: false,
             deprecated: None,
         }
     }
@@ -427,9 +418,8 @@ struct FieldInfo {
     inner: Vec<(Type, Span)>,
     /// `None` is `Error`.
     ty: Option<Type>,
-    /// The type as written, when the class is not generic and the type names an alias.
+    /// The type as written, when the struct is not generic and the type names an alias.
     shown: Option<Rc<str>>,
-    mutable: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -437,6 +427,7 @@ enum BindingKind {
     Let,
     Var,
     Param,
+    MoveParam,
     /// Bound by an `if let` or a `while let`: the keyword.
     Unwrapped(&'static str),
 }
@@ -457,7 +448,7 @@ struct Binding {
     reassigned: bool,
     /// Whether the binding visible where it was declared, in any scope, is a `let mut`.
     shadows_mut: bool,
-    /// `Body::writes` at the last write rooted at the binding; 0 for none.
+    /// `BodyState::writes` at the last write rooted at the binding; 0 for none.
     written: u32,
     /// Whether W0011 names the binding, which then gets no W0002: its fix would keep the loop.
     loop_named: bool,
@@ -556,7 +547,8 @@ struct LoopFrame {
     /// The token of the error that failed the loop: a failed jump, loop label or `break` value
     /// in it. It then has no type.
     failed: Option<Reported>,
-    /// Node IDs in `Body::break_stashes.nodes` whose stashed value holds a `break` for this loop.
+    /// Node IDs in `BodyState::break_stashes.nodes` whose stashed value holds a `break` for this
+    /// loop.
     stashed: Vec<usize>,
     /// Touched roots carried from this loop's `break` values to its join (rule J).
     touched: Vec<u32>,
@@ -726,8 +718,6 @@ impl<'src> Source<'src> {
 
 #[cfg(test)]
 thread_local! {
-    /// How many class fields the class-cycle search has read on this thread.
-    pub(super) static FIELD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many comment starts `comment_in` has read on this thread, in its search and in the
     /// check after it.
     pub(super) static COMMENT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -740,7 +730,7 @@ thread_local! {
     /// How many expressions `array_branches` has visited on this thread.
     pub(super) static BRANCH_FREE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many unary `-` and operator expressions `int_literal` has walked on this thread, those
-    /// it answers from `body.int_literals` not counted.
+    /// it answers from `body.memos.int_literals` not counted.
     pub(super) static INT_LITERAL_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many nested loops the walk that puts back a loop's `break` values has entered.
     pub(crate) static WRAP_LOOPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -823,6 +813,10 @@ pub(crate) fn reached(point: &'static str) {
     clippy::zero_sized_map_values,
     reason = "the map holds the proof of a report for each key, and a set cannot hold it"
 )]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent checker-wide flags"
+)]
 struct Checker<'src> {
     /// The program's text and the positions found in it.
     source: Source<'src>,
@@ -833,8 +827,6 @@ struct Checker<'src> {
     prelude_functions: FxHashSet<Symbol>,
     /// Indexed by `FuncId`, so a duplicate function has a signature of its own.
     signatures: Vec<Signature>,
-    /// Indexed by `ClassId`, so a duplicate class has fields and methods of its own.
-    classes: Vec<ClassInfo>,
     /// Indexed by `StructId`, so a duplicate struct has fields and methods of its own.
     structs: Vec<ClassInfo>,
     /// Indexed by `EnumId`, so a duplicate enum has variants of its own.
@@ -949,16 +941,13 @@ struct Checker<'src> {
     lang: tir::LangInterfaces,
     /// The state of the root query of `conforms` that is open, if one is.
     open: conformance::Open,
-    /// By class, then enum, then struct, whether the declaration has the never-built error.
+    /// By enum, then struct, whether the declaration has the never-built error.
     unbuilt: Vec<bool>,
     /// By `EnumId`, and then by `StructId` after the enums, whether the enum or struct grows
     /// (`enum Nest<T> { End\n Next(Nest<[T]>) }`, E0140) or cannot be built (the never-built
     /// error). The generated rule answers `true` for it with no part query, so its own error is
     /// its only diagnostic.
     marked: Vec<bool>,
-    /// By `ClassId`, whether the class grows (`class Nest<T> { next: Nest<[T]>? }`, E0140). A
-    /// query still expands it, but a query that is too deep at it gets no second report.
-    growing_classes: Vec<bool>,
     /// Whether the type of a field of a class or a payload of an enum holds an associated type:
     /// the choices of the associated types matter to the cycles only then. Set before the marks.
     holds_assoc: bool,
@@ -978,8 +967,10 @@ struct Checker<'src> {
     const_infos: Vec<ConstInfo>,
     /// The type aliases, which share the namespace of the items above.
     aliases: Aliases,
-    /// What a value of each enum and class may hold, for W0011.
+    /// What a value of each enum and struct may hold, for W0011.
     holds_table: HoldsTable,
+    /// Whether any type parameter in the program writes a `NoCopy` bound.
+    has_no_copy_bounds: bool,
     diagnostics: Diagnostics,
     /// The non-empty spans of the parser's errors, sorted by start.
     parse_errors: Vec<Span>,
@@ -1055,9 +1046,6 @@ struct TableState {
     /// `PrintsOptional` warnings for expressions whose payload still held an unsettled `Any`,
     /// deferred until `write_back_with_locals` settles or poisons them.
     deferred_prints: Vec<(Type, Span, Option<String>)>,
-    /// `SameObject` checks for non-`None` array fills whose element held an open `Any`, deferred
-    /// until `write_back_with_locals` settles or poisons them.
-    deferred_fills: Vec<(Type, Span)>,
     /// Interpolation format specs on open locals deferred until `write_back_with_locals` settles
     /// them.
     deferred_formats: Vec<string::DeferredFormat>,
@@ -1106,7 +1094,6 @@ struct TableStateMark {
     misfits: usize,
     unused_values: usize,
     deferred_prints: usize,
-    deferred_fills: usize,
     deferred_formats: usize,
     deferred_ops: usize,
     use_conflicts: usize,
@@ -1130,7 +1117,6 @@ impl TableState {
             misfits: self.misfits.len(),
             unused_values: self.unused_values.len(),
             deferred_prints: self.deferred_prints.len(),
-            deferred_fills: self.deferred_fills.len(),
             deferred_formats: self.deferred_formats.len(),
             deferred_ops: self.deferred_ops.len(),
             use_conflicts: self.use_conflicts.len(),
@@ -1153,7 +1139,6 @@ impl TableState {
         self.misfits.truncate(mark.misfits);
         self.unused_values.truncate(mark.unused_values);
         self.deferred_prints.truncate(mark.deferred_prints);
-        self.deferred_fills.truncate(mark.deferred_fills);
         self.deferred_formats.truncate(mark.deferred_formats);
         self.deferred_ops.truncate(mark.deferred_ops);
         while self.conflict_appends.len() > mark.conflict_appends {
@@ -1233,10 +1218,9 @@ impl SelfType {
 }
 
 /// The return type of a generic call, and a list by type parameter. At each parameter that one
-/// argument alone decides, the list has that argument's span and type (see `Body::lone_args`).
+/// argument alone decides, the list has that argument's span and type (see `SpanMemos::lone_args`).
 type LoneArgs = (Type, Vec<Option<(Span, Type)>>);
 
-/// What checking one body needs: a function's, a method's, or a constant's initialiser.
 /// The key of a call in `Checker::waits`: its start, then its end from the last. A call inside
 /// another call sorts after it.
 type WaitKey = (usize, Reverse<usize>);
@@ -1246,18 +1230,9 @@ fn wait_key(span: Span) -> WaitKey {
     (span.start(), Reverse(span.end()))
 }
 
+/// The generic scope and bound caches of a declaration or body being checked.
 #[derive(Default)]
-#[expect(
-    clippy::zero_sized_map_values,
-    reason = "the map holds the proof of a report for each key, and a set cannot hold it"
-)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate fact of one body, and no two of them make a state"
-)]
-struct Body {
-    /// The function, method or constant whose body this is; `None` for none, such as a signature.
-    owner: Option<Owner>,
+pub(super) struct TypeScope {
     /// The type parameters in scope, which `resolve` finds before any other type.
     type_params: Vec<Symbol>,
     /// Where in `type_params` each name first is, so a lookup does not scan them.
@@ -1294,11 +1269,6 @@ struct Body {
     /// order; `None` outside an alias body, where a type parameter is an alias's parameter, with
     /// no name.
     alias: Option<Vec<UseCheck>>,
-    /// The type that each expression is checked against as its declaration writes it, by the
-    /// expression's span, when the type names an alias: a mismatch shows the alias.
-    shown: FxHashMap<Span, (Type, Rc<str>)>,
-    /// The return type as the function writes it, under the same rule.
-    ret_shown: Option<Rc<str>>,
     /// The answers of `conforms` for a type that holds a type parameter: they change with the
     /// bounds, and a body's are cleared with them.
     conformed: FxHashMap<(Type, tir::InterfaceId, TypeArgs), bool>,
@@ -1307,138 +1277,11 @@ struct Body {
     leaves: LeafAnswers,
     /// Where in `Checker.scopes` the type parameters now in scope are, once a check waits.
     scope: Option<usize>,
-    /// Where each call of a value, `a<b, c>(d)`, that has been reported starts, with the token of
-    /// the report: comparisons misread as a call change the count of the arguments of the call
-    /// they are an argument of, which is then not reported.
-    misread: FxHashMap<usize, Reported>,
-    scopes: Vec<FxHashMap<Symbol, Binding>>,
-    locals: Vec<tir::Local>,
-    /// `None` is `Error`.
-    ret: Option<Type>,
     /// What `self` is in the code being checked (see `SelfType`); when known, `self` is local 0.
     self_type: SelfType,
-    /// Loops open around the code being checked, innermost last: what a `break` would act on.
-    loops: Vec<LoopContext>,
-    /// Open outer `break` values and the `BreakNode` table that links them.
-    break_stashes: BreakStashes,
-    /// The spans of the `??` whose own join settled each side to the type of the whole. A join
-    /// around one does not walk into it when that type takes the target as it is (see
-    /// `Checker::settled_join`).
-    settled_joins: FxHashSet<Span>,
-    /// The safe method call being checked: `receiver?.method(...)` at this span.
-    safe_call: Option<Span>,
-    /// The argument that its call checks late at a place that is not a bare type parameter. A part
-    /// of that place is still open. A result there that clashes with a known part is E0032, as on
-    /// `main` (see `Checker::known_context`).
-    late_argument: Option<Span>,
-    /// Open-form bounds that the active join candidate collects for
-    /// `Checker::candidate_bounds_hold`.
-    candidate_bounds: Vec<(Type, AppliedBound)>,
-    /// The span of the expression or block being checked whose value no code uses: a statement,
-    /// the body of a loop or of a `unit` function, or a branch or arm of such a value. A join
-    /// there wraps a branch with no value to lift, as nothing reads it (see `Checker::join`).
-    dropped: Option<Span>,
-    /// Set while a join whose value no code uses settles its members: a member with no value to
-    /// lift is wrapped, not E0043 (see `Checker::lift`).
-    dropped_join: bool,
-    /// Set by a `break` or `continue` outside a loop; `scoped_block` reads it per statement.
-    invalid_jump: bool,
-    /// The last string literal that is `never` because a part is: its span, and the span of the
-    /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
-    never_part: Option<(Span, Span)>,
-    /// Where each loop label is declared that a failed jump or a reused loop label names, which
-    /// is not reported unused: its own error is.
-    failed_labels: FxHashSet<Span>,
-    /// The bare name right after an unlabeled `break`, which may be a misspelled loop label, and
-    /// the byte where that `break` starts: only there does E0033 offer the open loop labels.
-    label_typo: Option<(Span, usize)>,
-    /// Where the value of the unlabeled `break` being checked starts: the parser reads an open
-    /// loop label there as the `break`'s label, so a fix must not write one there.
-    break_start: Option<usize>,
-    /// Where the initializer of a `let` is, whose annotation failed: a constructor there does not
-    /// check its bounds, as its errors would follow from the annotation's.
-    failed_let: Option<Span>,
-    /// Whether an index follows the expression being checked in its chain (field bases, method
-    /// receivers, indexed bases). A `?.` that fixes a `.` there leads to an index on an optional.
-    indexed: bool,
-    /// The span and the change of the write whose chain holds the expression being checked: its
-    /// field bases and indexed bases up to the written place. A `?.` on a struct value there
-    /// leads to a write that part 1 cannot make.
-    write_chain: Option<(Span, place::Change)>,
-    /// The initializer of the `let` being checked, and what that `let` writes before its type
-    /// (`mut`, then the name): E0050 and E0156 use this in their help. Last, the span of the
-    /// name when the `let` has no type annotation, after which a join fix writes a type.
-    let_init: Option<(Span, Symbol, bool, Option<Span>)>,
-    /// The constant whose value is being checked, where interpolation is not known and a
-    /// conversion that can fail is an error.
-    in_constant: Option<ConstantSite>,
-    /// How many writes the body has checked; a binding's `written` is this count at its last.
-    writes: u32,
-    /// `writes` at the last write rooted at `self`; 0 for none.
-    self_written: u32,
-    /// For a method of a struct or an enum with `mut self` (`Signature.self_mut`): its body may
-    /// change `self`.
-    self_mut: bool,
-    /// How many `break`, `continue`, `return`, `panic` and `todo` the body has checked.
-    exits: u32,
-    /// How many W0005 (a comparison with `f64.nan`) the body has reported.
-    nans: u32,
-    /// The method names, by span, of the calls that `call_of_rejected_method` answered. Such a
-    /// call has no report, but its member is unknown: a list of type arguments on it is not
-    /// reported (`method_call_expr`).
-    rejected_calls: FxHashSet<Span>,
-    /// The span of the method name of each lookup that failed and was reported at the name.
-    /// The method is missing, or it is a field or a variant (`report_lookup_failure`). The
-    /// check of a `.` on an optional reads it, to report E0062 only when the member is found.
-    failed_lookups: FxHashSet<Span>,
-    /// The span of each `Some` that gave an error: it is never `None`, whatever type the error
-    /// gives it, so printing it gets no W0015 (`warn_if_optional`).
-    failed_some_spans: FxHashSet<Span>,
-    /// The span of each argument value that is written with `mut`, or is at a `mut` parameter of
-    /// a callee that the call knows. `expr` checks such a value as the base of an index
-    /// (`indexed`). The `?.` fix of an E0062 in it leads to a path that is no place (E0170).
-    mut_values: FxHashSet<Span>,
-    /// The target of the compound assignment being checked, whose reads are not reads: they
-    /// only give the value back to the target.
-    quiet: Option<Span>,
-    /// The receiver of a `push` that `push_receiver` checked as a place, at its span, until the
-    /// method call takes it.
-    pushed: Option<(Span, place::CheckedPlace)>,
-    /// Whether the body has a `todo`, which keeps its parameters from W0014.
-    todo: bool,
-    /// Work ranking arguments did ahead of its turn, innermost last, by the span it was done
-    /// for and whether that is a block's; `None` once used. Then whether the work made a `break`
-    /// or `continue` outside a loop: using the work sets `invalid_jump` again.
-    ahead: Vec<((Span, bool), Option<generic::Ahead>, bool)>,
-    /// Where in `ahead` the last work kept for each span and kind is.
-    ahead_at: FxHashMap<(Span, bool), usize>,
-    /// What `rank_value` answered for each expression, by its span, and whether ranking it
-    /// cleared `fit`. A span is checked in one scope only (there are no closures yet), so the
-    /// answer holds for every call that ranks it.
-    ranked: FxHashMap<Span, (generic::Ranked, bool)>,
-    /// What `takes_member_mode` answered for each expression, by its span and `carried_only` mode.
-    /// The kept answer keeps nested walks linear in depth.
-    members: FxHashMap<(Span, bool), Option<Expectation>>,
-    /// What `int_literal` answered for each unary `-` and operator, by its span. The answer
-    /// depends only on the node, and no two operator nodes have one span.
-    int_literals: FxHashMap<Span, bool>,
-    /// For a loop, by its span: the first `if` without an `else` that one of its `break` values
-    /// gives. It is read when the loop's `unit` lifts to `unit?` (see `unlifted`). The values are
-    /// in the loop's body, where `without_value` does not walk.
-    loop_unlifted: FxHashMap<Span, (Span, bool)>,
-    /// Branch status of each array literal and array fill (see `array_branches`). `without_value`
-    /// skips `Clean` and `Open` arrays; `settle_at_span_in` refreshes `Open` ones.
-    array_branches: FxHashMap<Span, expr::ArrayBranches>,
-    /// The return type of a generic call, by the call's span. With it, at the index of each bare
-    /// type parameter that one argument alone decides, that argument's span and type. A list by
-    /// index keeps the note and the look-up of a parameter in constant time. The directed report of
-    /// a call whose result misfits goes to such an argument, as on `main`. In `id(id(mk2()))`, it
-    /// is at `mk2()`. In `g(py(true, none()))` at `Two<i64?, i64>`, with `py<X, Y>(y: Y, x: X) ->
-    /// Two<X, Y>`, it is at `true` (see `Checker::blamed_part`).
-    lone_args: FxHashMap<Span, LoneArgs>,
 }
 
-impl Body {
+impl TypeScope {
     /// Puts `params` in scope with empty bounds, in place of the current type parameters. Call
     /// this only for an unbounded alias, or before `declare_bounds` or `set_bounds` (such as
     /// `enter_interface`). Call `set_type_scope` for any other scope.
@@ -1510,11 +1353,183 @@ impl Body {
     }
 }
 
+/// Span-keyed caches kept while checking one body.
+#[derive(Default)]
+#[expect(
+    clippy::zero_sized_map_values,
+    reason = "the map holds the proof of a report for each key, and a set cannot hold it"
+)]
+pub(super) struct SpanMemos {
+    /// The type that each expression is checked against as its declaration writes it, by the
+    /// expression's span, when the type names an alias: a mismatch shows the alias.
+    shown: FxHashMap<Span, (Type, Rc<str>)>,
+    /// Where each call of a value, `a<b, c>(d)`, that has been reported starts, with the token of
+    /// the report: comparisons misread as a call change the count of the arguments of the call
+    /// they are an argument of, which is then not reported.
+    misread: FxHashMap<usize, Reported>,
+    /// The spans of the `??` whose own join settled each side to the type of the whole. A join
+    /// around one does not walk into it when that type takes the target as it is (see
+    /// `Checker::settled_join`).
+    settled_joins: FxHashSet<Span>,
+    /// The method names, by span, of the calls that `call_of_rejected_method` answered. Such a
+    /// call has no report, but its member is unknown: a list of type arguments on it is not
+    /// reported (`method_call_expr`).
+    rejected_calls: FxHashSet<Span>,
+    /// The span of the method name of each lookup that failed and was reported at the name.
+    /// The method is missing, or it is a field or a variant (`report_lookup_failure`). The
+    /// check of a `.` on an optional reads it, to report E0062 only when the member is found.
+    failed_lookups: FxHashSet<Span>,
+    /// The span of each `Some` that gave an error: it is never `None`, whatever type the error
+    /// gives it, so printing it gets no W0015 (`warn_if_optional`).
+    failed_some_spans: FxHashSet<Span>,
+    /// The span of each argument value that is written with `mut`, or is at a `mut` parameter of
+    /// a callee that the call knows. `expr` checks such a value as the base of an index
+    /// (`indexed`). The `?.` fix of an E0062 in it leads to a path that is no place (E0170).
+    mut_values: FxHashSet<Span>,
+    /// Work ranking arguments did ahead of its turn, innermost last, by the span it was done
+    /// for and whether that is a block's; `None` once used. Then whether the work made a `break`
+    /// or `continue` outside a loop: using the work sets `invalid_jump` again.
+    ahead: Vec<((Span, bool), Option<generic::Ahead>, bool)>,
+    /// Where in `ahead` the last work kept for each span and kind is.
+    ahead_at: FxHashMap<(Span, bool), usize>,
+    /// What `rank_value` answered for each expression, by its span, and whether ranking it
+    /// cleared `fit`. A span is checked in one scope only (there are no closures yet), so the
+    /// answer holds for every call that ranks it.
+    ranked: FxHashMap<Span, (generic::Ranked, bool)>,
+    /// What `takes_member_mode` answered for each expression, by its span and `carried_only` mode.
+    /// The kept answer keeps nested walks linear in depth.
+    members: FxHashMap<(Span, bool), Option<Expectation>>,
+    /// What `int_literal` answered for each unary `-` and operator, by its span. The answer
+    /// depends only on the node, and no two operator nodes have one span.
+    int_literals: FxHashMap<Span, bool>,
+    /// For a loop, by its span: the first valueless and unlifted no-`else` `if` spans carried by
+    /// its `break` values. The values stay in the loop body, where `without_value` does not walk.
+    loop_branches: FxHashMap<Span, expr::LoopBranches>,
+    /// Branch status of each array literal and array fill (see `array_branches`). `without_value`
+    /// skips `Clean` and `Open` arrays; `settle_at_span_in` refreshes `Open` ones.
+    array_branches: FxHashMap<Span, expr::ArrayBranches>,
+    /// The return type of a generic call, by the call's span. With it, at the index of each bare
+    /// type parameter that one argument alone decides, that argument's span and type. A list by
+    /// index keeps the note and the look-up of a parameter in constant time. The directed report of
+    /// a call whose result misfits goes to such an argument, as on `main`. In `id(id(mk2()))`, it
+    /// is at `mk2()`. In `g(py(true, none()))` at `Two<i64?, i64>`, with `py<X, Y>(y: Y, x: X) ->
+    /// Two<X, Y>`, it is at `true` (see `Checker::blamed_part`).
+    lone_args: FxHashMap<Span, LoneArgs>,
+}
+
+/// State that lives for one function, method or constant body.
+#[derive(Default)]
+pub(super) struct BodyState {
+    /// The function, method or constant whose body this is; `None` for none, such as a signature.
+    owner: Option<Owner>,
+    scopes: Vec<FxHashMap<Symbol, Binding>>,
+    locals: Vec<tir::Local>,
+    /// `None` is `Error`.
+    ret: Option<Type>,
+    /// The return type as the function writes it, when it names an alias (see `SpanMemos::shown`).
+    ret_shown: Option<Rc<str>>,
+    /// Loops open around the code being checked, innermost last: what a `break` would act on.
+    loops: Vec<LoopContext>,
+    /// Open outer `break` values and the `BreakNode` table that links them.
+    break_stashes: BreakStashes,
+    /// Where each loop label is declared that a failed jump or a reused loop label names, which
+    /// is not reported unused: its own error is.
+    failed_labels: FxHashSet<Span>,
+    /// The constant whose value is being checked, where interpolation is not known and a
+    /// conversion that can fail is an error.
+    in_constant: Option<ConstantSite>,
+    /// How many writes the body has checked; a binding's `written` is this count at its last.
+    writes: u32,
+    /// `writes` at the last write rooted at `self`; 0 for none.
+    self_written: u32,
+    /// For a method of a struct or an enum (`Signature.self_mode`): how its body receives `self`.
+    self_mode: ast::ParamMode,
+    /// How many `break`, `continue`, `return`, `panic` and `todo` the body has checked.
+    exits: u32,
+    /// How many W0005 (a comparison with `f64.nan`) the body has reported.
+    nans: u32,
+    /// Whether the body has a `todo`, which keeps its parameters from W0014.
+    todo: bool,
+    /// Set by a `break` or `continue` outside a loop; `scoped_block` reads it per statement.
+    invalid_jump: bool,
+    /// The last string literal that is `never` because a part is: its span, and the span of the
+    /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
+    never_part: Option<(Span, Span)>,
+}
+
+/// Downward-scoped `Copy` hints saved and restored by `Checker::with_expr_flags`. Direct writes to
+/// flags (such as `dropped` or `indexed`) last until the nearest enclosing `with_expr_flags`
+/// returns.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ExprFlags {
+    /// The safe method call being checked: `receiver?.method(...)` at this span.
+    safe_call: Option<Span>,
+    /// The argument that its call checks late at a place that is not a bare type parameter. A part
+    /// of that place is still open. A result there that clashes with a known part is E0032, as on
+    /// `main` (see `Checker::known_context`).
+    late_argument: Option<Span>,
+    /// The span of the expression or block being checked whose value no code uses: a statement,
+    /// the body of a loop or of a `unit` function, or a branch or arm of such a value. A join
+    /// there wraps a branch with no value to lift, as nothing reads it (see `Checker::join`).
+    dropped: Option<Span>,
+    /// Set while a join whose value no code uses settles its members: a member with no value to
+    /// lift is wrapped, not E0043 (see `Checker::lift`).
+    dropped_join: bool,
+    /// The bare name right after an unlabeled `break`, which may be a misspelled loop label, and
+    /// the byte where that `break` starts: only there does E0033 offer the open loop labels.
+    label_typo: Option<(Span, usize)>,
+    /// Where the value of the unlabeled `break` being checked starts: the parser reads an open
+    /// loop label there as the `break`'s label, so a fix must not write one there.
+    break_start: Option<usize>,
+    /// Where the initializer of a `let` is, whose annotation failed: a constructor there does not
+    /// check its bounds, as its errors would follow from the annotation's.
+    failed_let: Option<Span>,
+    /// Whether an index follows the expression being checked in its chain (field bases, method
+    /// receivers, indexed bases). A `?.` that fixes a `.` there leads to an index on an optional.
+    indexed: bool,
+    /// The span and the change of the write whose chain holds the expression being checked: its
+    /// field bases and indexed bases up to the written place. A `?.` on a struct value there
+    /// leads to a write that part 1 cannot make.
+    write_chain: Option<(Span, place::Change)>,
+    /// The initializer of the `let` being checked, and what that `let` writes before its type
+    /// (`mut`, then the name): E0050 and E0156 use this in their help. Last, the span of the
+    /// name when the `let` has no type annotation, after which a join fix writes a type.
+    let_init: Option<(Span, Symbol, bool, Option<Span>)>,
+    /// The target of the compound assignment being checked, whose reads are not reads: they
+    /// only give the value back to the target.
+    quiet: Option<Span>,
+}
+
+/// Short-lived expression hints and join-candidate state active during expression checking.
+#[derive(Default)]
+pub(super) struct ExprHints {
+    /// Downward-scoped `Copy` flags saved and restored by `Checker::with_expr_flags`.
+    flags: ExprFlags,
+    /// The receiver of a `push` that `push_receiver` checked as a place, at its span, until the
+    /// method call takes it.
+    pushed: Option<(Span, place::CheckedPlace)>,
+    /// Open-form bounds that the active join candidate collects for
+    /// `Checker::candidate_bounds_hold`.
+    candidate_bounds: Vec<(Type, AppliedBound)>,
+}
+
+/// What checking one body needs: a function's, a method's, or a constant's initialiser.
+#[derive(Default)]
+struct Body {
+    /// The generic scope and bound caches active while checking this body.
+    types: TypeScope,
+    /// State that lives for one function, method or constant body.
+    state: BodyState,
+    /// Short-lived expression hints and join-candidate state.
+    hints: ExprHints,
+    /// Span-keyed caches kept while checking this body.
+    memos: SpanMemos,
+}
+
 /// Whether the parser marked an item, or a method of one, as broken.
 fn parser_marked(program: &ast::Program, items: &[&ast::Item]) -> bool {
     !program.broken.is_empty()
         || items.iter().any(|item| match item {
-            ast::Item::Class(class) => !class.broken_methods.is_empty(),
             ast::Item::Struct(s) => !s.broken_methods.is_empty(),
             ast::Item::Enum(e) => !e.broken_methods.is_empty(),
             ast::Item::Extend(extend) => !extend.broken_methods.is_empty(),
@@ -1563,13 +1578,16 @@ pub(crate) fn check_with_mode<'src>(
     let items: Vec<&ast::Item> = (program.items.iter())
         .chain(prelude.program.items.iter().filter(|item| !option(item)))
         .collect();
-    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
+    let (declared, normalized) =
+        checker.declare_items(&items, program.items.len(), &program.broken);
     checker.fold_constants(&items);
     (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
     }
-    checker.holds_table = checker.holds_table();
+    if normalized {
+        checker.holds_table = checker.holds_table();
+    }
     checker.check_main(&declared, mode);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let functions: Vec<_> = (declared.iter().enumerate())
@@ -1578,7 +1596,6 @@ pub(crate) fn check_with_mode<'src>(
     let unbuilt = std::mem::take(&mut checker.unbuilt);
     checker.instantiation_cycles(&functions, &unbuilt);
     checker.report_loops();
-    let classes = checker.classes.iter().map(lower_class).collect();
     debug_assert!(
         checker.table_state.misfits.is_empty() && checker.table_state.waits.is_empty(),
         "a misfit or a wait was kept outside a table, so no report of it would stand"
@@ -1637,10 +1654,8 @@ pub(crate) fn check_with_mode<'src>(
     let program = functions
         .into_iter()
         .collect::<Option<_>>()
-        .zip(classes)
         .filter(|_| !failed)
-        .map(|(functions, classes)| tir::Program {
-            classes,
+        .map(|functions| tir::Program {
             structs,
             enums,
             functions,
@@ -1707,27 +1722,6 @@ fn starts_in(spans: &[Span], span: Span) -> bool {
     spans.get(first).is_some_and(|s| s.start() < span.end())
 }
 
-/// The class, unless a field's type is `Error`.
-fn lower_class(class: &ClassInfo) -> Option<tir::Class> {
-    let fields = class
-        .fields
-        .iter()
-        .map(|f| {
-            Some(tir::Field {
-                name: f.name.name.to_string(),
-                ty: f.ty?,
-                mutable: f.mutable,
-            })
-        })
-        .collect::<Option<_>>()?;
-    Some(tir::Class {
-        name: class.name.name.to_string(),
-        span: class.name.span,
-        type_params: class.type_params.iter().map(Symbol::to_string).collect(),
-        fields,
-    })
-}
-
 /// The type of a checked expression; `None` is `Error`.
 fn type_of(checked: &Checked) -> Option<Type> {
     match checked {
@@ -1762,7 +1756,7 @@ impl<'src> Checker<'src> {
 
     /// The resolved type of the local `id` of the body.
     fn local_type(&self, id: tir::LocalId) -> Type {
-        self.resolve_local(self.body.locals[id.0].ty)
+        self.resolve_local(self.body.state.locals[id.0].ty)
     }
 
     /// The one way to build a checker; `check` and the tests call it.
@@ -1794,7 +1788,6 @@ impl<'src> Checker<'src> {
             names: NameMaps::default(),
             prelude_functions: FxHashSet::default(),
             signatures: Vec::new(),
-            classes: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
             interfaces: Vec::new(),
@@ -1839,7 +1832,6 @@ impl<'src> Checker<'src> {
             open: conformance::Open::default(),
             unbuilt: Vec::new(),
             marked: Vec::new(),
-            growing_classes: Vec::new(),
             holds_assoc: false,
             failed_block: None,
             lowered_enums: Vec::new(),
@@ -1849,6 +1841,7 @@ impl<'src> Checker<'src> {
             const_infos: Vec::new(),
             aliases: Aliases::default(),
             holds_table: HoldsTable::default(),
+            has_no_copy_bounds: false,
             diagnostics: Diagnostics::default(),
             parse_errors: Vec::new(),
             body: Body::default(),
@@ -1866,6 +1859,19 @@ impl<'src> Checker<'src> {
             read_shown: Vec::new(),
             prelude: tir::ItemCounts::default(),
         }
+    }
+
+    /// Runs `f` with `self.body.hints.flags` updated by `update`, then restores the outer flags.
+    fn with_expr_flags<R>(
+        &mut self,
+        update: impl FnOnce(&mut ExprFlags),
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.body.hints.flags;
+        update(&mut self.body.hints.flags);
+        let result = f(self);
+        self.body.hints.flags = outer;
+        result
     }
 
     /// Checks with `body` as the current body, then restores the one before it, and returns
@@ -1896,10 +1902,6 @@ impl<'src> Checker<'src> {
     /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
     /// value of a constant call it. No other code takes the table, and each of them has its own
     /// variables.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "table teardown and deferred diagnostics read together in one place"
-    )]
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_state = std::mem::take(&mut self.table_state);
@@ -1938,11 +1940,10 @@ impl<'src> Checker<'src> {
         let mut table = std::mem::replace(&mut self.table, outer);
         let unused_batches = std::mem::take(&mut self.table_state.unused_values);
         let deferred_prints = std::mem::take(&mut self.table_state.deferred_prints);
-        let deferred_fills = std::mem::take(&mut self.table_state.deferred_fills);
         let deferred_formats = std::mem::take(&mut self.table_state.deferred_formats);
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
-            let written = result.write_back_with_locals(&mut table, &mut self.body.locals);
+            let written = result.write_back_with_locals(&mut table, &mut self.body.state.locals);
             self.drain_waiting(written.waiting);
             let mut unsettled = written.unsettled;
             let drained = table.drain_unsettled_locals();
@@ -1961,8 +1962,9 @@ impl<'src> Checker<'src> {
                 });
             }
             if !deferred_ops.is_empty() {
-                self.finish_deferred_ops(&table, deferred_ops, |walk| {
-                    result.each_root_mut(&mut |e| walk(e));
+                self.finish_deferred_ops(&table, deferred_ops, |walk_expr, walk_stmt| {
+                    result.each_root_mut(&mut |e| walk_expr(e));
+                    result.each_stmt_mut(&mut |s| walk_stmt(s));
                 });
             }
             for batch in unused_batches {
@@ -1975,12 +1977,6 @@ impl<'src> Checker<'src> {
                     && !table.reported_open(ty)
                 {
                     self.warn(DiagnosticKind::PrintsOptional { value, at });
-                }
-            }
-            for (ty, at) in deferred_fills {
-                let resolved = self.normalize_concrete(table.default_open(ty));
-                if !table.reported_open(ty) {
-                    let _reported = self.check_same_object(resolved, at);
                 }
             }
             debug_assert!(
@@ -2087,12 +2083,12 @@ impl<'src> Checker<'src> {
         };
         if written_has_assoc {
             if result.walks_locals() {
-                for i in 0..self.body.locals.len() {
-                    let ty = self.body.locals[i].ty;
+                for i in 0..self.body.state.locals.len() {
+                    let ty = self.body.state.locals[i].ty;
                     if ty.has_assoc()
                         && let Some(normal) = self.normalize(ty)
                     {
-                        self.body.locals[i].ty = normal;
+                        self.body.state.locals[i].ty = normal;
                     }
                 }
             }
@@ -2158,10 +2154,11 @@ impl Checker<'_> {
         items: &[&'a ast::Item],
         user_items: usize,
         broken: &[ast::Broken],
-    ) -> Vec<(&'a ast::Function, SelfType)> {
+    ) -> (Vec<(&'a ast::Function, SelfType)>, bool) {
         self.collect_names(items, user_items, broken);
-        self.resolve_aliases();
         self.lang = self.language_interfaces();
+        self.mark_no_copy_structs(items, user_items);
+        self.resolve_aliases();
         self.interface_signatures(items);
         let declared = self.collect_signatures(items);
         // The first queries for a generated conformance come before the bodies, in
@@ -2169,16 +2166,14 @@ impl Checker<'_> {
         // grow, and those no value can be built of. Each has its own error, which stands alone.
         // The enums that grow are marked in `conformances`, once the choices of the associated
         // types are recorded, which a growth through an associated type needs.
-        let cyclic = self.never_constructed();
-        self.unbuilt = self.never_built(&cyclic);
-        // The enums, then the structs.
-        self.marked = self.unbuilt[self.classes.len()..].to_vec();
-        self.growing_classes = vec![false; self.classes.len()];
+        self.unbuilt = self.never_built();
+        self.marked = self.unbuilt.clone();
         self.read_declared_bounds();
+        self.holds_table = self.holds_table();
         self.conformances(items);
         self.collect_ambiguous_methods();
-        self.normalize_declarations();
-        declared
+        let normalized = self.normalize_declarations();
+        (declared, normalized)
     }
 
     /// Collects every method name that two or more interfaces or conformances can answer.
@@ -2227,8 +2222,9 @@ impl Checker<'_> {
         }
     }
 
-    /// The language interfaces: the prelude's `Display`, `Eq`, `Ord` and `AnyObject`. A prelude
-    /// that lacks one is the compiler's fault: `prelude_program` puts them in every prelude.
+    /// The language interfaces: the prelude's `Display`, `Eq`, `Ord` and `NoCopy`. A
+    /// prelude that lacks one is the compiler's fault: `prelude_program` puts them in every
+    /// prelude.
     fn language_interfaces(&self) -> tir::LangInterfaces {
         let find = |name: &str| {
             let at = (self.interfaces.iter())
@@ -2239,7 +2235,67 @@ impl Checker<'_> {
             display: find("Display"),
             eq: find("Eq"),
             ord: find("Ord"),
-            any_object: find("AnyObject"),
+            no_copy: find("NoCopy"),
+        }
+    }
+
+    /// Whether `interface` is the language interface `NoCopy`. Checks the declaration name and
+    /// prelude origin so unit tests that skip `language_interfaces()` do not match user id 0.
+    pub(super) fn is_no_copy(&self, interface: tir::InterfaceId) -> bool {
+        interface == self.lang.no_copy
+            && self.interfaces.get(interface.0).is_some_and(|info| {
+                info.name.span.in_prelude() && info.name.name.as_str() == "NoCopy"
+            })
+    }
+
+    /// Marks every struct whose conformance list names `NoCopy`, unless a type parameter shadows
+    /// it. Also notes whether any user item writes a `NoCopy` bound on a type parameter.
+    fn mark_no_copy_structs(&mut self, items: &[&ast::Item], user_items: usize) {
+        let mut next = 0;
+        for (idx, item) in items.iter().enumerate() {
+            let user = idx < user_items;
+            let item_has_bound = match item {
+                ast::Item::Struct(s) => {
+                    let id = next;
+                    next += 1;
+                    let shadowed = s
+                        .type_params
+                        .iter()
+                        .any(|p| p.name.name.as_str() == "NoCopy");
+                    if !shadowed && s.conforms.iter().any(is_no_copy_name) {
+                        self.structs[id].no_copy = true;
+                        self.holds_table.has_no_copy_structs = true;
+                    }
+                    user && (type_params_have_no_copy(&s.type_params)
+                        || s.members.iter().any(|m| {
+                            matches!(
+                                m,
+                                ast::Member::Method(f) if type_params_have_no_copy(&f.type_params)
+                            )
+                        }))
+                }
+                ast::Item::Enum(e) => {
+                    user && (type_params_have_no_copy(&e.type_params)
+                        || e.methods
+                            .iter()
+                            .any(|f| type_params_have_no_copy(&f.type_params)))
+                }
+                ast::Item::Interface(i) => {
+                    user && i
+                        .methods
+                        .iter()
+                        .any(|r| type_params_have_no_copy(&r.type_params))
+                }
+                ast::Item::Extend(e) => {
+                    user && (type_params_have_no_copy(&e.type_params)
+                        || e.methods
+                            .iter()
+                            .any(|f| type_params_have_no_copy(&f.type_params)))
+                }
+                ast::Item::Function(f) => user && type_params_have_no_copy(&f.type_params),
+                ast::Item::Const(_) | ast::Item::Alias(_) => false,
+            };
+            self.has_no_copy_bounds |= item_has_bound;
         }
     }
 
@@ -2256,6 +2312,9 @@ impl Checker<'_> {
                     .collect(),
                 inherits: (info.inherits.iter())
                     .map(|bound| (bound.interface, bound.args))
+                    .collect(),
+                move_params: (info.requirements.iter())
+                    .map(|requirement| requirement.modes.iter().map(|m| m.is_move()).collect())
                     .collect(),
             })
             .collect()
@@ -2317,25 +2376,6 @@ impl Checker<'_> {
                 self.take_broken(&mut waiting, Some(name.span.start()), &mut first);
             }
             match item {
-                ast::Item::Class(class) => {
-                    self.attributes(&class.attrs, Target::Class, &class.name);
-                    let type_params = self.type_params(&[], &class.type_params);
-                    let id = tir::ClassId(self.classes.len());
-                    let bounded = class.type_params.iter().any(|p| !p.bounds.is_empty());
-                    self.classes
-                        .push(ClassInfo::new(class.name.clone(), type_params, bounded));
-                    let name = &class.name;
-                    if !self.built_in(name)
-                        && self.first_callable(&mut first, &mut rejected, Definition::Class, name)
-                    {
-                        self.names.add_class(name.name, id);
-                    }
-                    next_function += class
-                        .members
-                        .iter()
-                        .filter(|m| matches!(m, ast::Member::Method(_)))
-                        .count();
-                }
                 ast::Item::Struct(s) => {
                     next_function += self.collect_struct(s, &mut first, &mut rejected);
                 }
@@ -2631,29 +2671,28 @@ impl Checker<'_> {
         Some(self.error(defined_twice(kind, name, first)))
     }
 
-    /// How many classes, enums and functions are declared so far, `functions` being the count of
+    /// How many enums, structs and functions are declared so far, `functions` being the count of
     /// functions.
     fn item_counts(&self, functions: usize) -> tir::ItemCounts {
         tir::ItemCounts {
-            classes: self.classes.len(),
+            structs: self.structs.len(),
             enums: self.enums.len(),
             funcs: functions,
         }
     }
 
-    /// Pass 2: each class's fields, each enum's variants and every signature, in `FuncId`
-    /// order. Returns each function with the type of a method's `self`. A class's fields and
+    /// Pass 2: each struct's fields, each enum's variants and every signature, in `FuncId`
+    /// order. Returns each function with the type of a method's `self`. A struct's fields and
     /// methods share a namespace.
     fn collect_signatures<'a>(
         &mut self,
         items: &[&'a ast::Item],
     ) -> Vec<(&'a ast::Function, SelfType)> {
         let mut declared = Vec::new();
-        let mut next_class = 0;
         let mut next_enum = 0;
         let mut next_struct = 0;
         for item in items {
-            let class = match item {
+            match item {
                 ast::Item::Function(f) => {
                     self.signature(
                         f,
@@ -2663,34 +2702,22 @@ impl Checker<'_> {
                         Target::Function,
                     );
                     declared.push((f, SelfType::Absent));
-                    continue;
                 }
-                ast::Item::Class(class) => class,
                 ast::Item::Enum(e) => {
                     self.enum_signatures(e, tir::EnumId(next_enum), &mut declared);
                     next_enum += 1;
-                    continue;
                 }
                 ast::Item::Extend(extend) => {
                     self.extend_signatures(extend, &mut declared);
-                    continue;
                 }
                 ast::Item::Struct(s) => {
                     let id = tir::StructId(next_struct);
                     next_struct += 1;
                     let decl = HolderDecl::of_struct(s);
                     self.holder_signatures(Holder::Struct(id), decl, &mut declared);
-                    continue;
                 }
-                ast::Item::Const(_) | ast::Item::Alias(_) | ast::Item::Interface(_) => continue,
-            };
-            let id = tir::ClassId(next_class);
-            next_class += 1;
-            self.holder_signatures(
-                Holder::Class(id),
-                HolderDecl::of_class(class),
-                &mut declared,
-            );
+                ast::Item::Const(_) | ast::Item::Alias(_) | ast::Item::Interface(_) => {}
+            }
         }
         declared
     }
@@ -2707,37 +2734,36 @@ impl Checker<'_> {
         let owner_name = decl.name.name.as_str();
         let owner = self.holder_info(holder).type_params.clone();
         let receiver = Type::intern(match holder {
-            Holder::Class(id) => TypeKind::Class(id, own_args(&owner)),
             Holder::Struct(id) => TypeKind::Struct(id, own_args(&owner)),
             Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
-                unreachable!("`collect_signatures` should pass only a class or a struct")
+                unreachable!("`collect_signatures` should pass only a struct")
             }
         });
-        self.body.self_type = SelfType::Known(receiver);
-        self.body.set_type_params(&owner);
-        let bounds = self.declare_bounds(0, Vec::new(), decl.type_params);
+        self.body.types.self_type = SelfType::Known(receiver);
+        self.body.types.set_type_params(&owner);
+        let bounds = self.declare_bounds(
+            0,
+            Vec::new(),
+            decl.type_params,
+            interface::NoCopySite::Allowed,
+        );
         if self.holder_info(holder).bounded {
             self.holder_info(holder).bounds = bounds;
         }
         // The choices come before the fields and the signatures, which may name them.
         self.holder_info(holder).assoc = self.declare_choices(decl.assoc, owner_name);
-        self.body.clear_type_params();
+        self.body.types.clear_type_params();
         let mut first = FxHashMap::default();
         let mut scoped = false;
         for member in decl.members {
             match member {
                 ast::Member::Field(field) => {
-                    let target = if matches!(holder, Holder::Class(_)) {
-                        Target::ClassField
-                    } else {
-                        Target::Field
-                    };
-                    self.attributes(&field.attrs, target, &field.name);
+                    self.attributes(&field.attrs, Target::Field, &field.name);
                     // The parameters stay in scope from one field to the next, and a method takes
                     // them out.
                     if !scoped {
                         let bounds = self.holder_info(holder).bounds.clone();
-                        self.body.set_type_scope(&owner, bounds);
+                        self.body.types.set_type_scope(&owner, bounds);
                         scoped = true;
                     }
                     let from = self.queued();
@@ -2752,11 +2778,8 @@ impl Checker<'_> {
                         let at = self.holder_info(holder).fields.len();
                         let slot = match holder {
                             Holder::Struct(id) => Slot::StructField(id, at),
-                            Holder::Class(id) => Slot::Field(id, at),
                             Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
-                                unreachable!(
-                                    "`collect_signatures` should pass only a class or a struct"
-                                )
+                                unreachable!("`collect_signatures` should pass only a struct")
                             }
                         };
                         self.keep_at(queued, slot);
@@ -2771,8 +2794,6 @@ impl Checker<'_> {
                             inner,
                             ty,
                             shown,
-                            // A struct field changes as its holder does.
-                            mutable: field.mutable && matches!(holder, Holder::Class(_)),
                         });
                     }
                 }
@@ -2790,32 +2811,26 @@ impl Checker<'_> {
                     }
                     let name = format!("{owner_name}.{}", method.name.name);
                     let bounds = self.holder_info(holder).bounds.clone();
-                    let target = if matches!(holder, Holder::Class(_)) {
-                        Target::ClassMethod
-                    } else {
-                        Target::Method
-                    };
-                    self.signature(method, name, decl.type_params, bounds, target);
+                    self.signature(method, name, decl.type_params, bounds, Target::Method);
                     declared.push((method, SelfType::Known(receiver)));
                 }
             }
         }
-        self.body.clear_type_params();
+        self.body.types.clear_type_params();
         for method in decl.broken_methods {
             let reported = self.proof(method.span); // proof: parser mark
             (self.holder_info(holder).methods).insert(method.name, Declared::Poisoned(reported));
         }
-        self.body.self_type = SelfType::Absent;
-        self.body.assoc = Rc::default();
+        self.body.types.self_type = SelfType::Absent;
+        self.body.types.assoc = Rc::default();
     }
 
     /// The table entry of the class or struct `holder`.
     pub(super) fn holder_info(&mut self, holder: Holder) -> &mut ClassInfo {
         match holder {
-            Holder::Class(id) => &mut self.classes[id.0],
             Holder::Struct(id) => &mut self.structs[id.0],
             Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
-                unreachable!("`collect_signatures` should pass only a class or a struct")
+                unreachable!("`collect_signatures` should pass only a struct")
             }
         }
     }
@@ -2832,8 +2847,13 @@ impl Checker<'_> {
     ) {
         let facts = self.attributes(&f.attrs, target, &f.name);
         let type_params = self.type_params(owner, &f.type_params);
-        self.body.set_type_scope(&type_params, owner_bounds);
-        let bounds = self.declare_bounds(owner.len(), Vec::new(), &f.type_params);
+        self.body.types.set_type_scope(&type_params, owner_bounds);
+        let bounds = self.declare_bounds(
+            owner.len(),
+            Vec::new(),
+            &f.type_params,
+            interface::NoCopySite::Allowed,
+        );
         let func = tir::FuncId(self.signatures.len());
         // A mismatch shows an alias as written only where the type is the declaration's own: it
         // names no type parameter, which a call can give another type.
@@ -2864,11 +2884,12 @@ impl Checker<'_> {
             self.check_test_signature(f, ret, test.attr);
         }
         let anys = self.signature_anys.take().unwrap_or_default();
-        self.body.clear_type_params();
-        // A class method's `mut self` is E0018, and its `self` stays a value.
-        let self_mut = f.mut_self.is_some()
-            && !matches!(self.body.self_type, SelfType::Known(ty) if matches!(ty.kind(), TypeKind::Class(..)));
-        if self_mut {
+        self.body.types.clear_type_params();
+        let self_mode = f
+            .mut_self
+            .as_ref()
+            .map_or(ast::ParamMode::Plain, |m| m.mode);
+        if self_mode.is_mut() {
             self.mut_self_names.insert(f.name.name);
         }
         self.signatures.push(Signature {
@@ -2877,8 +2898,8 @@ impl Checker<'_> {
             own: f.type_params.len(),
             bounds,
             params,
-            muts: f.params.iter().map(|p| p.mutable).collect(),
-            self_mut,
+            modes: f.params.iter().map(|p| p.mode).collect(),
+            self_mode,
             self_span: f.self_param,
             param_names: f.params.iter().map(|p| p.name.clone()).collect(),
             ret,
@@ -2893,69 +2914,6 @@ impl Checker<'_> {
             extension: None,
             facts,
         });
-    }
-
-    /// Reports each strongly connected component of non-optional class fields once
-    /// (overlapping cycles share one error), on the component's first class in source order,
-    /// at its first field into the component: no first object of such a class can exist.
-    /// Returns, by `ClassId`, whether each class is on such a cycle.
-    fn never_constructed(&mut self) -> Vec<bool> {
-        let edges: Vec<Vec<usize>> = self
-            .classes
-            .iter()
-            .map(|class| {
-                class
-                    .fields
-                    .iter()
-                    .filter_map(|f| {
-                        #[cfg(test)]
-                        FIELD_READS.set(FIELD_READS.get() + 1);
-                        match f.ty.map(Type::kind) {
-                            Some(TypeKind::Class(d, _)) => Some(d.0),
-                            _ => None,
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
-        let component = crate::graph::components(&edges);
-        let mut size = vec![0; edges.len()];
-        for &k in &component {
-            size[k] += 1;
-        }
-        let cyclic: Vec<bool> = (0..edges.len())
-            .map(|c| size[component[c]] > 1 || edges[c].contains(&c))
-            .collect();
-        let mut reported = vec![false; edges.len()];
-        let mut reports = Vec::new();
-        for (c, class) in self.classes.iter().enumerate() {
-            if !cyclic[c] || std::mem::replace(&mut reported[component[c]], true) {
-                continue;
-            }
-            let (field, target) = class
-                .fields
-                .iter()
-                .find_map(|f| match f.ty.map(Type::kind) {
-                    Some(TypeKind::Class(d, _)) if component[d.0] == component[c] => Some((f, d)),
-                    _ => None,
-                })
-                .expect(
-                    "a class on a reference cycle should have a field that leads into the cycle",
-                );
-            reports.push(DiagnosticKind::NeverConstructed {
-                name: class.name.name.to_string(),
-                at: field.name.span,
-                cause: Unbuilt::Field {
-                    field: field.name.name.to_string(),
-                    target: self.classes[target.0].name.name.to_string(),
-                    ty: field.ty_span,
-                },
-            });
-        }
-        for report in reports {
-            self.error(report);
-        }
-        cyclic
     }
 
     /// Validates a `@test` function's name, type parameters, parameters, and return type.
@@ -3101,7 +3059,7 @@ impl Checker<'_> {
                 self.named_type(ty, applied.name, &applied.args, applied.angles)?
             }
             ast::TypeKind::Name(name) => self.named_type(ty, *name, &[], ty.span)?,
-            ast::TypeKind::SelfType => match self.body.self_type {
+            ast::TypeKind::SelfType => match self.body.types.self_type {
                 SelfType::Known(declared) => declared,
                 SelfType::Failed => return None,
                 SelfType::Absent => {
@@ -3149,7 +3107,7 @@ impl Checker<'_> {
                 let i =
                     u32::try_from(i).expect("a declaration should have fewer than 2^32 parameters");
                 // The body of an alias names its parameters by place alone.
-                let name = if self.body.alias.is_some() {
+                let name = if self.body.types.alias.is_some() {
                     Symbol::intern("")
                 } else {
                     name
@@ -3172,19 +3130,8 @@ impl Checker<'_> {
                 None
             }
             Resolved::BuiltinType(named) => plain(self, named),
-            Resolved::Item(ItemId::Class(id)) => {
-                self.reaches_prelude(id.0 >= self.prelude.classes, ident().span);
-                let list = if args.is_empty() && self.classes[id.0].type_params.is_empty() {
-                    TypeArgs::NONE
-                } else {
-                    let declared = self.classes[id.0].type_params.clone();
-                    self.type_args(&ident(), &declared, args, angles).ok()?
-                };
-                let ty = Type::intern(TypeKind::Class(id, list));
-                self.bounded(self.classes[id.0].bounded, ty, args)
-                    .then_some(ty)
-            }
             Resolved::Item(ItemId::Struct(id)) => {
+                self.reaches_prelude(id.0 >= self.prelude.structs, ident().span);
                 self.note_struct_named(id, ty, ident().span);
                 let list = if args.is_empty() && self.structs[id.0].type_params.is_empty() {
                     TypeArgs::NONE
@@ -3237,17 +3184,29 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the applied type `ty` meets the bounds of its class or enum, which is `bounded` when
-    /// its declaration writes one, and `written` are its arguments as written.
+    /// Whether any type visible here can be move-only (a `NoCopy` struct exists or a `<T: NoCopy>`
+    /// parameter is in scope).
+    pub(super) fn may_have_move_only(&self) -> bool {
+        self.holds_table.has_no_copy_structs || self.body.types.bounds.iter().any(|b| b.no_copy)
+    }
+
+    /// Whether the applied type `ty` meets the bounds of its struct or enum, including
+    /// implicit copy requirements on plain type parameters. `written` are its arguments as written.
     fn bounded(&mut self, bounded: bool, ty: Type, written: &[ast::TypeExpr]) -> bool {
-        if !bounded {
+        if written.is_empty() {
+            return true;
+        }
+        if !bounded && !self.holds_table.has_no_copy_structs && !self.has_no_copy_bounds {
             return true;
         }
         // In an alias body, a type that names a parameter waits for each use of the alias.
-        if self.body.alias.is_some() && ty.has_param() {
+        if self.body.types.alias.is_some() && ty.has_param() {
             return self
                 .make_check(UseCheck::Applied(ty), Span::new(0, 0))
                 .is_ok();
+        }
+        if !bounded && !self.may_have_move_only() {
+            return true;
         }
         (self.check_applied(ty, written.iter().map(|arg| arg.span).collect())).is_ok()
     }
@@ -3289,16 +3248,23 @@ impl Checker<'_> {
         // The parameters of a method's owner: its class's, or its `extend` block's.
         let owner_params = sig.type_params.len() - sig.own;
         let ret_shown = sig.ret_shown.clone();
-        let self_mut = sig.self_mut;
+        let self_mode = sig.self_mode;
+        let param_modes = sig.modes.clone();
         let mut fresh = Body {
-            owner: Some(Owner::Func(id)),
-            ret,
-            ret_shown,
-            self_type: owner.map_or(SelfType::Absent, SelfType::Known),
-            self_mut,
+            types: TypeScope {
+                self_type: owner.map_or(SelfType::Absent, SelfType::Known),
+                ..TypeScope::default()
+            },
+            state: BodyState {
+                owner: Some(Owner::Func(id)),
+                ret,
+                ret_shown,
+                self_mode,
+                ..BodyState::default()
+            },
             ..Body::default()
         };
-        fresh.assoc = self.assoc_scope(id, owner);
+        fresh.types.assoc = self.assoc_scope(id, owner);
         // The method's own bounds come after the places of its owner's parameters, which have none
         // when the class or enum is not bounded.
         let mut bounds = match sig.extension {
@@ -3307,13 +3273,13 @@ impl Checker<'_> {
         };
         bounds.resize(owner_params, Bounds::default());
         bounds.extend(sig.bounds.iter().cloned());
-        fresh.set_type_scope(&sig.type_params, bounds);
+        fresh.types.set_type_scope(&sig.type_params, bounds);
         let mut params = Vec::new();
         let (body, state) = self.with_body_table(fresh, |c| {
             // The signature's bounds name interfaces for this function. The bounds of a block's
             // parameters are named once, by the block (`record_block_bounds`).
-            for place in owner_params..c.body.bounds.len() {
-                for bound in c.body.bounds[place].list.clone() {
+            for place in owner_params..c.body.types.bounds.len() {
+                for bound in c.body.types.bounds[place].list.clone() {
                     c.record(Used::Interface(bound.interface), bound.at);
                 }
             }
@@ -3321,22 +3287,24 @@ impl Checker<'_> {
             for (interface, at) in anys {
                 c.record(Used::Interface(interface), at);
             }
-            c.body.scopes.push(FxHashMap::default());
+            c.body.state.scopes.push(FxHashMap::default());
             // `self` is a keyword, so it needs no binding: `ExprKind::SelfValue` reads local 0.
             // A `mut self` is a `mut` parameter in slot 0, so the mir gives it an out pointer.
             let receiver = owner.map(|ty| {
-                c.body.locals.push(tir::Local {
+                c.body.state.locals.push(tir::Local {
                     name: Some("self".into()),
                     ty,
-                    mutable: self_mut,
+                    mutable: self_mode.is_mut(),
                 });
                 tir::LocalId(0)
             });
             params = receiver
                 .into_iter()
                 .chain(f.params.iter().zip(param_types).map(|(p, ty)| {
-                    if p.mutable {
+                    if p.mode.is_mut() {
                         c.declare_mut_param(&p.name, ty)
+                    } else if p.mode.is_move() {
+                        c.declare(&p.name, ty, BindingKind::MoveParam, None)
                     } else {
                         c.declare(&p.name, ty, BindingKind::Param, None)
                     }
@@ -3350,7 +3318,7 @@ impl Checker<'_> {
             };
             c.show_value(&f.body, ret);
             if ret == Some(Type::UNIT) {
-                c.body.dropped = Some(f.body.span);
+                c.body.hints.flags.dropped = Some(f.body.span);
             }
             let mut body = c.block(&f.body, expected);
             if let (Some(Type::UNIT), Ok(checked)) = (ret, &body) {
@@ -3458,14 +3426,30 @@ impl Checker<'_> {
             }
             ret.and_then(|_| body.ok())
         });
-        let type_params = state.type_params.iter().map(Symbol::to_string).collect();
+        let type_params = state
+            .types
+            .type_params
+            .iter()
+            .map(Symbol::to_string)
+            .collect();
         let cover_header = (!prelude).then(|| {
             let raw = Span::new(f.span.start(), f.body.span.start());
             let trimmed = self.source.text(raw).trim_end().len();
             Span::new(raw.start(), raw.start() + trimmed)
         });
         let cover_body = (!prelude).then_some(f.body.span);
-        Some(tir::Function {
+        let body = body?;
+        let needs_move_check = self_mode.is_move()
+            || param_modes.iter().any(|m| m.is_move())
+            || self.holds_table.has_no_copy_structs
+            || state.types.bounds.iter().any(|b| b.no_copy)
+            || tir::block_has_move(&body);
+        let mut move_params = Vec::with_capacity(params.len());
+        if owner.is_some() {
+            move_params.push(self_mode.is_move());
+        }
+        move_params.extend(param_modes.iter().map(|m| m.is_move()));
+        let func = tir::Function {
             name,
             span: f.name.span,
             owner,
@@ -3481,26 +3465,32 @@ impl Checker<'_> {
             cover_body,
             params,
             ret: ret?,
-            locals: state.locals,
-            body: body?,
-        })
+            locals: state.state.locals,
+            body,
+            needs_move_check,
+            move_params,
+        };
+        if func.needs_move_check {
+            let saved_bounds = std::mem::replace(&mut self.body.types.bounds, state.types.bounds);
+            self.check_moves(id, &func, f, &param_modes, self_mode);
+            self.body.types.bounds = saved_bounds;
+        }
+        Some(func)
     }
 
     /// The bounds of the type parameters of the class or enum `owner`, a method's `self`; empty
     /// for a function, and when none is bounded.
     fn owner_bounds(&self, owner: Option<Type>) -> Vec<Bounds> {
         match owner.map(Type::kind) {
-            Some(TypeKind::Class(id, _)) => self.classes[id.0].bounds.clone(),
             Some(TypeKind::Struct(id, _)) => self.structs[id.0].bounds.clone(),
             Some(TypeKind::Enum(id, _)) => self.enums[id.0].bounds.clone(),
             _ => Vec::new(),
         }
     }
 
-    /// The classes and the structs, as candidates for a name.
+    /// The structs, as candidates for a name.
     fn class_names(&self) -> impl Iterator<Item = (&str, Definition)> {
-        let classes = (self.names.class_names()).map(|class| (class.as_str(), Definition::Class));
-        classes.chain((self.names.struct_names()).map(|s| (s.as_str(), Definition::Struct)))
+        (self.names.struct_names()).map(|s| (s.as_str(), Definition::Struct))
     }
 
     /// The variant `name`, at `span`, written without its enum: `None` when a binding or an item
@@ -3513,10 +3503,10 @@ impl Checker<'_> {
     ) -> Option<(Diagnostic, Option<(tir::EnumId, usize)>)> {
         let item = self
             .body
+            .state
             .scopes
             .iter()
             .any(|scope| scope.contains_key(&name))
-            || self.names.class(name).is_some()
             || self.names.struct_id(name).is_some()
             || self.names.function(name).is_some()
             || self.names.enum_id(name).is_some()
@@ -3545,7 +3535,7 @@ impl Checker<'_> {
             name: name.to_string(),
             enums,
             labelled,
-            in_constant: self.body.in_constant.is_some(),
+            in_constant: self.body.state.in_constant.is_some(),
             at: span,
         }
         .into();
@@ -3555,7 +3545,7 @@ impl Checker<'_> {
     /// Whether `at` starts the value of an unlabeled `break`. A fix that writes a name from `at`
     /// on, a parenthesized name's span included, must not write an open loop label there.
     pub(super) fn starts_break_value(&self, at: Span) -> bool {
-        self.body.break_start == Some(at.start())
+        self.body.hints.flags.break_start == Some(at.start())
     }
 
     /// Whether `name` is an open loop label. After an unlabeled `break`, the parser reads it as
@@ -3576,6 +3566,7 @@ impl Checker<'_> {
         let at_start = self.starts_break_value(span);
         let bindings = self
             .body
+            .state
             .scopes
             .iter()
             .flat_map(|scope| scope.keys())
@@ -3583,13 +3574,19 @@ impl Checker<'_> {
             .filter(|(binding, _)| !(at_start && self.is_open_label(binding)));
         let labels = self
             .open_labels()
-            .filter(|_| self.body.label_typo.is_some_and(|(at, _)| at == span))
+            .filter(|_| {
+                self.body
+                    .hints
+                    .flags
+                    .label_typo
+                    .is_some_and(|(at, _)| at == span)
+            })
             .map(|label| (label.name.as_str(), Definition::LoopLabel));
         let suggestion = suggestion(name.as_str(), bindings.chain(labels));
         let meant = (suggestion.as_ref())
             .filter(|found| found.kind == Definition::LoopLabel)
             .map(|found| found.name.clone());
-        let wrap = match (&meant, self.body.label_typo) {
+        let wrap = match (&meant, self.body.hints.flags.label_typo) {
             (Some(_), Some((_, start))) => self.wrap_break(span, start),
             _ => None,
         };
@@ -3662,7 +3659,6 @@ impl Checker<'_> {
     /// The declared name of a class or an enum.
     fn head(&self, head: Head) -> &'static str {
         match head {
-            Head::Class(id) => self.classes[id.0].name.name.as_str(),
             Head::Struct(id) => self.structs[id.0].name.name.as_str(),
             Head::Enum(id) => self.enums[id.0].name.name.as_str(),
             Head::Interface(id) => self.interfaces[id.0].name.name.as_str(),
@@ -3750,7 +3746,7 @@ pub(crate) fn built_in_type(name: &str) -> Option<Type> {
 /// Whether `name` is one of `lang.sisu`'s interfaces, which `Checker::language_interfaces` finds
 /// by name.
 fn is_language_interface(name: &str) -> bool {
-    matches!(name, "Display" | "Eq" | "Ord" | "AnyObject")
+    matches!(name, "Display" | "Eq" | "Ord" | "NoCopy")
 }
 
 /// Whether `name` is the second top-level item of its name that the program writes. `first` holds
@@ -3879,6 +3875,16 @@ pub(crate) fn prelude_function_names<'a>(
             _ => None,
         })
         .collect()
+}
+
+/// Whether `ty` is a plain reference to the name `NoCopy`.
+fn is_no_copy_name(ty: &ast::TypeExpr) -> bool {
+    ty.optional == 0 && matches!(&ty.kind, ast::TypeKind::Name(n) if n.as_str() == "NoCopy")
+}
+
+/// Whether any type parameter in `params` writes a `NoCopy` bound.
+fn type_params_have_no_copy(params: &[ast::TypeParam]) -> bool {
+    params.iter().any(|p| p.bounds.iter().any(is_no_copy_name))
 }
 
 /// `kind` is the second definition's; `first` is the earlier one.

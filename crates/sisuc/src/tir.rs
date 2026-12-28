@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ast::angled;
 use crate::graph::components;
@@ -20,9 +20,6 @@ pub(crate) struct LocalId(pub(crate) usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FuncId(pub(crate) usize);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ClassId(pub(crate) usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StructId(pub(crate) usize);
@@ -103,14 +100,14 @@ pub(crate) enum Inlining {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct InterfaceId(pub(crate) usize);
 
-/// The prelude's four language interfaces, which the compiler maps operators, `print` and
-/// interpolation to by name. Only the checker sets them.
+/// The prelude's four language interfaces, which the compiler maps operators, `print`,
+/// interpolation and move-only structs to by name. Only the checker sets them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LangInterfaces {
     pub(crate) display: InterfaceId,
     pub(crate) eq: InterfaceId,
     pub(crate) ord: InterfaceId,
-    pub(crate) any_object: InterfaceId,
+    pub(crate) no_copy: InterfaceId,
 }
 
 /// `==` and `!=` are `ExprKind::Equal`, comparisons are `ExprKind::Compare`.
@@ -194,7 +191,6 @@ impl MathOp {
 
 #[derive(Debug, Default)]
 pub(crate) struct Program {
-    pub(crate) classes: Vec<Class>,
     pub(crate) enums: Vec<Enum>,
     /// Indexed by `StructId`. The checker builds it, and `mono` copies it and lays it out again.
     pub(crate) structs: Vec<Struct>,
@@ -257,6 +253,19 @@ pub(crate) struct Interface {
     /// The interfaces it inherits, in the order of its list, each with its arguments over the
     /// interface's own parameters, `Self` first.
     pub(crate) inherits: Vec<(InterfaceId, TypeArgs)>,
+    /// Per requirement, which non-`self` parameters are `move` parameters.
+    pub(crate) move_params: Vec<Vec<bool>>,
+}
+
+impl Interface {
+    /// Whether parameter `arg` (0-based after `self`) of `method` is a `move` parameter.
+    pub(crate) fn is_move_param(&self, method: u32, arg: usize) -> bool {
+        self.move_params
+            .get(method as usize)
+            .and_then(|params| params.get(arg))
+            .copied()
+            .unwrap_or(false)
+    }
 }
 
 /// The place of a choice of an associated type: the interface, the index of the conformance among
@@ -279,6 +288,9 @@ pub(crate) struct Conformance {
     pub(crate) methods: Vec<FuncId>,
     pub(crate) assoc: Vec<Option<Type>>,
     pub(crate) bounds: Vec<Vec<ParamBound>>,
+    /// Per type parameter, whether the conformance allows a move-only argument (`NoCopy`).
+    /// Empty means every parameter requires a copyable type.
+    pub(crate) no_copy: Vec<bool>,
 }
 
 /// A bound of a type parameter of a conformance block: the interface and its arguments (without
@@ -366,37 +378,29 @@ impl Conformances {
     }
 }
 
-/// The class, struct or enum that `ty` is, if it is one.
+/// The struct or enum that `ty` is, if it is one.
 pub(crate) fn head_of(ty: Type) -> Option<Head> {
     match ty.kind() {
-        TypeKind::Class(id, _) => Some(Head::Class(id)),
         TypeKind::Struct(id, _) => Some(Head::Struct(id)),
         TypeKind::Enum(id, _) => Some(Head::Enum(id)),
         _ => None,
     }
 }
 
-/// How many classes, enums and functions (methods too) come first in their lists.
+/// How many structs, enums and functions (methods too) come first in their lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ItemCounts {
-    pub(crate) classes: usize,
+    pub(crate) structs: usize,
     pub(crate) enums: usize,
     pub(crate) funcs: usize,
 }
 
-#[derive(Debug)]
-pub(crate) struct Class {
-    pub(crate) name: String,
-    /// Where the declaration names the class. An instance of a generic class has the span of its
-    /// declaration.
-    pub(crate) span: Span,
-    /// The names of its type parameters, in order; empty when it is not generic.
-    pub(crate) type_params: Vec<String>,
-    pub(crate) fields: Vec<Field>,
-}
-
 /// A struct: its fields, held inline, with no tag.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool tracks one independent layout or ownership property"
+)]
 pub(crate) struct Struct {
     pub(crate) name: String,
     /// Where the declaration names the struct. An instance of a generic struct has the span of
@@ -416,6 +420,9 @@ pub(crate) struct Struct {
     pub(crate) cycle: Option<usize>,
     /// The reach flag of the struct's component, by the rule of `Enum::reaches`.
     pub(crate) reaches: bool,
+    /// Whether the struct declares `NoCopy` or transitively holds a move-only value
+    /// (`layout_types`).
+    pub(crate) move_only: bool,
 }
 
 impl Struct {
@@ -429,6 +436,10 @@ impl Struct {
 
 /// An enum: a tag and its variant's payload, held inline.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool tracks one independent layout or ownership property"
+)]
 pub(crate) struct Enum {
     pub(crate) name: String,
     /// Where the declaration names the enum. An instance of a generic enum has the span of its
@@ -451,6 +462,8 @@ pub(crate) struct Enum {
     /// flag, the source fixes the number of frames that a drop opens. With a set flag, a drop
     /// may reach a class or an array, and so start a chain of drops.
     pub(crate) reaches: bool,
+    /// Whether the enum transitively holds a move-only value (`layout_types`).
+    pub(crate) move_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -496,13 +509,6 @@ pub(crate) enum Rank {
     Never,
 }
 
-#[derive(Debug)]
-pub(crate) struct Field {
-    pub(crate) name: String,
-    pub(crate) ty: Type,
-    pub(crate) mutable: bool,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
     pub(crate) name: String,
@@ -534,6 +540,17 @@ pub(crate) struct Function {
     pub(crate) ret: Type,
     pub(crate) locals: Vec<Local>,
     pub(crate) body: Block,
+    /// Whether `check::moves` must run on this function.
+    pub(crate) needs_move_check: bool,
+    /// Per parameter in `params`, whether it is a `move` parameter (or `move self` at slot 0).
+    pub(crate) move_params: Vec<bool>,
+}
+
+impl Function {
+    /// Whether parameter `index` (0-based in `params`) is a `move` parameter.
+    pub(crate) fn is_move_param(&self, index: usize) -> bool {
+        self.move_params.get(index).copied().unwrap_or(false)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -563,13 +580,25 @@ pub(crate) enum Stmt {
     Assign {
         place: Place,
         value: Expr,
+        span: Span,
+        cover: Option<Box<BranchCover>>,
     },
     Append {
         place: Place,
         value: Expr,
+        cover: Option<Box<BranchCover>>,
     },
     Push {
         place: Place,
+        value: Expr,
+        span: Span,
+        cover: Option<Box<BranchCover>>,
+    },
+    /// `place op= value` where `place` contains a `Some` step: reads the old value after the
+    /// first `?.` test, evaluates `value`, re-tests each `?.`, and runs `op` only when present.
+    Compound {
+        place: Place,
+        op: BinaryOp,
         value: Expr,
         span: Span,
         cover: Option<Box<BranchCover>>,
@@ -582,6 +611,15 @@ pub(crate) enum Stmt {
         test: LetElseTest,
         else_block: Block,
         cover: Option<Box<BranchCover>>,
+    },
+    /// `for item in iterable { body }` over an array, preserved so `check::moves` and MIR see the
+    /// iterable place directly.
+    ForArray {
+        item: LocalId,
+        iterable: Expr,
+        body: Block,
+        span: Span,
+        cover: Option<Box<LoopCover>>,
     },
     Expr(Expr),
 }
@@ -603,11 +641,6 @@ pub(crate) enum LetElseTest {
 #[derive(Clone, Debug)]
 pub(crate) enum Place {
     Local(LocalId),
-    /// Field `index` of the class `base` has.
-    Field {
-        base: Expr,
-        index: usize,
-    },
     /// Element `index` of the array in the place `base`.
     Index {
         base: Box<Place>,
@@ -618,8 +651,8 @@ pub(crate) enum Place {
         base: Box<Place>,
         index: usize,
     },
-    /// The value inside the optional that the place `base` stores: a `push` to it goes there
-    /// when it holds one, and does nothing when it does not. Only a `Push` has one.
+    /// The value inside the optional that the place `base` stores: a write, compound write, or
+    /// `push` goes there when it holds one, and does nothing when it does not.
     Some(Box<Place>),
 }
 
@@ -634,29 +667,34 @@ pub(crate) struct Expr {
     /// can exit when it could not before, or the reverse, sets it again with
     /// `Expr::refresh_exits`. A swap for `Wrap` or `ToAny` of the same child keeps the flag.
     exits: bool,
+    /// Whether a `Move` or `move self` call sits anywhere inside.
+    has_move: bool,
 }
 
 impl Expr {
     /// The expression of `kind`. Its cost is the number of its direct children.
     pub(crate) fn new(kind: ExprKind, ty: Type, span: Span) -> Self {
         let exits = kind.exits();
+        let has_move = kind.has_move();
         Self {
             kind,
             ty,
             span,
             exits,
+            has_move,
         }
     }
 
     /// A `None` of `ty` at `span` that keeps the place of a value checked out of the tree, with
     /// the exit flag of that value. Its parents then see a jump in the value before it goes back
     /// (see `check::join::put_back`).
-    pub(crate) fn placeholder(ty: Type, span: Span, exits: bool) -> Self {
+    pub(crate) fn placeholder(ty: Type, span: Span, exits: bool, has_move: bool) -> Self {
         Self {
             kind: ExprKind::None,
             ty,
             span,
             exits,
+            has_move,
         }
     }
 
@@ -667,9 +705,20 @@ impl Expr {
         self.exits
     }
 
+    /// Whether a `Move` or `move self` call sits anywhere inside.
+    pub(crate) fn has_move(&self) -> bool {
+        self.has_move
+    }
+
+    /// Marks this expression as containing a `move self` call.
+    pub(crate) fn mark_has_move(&mut self) {
+        self.has_move = true;
+    }
+
     /// Sets the flag again from the direct children, after code changed them in place.
     pub(crate) fn refresh_exits(&mut self) {
         self.exits = self.kind.exits();
+        self.has_move = self.kind.has_move();
     }
 }
 
@@ -696,6 +745,7 @@ impl Clone for Expr {
             ty: self.ty,
             span: self.span,
             exits: self.exits,
+            has_move: self.has_move,
         }
     }
 }
@@ -823,6 +873,14 @@ pub(crate) enum AssertKind {
     },
 }
 
+/// How `DynCall` passes each argument through an `any` table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DynArgMode {
+    Owned,
+    MoveOnlyRead,
+    Mut,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum ExprKind {
     Int(i128),
@@ -855,20 +913,11 @@ pub(crate) enum ExprKind {
         types: TypeArgs,
         args: Vec<Expr>,
     },
-    New {
-        class: ClassId,
-        args: Vec<Expr>,
-    },
     /// The variant `variant` of the enum `id`, holding `args` in declaration order.
     Variant {
         id: EnumId,
         variant: usize,
         args: Vec<Expr>,
-    },
-    /// Field `index` of the class `base` has.
-    Field {
-        base: Box<Expr>,
-        index: usize,
     },
     /// A value of the struct `id`, holding `args` in declaration order.
     Struct {
@@ -887,14 +936,14 @@ pub(crate) enum ExprKind {
     ToAny(Box<Expr>),
     /// A call through the table of the receiver, an `any` value that `args` hold first, of the
     /// requirement `method` of `interface` with the arguments `iargs`. `mono` makes it from an
-    /// `InterfaceCall` whose receiver is an `any` value. `muts` says, for each of `args`, whether
-    /// it is the temporary of a `mut` argument of the `MutCall` around the call.
+    /// `InterfaceCall` whose receiver is an `any` value. `modes` says, for each of `args`, how
+    /// the call passes it.
     DynCall {
         interface: InterfaceId,
         iargs: TypeArgs,
         method: u32,
         args: Vec<Expr>,
-        muts: Vec<bool>,
+        modes: Vec<DynArgMode>,
     },
     /// `u8(e)`, `i64(e)`, `char(e)` or `T(wrapping: e)`: `e` converted to the node's own type, a
     /// `u8?` or a `char?` for a conversion that can fail. `wrapping` keeps the low bits between
@@ -972,6 +1021,10 @@ pub(crate) enum ExprKind {
         op: UnaryOp,
         operand: Box<Expr>,
     },
+    /// `move operand`.
+    Move {
+        operand: Box<Expr>,
+    },
     Binary {
         op: BinaryOp,
         lhs: Box<Expr>,
@@ -999,11 +1052,6 @@ pub(crate) enum ExprKind {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
-    /// `lhs is rhs`.
-    Is {
-        lhs: Box<Expr>,
-        rhs: Box<Expr>,
-    },
     If {
         cond: Box<Expr>,
         then_block: Block,
@@ -1012,6 +1060,7 @@ pub(crate) enum ExprKind {
     },
     /// `if let bind = scrutinee { then } else { else }`; `bind` is in scope in `then_block`.
     IfSome {
+        origin: Box<IfSomeOrigin>,
         bind: LocalId,
         scrutinee: Box<Expr>,
         then_block: Block,
@@ -1045,26 +1094,69 @@ pub(crate) enum ExprKind {
     },
     Return(Option<Box<Expr>>),
     Block(Block),
-    /// A call with `mut` arguments (ADR 0043). The block around it binds, in hidden `let`s, the
-    /// values of step 1. `muts` are the copy-ins, in argument order; `call` reads each temp at
-    /// its `mut` position; `back` stores each temp back, in argument order.
+    /// `place.pop()`: removes and returns the last element of an array place as `T?`, or `None`.
+    Pop {
+        place: Box<Place>,
+        span: Span,
+    },
+    /// A call with `mut` arguments (ADR 0043).
+    /// The block around it binds, in hidden `let`s, the values of step 1.
+    /// `muts` are the copy-ins, in argument order; `call` reads each temp at its `mut` position.
+    /// `back` stores each temp back, in argument order.
+    /// `apart` holds one entry per pair of marked parts on the same root that need a test.
     MutCall {
         call: Box<Expr>,
         muts: Vec<MutArg>,
         /// One statement per part, in the order of `muts`.
-        back: Block,
+        /// Boxed to keep `tir::Expr` under clippy's `result_large_err` limit.
+        back: Box<Block>,
+        /// Each entry names its two `muts` indices and the index operand pairs to compare.
+        apart: Vec<ApartTest>,
+        /// Set for a `?.` `mut self` call on an optional receiver place.
+        safe: Option<Box<SafeReceiver>>,
     },
+}
+
+/// Where an `ExprKind::IfSome` came from, so `check::moves` can apply the right rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IfSomeOrigin {
+    IfLet,
+    Coalesce,
+    SafeAccess { source: Span },
+}
+
+/// The optional receiver and deferred arguments of a `?.` `mut self` call.
+#[derive(Clone, Debug)]
+pub(crate) struct SafeReceiver {
+    /// The optional receiver place, containing at least one `Place::Some`.
+    pub(crate) place: Place,
+    /// Argument and sibling `mut` operands that run only after the first `?.` test succeeds.
+    pub(crate) lets: Block,
+    /// The local holding the copied receiver when `mono::plain_receiver` removes `muts[0]`.
+    pub(crate) plain: Option<LocalId>,
+}
+
+/// One run-time index test between the `mut` parts at `first` and `second` in `MutCall::muts`.
+#[derive(Clone, Debug)]
+pub(crate) struct ApartTest {
+    pub(crate) first: usize,
+    pub(crate) second: usize,
+    pub(crate) pairs: Vec<(Expr, Expr)>,
 }
 
 /// The copy-in of one `mut` argument of a `MutCall`.
 #[derive(Clone, Debug)]
 pub(crate) struct MutArg {
-    /// The class objects along the place, read and kept at the copy-in, in path order.
-    pub(crate) keep: Vec<(LocalId, Expr)>,
+    /// Setup statements for this argument's base and indexes when kept in call order.
+    pub(crate) setup: Vec<Stmt>,
     /// The value during the call.
     pub(crate) temp: LocalId,
     /// The place's value, read from the last kept object, or from the root.
     pub(crate) read: Expr,
+    /// Whether lowering may take the value out of its place with no count.
+    pub(crate) take: bool,
+    /// The span of the `mut` argument as written (including `mut`), for diagnostics.
+    pub(crate) span: Span,
 }
 
 /// One arm of a `Match`. `bindings` holds each local its pattern binds, once, which every
@@ -1129,11 +1221,7 @@ impl Type {
         match self.kind() {
             // An `any` is counted through its data pointer, an object or a box. A variable may be
             // counted: the checker asks before `write_back` puts its type in its place.
-            TypeKind::String
-            | TypeKind::Class(..)
-            | TypeKind::Array(_)
-            | TypeKind::Any(..)
-            | TypeKind::Infer(_) => true,
+            TypeKind::String | TypeKind::Array(_) | TypeKind::Any(..) | TypeKind::Infer(_) => true,
             TypeKind::Enum(id, _) => enums[id.0].counted,
             TypeKind::Struct(id, _) => structs[id.0].counted,
             TypeKind::Optional(_) => self.without_optionals().is_counted(enums, structs),
@@ -1173,6 +1261,19 @@ impl Type {
             _ => None,
         }
     }
+}
+
+/// Whether `block` contains any `ExprKind::Move` node anywhere inside it.
+pub(crate) fn block_has_move(block: &Block) -> bool {
+    let mut found = false;
+    block.visit_nodes(&mut |node| {
+        if let Node::Expr(e) = node
+            && matches!(e.kind, ExprKind::Move { .. })
+        {
+            found = true;
+        }
+    });
+    found
 }
 
 /// A type that a field holds inline: an enum or a struct, a node of the holds-inline graph.
@@ -1319,6 +1420,62 @@ pub(crate) fn layout_types(enums: &mut [Enum], structs: &mut [Struct]) {
     for (s, info) in structs.iter_mut().enumerate() {
         info.reaches = reaches[component[count + s]];
     }
+    propagate_move_only(enums, structs, &[]);
+}
+
+/// Propagates `move_only` backward from every struct and enum (plus `extra` `(holder, held)`
+/// edges from generic type arguments).
+pub(crate) fn propagate_move_only(
+    enums: &mut [Enum],
+    structs: &mut [Struct],
+    extra: &[(usize, usize)],
+) {
+    let count = enums.len();
+    let nodes = count + structs.len();
+    let mut holders = vec![Vec::new(); nodes];
+    let mut seen = FxHashSet::default();
+    let mut stack = Vec::new();
+    for node in 0..nodes {
+        for p in node_fields(enums, structs, node) {
+            p.ty.for_each_value_holder(&mut seen, &mut stack, |head| match head {
+                Head::Enum(id) => holders[id.0].push(node),
+                Head::Struct(id) => holders[count + id.0].push(node),
+                Head::Interface(_) | Head::Assoc(..) => {}
+            });
+        }
+    }
+    for &(holder, held) in extra {
+        holders[held].push(holder);
+    }
+    let mut move_only = vec![false; nodes];
+    let mut work = Vec::new();
+    for (e, info) in enums.iter().enumerate() {
+        if info.move_only {
+            move_only[e] = true;
+            work.push(e);
+        }
+    }
+    for (s, info) in structs.iter().enumerate() {
+        if info.move_only {
+            let node = count + s;
+            move_only[node] = true;
+            work.push(node);
+        }
+    }
+    while let Some(held) = work.pop() {
+        for &holder in &holders[held] {
+            if !move_only[holder] {
+                move_only[holder] = true;
+                work.push(holder);
+            }
+        }
+    }
+    for (e, info) in enums.iter_mut().enumerate() {
+        info.move_only = move_only[e];
+    }
+    for (s, info) in structs.iter_mut().enumerate() {
+        info.move_only = move_only[count + s];
+    }
 }
 
 /// The nodes that node `node` of the holds-inline graph (`Inline::node`) holds inline: each
@@ -1349,6 +1506,10 @@ fn node_fields<'a>(
 impl ExprKind {
     /// Whether a `Return`, `Break` or `Continue` sits anywhere inside, from the flags of the
     /// direct children.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over every `ExprKind` variant"
+    )]
     fn exits(&self) -> bool {
         match self {
             ExprKind::Int(_)
@@ -1364,7 +1525,6 @@ impl ExprKind {
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
-            | ExprKind::New { args, .. }
             | ExprKind::Struct { args, .. }
             | ExprKind::Variant { args, .. } => args.iter().any(Expr::exits),
             ExprKind::Compare { operands, .. }
@@ -1373,8 +1533,7 @@ impl ExprKind {
             | ExprKind::Interpolate {
                 parts: operands, ..
             } => operands.iter().any(Expr::exits),
-            ExprKind::Field { base: operand, .. }
-            | ExprKind::StructField { base: operand, .. }
+            ExprKind::StructField { base: operand, .. }
             | ExprKind::Len(operand)
             | ExprKind::Chars(operand)
             | ExprKind::Bytes(operand)
@@ -1387,7 +1546,9 @@ impl ExprKind {
             | ExprKind::Dbg { operand, .. }
             // A panic ends the process, so nothing before it needs binding for a release.
             | ExprKind::Panic(operand)
-            | ExprKind::Unary { operand, .. } => operand.exits(),
+            | ExprKind::Unary { operand, .. }
+            | ExprKind::Move { operand } => operand.exits(),
+            ExprKind::Pop { place, .. } => place.exits(),
             ExprKind::Assert { kind, message, .. } => {
                 let cond_exits = match kind {
                     AssertKind::Bool(cond) => cond.exits(),
@@ -1398,7 +1559,6 @@ impl ExprKind {
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
-            | ExprKind::Is { lhs, rhs }
             | ExprKind::ArrayFill {
                 value: lhs,
                 len: rhs,
@@ -1439,24 +1599,196 @@ impl ExprKind {
                 base, start, end, ..
             } => base.exits() || start.iter().chain(end).any(|bound| bound.exits()),
             ExprKind::Loop { body: block, .. } | ExprKind::Block(block) => block.exits(),
-            ExprKind::MutCall { call, muts, back } => {
+            ExprKind::MutCall {
+                call,
+                muts,
+                back,
+                apart,
+                safe,
+            } => {
+                if let Some(safe) = safe {
+                    return safe.place.exits();
+                }
                 call.exits()
                     || back.exits()
                     || muts.iter().any(|m| {
-                        m.read.exits() || m.keep.iter().any(|(_, object)| object.exits())
+                        m.setup.iter().any(Stmt::exits) || m.read.exits()
                     })
+                    || apart
+                        .iter()
+                        .flat_map(|test| &test.pairs)
+                        .any(|(a, b)| a.exits() || b.exits())
+            }
+        }
+    }
+
+    /// Whether a `Move` or `move self` call sits anywhere inside, from the flags of direct
+    /// children.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over every `ExprKind` variant"
+    )]
+    fn has_move(&self) -> bool {
+        match self {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::None
+            | ExprKind::Unit
+            | ExprKind::ReadLine
+            | ExprKind::Local(_)
+            | ExprKind::Continue { .. } => false,
+            ExprKind::Move { .. } => true,
+            ExprKind::Break { value, .. } | ExprKind::Return(value) => {
+                value.as_ref().is_some_and(|v| v.has_move)
+            }
+            ExprKind::Call { args, .. }
+            | ExprKind::InterfaceCall { args, .. }
+            | ExprKind::DynCall { args, .. }
+            | ExprKind::Struct { args, .. }
+            | ExprKind::Variant { args, .. } => args.iter().any(Expr::has_move),
+            ExprKind::Compare { operands, .. }
+            | ExprKind::Math { operands, .. }
+            | ExprKind::ArrayLit(operands)
+            | ExprKind::Interpolate {
+                parts: operands, ..
+            } => operands.iter().any(Expr::has_move),
+            ExprKind::StructField { base: operand, .. }
+            | ExprKind::Len(operand)
+            | ExprKind::Chars(operand)
+            | ExprKind::Bytes(operand)
+            | ExprKind::Words(operand)
+            | ExprKind::FromChars(operand)
+            | ExprKind::Wrap(operand)
+            | ExprKind::ToAny(operand)
+            | ExprKind::Convert { operand, .. }
+            | ExprKind::Print { operand, .. }
+            | ExprKind::Dbg { operand, .. }
+            | ExprKind::Panic(operand)
+            | ExprKind::Unary { operand, .. } => operand.has_move,
+            ExprKind::Assert { kind, message, .. } => {
+                let cond = match kind {
+                    AssertKind::Bool(cond) => cond.has_move,
+                    AssertKind::Compare { lhs, rhs, .. } => lhs.has_move || rhs.has_move,
+                };
+                cond || message.as_ref().is_some_and(|m| m.has_move)
+            }
+            ExprKind::Pop { place, .. } => place_has_move(place),
+            ExprKind::Binary { lhs, rhs, .. }
+            | ExprKind::Concat { lhs, rhs }
+            | ExprKind::Equal { lhs, rhs, .. }
+            | ExprKind::ArrayFill {
+                value: lhs,
+                len: rhs,
+            }
+            | ExprKind::Index {
+                base: lhs,
+                index: rhs,
+            } => lhs.has_move || rhs.has_move,
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+                ..
+            } => {
+                cond.has_move
+                    || block_has_move_flag(then_block)
+                    || else_block.as_deref().is_some_and(block_has_move_flag)
+            }
+            ExprKind::IfSome {
+                scrutinee,
+                then_block,
+                else_block,
+                ..
+            } => {
+                scrutinee.has_move
+                    || block_has_move_flag(then_block)
+                    || else_block.as_deref().is_some_and(block_has_move_flag)
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                scrutinee.has_move
+                    || arms.iter().any(|arm| {
+                        arm.guard.as_ref().is_some_and(|g| g.has_move)
+                            || block_has_move_flag(&arm.body)
+                    })
+            }
+            ExprKind::Slice {
+                base, start, end, ..
+            } => base.has_move || start.iter().chain(end).any(|bound| bound.has_move),
+            ExprKind::Loop { body: block, .. } | ExprKind::Block(block) => {
+                block_has_move_flag(block)
+            }
+            ExprKind::MutCall {
+                call,
+                muts,
+                back,
+                apart,
+                safe,
+            } => {
+                safe.as_ref()
+                    .is_some_and(|s| place_has_move(&s.place) || block_has_move_flag(&s.lets))
+                    || call.has_move
+                    || block_has_move_flag(back)
+                    || muts
+                        .iter()
+                        .any(|m| m.setup.iter().any(stmt_has_move) || m.read.has_move)
+                    || apart
+                        .iter()
+                        .flat_map(|test| &test.pairs)
+                        .any(|(a, b)| a.has_move || b.has_move)
             }
         }
     }
 }
 
+fn block_has_move_flag(block: &Block) -> bool {
+    block.stmts.iter().any(stmt_has_move) || block.value.as_ref().is_some_and(|v| v.has_move)
+}
+
+pub(crate) fn stmt_has_move(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.has_move,
+        Stmt::Assign { place, value, .. }
+        | Stmt::Append { place, value, .. }
+        | Stmt::Push { place, value, .. }
+        | Stmt::Compound { place, value, .. } => place_has_move(place) || value.has_move,
+        Stmt::LetElse {
+            scrutinee,
+            else_block,
+            ..
+        } => scrutinee.has_move || block_has_move_flag(else_block),
+        Stmt::ForArray { iterable, body, .. } => iterable.has_move || block_has_move_flag(body),
+    }
+}
+
+fn place_has_move(place: &Place) -> bool {
+    match place {
+        Place::Local(_) => false,
+        Place::Index { base, index } => place_has_move(base) || index.has_move,
+        Place::StructField { base, .. } | Place::Some(base) => place_has_move(base),
+    }
+}
+
 impl Expr {
     /// Calls `f` on each expression directly inside this one, through its blocks and places.
+    pub(crate) fn each_child_mut(&mut self, f: &mut impl FnMut(&mut Expr)) {
+        self.each_child_with_mut(&mut ChildMut::Expr(f));
+    }
+
+    /// Calls `f` on every statement nested anywhere inside this expression.
+    pub(crate) fn each_stmt_mut(&mut self, f: &mut impl FnMut(&mut Stmt)) {
+        self.each_child_with_mut(&mut ChildMut::Stmt(f));
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per node kind, so the walk reads in one place"
     )]
-    pub(crate) fn each_child_mut(&mut self, f: &mut impl FnMut(&mut Expr)) {
+    fn each_child_with_mut(&mut self, mode: &mut ChildMut<'_>) {
         match &mut self.kind {
             ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -1473,15 +1805,17 @@ impl Expr {
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
-            | ExprKind::New { args, .. }
             | ExprKind::Struct { args, .. }
             | ExprKind::Variant { args, .. }
             | ExprKind::Compare { operands: args, .. }
             | ExprKind::Math { operands: args, .. }
             | ExprKind::ArrayLit(args)
-            | ExprKind::Interpolate { parts: args, .. } => args.iter_mut().for_each(f),
-            ExprKind::Field { base: operand, .. }
-            | ExprKind::StructField { base: operand, .. }
+            | ExprKind::Interpolate { parts: args, .. } => {
+                for e in args.iter_mut() {
+                    mode.visit_expr(e);
+                }
+            }
+            ExprKind::StructField { base: operand, .. }
             | ExprKind::Len(operand)
             | ExprKind::Chars(operand)
             | ExprKind::Bytes(operand)
@@ -1494,27 +1828,28 @@ impl Expr {
             | ExprKind::Dbg { operand, .. }
             | ExprKind::Panic(operand)
             | ExprKind::Unary { operand, .. }
+            | ExprKind::Move { operand }
             | ExprKind::Break {
                 value: Some(operand),
                 ..
             }
-            | ExprKind::Return(Some(operand)) => f(operand),
+            | ExprKind::Return(Some(operand)) => mode.visit_expr(operand),
+            ExprKind::Pop { place, .. } => place.each_expr_mut(&mut |e| mode.visit_expr(e)),
             ExprKind::Assert { kind, message, .. } => {
                 match kind {
-                    AssertKind::Bool(cond) => f(cond),
+                    AssertKind::Bool(cond) => mode.visit_expr(cond),
                     AssertKind::Compare { lhs, rhs, .. } => {
-                        f(lhs);
-                        f(rhs);
+                        mode.visit_expr(lhs);
+                        mode.visit_expr(rhs);
                     }
                 }
                 if let Some(message) = message {
-                    f(message);
+                    mode.visit_expr(message);
                 }
             }
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
-            | ExprKind::Is { lhs, rhs }
             | ExprKind::ArrayFill {
                 value: lhs,
                 len: rhs,
@@ -1523,8 +1858,8 @@ impl Expr {
                 base: lhs,
                 index: rhs,
             } => {
-                f(lhs);
-                f(rhs);
+                mode.visit_expr(lhs);
+                mode.visit_expr(rhs);
             }
             ExprKind::If {
                 cond: scrutinee,
@@ -1538,55 +1873,146 @@ impl Expr {
                 else_block,
                 ..
             } => {
-                f(scrutinee);
-                then_block.each_expr_mut(f);
+                mode.visit_expr(scrutinee);
+                mode.visit_block(then_block);
                 if let Some(block) = else_block {
-                    block.each_expr_mut(f);
+                    mode.visit_block(block);
                 }
             }
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
-                f(scrutinee);
+                mode.visit_expr(scrutinee);
                 for arm in arms {
                     if let Some(guard) = &mut arm.guard {
-                        f(guard);
+                        mode.visit_expr(guard);
                     }
-                    arm.body.each_expr_mut(f);
+                    mode.visit_block(&mut arm.body);
                 }
             }
             ExprKind::Slice {
                 base, start, end, ..
             } => {
-                f(base);
+                mode.visit_expr(base);
                 for bound in start.iter_mut().chain(end) {
-                    f(bound);
+                    mode.visit_expr(bound);
                 }
             }
-            ExprKind::Loop { body: block, .. } | ExprKind::Block(block) => block.each_expr_mut(f),
-            ExprKind::MutCall { call, muts, back } => {
-                for m in muts {
-                    for (_, object) in &mut m.keep {
-                        f(object);
-                    }
-                    f(&mut m.read);
+            ExprKind::Loop { body: block, .. } | ExprKind::Block(block) => mode.visit_block(block),
+            ExprKind::MutCall {
+                call,
+                muts,
+                back,
+                apart,
+                safe,
+            } => {
+                if let Some(safe) = safe {
+                    safe.place.each_expr_mut(&mut |expr| mode.visit_expr(expr));
+                    mode.visit_block(&mut safe.lets);
                 }
-                f(call);
-                back.each_expr_mut(f);
+                for m in muts {
+                    for stmt in &mut m.setup {
+                        match stmt {
+                            Stmt::Let { init: e, .. } | Stmt::Expr(e) => mode.visit_expr(e),
+                            Stmt::Assign { place, value, .. }
+                            | Stmt::Append { place, value, .. }
+                            | Stmt::Push { place, value, .. }
+                            | Stmt::Compound { place, value, .. } => {
+                                place.each_expr_mut(&mut |e| mode.visit_expr(e));
+                                mode.visit_expr(value);
+                            }
+                            Stmt::LetElse {
+                                scrutinee,
+                                else_block,
+                                ..
+                            } => {
+                                mode.visit_expr(scrutinee);
+                                mode.visit_block(else_block);
+                            }
+                            Stmt::ForArray { iterable, body, .. } => {
+                                mode.visit_expr(iterable);
+                                mode.visit_block(body);
+                            }
+                        }
+                    }
+                    mode.visit_expr(&mut m.read);
+                }
+                for test in apart {
+                    for (lhs, rhs) in &mut test.pairs {
+                        mode.visit_expr(lhs);
+                        mode.visit_expr(rhs);
+                    }
+                }
+                mode.visit_expr(call);
+                mode.visit_block(back);
             }
         }
     }
 }
 
+enum ChildMut<'a> {
+    Expr(&'a mut dyn FnMut(&mut Expr)),
+    Stmt(&'a mut dyn FnMut(&mut Stmt)),
+}
+
+impl ChildMut<'_> {
+    fn visit_expr(&mut self, e: &mut Expr) {
+        match self {
+            ChildMut::Expr(f) => f(e),
+            ChildMut::Stmt(f) => e.each_stmt_mut(f),
+        }
+    }
+
+    fn visit_block(&mut self, block: &mut Block) {
+        match self {
+            ChildMut::Expr(f) => block.each_expr_mut(f),
+            ChildMut::Stmt(f) => block.each_stmt_mut(f),
+        }
+    }
+}
+
 impl Block {
+    /// Calls `f` on every statement in this block and in nested blocks or expressions.
+    pub(crate) fn each_stmt_mut(&mut self, f: &mut impl FnMut(&mut Stmt)) {
+        for stmt in &mut self.stmts {
+            f(stmt);
+            match stmt {
+                Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.each_stmt_mut(f),
+                Stmt::Assign { place, value, .. }
+                | Stmt::Append { place, value, .. }
+                | Stmt::Push { place, value, .. }
+                | Stmt::Compound { place, value, .. } => {
+                    place.each_expr_mut(&mut |e| e.each_stmt_mut(f));
+                    value.each_stmt_mut(f);
+                }
+                Stmt::LetElse {
+                    scrutinee,
+                    else_block,
+                    ..
+                } => {
+                    scrutinee.each_stmt_mut(f);
+                    else_block.each_stmt_mut(f);
+                }
+                Stmt::ForArray { iterable, body, .. } => {
+                    iterable.each_stmt_mut(f);
+                    body.each_stmt_mut(f);
+                }
+            }
+        }
+        if let Some(value) = &mut self.value {
+            value.each_stmt_mut(f);
+        }
+    }
+
     /// Calls `f` on each expression directly in the block's statements, places and value.
     pub(crate) fn each_expr_mut(&mut self, f: &mut impl FnMut(&mut Expr)) {
         for stmt in &mut self.stmts {
             match stmt {
                 Stmt::Let { init: e, .. } | Stmt::Expr(e) => f(e),
-                Stmt::Assign { place, value }
-                | Stmt::Append { place, value }
-                | Stmt::Push { place, value, .. } => {
+                Stmt::Assign { place, value, .. }
+                | Stmt::Append { place, value, .. }
+                | Stmt::Push { place, value, .. }
+                | Stmt::Compound { place, value, .. } => {
                     place.each_expr_mut(f);
                     f(value);
                 }
@@ -1598,6 +2024,10 @@ impl Block {
                     f(scrutinee);
                     else_block.each_expr_mut(f);
                 }
+                Stmt::ForArray { iterable, body, .. } => {
+                    f(iterable);
+                    body.each_expr_mut(f);
+                }
             }
         }
         if let Some(value) = &mut self.value {
@@ -1607,10 +2037,9 @@ impl Block {
 }
 
 impl Place {
-    fn each_expr_mut(&mut self, f: &mut impl FnMut(&mut Expr)) {
+    pub(crate) fn each_expr_mut(&mut self, f: &mut impl FnMut(&mut Expr)) {
         match self {
             Place::Local(_) => {}
-            Place::Field { base, .. } => f(base),
             Place::Index { base, index } => {
                 base.each_expr_mut(f);
                 f(index);
@@ -1672,7 +2101,12 @@ impl Expr {
             ExprKind::Loop { body: block, .. } | ExprKind::Block(block) => {
                 block.each_block_type_mut(f);
             }
-            ExprKind::MutCall { back, .. } => back.each_block_type_mut(f),
+            ExprKind::MutCall { back, safe, .. } => {
+                if let Some(safe) = safe {
+                    safe.lets.each_block_type_mut(f);
+                }
+                back.each_block_type_mut(f);
+            }
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
@@ -1681,9 +2115,7 @@ impl Expr {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
-            | ExprKind::New { .. }
             | ExprKind::Variant { .. }
-            | ExprKind::Field { .. }
             | ExprKind::Struct { .. }
             | ExprKind::StructField { .. }
             | ExprKind::Wrap(_)
@@ -1705,12 +2137,13 @@ impl Expr {
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
+            | ExprKind::Move { .. }
+            | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Interpolate { .. }
             | ExprKind::Concat { .. }
             | ExprKind::Compare { .. }
             | ExprKind::Equal { .. }
-            | ExprKind::Is { .. }
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_) => {}
@@ -1725,8 +2158,15 @@ impl Block {
     fn each_block_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
         f(&mut self.ty);
         for stmt in &mut self.stmts {
-            if let Stmt::LetElse { else_block, .. } = stmt {
-                else_block.each_block_type_mut(f);
+            match stmt {
+                Stmt::LetElse { else_block, .. } => else_block.each_block_type_mut(f),
+                Stmt::ForArray { body, .. } => body.each_block_type_mut(f),
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Append { .. }
+                | Stmt::Push { .. }
+                | Stmt::Compound { .. }
+                | Stmt::Expr(_) => {}
             }
         }
     }
@@ -1762,14 +2202,16 @@ impl Stmt {
     fn exits(&self) -> bool {
         match self {
             Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.exits(),
-            Stmt::Assign { place, value }
-            | Stmt::Append { place, value }
-            | Stmt::Push { place, value, .. } => place.exits() || value.exits(),
+            Stmt::Assign { place, value, .. }
+            | Stmt::Append { place, value, .. }
+            | Stmt::Push { place, value, .. }
+            | Stmt::Compound { place, value, .. } => place.exits() || value.exits(),
             Stmt::LetElse {
                 scrutinee,
                 else_block,
                 ..
             } => scrutinee.exits() || else_block.exits(),
+            Stmt::ForArray { iterable, body, .. } => iterable.exits() || body.exits(),
         }
     }
 }
@@ -1778,7 +2220,6 @@ impl Place {
     fn exits(&self) -> bool {
         match self {
             Place::Local(_) => false,
-            Place::Field { base, .. } => base.exits(),
             Place::Index { base, index } => base.exits() || index.exits(),
             Place::Some(base) | Place::StructField { base, .. } => base.exits(),
         }
@@ -1819,7 +2260,7 @@ impl Expr {
     /// Visits `self` and every nested statement, expression and pattern, outermost first.
     #[expect(
         clippy::too_many_lines,
-        reason = "one arm per node kind keeps the visitor in one place"
+        reason = "one exhaustive match over every ExprKind variant"
     )]
     pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         use ExprKind as K;
@@ -1840,15 +2281,13 @@ impl Expr {
             K::Call { args, .. }
             | K::InterfaceCall { args, .. }
             | K::DynCall { args, .. }
-            | K::New { args, .. }
             | K::Struct { args, .. }
             | K::Variant { args, .. }
             | K::ArrayLit(args)
             | K::Math { operands: args, .. }
             | K::Interpolate { parts: args, .. }
             | K::Compare { operands: args, .. } => args.iter().for_each(|a| a.visit_nodes(f)),
-            K::Field { base: e, .. }
-            | K::StructField { base: e, .. }
+            K::StructField { base: e, .. }
             | K::Wrap(e)
             | K::ToAny(e)
             | K::Convert { operand: e, .. }
@@ -1861,6 +2300,7 @@ impl Expr {
             | K::Words(e)
             | K::FromChars(e)
             | K::Unary { operand: e, .. }
+            | K::Move { operand: e }
             | K::Break { value: Some(e), .. }
             | K::Return(Some(e)) => e.visit_nodes(f),
             K::Assert { kind, message, .. } => {
@@ -1879,8 +2319,7 @@ impl Expr {
             | K::Index { base: a, index: b }
             | K::Binary { lhs: a, rhs: b, .. }
             | K::Concat { lhs: a, rhs: b }
-            | K::Equal { lhs: a, rhs: b, .. }
-            | K::Is { lhs: a, rhs: b } => {
+            | K::Equal { lhs: a, rhs: b, .. } => {
                 a.visit_nodes(f);
                 b.visit_nodes(f);
             }
@@ -1921,13 +2360,63 @@ impl Expr {
                 }
             }
             K::Loop { body: block, .. } | K::Block(block) => block.visit_nodes(f),
-            K::MutCall { call, muts, back } => {
+            K::MutCall {
+                call,
+                muts,
+                back,
+                apart,
+                safe,
+            } => {
+                if let Some(safe) = safe {
+                    safe.place.visit_nodes(f);
+                    safe.lets.visit_nodes(f);
+                }
                 for m in muts {
-                    m.keep.iter().for_each(|(_, object)| object.visit_nodes(f));
+                    m.setup.iter().for_each(|stmt| stmt.visit_nodes(f));
                     m.read.visit_nodes(f);
+                }
+                for test in apart {
+                    for (lhs, rhs) in &test.pairs {
+                        lhs.visit_nodes(f);
+                        rhs.visit_nodes(f);
+                    }
                 }
                 call.visit_nodes(f);
                 back.visit_nodes(f);
+            }
+            ExprKind::Pop { place, .. } => place.visit_nodes(f),
+        }
+    }
+}
+
+impl Stmt {
+    /// Visits every expression and pattern in the statement, outermost first, in order.
+    pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
+        match self {
+            Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.visit_nodes(f),
+            Stmt::Assign { place, value, .. }
+            | Stmt::Append { place, value, .. }
+            | Stmt::Push { place, value, .. }
+            | Stmt::Compound { place, value, .. } => {
+                place.visit_nodes(f);
+                value.visit_nodes(f);
+            }
+            Stmt::LetElse {
+                scrutinee,
+                test,
+                else_block,
+                ..
+            } => {
+                scrutinee.visit_nodes(f);
+                match test {
+                    LetElseTest::Some { .. } => {}
+                    LetElseTest::Match { pattern, .. } => pattern.visit_nodes(f),
+                }
+                else_block.visit_nodes(f);
+            }
+            Stmt::ForArray { iterable, body, .. } => {
+                iterable.visit_nodes(f);
+                body.visit_nodes(f);
             }
         }
     }
@@ -1938,28 +2427,7 @@ impl Block {
     pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         for stmt in &self.stmts {
             f(Node::Stmt);
-            match stmt {
-                Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.visit_nodes(f),
-                Stmt::Assign { place, value }
-                | Stmt::Append { place, value }
-                | Stmt::Push { place, value, .. } => {
-                    place.visit_nodes(f);
-                    value.visit_nodes(f);
-                }
-                Stmt::LetElse {
-                    scrutinee,
-                    test,
-                    else_block,
-                    ..
-                } => {
-                    scrutinee.visit_nodes(f);
-                    match test {
-                        LetElseTest::Some { .. } => {}
-                        LetElseTest::Match { pattern, .. } => pattern.visit_nodes(f),
-                    }
-                    else_block.visit_nodes(f);
-                }
-            }
+            stmt.visit_nodes(f);
         }
         self.value.iter().for_each(|v| v.visit_nodes(f));
     }
@@ -1978,7 +2446,6 @@ impl Place {
     pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         match self {
             Place::Local(_) => {}
-            Place::Field { base, .. } => base.visit_nodes(f),
             Place::Index { base, index } => {
                 base.visit_nodes(f);
                 index.visit_nodes(f);
@@ -2018,11 +2485,10 @@ impl fmt::Display for Type {
             TypeKind::String => "string",
             TypeKind::Unit => "unit",
             TypeKind::Never => "never",
-            // A class's name lives in the program: `Program::type_name` prints it.
+            // A struct's or enum's name lives in the program: `Program::type_name` prints it.
             TypeKind::Param(name, _) => return write!(f, "{name}"),
             TypeKind::Infer(id) => return write!(f, "infer#{}", id.0),
             TypeKind::Assoc(base, _, _, k) => return write!(f, "{base}.assoc#{k}"),
-            TypeKind::Class(id, _) => return write!(f, "class#{}", id.0),
             TypeKind::Struct(id, _) => return write!(f, "struct#{}", id.0),
             TypeKind::Enum(id, _) => return write!(f, "enum#{}", id.0),
             TypeKind::Any(id, _) => return write!(f, "any#{}", id.0),
@@ -2088,9 +2554,15 @@ impl Printer<'_> {
                 self.expr(f, init)?;
                 f.write_str(")")
             }
-            Stmt::Assign { place, value } => self.write(f, "=", place, value),
-            Stmt::Append { place, value } => self.write(f, "append", place, value),
+            Stmt::Assign { place, value, .. } => self.write(f, "=", place, value),
+            Stmt::Append { place, value, .. } => self.write(f, "append", place, value),
             Stmt::Push { place, value, .. } => self.write(f, "push", place, value),
+            Stmt::Compound {
+                place, op, value, ..
+            } => {
+                let op_name = format!("{op}=");
+                self.write(f, &op_name, place, value)
+            }
             Stmt::LetElse {
                 scrutinee,
                 test,
@@ -2113,6 +2585,20 @@ impl Printer<'_> {
                 self.expr(f, scrutinee)?;
                 f.write_str(" ")?;
                 self.block(f, else_block)?;
+                f.write_str(")")
+            }
+            Stmt::ForArray {
+                item,
+                iterable,
+                body,
+                ..
+            } => {
+                f.write_str("(for-array ")?;
+                self.local(f, *item)?;
+                f.write_str(" ")?;
+                self.expr(f, iterable)?;
+                f.write_str(" ")?;
+                self.block(f, body)?;
                 f.write_str(")")
             }
             Stmt::Expr(expr) => self.expr(f, expr),
@@ -2174,16 +2660,11 @@ impl Printer<'_> {
                 );
                 self.list(f, format_args!("call {name}"), args)
             }
-            ExprKind::New { class, args } => {
-                let name = &self.program.classes[class.0].name;
-                self.list(f, format_args!("new {name}"), args)
-            }
             ExprKind::Variant { id, variant, args } => {
                 let e = &self.program.enums[id.0];
                 let name = &e.variants[*variant].name;
                 self.list(f, format_args!("variant {}.{name}", e.name), args)
             }
-            ExprKind::Field { base, index } => self.field(f, base, *index),
             ExprKind::Struct { id, args } => {
                 let name = &self.program.structs[id.0].name;
                 self.list(f, format_args!("struct {name}"), args)
@@ -2276,6 +2757,12 @@ impl Printer<'_> {
                 self.list(f, format_args!("math {}", op.name()), operands)
             }
             ExprKind::Unary { op, operand } => self.unary(f, &op.to_string(), operand),
+            ExprKind::Move { operand } => self.unary(f, "move", operand),
+            ExprKind::Pop { place, .. } => {
+                f.write_str("(pop ")?;
+                self.place(f, place)?;
+                f.write_str(")")
+            }
             ExprKind::Binary { op, lhs, rhs, .. } => self.binary(f, &op.to_string(), lhs, rhs),
             ExprKind::Interpolate { parts, formats } => self.interpolate(f, parts, formats),
             ExprKind::Concat { lhs, rhs } => self.binary(f, "concat", lhs, rhs),
@@ -2294,7 +2781,6 @@ impl Printer<'_> {
             ExprKind::Equal { negated, lhs, rhs } => {
                 self.binary(f, if *negated { "!=" } else { "==" }, lhs, rhs)
             }
-            ExprKind::Is { lhs, rhs } => self.binary(f, "is", lhs, rhs),
             ExprKind::If {
                 cond,
                 then_block,
@@ -2358,18 +2844,24 @@ impl Printer<'_> {
             ExprKind::Return(None) => f.write_str("(return)"),
             ExprKind::Return(Some(value)) => self.unary(f, "return", value),
             ExprKind::Block(block) => self.block(f, block),
-            ExprKind::MutCall { call, muts, back } => {
+            ExprKind::MutCall {
+                call,
+                muts,
+                back,
+                apart: _,
+                safe,
+            } => {
                 f.write_str("(mut_call ")?;
+                if let Some(safe) = safe {
+                    f.write_str("(safe ")?;
+                    self.place(f, &safe.place)?;
+                    f.write_str(" ")?;
+                    self.block(f, &safe.lets)?;
+                    f.write_str(") ")?;
+                }
                 self.expr(f, call)?;
                 for m in muts {
                     f.write_str(" (mut")?;
-                    for (local, object) in &m.keep {
-                        f.write_str(" (keep ")?;
-                        self.local(f, *local)?;
-                        f.write_str(" ")?;
-                        self.expr(f, object)?;
-                        f.write_str(")")?;
-                    }
                     f.write_str(" ")?;
                     self.local(f, m.temp)?;
                     f.write_str(" ")?;
@@ -2478,7 +2970,6 @@ impl Printer<'_> {
     fn place(&self, f: &mut fmt::Formatter<'_>, place: &Place) -> fmt::Result {
         match place {
             Place::Local(local) => self.local(f, *local),
-            Place::Field { base, index } => self.field(f, base, *index),
             Place::Index { base, index } => {
                 f.write_str("(index ")?;
                 self.place(f, base)?;
@@ -2507,19 +2998,13 @@ impl Printer<'_> {
     fn place_type(&self, place: &Place) -> Type {
         let ty = match place {
             Place::Local(local) => return self.function.locals[local.0].ty,
-            Place::Field { base, index } => {
-                let TypeKind::Class(class, args) = base.ty.kind() else {
-                    panic!("a field place should have a class base, not `{}`", base.ty)
-                };
-                return self.program.classes[class.0].fields[*index]
-                    .ty
-                    .subst(args.get());
-            }
             Place::StructField { base, index } => {
-                let TypeKind::Struct(id, _) = self.place_type(base).kind() else {
+                let TypeKind::Struct(id, args) = self.place_type(base).kind() else {
                     panic!("a struct field place should have a struct base")
                 };
-                return self.program.structs[id.0].fields[*index].ty;
+                return self.program.structs[id.0].fields[*index]
+                    .ty
+                    .subst(args.get());
             }
             Place::Index { base, .. } | Place::Some(base) => self.place_type(base),
         };
@@ -2527,19 +3012,6 @@ impl Printer<'_> {
             TypeKind::Array(inner) | TypeKind::Optional(inner) => inner,
             _ => panic!("an element or a payload place should hold an array or an optional"),
         }
-    }
-
-    /// `(. base name)`.
-    fn field(&self, f: &mut fmt::Formatter<'_>, base: &Expr, index: usize) -> fmt::Result {
-        let TypeKind::Class(class, _) = base.ty.kind() else {
-            panic!(
-                "the checker should only emit a field access on a class-typed base, not `{}`",
-                base.ty
-            )
-        };
-        f.write_str("(. ")?;
-        self.expr(f, base)?;
-        write!(f, " {})", self.program.classes[class.0].fields[index].name)
     }
 
     fn unary(&self, f: &mut fmt::Formatter<'_>, head: &str, operand: &Expr) -> fmt::Result {
@@ -2650,7 +3122,6 @@ impl Program {
 
     fn head(&self, head: Head) -> &str {
         match head {
-            Head::Class(id) => &self.classes[id.0].name,
             Head::Struct(id) => &self.structs[id.0].name,
             Head::Enum(id) => &self.enums[id.0].name,
             Head::Interface(id) => &self.interfaces[id.0].name,
@@ -2661,23 +3132,8 @@ impl Program {
 
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Classes first, then enums, then functions, one per line.
+        // Structs first, then enums, then functions, one per line.
         let mut separator = "";
-        for class in &self.classes {
-            write!(
-                f,
-                "{separator}(class {}{}",
-                class.name,
-                angled(&class.type_params)
-            )?;
-            for field in &class.fields {
-                let keyword = if field.mutable { "mut " } else { "" };
-                let ty = self.type_name(field.ty);
-                write!(f, " ({keyword}{} {ty})", field.name)?;
-            }
-            f.write_str(")")?;
-            separator = "\n";
-        }
         for s in &self.structs {
             write!(f, "{separator}(struct {}", s.name)?;
             for field in &s.fields {
@@ -2819,7 +3275,6 @@ mod tests {
             }),
         ]);
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -2838,6 +3293,8 @@ mod tests {
                 params: vec![],
                 ret: Type::I64,
                 locals: vec![],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(expr(
@@ -2961,7 +3418,6 @@ mod tests {
         let (if_stmt, looped) = if_and_loop();
         let ret = expr(ExprKind::Return(Some(Box::new(local(1)))), Type::NEVER);
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -2980,6 +3436,8 @@ mod tests {
                 params: vec![LocalId(0)],
                 ret: Type::I64,
                 locals,
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: Block {
                     stmts: vec![
                         Stmt::Let {
@@ -2989,6 +3447,8 @@ mod tests {
                         Stmt::Assign {
                             place: Place::Local(LocalId(1)),
                             value: x_plus_1,
+                            span: Span::new(0, 0),
+                            cover: None,
                         },
                         Stmt::Let {
                             local: LocalId(2),
@@ -3068,7 +3528,6 @@ mod tests {
             Type::I64,
         );
         let program = Program {
-            classes: vec![],
             enums: vec![Enum {
                 name: "State".into(),
                 span: Span::new(0, 0),
@@ -3092,6 +3551,7 @@ mod tests {
                 counted: false,
                 cycle: None,
                 reaches: false,
+                move_only: false,
             }],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3118,6 +3578,8 @@ mod tests {
                         mutable: false,
                     },
                 ],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(matched)),
@@ -3216,6 +3678,8 @@ mod tests {
                         mutable: false,
                     },
                 ],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(matched)),
@@ -3244,14 +3708,18 @@ mod tests {
     /// definition and in a call, and a method of the class itself prints none; a write that fails
     /// in any of them gives that error.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "constructs a synthetic program to test conformance method formatting"
+    )]
     fn print_should_name_a_conformance_method_with_its_interface() {
         use fmt::Write as _;
 
-        let class = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
+        let owner = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
         let method = Function {
             span: Span::new(0, 0),
             name: "C.name".into(),
-            owner: Some(class),
+            owner: Some(owner),
             conformance: Some((InterfaceId(0), TypeArgs::NONE)),
             method: Some("name".into()),
             type_params: Vec::new(),
@@ -3264,14 +3732,16 @@ mod tests {
             cover_body: None,
             params: vec![LocalId(0)],
             ret: Type::I64,
-            locals: vec![param("self", class)],
+            locals: vec![param("self", owner)],
+            needs_move_check: false,
+            move_params: Vec::new(),
             body: Block {
                 stmts: vec![],
                 value: Some(Box::new(int(1))),
                 ty: Type::I64,
             },
         };
-        // A method of the class itself prints no interface.
+        // A method of the struct itself prints no interface.
         let own = Function {
             name: "C.get".into(),
             conformance: None,
@@ -3299,14 +3769,16 @@ mod tests {
             cover_body: None,
             params: vec![LocalId(0)],
             ret: Type::I64,
-            locals: vec![param("c", class)],
+            locals: vec![param("c", owner)],
+            needs_move_check: false,
+            move_params: Vec::new(),
             body: Block {
                 stmts: vec![],
                 value: Some(Box::new(expr(
                     ExprKind::Call {
                         func: FuncId(1),
                         types: TypeArgs::NONE,
-                        args: vec![expr(ExprKind::Local(LocalId(0)), class)],
+                        args: vec![expr(ExprKind::Local(LocalId(0)), owner)],
                     },
                     Type::I64,
                 ))),
@@ -3314,16 +3786,22 @@ mod tests {
             },
         };
         let program = Program {
-            classes: vec![Class {
-                span: Span::new(0, 0),
+            structs: vec![Struct {
                 name: "C".into(),
+                span: Span::new(0, 0),
+                instance: false,
                 type_params: Vec::new(),
                 fields: Vec::new(),
+                counted: false,
+                cycle: None,
+                reaches: false,
+                move_only: false,
             }],
             interfaces: vec![Interface {
                 methods: Vec::new(),
                 assoc: Vec::new(),
                 inherits: Vec::new(),
+                move_params: Vec::new(),
                 name: "Label".into(),
             }],
             functions: vec![caller, method, own],
@@ -3331,7 +3809,7 @@ mod tests {
         };
         assert_eq!(
             program.to_string(),
-            "(class C)\n\
+            "(struct C)\n\
              (fn f ((c#0 C)) i64 (block (call C.Label.name c#0)))\n\
              (fn C.Label.name ((self#0 C)) i64 (block 1))\n\
              (fn C.get ((self#0 C)) i64 (block 2))"
@@ -3389,6 +3867,8 @@ mod tests {
             params: vec![],
             ret: Type::UNIT,
             locals: vec![],
+            needs_move_check: false,
+            move_params: Vec::new(),
             body: block(vec![Stmt::Expr(expr(ExprKind::Return(None), Type::NEVER))]),
         };
         let call = expr(
@@ -3434,6 +3914,8 @@ mod tests {
             params: vec![LocalId(0), LocalId(1)],
             ret: Type::BOOL,
             locals: vec![param("a", Type::I64), param("ok", Type::BOOL)],
+            needs_move_check: false,
+            move_params: Vec::new(),
             body: Block {
                 stmts: vec![Stmt::Expr(call)],
                 value: Some(Box::new(value)),
@@ -3441,7 +3923,6 @@ mod tests {
             },
         };
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![first, second],
             ..Program::default()
@@ -3474,7 +3955,6 @@ mod tests {
     fn float_literals_should_print() {
         let float = |x| expr(ExprKind::Float(x), Type::F64);
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3493,6 +3973,8 @@ mod tests {
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(
                     [1.0, 1e16, f64::NAN]
                         .into_iter()
@@ -3528,7 +4010,6 @@ mod tests {
         );
         let print = |arg| Stmt::Expr(print_of(arg));
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3547,6 +4028,8 @@ mod tests {
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("c", Type::CHAR)],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![print(char_lit), print(to_i64), print(to_char)]),
             }],
             ..Program::default()
@@ -3568,7 +4051,6 @@ mod tests {
             Type::UNIT,
         );
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3587,6 +4069,8 @@ mod tests {
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![Stmt::Expr(eprint)]),
             }],
             ..Program::default()
@@ -3599,7 +4083,6 @@ mod tests {
         // fn f() { read_line() }
         let read_line = expr(ExprKind::ReadLine, Type::optional(Type::STRING));
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3618,6 +4101,8 @@ mod tests {
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![Stmt::Expr(read_line)]),
             }],
             ..Program::default()
@@ -3631,7 +4116,6 @@ mod tests {
         let s = Box::new(expr(ExprKind::Local(LocalId(0)), Type::STRING));
         let words = expr(ExprKind::Words(s), Type::array(Type::STRING));
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3650,6 +4134,8 @@ mod tests {
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING)],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![Stmt::Expr(words)]),
             }],
             ..Program::default()
@@ -3671,7 +4157,6 @@ mod tests {
         };
         let print = print_of(expr(concat, Type::STRING));
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3690,6 +4175,8 @@ mod tests {
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING)],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -3717,7 +4204,6 @@ mod tests {
         );
         let print = print_of(interp);
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3736,6 +4222,8 @@ mod tests {
                 params: vec![LocalId(0), LocalId(1)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING), param("n", Type::I64)],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -3787,7 +4275,6 @@ mod tests {
         let interp = expr(ExprKind::Interpolate { parts, formats }, Type::STRING);
         let print = print_of(interp);
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3806,6 +4293,8 @@ mod tests {
                 params: vec![LocalId(0), LocalId(1)],
                 ret: Type::UNIT,
                 locals: vec![param("n", Type::I64), param("x", Type::F64)],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -3824,7 +4313,6 @@ mod tests {
         let bytes = expr(ExprKind::Bytes(s()), Type::array(Type::U8));
         let print = |arg| Stmt::Expr(print_of(arg));
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3846,6 +4334,8 @@ mod tests {
                     param("s", Type::STRING),
                     param("cs", Type::array(Type::CHAR)),
                 ],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(1),
@@ -3877,9 +4367,9 @@ mod tests {
                 index: int(0),
             },
             value: expr(ExprKind::Str("x".into()), Type::STRING),
+            cover: None,
         };
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3902,6 +4392,8 @@ mod tests {
                     ty: strings,
                     mutable: true,
                 }],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(0),
@@ -3929,7 +4421,6 @@ mod tests {
             cover: None,
         };
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3952,6 +4443,8 @@ mod tests {
                     ty: ints,
                     mutable: true,
                 }],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(0),
@@ -3974,7 +4467,6 @@ mod tests {
         let message = expr(ExprKind::Str("x".into()), Type::STRING);
         let panic = expr(ExprKind::Panic(Box::new(message)), Type::NEVER);
         let program = Program {
-            classes: vec![],
             enums: vec![],
             functions: vec![Function {
                 span: Span::new(0, 0),
@@ -3993,6 +4485,8 @@ mod tests {
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
+                needs_move_check: false,
+                move_params: Vec::new(),
                 body: block(vec![Stmt::Expr(panic)]),
             }],
             ..Program::default()
@@ -4011,7 +4505,6 @@ mod tests {
 
     #[test]
     fn types_should_print_their_source_names() {
-        let class = Type::intern(TypeKind::Class(ClassId(3), TypeArgs::NONE));
         let nested = Type::optional(Type::array(Type::array(Type::optional(Type::I64))));
         let param = |name, i| Type::intern(TypeKind::Param(Symbol::intern(name), i));
         for (ty, text) in [
@@ -4023,7 +4516,6 @@ mod tests {
             (Type::STRING, "string"),
             (Type::UNIT, "unit"),
             (Type::NEVER, "never"),
-            (class, "class#3"),
             (nested, "[[i64?]]?"),
             (param("T", 0), "T"),
         ] {
@@ -4046,12 +4538,6 @@ mod tests {
     fn type_names_should_write_the_arguments() {
         let t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
         let program = Program {
-            classes: vec![Class {
-                span: Span::new(0, 0),
-                name: "Stack".into(),
-                type_params: Vec::new(),
-                fields: vec![],
-            }],
             enums: vec![Enum {
                 name: "Tree".into(),
                 span: Span::new(0, 0),
@@ -4061,20 +4547,16 @@ mod tests {
                 counted: false,
                 cycle: None,
                 reaches: false,
+                move_only: false,
             }],
             functions: vec![],
             ..Program::default()
         };
-        let args = TypeArgs::intern(&[Type::array(t)]);
         let pair = TypeArgs::intern(&[Type::I64, t]);
-        let class = |args| Type::intern(TypeKind::Class(ClassId(0), args));
         let enumeration = |args| Type::intern(TypeKind::Enum(EnumId(0), args));
         for (ty, text) in [
-            (class(TypeArgs::NONE), "Stack"),
-            (class(args), "Stack<[T]>"),
             (enumeration(TypeArgs::NONE), "Tree"),
             (enumeration(pair), "Tree<i64, T>"),
-            (Type::optional(class(args)), "Stack<[T]>?"),
             (t, "T"),
         ] {
             assert_eq!(program.type_name(ty), text);
@@ -4094,7 +4576,6 @@ mod tests {
                     ty = Type::array(ty);
                 }
                 let program = Program {
-                    classes: Vec::new(),
                     enums: Vec::new(),
                     functions: Vec::new(),
                     ..Program::default()
@@ -4140,7 +4621,7 @@ mod tests {
     }
 
     #[test]
-    fn exits_finds_a_jump_at_any_depth() {
+    fn exits_should_find_a_jump_at_any_depth() {
         let (if_stmt, looped) = if_and_loop();
         // A `break` in a loop in a block's statement, and in a block's value.
         assert!(block_expr(vec![Stmt::Expr(looped)], None).exits());
@@ -4173,12 +4654,6 @@ mod tests {
             )
             .exits()
         );
-        // A `return` in an operand of `is`.
-        let is = ExprKind::Is {
-            lhs: Box::new(local(0)),
-            rhs: Box::new(expr(ExprKind::Return(None), Type::NEVER)),
-        };
-        assert!(expr(is, Type::BOOL).exits());
         // A panic ends the process: only a `return` in its message exits.
         let panic = |message| expr(ExprKind::Panic(Box::new(message)), Type::NEVER);
         assert!(!panic(expr(ExprKind::Str("x".into()), Type::STRING)).exits());
@@ -4192,40 +4667,48 @@ mod tests {
         assert!(!block_expr(vec![Stmt::Expr(if_stmt)], Some(int(1))).exits());
     }
 
-    /// A jump in the call, in the store-backs, in the read of a place or in an object that a
-    /// `MutCall` keeps makes the `MutCall` exit, and no jump makes it stay.
+    /// A jump in the call, in the store-backs, or in the read of a place makes the `MutCall`
+    /// exit, and no jump makes it stay.
     #[test]
     fn mut_call_should_exit_when_a_part_of_it_exits() {
         let jump = || expr(ExprKind::Return(None), Type::NEVER);
-        // The call, the store-backs, the read and the kept object.
-        let mut_call = |call: Expr, back: Block, read: Expr, kept: Expr| {
+        // The call, the store-backs and the read.
+        let mut_call = |call: Expr, back: Block, read: Expr, apart_lhs: Expr| {
             expr(
                 ExprKind::MutCall {
                     call: Box::new(call),
                     muts: vec![MutArg {
-                        keep: vec![(LocalId(0), kept)],
+                        setup: Vec::new(),
                         temp: LocalId(1),
                         read,
+                        take: false,
+                        span: Span::new(0, 0),
                     }],
-                    back,
+                    back: Box::new(back),
+                    apart: vec![ApartTest {
+                        first: 0,
+                        second: 0,
+                        pairs: vec![(apart_lhs, int(4))],
+                    }],
+                    safe: None,
                 },
                 Type::UNIT,
             )
         };
-        assert!(!mut_call(int(1), block(vec![]), int(2), int(3)).exits());
+        assert!(!mut_call(int(1), block(vec![]), int(2), int(5)).exits());
         assert!(
-            mut_call(jump(), block(vec![]), int(2), int(3)).exits(),
+            mut_call(jump(), block(vec![]), int(2), int(5)).exits(),
             "call"
         );
         let back = block(vec![Stmt::Expr(jump())]);
-        assert!(mut_call(int(1), back, int(2), int(3)).exits(), "store-back");
+        assert!(mut_call(int(1), back, int(2), int(5)).exits(), "store-back");
         assert!(
-            mut_call(int(1), block(vec![]), jump(), int(3)).exits(),
+            mut_call(int(1), block(vec![]), jump(), int(5)).exits(),
             "read"
         );
         assert!(
             mut_call(int(1), block(vec![]), int(2), jump()).exits(),
-            "kept object"
+            "apart operand"
         );
     }
 
@@ -4260,11 +4743,11 @@ mod tests {
             cover_guard_if: None,
         };
         let place = Place::Index {
-            base: Box::new(Place::Field {
-                base: int(3),
+            base: Box::new(Place::StructField {
+                base: Box::new(Place::Local(LocalId(0))),
                 index: 0,
             }),
-            index: int(4),
+            index: int(3),
         };
         let body = Block {
             stmts: vec![
@@ -4275,20 +4758,23 @@ mod tests {
                 Stmt::Expr(int(2)),
                 Stmt::Assign {
                     place,
-                    value: int(5),
+                    value: int(4),
+                    span: Span::new(0, 0),
+                    cover: None,
                 },
                 Stmt::Append {
                     place: Place::Local(LocalId(0)),
-                    value: int(6),
+                    value: int(5),
+                    cover: None,
                 },
                 Stmt::LetElse {
-                    scrutinee: int(7),
+                    scrutinee: int(6),
                     test: LetElseTest::Some { bind: LocalId(0) },
-                    else_block: valued(8),
+                    else_block: valued(7),
                     cover: None,
                 },
             ],
-            value: Some(n(9)),
+            value: Some(n(8)),
             ty: Type::I64,
         };
         let cases = [
@@ -4307,13 +4793,6 @@ mod tests {
                     iargs: TypeArgs::NONE,
                     method: 0,
                     types: TypeArgs::NONE,
-                    args: ints([1, 2]),
-                },
-                2,
-            ),
-            (
-                ExprKind::New {
-                    class: ClassId(0),
                     args: ints([1, 2]),
                 },
                 2,
@@ -4349,13 +4828,6 @@ mod tests {
                 },
                 2,
             ),
-            (
-                ExprKind::Field {
-                    base: n(1),
-                    index: 0,
-                },
-                1,
-            ),
             (ExprKind::Len(n(1)), 1),
             (ExprKind::Chars(n(1)), 1),
             (ExprKind::Bytes(n(1)), 1),
@@ -4369,7 +4841,7 @@ mod tests {
                     iargs: TypeArgs::NONE,
                     method: 0,
                     args: ints([1, 2]),
-                    muts: vec![false; 2],
+                    modes: vec![DynArgMode::Owned; 2],
                 },
                 2,
             ),
@@ -4498,13 +4970,6 @@ mod tests {
                 2,
             ),
             (
-                ExprKind::Is {
-                    lhs: n(1),
-                    rhs: n(2),
-                },
-                2,
-            ),
-            (
                 ExprKind::ArrayFill {
                     value: n(1),
                     len: n(2),
@@ -4529,6 +4994,7 @@ mod tests {
             ),
             (
                 ExprKind::IfSome {
+                    origin: Box::new(IfSomeOrigin::IfLet),
                     bind: LocalId(0),
                     scrutinee: n(1),
                     then_block: valued(2),
@@ -4553,20 +5019,28 @@ mod tests {
                     crossed: false,
                     cover: None,
                 },
-                9,
+                8,
             ),
             (ExprKind::Block(valued(1)), 1),
             (
                 ExprKind::MutCall {
-                    call: n(3),
+                    call: n(4),
                     muts: vec![MutArg {
-                        keep: vec![(LocalId(0), int(1))],
+                        setup: Vec::new(),
                         temp: LocalId(1),
-                        read: int(2),
+                        read: int(1),
+                        take: false,
+                        span: Span::new(0, 0),
                     }],
-                    back: valued(4),
+                    back: Box::new(valued(5)),
+                    apart: vec![ApartTest {
+                        first: 0,
+                        second: 0,
+                        pairs: vec![(int(2), int(3))],
+                    }],
+                    safe: None,
                 },
-                4,
+                5,
             ),
         ];
         for (kind, children) in cases {
@@ -4605,6 +5079,7 @@ mod tests {
             counted,
             cycle: None,
             reaches: false,
+            move_only: false,
         };
         let make_struct = |name: &str, counted| Struct {
             name: name.into(),
@@ -4615,11 +5090,11 @@ mod tests {
             counted,
             cycle: None,
             reaches: false,
+            move_only: false,
         };
         let enums = [make_enum("Plain", false), make_enum("Counted", true)];
         let structs = [make_struct("PlainS", false), make_struct("CountedS", true)];
         let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
-        let class = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
         let any = Type::intern(TypeKind::Any(InterfaceId(0), TypeArgs::NONE));
         let assoc = Type::intern(TypeKind::Assoc(param, InterfaceId(0), TypeArgs::NONE, 0));
         let enum_ty = |id| Type::intern(TypeKind::Enum(EnumId(id), TypeArgs::NONE));
@@ -4636,7 +5111,6 @@ mod tests {
             ("never", Type::NEVER, false, false, None),
             ("string", Type::STRING, true, true, None),
             ("array", Type::array(Type::I64), true, true, None),
-            ("class", class, true, false, None),
             ("any", any, true, false, None),
             ("param", param, false, false, None),
             ("assoc", assoc, false, false, None),
@@ -4695,6 +5169,8 @@ mod tests {
             cover_header: None,
             cover_body: None,
             params: Vec::new(),
+            move_params: Vec::new(),
+            needs_move_check: false,
             ret: Type::UNIT,
             locals: Vec::new(),
             body: block(Vec::new()),

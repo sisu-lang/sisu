@@ -1,0 +1,52 @@
+// GIVEN a move-only `File` struct and its holder `C`
+// WHEN `main` runs the accepted read, match, and field-beside-`mut` programs
+// THEN each prints its value with no leak or memory error
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn close(move self) -> i64 { self.size() }
+}
+
+struct C { f: File; id: i64 }
+
+fn open(n: i64) -> File { File(name: "f{n}") }
+fn g(move f: File) -> i64 { f.close() }
+fn h_owned(move o: File?) -> i64 {
+    if let Some(f) = move o { g(move f) } else { 0 }
+}
+fn h_read(o: File?) -> i64 {
+    if let Some(f) = o { f.size() } else { 0 }
+}
+fn two(f: File, mut n: i64) { n += f.size() }
+
+fn main() {
+    let xs: [File?] = [open(1)]
+    if let Some(f) = xs[0] { print(f.size()) } // 2
+    print(xs.len()) // 1
+
+    let o1: File? = open(2)
+    print(h_owned(move o1)) // 2
+
+    let o2: File? = open(34)
+    print(h_read(o2)) // 3
+    print(h_read(o2)) // 3
+
+    let o3: File? = open(567)
+    match move o3 {
+        Some(f) => print(g(move f)) // 4
+        None => print(0)
+    }
+
+    let a = open(8)
+    let mut n = 0
+    two(a, mut n)
+    print(n) // 2
+    print(a.size()) // 2
+
+    let c = C(f: open(90), id: 7)
+    let mut m = 0
+    two(c.f, mut m)
+    print(m) // 3
+    print(c.id) // 7
+}

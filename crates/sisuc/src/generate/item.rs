@@ -6,14 +6,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::expr::{CHARS, OPS, arithmetic_value};
 use super::scope::{
-    Adds, Alias, Class, Const, Cycle, Enum, Field, Func, MAX_MUT_LEN, Struct, Ty, Var, Variant,
-    Wrap,
+    Adds, Alias, Const, Cycle, Enum, Field, Func, MAX_MUT_LEN, Struct, Ty, Var, Variant, Wrap,
 };
 use super::stmt::{GROW, Jumps, MUT_FUEL};
 use super::writer::Piece;
-use super::{
-    Answer, BoundSite, Cost, DEPTHS, Gen, Known, MAX_NESTING, MAX_SIZE, NO_BOUND, NOT_A_CLASS,
-};
+use super::{Answer, BoundSite, Cost, DEPTHS, Gen, Known, MAX_NESTING, MAX_SIZE, NO_BOUND};
 use crate::number::{IntType, NumberType};
 
 /// The most items before `main`.
@@ -107,6 +104,8 @@ struct Calls {
     expected: Vec<String>,
     /// The lines that `gap_forms` wrote. They hold no bound site.
     gap: std::ops::Range<usize>,
+    /// Line index and local span of the `Kind::UseAfterMove` mutation site.
+    move_mistake: Option<(usize, std::ops::Range<usize>)>,
     /// How many marked statements the interface calls have so far: the next is `@d<marks>`.
     marks: usize,
     /// The values of the methods that meet the requirements of the interfaces.
@@ -657,10 +656,10 @@ pub(crate) struct Folded {
 /// and that use `dbg` and `any` in a generic function. Their names start with `Gap` or `gap_`.
 /// The text is fixed and makes no draw.
 const ANY_GAP_ITEMS: &str = r"interface GapSeen { fn seen(self) -> i64 }
-interface GapHeard: AnyObject { fn loud(self) -> i64 }
-class GapEye: GapSeen { v: i64; fn seen(self) -> i64 { self.v } }
-class GapLid: GapSeen { v: i64; fn seen(self) -> i64 { self.v + 1 } }
-class GapEar: GapHeard { fn loud(self) -> i64 { 2 } }
+interface GapHeard { fn loud(self) -> i64 }
+struct GapEye: GapSeen { v: i64; fn seen(self) -> i64 { self.v } }
+struct GapLid: GapSeen { v: i64; fn seen(self) -> i64 { self.v + 1 } }
+struct GapEar: GapHeard { fn loud(self) -> i64 { 2 } }
 struct GapOwl: GapSeen { v: i64; fn seen(self) -> i64 { self.v } }
 fn gap_id<T>(x: T) -> T { x }
 enum GapLeaf<T> { Leaf(T) }
@@ -671,6 +670,7 @@ fn gap_shown<T: Display>(x: T) -> T {
 fn gap_boxed<T: GapSeen>(x: T) -> any GapSeen { x }
 fn gap_saw(x: any GapSeen) -> i64 { x.seen() }
 struct GapFin: GapSeen { v: i64; fn seen(self) -> i64 { self.v + 2 } }
+struct GapPushMut { n: i64; fn push(mut self, x: i64) { self.n += x } }
 fn gap_pick<T>(a: T, _b: T) -> T { a }
 fn gap_unseen<T: GapSeen>() -> T? { None }";
 
@@ -679,14 +679,14 @@ fn gap_unseen<T: GapSeen>() -> T? { None }";
 const GENERIC_GAP_ITEMS: &str = r"interface GapSource { type Item; fn next(self) -> Item }
 interface GapConvert<T> { fn convert(self) -> T }
 interface GapHolds<Y> { type Item; fn gets(self) -> Item }
-class GapCount: GapSource { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
-class GapTwice: GapConvert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
-class GapPair: GapHolds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
+struct GapCount: GapSource { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
+struct GapTwice: GapConvert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
+struct GapPair: GapHolds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 fn gap_chain<S: GapHolds<T.Item>, U: GapConvert<S.Item>, T: GapSource>(s: S, _t: T, u: U) -> [S.Item] { [s.gets(), u.convert()] }
-class GapKept { d: i64 }
-class GapLeft { d: i64 }
+struct GapKept { d: i64 }
+struct GapLeft { d: i64 }
 interface GapPick<T> { fn pick<U>(self, x: U) -> T }
-class GapPicker {}
+struct GapPicker {}
 extend GapPicker: GapPick<GapKept> { fn pick<U>(self, x: U) -> GapKept { GapKept(d: [x].len()) } }
 extend GapPicker: GapPick<GapLeft> { fn pick<U>(self, x: U) -> GapLeft { GapLeft(d: [x].len() + 1) } }
 extend GapPicker: GapConvert<GapKept> { fn convert(self) -> GapKept { GapKept(d: 3) } }
@@ -697,7 +697,7 @@ fn gap_two<T: GapConvert<GapKept> & GapConvert<GapLeft>>(x: T) -> i64 {
     let l: GapLeft = x.convert()
     k.d + l.d
 }
-class GapCell<T> { value: T }
+struct GapCell<T> { value: T }
 extend<T> GapCell<T>: GapConvert<T> { fn convert(self) -> T { self.value } }
 extend<U> GapCell<U>: GapConvert<[U]> { fn convert(self) -> [U] { [self.value] } }
 type GapLists<T> = [T]?
@@ -708,33 +708,33 @@ fn gap_lists(m: [i64]?) -> i64 {
     }
 }
 interface GapStep { type Next: GapStep; type Item }
-class GapEnd: GapStep { type Next = GapEnd; type Item = i64 }
-class GapOn<T: GapStep>: GapStep { type Next = GapOn<T.Next>; type Item = i64 }
-class GapAt<T: GapStep> { v: T.Item }
+struct GapEnd: GapStep { type Next = GapEnd; type Item = i64 }
+struct GapOn<T: GapStep>: GapStep { type Next = GapOn<T.Next>; type Item = i64 }
+struct GapAt<T: GapStep> { v: T.Item }
 interface GapSame { fn same(self, o: Self) -> bool }
 interface GapLess: GapSame { fn less(self, o: Self) -> bool }
-class GapRack<T: GapLess>: GapLess { v: T; fn less(self, o: Self) -> bool { self.v.less(o.v) } }
+struct GapRack<T: GapLess>: GapLess { v: T; fn less(self, o: Self) -> bool { self.v.less(o.v) } }
 extend<T: GapLess> GapRack<T>: GapSame { fn same(self, o: Self) -> bool { self.v.same(o.v) } }
-class GapNum: GapLess {
+struct GapNum: GapLess {
     n: i64
     fn same(self, o: GapNum) -> bool { self.n == o.n }
     fn less(self, o: GapNum) -> bool { self.n < o.n }
 }
 fn gap_same<T: GapSame>(a: T) -> bool { a.same(a) }
-class GapTwo<A, B> { a: [A]; b: B }
+struct GapTwo<A, B> { _a: [A]; _b: B }
 fn gap_result<E>() -> Result<i64, E> { Ok(7) }
-fn gap_empty<X>() -> GapTwo<X, bool> { GapTwo(a: [], b: true) }
+fn gap_empty<X>() -> GapTwo<X, bool> { GapTwo(_a: [], _b: true) }
 fn gap_wait<T>(_c: GapTwo<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn gap_wide<T>(a: T, _b: T?) -> T { a }
 interface GapShown { fn shown(self) -> i64 }
-class GapMade: GapShown { fn shown(self) -> i64 { 1 } }
-class GapBound<T: GapShown> { value: T }
+struct GapMade: GapShown { fn shown(self) -> i64 { 1 } }
+struct GapBound<T: GapShown> { value: T }
 type GapAlias<T> = GapBound<T>
 interface GapOf<T> { fn of(self) -> T }
-class GapOne: GapOf<i64> { fn of(self) -> i64 { 1 } }
+struct GapOne: GapOf<i64> { fn of(self) -> i64 { 1 } }
 type GapAnyOf<T> = any GapOf<T>
 interface GapNamed { type Named }
-class GapName: GapNamed {
+struct GapName: GapNamed {
     type Named = i64
 }
 type GapItem<S> = [S.Named]
@@ -819,10 +819,10 @@ enum GapLayered {
     End
     Next(GapLayered??)
 }
-class GapHen {
+struct GapHen {
     egg: GapEgg?
 }
-class GapEgg {
+struct GapEgg {
     _hen: GapHen?
 }
 enum GapRun {
@@ -844,6 +844,10 @@ impl Gen<'_> {
     /// Writes the program, and returns its cost (decision 5), its known sites (decision 3) and the
     /// lines that the marked statements of `shapes` print (`Generated::expected`). With
     /// `main_args`, `main` takes `gap_args` and prints its length (`MAIN_ARGS_GATE`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "orchestrates top-level program item generation in one sequence"
+    )]
     pub(crate) fn program(&mut self, main_args: bool) -> (u64, Vec<Known>, Vec<String>) {
         // Half the fuel is `main`'s, which the items before it would otherwise often spend.
         let reserve = self.fuel / 2;
@@ -893,17 +897,12 @@ impl Gen<'_> {
             });
         }
         self.print_gap_args(main_args);
+        let keep_fallback = self.begin_keep_struct();
         self.read_struct_fields();
         self.main_stmts();
         self.mut_epilogue();
-        // Whether `main` calls the function of the conformances that follows it. The choice is
-        // made after the statements, so it moves none of theirs.
-        let called = heads(self.pick(2));
-        if called {
-            self.w.line();
-            self.cost.statement();
-            self.w.text("shapes()");
-        }
+        let called = self.finish_keep_struct();
+        self.scope.keep_seq = None;
         // One panic site at most, the last statement, which a `return` would skip; and seldom,
         // since a panic ends the run before `--rc-checks` looks for leaks.
         let panic = panics
@@ -928,6 +927,14 @@ impl Gen<'_> {
             });
         }
         self.optional_units();
+        self.known_text(|g| {
+            if keep_fallback {
+                g.w.text("struct KeepBox: Display {\n    a: i64\n    b: string\n    xs: [i64]\n    fn bump(mut self) {\n        self.a += 1\n        self.xs.push(3)\n    }\n}\ninterface KeepSeen { fn keep_val(self) -> i64 }\nextend KeepBox: KeepSeen { fn keep_val(self) -> i64 { self.a } }\nfn keep_id<T>(x: T) -> T { x }\nfn keep_any(x: any KeepSeen) -> i64 { x.keep_val() }\nfn keep_bump(mut x: KeepBox) {\n    x.a += 1\n    x.xs.push(4)\n}");
+            } else {
+                g.w.text("fn keep_id<T>(x: T) -> T { x }");
+            }
+            g.w.line();
+        });
         // After `main`, so that the interfaces move no choice of the items before them. They are
         // written only when `main` calls `shapes`, which uses each one.
         let expected = if called {
@@ -1002,6 +1009,147 @@ impl Gen<'_> {
             3 => Ty::Array(Box::new(Ty::Array(Box::new(leaf)))),
             _ => leaf,
         }
+    }
+
+    /// Chooses a generated struct with fields and no `to_string` override, preferring one with an
+    /// array or nested-struct field.
+    fn pick_keep_struct(&self) -> Option<usize> {
+        let eligible = || {
+            self.scope
+                .structs
+                .iter()
+                .enumerate()
+                .filter(|(id, s)| s.applied.is_none() && !s.fields.is_empty() && id % 3 != 1)
+        };
+        eligible()
+            .find(|(_, s)| {
+                s.fields
+                    .iter()
+                    .any(|f| matches!(f.ty, Ty::Array(_) | Ty::Struct { .. }))
+            })
+            .or_else(|| eligible().next())
+            .map(|(id, _)| id)
+    }
+
+    /// Binds `let keep` before `read_struct_fields()` and runs an initial bracketed pair so early
+    /// returns still check immutability. Returns whether the `KeepBox` fallback was used.
+    fn begin_keep_struct(&mut self) -> bool {
+        let jumps = std::mem::take(&mut self.jumps);
+        let leaves = std::mem::replace(&mut self.ctx.leaves, false);
+        let fallback = if let Some(id) = self.pick_keep_struct() {
+            let ty = self.scope.struct_ty(id);
+            let fuel = std::mem::replace(&mut self.fuel, MUT_FUEL);
+            self.swap_own_streams();
+            self.known_text(|g| {
+                g.w.line();
+                g.statement(|g| {
+                    g.w.text("let keep = ");
+                    g.object(&ty);
+                });
+                g.w.line();
+                g.w.text("let mut keep_copy = keep");
+            });
+            self.swap_own_streams();
+            self.fuel = fuel;
+            self.scope.keep_seq = Some(0);
+            self.wrap_keep(|g| {
+                g.known_text(|g| {
+                    g.w.line();
+                    g.w.text("keep_copy = keep_id(keep)");
+                    g.w.line();
+                    g.w.text("let _ = keep_copy");
+                });
+            });
+            false
+        } else {
+            self.known_text(|g| {
+                g.w.line();
+                g.w.text("let keep = KeepBox(a: 7, b: \"ok\", xs: [1, 2])");
+                g.w.line();
+                g.w.text("let mut keep_copy = keep");
+            });
+            self.scope.keep_seq = Some(0);
+            for call in [
+                "let _ = keep_id(keep)",
+                "let _ = keep_any(keep)",
+                "keep_bump(mut keep_copy)",
+                "keep_copy.bump()",
+            ] {
+                self.wrap_keep(|g| {
+                    g.known_text(|g| {
+                        g.w.line();
+                        g.w.text(call);
+                    });
+                });
+            }
+            self.known_text(|g| {
+                g.w.line();
+                g.w.text("let _ = keep_copy");
+            });
+            true
+        };
+        self.ctx.leaves = leaves;
+        self.jumps = jumps;
+        fallback
+    }
+
+    /// Writes `print("@b<n> {keep}")`, runs `body`, and writes `print("@a<n> {keep}")` while
+    /// `let keep` is active in `main`. Skips bracketing if `body` contains a `return` (such as
+    /// `?? return` in a call argument), which could otherwise exit 0 between `@b` and `@a`.
+    pub(crate) fn wrap_keep(&mut self, body: impl FnOnce(&mut Self)) {
+        let Some(n) = self.scope.keep_seq else {
+            body(self);
+            return;
+        };
+        if !self.jumps.ret {
+            self.scope.keep_seq = Some(n + 1);
+            self.known_text(|g| {
+                g.w.line();
+                g.w.text(&format!("print(\"@b{n} {{keep}}\")"));
+            });
+            body(self);
+            self.known_text(|g| {
+                g.w.line();
+                g.w.text(&format!("print(\"@a{n} {{keep}}\")"));
+            });
+            return;
+        }
+        let ret_before = std::mem::replace(&mut self.ctx.returns, false);
+        let piece = self.w.swap(Piece::default());
+        body(self);
+        let body_returned = std::mem::replace(&mut self.ctx.returns, ret_before);
+        self.ctx.returns |= body_returned;
+        let inner = self.w.swap(piece);
+        if body_returned {
+            self.w.paste(&inner);
+            return;
+        }
+        self.scope.keep_seq = Some(n + 1);
+        self.known_text(|g| {
+            g.w.line();
+            g.w.text(&format!("print(\"@b{n} {{keep}}\")"));
+        });
+        self.w.paste(&inner);
+        self.known_text(|g| {
+            g.w.line();
+            g.w.text(&format!("print(\"@a{n} {{keep}}\")"));
+        });
+    }
+
+    /// Optionally calls `shapes()` wrapped in a `let` struct check. Returns whether `main` calls
+    /// `shapes()`.
+    fn finish_keep_struct(&mut self) -> bool {
+        // Whether `main` calls the function of the conformances that follows it. The choice is
+        // made after the statements, so it moves none of theirs.
+        let called = heads(self.pick(2));
+        if called {
+            self.wrap_keep(|g| {
+                g.w.line();
+                g.cost.statement();
+                g.w.text("shapes()");
+            });
+        }
+        called
     }
 
     /// Writes the text of a known site or of the forms of `gap_forms` by `write`, which the
@@ -1164,13 +1312,8 @@ impl Gen<'_> {
             (Some(_), false) => "self, ",
             (Some(_), true) => "mut self, ",
         };
-        // A class and its members take no attribute (decision 14).
-        let (inline, noinline, deprecated) = if matches!(owner, Some(Ty::Class { .. })) {
-            (false, false, false)
-        } else {
-            let inlining = self.unit_pick(3);
-            (inlining == 1, inlining == 2, self.unit_pick(4) == 1)
-        };
+        let inlining = self.unit_pick(3);
+        let (inline, noinline, deprecated) = (inlining == 1, inlining == 2, self.unit_pick(4) == 1);
         if deprecated {
             self.w.text("@deprecated(reason: \"use another\")");
             self.w.line();
@@ -1338,13 +1481,10 @@ impl Gen<'_> {
             let fuel = std::mem::replace(&mut self.fuel, MUT_FUEL);
             self.swap_streams();
             self.ctx.mut_fn = true;
-            let classes = (0..self.scope.classes.len())
-                .filter(|&id| self.scope.classes[id].applied.is_none())
-                .map(|id| self.scope.class_ty(id));
-            let structs = (0..self.scope.structs.len())
+            let plain: Vec<Ty> = (0..self.scope.structs.len())
                 .filter(|&id| self.scope.structs[id].applied.is_none())
-                .map(|id| self.scope.struct_ty(id));
-            let plain: Vec<Ty> = classes.chain(structs).collect();
+                .map(|id| self.scope.struct_ty(id))
+                .collect();
             if self.pick(2) == 1 && !plain.is_empty() {
                 let ty = plain[self.pick(plain.len())].clone();
                 self.w.text(&format!("extend {ty} "));
@@ -1418,9 +1558,6 @@ impl Gen<'_> {
     /// an array a length from which an element may be written, growth for `push`, and, when its
     /// elements are strings, room. A type that holds a class object adds nothing (decision 4).
     fn mut_adds(&mut self, ty: &Ty) -> Adds {
-        if self.scope.contains_class(ty) {
-            return Adds::default();
-        }
         match ty {
             Ty::String => Adds {
                 room: [0, 16][self.pick(2)],
@@ -1649,8 +1786,8 @@ impl Gen<'_> {
             for item in [
                 "fn same<X>(x: X) -> X { x }",
                 "fn none_of<X>() -> X? { None }",
-                "class Two<A, B> {\n    a: A?\n    b: B?\n}",
-                "fn pair<X>() -> Two<X, X> { Two(a: None, b: None) }",
+                "struct Two<A, B> {\n    _a: A?\n    _b: B?\n}",
+                "fn pair<X>() -> Two<X, X> { Two(_a: None, _b: None) }",
             ] {
                 self.w.text(item);
                 self.w.line();
@@ -1692,7 +1829,7 @@ impl Gen<'_> {
             let bound = once(k).written(declared);
             let (marks, via_gives) =
                 self.calls_through_bounds(k, declared, (&values, &types), &mut calls);
-            self.w.text(&format!("class H{k}<T: {bound}> "));
+            self.w.text(&format!("struct H{k}<T: {bound}> "));
             self.w.open();
             self.w.line();
             self.w.text("v: T");
@@ -1723,6 +1860,9 @@ impl Gen<'_> {
             calls.runs(&marks, "QBoth");
         }
         self.language_bounds(!declared.is_empty(), &mut calls);
+        self.any_mut_self(&mut calls);
+        self.safe_chain_values(&mut calls);
+        self.move_only_values(&mut calls);
         self.any_values(&mut calls);
         self.gap_forms(&mut calls);
         calls.extend(self.associated_cycle());
@@ -1825,16 +1965,22 @@ impl Gen<'_> {
     /// of `calls` come in the order of their lines.
     fn write_shapes(&mut self, calls: Calls) {
         let Calls {
-            lines, sites, gap, ..
+            lines,
+            sites,
+            gap,
+            mut move_mistake,
+            ..
         } = calls;
         let mut sites = sites.into_iter().peekable();
         self.w.text("fn shapes() ");
         self.w.open();
         // The lines of `gap_forms` are one block of known text between the other lines.
-        self.shape_lines(&lines, 0..gap.start, &mut sites);
+        self.shape_lines(&lines, 0..gap.start, &mut sites, &mut move_mistake);
         let (before, after) = (gap.start, gap.end);
-        self.known_text(|g| g.shape_lines(&lines, before..after, &mut sites));
-        self.shape_lines(&lines, after..lines.len(), &mut sites);
+        self.known_text(|g| {
+            g.shape_lines(&lines, before..after, &mut sites, &mut move_mistake);
+        });
+        self.shape_lines(&lines, after..lines.len(), &mut sites, &mut move_mistake);
         self.w.close();
         self.w.line();
     }
@@ -1845,11 +1991,25 @@ impl Gen<'_> {
         lines: &[String],
         range: std::ops::Range<usize>,
         sites: &mut std::iter::Peekable<std::vec::IntoIter<(usize, BoundSite)>>,
+        move_mistake: &mut Option<(usize, std::ops::Range<usize>)>,
     ) {
         for line in range {
             self.w.line();
             let start = self.w.out.program.len();
             self.w.text(&lines[line]);
+            if let Some((at_line, span)) = move_mistake.as_ref()
+                && *at_line == line
+            {
+                let abs = start + span.start..start + span.end;
+                let error = abs.start;
+                self.w.record(super::mistake::MistakeSite {
+                    kind: super::mistake::Kind::UseAfterMove,
+                    at: abs,
+                    error,
+                    function: None,
+                });
+                *move_mistake = None;
+            }
             while let Some((_, site)) = sites.next_if(|(at, _)| *at == line) {
                 self.bound_sites.push(BoundSite {
                     at: start + site.at.start..start + site.at.end,
@@ -1942,7 +2102,7 @@ impl Gen<'_> {
             self.w.line();
         }
         self.w.text(
-            "class Ranked: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\nenum Choice {\n    One(Ranked)\n    Nothing\n}\ninterface Pinned: AnyObject {}\nclass Anchor: Pinned {}\nfn lang_same<T: AnyObject>(a: T, b: T) -> bool { a is b }\nfn lang_held<T: AnyObject>(a: T?, b: T) -> bool { a is b }\nfn lang_pinned<T: Pinned>(a: T, b: T) -> bool { a is b }\nfn lang_both<T: Display & Eq>(x: T) -> i64 {\n    print(x)\n    if x == x { 4 } else { 4 }\n}",
+            "struct Ranked: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\nenum Choice {\n    One(Ranked)\n    Nothing\n}\ninterface Pinned {}\nstruct Anchor: Pinned {}\nfn lang_pinned<T: Pinned>(_a: T, _b: T) -> bool { true }\nfn lang_both<T: Display & Eq>(x: T) -> i64 {\n    print(x)\n    if x == x { 4 } else { 4 }\n}",
         );
         self.w.line();
         for (function, arg, bound) in [
@@ -2001,24 +2161,378 @@ impl Gen<'_> {
             NO_BOUND,
         );
         calls.push("let anchor = Anchor()");
-        // `lang_held` has no site: its first argument, a `T?`, names `T` before its second.
-        calls.site(
-            "let _ = lang_same(",
-            "rank_a",
-            ", rank_b) || lang_held(rank_m, rank_a)",
-            "AnyObject",
-            NOT_A_CLASS,
-        );
         calls.site(
             "let _ = lang_pinned(",
             "anchor",
             ", anchor)",
             "Pinned",
-            NOT_A_CLASS,
+            "true",
         );
         calls.push("let _ = 5.eq(5) || 1.5.less(2.5)");
         if enum_value {
             calls.site("let _ = lang_eq(", "N0.A", ")", "Eq", NO_BOUND);
+        }
+    }
+
+    /// Declares `AnyStep` with `mut self` requirements. Calls them through `any AnyStep` on a
+    /// struct with a counted `string` field, an enum and a class. Covers unshared calls, shared
+    /// copies, a `mut` argument, an array element and a struct field. Draws no byte.
+    fn any_mut_self(&mut self, calls: &mut Calls) {
+        self.w.text(
+            "interface AnyStep {\n    fn step(mut self)\n    fn step_out(mut self, mut out: i64)\n    fn value(self) -> i64\n}\nstruct StepBox: AnyStep {\n    n: i64\n    tag: string\n    fn step(mut self) {\n        self.n += 1\n    }\n    fn step_out(mut self, mut out: i64) {\n        self.n += 1\n        out = self.n\n    }\n    fn value(self) -> i64 {\n        self.n\n    }\n}\nenum StepEnum: AnyStep {\n    Val(i64)\n    fn step(mut self) {\n        match self {\n            StepEnum.Val(v) => {\n                self = StepEnum.Val(v + 1)\n            }\n        }\n    }\n    fn step_out(mut self, mut out: i64) {\n        match self {\n            StepEnum.Val(v) => {\n                self = StepEnum.Val(v + 1)\n                out = v + 1\n            }\n        }\n    }\n    fn value(self) -> i64 {\n        match self {\n            StepEnum.Val(v) => v\n        }\n    }\n}\nstruct StepObj: AnyStep {\n    n: i64\n    fn step(mut self) {\n        self.n += 1\n    }\n    fn step_out(mut self, mut out: i64) {\n        self.n += 1\n        out = self.n\n    }\n    fn value(self) -> i64 {\n        self.n\n    }\n}\nstruct StepHolder {\n    item: any AnyStep\n}",
+        );
+        self.w.line();
+        for (line, printed) in [
+            (
+                "let mut step_solo: any AnyStep = StepBox(n: 1, tag: \"s\")",
+                None,
+            ),
+            ("step_solo.step()", None),
+            ("{step_solo.value()}", Some("2")),
+            (
+                "let step_orig: any AnyStep = StepBox(n: 10, tag: \"c\")",
+                None,
+            ),
+            ("let mut step_copy = step_orig", None),
+            ("let mut step_out0 = 0", None),
+            ("step_copy.step_out(mut step_out0)", None),
+            ("{step_orig.value()}", Some("10")),
+            ("{step_copy.value()}", Some("11")),
+            ("{step_out0}", Some("11")),
+            ("let step_eorig: any AnyStep = StepEnum.Val(20)", None),
+            ("let mut step_ecopy = step_eorig", None),
+            ("step_ecopy.step()", None),
+            ("{step_eorig.value()}", Some("20")),
+            ("{step_ecopy.value()}", Some("21")),
+            ("let step_corig: any AnyStep = StepObj(n: 30)", None),
+            ("let mut step_ccopy = step_corig", None),
+            ("step_ccopy.step()", None),
+            ("{step_corig.value()}", Some("30")),
+            ("{step_ccopy.value()}", Some("31")),
+            (
+                "let mut step_list: [any AnyStep] = [StepBox(n: 40, tag: \"a\"), StepObj(n: 50)]",
+                None,
+            ),
+            ("step_list[0].step()", None),
+            ("step_list[1].step()", None),
+            ("{step_list[0].value()}", Some("41")),
+            ("{step_list[1].value()}", Some("51")),
+            (
+                "let mut step_holder = StepHolder(item: StepBox(n: 60, tag: \"h\"))",
+                None,
+            ),
+            ("step_holder.item.step()", None),
+            ("{step_holder.item.value()}", Some("61")),
+            ("print(step_orig)", None),
+        ] {
+            match printed {
+                Some(value) => {
+                    let n = take(&mut calls.marks);
+                    calls.push(format!("print(\"@d{n} {line}\")"));
+                    calls.expected.push(format!("@d{n} {value}"));
+                }
+                None => calls.push(line),
+            }
+        }
+    }
+
+    /// Declares `ScNode` and emits present and `None` `?.` writes, compound writes, and
+    /// `mut self` calls on structs, boxed optionals, and `(any AnyStep)?`. Reuses `AnyStep` and
+    /// `StepBox` from `any_mut_self`. Draws no byte.
+    fn safe_chain_values(&mut self, calls: &mut Calls) {
+        self.w.text(
+            "struct ScNode {\n    v: i64\n    next: ScNode?\n    fn bump(mut self) {\n        self.v += 1\n    }\n}",
+        );
+        self.w.line();
+        for (line, printed) in [
+            ("let mut sc_opt: StepBox? = StepBox(n: 1, tag: \"a\")", None),
+            ("let mut sc_none: StepBox? = None", None),
+            ("sc_opt?.n = 2", None),
+            ("sc_none?.n = 9", None),
+            ("sc_opt?.n += 3", None),
+            ("sc_none?.n += 3", None),
+            ("sc_opt?.step()", None),
+            ("sc_none?.step()", None),
+            ("{sc_opt?.n ?? 0}", Some("6")),
+            ("{sc_none?.n ?? 0}", Some("0")),
+            (
+                "let sc_orig = ScNode(v: 10, next: ScNode(v: 20, next: ScNode(v: 30, next: None)))",
+                None,
+            ),
+            ("let mut sc_copy = sc_orig", None),
+            ("sc_copy.next?.v = 21", None),
+            ("sc_copy.next?.v += 4", None),
+            ("sc_copy.next?.bump()", None),
+            ("sc_copy.next?.next?.v = 31", None),
+            ("sc_copy.next?.next?.v += 4", None),
+            ("sc_copy.next?.next?.bump()", None),
+            ("{sc_orig.next?.v ?? 0}", Some("20")),
+            ("{sc_copy.next?.v ?? 0}", Some("26")),
+            ("{sc_orig.next?.next?.v ?? 0}", Some("30")),
+            ("{sc_copy.next?.next?.v ?? 0}", Some("36")),
+            ("let mut sc_end = ScNode(v: 30, next: None)", None),
+            ("sc_end.next?.v = 99", None),
+            ("sc_end.next?.v += 1", None),
+            ("sc_end.next?.bump()", None),
+            ("sc_end.next?.next?.v = 99", None),
+            ("sc_end.next?.next?.v += 1", None),
+            ("sc_end.next?.next?.bump()", None),
+            ("{sc_end.next?.v ?? 0}", Some("0")),
+            ("{sc_end.next?.next?.v ?? 0}", Some("0")),
+            (
+                "let mut sc_any: (any AnyStep)? = StepBox(n: 40, tag: \"k\")",
+                None,
+            ),
+            ("let mut sc_any_none: (any AnyStep)? = None", None),
+            ("sc_any?.step()", None),
+            ("sc_any_none?.step()", None),
+            ("{sc_any?.value() ?? 0}", Some("41")),
+            ("{sc_any_none?.value() ?? 0}", Some("0")),
+            (
+                "let sc_any_orig: (any AnyStep)? = StepBox(n: 50, tag: \"o\")",
+                None,
+            ),
+            ("let mut sc_any_copy = sc_any_orig", None),
+            ("sc_any_copy?.step()", None),
+            ("{sc_any_orig?.value() ?? 0}", Some("50")),
+            ("{sc_any_copy?.value() ?? 0}", Some("51")),
+        ] {
+            match printed {
+                Some(value) => {
+                    let n = take(&mut calls.marks);
+                    calls.push(format!("print(\"@d{n} {line}\")"));
+                    calls.expected.push(format!("@d{n} {value}"));
+                }
+                None => calls.push(line),
+            }
+        }
+    }
+
+    /// Declares move-only structs, a container, an enum, an interface, and helpers.
+    /// Exercises `NoCopy`, `move`, `move self`, branches, loops, read bindings,
+    /// `pop`/`is_empty`, `exchange`, dynamic `any` calls, and a `UseAfterMove` site.
+    /// Draws no byte.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each statement of the move-only shape list stays in one place"
+    )]
+    fn move_only_values(&mut self, calls: &mut Calls) {
+        self.w.text(
+            "struct MvFile: NoCopy {\n    name: string\n    fn size(self) -> i64 {\n        self.name.len()\n    }\n    fn close(move self) -> i64 {\n        self.name.len()\n    }\n}\nstruct MvBox {\n    file: MvFile\n    tag: string\n}\nstruct MvOptHolder {\n    file: MvFile?\n}\nenum MvState {\n    Open(MvFile)\n    Closed\n}\nenum MvOr {\n    Left(MvFile)\n    Right(i64, MvFile)\n}\ninterface MvSeen {\n    fn seen(self, f: MvFile) -> i64\n}\nstruct MvReader: MvSeen {\n    prefix: i64\n    fn seen(self, f: MvFile) -> i64 {\n        self.prefix + f.size()\n    }\n}\nstruct MvOtherReader: MvSeen {\n    bonus: i64\n    fn seen(self, f: MvFile) -> i64 {\n        self.bonus + f.size()\n    }\n}\nfn mv_open(name: string) -> MvFile {\n    MvFile(name: name)\n}\nfn mv_take(move f: MvFile) -> i64 {\n    f.close()\n}\nfn mv_read(f: MvFile) -> i64 {\n    f.size()\n}\nfn mv_mut_pair(a: MvFile, mut n: i64, move b: MvFile) -> i64 {\n    n += a.size()\n    n + b.close()\n}\nfn mv_touch(mut f: MvFile) {\n    f.name = \"{f.name}!\"\n}\nfn mv_opt(ok: bool, name: string) -> MvFile? {\n    if ok { mv_open(name) } else { None }\n}\nfn mv_opt_size(h: MvOptHolder?) -> i64 {\n    h?.file?.size() ?? 0\n}\nfn mv_check_let_else(opt: MvFile?) -> i64 {\n    let f = opt else { return -1 }\n    f.size()\n}",
+        );
+        self.w.line();
+        let dead = super::mistake::DEAD_MOVE_LOCAL;
+        let read_line = "let mv_live_read = mv_read(mv_b)";
+        let col = read_line
+            .find("mv_b")
+            .expect("read_line should contain mv_b");
+        for (line, printed, is_uam_site) in [
+            (format!("let {dead} = mv_open(\"ab\")"), None, false),
+            ("let mv_b = mv_open(\"cde\")".to_string(), None, false),
+            (format!("let mv_c = mv_take(move {dead})"), None, false),
+            (read_line.to_string(), None, true),
+            ("{mv_c + mv_live_read}".to_string(), Some("5"), false),
+            ("let mv_d = mv_b.close()".to_string(), None, false),
+            ("{mv_d}".to_string(), Some("3"), false),
+            (
+                "let mut mv_box = MvBox(file: mv_open(\"xy\"), tag: \"t\")".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_from_field = mv_take(move mv_box.file)".to_string(),
+                None,
+                false,
+            ),
+            ("mv_box.file = mv_open(\"wxyz\")".to_string(), None, false),
+            (
+                "let mv_field_after = mv_read(mv_box.file)".to_string(),
+                None,
+                false,
+            ),
+            (
+                "{mv_from_field + mv_field_after} {mv_box.tag}".to_string(),
+                Some("6 t"),
+                false,
+            ),
+            ("let mv_cond = [1].len() == 1".to_string(), None, false),
+            ("let mv_pick_a = mv_open(\"a\")".to_string(), None, false),
+            ("let mv_pick_b = mv_open(\"bb\")".to_string(), None, false),
+            (
+                "let mv_chosen = if mv_cond { move mv_pick_a } else { move mv_pick_b }".to_string(),
+                None,
+                false,
+            ),
+            ("let mut mv_slot = move mv_chosen".to_string(), None, false),
+            ("let mut mv_loop_sum = 0".to_string(), None, false),
+            ("let mut mv_steps = 2".to_string(), None, false),
+            (
+                "loop {\n        if mv_steps == 0 { break }\n        mv_steps -= 1\n        mv_loop_sum += mv_take(move mv_slot)\n        mv_slot = mv_open(\"zzz\")\n    }".to_string(),
+                None,
+                false,
+            ),
+            ("mv_loop_sum += mv_slot.close()".to_string(), None, false),
+            ("{mv_loop_sum}".to_string(), Some("7"), false),
+            (
+                "let mut mv_files: [MvFile] = [mv_open(\"p\"), mv_open(\"qq\")]".to_string(),
+                None,
+                false,
+            ),
+            ("let mut mv_for_sum = 0".to_string(), None, false),
+            (
+                "for mv_item in mv_files {\n        mv_for_sum += mv_read(mv_item)\n    }"
+                    .to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_maybe: MvFile? = mv_opt(true, \"rrr\")".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_if_let = if let mv_f = mv_maybe { mv_read(mv_f) } else { 0 }".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_else_val = mv_check_let_else(mv_maybe)".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_st = MvState.Open(mv_open(\"ssss\"))".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_matched = match mv_st {\n        MvState.Open(mv_inner) => mv_read(mv_inner)\n        MvState.Closed => 0\n    }".to_string(),
+                None,
+                false,
+            ),
+            (
+                "{mv_for_sum + mv_if_let + mv_else_val + mv_matched}".to_string(),
+                Some("13"),
+                false,
+            ),
+            (
+                "let mv_empty_before = mv_files.is_empty()".to_string(),
+                None,
+                false,
+            ),
+            ("let mv_popped = mv_files.pop()".to_string(), None, false),
+            (
+                "let mv_pop_len = if let mv_pf = mv_popped { mv_pf.size() } else { 0 }"
+                    .to_string(),
+                None,
+                false,
+            ),
+            ("let _ = mv_files.pop()".to_string(), None, false),
+            (
+                "let mv_empty_after = mv_files.is_empty()".to_string(),
+                None,
+                false,
+            ),
+            (
+                "{mv_empty_before} {mv_pop_len} {mv_empty_after}".to_string(),
+                Some("false 2 true"),
+                false,
+            ),
+            ("let mut mv_ex1 = mv_open(\"1\")".to_string(), None, false),
+            ("let mv_ex2 = mv_open(\"2222\")".to_string(), None, false),
+            (
+                "let mv_old = exchange(mut mv_ex1, move mv_ex2)".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_ex_res = mv_ex1.close() + mv_old.close()".to_string(),
+                None,
+                false,
+            ),
+            ("{mv_ex_res}".to_string(), Some("5"), false),
+            (
+                "let mv_seen_a: any MvSeen = MvReader(prefix: 10)".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_seen_b: any MvSeen = MvOtherReader(bonus: 20)".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_dyn = if mv_cond { mv_seen_a } else { mv_seen_b }".to_string(),
+                None,
+                false,
+            ),
+            ("let mv_dyn_arg = mv_open(\"vv\")".to_string(), None, false),
+            (
+                "let mv_dyn_res = mv_dyn.seen(mv_dyn_arg)".to_string(),
+                None,
+                false,
+            ),
+            ("{mv_dyn_res}".to_string(), Some("12"), false),
+            (
+                "let mv_or = MvOr.Right(5, mv_open(\"oo\"))".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_or_res = match move mv_or {\n        MvOr.Left(f) | MvOr.Right(_, f) => mv_take(move f)\n    }".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mut mv_idx_files: [MvFile] = [mv_open(\"mm\"), mv_open(\"nn\")]".to_string(),
+                None,
+                false,
+            ),
+            ("let mv_pair_extra = mv_open(\"k\")".to_string(), None, false),
+            ("let mut mv_counter = 1".to_string(), None, false),
+            (
+                "let mv_pair_res = if mv_idx_files.len() > 0 {\n        mv_mut_pair(mv_idx_files[mv_steps % mv_idx_files.len()], mut mv_counter, move mv_pair_extra)\n    } else {\n        mv_pair_extra.close()\n    }".to_string(),
+                None,
+                false,
+            ),
+            ("mv_touch(mut mv_idx_files[0])".to_string(), None, false),
+            (
+                "let mv_opt_arr: [MvFile?] = [mv_open(\"zz\")]".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_elem_opt = if let f = mv_opt_arr[0] { f.size() } else { 0 }".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_opt_h: MvOptHolder? = MvOptHolder(file: mv_open(\"qqqq\"))".to_string(),
+                None,
+                false,
+            ),
+            (
+                "let mv_chain_res = mv_opt_size(mv_opt_h)".to_string(),
+                None,
+                false,
+            ),
+            (
+                "{mv_or_res} {mv_pair_res} {mv_chain_res} {mv_counter} {mv_elem_opt}".to_string(),
+                Some("2 4 4 3 2"),
+                false,
+            ),
+        ] {
+            if is_uam_site {
+                calls.move_mistake = Some((calls.lines.len(), col..col + "mv_b".len()));
+            }
+            match printed {
+                Some(value) => {
+                    let n = take(&mut calls.marks);
+                    calls.push(format!("print(\"@d{n} {line}\")"));
+                    calls.expected.push(format!("@d{n} {value}"));
+                }
+                None => calls.push(line),
+            }
         }
     }
 
@@ -2037,7 +2551,7 @@ impl Gen<'_> {
     /// class and an enum; each call prints the value that it wrote. None of it takes a byte.
     fn any_values(&mut self, calls: &mut Calls) {
         self.w.text(
-            "interface Seen {\n    fn seen(self) -> i64\n    fn put(self, mut n: i64)\n}\ninterface Heard: AnyObject {\n    fn echo(self, n: i64) -> i64\n}\nclass Eye: Seen {\n    v: i64\n    fn seen(self) -> i64 { self.v }\n    fn put(self, mut n: i64) { n = self.v }\n}\nclass Ear: Heard {\n    fn echo(self, n: i64) -> i64 { n }\n}\nenum Beam: Seen {\n    Wide(i64)\n    fn seen(self) -> i64 {\n        match self {\n            Beam.Wide(n) => n\n        }\n    }\n    fn put(self, mut n: i64) {\n        match self {\n            Beam.Wide(k) => { n = k }\n        }\n    }\n}\nfn any_see(x: any Seen) -> i64 { x.seen() }\nfn any_make() -> any Seen { Eye(v: 5) }\nfn any_put(x: any Seen, mut n: i64) { x.put(mut n) }\nfn any_fill<S: Seen>(s: S, mut n: i64) { s.put(mut n) }\nfn any_swap<S: Seen>(mut s: S, u: S) -> i64 {\n    let _ = exchange(mut s, u)\n    s.seen()\n}\nfn any_never<S: Seen>() -> S { panic(\"any_never runs only in a branch that is not taken\") }\nfn any_hear(x: any Heard, y: any Heard) -> i64 {\n    if x is y { x.echo(1) } else { x.echo(2) }\n}",
+            "interface Seen {\n    fn seen(self) -> i64\n    fn put(self, mut n: i64)\n}\ninterface Heard {\n    fn echo(self, n: i64) -> i64\n}\nstruct Eye: Seen {\n    v: i64\n    fn seen(self) -> i64 { self.v }\n    fn put(self, mut n: i64) { n = self.v }\n}\nstruct Ear: Heard {\n    fn echo(self, n: i64) -> i64 { n }\n}\nenum Beam: Seen {\n    Wide(i64)\n    fn seen(self) -> i64 {\n        match self {\n            Beam.Wide(n) => n\n        }\n    }\n    fn put(self, mut n: i64) {\n        match self {\n            Beam.Wide(k) => { n = k }\n        }\n    }\n}\nfn any_see(x: any Seen) -> i64 { x.seen() }\nfn any_make() -> any Seen { Eye(v: 5) }\nfn any_put(x: any Seen, mut n: i64) { x.put(mut n) }\nfn any_fill<S: Seen>(s: S, mut n: i64) { s.put(mut n) }\nfn any_swap<S: Seen>(mut s: S, u: S) -> i64 {\n    let _ = exchange(mut s, u)\n    s.seen()\n}\nfn any_never<S: Seen>() -> S { panic(\"any_never runs only in a branch that is not taken\") }\nfn any_hear(x: any Heard, y: any Heard) -> i64 {\n    if x.echo(1) == y.echo(1) { x.echo(1) } else { x.echo(2) }\n}",
         );
         self.w.line();
         for line in [
@@ -2104,7 +2618,8 @@ impl Gen<'_> {
     /// - a `loop` that gives a `u8?` and then a literal, in a `let` with no written type;
     /// - a `loop` whose `break` of `T` widens to the `T?` of the loop;
     /// - a `loop` where a `break` in an inner loop gives the outer loop `None`;
-    /// - a call with two `mut` arguments that are elements of one array;
+    /// - a call with two `mut` arguments that are elements of one array (`twice_set` for literal
+    ///   indexes, `pair_take` for run-time indexes on a counted array);
     /// - a `string` field that appends to itself with `+=` and with `a.f = a.f + e`;
     /// - a `match` with an arm that no value reaches (W0006), a statement with an unnecessary `;`
     ///   (W0007), and an unused expression value (W0004, `Checker::emit_unused`). The checker
@@ -2186,7 +2701,7 @@ impl Gen<'_> {
     fn gap_forms(&mut self, calls: &mut Calls) {
         self.known_text(|g| {
             g.w.text(
-                "class PushTally {\n    mut total: i64\n    fn push(self, x: i64) -> i64 {\n        self.total += x\n        self.total\n    }\n}\nclass PushHolder {\n    mut held: PushTally?\n    kept: PushTally\n}\nclass AppendField {\n    mut text: string\n}\nenum PushKind {\n    One\n    fn push(self, x: i64) -> i64 { x }\n}\nfn twice_set(mut a: i64, _b: i64, mut c: i64) {\n    a += 10\n    c += 20\n}\nfn gap_unit_noop() {}\nfn gap_return_unit() {\n    return gap_unit_noop()\n}",
+                "struct PushTally {\n    total: i64\n    fn push(self, x: i64) -> i64 {\n        self.total + x\n    }\n}\nstruct PushHolder {\n    held: PushTally?\n    kept: PushTally\n}\nstruct AppendField {\n    text: string\n}\nenum PushKind {\n    One\n    fn push(self, x: i64) -> i64 { x }\n}\nfn twice_set(mut a: i64, _b: i64, mut c: i64) {\n    a += 10\n    c += 20\n}\nfn pair_take(mut a: [i64], mut b: [i64], mut c: [i64]) {\n    a.push(1)\n    b.push(2)\n    c.push(3)\n}\nfn gap_unit_noop() {}\nfn gap_return_unit() {\n    return gap_unit_noop()\n}",
             );
             g.w.line();
             g.w.text(GENERIC_GAP_ITEMS);
@@ -2198,13 +2713,13 @@ impl Gen<'_> {
         });
         let first = calls.lines.len();
         for line in [
-            "let tally = PushTally(total: 3)",
+            "let mut tally = PushTally(total: 3)",
             "print(tally.push(1))",
-            "let maybe: PushTally? = tally",
+            "let mut maybe: PushTally? = tally",
             "print(maybe?.push(1) ?? 9)",
-            "let tallies = [tally]",
+            "let mut tallies = [tally]",
             "print(tallies[0].push(1))",
-            "let holder = PushHolder(held: PushTally(total: 0), kept: PushTally(total: 0))",
+            "let mut holder = PushHolder(held: PushTally(total: 0), kept: PushTally(total: 0))",
             "print(holder.kept.push(1))",
             "print(holder.held?.push(1) ?? 9)",
             "print(PushKind.One.push(2))",
@@ -2218,7 +2733,11 @@ impl Gen<'_> {
             "let mut slots = [1, 2]",
             "twice_set(mut slots[0], 0, mut slots[1])",
             "print(slots)",
-            "let appended = AppendField(text: \"a\")",
+            "let mut pair_rows = [[0], [1], [2]]",
+            "let mut pair_k = 2",
+            "while pair_k > 0 {\n        pair_k -= 1\n        let pair_i = 0\n        let pair_j = pair_k\n        let pair_m = pair_k + 1\n        if pair_rows.len() > 0 {\n            pair_take(mut pair_rows[pair_i % pair_rows.len()], mut pair_rows[pair_j % pair_rows.len()], mut pair_rows[pair_m % pair_rows.len()])\n        }\n    }",
+            "print(pair_rows)",
+            "let mut appended = AppendField(text: \"a\")",
             "appended.text += \"b\"",
             "appended.text = appended.text + \"c\"",
             "print(appended.text)",
@@ -2249,8 +2768,8 @@ impl Gen<'_> {
             "let gap_eye: any GapSeen = GapEye(v: 1)",
             "let gap_lone = GapEar()",
             "let gap_ear: any GapHeard = gap_lone",
-            "print(gap_ear is gap_lone)",
-            "print(gap_lone is gap_ear)",
+            "print(gap_ear.loud() == gap_lone.loud())",
+            "print(gap_lone.loud() == gap_ear.loud())",
             "let gap_none = match [1].len() {\n        0 => Some(GapEye(v: 3))\n        1 => None\n        _ => gap_eye\n    }",
             "print(gap_saw(gap_none ?? GapLid(v: 3)))",
             "let gap_kept = if gap_off { Some(GapEye(v: 5)) } else { if gap_on { Some(GapLid(v: 6)) } else { gap_eye } }",
@@ -2311,11 +2830,14 @@ impl Gen<'_> {
             "print(if let Some(v) = gap_some_opt { v ?? 0 } else { 0 })",
             "let _ = 1 + 1.5",
             "1 + 2",
+            "let _gap_lit: [i64] = gap_pick([GapCell<i64>(value: 7).convert(); 2], [1])",
             "let mut gap_open_fmt = []; if false { print(\"{gap_open_fmt[0]:5}\"); print(gap_open_fmt[0] + gap_open_fmt[0]) }; gap_open_fmt.push(\"a\")",
             "gap_return_unit()",
         ] {
             calls.push(line);
         }
+        calls.push("let mut gpm = [GapPushMut(n: 0)]; gpm[0].push(1); let _ = gpm[0].n");
+        calls.push("let mut gap_opts: [[i64]?] = [[1]]; gap_opts[0]?.push(2); let _ = gap_opts[0]");
         calls.gap = first..calls.lines.len();
     }
 
@@ -2339,7 +2861,7 @@ impl Gen<'_> {
             ("T.Item", "1 + nest_depth(x)")
         };
         self.w.text(&format!(
-            "interface Nest {{ type Item }}\nclass NestW<T>: Nest {{ type Item = NestE<NestW<T>> }}\nenum NestE<T: Nest> {{\n    End\n    A({payload})\n}}\nfn nest_depth(e: {ty}) -> i64 {{\n    match e {{\n        NestE.End => 0\n        NestE.A(x) => {arm}\n    }}\n}}"
+            "interface Nest {{ type Item }}\nstruct NestW<T>: Nest {{ type Item = NestE<NestW<T>> }}\nenum NestE<T: Nest> {{\n    End\n    A({payload})\n}}\nfn nest_depth(e: {ty}) -> i64 {{\n    match e {{\n        NestE.End => 0\n        NestE.A(x) => {arm}\n    }}\n}}"
         ));
         self.w.line();
         let mut body = format!("let v0: {ty} = NestE.End");
@@ -2387,7 +2909,7 @@ impl Gen<'_> {
         calls: &mut Calls,
     ) {
         let class = format!("R{k}");
-        self.w.text(&format!("class {class}<T> "));
+        self.w.text(&format!("struct {class}<T> "));
         self.w.open();
         self.w.line();
         self.w.text("v: T");
@@ -2460,7 +2982,7 @@ impl Gen<'_> {
         let entries = conformed_closure(declared, roots);
         let mut mutated = false;
         let listed = listed && !repeats(&entries);
-        let keyword = if class { "class" } else { "enum" };
+        let keyword = if class { "struct" } else { "enum" };
         let conformance = if listed {
             let names: Vec<String> = roots.iter().map(|c| c.written(declared)).collect();
             format!(": {}", names.join(", "))
@@ -2625,7 +3147,7 @@ impl Gen<'_> {
     /// and one of `sizes`, an optional's floor that of its payload. 0 for a type without one.
     pub(crate) fn size_for(&mut self, ty: &Ty, sizes: &[u64]) -> u64 {
         let floor = least_size(ty);
-        if matches!(ty, Ty::Class { .. } | Ty::Struct { .. }) || !ty.sized() {
+        if matches!(ty, Ty::Struct { .. }) || !ty.sized() {
             return floor;
         }
         (floor + sizes[self.pick(sizes.len())]).min(MAX_SIZE)
@@ -2644,14 +3166,6 @@ impl Gen<'_> {
             Ty::String => "\"\"".to_string(),
             Ty::Array(_) => "[]".to_string(),
             Ty::Optional(_) => "None".to_string(),
-            Ty::Class { id, .. } => {
-                let fields: Vec<String> = self.scope.classes[*id]
-                    .fields
-                    .iter()
-                    .map(|field| format!("{}: {}", field.name, self.default(&field.ty)))
-                    .collect();
-                format!("{ty}({})", fields.join(", "))
-            }
             Ty::Struct { id, .. } => {
                 let fields: Vec<String> = self.scope.structs[*id]
                     .fields
@@ -2698,18 +3212,18 @@ impl Gen<'_> {
         }
     }
 
-    /// `class K { [mut] f: T ... fn m(self, ...) ... }`: fields of types declared before, each
-    /// with a cap on its size, then methods, which may take and give the class itself.
+    /// `struct S { f: T ... fn m(self, ...) ... }`: fields of types declared before, each with a
+    /// cap on its size, then methods, which may take and give the struct itself.
     pub(crate) fn class(&mut self) {
-        let id = self.scope.classes.len();
-        // One class in three lists `Display`, which the compiler writes, and one in three writes
+        let id = self.scope.structs.len();
+        // One struct in three lists `Display`, which the compiler writes, and one in three writes
         // a method `to_string`, which is its `Display`. Neither takes a byte.
         let listed = if id.is_multiple_of(3) {
             ": Display"
         } else {
             ""
         };
-        self.w.text(&format!("class K{id}{listed} "));
+        self.w.text(&format!("struct S{id}{listed} "));
         self.w.open();
         let mut fields = Vec::new();
         let mut size = 1;
@@ -2720,25 +3234,20 @@ impl Gen<'_> {
                 (ty, cap) = (Ty::Int(IntType::I64), 0);
             }
             size += cap;
-            let mutable = self.pick(2) == 1;
             let name = self.scope.fresh("g");
             self.w.line();
-            let keyword = if mutable { "mut " } else { "" };
             let written = self.spell(&ty);
-            self.w.text(&format!("{keyword}{name}: {written}"));
-            fields.push(Field {
-                name,
-                ty,
-                mutable,
-                cap,
-            });
+            self.w.text(&format!("{name}: {written}"));
+            fields.push(Field { name, ty, cap });
         }
-        let ty = Ty::class(id, size);
-        self.scope.classes.push(Class {
+        self.scope.note_struct(&format!("S{id}"), &fields);
+        let ty = Ty::structure(id, size);
+        self.scope.structs.push(Struct {
             fields,
             size,
             applied: None,
             inferable: false,
+            cycle: None,
         });
         self.scope.types.push(ty.clone());
         for _ in 0..self.pick(MAX_METHODS + 1) {
@@ -2799,21 +3308,14 @@ impl Gen<'_> {
             self.w.line();
             let written = self.spell(&ty);
             self.w.text(&format!("{name}: {written}"));
-            fields.push(Field {
-                name,
-                ty,
-                mutable: false,
-                cap,
-            });
+            fields.push(Field { name, ty, cap });
         }
-        let has_class = fields.iter().any(|f| self.scope.contains_class(&f.ty));
         self.scope.note_struct(&format!("S{id}"), &fields);
         self.scope.structs.push(Struct {
             fields,
             size,
             applied: None,
             inferable: false,
-            has_class,
             cycle: None,
         });
         let ty = Ty::structure(id, size);
@@ -2846,7 +3348,7 @@ impl Gen<'_> {
         if id.is_multiple_of(3) {
             listed.push("Display");
         }
-        if written_eq || !has_class && id.is_multiple_of(2) {
+        if written_eq || id.is_multiple_of(2) {
             listed.push("Eq");
         }
         let listed = if listed.is_empty() {
@@ -2875,12 +3377,7 @@ impl Gen<'_> {
                 }
                 *size += cap;
                 let name = g.scope.fresh("g");
-                fields.push(Field {
-                    name,
-                    ty,
-                    mutable: false,
-                    cap,
-                });
+                fields.push(Field { name, ty, cap });
             }
             fields
         };
@@ -2891,15 +3388,9 @@ impl Gen<'_> {
         let mut fields_a = vec![Field {
             name,
             ty: Ty::structure(b, size_b),
-            mutable: false,
             cap: size_b,
         }];
-        // The fields of the pair hold the same class objects, whichever of them names them.
         let rest = other(self, &mut size_a);
-        let has_class = rest
-            .iter()
-            .chain(&fields_b)
-            .any(|f| self.scope.contains_class(&f.ty));
         fields_a.extend(rest);
         // The box holds one `A` whose own box is `None`, which is `size_a` (`Gen::object`). Then
         // a `B` is its own fields and that `A`, and an `A` is its fields and that `B`.
@@ -2917,7 +3408,6 @@ impl Gen<'_> {
         fields_b.push(Field {
             name,
             ty: Ty::Optional(Box::new(Ty::structure(a, size_a))),
-            mutable: false,
             cap,
         });
         for (id, fields, size) in [(a, fields_a, size_a), (b, fields_b, size_b)] {
@@ -2940,7 +3430,6 @@ impl Gen<'_> {
                 size,
                 applied: None,
                 inferable: false,
-                has_class,
                 cycle: Some(cycle),
             });
             self.scope.types.push(Ty::structure(id, size));
@@ -2958,7 +3447,6 @@ impl Gen<'_> {
         self.w.open();
         let mut variants: Vec<Variant> = Vec::new();
         let mut least = 1;
-        let mut has_class = false;
         // Two variants at least: a pattern of one is refutable, as `while let` needs (E0131).
         for v in 0..2 + self.pick(MAX_VARIANTS - 1) {
             let mut fields = Vec::new();
@@ -2971,8 +3459,6 @@ impl Gen<'_> {
                     self.field_type(size)
                 };
                 size += ty.floor();
-                has_class |= !matches!(ty, Ty::Enum { id: own, .. } if own == id)
-                    && self.scope.contains_class(&ty);
                 fields.push(ty);
             }
             if v == 0 {
@@ -3015,7 +3501,6 @@ impl Gen<'_> {
         self.scope.enums.push(Enum {
             variants,
             least,
-            has_class,
             applied: None,
         });
         self.scope.types.push(Ty::enumeration(id, least));
@@ -3027,9 +3512,9 @@ impl Gen<'_> {
         }
         self.w.close();
         let body = self.w.swap(header);
-        // An enum with no class in it lists `Eq`, which the compiler writes for it; every other
-        // enum of three lists `Display`. Neither takes a byte.
-        let listed = if !has_class && id.is_multiple_of(2) {
+        // Every other enum lists `Eq`, which the compiler writes for it; every other enum of
+        // three lists `Display`. Neither takes a byte.
+        let listed = if id.is_multiple_of(2) {
             ": Eq"
         } else if id % 3 == 1 {
             ": Display"
@@ -3108,7 +3593,6 @@ impl Gen<'_> {
             | Ty::Unit
             | Ty::Array(_)
             | Ty::Optional(_)
-            | Ty::Class { .. }
             | Ty::Struct { .. }
             | Ty::Enum { .. } => {
                 self.literal(ty, max);
@@ -3271,7 +3755,6 @@ impl Gen<'_> {
                 | Ty::Unit
                 | Ty::Array(_)
                 | Ty::Optional(_)
-                | Ty::Class { .. }
                 | Ty::Struct { .. }
                 | Ty::Enum { .. },
                 _,
@@ -3403,11 +3886,7 @@ mod tests {
     /// THEN its size is that of the class object or of the first variant, and 0 for the rest
     #[test]
     fn least_size_should_give_the_size_of_the_smallest_value() {
-        let class = Ty::Class {
-            id: 0,
-            size: 9,
-            applied: None,
-        };
+        let structure = Ty::structure(0, 9);
         let enumeration = Ty::Enum {
             id: 0,
             least: 5,
@@ -3415,14 +3894,14 @@ mod tests {
         };
         let optional = |ty: &Ty| Ty::Optional(Box::new(ty.clone()));
         let rows = [
-            (class.clone(), 9),
-            (optional(&class), 9),
+            (structure.clone(), 9),
+            (optional(&structure), 9),
             (enumeration.clone(), 5),
             (optional(&enumeration), 5),
             (Ty::String, 0),
-            (Ty::Array(Box::new(class.clone())), 0),
+            (Ty::Array(Box::new(structure.clone())), 0),
             (optional(&Ty::String), 0),
-            (optional(&optional(&class)), 0),
+            (optional(&optional(&structure)), 0),
             (Ty::Int(IntType::I64), 0),
             (optional(&Ty::Int(IntType::I64)), 0),
         ];
@@ -3503,8 +3982,8 @@ mod tests {
             for part in [
                 "fn same<X>(x: X) -> X { x }",
                 "fn none_of<X>() -> X? { None }",
-                "class Two<A, B> {",
-                "fn pair<X>() -> Two<X, X> { Two(a: None, b: None) }",
+                "struct Two<A, B> {",
+                "fn pair<X>() -> Two<X, X> { Two(_a: None, _b: None) }",
             ] {
                 assert_eq!(
                     g.program.matches(part).count(),
@@ -3592,14 +4071,13 @@ mod tests {
     fn the_seeds_should_hold_a_bound_site_for_each_replacement() {
         let mut rows = std::collections::BTreeSet::new();
         let expected = [
-            ("AnyObject", "true"),
-            ("Display & Eq", "NoBound()"),
-            ("Eq", "NoBound()"),
-            ("Ord", "NoBound()"),
+            ("Display & Eq", NO_BOUND),
+            ("Eq", NO_BOUND),
+            ("Ord", NO_BOUND),
             ("Pinned", "true"),
-            ("generic interface", "NoBound()"),
-            ("interface", "NoBound()"),
-            ("two interfaces", "NoBound()"),
+            ("generic interface", NO_BOUND),
+            ("interface", NO_BOUND),
+            ("two interfaces", NO_BOUND),
         ]
         .map(|(row, broken)| (row.to_string(), broken));
         search_seeds(SEEDS, |n| {
@@ -3610,7 +4088,7 @@ mod tests {
                 assert!(after.starts_with(')') || after.starts_with(','), "{after}");
                 let row = match site.bound.as_str() {
                     "Display" => panic!("every type conforms to `Display`: it has no site"),
-                    bound @ ("Eq" | "Ord" | "AnyObject" | "Pinned" | "Display & Eq") => bound,
+                    bound @ ("Eq" | "Ord" | "Pinned" | "Display & Eq") => bound,
                     bound if bound.contains(" & ") => "two interfaces",
                     bound if bound.contains('<') => "generic interface",
                     _ => "interface",

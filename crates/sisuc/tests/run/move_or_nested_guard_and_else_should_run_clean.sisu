@@ -1,0 +1,56 @@
+// GIVEN move-only enums matched with `Or` patterns whose guards or `else` blocks nest matches
+// WHEN inner `match` or `let ... else` runs before the outer `Or` commits
+// THEN the outer `Or` keeps its own `tried` map and moves each binding out once
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+enum E {
+    A(File)
+    B(File)
+    C
+}
+
+fn open(s: string) -> File { File(name: "{s}!") }
+
+fn guard_let_else(move e: E, o: i64?) -> i64 {
+    match move e {
+        E.A(f) | E.B(f) if ({ let Some(v) = o else { return 9 }; v > 0 }) => f.close()
+        _ => 0
+    }
+}
+
+fn let_else_inner_match(move e: E) -> i64 {
+    let E.A(f) | E.B(f) = move e else {
+        let x = match 1 {
+            1 => 7
+            _ => 8
+        }
+        return x
+    }
+    f.close()
+}
+
+fn guard_inner_or_match(move e1: E) -> i64 {
+    match move e1 {
+        E.A(f1) | E.B(f1) if (match E.B(open("x")) { E.A(f2) | E.B(f2) => f2.close() > 0; E.C => false }) => f1.close()
+        _ => 0
+    }
+}
+
+fn main() {
+    let e = E.A(open("hello"))
+    let r = match move e {
+        E.A(f) | E.B(f) if (match 1 { 1 => true; _ => false }) => f.close()
+        _ => 0
+    }
+    print(r) // 6
+
+    print(guard_let_else(E.B(open("hi")), Some(1))) // 3
+    print(guard_let_else(E.A(open("hi")), None)) // 9
+    print(let_else_inner_match(E.B(open("abc")))) // 4
+    print(let_else_inner_match(E.C)) // 7
+    print(guard_inner_or_match(E.A(open("abcd")))) // 5
+}

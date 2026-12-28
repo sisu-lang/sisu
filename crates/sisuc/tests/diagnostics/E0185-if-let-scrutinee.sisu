@@ -1,0 +1,14 @@
+// GIVEN a move-only `if let` scrutinee whose read binding is moved
+// WHEN `sisu check` runs on it
+// THEN it reports E0185 at 12:16
+
+struct File: NoCopy {}
+
+fn g(move f: File) {}
+
+fn main() {
+    let o: File? = File()
+    if let Some(f) = o {
+        g(move f)
+    }
+}

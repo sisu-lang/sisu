@@ -37,8 +37,8 @@ runs codegen, and LLVM must verify the module. The program fuzzer adds two
 modules, compiled only in tests and under the `fuzz` feature. `generate/`
 turns fuzz bytes into a well-typed program, its standard input and a rewritten
 copy that must print the same. `fuzz_program.rs` builds both at O0, at `-O2`
-in one codegen unit, with `--rc-checks` and at `-O2 --codegen-units 4`. It
-runs each build and judges the runs
+in one codegen unit, with `--rc-checks`, at `-O2 --codegen-units 4` and at O0
+with `--no-take`. It runs each build and judges the runs
 ([ADR 0033](adr/0033-every-language-feature-has-a-generator-rule.md)).
 `sisu check` and `sisu build --emit`
 stop the pipeline early, as
@@ -86,8 +86,7 @@ intact items go on to the checker, and a broken item keeps its name, so a use
 of it is not reported as missing, and a second item of that name is reported
 as defined twice. It parses a format spec's text into its alignment, width and precision, and
 reports a malformed or unsupported one without breaking its item. An `enum` item parses into its variants, each with
-an optional payload of labeled or unlabeled fields, and its methods. A `struct` item has the shape of a class: its
-fields, which have no `mut` (E0175), and its methods. A `match`
+an optional payload of labeled or unlabeled fields, and its methods. A `struct` item holds its fields, which have no `mut` (E0175), and its methods. A `match`
 parses into its scrutinee and its arms, one per line, each a pattern, an
 optional `if` guard, `=>` and a body; a pattern is one or more alternatives
 joined by `|`. `if let` and `while let` take a pattern too, and so does
@@ -103,13 +102,13 @@ value is an error at the jump. A `name:` before
 `loop`, `while`, `while let` or `for` is a loop label, which stays open to the end of
 that loop's body; after `break` or `continue`, a name is the loop label when a
 loop around the jump has it, and otherwise begins the value
-([ADR 0034](adr/0034-loop-and-loop-labels.md)). A function, class
+([ADR 0034](adr/0034-loop-and-loop-labels.md)). A function, struct
 or enum header may take type parameters, `<T, U>`, and a type may take type
 arguments, `Stack<i64>`. A type parameter may take bounds, `T: Shape & Named`.
 An `interface` item parses into its type parameters, the interfaces it
 inherits after a `:`, and its requirements: a method signature with no body,
-or an associated type, `type Item`. A class or an enum lists the interfaces it
-conforms to after its name, `class Circle: Shape`, and may choose an
+or an associated type, `type Item`. A struct or an enum lists the interfaces it
+conforms to after its name, `struct Circle: Shape`, and may choose an
 associated type, `type Item = i64`. An `extend` block,
 `extend<T> Stack<T>: Eq { ... }`, parses into its type parameters, its target,
 an optional interface and its methods; a broken one keeps the name of its
@@ -145,9 +144,11 @@ and lowers sugar: `while`, `while let` and `for` become loops, `?.` and `??`
 become `if let`, and `x += 1` becomes `x = x + 1`. A `+=` on a string field
 or element, or an assignment that adds to its own field or element place,
 becomes an `Append`. A local keeps `Assign` with `Concat` and appends in place
-through the count-1 path of the join helper `@sisu_rc.concat.string`. A `push`
-on an array becomes a `Push`, and `xs?.push(x)` becomes a `Push` on a `Some`
-place, not an `if let`. It folds
+through the count-1 path of the join helper `@sisu_rc.concat.string`. A `push` on an array becomes a `Push`, and `xs?.push(x)` becomes a `Push` on a
+`Some` place, not an `if let`. A compound write through `?.` becomes a
+`Stmt::Compound` so lowering skips the operator on `None`. A `?.` `mut self`
+call keeps its optional receiver and deferred arguments on `MutCall::safe`.
+The checker emits `Place::Some` only where storage holds an optional. It folds
 each top-level `const` to a literal and replaces every use of its name with that literal. A call to one of the
 built-in prelude functions, `print`, `eprint`, `panic`, `read_line`, `dbg` and
 `assert`, has its own rule. `panic(msg)` and `todo` become a `Panic` node of
@@ -157,13 +158,15 @@ value that is not an `f64` is an error. A method on an `f64`, such as
 `f64.pi` becomes a literal. The prelude file may extend a built-in type, and a
 user's file may not (E0155). So the integer types' `min`, `max`, `clamp` and
 signed `abs` are Sisu functions in the prelude. The `sum` of `[T]` for any
-integer type or `f64`, and `contains` on `[T]` for `T: Eq`, are too. A call of one is
-a call of that function. `check/enums.rs` declares each enum and rejects an
-enum, a class or a struct that no value can be built of. `check/structs.rs` declares each struct
-with the table of a class, indexed by `StructId`. A struct name goes through the
-same name maps as a class name. One rule checks a write to a field, to an
+integer type or `f64`, and `contains` on `[T]` for `T: Eq`, are too. A call of
+one is a call of that function. `check/enums.rs` declares each enum and rejects
+an enum or a struct that no value can be built of. `check/structs.rs` declares
+each struct with its table indexed by `StructId`. One rule checks a write to a
+field, to an
 element of an array field, or to a field of a struct in a field. Its root must
-be a `let mut` or a `mut` parameter. `tir::layout_enums` then finds the payload
+be a `let mut` or a `mut` parameter. `check/moves.rs` runs the linear move check
+for `NoCopy` types, `move` transfers, loop summaries, held reads and overlap
+errors ([ADR 0057](adr/0057-move-only-structs.md)). `tir::layout_enums` then finds the payload
 fields and the struct fields that close a cycle. These go behind a box. It also
 finds the enums and structs that hold a counted part. An enum and a struct are
 nodes of one holds-inline graph. In a generic enum the box goes on the declaring
@@ -237,11 +240,10 @@ is `Type::subst` of the body over the arguments, through one memo for the whole
 check, and the body names its parameters by place, so an alias applied to its own
 parameters is its body. A written type stops at 256 levels (E0071) and at
 100,000 distinct types (E0162). A bound or an associated type in a body that names
-a parameter is checked at each use. A class, an enum, an optional or a number
-type that an alias names answers a constructor, a variant or a member as the
-type does, so later stages see no alias.
+a parameter is checked at each use. A struct, an enum, an optional or a number
+type that an alias names behaves like the target type. Later stages see no alias.
 `check/generic.rs` handles type parameters. It checks a generic function,
-class or enum once, at its definition, with each type parameter an opaque
+struct or enum once, at its definition, with each type parameter an opaque
 `TypeKind::Param`. A value of a type parameter can be moved, stored, passed,
 returned, put in an array or a field, wrapped in `T?`, and called with the
 methods of its bounds. An operator on one needs a bound that gives it:
@@ -254,8 +256,8 @@ keeps the type parameters, and a call records the type arguments it chose.
 `check/interface.rs` declares each interface, with its type parameters,
 requirements and inherited interfaces, and reads each bound. A bound gives
 the interfaces it names and every interface they inherit. `check/conform.rs`
-records the conformances that a class or an enum lists and that an `extend`
-block writes, and checks that each meets its requirements and the
+records the conformances of structs, enums and `extend` blocks. It checks that
+each meets its requirements and the
 conformances it needs (E0152, E0154). `check/extend.rs` finds the methods of
 an `extend` block, and `check/assoc.rs` the associated types that a
 conformance chooses: it replaces an associated type of a known type with the
@@ -279,16 +281,15 @@ to `Display`; a program cannot write or replace that conformance (E0155), and
 `InterfaceCall`, as through a bound. The walks that
 follow the depth of a type grow the call stack when it is low (`stacker`), so a
 deep type does not overflow it. A type argument that does not conform to a bound is an error at the call (E0154).
-The interfaces `Display`, `Eq`, `Ord` and `AnyObject` are in `lang.sisu`,
+The interfaces `Display`, `Eq`, `Ord` and `NoCopy` are in `lang.sisu`,
 which the front end checks before the prelude. `print`, `eprint`, an
 interpolation and `to_string()` use `Display`, `==` and `!=` use `Eq`, and `<`,
-`<=`, `>` and `>=` use `Ord`. The compiler writes the conformances of the
-numbers, `bool`, `char`, `string`, arrays, optionals and enums, and a class
-gets only the ones its program writes (E0152, E0159). `lang.rs` makes the
+`<=`, `>` and `>=` use `Ord`. The compiler generates conformances for
+numbers, `bool`, `char`, `string`, arrays, optionals, structs and enums. A type
+can replace a generated conformance with its own (E0152, E0159). `lang.rs` makes the
 `tir` of an operator for a type it knows: the node that the operator always
 had when the compiler wrote the conformance, and a call of the method when a
-program wrote it. Only a class conforms to `AnyObject` (E0158), and `is` on a
-`T: AnyObject` tests identity. `print` of an optional gives W0015 and
+program wrote it. `NoCopy` marks a move-only struct or a generic parameter that accepts one. `print` of an optional gives W0015 and
 `to_string()` does not
 ([ADR 0036](adr/0036-every-type-prints-and-printing-an-optional-warns.md)).
 `check/cycle.rs` then rejects a program whose instantiations would never end
@@ -319,11 +320,11 @@ in `tir` is a 4-byte `Type` handle into one table (`types.rs`), as a name is a
 handle.
 
 **mono** (`mono.rs`). Monomorphization. Starting from the declarations that are
-not generic, it copies each generic function, class, struct and enum. It makes
+not generic, it copies each generic function, struct and enum. It makes
 one copy for each list of type arguments the program reaches. It substitutes
 the arguments into every type. Each copy is named as a program writes it:
 `first<i64>`, `Stack<string>.peek`, `Tree<i64>`. A method is copied only when a
-call reaches it, never with its class. `mono` then lays out the enums and
+call reaches it. `mono` then lays out the enums and
 structs again with `tir::layout_enums`. An instantiation can close a cycle that
 no declaration has. A call of a requirement through a bound is an
 `InterfaceCall` in `tir`; `mono` replaces it with a call of the method of the
@@ -333,7 +334,9 @@ through `lang.rs`: `a == b` on a `T` that is a `Circle` with a written `Eq`
 calls `Circle.eq`. It replaces an `InterfaceCall` on an `any`
 receiver with a `DynCall`, a call through the table of the value, and each
 `ToAny` makes it reach every method in the table of the converted type; a
-`ToAny` whose operand already has the target type is removed. It also
+`ToAny` whose operand already has the target type is removed. A `mut self` call
+through `any` keeps `muts[0]` set on the `DynCall`, so lowering owns the
+receiver. It also
 replaces each associated type with the type its conformance chose. It reports E0030 for a loop or a chain of more than 128
 choices that the checker's probe did not follow. It then gives no program. It stops with E0163 when generic code passes 16,000 instances
 (`INSTANCE_LIMIT`), 16,000 distinct generic array types (`ARRAY_TYPE_LIMIT`) or
@@ -354,13 +357,19 @@ program after `mono`, with the prelude functions that it reaches.
 **mir** (`mir/`). The mid-level IR between `tir` and LLVM IR
 ([ADR 0025](adr/0025-mir-holds-every-count.md)), built on the build path only,
 so `sisu check` does not pay for it. `mir::build` lowers each function of `tir` to
-typed locals and basic blocks in which every copy, move and release is its own
-statement (`lower.rs`). Parameter inference (`params.rs`,
-[ADR 0029](adr/0029-parameters-are-borrowed-unless-consumed.md)) then searches
-the whole program for the counted parameters that their functions only read,
-marks them borrowed, and rewrites each call to pass such an argument in place;
-a function that tests a parameter that came out owned with `match` or `if let`
-is lowered again. The call graph's strongly connected components come from
+typed locals and basic blocks (`lower.rs`). Every copy, move and release is its
+own statement. `mir::build_with` takes `Takes::Off` for the hidden `--no-take`
+switch. Lowering can take a marked `mut` argument out of its place with no copy.
+The path must go through struct fields, array elements and boxes from a local
+root. After the call, lowering stores the value back with no release. When two
+taken arguments on one root can overlap, lowering emits a run-time index test.
+The test branches between the take path and the copy path. Rule 6 in
+`certify.rs` tracks open takes per root and index local. It accepts differing
+integer literals and branch guards on the edge into the take block. Parameter inference (`params.rs`,
+[ADR 0029](adr/0029-parameters-are-borrowed-unless-consumed.md)) then finds
+counted parameters that their functions only read. It marks them borrowed and
+passes those arguments in place. A function that tests an owned parameter with
+`match` or `if let` is lowered again. The call graph's strongly connected components come from
 `graph.rs`, which the checker's search for recursive enums shares. The reuse
 pass (`reuse.rs`, [ADR 0030](adr/0030-match-takes-its-scrutinee-apart.md)) runs
 next, before the ownership pass, and builds each box of a construction into the
@@ -371,11 +380,20 @@ array it holds can skip the copy
 ([ADR 0007](adr/0007-arrays-are-values.md)). The hoist (`hoist.rs`) moves the
 `make_unique` of an array a loop writes to the loop's pre-header
 ([ADR 0021](adr/0021-a-loop-makes-its-written-arrays-unique-before-it-starts.md)).
-An array `push` is a statement of its own: it decides on the block's count itself, so
-the hoist neither moves it nor bars its array, and it counts as a clobber for pair
-removal and for the quiet functions of the prelude. A `push` through `?.` onto an optional
-array tests it before its argument and again after the argument, which may have cleared it.
-The certifier (`certify.rs`) proves each `Some` of the written path with such a test.
+An array `push` is a statement of its own. It decides on the block's count
+itself, so the hoist neither moves it nor bars its array. It also counts as a
+clobber for pair removal and for the quiet functions of the prelude.
+A `push`, write, compound write or `mut self` call through `?.` uses
+`if_present_all` and `rewalk_optional_place`. They test every optional step
+before the right side or arguments run, and again before writing or storing
+back. For multi-step chains, `if_present_all` emits one
+`Terminator::TestPresentChain` so `mir`, codegen and the certifier stay linear.
+In the second pass, presence tests run before `MakeUnique`, so a `None` no-op
+copies nothing. A `?.` `mut self` call on a local root takes when the take
+rules hold. Using `--no-take`, or a same-root `mut` argument
+copies in and tests again on store-back.
+The certifier (`certify.rs`) proves each `Some` of `Store`, `Take`, `Copy`,
+`Read`, `Push` and `MakeUnique` with such a test.
 Elaboration (`elaborate.rs`) then removes each scope release that only empty
 paths reach and makes one that only owned paths reach a plain release, so
 codegen stores the zero value on a move only for a local that a conditional
@@ -399,7 +417,7 @@ coverage block entry. `--emit mir` prints the result.
 
 **Codegen** (`codegen/`). Walks `mir` and builds an LLVM module through the
 [inkwell](https://github.com/TheDan64/inkwell) bindings. Each Sisu function
-becomes an LLVM function named `sisu.<name>`, and each method of a class or an
+becomes an LLVM function named `sisu.<name>`, and each method of a struct or an
 enum one named `sisu.<Type>.<method>`; an instantiation keeps the name `mono`
 gave it, as in `sisu.first<i64>`, `sisu.Stack<string>.peek` and
 `sisu.Celsius.Convert<Fahrenheit>.convert`. Codegen also emits a C `main` function. The C startup code calls it to run
@@ -441,37 +459,20 @@ machine cannot back. An allocation can still fail at once with 134, when the
 kernel refuses a request far beyond RAM plus swap
 ([ADR 0031](adr/0031-compiled-programs-allocate-with-mimalloc.md)).
 
-`codegen/layout.rs` holds how a value sits in memory. It defines the LLVM type
-of each Sisu type, and the layouts of objects, array blocks and string blocks.
-It owns the count word (`load_count`, `load_string_count`, `store_count`,
-`init_count`), the optional accessors (`empty`, `has_value`, `optional`,
-`optional_value`), and the niche (`niche`) that holds `None`. It also holds the
-three words of an array or string value (`value_block`, `value_data`,
-`value_len`, `make_value`, `load_words`, `load_live_words`). Finally, it holds
-each heap block's size (`heap_size`) and the TBAA tags with their tagged loads
-and stores. Without `--rc-checks`, count loads carry `!range` and `!noundef`
-(`[1, 2^63)`, or wrapping to include `i64::MIN` for strings). Proven-live loads
-of non-optional class, array and string pointers carry `!nonnull` and
-`!noundef`.
+`codegen/layout.rs` defines value layouts in memory. It holds LLVM types, box,
+array, and string block layouts, and count-word helpers (`load_count`,
+`load_string_count`, `store_count`, `init_count`). It also holds optional
+accessors (`empty`, `has_value`, `optional`, `optional_value`) and `niche`.
+Last come array and string word helpers (`value_block`, `value_data`,
+`value_len`, `make_value`, `load_words`, `load_live_words`), `heap_size`, and
+TBAA tags with their tagged loads and stores. Without `--rc-checks`, count loads
+carry `!range` and `!noundef` (`[1, 2^63)`, or wrapping to include `i64::MIN`
+for strings). Proven-live loads of non-optional array and string pointers carry
+`!nonnull` and `!noundef`.
 
-Objects live on the heap, with a reference count in front of their fields
-([ADR 0005](adr/0005-reference-counting.md)). Codegen lays the fields out
-largest alignment first, and fields of equal alignment in declared order, so
-less padding sits between them; `tir` and every diagnostic keep declared
-order. Codegen emits the helpers that
-manage them: `sisu_rc.retain`, and for each class `sisu_rc.release.<Class>`
-and `sisu_rc.drop.<Class>`. A class in a cycle of classes that hold each other
-in direct fields, `X` with any number of `?` around it, frees the objects of
-the cycle from pending lists, linked
-through the dead count word. So a chain of any depth drops in one frame. A
-cycle of two or more classes shares one `sisu_rc.drain.<Class>` helper, named
-after its first class. A class gets `sisu_rc.eq.<Class>` only when its program
-writes an `Eq` for it and `==` on an array or an enum of it needs the helper.
-The helper calls the written `eq`; a class has no generated `==`
-([ADR 0022](adr/0022-classes-compare-by-identity.md)). A field
-read and a field assignment tag their load and store with a TBAA tag of that
-field's own, `<Class>.<field>`, so LLVM knows that writing one field changes
-no other field, and no count, length or element.
+Heap blocks such as arrays, strings and boxes carry a reference count in front of their data
+([ADR 0005](adr/0005-reference-counting.md)). Codegen emits `sisu_rc.retain` and the
+per-type release and drop helpers.
 
 An enum value has no heap block of its own. It is a tag and its variant's
 payload, held inline in `%sisu.<Enum>`, with a struct `%sisu.<Enum>.<Variant>`
@@ -497,29 +498,27 @@ pending lists and `sisu_rc.drain`. A struct over 256 bytes stays in memory. In
 A write to a path first makes each array and each box on it unique, from the
 outermost, with `MakeUnique`. So a copy keeps the value that it had.
 
-A drop that recurses through an array, an enum, a struct or a class outside the cycle
+A drop that recurses through an array, an enum or a struct outside the cycle
 counts its depth ([ADR 0038](adr/0038-deep-drops-defer-past-a-depth-limit.md)).
 `codegen/deep.rs` finds the drop functions that count, and the drop weight of
 each. A counting drop function adds its weight to the global `sisu_rc.depth`,
 and puts the depth back before it returns. At or above the depth limit, 256,
 it gives its block and its own address to the runtime's `sisu_drop_defer`,
 sets the global `sisu_rc.deferred`, and returns. The drop that brings the
-depth back to 0 calls `sisu_drop_drain` when that flag is set. The fields of
-`binary_trees`' `Node` are all links of its class cycle, so its drop does not
-count.
+depth back to 0 calls `sisu_drop_drain` when that flag is set.
 
 An `any` value (`codegen/any.rs`) is two pointers: the data and a table. The
-data of a class object is the object itself. Any other value is moved into a
-counted box, `{ i64 count, T value }`, which every copy of the `any` value
-shares and which `sisu_any.drop.<T>` releases when its count reaches zero. The
-table is one constant global for each conforming type and `any` type, such as
-`sisu.Circle:Shape`. It holds a drop slot, the two helpers that show the value
-as `print` and as `dbg` do, one entry for each requirement of the interface,
-of the interfaces that it inherits and of `Display`, and a pointer to the
-table of each interface after the first, so that converting an `any J` to the
-`any I` that `J` inherits allocates nothing. A `DynCall` is an indirect call
-of an entry, which adapts to the flags of the concrete method. `(any I)?`
-stores `None` as a null data pointer.
+value sits in a counted box, `{ i64 count, T value }`, shared by copies.
+`sisu_any.drop.<T>` releases it when its count reaches zero. The table is one constant global for each conforming type
+and `any` type, such as `sisu.Circle:Shape`. Slot 0 holds the drop helper.
+Slots 1 and 2 hold the `print` and `dbg` helpers. Slot 3 (`COPY`) holds the
+box copy helper. Then follow one entry for each requirement of the interface,
+its inherited interfaces and `Display`. Last follow pointers to each other
+interface's table, so an upcast allocates nothing. A `DynCall` calls an entry
+indirectly and adapts to the concrete method's flags. For a `mut self` call
+(`muts[0]` true), lowering owns the receiver. Codegen calls
+`@sisu_any.unique` before the entry call. That helper copies a shared box and
+keeps an unshared box. `(any I)?` stores `None` as a null data pointer.
 
 `mir/lower/pattern.rs` lowers a `match`. It evaluates the scrutinee once into
 a temporary that the `match` owns, then tests the arms' patterns against it in
@@ -648,7 +647,7 @@ temporary files are removed whether or not the link succeeds.
 **Runtime** (`crates/runtime`). A Rust library with a C ABI. The two static
 archives `sisu-runtime-mimalloc` and `sisu-runtime-system` link it, and every
 program links one of them. Generated code calls it to print values, to read
-lines, to panic and to allocate and free objects, arrays and strings:
+lines, to panic and to allocate and free boxes, arrays and strings:
 `sisu_print_int`, `sisu_print_u64`, `sisu_print_f64`, `sisu_print_bool`,
 `sisu_eprint_int`, `sisu_eprint_u64`, `sisu_eprint_f64`, `sisu_eprint_bool`,
 `sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`, `sisu_panic_assert`,
@@ -679,7 +678,7 @@ holds the queue of deferred drops: `sisu_drop_defer` puts a
 block and its drop function at the back, and `sisu_drop_drain` drops each one
 in order until the queue is empty.
 `print(x)` and `"{x}"` share one formatter per
-type. The text of an array, a class, an enum or an optional goes through a
+type. The text of an array, a struct, an enum or an optional goes through a
 sink in `show.rs`: generated `sisu_show.<type>` helpers call `sisu_show_int`,
 `sisu_show_u64`, `sisu_show_str`, `sisu_show_quoted`, `sisu_show_open`, `sisu_show_sep`,
 `sisu_show_close` and the other `sisu_show_*` functions. One sink writes into

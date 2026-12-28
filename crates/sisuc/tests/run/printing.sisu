@@ -1,18 +1,17 @@
-// Every type prints at the top level, through `print` and `eprint` (a generic `both` runs
-// both on its argument, and then prints the same value through `"{x}"` and `x.to_string()`), by
-// the rows of the spec's "Printing" table. A `string` or a `char` is
-// bare alone and quoted in an array, a payload or an optional; an optional is transparent, and
-// by the Some rule `Some(` wraps only a `None`; a variant has no enum name and keeps its labels;
-// a class is its name with its type arguments; a written `to_string`'s text is raw wherever the
-// value sits. `printing_optionals.sisu` prints an optional at the top level.
-class Node {}
+// GIVEN scalars, arrays, optionals, enums, and structs with and without written `to_string`
+// WHEN `both` prints each through `print`, `eprint`, `"{x}"`, `"{x:#}"`, and `x.to_string()`
+// THEN each prints as the spec says. Strings and chars are bare alone and quoted inside values.
+// Optionals are transparent, and `Some(` wraps only a `None`.
+// Variants omit enum names and keep labels. Written `to_string` text stays raw.
+// `printing_optionals.sisu` prints an optional at the top level.
+struct Node {}
 
-class Stack<T> {
+struct Stack<T> {
     _items: [T]
 }
 
 // A written `to_string`, which prints raw: it holds quotes and no escape is added.
-class Celsius {
+struct Celsius {
     degrees: f64
 }
 
@@ -23,7 +22,7 @@ extend Celsius: Display {
 }
 
 // A `to_string` that prints: the inner line goes out where the outer line has got to.
-class Loud {
+struct Loud {
     _n: i64
 }
 
@@ -34,8 +33,14 @@ extend Loud: Display {
     }
 }
 
-// A conditional record: `Node` has no `Eq`, so a `Box<Node>` prints as the generated rule says.
-class Box<T> {
+// A conditional record: `NoEq` has no `Eq`, so a `Box<NoEq>` prints as the generated rule says.
+interface Empty {}
+struct EmptyVal: Empty {}
+struct NoEq {
+    _v: any Empty
+}
+
+struct Box<T> {
     _value: T
 }
 
@@ -45,9 +50,9 @@ extend<T: Eq> Box<T>: Display {
     }
 }
 
-// A plain block whose bounds fail for a `Node`: `to_string` falls back to the generated
-// `Display`, which prints the name.
-class Plain<T> {
+// A plain block whose bounds fail for a `NoEq`: `to_string` falls back to the generated
+// `Display`, which prints the fields.
+struct Plain<T> {
     _value: T
 }
 
@@ -59,11 +64,11 @@ extend<T: Eq> Plain<T> {
 
 interface Tag<X> {}
 
-class C: Tag<i64> {}
+struct C: Tag<i64> {}
 
-class D: Tag<string> {}
+struct D: Tag<string> {}
 
-class Label<T> {
+struct Label<T> {
     _value: T
 }
 
@@ -105,8 +110,8 @@ enum Pairs {
     Pair(Two<Pairs>)
 }
 
-// A written `to_string` on an enum, on a member of a component with boxes, and on a class that
-// keeps its receiver, so that the method owns `self`.
+// A written `to_string` on an enum and on a component member.
+// Also one on a struct that keeps `self`, so the method owns `self`.
 enum Level {
     Low
     High
@@ -144,7 +149,7 @@ extend PB: Display {
     }
 }
 
-class Keeper {
+struct Keeper {
     _n: i64
 }
 
@@ -262,7 +267,7 @@ fn main() {
     both([c0])                      // ['q']
     both([Tree.Leaf, Tree.Node(Tree.Leaf, Tree.Leaf)])
 
-    // Classes: a name and its type arguments, never the fields.
+    // Structs: name and fields.
     both(Node())
     both(Stack(_items: [1, 2]))
     both(Stack(_items: [["a"]]))
@@ -283,7 +288,7 @@ fn main() {
     both([Loud(_n: 1)])
 
     // A conditional record: the bound decides, and its interface arguments too.
-    both(Box(_value: Node()))
+    both(Box(_value: NoEq(_v: EmptyVal())))
     both(Box(_value: 1))
     both([Box(_value: 1)])
     both(Label(_value: C()))
@@ -303,7 +308,7 @@ fn main() {
     both(Pairs.Pair(Two.Both(Pairs.Lit(1), None)))
     both(Pairs.Pair(Two.Both(Pairs.Lit(1), Pairs.Lit(2))))
 
-    // Written `to_string`s on an enum, in a component and in a class that keeps `self`.
+    // Written `to_string`s on an enum, in a component and in a struct that keeps `self`.
     both(Level.Low)
     both([Level.High])
     both(Ring.Next(Ring.End))
@@ -391,8 +396,8 @@ fn main() {
     print("{deep(12)}!".len())
 
     // A conditional block whose bounds fail: `to_string` is the generated `Display`.
-    print(Plain(_value: Node()).to_string())
+    print(Plain(_value: NoEq(_v: EmptyVal())).to_string())
     print(Plain(_value: 1).to_string())
-    print(Box(_value: Node()).to_string())
+    print(Box(_value: NoEq(_v: EmptyVal())).to_string())
     print(Box(_value: 1).to_string())
 }

@@ -33,9 +33,11 @@ mod let_else;
 pub(super) mod let_inference;
 mod let_open;
 mod loop_condition;
+mod moves;
 mod mut_args;
 mod mut_self;
 mod names;
+mod no_copy;
 mod no_value;
 mod optionals;
 mod origins;
@@ -56,8 +58,8 @@ mod unused;
 mod unused_names;
 
 /// The `PARAM_STEPS` that checking the four language interfaces takes, which every test's count
-/// holds. Each has only `Self`, which each of the two loops of pass 1b indexes in one step. Its
-/// name lookup takes one step, and is not done twice.
+/// holds. Each has only `Self`, which each of the two loops of pass 1b indexes in one step.
+/// `NoCopy` takes 2 steps because it has no method body or `Self` lookup.
 const LANG_PARAM_STEPS: usize = 12;
 
 thread_local! {
@@ -718,15 +720,6 @@ fn duplicate_body_still_checked() {
     );
 }
 
-/// The `main` rejected as a duplicate still exists; only the duplicate is reported.
-#[test]
-fn main_after_a_class_named_main_is_not_missing() {
-    codes(
-        "class main {}\nfn main() {}",
-        &[(Code::DefinedTwice, (2, 4))],
-    );
-}
-
 #[test]
 fn missing_main_and_body_error() {
     codes(
@@ -758,7 +751,7 @@ fn if_with_failed_and_never_branches_is_error() {
 fn failed_rule_should_make_its_expression_error() {
     const MISMATCH: Code = Code::Mismatch;
     with_prelude();
-    let rows: [(&str, String, Code, (usize, usize)); 9] = [
+    let rows: [(&str, String, Code, (usize, usize)); 6] = [
         (
             "unary",
             "fn main() {\n    let x = -true\n    print(x == false)\n}".into(),
@@ -788,24 +781,6 @@ fn failed_rule_should_make_its_expression_error() {
             "fn main() {\n    let x = 1 == true\n    print(x + 1)\n}".into(),
             Code::CannotCompare,
             (2, 13),
-        ),
-        (
-            "equal of a class",
-            "class C {}\nfn main() {\n    let x = C() == C()\n    print(x + 1)\n}".into(),
-            Code::NoOperator,
-            (3, 13),
-        ),
-        (
-            "not equal of a class",
-            "class C {}\nfn main() {\n    let x = C() != C()\n    print(x + 1)\n}".into(),
-            Code::NoOperator,
-            (3, 13),
-        ),
-        (
-            "contains of a class",
-            "class C {}\nfn main() {\n    let x = [C()].contains(C())\n    print(x + 1)\n}".into(),
-            Code::NotConform,
-            (3, 13),
         ),
         (
             "if branches",
@@ -966,7 +941,7 @@ fn codes_under(row: &str, src: &str, under: Option<&str>, expected: &[Code]) {
 
 /// The items that the rows of `a_block_that_an_invalid_jump_ends_should_give_e0038_alone` and its
 /// neighbours use.
-pub(super) const ROW_ITEMS: &str = "fn pick<T>(a: T, b: T) {}\nfn id<T>(x: T) -> T { x }\nfn foo<T>(xs: [T?]) {}\nclass Cell<T> {\n    v: T\n}\nclass Bx {\n    fn wrap<T>(self, v: T) -> T { v }\n}\nenum R<T> {\n    A(T)\n}\n";
+pub(super) const ROW_ITEMS: &str = "fn pick<T>(a: T, b: T) {}\nfn id<T>(x: T) -> T { x }\nfn foo<T>(xs: [T?]) {}\nstruct Cell<T> {\n    v: T\n}\nstruct Bx {\n    fn wrap<T>(self, v: T) -> T { v }\n}\nenum R<T> {\n    A(T)\n}\n";
 
 /// `ROW_ITEMS`, then a function `g` whose body is `stmt` and `0`, and an empty `main`.
 pub(super) fn row_program(stmt: &str) -> String {
@@ -1130,7 +1105,7 @@ fn failed_value_of_an_annotated_let_should_keep_the_declared_type() {
         ),
         (
             "method",
-            "class Node {\n    v: i64\n}\n\nfn main() {\n    let n: Node = Node(v: \"x\")\n    print(n.w)\n}",
+            "struct Node {\n    v: i64\n}\n\nfn main() {\n    let n: Node = Node(v: \"x\")\n    print(n.w)\n}",
             &[(Code::Mismatch, (6, 27)), (Code::NoMember, (7, 13))],
         ),
         (
@@ -1176,7 +1151,7 @@ fn failed_value_of_an_annotated_let_should_keep_the_declared_type() {
         ),
         (
             "in_method",
-            "class C {\n    fn m(self) {\n        let w: i64 = \"x\"\n        let q: string = w\n        print(q)\n    }\n}\n\nfn main() {\n    C().m()\n}",
+            "struct C {\n    fn m(self) {\n        let w: i64 = \"x\"\n        let q: string = w\n        print(q)\n    }\n}\n\nfn main() {\n    C().m()\n}",
             &[(Code::Mismatch, (3, 22)), (Code::Mismatch, (4, 25))],
         ),
         (
@@ -1196,12 +1171,12 @@ fn failed_value_of_an_annotated_let_should_keep_the_declared_type() {
         ),
         (
             "class_method_call",
-            "class Node {\n    v: i64\n    fn get(self) -> i64 { self.v }\n}\n\nfn main() {\n    let n: Node = Node(v: \"x\")\n    let s: string = n.get()\n    print(s)\n}",
+            "struct Node {\n    v: i64\n    fn get(self) -> i64 { self.v }\n}\n\nfn main() {\n    let n: Node = Node(v: \"x\")\n    let s: string = n.get()\n    print(s)\n}",
             &[(Code::Mismatch, (7, 27)), (Code::Mismatch, (8, 21))],
         ),
         (
             "any_type",
-            "interface Named {\n    fn name(self) -> string\n}\nclass Rock {}\n\nfn main() {\n    let n: any Named = Rock()\n    let i: i64 = n.name()\n    print(i)\n}",
+            "interface Named {\n    fn name(self) -> string\n}\nstruct Rock {}\n\nfn main() {\n    let n: any Named = Rock()\n    let i: i64 = n.name()\n    print(i)\n}",
             &[(Code::NotConform, (7, 24)), (Code::Mismatch, (8, 18))],
         ),
         (
@@ -1554,7 +1529,7 @@ fn a_failed_jump_statement_should_end_the_flow_as_a_jump_does() {
 /// The program of the issue: a generic call fails inside a block that never finishes.
 #[test]
 fn a_failed_generic_call_in_a_never_block_should_give_e0043_and_e0050() {
-    let src = "class Two<A, B> {\n    a: A\n    b: B\n}\n\nfn mk2<X>() -> Two<X, bool> { panic(\"no\") }\n\nfn main() {\n    let y: i64 = {\n        return\n        mk2()\n    }\n    print(y)\n}\n";
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\nfn mk2<X>() -> Two<X, bool> { panic(\"no\") }\n\nfn main() {\n    let y: i64 = {\n        return\n        mk2()\n    }\n    print(y)\n}\n";
     codes_under(
         "mk2",
         src,
@@ -3532,41 +3507,41 @@ fn variable_reassigned_in_inner_block() {
 }
 
 #[test]
-fn class_and_function_share_names() {
+fn struct_and_function_should_not_share_names() {
     diagnostic(
-        "class A {}\nfn A() {}\nfn main() {}",
+        "struct A {}\nfn A() {}\nfn main() {}",
         Code::DefinedTwice,
         (2, 4, "A"),
-        &[(1, 7)],
+        &[(1, 8)],
     );
 }
 
 #[test]
-fn class_after_function_of_same_name() {
+fn struct_after_function_of_same_name_should_report_duplicate() {
     diagnostic(
-        "fn A() {}\nclass A {}\nfn main() {}",
+        "fn A() {}\nstruct A {}\nfn main() {}",
         Code::DefinedTwice,
-        (2, 7, "A"),
+        (2, 8, "A"),
         &[(1, 4)],
     );
 }
 
 #[test]
 fn a_class_defined_twice_should_give_only_its_own_error() {
-    let src = "class X {\n    a: i64\n}\nclass X {\n    a: bool\n}\nfn main() { X(a: true) }";
-    codes(src, &[(Code::DefinedTwice, (4, 7))]);
+    let src = "struct X {\n    a: i64\n}\nstruct X {\n    a: bool\n}\nfn main() { X(a: true) }";
+    codes(src, &[(Code::DefinedTwice, (4, 8))]);
     let secondary: Vec<_> = diags(src)[0]
         .secondary()
         .iter()
         .map(|(span, _)| at(src, *span))
         .collect();
-    assert_eq!(secondary, [(1, 7)]);
+    assert_eq!(secondary, [(1, 8)]);
 }
 
 #[test]
-fn duplicate_member() {
+fn duplicate_member_should_report_defined_twice() {
     diagnostic(
-        "class A {\n    x: i64\n    fn x(self) {}\n}\nfn main() {}",
+        "struct A {\n    x: i64\n    fn x(self) {}\n}\nfn main() {}",
         Code::DefinedTwice,
         (3, 8, "x"),
         &[(2, 5)],
@@ -3574,101 +3549,15 @@ fn duplicate_member() {
 }
 
 #[test]
-fn duplicate_field() {
+fn duplicate_field_should_report_defined_twice() {
     diagnostic(
-        "class A {\n    fn x(self) {}\n    mut x: i64\n}\nfn main() {}",
+        "struct A {\n    fn x(self) {}\n    x: i64\n}\nfn main() {}",
         Code::DefinedTwice,
-        (3, 9, "x"),
+        (3, 5, "x"),
         &[(2, 8)],
     );
 }
 
-#[test]
-fn builtin_type_as_class() {
-    codes("class i64 {}\nfn main() {}", &[(Code::BuiltInName, (1, 7))]);
-}
-
-#[test]
-fn never_constructed_self() {
-    let src = "class Node {\n    next: Node\n}\nfn main() {}";
-    let d = diagnostic(src, Code::NeverConstructed, (2, 5, "next"), &[]);
-    assert_eq!(fixes(src, &d), [(false, vec![(2, 15, "", "?".to_owned())])]);
-    // The unsafe fix breaks the cycle, and the source still parses.
-    clean(&applied(src, &d));
-}
-
-#[test]
-fn never_constructed_cycle_of_two() {
-    let src = "class A {\n    b: B\n}\nclass B {\n    a: A\n}\nfn main() {}";
-    let d = diagnostic(src, Code::NeverConstructed, (2, 5, "b"), &[]);
-    assert_eq!(fixes(src, &d), [(false, vec![(2, 9, "", "?".to_owned())])]);
-    clean(&applied(src, &d));
-}
-
-#[test]
-fn never_constructed_once_per_strongly_connected_component() {
-    // `A`, `B` and `C` form one component of two cycles, `E` another; `D` only points in.
-    codes(
-        "class A {\n    b: B\n    c: C\n}\nclass B {\n    a: A\n}\nclass C {\n    a: A\n}\nclass D {\n    a: A\n}\nclass E {\n    e: E\n}\nfn main() {}",
-        &[
-            (Code::NeverConstructed, (2, 5)),
-            (Code::NeverConstructed, (15, 5)),
-        ],
-    );
-}
-
-/// A class that only points into a cycle, declared first, does not hide the cycle.
-#[test]
-fn never_constructed_after_a_class_that_points_in() {
-    diagnostic(
-        "class D {\n    a: A\n}\nclass A {\n    next: A\n}\nfn main() {}",
-        Code::NeverConstructed,
-        (5, 5, "next"),
-        &[],
-    );
-}
-
-/// The field reported is the one into the cycle, not the first field of a class type.
-#[test]
-fn never_constructed_names_the_field_into_the_cycle() {
-    diagnostic(
-        "class Tag {}\nclass A {\n    tag: Tag\n    next: A\n}\nfn main() {}",
-        Code::NeverConstructed,
-        (4, 5, "next"),
-        &[],
-    );
-}
-
-/// The `?` goes right after the type, whatever spaces surround it.
-#[test]
-fn never_constructed_fix_follows_the_type_closely() {
-    let src = "class A {\n    mut next:   A   \n}\nfn main() {}";
-    let d = diagnostic(src, Code::NeverConstructed, (2, 9, "next"), &[]);
-    assert_eq!(fixes(src, &d), [(false, vec![(2, 18, "", "?".to_owned())])]);
-    clean(&applied(src, &d));
-}
-
-/// The class-cycle search reads each field once: a walk from every class, or a table of
-/// which class reaches which, reads a chain of classes quadratically.
-#[test]
-fn class_cycle_search_reads_linearly() {
-    let reads = |n: usize| {
-        let classes = (0..n)
-            .map(|i| format!("class C{i} {{\n    x: C{}\n}}\n", i + 1))
-            .collect::<Vec<_>>()
-            .concat();
-        let src = format!("{classes}class C{n} {{}}\nfn main() {{}}");
-        FIELD_READS.set(0);
-        assert!(checked(&src).0.is_some());
-        FIELD_READS.get()
-    };
-    assert_near_linear(reads(100), reads(200), reads(300));
-}
-
-/// A nested operand sets its exit flag once, from the flags of its direct children. A walk of
-/// the whole operand at each level reads a nest of depth `n` in n^2 steps. Each row nests an
-/// operand that a later operand must not make `spill_before` walk again: an array literal, a call
-/// whose first argument holds an array, and a construction whose first field holds an array.
 #[test]
 fn nested_operands_should_set_their_exit_flags_in_linear_steps() {
     type Nest = fn(usize) -> String;
@@ -3689,7 +3578,7 @@ fn nested_operands_should_set_their_exit_flags_in_linear_steps() {
         }),
         ("construction", |n| {
             format!(
-                "class D {{\n    a: [i64]\n    c: D?\n}}\nfn main() {{\n    let x = {}None{}\n    print(x.c == None)\n}}",
+                "struct D {{\n    a: [i64]\n    c: D?\n}}\nfn main() {{\n    let x = {}None{}\n    print(x.c == None)\n}}",
                 "D(a: [1], c: ".repeat(n),
                 ")".repeat(n)
             )
@@ -3710,18 +3599,18 @@ fn nested_operands_should_set_their_exit_flags_in_linear_steps() {
     });
 }
 
-/// A class of `n` fields and a generic method `g`. Its `main` makes one object `c`. Then it runs
+/// A struct of `n` fields and a generic method `g`. Its `main` makes one value `c`. Then it runs
 /// the statement `statement(i)` for each `i` below `n`.
 fn field_program(n: usize, statement: impl Fn(usize) -> String) -> String {
     let lines = |line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<Vec<_>>().concat();
-    let fields = lines(&|i| format!("    mut f{i}: i64\n"));
+    let fields = lines(&|i| format!("    f{i}: i64\n"));
     let labels = (0..n)
         .map(|i| format!("f{i}: 0"))
         .collect::<Vec<_>>()
         .join(", ");
     let body = lines(&|i| format!("    {}\n", statement(i)));
     format!(
-        "class C {{\n{fields}    fn g<T>(self) {{}}\n}}\nfn main() {{\n    let c = C({labels})\n{body}}}\n"
+        "struct C {{\n{fields}    fn g<T>(self) {{}}\n}}\nfn main() {{\n    let mut c = C({labels})\n{body}}}\n"
     )
 }
 
@@ -3766,8 +3655,8 @@ fn calls_of_a_field_should_look_up_the_field_in_one_step() {
 }
 
 #[test]
-fn constructor_missing_label() {
-    let src = "class P {\n    x: i64\n}\nfn main() { P(1) }";
+fn constructor_missing_label_should_be_reported() {
+    let src = "struct P {\n    x: i64\n}\nfn main() { P(1) }";
     let d = diagnostic(src, Code::ArgumentNeedsLabel, (4, 15, "1"), &[]);
     assert_eq!(
         fixes(src, &d),
@@ -3775,7 +3664,7 @@ fn constructor_missing_label() {
     );
     fix_removes_its_code(src, &d);
     // The label is the field at the argument's position.
-    let src = "class P {\n    x: i64\n    y: bool\n}\nfn main() { P(x: 1, true) }";
+    let src = "struct P {\n    x: i64\n    y: bool\n}\nfn main() { P(x: 1, true) }";
     let d = diagnostic(src, Code::ArgumentNeedsLabel, (5, 21, "true"), &[]);
     assert_eq!(
         fixes(src, &d),
@@ -3785,9 +3674,9 @@ fn constructor_missing_label() {
 }
 
 #[test]
-fn constructor_unknown_label() {
+fn constructor_unknown_label_should_be_reported() {
     diagnostic(
-        "class P {\n    x: i64\n}\nfn main() { P(z: 1) }",
+        "struct P {\n    x: i64\n}\nfn main() { P(z: 1) }",
         Code::NoMember,
         (4, 15, "z"),
         &[],
@@ -3795,9 +3684,9 @@ fn constructor_unknown_label() {
 }
 
 #[test]
-fn constructor_out_of_order() {
+fn constructor_out_of_order_should_be_reported() {
     diagnostic(
-        "class P {\n    x: i64\n    y: i64\n}\nfn main() { P(y: 1, x: 2) }",
+        "struct P {\n    x: i64\n    y: i64\n}\nfn main() { P(y: 1, x: 2) }",
         Code::FieldOutOfOrder,
         (5, 15, "y"),
         &[],
@@ -3805,9 +3694,9 @@ fn constructor_out_of_order() {
 }
 
 #[test]
-fn constructor_missing_field() {
+fn constructor_missing_field_should_be_reported() {
     diagnostic(
-        "class P {\n    x: i64\n    y: i64\n}\nfn main() { P(x: 1) }",
+        "struct P {\n    x: i64\n    y: i64\n}\nfn main() { P(x: 1) }",
         Code::MissingField,
         (5, 13, "P(x: 1)"),
         &[],
@@ -3815,15 +3704,15 @@ fn constructor_missing_field() {
 }
 
 #[test]
-fn constructor_extra_argument() {
+fn constructor_extra_argument_should_be_reported() {
     diagnostic(
-        "class P {\n    x: i64\n}\nfn main() { P(x: 1, y: 2) }",
+        "struct P {\n    x: i64\n}\nfn main() { P(x: 1, y: 2) }",
         Code::TooManyArguments,
         (4, 21, "y: 2"),
         &[],
     );
     diagnostic(
-        "class P {\n    x: i64\n    y: i64\n}\nfn main() { P(x: 1, y: 2, 3) }",
+        "struct P {\n    x: i64\n    y: i64\n}\nfn main() { P(x: 1, y: 2, 3) }",
         Code::TooManyArguments,
         (5, 27, "3"),
         &[],
@@ -3831,9 +3720,9 @@ fn constructor_extra_argument() {
 }
 
 #[test]
-fn constructor_field_type() {
+fn constructor_field_type_mismatch_should_be_reported() {
     codes(
-        "class P {\n    x: i64\n}\nfn main() { P(x: true) }",
+        "struct P {\n    x: i64\n}\nfn main() { P(x: true) }",
         &[(Code::Mismatch, (4, 18))],
     );
 }
@@ -3861,7 +3750,7 @@ fn a_labeled_call_should_keep_its_result_type() {
 /// use is still checked.
 #[test]
 fn a_constructor_should_keep_its_class_when_it_fails() {
-    let class = "class P {\n    x: i64\n    y: i64\n}\n";
+    let class = "struct P {\n    x: i64\n    y: i64\n}\n";
     codes(
         &format!("{class}fn main() {{\n    print(P(x: 1).x + true)\n}}"),
         &[(Code::MissingField, (6, 11)), (Code::Mismatch, (6, 23))],
@@ -3873,8 +3762,8 @@ fn a_constructor_should_keep_its_class_when_it_fails() {
 }
 
 #[test]
-fn constructor_reports_its_first_mistake_and_later_expression_errors() {
-    let class = "class P {\n    x: i64\n    y: i64\n}\n";
+fn constructor_should_report_its_first_mistake_and_later_errors() {
+    let class = "struct P {\n    x: i64\n    y: i64\n}\n";
     codes(
         &format!("{class}fn main() {{ P(1, nope) }}"),
         &[
@@ -3900,18 +3789,18 @@ fn each_label_on_a_call_is_reported() {
 }
 
 #[test]
-fn labels_on_unknown_calls_are_not_reported() {
+fn labels_on_unknown_calls_should_not_be_reported() {
     // The name may have meant the class, whose constructor takes labels.
     codes(
-        "class Bucket {\n    value: i64\n}\nfn main() {\n    let t = Bukcet(value: 1)\n}",
+        "struct Bucket {\n    value: i64\n}\nfn main() {\n    let t = Bukcet(value: 1)\n}",
         &[(Code::FunctionNotFound, (5, 13))],
     );
 }
 
 #[test]
-fn labels_on_unknown_methods_are_reported() {
+fn labels_on_unknown_methods_should_be_reported() {
     codes(
-        "class P {}\nfn main() { P().missing(x: 1 + true) }",
+        "struct P {}\nfn main() { P().missing(x: 1 + true) }",
         &[
             (Code::NoMember, (2, 17)),
             (Code::LabeledArgument, (2, 25)),
@@ -4068,9 +3957,9 @@ fn failed_branches_that_return_still_warn_about_dead_code() {
 /// A call to an unknown name may be a misspelled constructor, whose labels are correct: only
 /// the name is reported, and the arguments are still checked.
 #[test]
-fn misspelled_constructor_is_one_error() {
+fn misspelled_constructor_should_report_one_error() {
     codes(
-        "class N {\n    v: i64\n}\nfn main() { Nod(v: 1) }",
+        "struct N {\n    v: i64\n}\nfn main() { Nod(v: 1) }",
         &[(Code::FunctionNotFound, (4, 13))],
     );
     codes(
@@ -4089,15 +3978,15 @@ fn print_should_report_labels_and_still_check_its_arguments() {
         ],
     );
     codes(
-        "class E {}\nfn main() { print(z: E()) }",
+        "struct E {}\nfn main() { print(z: E()) }",
         &[(Code::LabeledArgument, (2, 19))],
     );
 }
 
 #[test]
-fn unknown_field() {
+fn unknown_field_should_be_reported() {
     diagnostic(
-        "class P {\n    x: i64\n}\nfn main() {\n    let p = P(x: 1)\n    print(p.size)\n}",
+        "struct P {\n    x: i64\n}\nfn main() {\n    let p = P(x: 1)\n    print(p.size)\n}",
         Code::NoMember,
         (6, 13, "size"),
         &[],
@@ -4106,15 +3995,15 @@ fn unknown_field() {
 
 #[test]
 fn a_field_called_as_a_method_should_get_a_safe_fix() {
-    let src = "class P {\n    x: i64\n}\nfn main() {\n    let p = P(x: 1)\n    print(p.x())\n}";
+    let src = "struct P {\n    x: i64\n}\nfn main() {\n    let p = P(x: 1)\n    print(p.x())\n}";
     let d = diagnostic(src, Code::FieldNotMethod, (6, 13, "x"), &[]);
     assert_eq!(fixes(src, &d), [(true, vec![(6, 14, "()", String::new())])]);
     fix_removes_its_code(src, &d);
 }
 
 #[test]
-fn method_read_as_field() {
-    let src = "class P {\n    fn m(self) -> i64 { 1 }\n}\nfn main() {\n    let p = P()\n    print(p.m)\n}";
+fn method_read_as_field_should_be_reported() {
+    let src = "struct P {\n    fn m(self) -> i64 { 1 }\n}\nfn main() {\n    let p = P()\n    print(p.m)\n}";
     let d = diagnostic(src, Code::MethodNotField, (6, 13, "m"), &[]);
     assert_eq!(fixes(src, &d), [(true, vec![(6, 14, "", "()".to_owned())])]);
     fix_removes_its_code(src, &d);
@@ -4122,8 +4011,8 @@ fn method_read_as_field() {
 
 /// A method that takes arguments needs more than `()`, so the fix is unsafe.
 #[test]
-fn method_with_arguments_read_as_field() {
-    let src = "class P {\n    fn m(self, a: i64) -> i64 { a }\n}\nfn main() {\n    let p = P()\n    print(p.m)\n}";
+fn method_with_arguments_read_as_field_should_be_reported() {
+    let src = "struct P {\n    fn m(self, a: i64) -> i64 { a }\n}\nfn main() {\n    let p = P()\n    print(p.m)\n}";
     let d = diagnostic(src, Code::MethodNotField, (6, 13, "m"), &[]);
     assert_eq!(
         fixes(src, &d),
@@ -4135,7 +4024,7 @@ fn method_with_arguments_read_as_field() {
 /// `()` would make an assignment target a call, which is no place. Each row is the
 /// statement, in a body where `p` is a `P` and `xs` an `[i64]`.
 #[test]
-fn method_as_assignment_target_has_no_fix() {
+fn method_as_assignment_target_should_have_no_fix() {
     for (stmt, at) in [
         ("p.m = 1", (6, 7, "m")),
         ("p.m += 1", (6, 7, "m")),
@@ -4144,7 +4033,7 @@ fn method_as_assignment_target_has_no_fix() {
         ("xs.len += 1", (6, 8, "len")),
     ] {
         let src = format!(
-            "class P {{\n    mut v: i64\n    fn m(self) -> P {{ self }}\n}}\nfn f(p: P, xs: [i64]) {{\n    {stmt}\n}}\nfn main() {{}}"
+            "struct P {{\n    v: i64\n    fn m(self) -> P {{ self }}\n}}\nfn f(p: P, xs: [i64]) {{\n    {stmt}\n}}\nfn main() {{}}"
         );
         let d = diagnostic(&src, Code::MethodNotField, at, &[]);
         assert!(d.fixes().is_empty(), "{stmt}: {d:?}");
@@ -4153,17 +4042,17 @@ fn method_as_assignment_target_has_no_fix() {
 
 /// A method read on the way to a field that is assigned is a value, so `()` fits there.
 #[test]
-fn method_in_an_assignment_target_chain_has_a_fix() {
-    let src = "class P {\n    mut v: i64\n    fn m(self) -> P {\n        self\n    }\n}\nfn f(p: P) {\n    p.m.v = 1\n}\nfn main() {}";
+fn method_in_an_assignment_target_chain_should_have_a_fix() {
+    let src = "struct P {\n    v: i64\n    fn m(self) -> P {\n        self\n    }\n}\nfn f(mut p: P) {\n    p.m.v = 1\n}\nfn main() {}";
     let d = diagnostic(src, Code::MethodNotField, (8, 7, "m"), &[]);
     assert_eq!(fixes(src, &d), [(true, vec![(8, 8, "", "()".to_owned())])]);
     fix_removes_its_code(src, &d);
 }
 
 #[test]
-fn unknown_method() {
+fn unknown_method_should_be_reported() {
     diagnostic(
-        "class P {\n    fn m(self) -> i64 { 1 }\n}\nfn main() {\n    let p = P()\n    print(p.nope())\n}",
+        "struct P {\n    fn m(self) -> i64 { 1 }\n}\nfn main() {\n    let p = P()\n    print(p.nope())\n}",
         Code::NoMember,
         (6, 13, "nope"),
         &[],
@@ -4171,10 +4060,10 @@ fn unknown_method() {
 }
 
 #[test]
-fn method_through_class_name() {
+fn method_through_struct_name_should_report_member_kind() {
     codes(
-        "class Tree {\n    fn sum(self) -> i64 { 0 }\n}\nfn main() {\n    print(Tree.sum(Tree()))\n}",
-        &[(Code::TypeAsValue, (5, 11))],
+        "struct Tree {\n    fn sum(self) -> i64 { 0 }\n}\nfn main() {\n    print(Tree.sum(Tree()))\n}",
+        &[(Code::MemberKind, (5, 16))],
     );
 }
 
@@ -4183,10 +4072,10 @@ fn method_through_class_name() {
 /// a missing function.
 #[test]
 fn method_as_function_should_offer_the_method_call_for_a_class_and_an_enum() {
-    let class = "class P {\n    fn add(self, by: i64) -> i64 { by }\n}\nfn main() {\n    let p = P()\n    print(CALL)\n}";
-    let optional = "class P {\n    fn add(self, by: i64?) -> i64 { 1 }\n}\nfn main() {\n    let p = P()\n    print(add(p, 1))\n}";
-    let own = "class P {\n    fn same<U>(self, u: U) -> U { u }\n}\nfn main() {\n    let p = P()\n    print(same(p, None))\n}";
-    let generic = "class B<T> {\n    v: T\n    fn FN\n}\nfn main() {\n    CALL\n}";
+    let class = "struct P {\n    fn add(self, by: i64) -> i64 { by }\n}\nfn main() {\n    let p = P()\n    print(CALL)\n}";
+    let optional = "struct P {\n    fn add(self, by: i64?) -> i64 { 1 }\n}\nfn main() {\n    let p = P()\n    print(add(p, 1))\n}";
+    let own = "struct P {\n    fn same<U>(self, u: U) -> U { u }\n}\nfn main() {\n    let p = P()\n    print(same(p, None))\n}";
+    let generic = "struct B<T> {\n    v: T\n    fn FN\n}\nfn main() {\n    CALL\n}";
     let shape =
         "enum S {\n    A\n    fn size(self) -> i64 { 1 }\n}\nfn main() {\n    print(size(S.A))\n}";
     let generic = |method: &str, call: &str| generic.replace("FN", method).replace("CALL", call);
@@ -4270,7 +4159,7 @@ fn a_method_as_function_fix_should_keep_each_comment() {
     with_prelude();
     let program = |ret: &str, body: &str| {
         format!(
-            "class P {{\n    fn add(self, by: i64) -> i64 {{ by }}\n}}\nfn f(xs: [i64], p: P, q: P?){ret} {{\n    {body}\n}}\nfn main() {{}}"
+            "struct P {{\n    fn add(self, by: i64) -> i64 {{ by }}\n}}\nfn f(xs: [i64], p: P, q: P?){ret} {{\n    {body}\n}}\nfn main() {{}}"
         )
     };
     // `(return type, written, column of the name, name, fixed, safe)`.
@@ -4330,7 +4219,7 @@ fn a_method_as_function_fix_should_keep_each_comment() {
 #[test]
 fn method_as_function_should_offer_self_for_a_method_of_the_enclosing_class() {
     // `Name` is a class with a similar name, which E0052 offered.
-    let head = "class Name {}\nclass P {\n    fn name(self) {}\n    fn add(self, k: i64) -> i64 { k }\n    fn go(self) {\n        ";
+    let head = "struct Name {}\nstruct P {\n    fn name(self) {}\n    fn add(self, k: i64) -> i64 { k }\n    fn go(self) {\n        ";
     let tail = "\n    }\n}\nfn main() {\n    P().go()\n}";
     for (call, fixed, safe) in [
         ("name()", "self.name()", true),
@@ -4364,7 +4253,7 @@ fn method_as_function_should_offer_self_for_an_enum_and_a_generic_class() {
     let (safe, fixed) = method_fix(shape, (5, 9, "size"));
     assert!(safe);
     assert_eq!(fixed, shape.replace("size()\n", "self.size()\n"));
-    let generic = "class B<T> {\n    v: T\n    fn put(self, x: T) {}\n    fn go(self, x: T) {\n        CALL\n    }\n}\nfn main() {}";
+    let generic = "struct B<T> {\n    v: T\n    fn put(self, x: T) {}\n    fn go(self, x: T) {\n        CALL\n    }\n}\nfn main() {}";
     for (call, fixed, safe) in [
         ("put(x)", "self.put(x)", true),
         // `1` is no `T`.
@@ -4383,7 +4272,7 @@ fn method_as_function_should_offer_self_for_an_enum_and_a_generic_class() {
 #[test]
 fn method_as_function_should_prefer_self_when_the_first_argument_fits_its_method() {
     with_prelude();
-    let head = "class P {\n    fn pick(self, p: P?) -> i64 { 0 }\n    fn merge(self, o: P) -> i64 { 0 }\n    fn max(self, k: f64) -> f64 { k }\n    fn len(self, xs: [u8]) -> i64 { 0 }\n    fn sum(self, xs: [f64]) -> f64 { 0.0 }\n    fn go(self, other: P, p: P?, a: f64, b: f64, x: i64) {\n        print(";
+    let head = "struct P {\n    fn pick(self, p: P?) -> i64 { 0 }\n    fn merge(self, o: P) -> i64 { 0 }\n    fn max(self, k: f64) -> f64 { k }\n    fn len(self, xs: [u8]) -> i64 { 0 }\n    fn sum(self, xs: [f64]) -> f64 { 0.0 }\n    fn go(self, other: P, p: P?, a: f64, b: f64, x: i64) {\n        print(";
     let tail = ")\n    }\n}\nfn main() {}";
     for (call, fixed) in [
         // Not `other.merge()` or `p?.pick()`.
@@ -4411,7 +4300,7 @@ fn method_as_function_should_prefer_self_when_the_first_argument_fits_its_method
 /// against it.
 #[test]
 fn method_as_function_should_never_offer_a_safe_self_fix_for_a_generic_method() {
-    let own = "class P {\n    fn same<U>(self, u: U) -> U { u }\n    fn go(self) {\n        same(1)\n    }\n}\nfn main() {}";
+    let own = "struct P {\n    fn same<U>(self, u: U) -> U { u }\n    fn go(self) {\n        same(1)\n    }\n}\nfn main() {}";
     let (safe, fixed) = method_fix(own, (4, 9, "same"));
     assert!(!safe);
     assert_eq!(fixed, own.replace("same(1)", "self.same(1)"));
@@ -4421,7 +4310,7 @@ fn method_as_function_should_never_offer_a_safe_self_fix_for_a_generic_method() 
 /// stop the check.
 #[test]
 fn method_as_function_should_report_each_error_in_a_self_form_argument_once() {
-    let src = "class P {\n    fn add(self, k: i64) -> i64 { k }\n    fn go(self) {\n        CALL\n    }\n}\nfn main() {}";
+    let src = "struct P {\n    fn add(self, k: i64) -> i64 { k }\n    fn go(self) {\n        CALL\n    }\n}\nfn main() {}";
     for (call, column) in [
         ("add(nope)", 13),
         ("add(1, nope)", 16),
@@ -4441,7 +4330,7 @@ fn method_as_function_should_report_each_error_in_a_self_form_argument_once() {
 /// even when the call would check, as `?.` skips the call on `None`.
 #[test]
 fn method_as_function_should_offer_question_dot_for_an_optional_receiver() {
-    let head = "class P {\n    fn name(self) {}\n    fn add(self, k: i64) -> i64 { k }\n}\nenum S {\n    A\n    fn size(self) -> i64 { 1 }\n}\nfn main() {\n    let p: P? = P()\n    let q: P? = None\n    let s: S? = S.A\n    let xs: [i64]? = [1]\n    let x: f64? = 4.0\n    ";
+    let head = "struct P {\n    fn name(self) {}\n    fn add(self, k: i64) -> i64 { k }\n}\nenum S {\n    A\n    fn size(self) -> i64 { 1 }\n}\nfn main() {\n    let p: P? = P()\n    let q: P? = None\n    let s: S? = S.A\n    let xs: [i64]? = [1]\n    let x: f64? = 4.0\n    ";
     for (call, fixed) in [
         ("name(p)", "p?.name()"),
         ("add(p, 1)", "p?.add(1)"),
@@ -4475,7 +4364,7 @@ fn method_as_function_should_offer_question_dot_for_an_optional_receiver() {
 /// before it too.
 #[test]
 fn method_as_function_should_prefer_the_first_argument_to_self() {
-    let src = "class P {\n    fn name(self) {}\n    fn go(self, q: P, r: P?) {\n        CALL\n    }\n}\nfn main() {}";
+    let src = "struct P {\n    fn name(self) {}\n    fn go(self, q: P, r: P?) {\n        CALL\n    }\n}\nfn main() {}";
     for (call, fixed, safe) in [
         ("name(q)", "q.name()", true),
         ("name(r)", "r?.name()", false),
@@ -4490,7 +4379,7 @@ fn method_as_function_should_prefer_the_first_argument_to_self() {
 /// in a method of another class, and for a name that is no method.
 #[test]
 fn unknown_function_should_stay_unknown_when_the_enclosing_class_has_no_such_method() {
-    let src = "class P {\n    fn name(self) {}\n}\nclass Q {\n    fn go(self) {\n        CALL\n    }\n}\nfn run() {\n    CALL\n}\nfn main() {}";
+    let src = "struct P {\n    fn name(self) {}\n}\nstruct Q {\n    fn go(self) {\n        CALL\n    }\n}\nfn run() {\n    CALL\n}\nfn main() {}";
     for call in ["name()", "other()"] {
         codes(
             &src.replace("CALL", call),
@@ -4511,17 +4400,17 @@ fn function_name_should_report_as_a_value_in_a_binding_and_an_argument() {
 }
 
 #[test]
-fn unknown_field_type_poisons() {
+fn unknown_field_type_should_poison_its_uses() {
     codes(
-        "class T {\n    mut x: Nope\n}\nfn main() { print(T(x: 1).x + true) }",
-        &[(Code::UnknownType, (2, 12))],
+        "struct T {\n    x: Nope\n}\nfn main() { print(T(x: 1).x + true) }",
+        &[(Code::UnknownType, (2, 8))],
     );
 }
 
 #[test]
-fn method_arity() {
+fn method_arity_mismatch_should_be_reported() {
     diagnostic(
-        "class P {\n    fn m(self, a: i64) {}\n}\nfn main() { P().m() }",
+        "struct P {\n    fn m(self, a: i64) {}\n}\nfn main() { P().m() }",
         Code::ArgumentCount,
         (4, 13, "P().m()"),
         &[],
@@ -4553,27 +4442,16 @@ fn self_outside_method() {
 }
 
 #[test]
-fn bare_name_is_not_a_field() {
+fn bare_name_should_not_resolve_as_a_field() {
     codes(
-        "class P {\n    x: i64\n    fn m(self) -> i64 { x }\n}\nfn main() {}",
+        "struct P {\n    x: i64\n    fn m(self) -> i64 { x }\n}\nfn main() {}",
         &[(Code::BindingNotFound, (3, 25))],
     );
 }
 
 #[test]
-fn assign_bare_field() {
-    let src = "class P {\n    x: i64\n}\nfn main() {\n    let p = P(x: 1)\n    p.x = 2\n}";
-    let d = diagnostic(src, Code::AssignToImmutable, (6, 5, "p.x = 2"), &[(2, 5)]);
-    assert_eq!(
-        fixes(src, &d),
-        [(true, vec![(2, 5, "", "mut ".to_string())])]
-    );
-    fix_removes_its_code(src, &d);
-}
-
-#[test]
 fn print_should_accept_a_class() {
-    clean("class E {}\nfn main() { print(E()) }");
+    clean("struct E {}\nfn main() { print(E()) }");
 }
 
 #[test]
@@ -4585,34 +4463,9 @@ fn poisoned_receiver_checks_args() {
 }
 
 #[test]
-fn lowers_methods() {
-    assert_eq!(
-        lowered(
-            "class C {\n    mut n: i64\n    fn bump(self, by: i64) {\n        self.n += by\n    }\n}\nfn main() {\n    let c = C(n: 1)\n    c.bump(2)\n    print(c.n)\n}"
-        ),
-        "(class C (mut n i64))\n\
-         (fn C.bump ((self#0 C) (by#1 i64)) unit (block (block (= (. self#0 n) (+ (. self#0 n) by#1)))))\n\
-         (fn main () unit (block (let c#0 (new C 1)) (call C.bump c#0 2) (print (. c#0 n))))"
-    );
-}
-
-#[test]
-fn lowers_field_assignments() {
-    assert_eq!(
-        lowered(
-            "class B {\n    mut f: i64\n}\nclass A {\n    mut b: B\n}\nfn mk(a: A) -> A { a }\nfn main() {\n    let a = A(b: B(f: 1))\n    a.b.f = 2\n    mk(a).b = B(f: 3)\n}"
-        ),
-        "(class B (mut f i64))\n\
-         (class A (mut b B))\n\
-         (fn mk ((a#0 A)) A (block a#0))\n\
-         (fn main () unit (block (let a#0 (new A (new B 1))) (= (. (. a#0 b) f) 2) (= (. (call mk a#0) b) (new B 3))))"
-    );
-}
-
-#[test]
-fn assign_field_type() {
+fn field_assignment_should_check_its_type() {
     codes(
-        "class P {\n    mut x: i64\n}\nfn main() {\n    let p = P(x: 1)\n    p.x = true\n}",
+        "struct P {\n    x: i64\n}\nfn main() {\n    let mut p = P(x: 1)\n    p.x = true\n}",
         &[(Code::Mismatch, (6, 11))],
     );
 }
@@ -4631,7 +4484,7 @@ fn never_as_print_argument() {
 /// and functions and an empty `main`.
 fn printed_g(g: &str) -> String {
     let src = format!(
-        "class B {{}}\nclass P {{\n    mut b: B\n    n: i64\n}}\nfn make() -> B {{ B() }}\nfn f(b: B, n: i64) {{}}\n{g}\nfn main() {{}}"
+        "struct B {{ s: string }}\nstruct P {{\n    b: B\n    n: i64\n}}\nfn make() -> B {{ B(s: \"\") }}\nfn f(b: B, n: i64) {{}}\n{g}\nfn main() {{}}"
     );
     lowered(&src)
         .lines()
@@ -4641,13 +4494,13 @@ fn printed_g(g: &str) -> String {
 }
 
 #[test]
-fn no_spill_for_an_assignment_in_a_later_operand() {
+fn later_assignment_operand_should_not_spill() {
     // An assignment is not an exit, so `make()` is not spilled around the `if`.
     assert_eq!(
         printed_g(
-            "fn g(c: bool, p: P) {\n    f(make(), if c {\n        p.b = make()\n        1\n    } else {\n        2\n    })\n}"
+            "fn g(c: bool, mut p: P) {\n    f(make(), if c {\n        p.b = make()\n        1\n    } else {\n        2\n    })\n}"
         ),
-        "(fn g ((c#0 bool) (p#1 P)) unit (block (call f (call make) (if c#0 (block (= (. p#1 b) (call make)) 1) (block 2)))))"
+        "(fn g ((c#0 bool) (mut p#1 P)) unit (block (call f (call make) (if c#0 (block (= (. p#1 b) (call make)) 1) (block 2)))))"
     );
 }
 
@@ -4670,22 +4523,22 @@ fn spills_keep_source_order() {
 }
 
 #[test]
-fn spills_constructor_argument() {
+fn constructor_argument_should_spill_before_exit() {
     assert_eq!(
         printed_g(
-            "fn g(c: bool) -> P {\n    P(b: make(), n: if c { return P(b: B(), n: 0) } else { 1 })\n}"
+            "fn g(c: bool) -> P {\n    P(b: make(), n: if c { return P(b: B(s: \"\"), n: 0) } else { 1 })\n}"
         ),
-        "(fn g ((c#0 bool)) P (block (block (let #1 (call make)) (let #2 (if c#0 (block (return (new P (new B) 0))) (block 1))) (new P #1 #2))))"
+        "(fn g ((c#0 bool)) P (block (block (let #1 (call make)) (let #2 (if c#0 (block (return (struct P (struct B \"\") 0))) (block 1))) (struct P #1 #2))))"
     );
 }
 
 #[test]
-fn spills_field_assignment_base() {
+fn field_assignment_base_should_lower_on_struct_param() {
     assert_eq!(
         printed_g(
-            "fn g(c: bool, p: P) {\n    loop {\n        p.b = if c { break } else { make() }\n    }\n}"
+            "fn g(c: bool, mut p: P) {\n    loop {\n        p.b = if c { break } else { make() }\n    }\n}"
         ),
-        "(fn g ((c#0 bool) (p#1 P)) unit (block (loop (block (block (let #2 p#1) (let #3 (if c#0 (block (break)) (block (call make)))) (= (. #2 b) #3))))))"
+        "(fn g ((c#0 bool) (mut p#1 P)) unit (block (loop (block (= (. p#1 b) (if c#0 (block (break)) (block (call make))))))))"
     );
 }
 
@@ -4714,10 +4567,10 @@ fn nested_loop_break_still_spills() {
 }
 
 #[test]
-fn spills_method_receiver() {
+fn method_receiver_should_spill_before_exit() {
     assert_eq!(
         printed_g(
-            "class Q {\n    fn m(self, n: i64) {}\n}\nfn q() -> Q { Q() }\nfn g(c: bool) -> i64 {\n    q().m(if c { return 0 } else { 1 })\n    2\n}"
+            "struct Q {\n    s: string\n    fn m(self, n: i64) {}\n}\nfn q() -> Q { Q(s: \"\") }\nfn g(c: bool) -> i64 {\n    q().m(if c { return 0 } else { 1 })\n    2\n}"
         ),
         "(fn g ((c#0 bool)) i64 (block (block (let #1 (call q)) (let #2 (if c#0 (block (return 0)) (block 1))) (call Q.m #1 #2)) 2))"
     );
@@ -4726,12 +4579,12 @@ fn spills_method_receiver() {
 /// `a.f op= e` binds `a` as the assignment's base before `e` runs. The parameter `a` itself is
 /// not bound first: `e` cannot change it.
 #[test]
-fn spills_compound_field_assignment_base() {
+fn compound_field_assignment_should_lower_on_struct_param() {
     assert_eq!(
         printed_g(
-            "class Q {\n    mut k: i64\n}\nfn g(c: bool, q: Q) {\n    loop {\n        q.k += if c { break } else { 1 }\n    }\n}"
+            "struct Q {\n    k: i64\n    s: string\n}\nfn g(c: bool, mut q: Q) {\n    loop {\n        q.k += if c { break } else { 1 }\n    }\n}"
         ),
-        "(fn g ((c#0 bool) (q#1 Q)) unit (block (loop (block (block (block (let #2 q#1) (let #3 (+ (. q#1 k) (if c#0 (block (break)) (block 1)))) (= (. #2 k) #3)))))))"
+        "(fn g ((c#0 bool) (mut q#1 Q)) unit (block (loop (block (block (= (. q#1 k) (+ (. q#1 k) (if c#0 (block (break)) (block 1)))))))))"
     );
 }
 
@@ -4776,8 +4629,8 @@ fn spills_class_optional_before_exit_in_if_let() {
     );
 }
 
-/// The class the optionals tests share: its `next` field is optional.
-const T: &str = "class T {\n    v: i64\n    next: T?\n}\n";
+/// The struct the optionals tests share: its `next` field is optional.
+const T: &str = "struct T {\n    v: i64\n    next: T?\n}\n";
 
 /// Asserts that `f`, lowered after `prefix` and before an empty `main`, prints `part`.
 fn f_contains(prefix: &str, f: &str, part: &str) {
@@ -4796,9 +4649,9 @@ fn none_needs_a_type() {
 }
 
 #[test]
-fn if_of_two_nones() {
+fn if_of_two_nones_should_report_cannot_infer() {
     codes(
-        "class T {}\nfn main() {\n    let x = if true { None } else { None }\n}",
+        "struct T {}\nfn main() {\n    let x = if true { None } else { None }\n}",
         &[(Code::CannotInfer, (3, 23))],
     );
 }
@@ -4812,8 +4665,8 @@ fn none_for_non_optional() {
 }
 
 #[test]
-fn dot_on_optional() {
-    let src = "class T {\n    v: i64\n}\nfn f(node: T?) -> i64? { node.v }\nfn main() {}";
+fn dot_on_optional_should_report_may_be_none() {
+    let src = "struct T {\n    v: i64\n}\nfn f(node: T?) -> i64? { node.v }\nfn main() {}";
     let d = diagnostic(src, Code::MayBeNone, (4, 26, "node"), &[]);
     assert_eq!(
         fixes(src, &d),
@@ -4824,8 +4677,8 @@ fn dot_on_optional() {
 
 /// The fix replaces the gap between any receiver and its member, for a field and a method.
 #[test]
-fn may_be_none_fix_follows_any_receiver() {
-    let src = "class N {\n    next: N?\n    fn m(self) -> i64 { 1 }\n}\nfn g() -> N? { None }\nfn f(n: N) {\n    let a = n.next.m()\n    let b = g() // here\n        .next\n}\nfn main() {}";
+fn may_be_none_fix_should_follow_any_receiver() {
+    let src = "struct N {\n    next: N?\n    fn m(self) -> i64 { 1 }\n}\nfn g() -> N? { None }\nfn f(n: N) {\n    let a = n.next.m()\n    let b = g() // here\n        .next\n}\nfn main() {}";
     let ds = diags(src);
     let found: Vec<_> = ds.iter().map(|d| (d.code(), fixes(src, d))).collect();
     assert_eq!(
@@ -4847,11 +4700,11 @@ fn may_be_none_fix_follows_any_receiver() {
 }
 
 #[test]
-fn optional_self_field_is_reported_at_its_path() {
+fn optional_self_field_should_be_reported_at_its_path() {
     diagnostic(
-        "class N {\n    next: N?\n    v: i64\n    fn m(self) -> i64 { self.next.v }\n}\nfn main() {}",
+        "struct I {\n    v: i64\n}\nstruct N {\n    next: I?\n    v: i64\n    fn m(self) -> i64 { self.next.v }\n}\nfn main() {}",
         Code::MayBeNone,
-        (4, 25, "self.next"),
+        (7, 25, "self.next"),
         &[],
     );
 }
@@ -4862,7 +4715,7 @@ fn optional_self_field_is_reported_at_its_path() {
 fn may_be_none_in_an_assignment_target_should_offer_the_fix() {
     for stmt in ["m.v = 1", "m.v += 1", "m.get().v = 1"] {
         let src = format!(
-            "class N {{\n    mut v: i64\n    mut items: [i64]\n    o: N?\n    fn get(self) -> N {{\n        self\n    }}\n}}\nfn f(m: N?) {{\n    {stmt}\n}}\nfn main() {{}}"
+            "struct N {{\n    v: i64\n    items: [i64]\n    o: i64?\n    fn get(self) -> N {{\n        self\n    }}\n}}\nfn f(m: N?) {{\n    {stmt}\n}}\nfn main() {{}}"
         );
         let d = diagnostic(&src, Code::MayBeNone, (10, 5, "m"), &[]);
         assert_eq!(
@@ -4880,7 +4733,7 @@ fn may_be_none_in_an_assignment_target_should_offer_the_fix() {
 #[test]
 fn may_be_none_in_an_assignment_target_should_be_reported_once_with_its_fix() {
     let src =
-        "class N {\n    mut v: i64\n    o: N?\n}\nfn f(m: N?) {\n    m.o.v = 1\n}\nfn main() {}";
+        "struct N {\n    v: i64\n    o: N?\n}\nfn f(mut m: N?) {\n    m.o.v = 1\n}\nfn main() {}";
     let found: Vec<_> = diags(src)
         .iter()
         .map(|d| (d.code(), at(src, d.span()), fixes(src, d)))
@@ -4945,7 +4798,7 @@ fn push_onto_an_optional_array_should_offer_unwrap_help_only_for_a_stored_array(
         ),
         (
             "field of optional array type",
-            "class H {\n    mut xs: [i64]?\n}\nfn main() {\n    let h = H(xs: [1])\n    h.xs.push(2)\n}",
+            "struct H {\n    xs: [i64]?\n}\nfn main() {\n    let mut h = H(xs: [1])\n    h.xs.push(2)\n}",
             (6, 5, "h.xs"),
             false,
             &[],
@@ -4969,30 +4822,23 @@ fn push_onto_an_optional_array_should_offer_unwrap_help_only_for_a_stored_array(
         ),
         (
             "array stored by the object of a `?.`",
-            "class Bag {\n    mut items: [i64]\n}\nfn add(bag: Bag?) {\n    bag?.items.push(4)\n}\nfn main() {}",
+            "struct Bag {\n    items: [i64]\n}\nfn add(mut bag: Bag?) {\n    bag?.items.push(4)\n}\nfn main() {}",
             (5, 5, "bag?.items"),
-            true,
-            &[],
-        ),
-        (
-            "array stored by an object that spans two lines",
-            "class Bag {\n    mut items: [i64]\n}\nfn g(a: i64, b: i64) -> Bag? {\n    None\n}\nfn main() {\n    g(1,\n      2)?.items.push(4)\n}",
-            (8, 5, "g(1,\n      2)?.items"),
             false,
             &[],
         ),
         (
             "optional array stored by the object of a `?.`",
-            "class H {\n    mut xs: [i64]?\n}\nfn add(h: H?) {\n    h?.xs.push(4)\n}\nfn main() {}",
+            "struct H {\n    xs: [i64]?\n}\nfn add(mut h: H?) {\n    h?.xs.push(4)\n}\nfn main() {}",
             (5, 5, "h?.xs"),
             false,
             &[],
         ),
         (
             "array stored by an optional object",
-            "class H {\n    mut xs: [i64]\n}\nfn main() {\n    let h: H? = H(xs: [1])\n    h.xs.push(2)\n}",
+            "struct H {\n    xs: [i64]\n}\nfn main() {\n    let mut h: H? = H(xs: [1])\n    h.xs.push(2)\n}",
             (6, 5, "h"),
-            true,
+            false,
             &[],
         ),
     ];
@@ -5059,7 +4905,7 @@ fn may_be_none_before_an_index_should_have_no_fix() {
         "print(m.get().items[0])",
     ] {
         let src = format!(
-            "class N {{\n    mut v: i64\n    mut items: [i64]\n    o: N?\n    fn get(self) -> N {{\n        self\n    }}\n}}\nfn f(m: N?) {{\n    {stmt}\n}}\nfn main() {{}}"
+            "struct N {{\n    v: i64\n    items: [i64]\n    o: i64?\n    fn get(self) -> N {{\n        self\n    }}\n}}\nfn f(m: N?) {{\n    {stmt}\n}}\nfn main() {{}}"
         );
         let col = 5 + stmt.find('m').expect("each row reads `m`");
         let d = diagnostic(&src, Code::MayBeNone, (10, col, "m"), &[]);
@@ -5071,7 +4917,7 @@ fn may_be_none_before_an_index_should_have_no_fix() {
 /// so the E0062 of the optional field `m.o` waits.
 #[test]
 fn may_be_none_before_an_index_should_be_reported_once_with_no_fix() {
-    let src = "class N {\n    mut items: [i64]\n    o: N?\n}\nfn f(m: N?) {\n    m.o.items[0] = 1\n}\nfn main() {}";
+    let src = "struct N {\n    items: [i64]\n    o: N?\n}\nfn f(mut m: N?) {\n    m.o.items[0] = 1\n}\nfn main() {}";
     let ds = diags(src);
     let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
     assert_eq!(found, [(Code::MayBeNone, (6, 5))]);
@@ -5091,8 +4937,18 @@ fn may_be_none_should_keep_its_fix_in_an_argument_or_index_of_an_assignment_targ
         "g(n.next.v).v = 1",
         "xs[n.at(n.next.v).v].v = 1",
     ] {
+        let n_param = if stmt.starts_with("n.rows") {
+            "mut n: N"
+        } else {
+            "n: N"
+        };
+        let xs_param = if stmt.starts_with("xs[") {
+            "mut xs: [N]"
+        } else {
+            "xs: [N]"
+        };
         let src = format!(
-            "class N {{\n    mut v: i64\n    mut rows: [[i64]]\n    next: N?\n    fn at(self, i: i64) -> N {{\n        self\n    }}\n}}\nfn g(i: i64) -> N {{ N(v: i, rows: [], next: None) }}\nfn f(n: N, xs: [N]) {{\n    {stmt}\n}}\nfn main() {{}}"
+            "struct N {{\n    v: i64\n    rows: [[i64]]\n    next: N?\n    fn at(self, i: i64) -> N {{\n        self\n    }}\n}}\nfn g(i: i64) -> N {{ N(v: i, rows: [], next: None) }}\nfn f({n_param}, {xs_param}) {{\n    {stmt}\n}}\nfn main() {{}}"
         );
         let col = 5 + stmt.find("n.next").expect("each row reads `n.next`");
         let d = diagnostic(&src, Code::MayBeNone, (11, col, "n.next"), &[]);
@@ -5112,14 +4968,14 @@ fn may_be_none_should_keep_its_fix_in_an_argument_or_index_of_an_assignment_targ
 /// An array method's arguments are reads, not part of the target. The target itself is
 /// ill-typed, so other codes appear; only `MayBeNone` is asserted.
 #[test]
-fn may_be_none_in_an_array_method_argument_of_a_target_keeps_its_fix() {
+fn may_be_none_in_an_array_method_argument_of_a_target_should_keep_its_fix() {
     for stmt in [
         "nums.contains(n.next.v).v = 1",
         "nums.len(n.next.v).v = 1",
         "nums.nope(n.next.v).v = 1",
     ] {
         let src = format!(
-            "class N {{\n    mut v: i64\n    next: N?\n}}\nfn f(n: N, nums: [i64]) {{\n    {stmt}\n}}\nfn main() {{}}"
+            "struct N {{\n    v: i64\n    next: N?\n}}\nfn f(mut n: N, nums: [i64]) {{\n    {stmt}\n}}\nfn main() {{}}"
         );
         let col = 5 + stmt.find("n.next").expect("each row reads `n.next`");
         let ds = diags(&src);
@@ -5143,7 +4999,7 @@ fn may_be_none_in_an_array_method_argument_of_a_target_keeps_its_fix() {
 /// The receiver `n.next` of the target and the receiver `n.next` of its argument both get a fix.
 #[test]
 fn may_be_none_in_a_target_chain_and_in_its_argument_should_offer_the_fix() {
-    let src = "class N {\n    mut v: i64\n    next: N?\n    fn at(self, i: i64) -> N {\n        self\n    }\n}\nfn f(n: N) {\n    n.next.at(n.next.v).v = 1\n}\nfn main() {}";
+    let src = "struct N {\n    v: i64\n    next: N?\n    fn at(self, i: i64) -> N {\n        self\n    }\n}\nfn f(n: N) {\n    n.next.at(n.next.v).v = 1\n}\nfn main() {}";
     let found: Vec<_> = diags(src)
         .iter()
         .map(|d| (d.code(), at(src, d.span()), fixes(src, d)))
@@ -5170,7 +5026,7 @@ fn may_be_none_in_a_target_chain_and_in_its_argument_should_offer_the_fix() {
 /// E0062 of its `.v` waits.
 #[test]
 fn may_be_none_in_and_after_an_assignment_target_should_offer_the_fix() {
-    let src = "class N {\n    mut v: i64\n    next: N?\n}\nfn f(n: N, k: N) {\n    n.next.next.v = 1\n    print(k.next.v)\n}\nfn main() {}";
+    let src = "struct N {\n    v: i64\n    next: N?\n}\nfn f(mut n: N, k: N) {\n    n.next.next.v = 1\n    print(k.next.v)\n}\nfn main() {}";
     let found: Vec<_> = diags(src)
         .iter()
         .map(|d| (d.code(), at(src, d.span()), fixes(src, d)))
@@ -5403,13 +5259,13 @@ fn none_beside_unit_or_never_should_join_or_need_a_type() {
 
 /// Every position that expects a `T?` wraps a `T`.
 #[test]
-fn wraps_where_optional_expected() {
+fn optional_positions_should_wrap_values() {
     let src = "fn g(x: T?) {}\nfn f(t: T) -> T? {\n    let a: T? = t\n    let mut b: T? = None\n    b = t\n    g(t)\n    let c = T(v: 1, next: t)\n    return t\n}";
     for part in [
         "(let a#1 (wrap t#0))",
         "(= b#2 (wrap t#0))",
         "(call g (wrap t#0))",
-        "(new T 1 (wrap t#0))",
+        "(struct T 1 (wrap t#0))",
         "(return (wrap t#0))",
     ] {
         f_contains(T, src, part);
@@ -5443,11 +5299,11 @@ fn unknown_optional_type_underlines_the_name() {
 }
 
 #[test]
-fn wraps_a_value_where_optional_expected() {
+fn optional_return_should_wrap_a_struct_value() {
     f_contains(
         T,
         "fn f() -> T? { T(v: 1, next: None) }",
-        "(block (wrap (new T 1 None)))",
+        "(block (wrap (struct T 1 None)))",
     );
 }
 
@@ -5508,8 +5364,8 @@ fn lowers_while_let() {
 }
 
 #[test]
-fn safe_call_on_non_optional() {
-    let src = "class T {\n    v: i64\n}\nfn f(t: T) -> i64? { t?.v }\nfn main() {}";
+fn safe_call_on_non_optional_should_be_reported() {
+    let src = "struct T {\n    v: i64\n}\nfn f(t: T) -> i64? { t?.v }\nfn main() {}";
     let d = diagnostic(src, Code::SafeAccessNotOptional, (4, 22, "t"), &[]);
     assert_eq!(
         fixes(src, &d),
@@ -5521,7 +5377,7 @@ fn safe_call_on_non_optional() {
 /// replaces. The rows cover each shape of receiver, a member that is a call, a chain, and a
 /// gap with a line break and a comment.
 #[test]
-fn safe_call_fix_replaces_the_gap_for_each_receiver() {
+fn safe_call_fix_should_replace_the_gap_for_each_receiver() {
     let rows = [
         ("mk()?.v", "?."),
         ("mk()?.get()", "?."),
@@ -5533,7 +5389,7 @@ fn safe_call_fix_replaces_the_gap_for_each_receiver() {
     ];
     for (expr, gap) in rows {
         let src = format!(
-            "class T {{\n    v: i64\n    o: T?\n    fn get(self) -> i64 {{ self.v }}\n}}\nfn mk() -> T {{\n    T(v: 1, o: None)\n}}\nfn f(p: T, a: [T]) {{\n    let r = {expr}\n}}\nfn main() {{}}"
+            "struct T {{\n    v: i64\n    o: T?\n    fn get(self) -> i64 {{ self.v }}\n}}\nfn mk() -> T {{\n    T(v: 1, o: None)\n}}\nfn f(p: T, a: [T]) {{\n    let r = {expr}\n}}\nfn main() {{}}"
         );
         let ds = diags(&src);
         let [d] = ds.as_slice() else {
@@ -5558,8 +5414,8 @@ fn safe_call_fix_replaces_the_gap_for_each_receiver() {
 
 /// In `a?.b.c`, the `.c` applies to a `B?`.
 #[test]
-fn safe_chain_needs_each_step() {
-    let src = "class A {\n    b: B\n}\nclass B {\n    c: i64\n}\nfn f(a: A?) -> i64? { a?.b.c }\nfn main() {}";
+fn safe_chain_should_need_each_step() {
+    let src = "struct A {\n    b: B\n}\nstruct B {\n    c: i64\n}\nfn f(a: A?) -> i64? { a?.b.c }\nfn main() {}";
     let d = diagnostic(src, Code::MayBeNone, (7, 23, "a?.b"), &[]);
     assert_eq!(
         fixes(src, &d),
@@ -5592,9 +5448,9 @@ fn coalesce_type() {
 }
 
 #[test]
-fn equal_none_on_non_optional() {
+fn equal_none_on_non_optional_should_be_reported() {
     codes(
-        "class T {}\nfn f(x: T) -> bool { x == None }\nfn main() {}",
+        "struct T {}\nfn f(x: T) -> bool { x == None }\nfn main() {}",
         &[(Code::NeverNone, (2, 22))],
     );
 }
@@ -5613,92 +5469,9 @@ fn comparing_units_should_check_clean() {
 }
 
 #[test]
-fn equal_two_classes() {
+fn equal_two_structs_should_be_reported() {
     codes(
-        "class A {}\nclass B {}\nfn f(a: A, b: B) -> bool { a == b }\nfn main() {}",
-        &[(Code::CannotCompare, (3, 28))],
-    );
-}
-
-#[test]
-fn is_none() {
-    diagnostic(
-        "class T {}\nfn f(x: T?) -> bool { x is None }\nfn main() {}",
-        Code::IsTestsNone,
-        (2, 23, "x is None"),
-        &[],
-    );
-}
-
-#[test]
-fn is_on_integers() {
-    diagnostic(
-        "fn main() { print(1 is 1) }",
-        Code::IsNeedsObjects,
-        (1, 19, "1"),
-        &[],
-    );
-}
-
-/// The operand that is not an object is blamed, not the whole expression.
-#[test]
-fn is_blames_the_operand_that_is_not_an_object() {
-    diagnostic(
-        "class T {}\nfn f(t: T) -> bool { t is 1 }\nfn main() {}",
-        Code::IsNeedsObjects,
-        (2, 27, "1"),
-        &[],
-    );
-}
-
-/// A side with no path has no help, as `this value == None` is not code.
-#[test]
-fn is_none_without_a_path_has_no_help() {
-    let d = diagnostic(
-        "class T {}\nfn make() -> T? { None }\nfn f() -> bool { make() is None }\nfn main() {}",
-        Code::IsTestsNone,
-        (3, 18, "make() is None"),
-        &[],
-    );
-    assert_eq!(d.help(), None);
-}
-
-/// `t == None` does not compile for a `T`, so it is not offered.
-#[test]
-fn is_none_on_a_plain_object_has_no_help() {
-    let d = diagnostic(
-        "class T {}\nfn f(t: T) -> bool { t is None }\nfn main() {}",
-        Code::IsTestsNone,
-        (2, 22, "t is None"),
-        &[],
-    );
-    assert_eq!(d.help(), None);
-}
-
-#[test]
-fn is_none_checks_the_other_side() {
-    codes(
-        "fn main() { print(nope is None) }",
-        &[
-            (Code::IsTestsNone, (1, 19)),
-            (Code::BindingNotFound, (1, 19)),
-        ],
-    );
-}
-
-/// Once an operand is `Error`, the later one is not held to `is`.
-#[test]
-fn is_after_an_error_checks_no_further() {
-    codes(
-        "fn main() { print(nope is 1) }",
-        &[(Code::BindingNotFound, (1, 19))],
-    );
-}
-
-#[test]
-fn is_two_classes() {
-    codes(
-        "class A {}\nclass B {}\nfn f(a: A, b: B) -> bool { a is b }\nfn main() {}",
+        "struct A {}\nstruct B {}\nfn f(a: A, b: B) -> bool { a == b }\nfn main() {}",
         &[(Code::CannotCompare, (3, 28))],
     );
 }
@@ -5716,9 +5489,9 @@ fn coalesce_left_not_optional_checks_the_right() {
 }
 
 #[test]
-fn safe_call_on_non_optional_checks_the_member() {
+fn safe_call_on_non_optional_should_check_the_member() {
     codes(
-        "class T {\n    v: i64\n}\nfn f(t: T) -> i64? { t?.w }\nfn main() {}",
+        "struct T {\n    v: i64\n}\nfn f(t: T) -> i64? { t?.w }\nfn main() {}",
         &[
             (Code::SafeAccessNotOptional, (4, 22)),
             (Code::NoMember, (4, 25)),
@@ -5728,9 +5501,9 @@ fn safe_call_on_non_optional_checks_the_member() {
 
 /// The member's argument is checked on the plain receiver too.
 #[test]
-fn safe_call_on_non_optional_checks_the_arguments() {
+fn safe_call_on_non_optional_should_check_the_arguments() {
     codes(
-        "class T {\n    fn g(self, x: i64) -> i64 { x }\n}\nfn f(t: T) -> i64? { t?.g(nope) }\nfn main() {}",
+        "struct T {\n    fn g(self, x: i64) -> i64 { x }\n}\nfn f(t: T) -> i64? { t?.g(nope) }\nfn main() {}",
         &[
             (Code::SafeAccessNotOptional, (4, 22)),
             (Code::BindingNotFound, (4, 27)),
@@ -5738,9 +5511,8 @@ fn safe_call_on_non_optional_checks_the_arguments() {
     );
 }
 
-/// The class the `?.`, `??`, `==` and `is` lowering tests share.
-const C: &str =
-    "class T {\n    v: i64\n    o: T?\n    fn m(self) {}\n    fn g(self, x: i64) -> i64 { x }\n}\n";
+/// The struct the `?.`, `??` and `==` lowering tests share.
+const C: &str = "struct U {}\nstruct T {\n    v: i64\n    o: U?\n    fn m(self) {}\n    fn g(self, x: i64) -> i64 { x }\n}\n";
 
 #[test]
 fn lowers_safe_field() {
@@ -5752,10 +5524,10 @@ fn lowers_safe_field() {
 }
 
 #[test]
-fn safe_optional_field_not_wrapped() {
+fn safe_optional_field_should_not_be_wrapped() {
     f_contains(
         C,
-        "fn f(t: T?) -> T? { t?.o }",
+        "fn f(t: T?) -> U? { t?.o }",
         "(if-some #1 t#0 (block (. #1 o)) (block None))",
     );
 }
@@ -5837,24 +5609,6 @@ fn none_on_the_left_takes_the_other_type() {
 }
 
 #[test]
-fn is_wraps_the_plain_side() {
-    f_contains(
-        C,
-        "fn f(a: T, b: T?) -> bool { a is b }",
-        "(is (wrap a#0) b#1)",
-    );
-}
-
-#[test]
-fn spills_is() {
-    f_contains(
-        C,
-        "fn make() -> T { T(v: 0, o: None) }\nfn f(c: bool) -> bool {\n    make() is if c { return false } else { make() }\n}",
-        "(block (let #1 (call make)) (let #2 (if c#0 (block (return false)) (block (call make)))) (is #1 #2))",
-    );
-}
-
-#[test]
 fn equal_should_spill_a_counted_operand_before_an_exit() {
     // A `string` is counted, as the class this row once compared.
     f_contains(
@@ -5877,15 +5631,15 @@ fn print_should_report_a_value_at_the_argument_and_a_count_on_the_call() {
 /// Two members of the same kind are "defined twice"; a method and a field of one name name the
 /// first one's kind.
 #[test]
-fn duplicate_member_of_the_same_kind() {
+fn duplicate_member_of_the_same_kind_should_be_reported() {
     diagnostic(
-        "class A {\n    fn x(self) {}\n    fn x(self) {}\n}\nfn main() {}",
+        "struct A {\n    fn x(self) {}\n    fn x(self) {}\n}\nfn main() {}",
         Code::DefinedTwice,
         (3, 8, "x"),
         &[(2, 8)],
     );
     diagnostic(
-        "class A {\n    x: i64\n    x: i64\n}\nfn main() {}",
+        "struct A {\n    x: i64\n    x: i64\n}\nfn main() {}",
         Code::DefinedTwice,
         (3, 5, "x"),
         &[(2, 5)],
@@ -5973,7 +5727,7 @@ fn missing_function_suggests_the_closest() {
 }
 
 #[test]
-fn missing_function_should_suggest_a_class_a_builtin_or_a_conversion() {
+fn missing_function_should_suggest_a_type_builtin_or_conversion() {
     for (name, candidate) in [
         ("prnt", "print"),
         ("pnic", "panic"),
@@ -5981,16 +5735,10 @@ fn missing_function_should_suggest_a_class_a_builtin_or_a_conversion() {
         ("u", "u8"),
     ] {
         let src = format!(
-            "class Tree {{\n    value: i64\n}}\nfn main() {{\n    let t = 1\n    {name}(t)\n}}"
+            "struct Tree {{\n    value: i64\n}}\nfn main() {{\n    let t = 1\n    {name}(t)\n}}"
         );
         suggests(&src, Code::FunctionNotFound, (6, 5, name), candidate);
     }
-}
-
-#[test]
-fn class_candidate_is_named_a_class() {
-    let src = "class Tree {\n    value: i64\n}\nfn main() {\n    let t = Trea(value: 1)\n    print(t.value)\n}";
-    suggests(src, Code::FunctionNotFound, (5, 13, "Trea"), "Tree");
 }
 
 #[test]
@@ -6036,28 +5784,28 @@ fn assigning_to_a_missing_binding_suggests_the_closest() {
 }
 
 #[test]
-fn missing_type_suggests_the_closest() {
+fn missing_type_should_suggest_the_closest() {
     for (ty, candidate) in [
         ("Bukcet", "Bucket"),
         ("bol", "bool"),
         ("i6", "i64"),
         ("u", "u8"),
     ] {
-        let src = format!("class Bucket {{\n    n: i64\n}}\nfn f(b: {ty}) {{}}\nfn main() {{}}");
+        let src = format!("struct Bucket {{\n    n: i64\n}}\nfn f(b: {ty}) {{}}\nfn main() {{}}");
         suggests(&src, Code::UnknownType, (4, 9, ty), candidate);
     }
 }
 
 #[test]
-fn missing_type_inside_an_array_or_optional_suggests_the_closest() {
+fn missing_type_inside_an_array_or_optional_should_suggest_the_closest() {
     suggests(
-        "class Bucket {\n    n: i64\n}\nfn f(b: [Bukcet]) {}\nfn main() {}",
+        "struct Bucket {\n    n: i64\n}\nfn f(b: [Bukcet]) {}\nfn main() {}",
         Code::UnknownType,
         (4, 10, "Bukcet"),
         "Bucket",
     );
     suggests(
-        "class Bucket {\n    n: i64\n}\nfn f(b: Bukcet?) {}\nfn main() {}",
+        "struct Bucket {\n    n: i64\n}\nfn f(b: Bukcet?) {}\nfn main() {}",
         Code::UnknownType,
         (4, 9, "Bukcet"),
         "Bucket",
@@ -6065,9 +5813,9 @@ fn missing_type_inside_an_array_or_optional_suggests_the_closest() {
 }
 
 #[test]
-fn missing_field_suggests_the_closest() {
+fn missing_field_should_suggest_the_closest() {
     suggests(
-        "class Point {\n    depth: i64\n    height: i64\n}\nfn main() {\n    let p = Point(depth: 1, height: 2)\n    print(p.dept)\n}",
+        "struct Point {\n    depth: i64\n    height: i64\n}\nfn main() {\n    let p = Point(depth: 1, height: 2)\n    print(p.dept)\n}",
         Code::NoMember,
         (7, 13, "dept"),
         "depth",
@@ -6075,9 +5823,9 @@ fn missing_field_suggests_the_closest() {
 }
 
 #[test]
-fn missing_constructor_label_suggests_the_closest_field() {
+fn missing_constructor_label_should_suggest_the_closest_field() {
     suggests(
-        "class Point {\n    depth: i64\n}\nfn main() {\n    let p = Point(dept: 1)\n    print(p.depth)\n}",
+        "struct Point {\n    depth: i64\n}\nfn main() {\n    let p = Point(dept: 1)\n    print(p.depth)\n}",
         Code::NoMember,
         (5, 19, "dept"),
         "depth",
@@ -6085,9 +5833,9 @@ fn missing_constructor_label_suggests_the_closest_field() {
 }
 
 #[test]
-fn missing_method_suggests_the_closest() {
+fn missing_method_should_suggest_the_closest() {
     suggests(
-        "class Point {\n    x: i64\n    fn norm(self) -> i64 { 1 }\n}\nfn main() {\n    let p = Point(x: 1)\n    print(p.nrm())\n}",
+        "struct Point {\n    x: i64\n    fn norm(self) -> i64 { 1 }\n}\nfn main() {\n    let p = Point(x: 1)\n    print(p.nrm())\n}",
         Code::NoMember,
         (7, 13, "nrm"),
         "norm",
@@ -6104,8 +5852,8 @@ fn a_missing_array_method_should_suggest_the_closest_name() {
 }
 
 #[test]
-fn a_field_suggests_no_method_and_a_method_no_field() {
-    let class = "class Point {\n    depth: i64\n    fn norm(self) -> i64 { 1 }\n}\nfn main() {\n    let p = Point(depth: 1)\n";
+fn field_should_suggest_no_method_and_method_no_field() {
+    let class = "struct Point {\n    depth: i64\n    fn norm(self) -> i64 { 1 }\n}\nfn main() {\n    let p = Point(depth: 1)\n";
     // `dept` is close to the field `depth`, but is called, so only methods are candidates.
     suggests_nothing(
         &format!("{class}    print(p.dept())\n}}"),
@@ -6120,8 +5868,8 @@ fn a_field_suggests_no_method_and_a_method_no_field() {
 }
 
 #[test]
-fn no_suggestion_when_nothing_is_close() {
-    let class = "class Point {\n    depth: i64\n}\n";
+fn unknown_name_should_suggest_nothing_when_far() {
+    let class = "struct Point {\n    depth: i64\n}\n";
     for (src, code, pos) in [
         (
             "fn total() {}\nfn main() {\n    print(sum(1))\n}".to_owned(),
@@ -6188,15 +5936,38 @@ fn with_body_should_restore_the_outer_body() {
     let src = "";
     let program = parse_ok(src);
     let mut checker = Checker::new(&program, src, "");
-    checker.body.ret = Some(Type::I64);
+    checker.body.state.ret = Some(Type::I64);
     let (inner, finished) = checker.with_body(Body::default(), |c| {
-        assert_eq!(c.body.ret, None);
-        c.body.ret = Some(Type::BOOL);
-        c.body.ret
+        assert_eq!(c.body.state.ret, None);
+        c.body.state.ret = Some(Type::BOOL);
+        c.body.state.ret
     });
     assert_eq!(inner, Some(Type::BOOL));
-    assert_eq!(finished.ret, Some(Type::BOOL));
-    assert_eq!(checker.body.ret, Some(Type::I64));
+    assert_eq!(finished.state.ret, Some(Type::BOOL));
+    assert_eq!(checker.body.state.ret, Some(Type::I64));
+}
+
+#[test]
+fn with_expr_flags_should_restore_outer_flags_on_err() {
+    let src = "fn main() {}";
+    let program = parse_ok(src);
+    let mut checker = Checker::new(&program, src, "");
+    checker.body.hints.flags.indexed = false;
+    checker.body.hints.flags.dropped_join = true;
+    let res: Result<(), ()> = checker.with_expr_flags(
+        |flags| {
+            flags.indexed = true;
+            flags.dropped_join = false;
+        },
+        |c| {
+            assert!(c.body.hints.flags.indexed);
+            assert!(!c.body.hints.flags.dropped_join);
+            Err(())
+        },
+    );
+    assert!(res.is_err());
+    assert!(!checker.body.hints.flags.indexed);
+    assert!(checker.body.hints.flags.dropped_join);
 }
 
 #[cfg(debug_assertions)]

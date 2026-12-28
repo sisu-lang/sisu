@@ -1,7 +1,7 @@
-class Box<T> {
+struct Box<T> {
     v: T
 }
-class P {
+struct P {
     x: i64
 }
 fn main() {

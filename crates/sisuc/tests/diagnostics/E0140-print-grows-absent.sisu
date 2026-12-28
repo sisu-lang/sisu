@@ -5,7 +5,7 @@ enum Hold<T> {
 extend<T> Hold<T>: Display {
     fn to_string(self) -> string { "hold" }
 }
-class W<T> {
+struct W<T> {
     x: T
     fn to_string(self) -> string {
         print(Hold.Has([self.x]))

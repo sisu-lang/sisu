@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use super::*;
 
 #[test]
-fn literal_from_each_source() {
+fn u8_literal_from_each_source_should_type_as_u8() {
     contains("fn main() { let x: u8 = 200 }", &["200u8"]);
     contains(
         "fn f(b: u8) -> u8 { b }\nfn main() { print(f(7)) }",
@@ -13,8 +13,8 @@ fn literal_from_each_source() {
     );
     contains("fn g() -> u8 { 3 }\nfn main() {}", &["3u8"]);
     contains(
-        "class P {\n    b: u8\n}\nfn main() { let p = P(b: 1) }",
-        &["(new P 1u8)"],
+        "struct P {\n    b: u8\n}\nfn main() { let p = P(b: 1) }",
+        &["(struct P 1u8)"],
     );
     contains(
         "fn main() {\n    let mut y: u8 = 0\n    y = 5\n}",
@@ -61,13 +61,13 @@ fn branch_order() {
 }
 
 #[test]
-fn compound_assign_types_literal() {
+fn u8_compound_assign_should_type_its_literal() {
     contains(
         "fn main() {\n    let mut c: u8 = 0\n    c += 250\n}",
         &["(= c#0 (+ c#0 250u8))"],
     );
     contains(
-        "class P {\n    mut b: u8\n}\nfn main() {\n    let p = P(b: 0)\n    p.b += 250\n}",
+        "struct P {\n    b: u8\n}\nfn main() {\n    let mut p = P(b: 0)\n    p.b += 250\n}",
         &["(= (. p#0 b) (+ (. p#0 b) 250u8))"],
     );
 }
@@ -242,7 +242,7 @@ fn mismatch_forms_should_not_attach_an_autofix() {
         // `u8` found where `i64` is wanted: an argument, a return value, a field.
         "fn g(n: i64) {}\nfn f(b: u8) {\n    g(b)\n}\nfn main() {}",
         "fn f(b: u8) -> i64 {\n    return b\n}\nfn main() {}",
-        "class P {\n    v: i64\n}\nfn f(b: u8) -> P {\n    P(v: b)\n}\nfn main() {}",
+        "struct P {\n    v: i64\n}\nfn f(b: u8) -> P {\n    P(v: b)\n}\nfn main() {}",
         // An optional `u8` with an `i64`.
         "fn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
         // A call expression.
@@ -346,12 +346,12 @@ fn conversion_arity() {
 }
 
 #[test]
-fn built_in_names() {
+fn built_in_names_should_reject_redeclaration() {
     for (src, col) in [
         ("fn u8() {}", 4),
         ("fn i64() {}", 4),
         ("fn bool() {}", 4),
-        ("class u8 {}", 7),
+        ("struct u8 {}", 8),
     ] {
         codes(
             &format!("{src}\nfn main() {{}}"),

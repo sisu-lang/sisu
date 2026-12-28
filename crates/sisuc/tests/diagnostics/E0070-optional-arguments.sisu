@@ -1,4 +1,4 @@
-class Person {
+struct Person {
     fn greet(self, times: i64) {}
 }
 

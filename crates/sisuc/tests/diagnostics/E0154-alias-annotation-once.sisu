@@ -1,4 +1,4 @@
-class Box<T: Ord> {
+struct Box<T: Ord> {
     v: T
 }
 

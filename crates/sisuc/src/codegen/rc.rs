@@ -10,20 +10,18 @@
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
-use inkwell::types::{ArrayType, BasicMetadataTypeEnum};
+use inkwell::types::BasicMetadataTypeEnum;
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 use super::abi::{RC_FAULT_MOVED, RC_FAULT_RELEASE, RC_FAULT_RETAIN};
-use super::layout::{HeapBlock, three_words};
+use super::layout::three_words;
 use super::{Codegen, POSITIONED};
 use crate::conformance::find;
-use crate::graph::components;
 use crate::tir::{
-    ClassId, EnumId, FuncId, Inline, InterfaceId, LocalId, Program, StructId, Type, TypeArgs,
-    TypeKind,
+    EnumId, FuncId, Inline, InterfaceId, LocalId, Program, StructId, Type, TypeArgs, TypeKind,
 };
 
 /// The `==` helper of an array with this many array layers or more gets `noinline` (see
@@ -67,6 +65,8 @@ pub(super) enum Helper {
     Concat,
     /// `@sisu_words(value) -> [string]`: splits `value` into slices that share its block.
     Words,
+    /// `@sisu_rc.pop.[T](slot, dest)`: pops the last element of the array at `slot` into `dest`.
+    Pop,
     /// `@sisu_rc.fill.[T](filler, count, at, at_len) -> value`: allocates and fills an array of
     /// `count` copies of a counted `filler`. Panics at `(at, at_len)` on a bad count.
     Fill,
@@ -88,131 +88,32 @@ pub(super) enum Helper {
     /// `@sisu_rc.unique_box.<F>(slot)`: makes the box in a boxed field's slot the only holder of
     /// its value, as `Unique` does for an array (see `box_unique`).
     UniqueBox,
-    /// `@sisu_show.<T>(sink, value)`: writes the text of a value of an array, a class or an
-    /// enum type into a sink, as `print` writes it or as `dbg` does (see `codegen/show.rs`).
-    Show(Mode),
+    /// `@sisu_show.<T>(sink, value)`: writes the text of a value of an array, an enum or a
+    /// struct type into a sink (see `codegen/show.rs`).
+    Show,
     /// `@sisu_show_component.<F0>(sink, kind, value)`: writes the text of a value of member
     /// `kind` of an enum component with boxes.
-    ShowComponent(Mode),
+    ShowComponent,
     /// `@sisu_assert.format.<T>(value) -> string`: formats one side of a failing comparison
     /// `assert` out of line so functions with many assertions keep LLVM linear at `-O2`.
     AssertFormat,
 }
 
-/// What a show helper writes of a class that has no written `to_string`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Mode {
-    /// The class's name with its type arguments: what `print` writes.
-    Print,
-    /// The name and the fields, each labeled and written in `Print` mode: what `dbg` writes.
-    Dbg,
-}
-
-/// The cycles of classes that hold each other, which `define_drop` frees in a loop. A class
-/// holds a class, maybe itself, in a field of type `X` with any number of `?` around it. A field
-/// of an array or of an enum is not a hold. A class is in a cycle when a path of holds leads back
-/// to it. Then its strongly connected component has two or more classes, or it holds itself.
-pub(super) struct ClassCycles {
-    /// For each class, the index in `members` of its cycle, when it is in one.
-    cycle: Vec<Option<usize>>,
-    /// For each class, its index among the classes of its cycle.
-    position: Vec<usize>,
-    /// The classes of each cycle, in declaration order.
-    members: Vec<Vec<ClassId>>,
-}
-
-impl ClassCycles {
-    /// The classes of the cycle of `class`, in declaration order, when it is in one.
-    pub(super) fn members(&self, class: ClassId) -> Option<&[ClassId]> {
-        self.cycle[class.0].map(|cycle| self.members[cycle].as_slice())
-    }
-
-    /// The index of `class` among the classes of its cycle.
-    pub(super) fn position(&self, class: ClassId) -> usize {
-        self.position[class.0]
-    }
-
-    /// The index among the classes of the cycle of `holder` of the class that a field of type
-    /// `field` holds, when `holder` is in a cycle and that class is in it too.
-    pub(super) fn link(&self, holder: ClassId, field: Type) -> Option<usize> {
-        let held = held_class(field)?;
-        let cycle = self.cycle[holder.0]?;
-        (self.cycle[held.0] == Some(cycle)).then(|| self.position[held.0])
-    }
-}
-
-/// The `ClassCycles` of `program`, by `components` of the graph with an edge from each class to
-/// each class it holds in a field. It reads every field once.
-pub(super) fn class_cycles(program: &Program) -> ClassCycles {
-    let held = |ty| held_class(ty).map(|id| id.0);
-    let edges: Vec<Vec<usize>> = program
-        .classes
-        .iter()
-        .map(|class| class.fields.iter().filter_map(|f| held(f.ty)).collect())
-        .collect();
-    let mut groups = vec![Vec::new(); edges.len()];
-    for (class, component) in components(&edges).into_iter().enumerate() {
-        groups[component].push(class);
-    }
-    let mut cycles = ClassCycles {
-        cycle: vec![None; edges.len()],
-        position: vec![0; edges.len()],
-        members: Vec::new(),
-    };
-    for group in groups {
-        let loops = group.len() > 1 || group.iter().any(|&class| edges[class].contains(&class));
-        if !loops {
-            continue;
-        }
-        for (position, &class) in group.iter().enumerate() {
-            cycles.cycle[class] = Some(cycles.members.len());
-            cycles.position[class] = position;
-        }
-        cycles
-            .members
-            .push(group.into_iter().map(ClassId).collect());
-    }
-    cycles
-}
-
-/// The class that a field of type `ty` holds, through any number of `?`: `C`, `C?`, `C??` and
-/// so on hold `C`. `None` for every other type.
-fn held_class(mut ty: Type) -> Option<ClassId> {
-    while let TypeKind::Optional(payload) = ty.kind() {
-        ty = payload;
-    }
-    match ty.kind() {
-        TypeKind::Class(id, _) => Some(id),
-        _ => None,
-    }
-}
-
-/// The type whose helpers a counted-object-shaped `ty` uses: a `string`, a class or an array,
-/// with the `?` of a `null` niche removed. The object is a class's pointer, and the block of a
-/// string or an array: `counted_pointer` gives it. `None` for every other type, an enum, its
-/// optional and an optional of an optional included: those are not objects, and a `None` of
-/// theirs is not `null`.
+/// The type whose helpers a counted-object-shaped `ty` uses: a `string` or an array,
+/// with the `?` of a `null` niche removed. The object is the block of a string or an array:
+/// `counted_pointer` gives it. `None` for every other type, an enum, its optional and an optional
+/// of an optional included: those are not objects, and a `None` of theirs is not `null`.
 pub(super) fn counted_core(ty: Type) -> Option<Type> {
     match ty.kind() {
-        TypeKind::String | TypeKind::Class(..) | TypeKind::Array(_) => Some(ty),
+        TypeKind::String | TypeKind::Array(_) => Some(ty),
         // One `?` around a pointer keeps its `None` in `null`; no enum's niche is `null`.
         TypeKind::Optional(payload)
-            if matches!(
-                payload.kind(),
-                TypeKind::String | TypeKind::Class(..) | TypeKind::Array(_)
-            ) =>
+            if matches!(payload.kind(), TypeKind::String | TypeKind::Array(_)) =>
         {
             Some(payload)
         }
         _ => None,
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many times `define_class_drain` has run on this thread. The helper name is no mark: a
-    /// program can spell it, and a recursive enum with the same name gets a `drain` of its own.
-    pub(crate) static CLASS_DRAINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl<'ctx> Codegen<'ctx, '_> {
@@ -226,14 +127,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         reason = "one arm for each kind of helper reads best in one place"
     )]
     pub(super) fn helper(&self, kind: Helper, ty: Type) -> FunctionValue<'ctx> {
-        // A type that holds no class is written the same in both modes, by one helper. Only the
-        // `dbg` helper of a type that holds a class asks for a `dbg` component helper, and the
-        // component holds a class too.
-        let kind = if kind == Helper::Show(Mode::Dbg) && !self.holds_class(ty) {
-            Helper::Show(Mode::Print)
-        } else {
-            kind
-        };
         let key = (kind, ty);
         if let Some(function) = self.helpers.borrow().get(&key) {
             return *function;
@@ -265,6 +158,12 @@ impl<'ctx> Codegen<'ctx, '_> {
                 ),
             ),
             Helper::Words => ("", self.value_type().fn_type(&self.param_types(ty), false)),
+            Helper::Pop => (
+                "pop",
+                self.context
+                    .void_type()
+                    .fn_type(&[ptr_type.into(), ptr_type.into()], false),
+            ),
             Helper::Fill => {
                 let element = super::array::element_of(ty);
                 let i64_type = self.context.i64_type().into();
@@ -294,14 +193,14 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Free => ("free", takes_object),
             Helper::Reuse => ("reuse", ptr_type.fn_type(&[ptr_type.into()], false)),
             Helper::UniqueBox => ("unique_box", takes_object),
-            Helper::Show(_) => (
+            Helper::Show => (
                 "",
                 self.context.void_type().fn_type(
                     &[vec![ptr_type.into()], self.helper_value(ty)].concat(),
                     false,
                 ),
             ),
-            Helper::ShowComponent(_) => (
+            Helper::ShowComponent => (
                 "",
                 self.context.void_type().fn_type(
                     &[
@@ -327,10 +226,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         let symbol = match kind {
             Helper::Words => "sisu_words".to_owned(),
-            Helper::Show(Mode::Print) => format!("sisu_show.{name}"),
-            Helper::Show(Mode::Dbg) => format!("sisu_show.dbg.{name}"),
-            Helper::ShowComponent(Mode::Print) => format!("sisu_show_component.{name}"),
-            Helper::ShowComponent(Mode::Dbg) => format!("sisu_show_component.dbg.{name}"),
+            Helper::Show => format!("sisu_show.{name}"),
+            Helper::ShowComponent => format!("sisu_show_component.{name}"),
             Helper::AssertFormat => format!("sisu_assert.format.{name}"),
             _ => format!("sisu_rc.{prefix}.{name}"),
         };
@@ -339,7 +236,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .add_function(&symbol, fn_type, Some(Linkage::Internal));
         match kind {
             Helper::Eq => self.mark_eq(function, ty),
-            Helper::Show(_) => self.mark_len_params(function, 1, &[ty]),
+            Helper::Show => self.mark_len_params(function, 1, &[ty]),
             Helper::Trim | Helper::Concat | Helper::Words => self.mark_out_of_line(function, ty),
             Helper::Fill => self.mark_out_of_line(function, super::array::element_of(ty)),
             Helper::AssertFormat => {
@@ -350,6 +247,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                         .create_enum_attribute(Attribute::get_named_enum_kind_id("cold"), 0),
                 );
             }
+            Helper::Pop => self.mark_noinline(function),
             Helper::Retain
             | Helper::Release
             | Helper::Drop
@@ -361,7 +259,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             | Helper::Free
             | Helper::Reuse
             | Helper::UniqueBox
-            | Helper::ShowComponent(_) => {}
+            | Helper::ShowComponent => {}
         }
         self.helpers.borrow_mut().insert(key, function);
         self.pending.borrow_mut().push(key);
@@ -391,7 +289,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// Gives `function` the attribute `noinline`.
-    fn mark_noinline(&self, function: FunctionValue<'ctx>) {
+    pub(super) fn mark_noinline(&self, function: FunctionValue<'ctx>) {
         function.add_attribute(
             AttributeLoc::Function,
             self.context
@@ -462,15 +360,15 @@ impl<'ctx> Codegen<'ctx, '_> {
             };
             let function = self.helpers.borrow()[&(kind, ty)];
             match (kind, ty.kind()) {
-                (Helper::Show(mode), _) => self.define_show(function, ty, mode),
+                (Helper::Show, _) => self.define_show(function, ty),
                 (Helper::AssertFormat, _) => self.define_assert_format(function, ty),
-                (Helper::ShowComponent(mode), _) => {
+                (Helper::ShowComponent, _) => {
                     let id = ty
                         .inline_type()
                         .expect("only an enum or a struct should be queued for a component helper");
-                    self.define_show_component(id, function, mode);
+                    self.define_show_component(id, function);
                 }
-                (Helper::Eq, TypeKind::Class(..) | TypeKind::Enum(..) | TypeKind::Struct(..))
+                (Helper::Eq, TypeKind::Enum(..) | TypeKind::Struct(..))
                     if self.written_eq(ty).is_some() =>
                 {
                     self.define_written_eq(function, ty);
@@ -489,15 +387,16 @@ impl<'ctx> Codegen<'ctx, '_> {
                     )
                 }
                 (_, TypeKind::Array(element)) => self.define_array_helper(kind, element, function),
-                (Helper::Drop, _) => self.define_drop(function, ty),
-                (Helper::Drain, _) => self.define_class_drain(function, ty),
-                (Helper::Eq, _) => {
-                    unreachable!(
-                        "only a class with a written `Eq` should be queued for a class `eq` helper"
-                    )
+                (Helper::Drop | Helper::Drain | Helper::Eq, _) => {
+                    unreachable!("only an array should be queued for a drop, drain or eq helper")
                 }
                 (
-                    Helper::Unique | Helper::Trim | Helper::Concat | Helper::Words | Helper::Fill,
+                    Helper::Unique
+                    | Helper::Trim
+                    | Helper::Concat
+                    | Helper::Words
+                    | Helper::Fill
+                    | Helper::Pop,
                     _,
                 ) => {
                     unreachable!(
@@ -524,201 +423,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.branch_to(done);
     }
 
-    /// `@sisu_rc.drop.<C>`: frees the object, and in the same frame each object that it holds the
-    /// last reference to, at any depth, in the cycle of classes of `C` (see `class_cycles`).
-    /// A field of a class in the cycle that holds an object loses 1 from its object's count. At 0,
-    /// that object goes onto the pending list of its class, linked to the old head through its
-    /// count word, which is dead by then. Every other counted field goes through `release_at`.
-    /// A loop reads every field of an object, frees it, then takes the next object off a list.
-    /// No other holder reaches a listed object, so no RC check reads that word. A class in no
-    /// cycle has no loop. A class that is alone in its cycle loops in its own frame. Else the
-    /// object is already dead, its count 0 from `release`, so it only goes onto the list of
-    /// its class, with no decrement, and `@sisu_rc.drain.<C0>` of the first class `C0` of the
-    /// cycle runs the loop for the cycle. So the code for a cycle is as large as the cycle.
-    fn define_drop(&self, drop: FunctionValue<'ctx>, ty: Type) {
-        let TypeKind::Class(id, _) = ty.kind() else {
-            unreachable!("only a class type should reach the class helper bodies")
-        };
-        let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let entry = self.context.append_basic_block(drop, "entry");
-        self.builder.position_at_end(entry);
-        let exit = self.begin_drop(drop, ty);
-        let Some(members) = self.analyses.class_cycles.members(id) else {
-            self.release_class_fields(id, param(drop), None);
-            self.free_class(id, param(drop));
-            self.end_drop(exit);
-            return;
-        };
-        let heads_type = self.heads_type(members.len());
-        let heads = self.entry_alloca_heads(heads_type);
-        if members.len() > 1 {
-            let head = self.head(heads_type, heads, self.analyses.class_cycles.position(id));
-            self.store(head, param(drop).into());
-            // The object is the whole list, so the link in its count word ends it.
-            self.store(param(drop), ptr_type.const_null().into());
-            let first = Type::intern(TypeKind::Class(members[0], TypeArgs::NONE));
-            self.call(self.helper(Helper::Drain, first), &[heads.into()]);
-            self.end_drop(exit);
-            return;
-        }
-        let head = self.head(heads_type, heads, 0);
-        let (body, done) = (
-            self.context.append_basic_block(drop, "loop"),
-            self.context.append_basic_block(drop, "done"),
-        );
-        // The block where the loop starts: `begin_drop` may have moved the builder out of `entry`.
-        let start = self.builder.get_insert_block().expect(POSITIONED);
-        self.branch_to(body);
-        self.builder.position_at_end(body);
-        let phi = self
-            .builder
-            .build_phi(ptr_type, "object")
-            .expect(POSITIONED);
-        phi.add_incoming(&[(&param(drop), start)]);
-        let object = phi.as_basic_value().into_pointer_value();
-        self.release_class_fields(id, object, Some((heads_type, heads)));
-        self.free_class(id, object);
-        let take = self.context.append_basic_block(drop, "take");
-        let taken = self
-            .builder
-            .build_load(ptr_type, head, "taken")
-            .expect(POSITIONED)
-            .into_pointer_value();
-        let null = self.builder.build_is_null(taken, "null").expect(POSITIONED);
-        self.branch_on(null, done, take);
-        self.builder.position_at_end(take);
-        let following = self
-            .builder
-            .build_load(ptr_type, taken, "following")
-            .expect(POSITIONED);
-        self.store(head, following);
-        phi.add_incoming(&[(&taken, take)]);
-        self.branch_to(body);
-        self.builder.position_at_end(done);
-        self.end_drop(exit);
-    }
-
-    /// `@sisu_rc.drain.<C0>(heads)`, for the cycle of classes whose first class is `C0`: while
-    /// some list in `heads` is not empty, takes the object at the head of the first such list,
-    /// makes the next object its head, releases the fields of the object
-    /// (`release_class_fields`) and frees it. It runs in one frame, however many objects it
-    /// frees. It scans the heads from the first for each object, so it costs the number of
-    /// objects times the number of classes in the cycle, as the drain of an enum component does.
-    fn define_class_drain(&self, function: FunctionValue<'ctx>, ty: Type) {
-        #[cfg(test)]
-        CLASS_DRAINS.set(CLASS_DRAINS.get() + 1);
-        let TypeKind::Class(first, _) = ty.kind() else {
-            unreachable!("only a class type should reach the class helper bodies")
-        };
-        let members = self.analyses.class_cycles.members(first).expect(
-            "only the first class of a cycle should get a `drain` helper, and it has a cycle",
-        );
-        let heads = param(function);
-        let entry = self.context.append_basic_block(function, "entry");
-        self.builder.position_at_end(entry);
-        let heads_type = self.heads_type(members.len());
-        let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let block = |name| self.context.append_basic_block(function, name);
-        let next = block("drain");
-        self.branch_to(next);
-        self.builder.position_at_end(next);
-        for (index, &member) in members.iter().enumerate() {
-            let head = self.head(heads_type, heads, index);
-            let object = self
-                .builder
-                .build_load(ptr_type, head, "object")
-                .expect(POSITIONED)
-                .into_pointer_value();
-            let (take, empty) = (block("take"), block("empty"));
-            let null = self
-                .builder
-                .build_is_null(object, "null")
-                .expect(POSITIONED);
-            self.branch_on(null, empty, take);
-            self.builder.position_at_end(take);
-            let following = self
-                .builder
-                .build_load(ptr_type, object, "following")
-                .expect(POSITIONED);
-            self.store(head, following);
-            self.release_class_fields(member, object, Some((heads_type, heads)));
-            self.free_class(member, object);
-            self.branch_to(next);
-            self.builder.position_at_end(empty);
-        }
-        self.builder.build_return(None).expect(POSITIONED);
-    }
-
-    /// Releases each counted field of the object of class `id` at `object`. When `heads` is
-    /// given, a field of a class in the cycle of `id` is a link: `C` under any number of `?`. A
-    /// link with no value in some layer, or `null`, is skipped. Another link loses 1
-    /// from its object's count, and at 0 the object becomes the head of its class's list, linked
-    /// to the old head through its count word. Every other counted field goes through
-    /// `release_at`.
-    fn release_class_fields(
-        &self,
-        id: ClassId,
-        object: PointerValue<'ctx>,
-        heads: Option<(ArrayType<'ctx>, PointerValue<'ctx>)>,
-    ) {
-        let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let block = |name| {
-            self.context
-                .append_basic_block(self.current_function(), name)
-        };
-        for (index, field) in self.program.classes[id.0].fields.iter().enumerate() {
-            let place = self.field_ptr(id, object, index);
-            let Some(((heads_type, heads), position)) =
-                heads.zip(self.analyses.class_cycles.link(id, field.ty))
-            else {
-                if field
-                    .ty
-                    .is_counted(&self.program.enums, &self.program.structs)
-                {
-                    self.release_at(place, field.ty);
-                }
-                continue;
-            };
-            let (live, last, next) = (block("link"), block("link.last"), block("link.next"));
-            let mut child = self.load_value(field.ty, place);
-            let mut ty = field.ty;
-            // Each `?` that is not the `null` niche of a pointer has its own flag: a layer with
-            // no value holds nothing to release.
-            while counted_core(ty).is_none() {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    unreachable!("a link field should be a class under some `?`")
-                };
-                let some = block("link.some");
-                self.branch_on(self.has_value(ty, child, "flag"), some, next);
-                self.builder.position_at_end(some);
-                child = self.optional_value(ty, child, "payload");
-                ty = payload;
-            }
-            let child = child.into_pointer_value();
-            let null = self.builder.build_is_null(child, "null").expect(POSITIONED);
-            self.branch_on(null, next, live);
-            self.builder.position_at_end(live);
-            self.decrement(child, last, next);
-            self.builder.position_at_end(last);
-            let head = self.head(heads_type, heads, position);
-            let old = self
-                .builder
-                .build_load(ptr_type, head, "old")
-                .expect(POSITIONED);
-            self.store(child, old);
-            self.store(head, child.into());
-            self.branch_to(next);
-            self.builder.position_at_end(next);
-        }
-    }
-
-    /// Frees the object of class `id` at `object`, with the size and alignment it has.
-    fn free_class(&self, id: ClassId, object: PointerValue<'ctx>) {
-        let (size, align) = self.heap_size(&HeapBlock::Class(id));
-        self.emit_free(object, size, align);
-    }
-
-    /// The method of the written `Eq` of the class, enum or struct `ty`, when the program has a
+    /// The method of the written `Eq` of the enum or struct `ty`, when the program has a
     /// record for it. After `mono` each record is concrete, so the lookup is exact.
     pub(super) fn written_eq(&self, ty: Type) -> Option<FuncId> {
         self.written_method(ty, self.program.lang.eq)
@@ -756,15 +461,9 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .expect("the generated `eq` helper should be declared with two parameters")
                 .into_pointer_value()
         };
-        let (a, b) = if let TypeKind::Class(..) = ty.kind() {
-            // The blocks that `eq_entry` returns answer the `null` cases; both are real here.
-            let (a, b, _, _) = self.eq_entry(function, ty, false);
-            (a.into_pointer_value(), b.into_pointer_value())
-        } else {
-            let entry = self.context.append_basic_block(function, "entry");
-            self.builder.position_at_end(entry);
-            (parameter(0), parameter(1))
-        };
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+        let (a, b) = (parameter(0), parameter(1));
         let result = self.call_written_eq(method, ty, [a, b], borrowed);
         self.builder.build_return(Some(&result)).expect(POSITIONED);
     }
@@ -791,10 +490,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.retain(*value, ty);
             }
         }
-        let args: Vec<_> = values
-            .iter()
-            .flat_map(|&value| self.split(ty, value))
-            .collect();
+        let args = values.map(|value| (value, ty));
         self.call_written(method, &args)
             .expect("a written `eq` should return a `bool`")
             .into_int_value()
@@ -829,7 +525,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let (block_a, block_b) = (self.counted_pointer(ty, a), self.counted_pointer(ty, b));
         let at_once = if reflexive && three_words(ty) {
             // The same data and length are the same bytes or elements, whatever the blocks are.
-            let same_data = self.same_object(self.value_data(a), self.value_data(b));
+            let same_data = self.same_pointer(self.value_data(a), self.value_data(b));
             let same_len = self.int_compare(IntPredicate::EQ, self.value_len(a), self.value_len(b));
             self.builder
                 .build_and(same_data, same_len, "same_value")
@@ -891,9 +587,15 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// Whether two pointers of a counted type are equal with no look inside: the same pointer
-    /// when the type is `reflexive`, else both `null`. One block or object that holds a `nan`
-    /// is not equal to itself, so only a reflexive type may stop at the same pointer.
+    /// Returns whether two pointers refer to the same address.
+    fn same_pointer(&self, a: PointerValue<'ctx>, b: PointerValue<'ctx>) -> IntValue<'ctx> {
+        self.builder
+            .build_int_compare(IntPredicate::EQ, a, b, "same")
+            .expect(POSITIONED)
+    }
+
+    /// Returns whether two pointers of a counted type are equal without reading their contents.
+    /// A reflexive type matches when the pointers are equal; otherwise both must be `null`.
     pub(super) fn equal_at_once(
         &self,
         reflexive: bool,
@@ -901,7 +603,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         b: PointerValue<'ctx>,
     ) -> IntValue<'ctx> {
         if reflexive {
-            return self.same_object(a, b);
+            return self.same_pointer(a, b);
         }
         let null = |object| {
             self.builder
@@ -921,8 +623,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let unreflexive = |node: usize| self.analyses.unreflexive[node];
         match unwrapped(ty).kind() {
             TypeKind::Float(_) => false,
-            TypeKind::Class(id, _) => !unreflexive(id.0),
-            TypeKind::Enum(id, _) => !unreflexive(enum_node(self.program, id)),
+            TypeKind::Enum(id, _) => !unreflexive(enum_node(id)),
             TypeKind::Struct(id, _) => !unreflexive(struct_node(self.program, id)),
             _ => true,
         }
@@ -1283,57 +984,46 @@ fn unwrapped(mut ty: Type) -> Type {
     ty
 }
 
-/// The node of the enum `id` in the graph of `reaching_unreflexive`: the classes come first.
-fn enum_node(program: &Program, id: EnumId) -> usize {
-    program.classes.len() + id.0
+/// The node of the enum `id` in the graph of `reaching_unreflexive`.
+fn enum_node(id: EnumId) -> usize {
+    id.0
 }
 
 /// The node of the struct `id` in the graph of `reaching_unreflexive`: the structs come after the
-/// classes and the enums.
+/// enums.
 fn struct_node(program: &Program, id: StructId) -> usize {
-    program.classes.len() + program.enums.len() + id.0
+    program.enums.len() + id.0
 }
 
-/// Which classes, then which enums, then which structs, of `program` reach an `f64` or a written
-/// `eq` through their fields (see `Codegen::reflexive`). The types with a field of `f64` seed it.
-/// So do the types that have a written `Eq`, since a written `eq` need not be reflexive. Each
-/// class, enum or struct with a field of a type already in it joins, by a worklist over the
-/// reversed field graph. Every field is read once.
+/// Which enums, then which structs, of `program` reach an `f64` or a written `eq` through their
+/// fields (see `Codegen::reflexive`). The types with a field of `f64` seed it. So do the types
+/// that have a written `Eq`, since a written `eq` need not be reflexive. Each enum or struct with
+/// a field of a type already in it joins, by a worklist over the reversed field graph. Every
+/// field is read once.
 pub(super) fn reaching_unreflexive(program: &Program) -> Vec<bool> {
-    let classes = program.classes.len();
-    let node_count = classes + program.enums.len() + program.structs.len();
+    let node_count = program.enums.len() + program.structs.len();
     let mut reaches = vec![false; node_count];
     let mut holders: Vec<Vec<usize>> = vec![Vec::new(); node_count];
-    let class_fields = program
-        .classes
-        .iter()
-        .enumerate()
-        .flat_map(|(node, class)| class.fields.iter().map(move |field| (node, field.ty)));
     let enum_fields = program.enums.iter().enumerate().flat_map(|(id, decl)| {
         let fields = decl.variants.iter().flat_map(|variant| &variant.fields);
-        fields.map(move |field| (enum_node(program, EnumId(id)), field.ty))
+        fields.map(move |field| (enum_node(EnumId(id)), field.ty))
     });
     let struct_fields = program.structs.iter().enumerate().flat_map(|(id, decl)| {
         let node = struct_node(program, StructId(id));
         decl.fields.iter().map(move |field| (node, field.ty))
     });
-    for (node, ty) in class_fields.chain(enum_fields).chain(struct_fields) {
+    for (node, ty) in enum_fields.chain(struct_fields) {
         #[cfg(test)]
         super::TYPE_READS.set(super::TYPE_READS.get() + 1);
         match unwrapped(ty).kind() {
             TypeKind::Float(_) => reaches[node] = true,
-            TypeKind::Class(id, _) => holders[id.0].push(node),
-            TypeKind::Enum(id, _) => holders[enum_node(program, id)].push(node),
+            TypeKind::Enum(id, _) => holders[enum_node(id)].push(node),
             TypeKind::Struct(id, _) => holders[struct_node(program, id)].push(node),
             _ => {}
         }
     }
     let written = |ty| find(&program.conformances, program.lang.eq, ty, TypeArgs::NONE).is_some();
-    let (class_seeds, rest) = reaches.split_at_mut(classes);
-    let (enum_seeds, struct_seeds) = rest.split_at_mut(program.enums.len());
-    for (id, seed) in class_seeds.iter_mut().enumerate() {
-        *seed |= written(Type::intern(TypeKind::Class(ClassId(id), TypeArgs::NONE)));
-    }
+    let (enum_seeds, struct_seeds) = reaches.split_at_mut(program.enums.len());
     for (id, seed) in enum_seeds.iter_mut().enumerate() {
         *seed |= written(Type::intern(TypeKind::Enum(EnumId(id), TypeArgs::NONE)));
     }

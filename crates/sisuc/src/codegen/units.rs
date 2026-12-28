@@ -1577,6 +1577,7 @@ fn main() {
                     name: format!("f{id}"),
                     params: 0,
                     borrowed: Vec::new(),
+                    move_params: Vec::new(),
                     muts: Vec::new(),
                     ret: tir::Type::UNIT,
                     is_test: false,

@@ -271,8 +271,19 @@ allocation_counts! {
     (handover, "999\n", "0\n", 0),
     // `set(mut big)` moves the only reference in and out of the call: no copy.
     (mut_big_local, "999\n", "0\n", 0),
+    // A `mut` argument on a struct path or array element takes the value out with no copy.
+    (mut_take_local, "999\n", "0\n", 0),
+    (mut_take_field, "999\n", "0\n", 0),
+    (mut_take_nested_field, "999\n", "0\n", 0),
+    (mut_take_element_field, "999\n", "0\n", 0),
+    (mut_take_element, "999\n", "0\n", 0),
+    (mut_take_self_field, "999\n", "0\n", 0),
+    (mut_take_wide_element, "999\n", "0\n", 0),
+    (mut_take_two_elements, "999\n", "0\n", 0),
     // The store-back of `g.rows[1][0]` finds both arrays unique: no copy of a row.
     (mut_big_element, "999\n", "0\n", 0),
+    // An unshared `any` box is mutated in place with no copy on each `mut self` call.
+    (any_mut_self_unshared, "999\n", "0\n", 0),
     // `saved` is live across each write, so each `fill` copies once.
     (copies, "499500\n1000\n", "0\n0\n", 1000),
     // `for` over an array copies nothing.
@@ -335,8 +346,6 @@ allocation_counts! {
     (show_string_tree, "Add(Num(1), Mul(Num(2), Num(3)))\n", "-\n", 1000),
     // An interpolation with a compound part is one block too.
     (show_interp, "Add(Num(1), Mul(Num(2), Num(3)))!\n", "-\n", 1000),
-    // A class object converts to `any Shape` with no allocation.
-    (any_alloc_object, "2000\n", "0\n", 0),
     // An enum value converts into one counted box: one block for each conversion.
     (any_alloc_enum, "1500\n", "0\n", 1000),
     // `print` of an `i64` allocates nothing.
@@ -543,8 +552,8 @@ const TRIMS: &[(&str, &str, &str, u64)] = &[
     ),
     (
         "a field store",
-        "class Holder {\n    mut top: [i64]\n}\n\
-         fn make() -> Holder {\n    let all = [7; 100000]\n    let h = Holder(top: [])\n\
+        "struct Holder {\n    top: [i64]\n}\n\
+         fn make() -> Holder {\n    let all = [7; 100000]\n    let mut h = Holder(top: [])\n\
          \x20   h.top = all[..10]\n    print(all.len())\n    h\n}\n\
          fn main() {\n    let mut hs: [Holder] = []\n    for _ in 0..100 { hs.push(make()) }\n\
          \x20   let mut sum = 0\n    for h in hs {\n        for v in h.top { sum += v }\n    }\n\
@@ -565,7 +574,7 @@ const TRIMS: &[(&str, &str, &str, u64)] = &[
     ),
     (
         "through Some",
-        "class Holder {\n    top: [i64]?\n}\n\
+        "struct Holder {\n    top: [i64]?\n}\n\
          fn make() -> Holder {\n    let all = [7; 100000]\n    Holder(top: Some(all[..2]))\n}\n\
          fn main() {\n    let mut hs: [Holder] = []\n    for _ in 0..100 { hs.push(make()) }\n\
          \x20   let mut sum = 0\n    for h in hs {\n        if let Some(t) = h.top { sum += t[0] + t[1] }\n    }\n\
@@ -758,8 +767,8 @@ fn option_shaped_chains_should_compare_and_free_in_a_small_stack() {
     assert_small_stack_prints_at_both("deepchain2", "true\nfalse\n");
 }
 
-/// GIVEN the `dropleft` program, which builds a class tree 100 000 deep through `l`, not the
-/// chain field, and one that alternates `l` and `r`
+/// GIVEN the `dropleft` program, which builds a 100 000-deep boxed struct tree through `_l`, and
+/// one that alternates `_l` and `_r`
 /// WHEN it runs under a 256 KiB stack, with and without `-O2`
 /// THEN it exits 0 and prints `done`
 #[test]
@@ -777,8 +786,8 @@ fn left_deep_enums_should_compare_in_a_small_stack() {
     assert_small_stack_prints_at_both("eqleft", "true\nfalse\nfalse\n");
 }
 
-/// GIVEN the `eqorder` program, whose two pairs of enum values differ in their first fields and
-/// hold 20 000-deep class chains in a later field, the second of two or three
+/// GIVEN the `eqorder` program, whose two enum pairs differ in their first fields. A later field
+/// holds a 20 000-deep boxed struct chain
 /// WHEN it runs under a 256 KiB stack, with and without `-O2`
 /// THEN it exits 0 and prints `false` twice
 ///
@@ -862,12 +871,12 @@ fn printing_an_inline_link_under_two_optionals_should_fit_a_small_stack() {
     assert_small_stack_prints_at_both("showoptionallink", &format!("{text}\ntrue\ndone\n"));
 }
 
-/// GIVEN the `dropmutual` program, which builds chains of 100 000 pairs of two classes that
-/// hold each other and of 30 000 triples of three classes that hold each other
+/// GIVEN the `dropmutual` program, which builds 100 000 pairs of mutually recursive structs.
+/// It also builds 30 000 triples of mutually recursive structs
 /// WHEN it runs under a 256 KiB stack, with and without `-O2`
 /// THEN it exits 0 and prints 100000 and 30000
 ///
-/// The drop frees the objects of the classes in a cycle from pending lists, not by recursion.
+/// The drop frees the boxes of the structs in a cycle from pending lists, not by recursion.
 #[test]
 fn class_drop_should_free_chains_of_classes_that_hold_each_other_in_a_small_stack() {
     assert_small_stack_prints_at_both("dropmutual", "100000\n30000\n");
@@ -884,12 +893,12 @@ fn nested_optional_link_should_free_a_long_list_in_a_small_stack() {
     assert_small_stack_prints_at_both("dropoptional", "100000\n");
 }
 
-/// GIVEN the `dropmutualoptional` program, which builds a chain of 100 000 pairs of two
-/// classes that hold each other through fields of type `A??` and `B??`
+/// GIVEN the `dropmutualoptional` program, which builds 100 000 pairs of mutually recursive
+/// structs through `A??` and `B??` fields
 /// WHEN it runs under a 256 KiB stack, with and without `-O2`
 /// THEN it exits 0 and prints 100000
 ///
-/// The drop of a cycle of classes frees the objects from pending lists, whatever the number of
+/// The drop of a cycle of structs frees the boxes from pending lists, whatever the number of
 /// `?` of the fields that link them.
 #[test]
 fn nested_optional_links_between_classes_should_free_in_a_small_stack() {
@@ -989,8 +998,8 @@ fn chain_through_a_boxed_enum_should_drop_in_a_small_stack() {
     assert_small_stack_checks_at_both("chainboxed", "1\n");
 }
 
-/// GIVEN a program that builds a chain of 300000 objects through `class A { _b: B? }` and
-/// `class B { _a: [A] }` and then prints 1
+/// GIVEN a program that builds a chain of 300000 values through `struct A { _b: B? }` and
+/// `struct B { _a: [A] }` and then prints 1
 /// WHEN it is built with `--rc-checks`, with and without `-O2`, and runs under a 256 KiB stack
 /// THEN it prints `1`
 /// AND it exits 0
@@ -1000,7 +1009,7 @@ fn chain_through_two_classes_and_an_array_should_drop_in_a_small_stack() {
 }
 
 /// GIVEN a program that builds a chain of 300000 nodes through `enum Tree { Leaf, Node([Tree]) }`,
-/// with no class, and then prints 1
+/// with no struct, and then prints 1
 /// WHEN it is built with `--rc-checks`, with and without `-O2`, and runs under a 256 KiB stack
 /// THEN it prints `1`
 /// AND it exits 0
@@ -1039,7 +1048,7 @@ fn deferred_drops_should_be_freed_before_exit() {
 }
 
 /// GIVEN 200 enums `E0` ... `E199`, where `Ek` has the variants `End` and `To(E(k+1))`
-/// AND `E199` has the variant `To(A)`, and class `A` has a field of type `E0`
+/// AND `E199` has the variant `To(A)`, and struct `A` has a field of type `E0`
 /// AND a program that builds a chain of 300000 objects of `A` and then prints 1
 /// WHEN it is built with `--rc-checks`, with and without `-O2`, and runs under a 256 KiB stack
 /// THEN it prints `1`
@@ -1049,8 +1058,8 @@ fn chain_through_nested_inline_enums_should_drop_in_a_small_stack() {
     assert_small_stack_checks_at_both("nestedenums", "1\n");
 }
 
-/// GIVEN a program with `class W<T> { v: [T] }` and `class N { _next: W<N>? }` that builds a
-/// chain of 300000 objects of `N` and then prints 1
+/// GIVEN a program with `struct W<T> { _v: [T] }` and `struct N { _next: W<N>? }` that builds a
+/// chain of 300000 values of `N` and then prints 1
 /// WHEN it is built with `--rc-checks`, with and without `-O2`, and runs under a 256 KiB stack
 /// THEN it prints `1`
 /// AND it exits 0
@@ -1181,7 +1190,7 @@ fn mixed_cycle_should_compare_print_and_free_in_a_small_stack() {
     assert_small_stack_checks_at_both("mixedcycle", &expected);
 }
 
-/// GIVEN the `structorder` program, with a loop over a struct field of a class and an element.
+/// GIVEN the `structorder` program, with a loop over a struct field of a struct and an element.
 /// The loop copies the struct, writes its field, and copies it again.
 /// WHEN it runs, built with `-O2` and without
 /// THEN each first copy has the old value and each second copy has the new one. So no tag lets
@@ -1253,7 +1262,7 @@ fn tail_calls_should_overflow_the_small_stack_without_optimization() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 }
 
-/// GIVEN the `binary_trees` program, whose class `Node` has the fields `left: Node?` and
+/// GIVEN the `binary_trees` program, whose struct `Node` has the fields `left: Node?` and
 /// `right: Node?`
 /// WHEN it is built with `-O2` and its IR is printed
 /// THEN the module after `-O2` names neither the drop-depth global nor a function of the
@@ -1688,7 +1697,7 @@ fn final_flush_should_panic_once_when_stdout_is_full() {
     ignore = "writes to /dev/full, which only Linux has"
 )]
 fn printing_an_empty_text_should_panic_when_stdout_is_full() {
-    let source = "class Quiet {}\nextend Quiet: Display {\n    fn to_string(self) -> string { \"\" }\n}\nfn main() {\n    print(Quiet())\n}\n";
+    let source = "struct Quiet {}\nextend Quiet: Display {\n    fn to_string(self) -> string { \"\" }\n}\nfn main() {\n    print(Quiet())\n}\n";
     for o2 in [false, true] {
         let full = File::options()
             .write(true)
@@ -2013,23 +2022,6 @@ fn read_line_should_return_none_when_stdin_is_closed() {
     }
 }
 
-/// GIVEN a program that prints 1 and leaks a cycle
-/// AND it is built with `--rc-checks`
-/// WHEN it runs with standard output and standard error on one pipe
-/// THEN it exits 102 and the pipe holds `1` and then the live-object line
-///
-/// An `--rc-checks` program that leaks exits 102 and still delivers what it printed.
-#[test]
-fn rc_checks_exit_should_flush_stdout() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    fs::write(dir.join("rc_flush.sisu"), LEAKS_A_CYCLE).expect("writes");
-    let exe = dir.join("rc_flush");
-    support::compile(dir, "rc_flush", &exe, &["--rc-checks"]);
-    let (status, merged) = run_with_merged_output(&exe);
-    assert_eq!(status.code(), Some(102), "{status:?}");
-    assert_eq!(merged, "1\nsisu: rc check: live objects at exit: 1\n");
-}
-
 /// GIVEN a program that prints 3000 lines and then dies by a stack overflow
 /// AND standard output is a pipe
 /// WHEN it runs
@@ -2116,36 +2108,6 @@ fn bounds_case(index: &str, message: &str) -> (String, String) {
     )
 }
 
-/// Prints `1` and exits 0, but leaks: an object that refers to itself is never freed. Building
-/// the cycle in a callee keeps the pointer out of `main`'s registers.
-const LEAKS_A_CYCLE: &str = "class Node {\n    mut _next: Node?\n}\n\nfn leak() {\n    let a = Node(_next: None)\n    a._next = a\n}\n\nfn main() {\n    leak()\n    print(1)\n}\n";
-
-/// GIVEN a program that leaks a cycle and prints 1
-/// WHEN it runs plain and then under Valgrind
-/// THEN the plain run exits 0 and prints 1
-/// AND Valgrind exits 1 and reports a lost block
-///
-/// Proves the harness catches a leak.
-#[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
-)]
-fn valgrind_run_should_report_a_leaked_cycle() {
-    let exe = compile_tmp_for_valgrind("cycle", LEAKS_A_CYCLE, false);
-    let out = Command::new(&exe).output().expect("the program starts");
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
-    let checked = support::Invocation::default().run(&exe, true);
-    let stderr = String::from_utf8_lossy(&checked.stderr);
-    assert_eq!(checked.status.code(), Some(1), "{stderr}");
-    // A loss record, not the summary line, which also prints `definitely lost: 0 bytes`.
-    assert!(
-        stderr.contains("are definitely lost") || stderr.contains("are indirectly lost"),
-        "{stderr}"
-    );
-}
-
 /// GIVEN a build that links mimalloc, a stripped build and a system build
 /// WHEN each runs under Valgrind
 /// THEN the first two panic with a message that names the cause
@@ -2209,7 +2171,7 @@ fn require_mimalloc_should_accept_a_default_build_and_refuse_a_system_build() {
 }
 
 /// A program that allocates an array and an object, prints 3 and frees both.
-const ALLOCATES_AND_PRINTS_3: &str = "class Box {\n    n: i64\n}\n\nfn main() {\n    let xs = [1, 2, 3]\n    let b = Box(n: xs[2])\n    print(b.n)\n}\n";
+const ALLOCATES_AND_PRINTS_3: &str = "struct Box {\n    n: i64\n}\n\nfn main() {\n    let xs = [1, 2, 3]\n    let b = Box(n: xs[2])\n    print(b.n)\n}\n";
 
 /// A program that holds an array and indexes it out of bounds.
 const INDEXES_OUT_OF_BOUNDS: &str =
@@ -2355,27 +2317,6 @@ fn sanitized_run_should_accept_the_system_allocator() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "3\n");
 }
 
-/// GIVEN a program that leaks a cycle of objects and prints 1
-/// WHEN it runs, built with `--sanitize address`
-/// THEN it exits with a code other than 0
-/// AND stdout is "1\n"
-/// AND stderr holds `LeakSanitizer: detected memory leaks`
-#[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "ASan works only on Linux")]
-fn sanitized_build_should_report_a_leaked_cycle() {
-    let exe = sanitized_exe("sanitized_cycle", LEAKS_A_CYCLE, &[]);
-    let out = sanitized_command(&exe)
-        .output()
-        .expect("the program starts");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_ne!(out.status.code(), Some(0), "{stderr}");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
-    assert!(
-        stderr.contains("LeakSanitizer: detected memory leaks"),
-        "{stderr}"
-    );
-}
-
 /// GIVEN a program that holds an array and then indexes it out of bounds
 /// WHEN it runs, built with `--sanitize address` at `-O0`
 /// THEN it exits 101
@@ -2395,34 +2336,6 @@ fn sanitized_panic_should_keep_its_exit_code_and_print_no_report() {
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&plain.stderr)
     );
-}
-
-/// GIVEN a program that leaks a cycle and prints 1
-/// AND an empty `TMPDIR`
-/// WHEN `sisu run --sanitize address` runs it
-/// THEN it exits with a code other than 0
-/// AND stderr holds `LeakSanitizer`
-/// AND `TMPDIR` is empty
-///
-/// The report and the exit code of the program reach the user, and `run` removes its executable.
-#[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "ASan works only on Linux")]
-fn sanitized_run_should_pass_on_the_report_and_the_exit_code() {
-    let tmp = empty_dir("sanitized_run_report_tmp");
-    let out = sanitized_command(env!("CARGO_BIN_EXE_sisu"))
-        .current_dir(env!("CARGO_TARGET_TMPDIR"))
-        .env("TMPDIR", &tmp)
-        .args(["run", "--sanitize", "address", "-e", LEAKS_A_CYCLE])
-        .output()
-        .expect("sisu starts");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_ne!(out.status.code(), Some(0), "{stderr}");
-    assert!(stderr.contains("LeakSanitizer"), "{stderr}");
-    let left: Vec<_> = fs::read_dir(&tmp)
-        .expect("reads TMPDIR")
-        .map(|entry| entry.expect("reads an entry").file_name())
-        .collect();
-    assert_eq!(left, Vec::<OsString>::new());
 }
 
 /// GIVEN a program that prints its arguments
@@ -2573,43 +2486,23 @@ fn run_rc_checked(name: &str, source: &str, o2: bool) -> Output {
     Command::new(exe).output().expect("the program starts")
 }
 
-/// GIVEN a program that leaks a cycle and prints 1
-/// AND it is built with `--rc-checks`
-/// WHEN it runs, with and without `-O2`
-/// THEN it exits 102, prints 1, and reports one live object at exit
-///
-/// The cycle Valgrind reports, `--rc-checks` reports too, with or without `-O2`: one object is
-/// live at exit.
-#[test]
-fn rc_checks_should_report_a_leaked_cycle() {
-    for o2 in [false, true] {
-        let out = run_rc_checked("rc_cycle", LEAKS_A_CYCLE, o2);
-        assert_eq!(out.status.code(), Some(102), "o2: {o2}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
-        assert_eq!(
-            String::from_utf8_lossy(&out.stderr),
-            "sisu: rc check: live objects at exit: 1\n"
-        );
-    }
-}
-
-/// GIVEN a program that holds an object and then divides by zero
+/// GIVEN a program that holds a live array allocation and then divides by zero
 /// AND it is built with `--rc-checks`
 /// WHEN it runs
 /// THEN it exits 101 with the panic line and no live-object report
 ///
-/// A panic exits 101 without releasing, so the object `b` still holds is no leak to report.
+/// A panic exits 101 without releasing, so the array `xs` still holds is no leak to report.
 #[test]
 fn rc_checks_should_not_report_a_leak_when_the_program_panics() {
     let out = run_rc_checked(
         "rc_panic",
-        "class Box {\n    v: i64\n}\n\nfn main() {\n    let b = Box(v: 1)\n    let z = 0\n    print(1 / z)\n    print(b.v)\n}\n",
+        "fn main() {\n    let xs = [1, 2, 3]\n    let z = 0\n    print(1 / z)\n    print(xs[0])\n}\n",
         false,
     );
     assert_panics(
         &out,
         "",
-        "sisu: panic at rc_panic.sisu:8:11: division by zero\n",
+        "sisu: panic at rc_panic.sisu:4:11: division by zero\n",
     );
 }
 
@@ -3420,23 +3313,23 @@ fn o2_calls_marker_should_be_rejected_without_a_count() {
 /// A program whose `total` recurses to a run-time depth and calls `area` through a borrowed
 /// `any Shape`. `-O2` keeps `total` and its one call through the table.
 const ANY_TOTAL: &str = "interface Shape {\n    fn area(self) -> i64\n}\n\n\
-     class Sq: Shape {\n    fn area(self) -> i64 { 4 }\n}\n\n\
-     class Tri: Shape {\n    fn area(self) -> i64 { 3 }\n}\n\n\
+     struct Sq: Shape {\n    fn area(self) -> i64 { 4 }\n}\n\n\
+     struct Tri: Shape {\n    fn area(self) -> i64 { 3 }\n}\n\n\
      fn total(s: any Shape, n: i64) -> i64 {\n    if n > 0 { total(s, n - 1) + s.area() } else { 0 }\n}\n\n\
      fn main() {\n    let n = (read_line() ?? \"\").len() + 3\n    \
      let s: any Shape = if n % 2 == 0 { Sq() } else { Tri() }\n    print(total(s, n))\n}\n";
 
 /// A program whose `once` has one call site and no recursion, so `-O2` inlines it.
 const ANY_ONCE: &str = "interface Shape {\n    fn area(self) -> i64\n}\n\n\
-     class Sq: Shape {\n    fn area(self) -> i64 { 4 }\n}\n\n\
+     struct Sq: Shape {\n    fn area(self) -> i64 { 4 }\n}\n\n\
      fn once(s: any Shape) -> i64 {\n    s.area() + 1\n}\n\n\
      fn main() {\n    let s: any Shape = Sq()\n    print(once(s))\n}\n";
 
 /// A program whose `total` makes an owned `any Shape` at each level: 2 calls of `area` and 2
 /// releases in `-O2`.
 const ANY_OWNED: &str = "interface Shape {\n    fn area(self) -> i64\n}\n\n\
-     class Sq: Shape {\n    fn area(self) -> i64 { 4 }\n}\n\n\
-     class Tri: Shape {\n    fn area(self) -> i64 { 3 }\n}\n\n\
+     struct Sq: Shape {\n    fn area(self) -> i64 { 4 }\n}\n\n\
+     struct Tri: Shape {\n    fn area(self) -> i64 { 3 }\n}\n\n\
      fn total(pick: bool, n: i64) -> i64 {\n    let s: any Shape = if pick { Sq() } else { Tri() }\n    \
      if n > 0 { total(pick, n - 1) + s.area() } else { s.area() }\n}\n\n\
      fn main() {\n    let n = (read_line() ?? \"\").len() + 3\n    print(total(n % 2 == 0, n))\n}\n";
@@ -3712,30 +3605,6 @@ fn memory_case_should_fail_on_a_wrong_out_file_and_write_nothing() {
     );
 }
 
-/// GIVEN a run case that leaks a cycle, with a wrong .out file
-/// WHEN the memory test runs it
-/// THEN it fails with a `LeakSanitizer` report that names asan-O0 and sisu.leak
-/// AND the .out file is unchanged
-#[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "reads ASan's output, and ASan runs only on Linux"
-)]
-fn memory_case_should_name_the_leaking_function_and_write_nothing() {
-    let dir = fixture(
-        "memory_case_names_the_leaking_function",
-        &[("a.sisu", LEAKS_A_CYCLE), ("a.out", "wrong\n")],
-    );
-    let message = panic_message(|| support::memory(&dir.join("a.sisu")));
-    assert!(message.contains("asan-O0"), "{message}");
-    assert!(message.contains("LeakSanitizer"), "{message}");
-    assert!(message.contains("sisu.leak"), "{message}");
-    assert_eq!(
-        fs::read_to_string(dir.join("a.out")).expect("reads a.out"),
-        "wrong\n"
-    );
-}
-
 /// GIVEN a run case that recurses without end
 /// WHEN the memory test runs it
 /// THEN it fails with the `ASan` report of asan-O0, which holds stack-overflow
@@ -3754,6 +3623,29 @@ fn memory_case_should_show_the_asan_report_of_a_stack_overflow() {
     let message = panic_message(|| support::memory(&dir.join("a.sisu")));
     assert!(message.contains("asan-O0"), "{message}");
     assert!(message.contains("stack-overflow"), "{message}");
+}
+
+/// GIVEN an infinite-recursion program run with `sisu run --sanitize address`
+/// WHEN it exits non-zero with a stack-overflow report
+/// THEN stderr holds `AddressSanitizer` and `TMPDIR` is empty after exit
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "ASan works only on Linux")]
+fn sanitized_run_should_pass_on_the_report_and_the_exit_code() {
+    let tmp = empty_dir("sanitized_run_report_tmp");
+    let out = sanitized_command(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env("TMPDIR", &tmp)
+        .args(["run", "--sanitize", "address", "-e", RECURSES])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("AddressSanitizer"), "{stderr}");
+    let left: Vec<_> = fs::read_dir(&tmp)
+        .expect("reads TMPDIR")
+        .map(|entry| entry.expect("reads an entry").file_name())
+        .collect();
+    assert_eq!(left, Vec::<OsString>::new());
 }
 
 /// GIVEN a passing run case and a stub in place of Valgrind
@@ -3893,29 +3785,41 @@ fn output_and_memory_tests_should_keep_their_builds_apart_when_run_at_once() {
     assert_eq!(file_names(&memory), ["O2", "asan-O0", "asan-O2", "asan-rc"]);
 }
 
-/// GIVEN a `run` case that leaks a cycle, with the right `.out` file
-/// WHEN the memory test runs it
-/// THEN it panics with a `LeakSanitizer` report
-///
-/// `asan_runs_should_replace_the_asan_options_of_the_environment` starts this test with
-/// `ASAN_OPTIONS=detect_leaks=0`. It has its own directory, because nextest runs the tests at the
-/// same time. For the same reason, it must not run beside its starter (for example under
-/// `--run-ignored all`): both would use that directory at once.
+/// GIVEN a C program that allocates and leaks one block
+/// WHEN `Invocation::run_asan` runs it under hostile `ASan` and `LSan` environment settings
+/// THEN it fails and reports a `LeakSanitizer` leak
 #[test]
 #[ignore = "started by asan_runs_should_replace_the_asan_options_of_the_environment"]
 fn leak_case_should_fail_when_started_by_the_environment_test() {
-    let dir = fixture(
-        "leak_case_fails_when_started_by_the_environment_test",
-        &[("a.sisu", LEAKS_A_CYCLE), ("a.out", "1\n")],
+    let dir = empty_dir("leak_case_fails_when_started_by_the_environment_test");
+    let src = dir.join("leak.c");
+    let exe = dir.join("leak");
+    fs::write(
+        &src,
+        "#include <stdlib.h>\nstatic void leak(void) { volatile char *p = (volatile char *)malloc(16); if (p) p[0] = 1; }\nint main(void) { leak(); return 0; }\n",
+    )
+    .expect("should write leak source");
+    let compile = Command::new("cc")
+        .args(["-fsanitize=address", "-g", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .output()
+        .expect("should run cc");
+    assert!(
+        compile.status.success(),
+        "cc failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
     );
-    let message = panic_message(|| support::memory(&dir.join("a.sisu")));
-    assert!(message.contains("LeakSanitizer"), "{message}");
+    let out = support::Invocation::new(Vec::new(), Vec::new()).run_asan(&exe);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "expected leak failure: {stderr}");
+    assert!(stderr.contains("LeakSanitizer"), "{stderr}");
 }
 
 /// GIVEN the environment has `ASAN_OPTIONS=detect_leaks=0` and `LSAN_OPTIONS=suppressions=<file>`,
 /// where the file holds `leak:*`
-/// WHEN a test binary runs a `run` case that leaks a cycle
-/// THEN the harness still fails the case with a `LeakSanitizer` report
+/// WHEN a test binary runs a leaking binary through `Invocation::run_asan`
+/// THEN the harness still reports a `LeakSanitizer` leak
 ///
 /// The test starts its own binary with the variables, so that no test changes its own
 /// environment. If the harness kept `ASAN_OPTIONS`, or kept `LSAN_OPTIONS`, the leak would pass,
@@ -3925,8 +3829,8 @@ fn leak_case_should_fail_when_started_by_the_environment_test() {
 fn asan_runs_should_replace_the_asan_options_of_the_environment() {
     let dir = empty_dir("asan_runs_replace_the_asan_options");
     let suppressions = dir.join("suppressions");
-    fs::write(&suppressions, "leak:*\n").expect("writes the suppressions");
-    let out = Command::new(std::env::current_exe().expect("finds the test binary"))
+    fs::write(&suppressions, "leak:*\n").expect("should write the suppressions");
+    let out = Command::new(std::env::current_exe().expect("should find the test binary"))
         .args([
             "--exact",
             "leak_case_should_fail_when_started_by_the_environment_test",
@@ -3938,7 +3842,7 @@ fn asan_runs_should_replace_the_asan_options_of_the_environment() {
             format!("suppressions={}", suppressions.display()),
         )
         .output()
-        .expect("starts the test binary");
+        .expect("should start the test binary");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("1 passed"), "{stdout}");
@@ -4208,7 +4112,7 @@ fn same_named_cases_should_not_share_an_executable_when_run_at_once() {
     });
 }
 
-/// GIVEN the programs `life`, `optionals` and `arrays`
+/// GIVEN the programs `life`, `copies` and `loops`
 /// WHEN each is built twice with `-O2`, at two different output paths
 /// THEN the two executables of each program have the same bytes
 ///
@@ -4217,7 +4121,7 @@ fn same_named_cases_should_not_share_an_executable_when_run_at_once() {
 #[test]
 fn builds_should_give_the_same_bytes_at_two_output_paths() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    for name in ["life", "optionals", "arrays"] {
+    for name in ["life", "copies", "loops"] {
         let [a, b] = ["a", "b"].map(|build| {
             let build_dir = dir.join(format!("deterministic-{build}"));
             fs::create_dir_all(&build_dir).expect("creates the build directory");
@@ -4746,7 +4650,7 @@ fn selfhost_lexer_should_match_emit_tokens_on_a_greater_than_that_closes_a_type(
 fn selfhost_lexer_should_match_emit_tokens_on_a_question_question_that_closes_a_type() {
     compare_text(
         "selfhost_lexer_should_match_emit_tokens_on_a_question_question_that_closes_a_type",
-        "class C {\n    x: i64??\n    y: i64\n}\n",
+        "struct C {\n    x: i64??\n    y: i64\n}\n",
     );
 }
 
@@ -4897,8 +4801,8 @@ fn selfhost_build_should_rebuild_after_a_build_stops_half_way() {
 fn selfhost_corpus_should_compare_a_file_from_each_directory() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let compared = [
-        "tests/run/aliasing.sisu",
-        "tests/run-fail/append_recheck.sisu",
+        "tests/run/fib.sisu",
+        "tests/run-fail/div_zero.sisu",
         "tests/diagnostics/assign_function.sisu",
         "tests/programs/deepchain.sisu",
         "tests/tokens/all_tokens.sisu",
@@ -5065,26 +4969,26 @@ fn next_c(v: char) -> char {
     }
 }
 
-/// GIVEN programs comparing classes, generic types, `None` on `any`, multi-line conditions, and
+/// GIVEN programs comparing structs, generic types, `None` on `any`, multi-line conditions, and
 /// spaced strings
 /// WHEN each program builds and runs
 /// THEN each exits 101 with the expected formatted comparison output on stderr
 #[test]
-fn assert_compare_should_compose_with_classes_generics_none_and_multiline() {
+fn assert_compare_should_compose_with_structs_generics_none_and_multiline() {
     let rows: &[(&str, &str, &[&str])] = &[
         (
-            "class_dbg",
-            "class Node: Eq {\n    x: i64\n    fn eq(self, other: Node) -> bool { self.x == other.x }\n}\nfn main() {\n    assert(Node(x: 1) == Node(x: 2))\n}\n",
+            "struct_dbg",
+            "struct Node: Eq {\n    x: i64\n    fn eq(self, other: Node) -> bool { self.x == other.x }\n}\nfn main() {\n    assert(Node(x: 1) == Node(x: 2))\n}\n",
             &["  left:  Node(x: 1)", "  right: Node(x: 2)"],
         ),
         (
             "generic_display",
-            "class Tag: Eq, Display {\n    id: i64\n    fn eq(self, other: Tag) -> bool { self.id == other.id }\n    fn to_string(self) -> string { \"tag#{self.id}\" }\n}\nfn chk<T: Eq>(a: T, b: T) {\n    assert(a == b)\n}\nfn main() {\n    chk(Tag(id: 1), Tag(id: 2))\n}\n",
+            "struct Tag: Eq, Display {\n    id: i64\n    fn eq(self, other: Tag) -> bool { self.id == other.id }\n    fn to_string(self) -> string { \"tag#{self.id}\" }\n}\nfn chk<T: Eq>(a: T, b: T) {\n    assert(a == b)\n}\nfn main() {\n    chk(Tag(id: 1), Tag(id: 2))\n}\n",
             &["  left:  tag#1", "  right: tag#2"],
         ),
         (
             "none_presence",
-            "interface Show {}\nclass BoxVal: Show {}\nfn main() {\n    let o: (any Show)? = Some(BoxVal())\n    assert(o == None)\n}\n",
+            "interface Show {}\nstruct BoxVal: Show {}\nfn main() {\n    let o: (any Show)? = Some(BoxVal())\n    assert(o == None)\n}\n",
             &["  left:  BoxVal()", "  right: None"],
         ),
         (
@@ -5115,7 +5019,7 @@ fn assert_compare_should_compose_with_classes_generics_none_and_multiline() {
     }
 }
 
-/// GIVEN programs with failing non-binary assertions
+/// GIVEN programs with failing non-binary or move-only assertions
 /// WHEN each program builds and runs
 /// THEN each exits 101 with plain failure text and no `left:` or `right:` lines
 #[test]
@@ -5137,9 +5041,14 @@ fn assert_bool_should_print_plain_failure_for_non_binary_conditions() {
             "assertion failed: 1 < 5 < 3",
         ),
         (
-            "identity",
-            "class Obj {}\nfn main() {\n    let a = Obj()\n    let b = Obj()\n    assert(a is b)\n}\n",
-            "assertion failed: a is b",
+            "no_copy_none",
+            "struct Handle: NoCopy { id: i64 }\nfn main() {\n    let o: Handle? = Some(Handle(id: 1))\n    assert(o == None)\n}\n",
+            "assertion failed: o == None",
+        ),
+        (
+            "no_copy_eq",
+            "struct Handle: NoCopy, Eq {\n    id: i64\n    fn eq(self, other: Handle) -> bool { self.id == other.id }\n}\nfn main() {\n    let a = Handle(id: 1)\n    let b = Handle(id: 2)\n    assert(a == b)\n}\n",
+            "assertion failed: a == b",
         ),
     ];
     for &(row, src, expected) in rows {
@@ -5164,7 +5073,7 @@ fn assert_bool_should_print_plain_failure_for_non_binary_conditions() {
 #[test]
 fn failing_assert_with_consuming_eq_and_ord_should_pass_asan() {
     let src = "\
-class Boxed: Eq, Ord {
+struct Boxed: Eq, Ord {
     tag: string
     fn eq(self, other: Boxed) -> bool {
         let pair = [self, other]
@@ -5210,4 +5119,156 @@ class Boxed: Eq, Ord {
         assert!(stderr.contains(left), "row `{row}` stderr:\n{stderr}");
         assert!(stderr.contains(right), "row `{row}` stderr:\n{stderr}");
     }
+}
+
+/// Whether `source` contains a `mut` argument on a field or element (`mut <ident>[.\[]`).
+fn has_mut_place_arg(source: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i + 4 < bytes.len() {
+        if &bytes[i..i + 4] == b"mut " {
+            let mut j = i + 4;
+            if j < bytes.len() && (bytes[j].is_ascii_lowercase() || bytes[j] == b'_') {
+                j += 1;
+                while j < bytes.len()
+                    && (bytes[j].is_ascii_lowercase()
+                        || bytes[j].is_ascii_digit()
+                        || bytes[j] == b'_')
+                {
+                    j += 1;
+                }
+                if j < bytes.len() && matches!(bytes[j], b'.' | b'[') {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// GIVEN a recursive tree struct that inserts through `self.left?.insert(k)`
+/// WHEN `main` inserts 0, 100, and 400 keys at `-O0` and `-O2`
+/// THEN each run allocates once for each inserted key
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
+)]
+fn safe_chain_tree_insert_should_allocate_once_per_key() {
+    let dir = empty_dir("safe_chain_tree_insert");
+    let exe_o0 = dir.join("tree_o0");
+    let exe_o2 = dir.join("tree_o2");
+    for (exe, flags) in [
+        (&exe_o0, &["--allocator", "system"][..]),
+        (&exe_o2, &["-O2", "--allocator", "system"][..]),
+    ] {
+        let build = support::sisu(
+            Path::new(RUN),
+            "safe_chain_tree_insert_allocations.sisu",
+            exe,
+            flags,
+        )
+        .output()
+        .expect("sisu should start");
+        assert_eq!(
+            build.status.code(),
+            Some(0),
+            "build failed ({flags:?}): {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let (out0, a0) = heap_allocs(exe, b"000\n");
+        let (out100, a100) = heap_allocs(exe, b"100\n");
+        let (out400, a400) = heap_allocs(exe, b"400\n");
+        assert_eq!(out0, "0\n", "flags: {flags:?}");
+        assert_eq!(out100, "100\n", "flags: {flags:?}");
+        assert_eq!(out400, "400\n", "flags: {flags:?}");
+        // The root `Tree?` local sits inline on the stack; each child node allocates one box.
+        assert_eq!(
+            a100 - a0,
+            99,
+            "100 keys should allocate 99 child boxes ({flags:?})"
+        );
+        assert_eq!(
+            a400 - a0,
+            399,
+            "400 keys should allocate 399 child boxes ({flags:?})"
+        );
+    }
+}
+
+/// GIVEN every `tests/run` program with a `mut` field or element argument, and every `mut_take_*`
+/// allocation program
+/// WHEN each program is built with the take and with `--no-take`
+/// THEN both builds print the same bytes and exit with the same code
+#[test]
+fn no_take_switch_should_change_no_output() {
+    let mut cases: Vec<PathBuf> = fs::read_dir(RUN)
+        .expect("reads tests/run")
+        .filter_map(|entry| {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("sisu") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?;
+            let source = fs::read_to_string(&path).expect("reads fixture");
+            (stem.starts_with("mut_take_")
+                || stem.starts_with("chain_call_")
+                || stem.starts_with("safe_chain_")
+                || has_mut_place_arg(&source))
+            .then_some(path)
+        })
+        .collect();
+    cases.sort();
+    assert!(!cases.is_empty(), "should find at least one mut place case");
+    let out_dir = empty_dir("no_take_switch");
+    let workers = thread::available_parallelism()
+        .map_or(4, std::num::NonZeroUsize::get)
+        .min(cases.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(Vec::<String>::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(path) = {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    cases.get(i)
+                } {
+                    let stem = path.file_stem().expect("file stem").to_string_lossy();
+                    let name = path.file_name().expect("file name").to_string_lossy();
+                    let dir = path.parent().expect("parent dir");
+                    let with_take = out_dir.join(format!("{stem}_take"));
+                    let no_take = out_dir.join(format!("{stem}_no_take"));
+                    let run_one = |exe: &Path, flags: &[&str]| {
+                        let build = support::sisu(dir, &name, exe, flags)
+                            .output()
+                            .expect("sisu starts");
+                        assert_eq!(
+                            build.status.code(),
+                            Some(0),
+                            "build {stem} {flags:?}: {}",
+                            String::from_utf8_lossy(&build.stderr)
+                        );
+                        Command::new(exe)
+                            .stdin(Stdio::null())
+                            .output()
+                            .expect("program runs")
+                    };
+                    let a = run_one(&with_take, &[]);
+                    let b = run_one(&no_take, &["--no-take"]);
+                    if a.status.code() != b.status.code() || a.stdout != b.stdout {
+                        failures.lock().expect("lock").push(format!(
+                            "{stem}: take ({:?}) {:?} != no-take ({:?}) {:?}",
+                            a.status.code(),
+                            String::from_utf8_lossy(&a.stdout),
+                            b.status.code(),
+                            String::from_utf8_lossy(&b.stdout)
+                        ));
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().expect("lock");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

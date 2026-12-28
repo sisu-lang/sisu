@@ -1,4 +1,4 @@
-class W<T> {
+struct W<T> {
     v: T
 }
 extend<T: Display> W<T>: Display {

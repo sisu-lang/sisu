@@ -1055,10 +1055,10 @@ fn scalar_store_needs_no_take() {
 /// `a[0] = None` on an array of optional strings, objects or arrays overwrites the element's
 /// reference, so it needs a `take`.
 #[test]
-fn none_stored_with_no_take() {
+fn none_stored_with_no_take_should_be_rejected() {
     for payload in [
         Type::STRING,
-        Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE)),
+        Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE)),
         Type::array(Type::I64),
     ] {
         let mut b = Builder::new("f");
@@ -1267,13 +1267,10 @@ fn borrow_chain_root_live() {
 // Rule 3's other clauses: a write to a borrow's root ends it, and so does a clobber when it
 // borrows through a field or an element.
 
-/// `local.0`, a `mut` field.
+/// `local.0`, a struct field.
 fn field(local: LocalId) -> Place {
     Place {
-        projections: vec![Projection::Field {
-            index: 0,
-            mutable: true,
-        }],
+        projections: vec![Projection::StructField { index: 0 }],
         ..whole(local)
     }
 }
@@ -1281,10 +1278,7 @@ fn field(local: LocalId) -> Place {
 /// `local.0`, a field that is not `mut`.
 fn fixed(local: LocalId) -> Place {
     Place {
-        projections: vec![Projection::Field {
-            index: 0,
-            mutable: false,
-        }],
+        projections: vec![Projection::StructField { index: 0 }],
         ..whole(local)
     }
 }
@@ -1298,7 +1292,7 @@ fn store_int(place: Place) -> Statement {
 }
 
 fn object() -> Type {
-    Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE))
+    Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE))
 }
 
 /// `b = borrow xs` in one block, then `make_unique xs` and a read of `b` in the next: the
@@ -1414,64 +1408,6 @@ fn borrow_through_an_element_should_survive_a_quiet_call() {
     assert_eq!(certify(&b.finish()), Ok(()));
 }
 
-/// `_t = take p.0`, `b = borrow o.0`, then `p.0 = move s` and `release _t`: when `p` is `o`,
-/// the take moved `o.0`'s string into `_t`, and `release _t` frees it before `b` is read. The
-/// take comes before the borrow, so only the store can end it.
-#[test]
-fn borrow_through_a_field_is_ended_by_a_counted_store() {
-    let mut b = Builder::new("f");
-    let o = b.param("o", object());
-    let p = b.param("p", object());
-    let x = b.local("b", Type::STRING);
-    let value = b.local("s", Type::STRING);
-    let old = b.local("_t", Type::STRING);
-    b.owner(x, o);
-    b.block(
-        vec![
-            fresh(value),
-            Statement::Take {
-                dest: old,
-                place: field(p),
-            },
-            assign(x, Rvalue::Borrow(field(o))),
-            Statement::Store {
-                place: field(p),
-                value: Operand::Move(value),
-            },
-            Statement::Release(old),
-            show(read(x)),
-            Statement::End(x),
-            Statement::Release(o),
-            Statement::Release(p),
-        ],
-        ret(),
-    );
-    rejects(&b.finish(), 0, x, Rule::Borrow);
-}
-
-/// `b = borrow o.0`, then `make_unique p.0`. It frees nothing, but it decides on the count:
-/// when `p` is `o` and `b` holds none, it finds the value unique and writes into it in place.
-#[test]
-fn borrow_through_a_field_should_end_by_make_unique() {
-    let mut b = Builder::new("f");
-    let o = b.param("o", object());
-    let p = b.param("p", object());
-    let x = b.local("b", Type::array(Type::I64));
-    b.owner(x, o);
-    b.block(
-        vec![
-            assign(x, Rvalue::Borrow(field(o))),
-            make_unique(field(p)),
-            show(read(x)),
-            Statement::End(x),
-            Statement::Release(o),
-            Statement::Release(p),
-        ],
-        ret(),
-    );
-    rejects(&b.finish(), 0, x, Rule::Borrow);
-}
-
 /// `n` borrows of `xs` start and end, then `n` writes to `xs` follow, then the same locals
 /// borrow `xs` again. No borrow is live across a write, and each region tests the writes with
 /// one query per gap between its events, so the reads grow near linearly with `n`.
@@ -1565,93 +1501,6 @@ fn chain_member_keeps_its_heads_clobbers() {
     rejects(&b.finish(), 0, u, Rule::Borrow);
 }
 
-/// The same with `t = borrow o.0`, an enum, and `u` a borrow of its payload.
-#[test]
-fn payload_of_an_unstable_borrow_keeps_its_clobbers() {
-    let mut b = Builder::new("f");
-    let o = b.param("o", object());
-    // `Builder::local` cannot count an enum without the enum table, so `t` is retyped below.
-    let t = b.local("t", Type::STRING);
-    let u = b.local("u", Type::STRING);
-    b.owner(t, o);
-    b.owner(u, o);
-    b.block(
-        vec![
-            assign(t, Rvalue::Borrow(field(o))),
-            borrow(u, t),
-            Statement::End(t),
-            call(vec![], vec![]),
-            show(read(u)),
-            Statement::End(u),
-            Statement::Release(o),
-        ],
-        ret(),
-    );
-    let mut function = b.finish();
-    function.locals[t.0].ty = Type::intern(TypeKind::Enum(EnumId(0), TypeArgs::NONE));
-    rejects(&function, 0, u, Rule::Borrow);
-}
-
-/// `u = borrow t` in `bb1` comes before `t = borrow o.0` in `bb2` in block order, though `bb2`
-/// runs first.
-#[test]
-fn instability_reaches_a_borrow_in_an_earlier_block() {
-    let mut b = Builder::new("f");
-    let o = b.param("o", object());
-    let t = b.local("t", Type::STRING);
-    let u = b.local("u", Type::STRING);
-    b.owner(t, o);
-    b.owner(u, o);
-    b.block(vec![], goto(2));
-    b.block(
-        vec![
-            assign(u, Rvalue::Borrow(whole(t))),
-            Statement::End(t),
-            call(vec![], vec![]),
-            show(read(u)),
-            Statement::End(u),
-            Statement::Release(o),
-        ],
-        ret(),
-    );
-    b.block(vec![assign(t, Rvalue::Borrow(field(o)))], goto(1));
-    rejects(&b.finish(), 1, u, Rule::Borrow);
-}
-
-/// `b = borrow o.0`, then `_t = take p.0` and `release _t`, which frees `o.0`'s string when `p`
-/// is `o`. The store that puts a value back comes after `end b`, so only the take can end it.
-#[test]
-fn borrow_through_a_field_is_ended_by_a_counted_take() {
-    let mut b = Builder::new("f");
-    let o = b.param("o", object());
-    let p = b.param("p", object());
-    let x = b.local("b", Type::STRING);
-    let value = b.local("s", Type::STRING);
-    let old = b.local("_t", Type::STRING);
-    b.owner(x, o);
-    b.block(
-        vec![
-            fresh(value),
-            assign(x, Rvalue::Borrow(field(o))),
-            Statement::Take {
-                dest: old,
-                place: field(p),
-            },
-            Statement::Release(old),
-            show(read(x)),
-            Statement::End(x),
-            Statement::Store {
-                place: field(p),
-                value: Operand::Move(value),
-            },
-            Statement::Release(o),
-            Statement::Release(p),
-        ],
-        ret(),
-    );
-    rejects(&b.finish(), 0, x, Rule::Borrow);
-}
-
 /// `b = borrow xs[0]`, then a call at the end of `bb0`, and the read in `bb1`: the gap after
 /// `b`'s last event in `bb0` holds the call.
 #[test]
@@ -1686,99 +1535,6 @@ fn clobber_in_a_covered_block() {
         ret(),
     );
     rejects(&b.finish(), 1, x, Rule::Borrow);
-}
-
-/// `b = borrow o.0` through a `mut` field, then an `Equal` and a read of `b`: an `Equal` that
-/// may call a written `eq` (`calls`) can store through the field, as a call can; one that cannot
-/// is no clobber.
-#[test]
-fn borrow_across_a_flagged_equal_should_be_rejected() {
-    let case = |calls: bool| {
-        let mut b = Builder::new("f");
-        let o = b.param("o", object());
-        let x = b.local("b", Type::STRING);
-        let same = b.local("same", Type::BOOL);
-        b.owner(x, o);
-        let one = || Operand::Const(Const::Int(1, Type::I64));
-        b.block(
-            vec![
-                assign(x, Rvalue::Borrow(field(o))),
-                assign(
-                    same,
-                    Rvalue::Equal {
-                        negated: false,
-                        lhs: one(),
-                        rhs: one(),
-                        calls,
-                        none: None,
-                    },
-                ),
-                show(read(x)),
-                Statement::End(x),
-                Statement::Release(o),
-            ],
-            ret(),
-        );
-        (b.finish(), x)
-    };
-    let (flagged, x) = case(true);
-    rejects(&flagged, 0, x, Rule::Borrow);
-    let (plain, _) = case(false);
-    assert_eq!(certify(&plain), Ok(()));
-}
-
-/// A `print` whose helper may call a written `to_string` (`calls`) can store through the field,
-/// as a call can; one that cannot is no clobber.
-#[test]
-fn borrow_across_a_flagged_print_should_be_rejected() {
-    let case = |calls: bool| {
-        let mut b = Builder::new("f");
-        let o = b.param("o", object());
-        let x = b.local("b", Type::STRING);
-        b.owner(x, o);
-        b.block(
-            vec![
-                assign(x, Rvalue::Borrow(field(o))),
-                printing(read(o), calls),
-                show(read(x)),
-                Statement::End(x),
-                Statement::Release(o),
-            ],
-            ret(),
-        );
-        (b.finish(), x)
-    };
-    let (flagged, x) = case(true);
-    rejects(&flagged, 0, x, Rule::Borrow);
-    let (plain, _) = case(false);
-    assert_eq!(certify(&plain), Ok(()));
-}
-
-/// A `dbg` whose helper may call a written `to_string` (`calls`) can store through the field, as
-/// a flagged `print` can. A `dbg` that cannot is no clobber.
-#[test]
-fn borrow_across_a_flagged_dbg_should_be_rejected() {
-    let case = |calls: bool| {
-        let mut b = Builder::new("f");
-        let o = b.param("o", object());
-        let x = b.local("b", Type::STRING);
-        b.owner(x, o);
-        b.block(
-            vec![
-                assign(x, Rvalue::Borrow(field(o))),
-                debugging(read(o), calls),
-                show(read(x)),
-                Statement::End(x),
-                Statement::Release(o),
-            ],
-            ret(),
-        );
-        (b.finish(), x)
-    };
-    let (flagged, x) = case(true);
-    rejects(&flagged, 0, x, Rule::Borrow);
-    let (plain, _) = case(false);
-    assert_eq!(certify(&plain), Ok(()));
 }
 
 /// `p.0 = 1` stores no reference, so it frees nothing a borrow of `o.0` reads.
@@ -2056,24 +1812,262 @@ fn write_into_a_borrowed_array_should_be_rejected() {
     rejects(&b.finish(), 0, x, Rule::WriteBorrowed);
 }
 
-/// `b.0 = 1` with `b` a borrow of the object `o` writes the object both name, as `o.0 = 1`
-/// would.
 #[test]
-fn store_through_a_borrowed_object_is_accepted() {
+fn borrow_through_an_index_should_end_at_a_counted_store() {
     let mut b = Builder::new("f");
-    let o = b.param("o", object());
-    let x = b.local("b", object());
+    let o = b.param("o", Type::array(Type::STRING));
+    let p = b.param("p", Type::array(Type::STRING));
+    let x = b.local("b", Type::STRING);
+    let value = b.local("s", Type::STRING);
+    let old = b.local("_t", Type::STRING);
     b.owner(x, o);
     b.block(
         vec![
-            assign(x, Rvalue::Borrow(whole(o))),
-            store_int(field(x)),
+            fresh(value),
+            Statement::Take {
+                dest: old,
+                place: first(p),
+            },
+            assign(x, Rvalue::Borrow(first(o))),
+            Statement::Store {
+                place: first(p),
+                value: Operand::Move(value),
+            },
+            Statement::Release(old),
+            show(read(x)),
             Statement::End(x),
+            Statement::Release(o),
+            Statement::Release(p),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, x, Rule::Borrow);
+}
+
+#[test]
+fn borrow_through_an_index_should_end_by_make_unique() {
+    let mut b = Builder::new("f");
+    let o = b.param("o", Type::array(Type::array(Type::I64)));
+    let p = b.param("p", Type::array(Type::array(Type::I64)));
+    let x = b.local("b", Type::array(Type::I64));
+    b.owner(x, o);
+    b.block(
+        vec![
+            assign(x, Rvalue::Borrow(first(o))),
+            make_unique(first(p)),
+            show(read(x)),
+            Statement::End(x),
+            Statement::Release(o),
+            Statement::Release(p),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, x, Rule::Borrow);
+}
+
+#[test]
+fn payload_of_an_unstable_borrow_should_keep_its_clobbers() {
+    let mut b = Builder::new("f");
+    let o = b.param("o", Type::array(Type::STRING));
+    // `Builder::local` cannot count an enum without the enum table, so `t` is retyped below.
+    let t = b.local("t", Type::STRING);
+    let u = b.local("u", Type::STRING);
+    b.owner(t, o);
+    b.owner(u, o);
+    b.block(
+        vec![
+            assign(t, Rvalue::Borrow(first(o))),
+            borrow(u, t),
+            Statement::End(t),
+            call(vec![], vec![]),
+            show(read(u)),
+            Statement::End(u),
             Statement::Release(o),
         ],
         ret(),
     );
-    assert_eq!(certify(&b.finish()), Ok(()));
+    let mut function = b.finish();
+    function.locals[t.0].ty = Type::intern(TypeKind::Enum(EnumId(0), TypeArgs::NONE));
+    rejects(&function, 0, u, Rule::Borrow);
+}
+
+#[test]
+fn instability_should_reach_a_borrow_in_an_earlier_block() {
+    let mut b = Builder::new("f");
+    let o = b.param("o", Type::array(Type::STRING));
+    let t = b.local("t", Type::STRING);
+    let u = b.local("u", Type::STRING);
+    b.owner(t, o);
+    b.owner(u, o);
+    b.block(vec![], goto(2));
+    b.block(
+        vec![
+            assign(u, Rvalue::Borrow(whole(t))),
+            Statement::End(t),
+            call(vec![], vec![]),
+            show(read(u)),
+            Statement::End(u),
+            Statement::Release(o),
+        ],
+        ret(),
+    );
+    b.block(vec![assign(t, Rvalue::Borrow(first(o)))], goto(1));
+    rejects(&b.finish(), 1, u, Rule::Borrow);
+}
+
+#[test]
+fn borrow_through_an_index_should_end_at_a_counted_take() {
+    let mut b = Builder::new("f");
+    let o = b.param("o", Type::array(Type::STRING));
+    let p = b.param("p", Type::array(Type::STRING));
+    let x = b.local("b", Type::STRING);
+    let value = b.local("s", Type::STRING);
+    let old = b.local("_t", Type::STRING);
+    b.owner(x, o);
+    b.block(
+        vec![
+            fresh(value),
+            assign(x, Rvalue::Borrow(first(o))),
+            Statement::Take {
+                dest: old,
+                place: first(p),
+            },
+            Statement::Release(old),
+            show(read(x)),
+            Statement::End(x),
+            Statement::Store {
+                place: first(p),
+                value: Operand::Move(value),
+            },
+            Statement::Release(o),
+            Statement::Release(p),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, x, Rule::Borrow);
+}
+
+#[test]
+fn borrow_across_a_flagged_equal_should_be_rejected() {
+    let case = |calls: bool| {
+        let mut b = Builder::new("f");
+        let o = b.param("o", Type::array(Type::STRING));
+        let x = b.local("b", Type::STRING);
+        let same = b.local("same", Type::BOOL);
+        b.owner(x, o);
+        let one = || Operand::Const(Const::Int(1, Type::I64));
+        b.block(
+            vec![
+                assign(x, Rvalue::Borrow(first(o))),
+                assign(
+                    same,
+                    Rvalue::Equal {
+                        negated: false,
+                        lhs: one(),
+                        rhs: one(),
+                        calls,
+                        none: None,
+                    },
+                ),
+                show(read(x)),
+                Statement::End(x),
+                Statement::Release(o),
+            ],
+            ret(),
+        );
+        (b.finish(), x)
+    };
+    let (flagged, x) = case(true);
+    rejects(&flagged, 0, x, Rule::Borrow);
+    let (plain, _) = case(false);
+    assert_eq!(certify(&plain), Ok(()));
+}
+
+#[test]
+fn borrow_across_a_flagged_print_should_be_rejected() {
+    let case = |calls: bool| {
+        let mut b = Builder::new("f");
+        let o = b.param("o", Type::array(Type::STRING));
+        let x = b.local("b", Type::STRING);
+        b.owner(x, o);
+        b.block(
+            vec![
+                assign(x, Rvalue::Borrow(first(o))),
+                printing(read(o), calls),
+                show(read(x)),
+                Statement::End(x),
+                Statement::Release(o),
+            ],
+            ret(),
+        );
+        (b.finish(), x)
+    };
+    let (flagged, x) = case(true);
+    rejects(&flagged, 0, x, Rule::Borrow);
+    let (plain, _) = case(false);
+    assert_eq!(certify(&plain), Ok(()));
+}
+
+#[test]
+fn borrow_across_a_flagged_dbg_should_be_rejected() {
+    let case = |calls: bool| {
+        let mut b = Builder::new("f");
+        let o = b.param("o", Type::array(Type::STRING));
+        let x = b.local("b", Type::STRING);
+        b.owner(x, o);
+        b.block(
+            vec![
+                assign(x, Rvalue::Borrow(first(o))),
+                debugging(read(o), calls),
+                show(read(x)),
+                Statement::End(x),
+                Statement::Release(o),
+            ],
+            ret(),
+        );
+        (b.finish(), x)
+    };
+    let (flagged, x) = case(true);
+    rejects(&flagged, 0, x, Rule::Borrow);
+    let (plain, _) = case(false);
+    assert_eq!(certify(&plain), Ok(()));
+}
+
+#[test]
+fn a_read_after_a_conversion_to_any_should_be_rejected() {
+    let mut b = Builder::new("f");
+    let c = b.param("c", Type::STRING);
+    let s = b.local("s", any_value());
+    b.block(
+        vec![
+            assign(s, Rvalue::ToAny(Operand::Move(c))),
+            show(read(c)),
+            Statement::Release(s),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, c, Rule::Read);
+}
+
+#[test]
+fn a_borrow_through_an_index_should_end_at_a_call_through_a_table() {
+    let mut b = Builder::new("f");
+    let o = b.param("o", Type::array(Type::STRING));
+    let s = b.param("s", any_value());
+    let x = b.local("b", Type::STRING);
+    b.owner(x, o);
+    b.block(
+        vec![
+            assign(x, Rvalue::Borrow(first(o))),
+            dyn_call(vec![read(s)]),
+            show(read(x)),
+            Statement::End(x),
+            Statement::Release(o),
+            Statement::Release(s),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, x, Rule::Borrow);
 }
 
 // Writes through `Some`: each `Some` in the path of a `push` or a `make_unique` needs a test.
@@ -2086,20 +2080,13 @@ fn path(local: LocalId, projections: Vec<Projection>) -> Place {
     }
 }
 
-/// The field a class `c` holds an optional array in.
 fn items() -> Projection {
-    Projection::Field {
-        index: 0,
-        mutable: true,
-    }
+    Projection::StructField { index: 0 }
 }
 
-/// The field a class `c` holds a second optional array in.
+/// The field a struct holds a second optional array in.
 fn other() -> Projection {
-    Projection::Field {
-        index: 1,
-        mutable: true,
-    }
+    Projection::StructField { index: 1 }
 }
 
 /// `xs.Some`, the array an optional `xs` holds.
@@ -2723,18 +2710,9 @@ fn proof_walk_should_read_linearly() {
     }
 }
 
-/// A field `push` through `Some` on a borrowed `C?` writes the object both name, as one on a
-/// borrowed `C` does; a `push` onto the `[i64]?` itself writes a value the borrow does not own.
+/// A `push` onto a borrowed `[i64]?` through `Some` writes a value the borrow does not own.
 #[test]
-fn push_through_some_should_write_a_borrowed_optional_class_but_not_a_borrowed_optional_array() {
-    let mut b = Builder::new("f");
-    let c = b.param("c", Type::optional(object()));
-    b.borrowed(c);
-    b.block(vec![], test(whole(c), 1, 2));
-    b.block(vec![push_one(some_items(c))], ret());
-    b.block(vec![], ret());
-    assert_eq!(certify(&b.finish()), Ok(()));
-
+fn push_through_some_should_not_write_a_borrowed_optional_array() {
     let mut b = Builder::new("f");
     let xs = b.param("xs", Type::optional(Type::array(Type::I64)));
     b.borrowed(xs);
@@ -2742,13 +2720,6 @@ fn push_through_some_should_write_a_borrowed_optional_class_but_not_a_borrowed_o
     b.block(vec![push_one(some(xs))], ret());
     b.block(vec![], ret());
     rejects(&b.finish(), 1, xs, Rule::WriteBorrowed);
-
-    // A write into the borrowed `C?` itself, not through `Some`, is not into the object.
-    let mut b = Builder::new("f");
-    let c = b.param("c", Type::optional(object()));
-    b.borrowed(c);
-    b.block(vec![make_unique(whole(c))], ret());
-    rejects(&b.finish(), 0, c, Rule::WriteBorrowed);
 }
 
 // One case for each check the cases above leave alone.
@@ -2908,20 +2879,17 @@ fn store_inside_a_taken_place() {
 
 /// `old = take o.0; u = copy o.1`: two fields of one object do not overlap.
 #[test]
-fn read_of_a_field_beside_a_taken_one() {
+fn read_of_a_field_beside_a_taken_one_should_stay_valid() {
     let mut b = Builder::new("f");
     let o = b.param(
         "o",
-        Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE)),
+        Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE)),
     );
     let t = b.local("t", Type::STRING);
     let u = b.local("u", Type::STRING);
     let old = b.local("old", Type::STRING);
     let field = |index| Place {
-        projections: vec![Projection::Field {
-            index,
-            mutable: true,
-        }],
+        projections: vec![Projection::StructField { index }],
         ..whole(o)
     };
     b.block(
@@ -3902,27 +3870,19 @@ fn dyn_call_muts(args: Vec<Operand>, muts: Vec<bool>) -> Statement {
             interface: tir::InterfaceId(0),
             iargs: TypeArgs::NONE,
             method: 0,
-            muts,
+            modes: muts
+                .into_iter()
+                .map(|m| {
+                    if m {
+                        tir::DynArgMode::Mut
+                    } else {
+                        tir::DynArgMode::Owned
+                    }
+                })
+                .collect(),
             args,
         },
     }
-}
-
-/// `s = to_any move c`, then a read of `c`: the conversion took its reference.
-#[test]
-fn a_read_after_a_conversion_to_any_should_be_rejected() {
-    let mut b = Builder::new("f");
-    let c = b.param("c", object());
-    let s = b.local("s", any_value());
-    b.block(
-        vec![
-            assign(s, Rvalue::ToAny(Operand::Move(c))),
-            show(read(c)),
-            Statement::Release(s),
-        ],
-        ret(),
-    );
-    rejects(&b.finish(), 0, c, Rule::Read);
 }
 
 /// A call through a table leaves its receiver live: a later read and its release are accepted.
@@ -3958,29 +3918,6 @@ fn a_read_of_an_owned_argument_after_a_call_through_a_table_should_be_rejected()
         ret(),
     );
     rejects(&b.finish(), 0, t, Rule::Read);
-}
-
-/// `b = borrow o.0` through a `mut` field, then a call through a table, which may run any written
-/// method and replace the field: a read of `b` after it is rejected, as after a `Call`.
-#[test]
-fn a_borrow_through_a_mut_field_should_end_at_a_call_through_a_table() {
-    let mut b = Builder::new("f");
-    let o = b.param("o", object());
-    let s = b.param("s", any_value());
-    let x = b.local("b", Type::STRING);
-    b.owner(x, o);
-    b.block(
-        vec![
-            assign(x, Rvalue::Borrow(field(o))),
-            dyn_call(vec![read(s)]),
-            show(read(x)),
-            Statement::End(x),
-            Statement::Release(o),
-            Statement::Release(s),
-        ],
-        ret(),
-    );
-    rejects(&b.finish(), 0, x, Rule::Borrow);
 }
 
 // The `out` of a `mut` argument follows its call.
@@ -4052,6 +3989,79 @@ fn out_of_a_dyn_call_argument_should_need_its_flag() {
             rejects(&b.finish(), 0, t, Rule::Out);
         }
     }
+}
+
+/// GIVEN `dyn_call move s` with `muts[0] == true`, followed by `s = out 0` and `release s`
+/// WHEN the function is certified
+/// THEN it is accepted: the call consumes `s` and `out 0` restores ownership of it
+#[test]
+fn dyn_call_with_mut_receiver_should_consume_and_accept_out_zero() {
+    let mut b = Builder::new("f");
+    let s = b.param("s", any_value());
+    b.block(
+        vec![
+            dyn_call_muts(vec![Operand::Move(s)], vec![true]),
+            out(s, 0),
+            Statement::Release(s),
+        ],
+        ret(),
+    );
+    assert_eq!(certify(&b.finish()), Ok(()));
+}
+
+/// GIVEN `dyn_call move s` with `muts[0] == true` and no `out 0` before reading `s`
+/// WHEN the function is certified
+/// THEN it is rejected for reading `s` after the call consumed it
+#[test]
+fn dyn_call_with_mut_receiver_should_reject_read_without_out_zero() {
+    let mut b = Builder::new("f");
+    let s = b.param("s", any_value());
+    b.block(
+        vec![
+            dyn_call_muts(vec![Operand::Move(s)], vec![true]),
+            show(read(s)),
+            Statement::Release(s),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, s, Rule::Read);
+}
+
+/// GIVEN `dyn_call s` (read, not moved) with `muts[0] == true`, followed by `s = out 0` and
+/// `release s`
+/// WHEN the function is certified
+/// THEN it is rejected for `Rule::Consume`: a `mut` receiver must be moved into the call
+#[test]
+fn dyn_call_with_mut_receiver_should_reject_read_operand() {
+    let mut b = Builder::new("f");
+    let s = b.param("s", any_value());
+    b.block(
+        vec![
+            dyn_call_muts(vec![read(s)], vec![true]),
+            out(s, 0),
+            Statement::Release(s),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, s, Rule::Consume);
+}
+
+/// GIVEN `dyn_call s` with `muts[0] == false`, followed by `s = out 0`
+/// WHEN the function is certified
+/// THEN it is rejected for `Rule::Out`: an unflagged receiver has no out slot
+#[test]
+fn out_zero_of_a_dyn_call_should_need_its_flag() {
+    let mut b = Builder::new("f");
+    let s = b.param("s", any_value());
+    b.block(
+        vec![
+            dyn_call_muts(vec![read(s)], vec![false]),
+            out(s, 0),
+            Statement::Release(s),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, s, Rule::Out);
 }
 
 /// GIVEN `call f(move s)` and then `s = out 0`, where `f` takes its parameter with `mut`, or
@@ -4451,5 +4461,1579 @@ fn certify_should_not_ask_a_take_for_a_store_of_an_element_read() {
         ],
         ret(),
     );
+    assert_eq!(certify(&b.finish()), Ok(()));
+}
+
+/// GIVEN one call with `n` `mut` arguments `mut s_k.xs` on `n` struct locals
+/// WHEN the certifier checks Rule 6 on the built function
+/// THEN the open-take lookups grow in proportion to `n`
+#[test]
+fn open_takes_should_cost_one_lookup_per_mention() {
+    use std::fmt::Write as _;
+    let steps = |n: usize| {
+        let mut decls = String::new();
+        let mut params = String::new();
+        let mut body = String::new();
+        let mut args = String::new();
+        let mut prints = String::new();
+        for i in 0..n {
+            if i > 0 {
+                params.push_str(", ");
+                args.push_str(", ");
+            }
+            writeln!(decls, "    let mut s{i} = S(xs: [0])").unwrap();
+            write!(params, "mut x{i}: [i64]").unwrap();
+            writeln!(body, "    x{i}[0] = 1").unwrap();
+            write!(args, "mut s{i}.xs").unwrap();
+            writeln!(prints, "    print(s{i}.xs)").unwrap();
+        }
+        let src = format!(
+            "struct S {{ xs: [i64] }}\n\
+             fn many({params}) {{\n{body}}}\n\
+             fn main() {{\n{decls}    many({args})\n{prints}}}"
+        );
+        let program = checked(&src);
+        let mir = build(&program);
+        let main_fn = mir
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main exists");
+        crate::mir::certify::TAKE_STEPS.set(0);
+        assert_eq!(certify_in(main_fn, &mir.functions), Ok(()));
+        crate::mir::certify::TAKE_STEPS.get()
+    };
+    assert_near_linear_at(16, steps);
+}
+
+/// GIVEN a block that takes `xs[i]`, stores back to `xs[i]`, and then assigns `i = 1`
+/// WHEN the function is certified
+/// THEN it is accepted because the store removed `i` from the open-take index count
+#[test]
+fn certify_should_allow_writing_an_index_local_after_its_store() {
+    let mut b = Builder::new("f");
+    let xs = b.param("xs", Type::array(Type::STRING));
+    let i = b.local("i", Type::I64);
+    let t = b.local("t", Type::STRING);
+    let place = Place {
+        projections: vec![Projection::Index {
+            index: Operand::Read(whole(i)),
+            span: Span::new(0, 0),
+        }],
+        ..whole(xs)
+    };
+    b.block(
+        vec![
+            assign(i, Rvalue::Use(Operand::Const(Const::Int(0, Type::I64)))),
+            Statement::Take {
+                dest: t,
+                place: place.clone(),
+            },
+            Statement::Store {
+                place,
+                value: Operand::Move(t),
+            },
+            assign(i, Rvalue::Use(Operand::Const(Const::Int(1, Type::I64)))),
+            Statement::Release(xs),
+        ],
+        ret(),
+    );
+    assert_eq!(certify(&b.finish()), Ok(()));
+}
+
+fn at_index(local: LocalId, index: Operand) -> Place {
+    Place {
+        projections: vec![Projection::Index {
+            index,
+            span: Span::new(0, 0),
+        }],
+        ..whole(local)
+    }
+}
+
+fn ne_i64(lhs: Operand, rhs: Operand) -> Rvalue {
+    Rvalue::Equal {
+        negated: true,
+        lhs,
+        rhs,
+        calls: false,
+        none: None,
+    }
+}
+
+/// GIVEN two takes `xs[0]` and `xs[1]` in one block with different integer constants
+/// WHEN the function is certified
+/// THEN it is accepted: different constant indexes are apart
+#[test]
+fn takes_of_two_literal_elements_should_certify() {
+    let mut b = Builder::new("f");
+    let xs = b.param("xs", Type::array(Type::STRING));
+    let t0 = b.local("t0", Type::STRING);
+    let t1 = b.local("t1", Type::STRING);
+    let p0 = at_index(xs, Operand::Const(Const::Int(0, Type::I64)));
+    let p1 = at_index(xs, Operand::Const(Const::Int(1, Type::I64)));
+    b.block(
+        vec![
+            Statement::Take {
+                dest: t0,
+                place: p0.clone(),
+            },
+            Statement::Take {
+                dest: t1,
+                place: p1.clone(),
+            },
+            Statement::Store {
+                place: p0,
+                value: Operand::Move(t0),
+            },
+            Statement::Store {
+                place: p1,
+                value: Operand::Move(t1),
+            },
+            Statement::Release(xs),
+        ],
+        ret(),
+    );
+    assert_eq!(certify(&b.finish()), Ok(()));
+}
+
+/// Builds the certified function for two element takes `xs[i]` and `xs[j]` behind `i != j`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per guard mutation row keeps all variants in one builder"
+)]
+fn guarded_two_takes(variant: &str) -> Function {
+    let mut builder = Builder::new("f");
+    let xs = builder.param("xs", Type::array(Type::STRING));
+    let i = builder.param("i", Type::I64);
+    let j = builder.param("j", Type::I64);
+    let other_a = builder.param("p", Type::I64);
+    let other_b = builder.param("q", Type::I64);
+    let cond = builder.local("cond", Type::BOOL);
+    let t0 = builder.local("t0", Type::STRING);
+    let t1 = builder.local("t1", Type::STRING);
+    let pi = at_index(xs, read(i));
+    let pj = at_index(xs, read(j));
+    if variant == "entry_block_loop" {
+        builder.block(
+            vec![
+                Statement::Take {
+                    dest: t0,
+                    place: pi.clone(),
+                },
+                Statement::Take {
+                    dest: t1,
+                    place: pj.clone(),
+                },
+                Statement::Store {
+                    place: pi,
+                    value: Operand::Move(t0),
+                },
+                Statement::Store {
+                    place: pj,
+                    value: Operand::Move(t1),
+                },
+            ],
+            Terminator::Goto(BlockId(1)),
+        );
+        builder.block(
+            vec![assign(cond, ne_i64(read(i), read(j)))],
+            Terminator::Branch {
+                cond: read(cond),
+                then: BlockId(0),
+                else_: BlockId(2),
+            },
+        );
+        builder.block(vec![Statement::Release(xs)], ret());
+        return builder.finish();
+    }
+    let mut entry_stmts = match variant {
+        "other_operands" => vec![assign(cond, ne_i64(read(other_a), read(other_b)))],
+        "same_operand" => vec![assign(cond, ne_i64(read(i), read(i)))],
+        "assign_i_after" => vec![
+            assign(cond, ne_i64(read(i), read(j))),
+            assign(i, Rvalue::Use(read(j))),
+        ],
+        "store_i_in_pred" => vec![
+            assign(cond, ne_i64(read(i), read(j))),
+            Statement::Store {
+                place: first(i),
+                value: Operand::Const(Const::Int(1, Type::I64)),
+            },
+        ],
+        "store_cond_in_pred" => vec![
+            assign(cond, ne_i64(read(i), read(j))),
+            Statement::Store {
+                place: first(cond),
+                value: Operand::Const(Const::Bool(true)),
+            },
+        ],
+        "self_clobber_i" => vec![assign(i, ne_i64(read(i), read(j)))],
+        "reassign_cond" => vec![
+            assign(cond, ne_i64(read(i), read(j))),
+            assign(cond, Rvalue::Use(Operand::Const(Const::Bool(true)))),
+        ],
+        "or_with_other" => {
+            let lhs_cond = builder.local("a", Type::BOOL);
+            let rhs_cond = builder.local("c", Type::BOOL);
+            vec![
+                assign(lhs_cond, ne_i64(read(i), read(j))),
+                assign(rhs_cond, ne_i64(read(other_a), read(other_b))),
+                assign(
+                    cond,
+                    Rvalue::Binary {
+                        op: BinaryOp::Or,
+                        lhs: read(lhs_cond),
+                        rhs: read(rhs_cond),
+                        span: Span::new(0, 0),
+                    },
+                ),
+            ]
+        }
+        _ => vec![assign(cond, ne_i64(read(i), read(j)))],
+    };
+    let branch_cond = match variant {
+        "const_true" => {
+            entry_stmts.clear();
+            Operand::Const(Const::Bool(true))
+        }
+        "self_clobber_i" => read(i),
+        _ => read(cond),
+    };
+    let (then_bb, else_bb) = match variant {
+        "false_successor" => (BlockId(2), BlockId(1)),
+        "same_successor" => (BlockId(1), BlockId(1)),
+        _ => (BlockId(1), BlockId(2)),
+    };
+    builder.block(
+        entry_stmts,
+        Terminator::Branch {
+            cond: branch_cond,
+            then: then_bb,
+            else_: else_bb,
+        },
+    );
+    let mut take_stmts = vec![Statement::Take {
+        dest: t0,
+        place: pi.clone(),
+    }];
+    if variant == "assign_j_between" {
+        take_stmts.push(assign(j, Rvalue::Use(read(i))));
+    } else if variant == "store_j_between" {
+        take_stmts.push(Statement::Store {
+            place: first(j),
+            value: Operand::Const(Const::Int(1, Type::I64)),
+        });
+    }
+    take_stmts.extend([
+        Statement::Take {
+            dest: t1,
+            place: pj.clone(),
+        },
+        Statement::Store {
+            place: pi,
+            value: Operand::Move(t0),
+        },
+        Statement::Store {
+            place: pj,
+            value: Operand::Move(t1),
+        },
+        Statement::Release(xs),
+    ]);
+    builder.block(take_stmts, ret());
+    let (else_stmts, else_term) = if variant == "second_pred" {
+        (vec![], Terminator::Goto(BlockId(1)))
+    } else {
+        (vec![Statement::Release(xs)], ret())
+    };
+    builder.block(else_stmts, else_term);
+    builder.finish()
+}
+
+/// GIVEN two takes `xs[i]` and `xs[j]` in `bb1`, whose only predecessor `bb0` branches on `i != j`
+/// WHEN the function is certified
+/// THEN it is accepted
+#[test]
+fn takes_of_two_elements_behind_their_test_should_certify() {
+    let func = guarded_two_takes("valid");
+    assert_eq!(certify(&func), Ok(()));
+}
+
+/// GIVEN the guarded two-element take function changed in one way per row
+/// WHEN each mutated function is certified
+/// THEN every row is rejected with `Rule::Take`
+#[test]
+fn takes_of_two_elements_without_a_test_should_break_rule_6() {
+    let variants = [
+        "const_true",
+        "other_operands",
+        "false_successor",
+        "same_successor",
+        "assign_i_after",
+        "store_i_in_pred",
+        "store_cond_in_pred",
+        "self_clobber_i",
+        "assign_j_between",
+        "store_j_between",
+        "second_pred",
+        "or_with_other",
+        "reassign_cond",
+        "same_operand",
+        "entry_block_loop",
+    ];
+    for variant in variants {
+        let func = guarded_two_takes(variant);
+        let Err(err) = certify(&func) else {
+            panic!("row `{variant}` should fail");
+        };
+        assert_eq!(err.rule, Rule::Take, "row `{variant}`: {err:?}");
+    }
+}
+
+/// GIVEN `t0 = take a[i]`, `t1 = take xs[a[j]]`, and a later Rule 6 violation on `ys`
+/// WHEN the function is certified behind `i != j`
+/// THEN Rule 6 rejects `a` (the read of `a[j]` inside the second take's index), not `ys`
+#[test]
+fn take_index_read_behind_guard_should_break_rule_6() {
+    let mut builder = Builder::new("f");
+    let arr = builder.param("a", Type::array(Type::I64));
+    let xs = builder.param("xs", Type::array(Type::STRING));
+    let ys = builder.param("ys", Type::array(Type::STRING));
+    let idx_a = builder.param("i", Type::I64);
+    let idx_b = builder.param("j", Type::I64);
+    let cond = builder.local("cond", Type::BOOL);
+    let taken_a = builder.local("t0", Type::I64);
+    let taken_x = builder.local("t1", Type::STRING);
+    let taken_y0 = builder.local("t2", Type::STRING);
+    let taken_y1 = builder.local("t3", Type::STRING);
+    let taken_place = at_index(arr, read(idx_a));
+    let index_place = at_index(arr, read(idx_b));
+    let p_xs = at_index(xs, Operand::Read(index_place));
+    let other_slot = at_index(ys, Operand::Const(Const::Int(0, Type::I64)));
+    builder.block(
+        vec![assign(cond, ne_i64(read(idx_a), read(idx_b)))],
+        Terminator::Branch {
+            cond: read(cond),
+            then: BlockId(1),
+            else_: BlockId(2),
+        },
+    );
+    builder.block(
+        vec![
+            Statement::Take {
+                dest: taken_a,
+                place: taken_place.clone(),
+            },
+            Statement::Take {
+                dest: taken_x,
+                place: p_xs.clone(),
+            },
+            Statement::Take {
+                dest: taken_y0,
+                place: other_slot.clone(),
+            },
+            Statement::Take {
+                dest: taken_y1,
+                place: other_slot.clone(),
+            },
+            Statement::Store {
+                place: taken_place,
+                value: Operand::Read(whole(taken_a)),
+            },
+            Statement::Store {
+                place: p_xs,
+                value: Operand::Move(taken_x),
+            },
+            Statement::Store {
+                place: other_slot.clone(),
+                value: Operand::Move(taken_y0),
+            },
+            Statement::Store {
+                place: other_slot,
+                value: Operand::Move(taken_y1),
+            },
+            Statement::Release(arr),
+            Statement::Release(xs),
+            Statement::Release(ys),
+        ],
+        ret(),
+    );
+    builder.block(
+        vec![
+            Statement::Release(arr),
+            Statement::Release(xs),
+            Statement::Release(ys),
+        ],
+        ret(),
+    );
+    let Err(err) = certify(&builder.finish()) else {
+        panic!("index read of taken array should fail Rule 6");
+    };
+    assert_eq!(
+        err,
+        Violation {
+            block: BlockId(1),
+            local: arr,
+            rule: Rule::Take,
+        }
+    );
+}
+
+/// GIVEN `n` distinct roots each with two runtime-indexed takes behind one `And` chain of guards
+/// WHEN the certifier checks Rule 6 on the function
+/// THEN `TAKE_STEPS` grows linearly in `n`
+#[test]
+fn open_guarded_takes_should_scale_linearly() {
+    let steps = |count: usize| {
+        let mut builder = Builder::new("f");
+        let mut roots = Vec::with_capacity(count);
+        let mut pairs = Vec::with_capacity(count);
+        let mut entry = Vec::new();
+        let mut prev_cond: Option<LocalId> = None;
+        for num in 0..count {
+            roots.push(builder.param(&format!("r{num}"), Type::array(Type::STRING)));
+            let lhs = builder.param(&format!("i{num}"), Type::I64);
+            let rhs = builder.param(&format!("j{num}"), Type::I64);
+            pairs.push((lhs, rhs));
+        }
+        for (num, &(lhs, rhs)) in pairs.iter().enumerate() {
+            let cmp = builder.local(&format!("c{num}"), Type::BOOL);
+            entry.push(assign(cmp, ne_i64(read(lhs), read(rhs))));
+            prev_cond = Some(match prev_cond {
+                None => cmp,
+                Some(acc) => {
+                    let combined = builder.local(&format!("a{num}"), Type::BOOL);
+                    entry.push(assign(
+                        combined,
+                        Rvalue::Binary {
+                            op: BinaryOp::And,
+                            lhs: read(acc),
+                            rhs: read(cmp),
+                            span: Span::new(0, 0),
+                        },
+                    ));
+                    combined
+                }
+            });
+        }
+        let cond = prev_cond.expect("at least one guard");
+        builder.block(
+            entry,
+            Terminator::Branch {
+                cond: read(cond),
+                then: BlockId(1),
+                else_: BlockId(2),
+            },
+        );
+        let mut take_stmts = Vec::new();
+        let mut stores = Vec::new();
+        let mut else_releases = Vec::new();
+        for (&root, &(lhs, rhs)) in roots.iter().zip(&pairs) {
+            let p0 = at_index(root, read(lhs));
+            let p1 = at_index(root, read(rhs));
+            let t0 = builder.local("t0", Type::STRING);
+            let t1 = builder.local("t1", Type::STRING);
+            take_stmts.push(Statement::Take {
+                dest: t0,
+                place: p0.clone(),
+            });
+            take_stmts.push(Statement::Take {
+                dest: t1,
+                place: p1.clone(),
+            });
+            stores.push(Statement::Store {
+                place: p0,
+                value: Operand::Move(t0),
+            });
+            stores.push(Statement::Store {
+                place: p1,
+                value: Operand::Move(t1),
+            });
+            else_releases.push(Statement::Release(root));
+        }
+        take_stmts.extend(stores);
+        take_stmts.extend(roots.iter().copied().map(Statement::Release));
+        builder.block(take_stmts, ret());
+        builder.block(else_releases, ret());
+        let func = builder.finish();
+        crate::mir::certify::TAKE_STEPS.set(0);
+        assert_eq!(certify(&func), Ok(()));
+        crate::mir::certify::TAKE_STEPS.get()
+    };
+    assert_near_linear_at(16, steps);
+}
+
+/// Builds a two-dimensional index place `root[outer][inner]`.
+fn at_two_indexes(root: LocalId, outer: Operand, inner: Operand) -> Place {
+    Place {
+        projections: vec![
+            Projection::Index {
+                index: outer,
+                span: Span::new(0, 0),
+            },
+            Projection::Index {
+                index: inner,
+                span: Span::new(0, 0),
+            },
+        ],
+        ..whole(root)
+    }
+}
+
+/// GIVEN `n` 2D roots `g_m[i][k_m]` vs `g_m[j][l_m]` sharing one outer index pair `(i, j)`
+/// WHEN the certifier checks Rule 6 with `And` of `(i != j) || (k_m != l_m)`
+/// THEN `TAKE_STEPS` grows linearly in `n`
+#[test]
+fn shared_outer_index_2d_guarded_takes_should_scale_linearly() {
+    let steps = |count: usize| {
+        let mut builder = Builder::new("f");
+        let outer_a = builder.param("i", Type::I64);
+        let outer_b = builder.param("j", Type::I64);
+        let mut roots = Vec::with_capacity(count);
+        let mut inners = Vec::with_capacity(count);
+        let mut prev_cond: Option<LocalId> = None;
+        for num in 0..count {
+            roots.push(builder.param(&format!("g{num}"), Type::array(Type::array(Type::STRING))));
+            let inner_a = builder.param(&format!("k{num}"), Type::I64);
+            let inner_b = builder.param(&format!("l{num}"), Type::I64);
+            inners.push((inner_a, inner_b));
+        }
+        let outer_cmp = builder.local("outer", Type::BOOL);
+        let mut entry = vec![assign(outer_cmp, ne_i64(read(outer_a), read(outer_b)))];
+        for (num, &(inner_a, inner_b)) in inners.iter().enumerate() {
+            let inner_cmp = builder.local(&format!("ik{num}"), Type::BOOL);
+            let clause = builder.local(&format!("cl{num}"), Type::BOOL);
+            entry.push(assign(inner_cmp, ne_i64(read(inner_a), read(inner_b))));
+            entry.push(assign(
+                clause,
+                Rvalue::Binary {
+                    op: BinaryOp::Or,
+                    lhs: read(outer_cmp),
+                    rhs: read(inner_cmp),
+                    span: Span::new(0, 0),
+                },
+            ));
+            prev_cond = Some(match prev_cond {
+                None => clause,
+                Some(acc) => {
+                    let combined = builder.local(&format!("a{num}"), Type::BOOL);
+                    entry.push(assign(
+                        combined,
+                        Rvalue::Binary {
+                            op: BinaryOp::And,
+                            lhs: read(acc),
+                            rhs: read(clause),
+                            span: Span::new(0, 0),
+                        },
+                    ));
+                    combined
+                }
+            });
+        }
+        let cond = prev_cond.expect("at least one guard");
+        builder.block(
+            entry,
+            Terminator::Branch {
+                cond: read(cond),
+                then: BlockId(1),
+                else_: BlockId(2),
+            },
+        );
+        let mut take_stmts = Vec::new();
+        let mut stores = Vec::new();
+        let mut else_releases = Vec::new();
+        for (&root, &(inner_a, inner_b)) in roots.iter().zip(&inners) {
+            let p0 = at_two_indexes(root, read(outer_a), read(inner_a));
+            let p1 = at_two_indexes(root, read(outer_b), read(inner_b));
+            let t0 = builder.local("t0", Type::STRING);
+            let t1 = builder.local("t1", Type::STRING);
+            take_stmts.push(Statement::Take {
+                dest: t0,
+                place: p0.clone(),
+            });
+            take_stmts.push(Statement::Take {
+                dest: t1,
+                place: p1.clone(),
+            });
+            stores.push(Statement::Store {
+                place: p0,
+                value: Operand::Move(t0),
+            });
+            stores.push(Statement::Store {
+                place: p1,
+                value: Operand::Move(t1),
+            });
+            else_releases.push(Statement::Release(root));
+        }
+        take_stmts.extend(stores);
+        take_stmts.extend(roots.iter().copied().map(Statement::Release));
+        builder.block(take_stmts, ret());
+        builder.block(else_releases, ret());
+        let func = builder.finish();
+        crate::mir::certify::TAKE_STEPS.set(0);
+        assert_eq!(certify(&func), Ok(()));
+        crate::mir::certify::TAKE_STEPS.get()
+    };
+    assert_near_linear_at(16, steps);
+}
+
+fn logic_op(op: BinaryOp, lhs: LocalId, rhs: LocalId) -> Rvalue {
+    Rvalue::Binary {
+        op,
+        lhs: read(lhs),
+        rhs: read(rhs),
+        span: Span::new(0, 0),
+    }
+}
+
+/// GIVEN `n` `And` clauses sharing one growing `Or` chain in reverse order, plus non-`And` shared
+/// `Or` wrappers
+/// WHEN the certifier checks Rule 6 on takes guarded by the root pair
+/// THEN `certify` succeeds and `TAKE_STEPS` grows linearly in `n`
+#[test]
+fn shared_or_chain_guarded_takes_should_scale_linearly() {
+    let steps = |count: usize| {
+        let mut builder = Builder::new("f");
+        let root = builder.param("xs", Type::array(Type::STRING));
+        let idx_a = builder.param("i", Type::I64);
+        let idx_b = builder.param("j", Type::I64);
+        let mut extras = Vec::with_capacity(count);
+        for num in 0..count {
+            extras.push((
+                builder.param(&format!("p{num}"), Type::I64),
+                builder.param(&format!("q{num}"), Type::I64),
+            ));
+        }
+        let base = builder.local("o0", Type::BOOL);
+        let mut entry = vec![assign(base, ne_i64(read(idx_a), read(idx_b)))];
+        let mut chain = vec![base];
+        for (num, &(lhs, rhs)) in extras.iter().enumerate() {
+            let cmp = builder.local(&format!("c{num}"), Type::BOOL);
+            let or_node = builder.local(&format!("o{}", num + 1), Type::BOOL);
+            let prev = *chain.last().expect("chain starts with base");
+            entry.push(assign(cmp, ne_i64(read(lhs), read(rhs))));
+            entry.push(assign(or_node, logic_op(BinaryOp::Or, prev, cmp)));
+            chain.push(or_node);
+        }
+        // Build `And` in reverse order (`o_m && ... && o_0`) and include non-`And` wrappers over
+        // the shared `Or` chain to stress both `seen_and` and cross-clause `visited_or`.
+        let mut clauses: Vec<LocalId> = chain.iter().copied().rev().collect();
+        for (num, &shared) in chain[1..].iter().rev().enumerate() {
+            let wrap_cmp = builder.local(&format!("w{num}"), Type::BOOL);
+            let wrap = builder.local(&format!("x{num}"), Type::BOOL);
+            let (lhs, rhs) = extras[num];
+            entry.push(assign(wrap_cmp, ne_i64(read(lhs), read(rhs))));
+            entry.push(assign(wrap, logic_op(BinaryOp::Or, shared, wrap_cmp)));
+            clauses.insert(0, wrap);
+        }
+        let mut prev_cond = clauses[0];
+        for (num, &clause) in clauses.iter().enumerate().skip(1) {
+            let combined = builder.local(&format!("a{num}"), Type::BOOL);
+            entry.push(assign(combined, logic_op(BinaryOp::And, prev_cond, clause)));
+            prev_cond = combined;
+        }
+        builder.block(
+            entry,
+            Terminator::Branch {
+                cond: read(prev_cond),
+                then: BlockId(1),
+                else_: BlockId(2),
+            },
+        );
+        let (p0, p1) = (at_index(root, read(idx_a)), at_index(root, read(idx_b)));
+        let (t0, t1) = (
+            builder.local("t0", Type::STRING),
+            builder.local("t1", Type::STRING),
+        );
+        let take_block = vec![
+            Statement::Take {
+                dest: t0,
+                place: p0.clone(),
+            },
+            Statement::Take {
+                dest: t1,
+                place: p1.clone(),
+            },
+            Statement::Store {
+                place: p0,
+                value: Operand::Move(t0),
+            },
+            Statement::Store {
+                place: p1,
+                value: Operand::Move(t1),
+            },
+            Statement::Release(root),
+        ];
+        builder.block(take_block, ret());
+        builder.block(vec![Statement::Release(root)], ret());
+        let func = builder.finish();
+        crate::mir::certify::TAKE_STEPS.set(0);
+        assert_eq!(certify(&func), Ok(()));
+        crate::mir::certify::TAKE_STEPS.get()
+    };
+    assert_near_linear_at(16, steps);
+}
+
+/// GIVEN `n` roots `g_m[i]`/`g_m[j]` guarded by one `Or` chain of `n` duplicate `i != j` leaves
+/// WHEN the certifier checks Rule 6 on the function
+/// THEN `certify` succeeds and `TAKE_STEPS` grows linearly in `n`
+#[test]
+fn duplicate_or_leaves_guarded_takes_should_scale_linearly() {
+    let steps = |count: usize| {
+        let mut builder = Builder::new("f");
+        let idx_a = builder.param("i", Type::I64);
+        let idx_b = builder.param("j", Type::I64);
+        let mut roots = Vec::with_capacity(count);
+        for num in 0..count {
+            roots.push(builder.param(&format!("g{num}"), Type::array(Type::STRING)));
+        }
+        let mut entry = Vec::new();
+        let mut prev: Option<LocalId> = None;
+        for num in 0..count {
+            let cmp = builder.local(&format!("c{num}"), Type::BOOL);
+            entry.push(assign(cmp, ne_i64(read(idx_a), read(idx_b))));
+            prev = Some(match prev {
+                None => cmp,
+                Some(acc) => {
+                    let or_node = builder.local(&format!("o{num}"), Type::BOOL);
+                    entry.push(assign(or_node, logic_op(BinaryOp::Or, acc, cmp)));
+                    or_node
+                }
+            });
+        }
+        let cond = prev.expect("at least one leaf");
+        builder.block(
+            entry,
+            Terminator::Branch {
+                cond: read(cond),
+                then: BlockId(1),
+                else_: BlockId(2),
+            },
+        );
+        let mut body = Vec::new();
+        let mut else_releases = Vec::new();
+        for &root in &roots {
+            let p0 = at_index(root, read(idx_a));
+            let p1 = at_index(root, read(idx_b));
+            let (t0, t1) = (
+                builder.local("t0", Type::STRING),
+                builder.local("t1", Type::STRING),
+            );
+            body.push(Statement::Take {
+                dest: t0,
+                place: p0.clone(),
+            });
+            body.push(Statement::Take {
+                dest: t1,
+                place: p1.clone(),
+            });
+            body.push(Statement::Store {
+                place: p0,
+                value: Operand::Move(t0),
+            });
+            body.push(Statement::Store {
+                place: p1,
+                value: Operand::Move(t1),
+            });
+            else_releases.push(Statement::Release(root));
+        }
+        body.extend(roots.iter().copied().map(Statement::Release));
+        builder.block(body, ret());
+        builder.block(else_releases, ret());
+        let func = builder.finish();
+        crate::mir::certify::TAKE_STEPS.set(0);
+        assert_eq!(certify(&func), Ok(()));
+        crate::mir::certify::TAKE_STEPS.get()
+    };
+    assert_near_linear_at(16, steps);
+}
+
+/// GIVEN `n` duplicate `And` clauses `c_m = (i != j)` where block `B` overwrites `c_m` after
+/// root `m`'s takes
+/// WHEN the certifier checks Rule 6 on the function
+/// THEN `certify` succeeds and `TAKE_STEPS` grows linearly in `n`
+#[test]
+fn killed_duplicate_and_clauses_should_scale_linearly() {
+    let steps = |count: usize| {
+        let mut builder = Builder::new("f");
+        let idx_a = builder.param("i", Type::I64);
+        let idx_b = builder.param("j", Type::I64);
+        let mut roots = Vec::with_capacity(count);
+        for num in 0..count {
+            roots.push(builder.param(&format!("g{num}"), Type::array(Type::STRING)));
+        }
+        let mut entry = Vec::new();
+        let mut clauses = Vec::with_capacity(count);
+        let mut prev: Option<LocalId> = None;
+        for num in 0..count {
+            let cmp = builder.local(&format!("c{num}"), Type::BOOL);
+            entry.push(assign(cmp, ne_i64(read(idx_a), read(idx_b))));
+            clauses.push(cmp);
+            prev = Some(match prev {
+                None => cmp,
+                Some(acc) => {
+                    let and_node = builder.local(&format!("a{num}"), Type::BOOL);
+                    entry.push(assign(and_node, logic_op(BinaryOp::And, acc, cmp)));
+                    and_node
+                }
+            });
+        }
+        let cond = prev.expect("at least one clause");
+        builder.block(
+            entry,
+            Terminator::Branch {
+                cond: read(cond),
+                then: BlockId(1),
+                else_: BlockId(2),
+            },
+        );
+        let mut body = Vec::new();
+        let mut else_releases = Vec::new();
+        for (&root, &clause) in roots.iter().zip(&clauses) {
+            let p0 = at_index(root, read(idx_a));
+            let p1 = at_index(root, read(idx_b));
+            let (t0, t1) = (
+                builder.local("t0", Type::STRING),
+                builder.local("t1", Type::STRING),
+            );
+            body.push(Statement::Take {
+                dest: t0,
+                place: p0.clone(),
+            });
+            body.push(Statement::Take {
+                dest: t1,
+                place: p1.clone(),
+            });
+            body.push(Statement::Store {
+                place: p0,
+                value: Operand::Move(t0),
+            });
+            body.push(Statement::Store {
+                place: p1,
+                value: Operand::Move(t1),
+            });
+            body.push(assign(
+                clause,
+                Rvalue::Use(Operand::Const(Const::Bool(false))),
+            ));
+            else_releases.push(Statement::Release(root));
+        }
+        body.extend(roots.iter().copied().map(Statement::Release));
+        builder.block(body, ret());
+        builder.block(else_releases, ret());
+        let func = builder.finish();
+        crate::mir::certify::TAKE_STEPS.set(0);
+        assert_eq!(certify(&func), Ok(()));
+        crate::mir::certify::TAKE_STEPS.get()
+    };
+    assert_near_linear_at(16, steps);
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "table of proof cases through `Some`")]
+fn store_and_take_through_some_should_require_a_presence_test() {
+    let rows: [Optionals; 5] = [
+        (
+            "store without test",
+            |b, xs, rhs| {
+                let stmts = vec![Statement::Store {
+                    place: some(xs),
+                    value: Operand::Const(Const::Int(1, Type::I64)),
+                }];
+                b.block(released(stmts, &[xs, rhs]), ret());
+            },
+            Some(0),
+        ),
+        (
+            "store with test",
+            |b, xs, rhs| {
+                b.block(vec![], test(whole(xs), 1, 2));
+                let stmts = vec![Statement::Store {
+                    place: some(xs),
+                    value: Operand::Const(Const::Int(1, Type::I64)),
+                }];
+                b.block(released(stmts, &[xs, rhs]), ret());
+                b.block(released(vec![], &[xs, rhs]), ret());
+            },
+            None,
+        ),
+        (
+            "take without test",
+            |b, xs, rhs| {
+                let old = b.local("old", Type::STRING);
+                b.block(
+                    vec![Statement::Take {
+                        dest: old,
+                        place: some(xs),
+                    }],
+                    Terminator::Goto(BlockId(1)),
+                );
+                b.block(vec![], test(whole(xs), 2, 3));
+                let stmts = vec![Statement::Store {
+                    place: some(xs),
+                    value: Operand::Move(old),
+                }];
+                b.block(released(stmts, &[xs, rhs]), ret());
+                b.block(released(vec![Statement::Release(old)], &[xs, rhs]), ret());
+            },
+            Some(0),
+        ),
+        (
+            "take, release old, concat, and store with test",
+            |b, xs, rhs| {
+                let old = b.local("old", Type::STRING);
+                let copy = b.local("copy", Type::STRING);
+                let joined = b.local("joined", Type::STRING);
+                b.block(vec![], test(whole(xs), 1, 2));
+                let stmts = vec![
+                    assign(copy, Rvalue::Copy(some(xs))),
+                    Statement::Take {
+                        dest: old,
+                        place: some(xs),
+                    },
+                    Statement::Release(old),
+                    assign(
+                        joined,
+                        Rvalue::Concat {
+                            lhs: Operand::Move(copy),
+                            rhs: Operand::Move(rhs),
+                        },
+                    ),
+                    Statement::Store {
+                        place: some(xs),
+                        value: Operand::Move(joined),
+                    },
+                ];
+                b.block(released(stmts, &[xs]), ret());
+                b.block(released(vec![], &[xs, rhs]), ret());
+            },
+            None,
+        ),
+        (
+            "unmatched release before store fails proof",
+            |b, xs, rhs| {
+                b.block(vec![], test(whole(xs), 1, 2));
+                let stmts = vec![
+                    Statement::Release(rhs),
+                    Statement::Store {
+                        place: some(xs),
+                        value: Operand::Const(Const::Int(1, Type::I64)),
+                    },
+                ];
+                b.block(released(stmts, &[xs]), ret());
+                b.block(released(vec![], &[xs, rhs]), ret());
+            },
+            Some(1),
+        ),
+    ];
+    for (label, build, unproved) in rows {
+        let mut b = Builder::new("f");
+        let ty = if label.contains("take") {
+            Type::optional(Type::STRING)
+        } else {
+            Type::optional(Type::I64)
+        };
+        let xs = b.param("xs", ty);
+        let rhs = b.param("rhs", Type::STRING);
+        build(&mut b, xs, rhs);
+        certifies_or_leaves_unproved(&b.finish(), xs, unproved, label);
+    }
+}
+
+#[test]
+fn restores_proved_take_should_accept_take_call_out_store_and_reject_release_or_overlap() {
+    let xs_id = LocalId(0);
+    let valid_fn = || {
+        let mut b = Builder::new("f");
+        let xs = b.param("xs", Type::optional(Type::STRING));
+        let taken = b.local("taken", Type::STRING);
+        let trimmed = b.local("trimmed", Type::STRING);
+        b.block(vec![], test(whole(xs), 1, 2));
+        b.block(
+            vec![
+                Statement::Take {
+                    dest: taken,
+                    place: some(xs),
+                },
+                call(vec![Operand::Move(taken)], vec![false]),
+                assign(taken, Rvalue::Out { index: 0 }),
+                assign(trimmed, Rvalue::Trim(Operand::Move(taken))),
+                Statement::Store {
+                    place: some(xs),
+                    value: Operand::Move(trimmed),
+                },
+                Statement::Release(xs),
+            ],
+            ret(),
+        );
+        b.block(vec![Statement::Release(xs)], ret());
+        b.finish()
+    };
+    assert_eq!(certify(&valid_fn()), Ok(()));
+
+    let released_between = || {
+        let mut b = Builder::new("f");
+        let xs = b.param("xs", Type::optional(Type::STRING));
+        let taken = b.local("taken", Type::STRING);
+        b.block(vec![], test(whole(xs), 1, 2));
+        b.block(
+            vec![
+                Statement::Take {
+                    dest: taken,
+                    place: some(xs),
+                },
+                Statement::Release(xs),
+                Statement::Store {
+                    place: some(xs),
+                    value: Operand::Move(taken),
+                },
+            ],
+            ret(),
+        );
+        b.block(vec![Statement::Release(xs)], ret());
+        b.finish()
+    };
+    assert_eq!(
+        certify(&released_between()),
+        Err(Violation {
+            block: BlockId(1),
+            local: xs_id,
+            rule: Rule::Unproved,
+        })
+    );
+
+    let overlap_take = || {
+        let mut b = Builder::new("f");
+        let xs = b.param("xs", Type::optional(Type::STRING));
+        let taken = b.local("taken", Type::STRING);
+        let taken2 = b.local("taken2", Type::STRING);
+        b.block(vec![], test(whole(xs), 1, 2));
+        b.block(
+            vec![
+                Statement::Take {
+                    dest: taken,
+                    place: some(xs),
+                },
+                Statement::Take {
+                    dest: taken2,
+                    place: whole(xs),
+                },
+                Statement::Store {
+                    place: some(xs),
+                    value: Operand::Move(taken),
+                },
+                Statement::Release(taken2),
+            ],
+            ret(),
+        );
+        b.block(vec![Statement::Release(xs)], ret());
+        b.finish()
+    };
+    rejects(&overlap_take(), 1, xs_id, Rule::Unproved);
+}
+
+#[test]
+fn proved_should_keep_proofs_across_trim_and_check_copy_and_read() {
+    let mut trim_ok = Builder::new("f");
+    let xs = trim_ok.param("xs", Type::optional(Type::STRING));
+    let other = trim_ok.param("other", Type::STRING);
+    let trimmed = trim_ok.local("trimmed", Type::STRING);
+    let out = trim_ok.local("out", Type::STRING);
+    trim_ok.block(vec![], test(whole(xs), 1, 2));
+    trim_ok.block(
+        vec![
+            assign(trimmed, Rvalue::Trim(Operand::Move(other))),
+            assign(out, Rvalue::Copy(some(xs))),
+            Statement::Release(trimmed),
+            Statement::Release(out),
+            Statement::Release(xs),
+        ],
+        ret(),
+    );
+    trim_ok.block(
+        vec![Statement::Release(other), Statement::Release(xs)],
+        ret(),
+    );
+    assert_eq!(certify(&trim_ok.finish()), Ok(()));
+
+    let mut unproved_copy = Builder::new("f");
+    let xs = unproved_copy.param("xs", Type::optional(Type::STRING));
+    let out = unproved_copy.local("out", Type::STRING);
+    unproved_copy.block(
+        vec![
+            assign(out, Rvalue::Copy(some(xs))),
+            Statement::Release(out),
+            Statement::Release(xs),
+        ],
+        ret(),
+    );
+    rejects(&unproved_copy.finish(), 0, xs, Rule::Unproved);
+
+    let mut unproved_read = Builder::new("f");
+    let xs = unproved_read.param("xs", Type::optional(Type::I64));
+    let out = unproved_read.local("out", Type::I64);
+    unproved_read.block(
+        vec![assign(out, Rvalue::Use(Operand::Read(some(xs))))],
+        ret(),
+    );
+    rejects(&unproved_read.finish(), 0, xs, Rule::Unproved);
+}
+
+/// GIVEN an outer boxed optional tested before one or more inner `TestPresent` blocks
+/// WHEN `MakeUnique` targets the outer `Some` projection
+/// THEN empty single-entry inner test blocks pass, and non-empty, self-none, and merge
+/// predecessors fail with `Rule::Unproved`
+#[test]
+#[expect(clippy::too_many_lines, reason = "table of outer-some proof cases")]
+fn make_unique_through_boxed_some_should_skip_empty_inner_test_blocks() {
+    let inner_place = |root: LocalId| Place {
+        projections: vec![Projection::Some, Projection::StructField { index: 0 }],
+        ..whole(root)
+    };
+    let deeper_place = |root: LocalId| Place {
+        projections: vec![
+            Projection::Some,
+            Projection::StructField { index: 0 },
+            Projection::Some,
+            Projection::StructField { index: 0 },
+        ],
+        ..whole(root)
+    };
+    let test_both = |place: Place, some_bb: usize, none_bb: usize| Terminator::TestPresent {
+        place,
+        some: BlockId(some_bb),
+        none: BlockId(none_bb),
+    };
+    let done = |root: LocalId| (vec![Statement::Release(root)], ret());
+
+    // Positive: one empty single-entry inner TestPresent block.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], test_both(whole(root), 1, 3));
+        b.block(vec![], test_both(inner_place(root), 2, 3));
+        b.block(
+            vec![make_unique(some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(done(root).0, done(root).1);
+        assert_eq!(certify(&b.finish()), Ok(()));
+    }
+
+    // Positive: two empty single-entry inner TestPresent blocks.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], test_both(whole(root), 1, 4));
+        b.block(vec![], test_both(inner_place(root), 2, 4));
+        b.block(vec![], test_both(deeper_place(root), 3, 4));
+        b.block(
+            vec![make_unique(some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(done(root).0, done(root).1);
+        assert_eq!(certify(&b.finish()), Ok(()));
+    }
+
+    // Positive: matching outer TestPresent block has non-empty statements.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        let tmp = b.local("tmp", Type::STRING);
+        b.block(
+            vec![literal(tmp), Statement::Release(tmp)],
+            test_both(whole(root), 1, 3),
+        );
+        b.block(vec![], test_both(inner_place(root), 2, 3));
+        b.block(
+            vec![make_unique(some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(done(root).0, done(root).1);
+        assert_eq!(certify(&b.finish()), Ok(()));
+    }
+
+    // Negative: intervening inner TestPresent block is non-empty.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        let tmp = b.local("tmp", Type::STRING);
+        b.block(vec![], test_both(whole(root), 1, 3));
+        b.block(
+            vec![literal(tmp), Statement::Release(tmp)],
+            test_both(inner_place(root), 2, 3),
+        );
+        b.block(
+            vec![make_unique(some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(done(root).0, done(root).1);
+        rejects(&b.finish(), 2, root, Rule::Unproved);
+    }
+
+    // Negative: inner TestPresent takes its `none` edge to the write block.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], test_both(whole(root), 1, 3));
+        b.block(vec![], test_both(inner_place(root), 3, 2));
+        b.block(
+            vec![make_unique(some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(done(root).0, done(root).1);
+        rejects(&b.finish(), 2, root, Rule::Unproved);
+    }
+
+    // Negative: matching outer TestPresent has `some == none == block`.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], test_both(whole(root), 1, 1));
+        b.block(
+            vec![make_unique(some(root)), Statement::Release(root)],
+            ret(),
+        );
+        rejects(&b.finish(), 1, root, Rule::Unproved);
+    }
+
+    // Negative: multi-entry merge block before MakeUnique.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], test_both(whole(root), 1, 2));
+        b.block(vec![], test_both(inner_place(root), 3, 4));
+        b.block(vec![], test_both(inner_place(root), 3, 4));
+        b.block(
+            vec![make_unique(some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(done(root).0, done(root).1);
+        rejects(&b.finish(), 3, root, Rule::Unproved);
+    }
+}
+
+/// GIVEN a `TestPresentChain` covering outer optionals followed by an inner `TestPresent`
+/// WHEN a write targets the inner `Some` projection
+/// THEN the certifier accepts the write because the chain proves every outer `Some`
+#[test]
+fn test_present_chain_before_inner_test_present_should_prove_outer_some() {
+    let mut b = Builder::new("f");
+    let root = b.param("root", Type::optional(Type::STRING));
+    let chain_place = Place {
+        projections: vec![Projection::Some, Projection::StructField { index: 0 }],
+        ..whole(root)
+    };
+    let inner_place = Place {
+        projections: vec![
+            Projection::Some,
+            Projection::StructField { index: 0 },
+            Projection::Some,
+            Projection::StructField { index: 0 },
+        ],
+        ..whole(root)
+    };
+    let write_place = Place {
+        projections: vec![
+            Projection::Some,
+            Projection::StructField { index: 0 },
+            Projection::Some,
+            Projection::StructField { index: 0 },
+            Projection::Some,
+        ],
+        ..whole(root)
+    };
+    b.block(
+        vec![],
+        Terminator::TestPresentChain {
+            place: chain_place,
+            some: BlockId(1),
+            none: BlockId(3),
+        },
+    );
+    b.block(
+        vec![],
+        Terminator::TestPresent {
+            place: inner_place,
+            some: BlockId(2),
+            none: BlockId(3),
+        },
+    );
+    b.block(
+        vec![make_unique(write_place), Statement::Release(root)],
+        ret(),
+    );
+    b.block(vec![Statement::Release(root)], ret());
+    assert_eq!(certify(&b.finish()), Ok(()));
+}
+
+/// GIVEN `TestPresentChain` terminators in positive and negative configurations
+/// WHEN the certifier checks writes through `Some`
+/// THEN exact matches, shorter prefixes, and empty chain skips pass, and invalid chains fail
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of TestPresentChain proof cases"
+)]
+fn test_present_chain_should_enforce_prefix_and_edge_rules() {
+    let field_some = |root: LocalId| Place {
+        projections: vec![Projection::Some, Projection::StructField { index: 0 }],
+        ..whole(root)
+    };
+    let field_some_some = |root: LocalId| Place {
+        projections: vec![
+            Projection::Some,
+            Projection::StructField { index: 0 },
+            Projection::Some,
+        ],
+        ..whole(root)
+    };
+    let deep_field = |root: LocalId| Place {
+        projections: vec![
+            Projection::Some,
+            Projection::StructField { index: 0 },
+            Projection::Some,
+            Projection::StructField { index: 0 },
+        ],
+        ..whole(root)
+    };
+    let chain = |place: Place, some_bb: usize, none_bb: usize| Terminator::TestPresentChain {
+        place,
+        some: BlockId(some_bb),
+        none: BlockId(none_bb),
+    };
+
+    // Positive: exact match on chain's final optional slot.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], chain(field_some(root), 1, 2));
+        b.block(
+            vec![make_unique(field_some_some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(vec![Statement::Release(root)], ret());
+        assert_eq!(certify(&b.finish()), Ok(()));
+    }
+
+    // Positive: shorter MakeUnique prefix ending before an interior `Projection::Some`.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], chain(deep_field(root), 1, 2));
+        b.block(
+            vec![make_unique(field_some_some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(vec![Statement::Release(root)], ret());
+        assert_eq!(certify(&b.finish()), Ok(()));
+    }
+
+    // Positive: empty single-entry intervening `TestPresentChain` is skipped for outer `Some`.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        let other = b.param("other", Type::optional(Type::STRING));
+        b.block(
+            vec![],
+            Terminator::TestPresent {
+                place: whole(root),
+                some: BlockId(1),
+                none: BlockId(3),
+            },
+        );
+        b.block(vec![], chain(deep_field(other), 2, 3));
+        b.block(
+            vec![
+                make_unique(some(root)),
+                Statement::Release(root),
+                Statement::Release(other),
+            ],
+            ret(),
+        );
+        b.block(
+            vec![Statement::Release(root), Statement::Release(other)],
+            ret(),
+        );
+        assert_eq!(certify(&b.finish()), Ok(()));
+    }
+
+    // Negative: `place.projections[k]` is not `Projection::Some`.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        let non_some = Place {
+            projections: vec![
+                Projection::Some,
+                Projection::StructField { index: 0 },
+                Projection::StructField { index: 1 },
+            ],
+            ..whole(root)
+        };
+        b.block(vec![], chain(non_some, 1, 2));
+        b.block(
+            vec![make_unique(field_some_some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(vec![Statement::Release(root)], ret());
+        rejects(&b.finish(), 1, root, Rule::Unproved);
+    }
+
+    // Negative: wrong local.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        let other = b.param("other", Type::optional(Type::STRING));
+        b.block(vec![], chain(field_some(other), 1, 2));
+        b.block(
+            vec![
+                make_unique(field_some_some(root)),
+                Statement::Release(root),
+                Statement::Release(other),
+            ],
+            ret(),
+        );
+        b.block(
+            vec![Statement::Release(root), Statement::Release(other)],
+            ret(),
+        );
+        rejects(&b.finish(), 1, root, Rule::Unproved);
+    }
+
+    // Negative: wrong prefix projection.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        let wrong = Place {
+            projections: vec![Projection::Some, Projection::StructField { index: 1 }],
+            ..whole(root)
+        };
+        b.block(vec![], chain(wrong, 1, 2));
+        b.block(
+            vec![make_unique(field_some_some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(vec![Statement::Release(root)], ret());
+        rejects(&b.finish(), 1, root, Rule::Unproved);
+    }
+
+    // Negative: `none` edge jumps to the write block.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], chain(field_some(root), 2, 1));
+        b.block(
+            vec![make_unique(field_some_some(root)), Statement::Release(root)],
+            ret(),
+        );
+        b.block(vec![Statement::Release(root)], ret());
+        rejects(&b.finish(), 1, root, Rule::Unproved);
+    }
+
+    // Negative: `some == none` jumps to the write block.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        b.block(vec![], chain(field_some(root), 1, 1));
+        b.block(
+            vec![make_unique(field_some_some(root)), Statement::Release(root)],
+            ret(),
+        );
+        rejects(&b.finish(), 1, root, Rule::Unproved);
+    }
+
+    // Negative: non-empty intervening `TestPresentChain` stops backward skip.
+    {
+        let mut b = Builder::new("f");
+        let root = b.param("root", Type::optional(Type::STRING));
+        let other = b.param("other", Type::optional(Type::STRING));
+        let tmp = b.local("tmp", Type::STRING);
+        b.block(
+            vec![],
+            Terminator::TestPresent {
+                place: whole(root),
+                some: BlockId(1),
+                none: BlockId(3),
+            },
+        );
+        b.block(
+            vec![literal(tmp), Statement::Release(tmp)],
+            chain(deep_field(other), 2, 3),
+        );
+        b.block(
+            vec![
+                make_unique(some(root)),
+                Statement::Release(root),
+                Statement::Release(other),
+            ],
+            ret(),
+        );
+        b.block(
+            vec![Statement::Release(root), Statement::Release(other)],
+            ret(),
+        );
+        rejects(&b.finish(), 2, root, Rule::Unproved);
+    }
+}
+
+/// GIVEN a `Branch` guard `i != j` followed by an empty `TestPresentChain` block
+/// WHEN two overlapping `Take` statements run on `xs[i]` and `xs[j]`
+/// THEN Rule 6 walks past the empty chain block and accepts the takes
+#[test]
+fn take_guard_should_walk_past_empty_test_present_chain() {
+    let mut b = Builder::new("f");
+    let xs = b.param("xs", Type::array(Type::STRING));
+    let i = b.param("i", Type::I64);
+    let j = b.param("j", Type::I64);
+    let opt = b.param("opt", Type::optional(Type::STRING));
+    let cond = b.local("cond", Type::BOOL);
+    let t0 = b.local("t0", Type::STRING);
+    let t1 = b.local("t1", Type::STRING);
+    let pi = at_index(xs, read(i));
+    let pj = at_index(xs, read(j));
+    let chain_place = Place {
+        projections: vec![Projection::Some, Projection::StructField { index: 0 }],
+        ..whole(opt)
+    };
+    b.block(
+        vec![assign(cond, ne_i64(read(i), read(j)))],
+        Terminator::Branch {
+            cond: read(cond),
+            then: BlockId(1),
+            else_: BlockId(3),
+        },
+    );
+    b.block(
+        vec![],
+        Terminator::TestPresentChain {
+            place: chain_place,
+            some: BlockId(2),
+            none: BlockId(3),
+        },
+    );
+    b.block(
+        vec![
+            Statement::Take {
+                dest: t0,
+                place: pi.clone(),
+            },
+            Statement::Take {
+                dest: t1,
+                place: pj.clone(),
+            },
+            Statement::Store {
+                place: pi,
+                value: Operand::Move(t0),
+            },
+            Statement::Store {
+                place: pj,
+                value: Operand::Move(t1),
+            },
+            Statement::Release(opt),
+            Statement::Release(xs),
+        ],
+        ret(),
+    );
+    b.block(vec![Statement::Release(opt), Statement::Release(xs)], ret());
     assert_eq!(certify(&b.finish()), Ok(()));
 }

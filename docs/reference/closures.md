@@ -57,8 +57,8 @@ fn main() {
 - A function value has no `==`. `f == g` is an error.
 
 ```sisu pending
-class Button {
-    mut on_click: (() -> unit)?
+struct Button {
+    on_click: (() -> unit)?
 }
 
 enum Command {
@@ -92,7 +92,7 @@ fn twice(f: () -> unit) {
     f()
 }
 
-class Button {
+struct Button {
     on_click: () -> unit
 }
 
@@ -159,30 +159,20 @@ fn main() {
 A closure uses the names around it: each local, parameter and `self` that its body names. It captures them by value. The closure gets a copy when the program creates the closure.
 
 ```sisu pending
-class Counter {
-    mut count: i64
-}
-
 fn main() {
     let mut n = 1
     let show = () => n
     n = 5
     print(show())                      // 1
     print(n)                           // 5
-    let c = Counter(count: 0)
-    let bump = () => c.count += 1
-    bump()
-    bump()
-    print(c.count)                     // 2
 }
 ```
 
 **Rules**
 
-- A closure keeps the value that a `let mut` binding had when the closure was made. A later change to the binding does not reach the closure, unless the closure shares the binding with `[mut name]` (below).
-- A captured array or string is copied as any binding of it is ([Values and memory](values.md#copied-and-shared)).
-- A closure that captures an object shares the object. It can write the `mut` fields of the object.
-- An assignment to a plain captured name is an error, also when the name is a `let mut`. The closure cannot change it.
+- A closure keeps the value that a `let mut` binding had when the closure was made. A later change to the binding does not reach the closure.
+- A captured array, string or struct is copied as any binding of it is ([Values and memory](values.md#copied-and-shared)).
+- An assignment to a captured name is an error, also when the name is a `let mut`. The closure cannot change it.
 
 ```sisu pending
 fn main() {
@@ -193,69 +183,7 @@ fn main() {
 }
 ```
 
-To keep a value that changes, return the new value from the closure, or share the variable with a *mutable capture*. `[mut name]` before the parameters shares a `let mut` local with the closure. A change that the closure makes is seen by the function, and a change that the function makes is seen by the closure:
-
-```sisu pending
-fn main() {
-    let mut total = 0
-    let add = [mut total] (x: i64) => total += x
-    add(2)
-    add(3)
-    print(total)                       // 5
-}
-```
-
-The shared variable lives in a counted cell on the heap. Other code can reach it through the closure, so the compiler treats it as a field of an object. A `mut self` method written in Sisu cannot be called on it. An assignment, `+=` and `push` still work.
-
-## Weak captures
-
-A closure that captures an object keeps the object alive. When the object also holds the closure, as in a field, the two never get freed ([Cycles](values.md#cycles)). The example below makes such a cycle.
-
-```sisu pending
-class Button {
-    mut on_click: (() -> unit)?
-}
-
-class Counter {
-    mut count: i64
-    button: Button
-
-    fn wire(self) {
-        self.button.on_click = () => self.increment()
-    }
-
-    fn increment(self) {
-        self.count += 1
-    }
-}
-
-fn main() {
-    let c = Counter(count: 0, button: Button(on_click: None))
-    c.wire()
-}
-```
-
-A *weak capture* does not keep the object alive. The way to write a weak capture is not final, so this page shows none.
-
-**Which names**
-
-- A name can be captured weakly when its type conforms to `AnyObject`, or is an optional of such a type.
-- A class and a class-only interface value conform ([Bounds](generics.md#bounds), [Interface values](generics.md#interface-values)).
-- Any other weak capture is an error.
-
-**Inside the closure**
-
-- A name that is captured weakly is an optional.
-- Read it with `?.`, `??` and `if let`, as a [weak field](values.md#weak-fields).
-- When the object is gone, the closure still runs. A call such as `self?.increment()` then does nothing.
-
-**Cycles**
-
-- A closure can capture an object `x` strongly, and the program can store the closure in a place that starts at `x`, such as `x.button.on_click`. Then the object keeps itself alive, and the program builds with a warning.
-- To fix it, capture `x` weakly.
-- A store is an assignment or a `push`, as in `self.handlers.push(() => self.go())`. The closure can be anywhere in the stored value, for example in a constructor, an array literal or an enum value.
-- A closure inside the body of another closure does not count.
-- A closure that a call passes on, or that another object stores, can still make a cycle with no warning.
+To keep a value that changes, pass the state as a `mut` parameter or return the new value from the closure.
 
 ## Iterators
 
@@ -288,7 +216,6 @@ An *iterable* is a value that can make an iterator. The interface `Iterable` has
 - `for x in e` with an array or a range works as [`for`](statements.md#for) tells.
 - For any other `e`, the type of `e` must conform to `Iterable`. The loop calls `e.iter()` once, then `next()` until the result is `None`.
 - A `for` loop copies an iterator that is a value. After a `break`, the variable that held the iterator is where it was, and a second `for` over it starts again.
-- An iterator that is an object is shared, so the loop advances it. A second `for` over it continues where the first stopped.
 - To continue where a loop stopped, call `next` in a `while let`.
 
 ## Iterator methods

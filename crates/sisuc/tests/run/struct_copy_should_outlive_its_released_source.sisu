@@ -2,7 +2,7 @@
 // WHEN a copy goes to a binding of the outer scope, and the original is released at the end of
 // its own scope
 // THEN the copy prints each field after that release: the copy holds its own counts
-class C { n: i64 }
+struct C { n: i64 }
 enum E {
     A(s: string)
     B

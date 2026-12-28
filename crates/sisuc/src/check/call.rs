@@ -8,10 +8,10 @@ use super::expr::{fits, no_member, option_written, path, postfix};
 use super::extend::method_holder;
 use super::generic::{Declarer, GenericSig, Site, mark, mismatched, written_args};
 use super::interface::{Bounds, LangPath};
-use super::member::{FieldOwner, Found};
+use super::member::{FieldOwner, Found, SafeMethod};
 use super::mut_args::{Callee, MutParts, MutSite, site_of};
 use super::names::{self, ItemId, Position, Resolved};
-use super::place::{Change, CheckedPlace, first_safe, try_unread};
+use super::place::{Change, CheckedPlace, Guard, place_root, try_unread};
 use super::prelude::PRELUDE;
 use super::reports::Reported;
 use super::unused_names::Used;
@@ -30,6 +30,10 @@ use crate::lang::{self, Dispatch};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
+
+/// Result of checking a `mut self` call's receiver place and optional class guard.
+pub(super) type ReceiverCheck =
+    Result<(Checked, MutParts, Option<Guard>), Box<(Checked, Option<Reported>)>>;
 
 /// How a method call reaches its receiver.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,9 +56,6 @@ enum Idiom {
     /// With the type arguments of the receiver's class or enum.
     Method(tir::FuncId, TypeArgs),
 }
-
-/// Failed `mut self` receiver check, boxed to keep `Result::Err` under clippy's size limit.
-pub(super) type FailedReceiver = Box<(Checked, Option<Reported>)>;
 
 /// Help text for unresolved `assert_eq` and `assert_ne` calls.
 fn assert_hint(name: &str) -> Option<&'static str> {
@@ -92,9 +93,6 @@ impl Checker<'_> {
             }
             Resolved::BuiltinType(to) if !matches!(to, Type::BOOL | Type::UNIT) => {
                 self.convert(span, callee.span, to, args)
-            }
-            Resolved::Item(ItemId::Class(class)) => {
-                self.construct_class(span, FieldOwner::Class(class), site, args, None)
             }
             Resolved::Item(ItemId::Struct(id)) => {
                 self.deprecated_use(callee.span, super::attribute::DeprecatedDecl::Struct(id));
@@ -195,13 +193,17 @@ impl Checker<'_> {
         let unlabeled = args.iter().all(|arg| arg.label.is_none());
         let mut first_checked = None;
         // The method of the class or the enum that holds the call, not the first argument's.
-        let own = (self.body.self_type.known()).and_then(|ty| self.idiom_of(callee.name, ty));
+        let own = (self.body.types.self_type.known()).and_then(|ty| self.idiom_of(callee.name, ty));
         let rest = match args.split_first() {
             Some((first, rest)) if unlabeled => {
                 // The first argument is checked as a receiver. Stamp it for the method of `self`:
                 // when that method wins, the argument is at its `mut` parameter, if it has one.
                 if let Some(Idiom::Method(func, _)) = own {
-                    self.stamp_mut_params(&args[..1], &self.signatures[func.0].muts.clone());
+                    Checker::stamp_mut_params(
+                        &args[..1],
+                        &self.signatures[func.0].modes,
+                        &mut self.body.memos.mut_values,
+                    );
                 }
                 let receiver = self.expr(&first.value, Expectation::Poisoned);
                 // When it fits the method of `self`, the call is most likely `self.name(args)`,
@@ -366,6 +368,7 @@ impl Checker<'_> {
     fn self_parameter(&self, name: Symbol, count: usize) -> Option<Type> {
         let Some(Idiom::Method(func, owner)) = self
             .body
+            .types
             .self_type
             .known()
             .and_then(|ty| self.idiom_of(name, ty))
@@ -393,11 +396,7 @@ impl Checker<'_> {
                 return Some(Idiom::Built);
             }
             _ if number::method(ty, name.as_str()).is_some() => return Some(Idiom::Built),
-            TypeKind::Class(..)
-            | TypeKind::Struct(..)
-            | TypeKind::Enum(..)
-            | TypeKind::Array(_)
-            | TypeKind::Int(_) => {}
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Array(_) | TypeKind::Int(_) => {}
             _ => return None,
         }
         match self.own_method(ty, name) {
@@ -472,8 +471,11 @@ impl Checker<'_> {
     ) -> Reported {
         // An argument at a `mut` parameter gets the help of a place. `muts` holds no `self`, so
         // the receiver is not one of them.
-        let muts = self.signatures[func.0].muts.clone();
-        self.stamp_mut_params(args.get(1..).unwrap_or_default(), &muts);
+        Checker::stamp_mut_params(
+            args.get(1..).unwrap_or_default(),
+            &self.signatures[func.0].modes,
+            &mut self.body.memos.mut_values,
+        );
         let unlabeled = args.iter().all(|arg| arg.label.is_none());
         let receiver = match args.split_first() {
             Some((first, rest)) if unlabeled && !typed && first.mut_keyword.is_none() => {
@@ -570,8 +572,11 @@ impl Checker<'_> {
     ) -> bool {
         let owner = owner.get();
         // An argument at a `mut` parameter gets the help of a place.
-        let muts = self.signatures[func.0].muts.clone();
-        self.stamp_mut_params(args, &muts);
+        Checker::stamp_mut_params(
+            args,
+            &self.signatures[func.0].modes,
+            &mut self.body.memos.mut_values,
+        );
         let sig = &self.signatures[func.0];
         if sig.type_params.len() > owner.len() {
             // The first argument is reported already.
@@ -581,8 +586,8 @@ impl Checker<'_> {
         // The method call needs the `mut` that the parameter has, so an argument without it
         // cannot be taken as written (E0166).
         let mut takes = args.len() == sig.params.len()
-            && (args.iter().zip(&sig.muts))
-                .all(|(arg, &at_mut)| at_mut == arg.mut_keyword.is_some());
+            && (args.iter().zip(&sig.modes))
+                .all(|(arg, mode)| mode.is_mut() == arg.mut_keyword.is_some());
         // The checks below borrow `self` again. Only the parameters that have an argument are
         // made, so that a call with few arguments costs little.
         let params: Vec<_> = sig
@@ -604,7 +609,12 @@ impl Checker<'_> {
                 takes &= want.is_some_and(|want| {
                     checked.is_ok_and(|checked| fits(want, self.table.default_open(checked.ty)))
                 });
-            } else if arg.mut_keyword.is_some() && muts.get(i) == Some(&true) {
+            } else if arg.mut_keyword.is_some()
+                && self.signatures[func.0]
+                    .modes
+                    .get(i)
+                    .is_some_and(|m| m.is_mut())
+            {
                 // The call takes a `mut` argument as `mut_arg` does: a place that can change, with
                 // no `?.` along it, and exactly the type of the parameter.
                 takes &= match self.mut_place(&arg.value) {
@@ -737,23 +747,26 @@ impl Checker<'_> {
             // The receiver of a `push`, or of a call that may take `mut self`, is a place,
             // checked once and held for the call.
             let parked = self.parks_receiver(receiver, method.name, safe);
-            let on_place = parked && method.name.as_str() == "push";
+            let on_place = parked
+                && (method.name.as_str() == "push" || (!safe && method.name.as_str() == "pop"));
             let scrutinee = if on_place {
-                self.push_receiver(receiver)
+                let place_method = (method.name.as_str() == "pop").then_some(method.name);
+                self.push_receiver(receiver, safe, place_method)
             } else if parked {
-                self.receiver_place(receiver, method.name)
+                self.receiver_place(receiver, method.name, safe)
             } else if !safe && self.chain_mut_self_call(receiver, method.name) {
-                let outer = self
-                    .body
-                    .write_chain
-                    .replace((span, Change::Receiver(method.name, true)));
-                let scrutinee = self.value_kept(receiver, Use::Receiver);
-                self.body.write_chain = outer;
-                scrutinee
+                self.with_expr_flags(
+                    |f| f.write_chain = Some((span, Change::Receiver(method.name, true))),
+                    |c| c.value_kept(receiver, Use::Receiver),
+                )
             } else {
                 self.value_kept(receiver, Use::Receiver)
             };
-            let mut call = |c: &mut Self, checked: Checked| -> Checked {
+            let mut call = |c: &mut Self,
+                            checked: Checked,
+                            raw_scrutinee: Option<&tir::Expr>,
+                            safe_method: &mut SafeMethod|
+             -> Checked {
                 if !path && let Some((first, _)) = types.split_first() {
                     if let Some(value) = c.method_args(&checked, receiver, method, first, angles) {
                         // A field read as a comparison reads the receiver.
@@ -797,27 +810,40 @@ impl Checker<'_> {
                     }
                 }
                 let dot = if safe { Dot::Safe } else { Dot::Plain };
-                c.method_call(span, dot, checked, receiver, site, args)
+                c.method_call(
+                    span,
+                    dot,
+                    checked,
+                    receiver,
+                    site,
+                    args,
+                    raw_scrutinee,
+                    safe_method,
+                )
             };
             match scrutinee {
                 // `?.push` onto an array in a place writes the place: no payload is bound.
                 scrutinee if on_place && safe => match self.safe_push_receiver(receiver, scrutinee)
                 {
-                    Ok(array) => call(self, Ok(array)),
+                    Ok(array) => {
+                        let mut safe_method = SafeMethod::Pending;
+                        call(self, Ok(array), None, &mut safe_method)
+                    }
                     Err(value) => self.member_of(span, safe, value, receiver, method, call),
                 },
                 // A `.push` on a place that may be `None` reports its write rule first. The call
                 // then finds the array behind the optional, as `?.push` does.
                 scrutinee if on_place && self.pushed_may_be_none(&scrutinee) => {
                     let value = self.pushed_value(receiver, scrutinee);
-                    call(self, value)
+                    let mut safe_method = SafeMethod::Pending;
+                    call(self, value, None, &mut safe_method)
                 }
                 scrutinee => self.member_of(span, safe, scrutinee, receiver, method, call),
             }
         };
         // The member was found unknown, or the receiver of a path that is no idiom was: a name
         // or a type, which has no members.
-        let unknown = self.body.rejected_calls.contains(&method.span)
+        let unknown = self.body.memos.rejected_calls.contains(&method.span)
             || self.diagnostics[start..].iter().any(|d| match d.code() {
                 Code::NoMember | Code::UnknownVariant => d.span() == method.span,
                 Code::BindingNotFound | Code::TypeAsValue => d.span() == receiver.span,
@@ -827,7 +853,7 @@ impl Checker<'_> {
             self.not_generic(method.name, angles);
         }
         debug_assert!(
-            !matches!(&self.body.pushed, Some((at, _)) if *at == receiver.span),
+            !matches!(&self.body.hints.pushed, Some((at, _)) if *at == receiver.span),
             "the call should take the place that it parked"
         );
         checked
@@ -835,6 +861,10 @@ impl Checker<'_> {
 
     /// `receiver.method(args)`, `receiver` checked from `receiver_expr`. `dot` says whether it
     /// is `receiver?.method(args)`, or the check of a `.` call on an optional's payload.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "threads the raw optional scrutinee and handled flag without adding fields to Body"
+    )]
     pub(super) fn method_call(
         &mut self,
         span: Span,
@@ -843,8 +873,19 @@ impl Checker<'_> {
         receiver_expr: &ast::Expr,
         site: Site<'_>,
         args: &[ast::Arg],
+        raw_scrutinee: Option<&tir::Expr>,
+        safe_method: &mut SafeMethod,
     ) -> Checked {
-        self.method_on(span, dot, receiver, receiver_expr, site, args)
+        self.method_on(
+            span,
+            dot,
+            receiver,
+            receiver_expr,
+            site,
+            args,
+            raw_scrutinee,
+            safe_method,
+        )
     }
 
     /// Finalizes a defaulted open receiver: unifies it when the call succeeded, or poisons it.
@@ -860,8 +901,9 @@ impl Checker<'_> {
 
     /// `method_call`, whatever the receiver is.
     #[expect(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
-        reason = "receiver lookup tries kind-only methods first, then closes open receivers in one loop"
+        reason = "receiver lookup tries kind-only methods first, threading optional scrutinee state"
     )]
     fn method_on(
         &mut self,
@@ -871,11 +913,13 @@ impl Checker<'_> {
         receiver_expr: &ast::Expr,
         site: Site<'_>,
         args: &[ast::Arg],
+        raw_scrutinee: Option<&tir::Expr>,
+        safe_method: &mut SafeMethod,
     ) -> Checked {
         let method = site.name;
         let safe = dot == Dot::Safe;
         // The arguments are not part of the chain that an index ends; `expr` restores the flag.
-        let indexed = std::mem::take(&mut self.body.indexed);
+        let indexed = std::mem::take(&mut self.body.hints.flags.indexed);
         // The place that `method_expr` kept for the receiver: each way out reads or writes it.
         let mut parked = self.take_parked(receiver_expr);
         // A range argument is E0023 once the call is found, as it is anywhere else. A string's
@@ -893,7 +937,7 @@ impl Checker<'_> {
             // `base[a..b]` is the help for a `.` call only: through `?.`, or on an optional's
             // payload, it would be E0062.
             let base = (dot == Dot::Plain).then_some(receiver_expr);
-            self.read_parked(parked.take(), &receiver, receiver_expr);
+            self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
             self.refuse_method(receiver_expr, (type_of(&receiver), method), args, Some(1));
             return self.array_get_range((span, array), base, args);
         }
@@ -908,6 +952,7 @@ impl Checker<'_> {
                     &mut parked,
                     site,
                     args,
+                    safe_method,
                 );
                 receiver = match op {
                     Ok(checked) => {
@@ -925,8 +970,40 @@ impl Checker<'_> {
                 self.refuse_method(receiver_expr, (receiver_ty, method), args, Some(1));
                 return self.push(span, safe, (receiver, parked), receiver_expr, args);
             }
+            if !safe && method.name.as_str() == "pop" && !own_push {
+                self.refuse_method(receiver_expr, (receiver_ty, method), args, Some(0));
+                return self.pop(span, (receiver, parked), receiver_expr, args);
+            }
+            if safe && method.name.as_str() == "pop" && !own_push {
+                self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
+                self.stray(args);
+                let ret = receiver_ty.and_then(|ty| {
+                    if let TypeKind::Array(elem) = ty.kind() {
+                        Some(super::optional_of(elem))
+                    } else {
+                        None
+                    }
+                });
+                let reported = match receiver {
+                    Ok(_) => self.error(DiagnosticKind::MayBeNone {
+                        value: path(receiver_expr),
+                        at: receiver_expr.span,
+                        access: None,
+                        write: false,
+                        peel: None,
+                        unwrap: crate::diagnostic::UnwrapHelp::It,
+                    }),
+                    Err(failed) => {
+                        if receiver_ty.is_some_and(|ty| matches!(ty.kind(), TypeKind::Array(_))) {
+                            self.stamp_push(receiver_expr);
+                        }
+                        failed.reported()
+                    }
+                };
+                return Err(Poisoned::new(ret, reported));
+            }
             #[cfg(test)]
-            if method.name.as_str() == "push" && receiver.is_ok() && parked.is_some() {
+            if !safe && method.name.as_str() == "push" && receiver.is_ok() && parked.is_some() {
                 super::OWN_PUSH_READS.set(super::OWN_PUSH_READS.get() + 1);
             }
             // Only the method of a struct or an enum, or a requirement, can take `mut self`: any
@@ -942,13 +1019,17 @@ impl Checker<'_> {
                     matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)) || bound(ty)
                 })
             {
-                self.read_parked(parked.take(), &receiver, receiver_expr);
+                self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
             }
             match receiver_ty {
                 // A built-in type, an array and an optional have a `Display` that the compiler
                 // writes, and no method of their own named `to_string`.
-                Some(ty) if method.name.as_str() == "to_string" && generated_display_only(ty) => {
-                    self.read_parked(parked.take(), &receiver, receiver_expr);
+                Some(ty)
+                    if method.name.as_str() == "to_string"
+                        && generated_display_only(ty)
+                        && !self.is_move_only(ty) =>
+                {
+                    self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
                     if open {
                         let closed = self.table.default_open(ty);
                         if closed.holds_infer() {
@@ -971,7 +1052,7 @@ impl Checker<'_> {
                 // methods the compiler writes.
                 Some(ty) if let Some(func) = self.prelude_method(ty, method.name) => {
                     self.finish_defaulted(defaulted, true, span);
-                    self.read_parked(parked.take(), &receiver, receiver_expr);
+                    self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
                     return self.invoke(
                         span,
                         func,
@@ -983,9 +1064,9 @@ impl Checker<'_> {
                 }
                 Some(ty)
                     if matches!(ty.kind(), TypeKind::Array(_))
-                        && (!open || method.name.as_str() == "len") =>
+                        && (!open || matches!(method.name.as_str(), "len" | "is_empty")) =>
                 {
-                    self.read_parked(parked.take(), &receiver, receiver_expr);
+                    self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
                     self.refuse_builtin(receiver_expr, ty, method, args);
                     let result =
                         self.array_method(span, (receiver, receiver_expr), ty, method, args);
@@ -1004,7 +1085,16 @@ impl Checker<'_> {
                 }
                 Some(ty) if bound(ty) => {
                     let receiver = (receiver, receiver_expr, parked);
-                    return self.bound_method(span, dot, receiver, ty, site, args);
+                    return self.bound_method(
+                        span,
+                        dot,
+                        receiver,
+                        ty,
+                        site,
+                        args,
+                        raw_scrutinee,
+                        safe_method,
+                    );
                 }
                 _ => {}
             }
@@ -1012,7 +1102,7 @@ impl Checker<'_> {
             if let Some(ty) = receiver_ty
                 && let TypeKind::Optional(payload) = ty.kind()
             {
-                self.read_parked(parked.take(), &receiver, receiver_expr);
+                self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
                 let value = (receiver, receiver_expr);
                 return self.method_of_payload(span, value, payload, site, args, indexed);
             }
@@ -1021,24 +1111,23 @@ impl Checker<'_> {
             {
                 // A class, struct or enum with an open type argument keeps it open when its own
                 // method or a single unambiguous generic conformance answers directly.
-                let has_open_method = matches!(
-                    ty.kind(),
-                    TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..)
-                ) && (self.own_method(ty, method.name).is_some() || {
-                    self.conforming_methods(ty, method.name);
-                    let open_count = self.candidates.len();
-                    if open_count == 1 && self.failed_block.is_none() {
-                        let closed = self.table.default_open(ty);
-                        if closed != ty && !closed.holds_infer() {
-                            self.conforming_methods(closed, method.name);
-                            self.candidates.len() == 1 && self.failed_block.is_none()
-                        } else {
-                            true
-                        }
-                    } else {
-                        false
-                    }
-                });
+                let has_open_method =
+                    matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
+                        && (self.own_method(ty, method.name).is_some() || {
+                            self.conforming_methods(ty, method.name);
+                            let open_count = self.candidates.len();
+                            if open_count == 1 && self.failed_block.is_none() {
+                                let closed = self.table.default_open(ty);
+                                if closed != ty && !closed.holds_infer() {
+                                    self.conforming_methods(closed, method.name);
+                                    self.candidates.len() == 1 && self.failed_block.is_none()
+                                } else {
+                                    true
+                                }
+                            } else {
+                                false
+                            }
+                        });
                 if !has_open_method {
                     let closed = self.table.default_open(ty);
                     if closed.holds_infer() {
@@ -1066,12 +1155,21 @@ impl Checker<'_> {
                 }
             }
             if let Ok(Found::Func(func)) = found
-                && self.signatures[func.0].self_mut
+                && self.signatures[func.0].self_mode.is_mut()
             {
                 let receiver = (receiver, receiver_expr, parked);
-                return self.mut_self_call(span, dot, func, receiver, site, args);
+                return self.mut_self_call(
+                    span,
+                    dot,
+                    func,
+                    receiver,
+                    site,
+                    args,
+                    raw_scrutinee,
+                    safe_method,
+                );
             }
-            self.read_parked(parked, &receiver, receiver_expr);
+            self.read_parked_for(parked, &receiver, receiver_expr, safe_method);
             return match found {
                 Ok(Found::Func(func)) => {
                     self.invoke(span, func, Some(receiver), site, args, MutParts::default())
@@ -1099,11 +1197,36 @@ impl Checker<'_> {
     ) {
         if let (Some(_), Ok(read)) = (parked, receiver) {
             self.read_pushed(read, receiver_expr);
+            self.read_root(place_root(receiver_expr));
+        }
+    }
+
+    /// Like `read_parked`, and saves `place` when a `?.` call is not `mut self`. `member_of`
+    /// then reads the real scrutinee instead of `park`'s placeholder local.
+    pub(super) fn read_parked_for(
+        &mut self,
+        parked: Option<CheckedPlace>,
+        receiver: &Checked,
+        receiver_expr: &ast::Expr,
+        safe_method: &mut SafeMethod,
+    ) {
+        if let (Some(place), Ok(read)) = (parked, receiver) {
+            self.read_pushed(read, receiver_expr);
+            self.read_root(place_root(receiver_expr));
+            if matches!(safe_method, SafeMethod::Pending)
+                && (place.path.is_some() || place.guard.is_some())
+            {
+                *safe_method = SafeMethod::ReadParked(Box::new(place));
+            }
         }
     }
 
     /// The call of `func`, a method that takes `mut self`, on `receiver`, checked from
     /// `receiver_expr`, whose place is `parked` when `method_expr` kept it (`mut_self_receiver`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "threads the raw optional scrutinee and handled flag without adding fields to Body"
+    )]
     fn mut_self_call(
         &mut self,
         span: Span,
@@ -1112,9 +1235,15 @@ impl Checker<'_> {
         receiver: (Checked, &ast::Expr, Option<CheckedPlace>),
         site: Site<'_>,
         args: &[ast::Arg],
+        raw_scrutinee: Option<&tir::Expr>,
+        safe_method: &mut SafeMethod,
     ) -> Checked {
-        match self.mut_self_receiver(dot, receiver, site.name, Some(func)) {
-            Ok((temp, parts)) => self.invoke(span, func, Some(temp), site, args, parts),
+        let safe = dot == Dot::Safe;
+        match self.mut_self_receiver(dot, receiver, site.name, Some(func), raw_scrutinee) {
+            Ok((temp, parts, guard)) => {
+                let checked = self.invoke(span, func, Some(temp), site, args, parts);
+                Self::finish_safe_mut(span, safe, guard, checked, safe_method)
+            }
             Err(err) => {
                 let (receiver, reported) = *err;
                 let checked =
@@ -1127,61 +1256,80 @@ impl Checker<'_> {
         }
     }
 
+    /// Finishes a `?.` `mut self` call and wraps any class guard. It marks `safe_method` handled
+    /// so `member_of` does not wrap the result again.
+    pub(super) fn finish_safe_mut(
+        span: Span,
+        safe: bool,
+        guard: Option<Guard>,
+        checked: Checked,
+        safe_method: &mut SafeMethod,
+    ) -> Checked {
+        if !safe {
+            return checked;
+        }
+        match checked {
+            Ok(expr) => {
+                *safe_method = SafeMethod::Handled;
+                Ok(Checker::guard_optional(span, guard, expr))
+            }
+            Err(failed) => Err(failed),
+        }
+    }
+
     /// The receiver of a call of `method`, which takes `mut self`: `receiver`, checked from
     /// `receiver_expr`, whose place is `parked` when `method_expr` kept it. The place is the
     /// first `mut` part of the call (ADR 0043): its held report is raised, and its root is
-    /// stamped as written. A receiver that is no place is E0021. One that a `?.` leads to is
-    /// E0062 until `?.` can write a value. Gives the temporary that the call takes and the parts
-    /// it starts with. When the place fails, gives the receiver to check the call with, and the
-    /// report that stands for the call, if any. `func` is the method, when the call names one and
-    /// not a requirement. An error here exists only because it takes `mut self`, so its W0002
-    /// fix is unsafe. The call does not reassign the root of its place (`stamp_call`).
+    /// stamped as written. A receiver that is no place is E0021. Gives the temporary that the call
+    /// takes, the parts it starts with, and any class guard from a `?.` prefix. When the place
+    /// fails, gives the receiver to check the call with, and the report that stands for the call,
+    /// if any. `func` is the method, when the call names one and not a requirement. An error here
+    /// exists only because it takes `mut self`, so its W0002 fix is unsafe. The call does not
+    /// reassign the root of its place (`stamp_call`).
     pub(super) fn mut_self_receiver(
         &mut self,
         dot: Dot,
         (receiver, receiver_expr, parked): (Checked, &ast::Expr, Option<CheckedPlace>),
         method: &ast::Ident,
         func: Option<tir::FuncId>,
-    ) -> Result<(Checked, MutParts), FailedReceiver> {
+        raw_scrutinee: Option<&tir::Expr>,
+    ) -> ReceiverCheck {
         let errors = self.diagnostics.errors();
-        // A receiver that failed has its own report, which the `?.` led to: E0062 would repeat
-        // it. The payload of a `.` on an optional fails only when the optional did.
         let failed = match dot {
             Dot::Payload { failed } => failed,
             Dot::Plain | Dot::Safe => receiver.is_err(),
         };
-        let chain = match dot {
-            _ if failed => {
-                // The call writes the root of its receiver, as a field write does.
-                self.reassign_chain_root(receiver_expr);
-                None
-            }
-            Dot::Safe => first_safe(receiver_expr).or(Some((receiver_expr, method))),
-            Dot::Plain | Dot::Payload { .. } => first_safe(receiver_expr),
-        };
-        let reported = if let Some(chain) = chain {
-            let kind = self.chain_value_kind(type_of(&receiver));
-            let d = self.chain_call(receiver_expr, chain, (method.name, kind));
-            // The E0062 of a `.` on the optional that the `?.` gives would repeat it.
-            self.body.failed_lookups.insert(method.span);
-            Some(self.error(d))
+        let (safe_place, guard, reported) = if failed {
+            // The call writes the root of its receiver, as a field write does.
+            self.reassign_chain_root(receiver_expr);
+            (None, None, None)
         } else if receiver.is_err() {
             // The receiver's own error, or the E0062 of a `.` on an optional, is the report.
-            None
-        } else if let Some(place) = parked {
+            (None, None, None)
+        } else if let Some(mut place) = parked {
             match func {
                 Some(func) => self.stamp_call(receiver_expr, func),
                 None => self.stamp_push(receiver_expr),
             }
             self.copy_written(receiver_expr, receiver_expr.span, false);
-            self.place_report(place)
+            let safe_path = if dot == Dot::Safe {
+                let path = place.path.take();
+                let is_opt = matches!(place.ty.map(Type::kind), Some(TypeKind::Optional(_)));
+                let path = (path, is_opt);
+                (Some(path), place.guard.take())
+            } else {
+                (None, None)
+            };
+            let report = self.place_report(place);
+            (safe_path.0, safe_path.1, report)
         } else {
             // A value that is no place: the change of the call would be lost.
-            Some(self.error(DiagnosticKind::PushToTemporary {
+            let report = Some(self.error(DiagnosticKind::PushToTemporary {
                 at: receiver_expr.span,
                 range: None,
                 method: Some(method.name),
-            }))
+            }));
+            (None, None, report)
         };
         if let Some(func) = func
             && self.diagnostics.errors() != errors
@@ -1193,10 +1341,31 @@ impl Checker<'_> {
             receiver => return Err(Box::new((receiver, reported))),
         };
         let ty = read.ty;
-        let path = try_unread(read, receiver_expr)
-            .expect("the place that `method_expr` kept should read as its path");
-        let (temp, parts) = self.receiver_slot(receiver_expr, (method.name, func), path, ty);
-        Ok((Ok(temp), parts))
+        let (path, safe) = match safe_place {
+            Some((path, is_opt)) => {
+                let mut path = path.unwrap_or_else(|| {
+                    let source = raw_scrutinee.cloned().unwrap_or(read);
+                    try_unread(source, receiver_expr)
+                        .expect("the place that `method_expr` kept should read as its path")
+                });
+                if is_opt {
+                    path.push_some();
+                }
+                (path, true)
+            }
+            None => (
+                try_unread(read, receiver_expr)
+                    .expect("the place that `method_expr` kept should read as its path"),
+                false,
+            ),
+        };
+        // `push` and non-safe `pop` are parked with `Change::Push`, whose `copies_in` is false,
+        // so a user-defined `mut self` method must still mark fields along the path read.
+        if method.name.as_str() == "push" || (dot != Dot::Safe && method.name.as_str() == "pop") {
+            self.read_path_fields(&path, receiver_expr.span);
+        }
+        let (temp, parts) = self.receiver_slot(receiver_expr, (method.name, func), path, ty, safe);
+        Ok((Ok(temp), parts, guard))
     }
 
     /// Stamps the arguments of `Name.method(args)`, whose receiver has no type. E0105 reports a
@@ -1213,23 +1382,19 @@ impl Checker<'_> {
         let ExprKind::Name(name) = receiver.kind else {
             return;
         };
-        let muts = if let Some(Declared::Known(id)) = self.names.class(name)
-            && let Some(&Declared::Known(func)) = self.classes[id.0].methods.get(&method)
-        {
-            self.signatures[func.0].muts.clone()
-        } else if let Some(Declared::Known(id)) = self.names.struct_id(name)
+        let modes = if let Some(Declared::Known(id)) = self.names.struct_id(name)
             && let Some(&Declared::Known(func)) = self.structs[id.0].methods.get(&method)
         {
-            self.signatures[func.0].muts.clone()
+            &self.signatures[func.0].modes
         } else if let Some(Declared::Known(id)) = self.names.interface(name)
             && let Some(found) = (self.interfaces[id.0].requirements.iter())
                 .find(|requirement| requirement.name.name == method)
         {
-            found.muts.clone()
+            &found.modes
         } else {
             return;
         };
-        self.stamp_mut_params(args, &muts);
+        Checker::stamp_mut_params(args, modes, &mut self.body.memos.mut_values);
     }
 
     /// Stamps the call `receiver.method(args)` that found no method. `ty` is the receiver's type,
@@ -1352,6 +1517,7 @@ impl Checker<'_> {
         parked: &mut Option<CheckedPlace>,
         site: Site<'_>,
         args: &[ast::Arg],
+        safe_method: &mut SafeMethod,
     ) -> Result<Checked, Checked> {
         let method = site.name;
         let interface = match method.name.as_str() {
@@ -1376,7 +1542,7 @@ impl Checker<'_> {
         {
             return Err(receiver);
         }
-        self.read_parked(parked.take(), &receiver, receiver_expr);
+        self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
         if !site.written.is_empty() {
             self.not_generic(method.name, site.angles);
         }
@@ -1468,7 +1634,7 @@ impl Checker<'_> {
         let labeled = self.labels(args);
         let sig = &self.signatures[func.0];
         let (name, params, ret) = (sig.name.clone(), sig.params.clone(), sig.ret);
-        let (muts, names) = site_of(&sig.muts, &sig.param_names, args);
+        let (muts, names) = site_of(&sig.modes, &sig.param_names, args);
         let mut_site = MutSite {
             callee: &name,
             muts: &muts,
@@ -1479,7 +1645,7 @@ impl Checker<'_> {
         let declared = sig.type_params.clone();
         let bounds = sig.bounds.clone();
         let conforming = sig.conformance.is_some();
-        self.stamp_mut_params(args, &muts);
+        Checker::stamp_mut_params(args, &sig.modes, &mut self.body.memos.mut_values);
         // A method's receiver binds its owner's parameters.
         let owner = match receiver.as_ref().and_then(type_of) {
             Some(ty) => self.owner_args(func, ty).get(),
@@ -1491,10 +1657,28 @@ impl Checker<'_> {
             && owner.iter().any(|ty| ty.holds_infer())
         {
             let ext_bounds = self.extensions[ext_id].bounds.clone();
+            let ext_params = self.extensions[ext_id].type_params.clone();
             let with: Vec<Type> = owner.to_vec();
             for (i, param_bounds) in ext_bounds.iter().enumerate() {
+                let on = self.table.resolve(with[i]);
+                if self.may_have_move_only()
+                    && !param_bounds.no_copy
+                    && !param_bounds.poisoned_no_copy
+                    && on.holds_infer()
+                {
+                    self.record_copy_obligation(
+                        super::generic::CopyObligation {
+                            at: span,
+                            on,
+                            kind: super::generic::CopyObligationKind::ExtendNeedsCopy {
+                                param: ext_params[i],
+                            },
+                            call: None,
+                        },
+                        on,
+                    );
+                }
                 for &b in &param_bounds.list {
-                    let on = self.table.resolve(with[i]);
                     let applied = self.apply_bound(b, &with);
                     if let Some((wait_on, arg_cursor)) = self.open_bound_watch(on, applied) {
                         self.record_bound_obligation(
@@ -1587,15 +1771,28 @@ impl Checker<'_> {
         // a `mut` argument's binding is not done, so then the result keeps no type.
         let parted = (labeled.is_some() && args.iter().any(|a| a.mut_keyword.is_some()))
             || checked.iter().any(Result::is_err);
+        let is_move_self = self
+            .signatures
+            .get(func.0)
+            .is_some_and(|sig| sig.self_mode.is_move());
         match (receiver.into_iter().chain(checked).collect(), solved) {
-            (Ok(args), Some(solved)) if !failed && parts.is_empty() => Ok(self.spilled(
-                span,
-                solved,
-                args,
-                |args| tir::ExprKind::Call { func, types, args },
-            )),
+            (Ok(args), Some(solved)) if !failed && parts.is_empty() => {
+                let mut expr = self.spilled(span, solved, args, |args| tir::ExprKind::Call {
+                    func,
+                    types,
+                    args,
+                });
+                if is_move_self {
+                    expr.mark_has_move();
+                }
+                Ok(expr)
+            }
             (Ok(args), Some(solved)) if !failed => {
-                let call = tir::Expr::new(tir::ExprKind::Call { func, types, args }, solved, span);
+                let mut call =
+                    tir::Expr::new(tir::ExprKind::Call { func, types, args }, solved, span);
+                if is_move_self {
+                    call.mark_has_move();
+                }
                 Ok(self.mut_call(call, parts))
             }
             (args, solved) => {
@@ -1680,6 +1877,7 @@ impl Checker<'_> {
     fn holds_misread(&self, expr: &ast::Expr) -> Option<Reported> {
         use ast::ExprKind as K;
         self.body
+            .memos
             .misread
             .get(&expr.span.start())
             .copied()
@@ -1739,7 +1937,6 @@ impl Checker<'_> {
     ) -> Checked {
         self.record(
             match owner {
-                FieldOwner::Class(class) => Used::Class(class),
                 FieldOwner::Struct(id) => Used::Struct(id),
             },
             span,
@@ -1748,15 +1945,13 @@ impl Checker<'_> {
             args,
             Callee::Construct {
                 shown: &site.name.name,
-                class: true,
                 labeled: true,
             },
         );
         let info = self.owner_info(owner);
-        let quiet = self.body.failed_let == Some(span);
+        let quiet = self.body.hints.flags.failed_let == Some(span);
         let name = info.name.name.as_str();
         let own = match owner {
-            FieldOwner::Class(class) => TypeKind::Class(class, own_args(&info.type_params)),
             FieldOwner::Struct(id) => TypeKind::Struct(id, own_args(&info.type_params)),
         };
         let (declared, bounds, ret, fields): (_, _, _, Vec<(Symbol, Option<Type>)>) = match through
@@ -1819,7 +2014,6 @@ impl Checker<'_> {
             let ty = self.built_type(ty, held, span)?;
             return match (args.into_iter().collect::<Result<Vec<_>, Poisoned>>(), held) {
                 (Ok(args), Ok(())) => Ok(self.spilled(span, ty, args, |args| match owner {
-                    FieldOwner::Class(class) => tir::ExprKind::New { class, args },
                     FieldOwner::Struct(id) => tir::ExprKind::Struct { id, args },
                 })),
                 (Ok(_), Err(reported)) => Err(Poisoned::untyped(reported)),
@@ -1846,10 +2040,6 @@ impl Checker<'_> {
             }
         }
         let field = |index| match owner {
-            FieldOwner::Class(class) => Origin::Field {
-                class: Origin::id(class.0),
-                index: Origin::id(index),
-            },
             FieldOwner::Struct(id) => Origin::StructField {
                 id: Origin::id(id.0),
                 index: Origin::id(index),
@@ -1857,7 +2047,6 @@ impl Checker<'_> {
         };
         match self.construct(span, &name, &fields, args, field) {
             Ok(args) => Ok(self.spilled(span, ty, args, |args| match owner {
-                FieldOwner::Class(class) => tir::ExprKind::New { class, args },
                 FieldOwner::Struct(id) => tir::ExprKind::Struct { id, args },
             })),
             Err(reported) => Err(Poisoned::typed(ty, reported)),

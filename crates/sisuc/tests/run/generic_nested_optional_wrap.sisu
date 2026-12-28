@@ -13,7 +13,7 @@ struct M {
     }
 }
 
-class Box<T> {
+struct Box<T> {
     x: T??
 }
 
@@ -47,7 +47,7 @@ interface Val<T> {
     fn get(self) -> T
 }
 
-class Num: Val<i64> {
+struct Num: Val<i64> {
     v: i64
 
     fn get(self) -> i64 {
@@ -59,7 +59,7 @@ interface Tag {
     fn id(self) -> i64
 }
 
-class TagA: Tag {
+struct TagA: Tag {
     fn id(self) -> i64 {
         1
     }

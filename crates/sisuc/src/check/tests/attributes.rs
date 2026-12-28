@@ -598,7 +598,7 @@ fn reason_of_another_kind_should_be_rejected() {
     }
 }
 
-// r[verify attributes.form.target@2f21]
+// r[verify attributes.form.target@0263]
 #[test]
 fn cannot_go_on_should_name_each_kind() {
     let rows = [
@@ -667,24 +667,6 @@ fn cannot_go_on_should_name_each_kind() {
             "struct _S {}\n@deprecated(reason: \"x\")\nextend _S {}\nfn main() {}",
             (2, 1, "@deprecated(reason: \"x\")"),
             &[(3, 8)],
-        ),
-        (
-            "class",
-            "@inline\nclass _C {}\nfn main() {}",
-            (1, 1, "@inline"),
-            &[(2, 7)],
-        ),
-        (
-            "method of a class",
-            "class _C {\n    @inline\n    fn m(self) {}\n}\nfn main() {}",
-            (2, 5, "@inline"),
-            &[(3, 8)],
-        ),
-        (
-            "field of a class",
-            "class _C {\n    @deprecated(reason: \"x\")\n    a: i64\n}\nfn main() {}",
-            (2, 5, "@deprecated(reason: \"x\")"),
-            &[(3, 5)],
         ),
     ];
     for (row, src, pos, secondary) in rows {
@@ -802,29 +784,6 @@ fn inline_choice_should_be_on_the_signature() {
     assert_eq!(choice("a"), tir::Inlining::Always);
     assert_eq!(choice("b"), tir::Inlining::Never);
     assert_eq!(choice("c"), tir::Inlining::Default);
-}
-
-#[test]
-fn attribute_on_extend_class_method_should_be_rejected() {
-    let rows = [
-        (
-            "class",
-            "class _C {}\nextend _C {\n    @inline\n    fn _m(self) {}\n}\nfn main() {}",
-            (3, 5, "@inline"),
-            &[(4, 8)][..],
-        ),
-        (
-            "class through alias",
-            "class _C {}\ntype _A = _C\nextend _A {\n    @inline\n    fn _m(self) {}\n}\nfn main() {}",
-            (4, 5, "@inline"),
-            &[(5, 8)],
-        ),
-    ];
-    for (row, src, pos, secondary) in rows {
-        let d = diagnostic_row(row, src, Code::AttributeNotAllowed, pos, secondary);
-        assert!(d.help().is_some(), "row `{row}`");
-        assert_eq!(d.fixes(), [], "row `{row}`");
-    }
 }
 
 #[test]
@@ -1181,12 +1140,6 @@ fn space_around_an_attribute_should_give_the_listed_diagnostics() {
     for (row, src, want) in rows {
         assert_eq!(front_end_found(src), want, "row `{row}`");
     }
-}
-
-#[test]
-fn deprecated_class_should_not_warn_at_its_use() {
-    let src = "@deprecated(reason: \"x\")\nclass C {}\nfn main() { let _c = C() }";
-    codes(src, &[(Code::AttributeNotAllowed, (1, 1))]);
 }
 
 #[test]

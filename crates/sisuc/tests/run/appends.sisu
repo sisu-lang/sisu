@@ -2,36 +2,12 @@
 // shares the string or an array on its path. Every string a line drops is built at run time, so
 // Valgrind checks that each is released exactly once.
 // r[verify strings.text.join-assign@2b7f]
-class Q {
-    mut s: string
+struct P {
+    name: string
 }
 
-class P {
-    mut name: string
-    q: Q
-}
-
-class B {
-    mut tags: [string]
-}
-
-// Appends `!` to `p.name`, then gives `?`.
-fn g(p: P) -> string {
-    p.name += "!"
-    "?"
-}
-
-// Shares `p.name` with `p.q.s`, then gives `x`.
-fn keep(p: P) -> string {
-    let q = p.q
-    q.s = p.name
-    "x"
-}
-
-// Shares `names` with `b.tags`, then gives `x`.
-fn share(names: [string], b: B) -> string {
-    b.tags = names
-    "x"
+struct B {
+    tags: [string]
 }
 
 fn main() {
@@ -44,16 +20,11 @@ fn main() {
     s += s
     print(s)                         // cdcd
 
-    let p = P(name: "p" + "q", q: Q(s: "s" + "t"))
+    let mut p = P(name: "p" + "q")
     let saved = p.name
     p.name += "x"
     print(p.name)                    // pqx
     print(saved)                     // pq
-    p.name = p.name + g(p)
-    print(p.name)                    // pqx?: the name before `g`, then what `g` gives
-    p.name = p.name + keep(p)
-    print(p.name)                    // pqx?x
-    print(p.q.s)                     // pqx?: `keep` shared the name before the append
     p.name = "o" + "k"
     let before = p.name
     p.name += p.name
@@ -75,15 +46,11 @@ fn main() {
     print(copy[0])                   // up
     print(copy[1])                   // me
 
-    // `share` stores `names` elsewhere after the read, so the write copies the array.
-    let holder = B(tags: [])
-    names[0] = names[0] + share(names, holder)
-    print(names[0])                  // upxupxx
-    print(holder.tags[0])            // upxupx
+    let mut holder = B(tags: ["u" + "p"])
     let tags = holder.tags
     holder.tags[0] += "!"
-    print(holder.tags[0])            // upxupx!
-    print(tags[0])                   // upxupx
+    print(holder.tags[0])            // up!
+    print(tags[0])                   // up
 
     let mut grid = [["a" + "b", "c" + "d"], ["e" + "f"]]
     let saved = grid

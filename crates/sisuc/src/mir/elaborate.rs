@@ -49,11 +49,13 @@ pub(crate) fn flagged(function: &Function) -> Vec<bool> {
 /// each scope release of an owned local a plain release.
 pub(super) fn elaborate(function: &mut Function) {
     let states = certify::scope_release_states(function, &flagged(function));
+    let keep_scope = moved_out_take_temps(function);
     for (b, block) in function.blocks.iter_mut().enumerate() {
         block.stmts = std::mem::take(&mut block.stmts)
             .into_iter()
             .enumerate()
             .filter_map(|(at, stmt)| match stmt {
+                Statement::ScopeRelease(local) if keep_scope[local.0] => Some(stmt),
                 Statement::ScopeRelease(local) => match states.get(&(BlockId(b), at)) {
                     Some(&set) if set & !EMPTY == 0 => None,
                     Some(&OWNED) => Some(Statement::Release(local)),
@@ -65,8 +67,10 @@ pub(super) fn elaborate(function: &mut Function) {
                 },
                 Statement::Assign { .. }
                 | Statement::Take { .. }
+                | Statement::MoveOut { .. }
                 | Statement::Store { .. }
                 | Statement::Push { .. }
+                | Statement::Pop { .. }
                 | Statement::Release(_)
                 | Statement::MakeUnique { .. }
                 | Statement::Check(_)
@@ -77,4 +81,29 @@ pub(super) fn elaborate(function: &mut Function) {
             })
             .collect();
     }
+}
+
+/// Marks locals assigned by a `Take` from a root that has a `MoveOut` in `function`.
+/// Their `ScopeRelease` stays guarded against zeroed pointers under `--rc-checks`.
+fn moved_out_take_temps(function: &Function) -> Vec<bool> {
+    let mut roots = vec![false; function.locals.len()];
+    let mut any = false;
+    for stmt in function.blocks.iter().flat_map(|b| &b.stmts) {
+        if let Statement::MoveOut { place, .. } = stmt {
+            roots[place.local.0] = true;
+            any = true;
+        }
+    }
+    let mut keep = vec![false; function.locals.len()];
+    if !any {
+        return keep;
+    }
+    for stmt in function.blocks.iter().flat_map(|b| &b.stmts) {
+        if let Statement::Take { dest, place } = stmt
+            && roots[place.local.0]
+        {
+            keep[dest.0] = true;
+        }
+    }
+    keep
 }

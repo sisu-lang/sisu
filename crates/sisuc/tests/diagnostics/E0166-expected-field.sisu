@@ -2,7 +2,7 @@
 // WHEN `sisu check` runs on it
 // THEN it reports E0166 on `b.cells`; the E0032 of the result waits, because the call has a failed part
 // AND the E0166 has no help: declaring the field `mut` would leave that E0032
-class Names {
+struct Names {
     cells: [string]
 }
 

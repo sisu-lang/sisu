@@ -131,21 +131,18 @@ impl Checker<'_> {
             let d = self.index_outside(base, range, None);
             return Err(Poisoned::untyped(self.diagnostics.error(d)));
         }
-        let outer = std::mem::replace(&mut self.body.indexed, true);
-        let checked = self.value_as(base, Use::Receiver);
-        // The bounds are not part of the chain that the index ends.
-        self.body.indexed = false;
+        let checked =
+            self.with_expr_flags(|f| f.indexed = true, |c| c.value_as(base, Use::Receiver));
         let ty = match known_type(&checked) {
             Ok(ty) => ty,
             Err(reported) => {
                 // The base has reported itself; the bounds report their own mistakes.
-                self.bounds(range);
-                self.body.indexed = outer;
+                // The bounds are not part of the chain that the index ends.
+                self.with_expr_flags(|f| f.indexed = false, |c| c.bounds(range));
                 return Err(Poisoned::untyped(reported));
             }
         };
         if !matches!(ty.kind(), TypeKind::Array(_)) && ty != Type::STRING {
-            self.body.indexed = outer;
             if self.table.is_open_any(ty) {
                 return Err(Poisoned::untyped(self.report_open_use(base.span, ty)));
             }
@@ -164,9 +161,11 @@ impl Checker<'_> {
             let d = self.cannot_slice(base, shown);
             return Err(Poisoned::untyped(self.diagnostics.error(d)));
         }
-        let sliced = self.slice_of(span, (checked, ty), range, false);
-        self.body.indexed = outer;
-        sliced
+        // The bounds are not part of the chain that the index ends.
+        self.with_expr_flags(
+            |f| f.indexed = false,
+            |c| c.slice_of(span, (checked, ty), range, false),
+        )
     }
 
     /// The `Slice` of `range` over `checked`, a string or an array of type `ty`: with `safe`, a
@@ -181,6 +180,29 @@ impl Checker<'_> {
         let (start, end, mismatched) = self.bounds(range);
         let (has_start, has_end) = (start.is_some(), end.is_some());
         let result = if safe { Type::optional(ty) } else { ty };
+        if let TypeKind::Array(elem) = ty.kind() {
+            let elem = self.table.resolve(elem);
+            if elem.holds_infer() {
+                if self.may_have_move_only() {
+                    self.record_copy_obligation(
+                        super::generic::CopyObligation {
+                            at: span,
+                            on: ty,
+                            kind: super::generic::CopyObligationKind::Slice,
+                            call: None,
+                        },
+                        elem,
+                    );
+                }
+            } else if self.is_move_only(elem) {
+                let reported = self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                    ty: self.type_name(ty),
+                    at: span,
+                    reason: crate::diagnostic::MoveOnlyReason::Slice,
+                });
+                return Err(Poisoned::new(Some(result), reported));
+            }
+        }
         let parts = [Some(checked), start, end].into_iter().flatten();
         let operands = match parts.collect::<Result<Vec<_>, _>>() {
             Ok(operands) => operands,
@@ -308,10 +330,10 @@ impl Checker<'_> {
             })
         };
         // A bound is only read, also in the place of a write: `xs[0..s.k][0].n = 5` writes no `s`.
-        let chain = std::mem::take(&mut self.body.write_chain);
-        let start = bound(self, &range.start);
-        let end = bound(self, &range.end);
-        self.body.write_chain = chain;
+        let (start, end) = self.with_expr_flags(
+            |f| f.write_chain = None,
+            |c| (bound(c, &range.start), bound(c, &range.end)),
+        );
         (start, end, mismatched)
     }
 
@@ -366,7 +388,7 @@ impl Checker<'_> {
         let d = if error_for_good(range) && !element_of_all {
             Ok(self.index_outside(found.base, range, None))
         } else {
-            let place = is_place(found.base) && self.rooted(found.base);
+            let place = is_place(found.base) && self.rooted_place(found.base);
             base_type.map(|ty| self.range_write(&found, op, (target, value), (ty, place)))
         };
         let reported = d.map_or_else(|reported| reported, |d| self.diagnostics.error(d));
@@ -474,17 +496,23 @@ impl Checker<'_> {
         &mut self,
         receiver: &ast::Expr,
         args: &[ast::Arg],
+        method: Option<crate::symbol::Symbol>,
     ) -> Option<RangePush> {
         let found = range_index(receiver)?;
         let Some(parent) = found.parent else {
             return Some(RangePush::Slice(self.source.line_text(receiver.span)));
         };
-        let place = is_place(found.base) && self.rooted(found.base);
-        let arg = match args {
-            [arg] => self.source.line_text(arg.value.span),
-            _ => "...".to_string(),
+        let place = is_place(found.base) && self.rooted_place(found.base);
+        let suffix = if method.is_some_and(|m| m.as_str() == "pop") {
+            ".pop()".to_string()
+        } else {
+            let arg = match args {
+                [arg] => self.source.line_text(arg.value.span),
+                _ => "...".to_string(),
+            };
+            format!(".push({arg})")
         };
-        let write = self.range_element(&found, (parent, receiver), format!(".push({arg})"));
+        let write = self.range_element(&found, (parent, receiver), suffix);
         Some(RangePush::Element(self.range_target(&found, write, place)))
     }
 

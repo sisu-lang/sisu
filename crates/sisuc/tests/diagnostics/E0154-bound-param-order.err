@@ -1,26 +1,22 @@
 error[E0154]: `Mix<T>` does not conform to `Eq`
-  --> E0154-bound-param-order.sisu:16:10
+  --> E0154-bound-param-order.sisu:21:10
    |
-13 | fn need<U: Eq>(u: U) {}
+18 | fn need<U: Eq>(u: U) {}
    |            -- required by this bound
 ...
-16 |     need(a)
-   |          ^ `Mix<T>` holds `Node`, which does not conform to `Eq`
-   |
-   = help: make `Node` conform to `Eq`
+21 |     need(a)
+   |          ^
 
 error[E0154]: `Flip<T>` does not conform to `Eq`
-  --> E0154-bound-param-order.sisu:20:10
+  --> E0154-bound-param-order.sisu:25:10
    |
-20 |     need(a)
-   |          ^ `Flip<T>` holds `Node`, which does not conform to `Eq`
+25 |     need(a)
+   |          ^
    |
-  ::: E0154-bound-param-order.sisu:13:12
+  ::: E0154-bound-param-order.sisu:18:12
    |
-13 | fn need<U: Eq>(u: U) {}
+18 | fn need<U: Eq>(u: U) {}
    |            -- required by this bound
-   |
-   = help: make `Node` conform to `Eq`
 
 sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0154

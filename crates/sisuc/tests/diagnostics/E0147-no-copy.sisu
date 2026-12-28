@@ -1,0 +1,11 @@
+// GIVEN a function parameter whose type is the language interface `NoCopy`.
+// WHEN `sisu check` runs on it.
+// THEN it reports E0147 at 5:15 with the help `T: NoCopy` only.
+
+fn _check(_x: NoCopy) {
+    print(1)
+}
+
+fn main() {
+    print(2)
+}

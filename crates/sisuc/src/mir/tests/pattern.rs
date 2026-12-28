@@ -422,9 +422,6 @@ fn wide_guard_probes_once_per_read() {
     assert_eq!(marked, wide, "each guard read is marked");
 }
 
-/// `binary_trees`' `Node`.
-const NODE: &str = "class Node {\n    left: Node?\n    right: Node?\n\n    fn check(self) -> i64 {\n        1 + (self.left?.check() ?? 0) + (self.right?.check() ?? 0)\n    }\n}";
-
 /// `enum_match`'s `Expr` and `eval`.
 const EVAL: &str = "enum Expr {\n    Num(i64)\n    Add(Expr, Expr)\n    Mul(Expr, Expr)\n}\n\
     fn eval(e: Expr) -> i64 {\n    match e {\n        Num(n) => n\n        Add(a, b) => eval(a) + eval(b)\n        Mul(a, b) => (eval(a) * eval(b)) % 1_000_003\n    }\n}";
@@ -460,27 +457,6 @@ fn arm_exits(f: &Function, locals: &[LocalId]) -> Vec<BlockId> {
     .filter(|&block| inside.blocks.contains(&block))
     .filter(|&block| locals.iter().any(|&local| ends(f, block, local) > 0))
     .collect()
-}
-
-/// `self.left?.check()` borrows the field and the payload in place: nothing is counted, and each
-/// `?.` ends the binding and the optional's borrow.
-#[test]
-fn method_on_an_optional_field_counts_nothing() {
-    let printed = built(NODE);
-    has(
-        &printed,
-        "Node.check",
-        &[
-            "fn Node.check(self#0: borrow Node)",
-            "_ = borrow self#0.0",
-            "= borrow (_ as some)",
-        ],
-    );
-    let f = function(&printed, "Node.check");
-    for absent in ["copy", "release"] {
-        assert!(!f.contains(absent), "`{absent}` in\n{f}");
-    }
-    assert_eq!(f.matches("end _").count(), 4, "{f}");
 }
 
 /// `eval`'s `match e` tests the parameter in place, and its arms pass their bindings in place.
@@ -524,31 +500,6 @@ fn binding_returned_from_a_borrowed_match_makes_the_parameter_owned() {
             "fn first(e#0: Expr)",
             "take_apart _: _ = token (_ as 1).0, _ = token (_ as 1).1, a#1 = (_ as 1).0, b#2 = (_ as 1).1\n",
         ],
-    );
-}
-
-/// Review Focus 3: a scrutinee read through a `mut` field is copied, so a call in the arm that
-/// replaces the field cannot free what the arm reads.
-#[test]
-fn match_through_a_mut_field_copies() {
-    let printed = built(&format!(
-        "{EVAL}\nclass O {{\n    mut e: Expr\n}}\n\
-         fn f(o: O) -> i64 {{\n    match o.e {{\n        Num(n) => n\n        _ => 0\n    }}\n}}"
-    ));
-    has(&printed, "f", &["fn f(o#0: borrow O)", "copy o#0.0"]);
-}
-
-/// Sol's `pick`: the borrowed form returns `s`, which consumes `w`; the owned form, lowered
-/// again, copies the field, and `w` stays owned.
-#[test]
-fn field_binding_returned_stays_owned() {
-    let printed = built(
-        "class W {\n    s: string?\n}\nfn pick(w: W) -> string { if let s = w.s { s } else { \"\" } }",
-    );
-    has(
-        &printed,
-        "pick",
-        &["fn pick(w#0: W)", "_ = move w#0", "copy _.0", "unwrap move"],
     );
 }
 
@@ -620,11 +571,9 @@ fn re_lowering_keeps_a_consumed_root_sound() {
 
 /// Review Focus 3: an element is no borrowed place, so `if let` copies it.
 #[test]
-fn if_let_on_an_element_copies() {
-    let printed = built(&format!(
-        "{NODE}\nfn f(ns: [Node?]) -> i64 {{ if let n = ns[0] {{ n.check() }} else {{ 0 }} }}"
-    ));
-    has(&printed, "f", &["copy ns#0[0]", "n#1 = unwrap move"]);
+fn if_let_on_an_element_should_copy() {
+    let printed = built("fn f(ss: [string?]) -> i64 { if let s = ss[0] { s.len() } else { 0 } }");
+    has(&printed, "f", &["copy ss#0[0]", "s#1 = unwrap move"]);
 }
 
 /// Review Focus 2: each `return`, `break` and `continue` out of a borrowed arm ends that arm's
@@ -658,10 +607,9 @@ fn borrowed_arm_exits_end_its_bindings() {
 /// Review Focus 2: each `return` and `break` out of a borrowed `if let`'s `Some` arm ends the
 /// binding and the optional once; an exit from the `None` arm ends the optional at most once.
 #[test]
-fn borrowed_if_let_exits_end_its_temporary() {
-    let src = "class T {\n    l: T?\n    v: i64\n}\n\
-               fn g(t: T, c: bool) -> i64 {\n    let mut k = 0\n    while k < 3 {\n        if let x = t.l {\n            if c {\n                return x.v\n            }\n            break\n        } else {\n            if c {\n                continue\n            }\n            k += 1\n        }\n    }\n    k\n}";
-    has(&built(src), "g", &["fn g(t#0: borrow T"]);
+fn borrowed_if_let_exits_should_end_its_temporary() {
+    let src = "fn g(t: string?, c: bool) -> i64 {\n    let mut k = 0\n    while k < 3 {\n        if let x = t {\n            if c {\n                return x.len()\n            }\n            break\n        } else {\n            if c {\n                continue\n            }\n            k += 1\n        }\n    }\n    k\n}";
+    has(&built(src), "g", &["fn g(t#0: borrow string?"]);
     let g = built_function(src, "g");
     let x = named(&g, "x");
     let optional = g
@@ -675,7 +623,7 @@ fn borrowed_if_let_exits_end_its_temporary() {
             } if place.local == LocalId(0) => Some(*dest),
             _ => None,
         })
-        .expect("`t.l` should be borrowed into a temporary");
+        .expect("`t` should be borrowed into a temporary");
     let exits = arm_exits(&g, &[x, optional]);
     let some = exits
         .iter()
@@ -1039,5 +987,45 @@ fn binding_moves_from_a_copied_scrutinee() {
             "take_apart _: s#1 = (_ as 1).0\n",
             "_ = move n#0",
         ],
+    );
+}
+
+fn sibling_or_blocks(k: usize) -> usize {
+    let fields = vec!["I"; k].join(", ");
+    let args = (0..k)
+        .map(|i| format!("I.A(open({i}))"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let pats = (0..k)
+        .map(|i| format!("I.A(f{i}) | I.B(f{i})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let body = (0..k)
+        .map(|i| format!("f{i}.close()"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let source = format!(
+        "struct File: NoCopy {{ name: string; fn close(move self) -> i64 {{ self.name.len() }} }}\n\
+         enum I {{ A(File); B(File) }}\n\
+         fn open(n: i64) -> File {{ File(name: \"f-{{n}}\") }}\n\
+         enum Big {{ P({fields}) }}\n\
+         fn main() {{\n    let b = Big.P({args})\n    let r = match move b {{ Big.P({pats}) => {body} }}\n    print(r)\n}}"
+    );
+    let printed = built(&source);
+    function(&printed, "main").matches("\n  bb").count()
+}
+
+/// GIVEN a move-only variant with `k` sibling `Or` fields
+/// WHEN MIR lowers `match move` for `k = 4`, `k = 8`, and `k = 16`
+/// THEN basic block count grows linearly in `k`, not exponentially
+#[test]
+fn sibling_move_or_should_grow_linearly_in_blocks() {
+    let b4 = sibling_or_blocks(4);
+    let b8 = sibling_or_blocks(8);
+    let b16 = sibling_or_blocks(16);
+    assert!(b16 < 200, "b4={b4}, b8={b8}, b16={b16}");
+    assert!(
+        b16 - b8 <= 2 * (b8 - b4) + 16,
+        "b4={b4}, b8={b8}, b16={b16}"
     );
 }

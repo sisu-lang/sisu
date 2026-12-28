@@ -4,10 +4,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::array::must_unwrap;
 use super::branch::{branch_expectation, whole_members};
-use super::enums::unwrapped;
 use super::expectation::own_name;
 use super::expr::local;
-use super::extend::mut_self_removal;
 use super::generic::Ahead;
 use super::join::{Heading, JoinForm};
 use super::pattern::LetPattern;
@@ -21,7 +19,6 @@ use super::{
     built_in_type, starts_in, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
-use crate::conformance::ensure_stack;
 use crate::diagnostic::{
     ClashForm, ClashKind, Diagnostic, DiagnosticKind, NeverReassignedForm, NoReturn, RangePlace,
     Unwrap, UnwrapHelp, closest,
@@ -92,7 +89,7 @@ impl Checker<'_> {
             Some((_, Ahead::Block(scope, so_far))) => (scope, so_far),
             _ => (FxHashMap::default(), BlockSoFar::default()),
         };
-        self.body.scopes.push(scope);
+        self.body.state.scopes.push(scope);
         self.resume_block(block, expected, so_far)
     }
 
@@ -187,7 +184,7 @@ impl Checker<'_> {
         end: usize,
     ) {
         let done = so_far.done;
-        let dropped = self.body.dropped == Some(block.span);
+        let dropped = self.body.hints.flags.dropped == Some(block.span);
         so_far.stmts.reserve(end - done);
         for (i, stmt) in (done..).zip(&block.stmts[done..end]) {
             if so_far.ty == Some(Type::NEVER) && !so_far.warned {
@@ -198,7 +195,7 @@ impl Checker<'_> {
             if let StmtKind::Expr(e) = &stmt.kind
                 && (!last || dropped)
             {
-                self.body.dropped = Some(e.span);
+                self.body.hints.flags.dropped = Some(e.span);
             }
             let want = if last { expected } else { Expectation::None };
             let outer_open = self.table_state.open_let_span;
@@ -471,37 +468,41 @@ impl Checker<'_> {
                 let declared = ty.as_ref().map(|ty| self.resolve(ty));
                 let shown = ty.as_ref().and_then(|ty| self.shown_text(ty, uses));
                 let init_expr = init;
-                let outer_let_init = self.body.let_init;
-                let outer_failed_let = self.body.failed_let;
                 let outer_open_let = self.table_state.open_let_span;
-                self.body.let_init = Some((
-                    init.span,
-                    name.name,
-                    mutable.is_some(),
-                    ty.is_none().then_some(name.span),
-                ));
-                self.body.failed_let = matches!(declared, Some(None)).then_some(init.span);
                 self.table_state.open_let_span =
                     (ty.is_none() && name.name.as_str() != "_").then_some(init.span);
                 let close_mark = ty.is_none().then(|| self.table.enter_close());
-                let init = match ty.as_ref().zip(declared) {
-                    Some((ty, declared)) => {
-                        // The label at the written type names an alias as the message does.
-                        if let (Some(want), Some(text)) = (declared, &shown) {
-                            self.show(init.span, want, text);
-                            self.show(ty.span, want, text);
-                        }
-                        let origin = declared.map_or(Origin::None, |declared| Origin::Declared {
-                            at: ty.span,
-                            ty: declared,
-                        });
-                        self.expect(init, Expectation::or_poisoned(declared, origin))
-                    }
-                    None => self.value(init, Expectation::None),
-                };
-                let binding_text = self.let_binding(init_expr.span);
-                self.body.let_init = outer_let_init;
-                self.body.failed_let = outer_failed_let;
+                let (init, binding_text) = self.with_expr_flags(
+                    |f| {
+                        f.let_init = Some((
+                            init.span,
+                            name.name,
+                            mutable.is_some(),
+                            ty.is_none().then_some(name.span),
+                        ));
+                        f.failed_let = matches!(declared, Some(None)).then_some(init.span);
+                    },
+                    |c| {
+                        let init = match ty.as_ref().zip(declared) {
+                            Some((ty, declared)) => {
+                                // The label at the written type names an alias as the message does.
+                                if let (Some(want), Some(text)) = (declared, &shown) {
+                                    c.show(init.span, want, text);
+                                    c.show(ty.span, want, text);
+                                }
+                                let origin =
+                                    declared.map_or(Origin::None, |declared| Origin::Declared {
+                                        at: ty.span,
+                                        ty: declared,
+                                    });
+                                c.expect(init, Expectation::or_poisoned(declared, origin))
+                            }
+                            None => c.value(init, Expectation::None),
+                        };
+                        let binding_text = c.let_binding(init_expr.span);
+                        (init, binding_text)
+                    },
+                );
                 self.table_state.open_let_span = outer_open_let;
                 // `let _ = e` binds nothing: the value is an expression statement, which
                 // codegen releases at once.
@@ -553,6 +554,7 @@ impl Checker<'_> {
                 }
                 if let Some(binding) = self
                     .body
+                    .state
                     .scopes
                     .last_mut()
                     .and_then(|s| s.get_mut(&name.name))
@@ -580,18 +582,22 @@ impl Checker<'_> {
                 // Only the literal: the AST has no parenthesis node, so `(true)` is it too.
                 let endless = matches!(cond_ast.kind, ast::ExprKind::Bool(true));
                 // W0011 reads what changed from here to the end of the body.
-                let before = (self.diagnostics.errors(), self.body.writes, self.body.exits);
-                let nans = self.body.nans;
+                let before = (
+                    self.diagnostics.errors(),
+                    self.body.state.writes,
+                    self.body.state.exits,
+                );
+                let nans = self.body.state.nans;
                 let cond = self.in_header(*keyword, label.clone(), |c| {
                     c.expect(cond_ast, Expectation::Required(Type::BOOL, Origin::None))
                 });
                 // W0005 reports a comparison with `nan` in it, and its fix changes the condition.
-                let nan = self.body.nans != nans;
+                let nan = self.body.state.nans != nans;
                 let frame =
                     LoopFrame::new(LoopKind::While, *keyword, label.clone(), Expectation::None);
                 let body_ast_span = body.span;
                 let (checked, frame) = self.loop_body(frame, |c| {
-                    c.body.dropped = Some(body.span);
+                    c.body.hints.flags.dropped = Some(body.span);
                     c.block(body, Expectation::None)
                 });
                 let broken = frame.broken;
@@ -679,7 +685,7 @@ impl Checker<'_> {
                 );
                 let body_ast_span = body.span;
                 let ((bound, checked), _) = self.loop_body(frame, |c| {
-                    c.body.dropped = Some(body.span);
+                    c.body.hints.flags.dropped = Some(body.span);
                     c.let_block(Unwrap::WhileLet, &form, pattern, body, Expectation::None)
                 });
                 if let Ok(checked) = &checked {
@@ -703,6 +709,7 @@ impl Checker<'_> {
                             stmt.span,
                             Some(loop_cover),
                             |then_block, exit| ExprKind::IfSome {
+                                origin: Box::new(tir::IfSomeOrigin::IfLet),
                                 bind,
                                 scrutinee: Box::new(scrutinee),
                                 then_block,
@@ -905,7 +912,7 @@ impl Checker<'_> {
     /// the fresh ones, then the loop variable.
     #[expect(
         clippy::too_many_lines,
-        reason = "lowers for-loop header, step, and coverage metadata in one place"
+        reason = "handles preserved array loops, range loops, and coverage metadata in one place"
     )]
     fn for_loop(
         &mut self,
@@ -916,14 +923,92 @@ impl Checker<'_> {
         body: &ast::Block,
     ) -> Result<tir::Stmt, Poisoned> {
         let expr = |kind, ty| tir::Expr::new(kind, ty, span);
-        let (header, bound) = self.in_header(keyword, label.cloned(), |c| match source {
-            ast::ForSource::Array(e) => c.for_array(span, e),
-            ast::ForSource::Range(range) => c.for_range(span, range),
-        });
+        if let ast::ForSource::Array(e) = source {
+            let (checked, bound) = self.in_header(keyword, label.cloned(), |c| {
+                let checked =
+                    c.with_expr_flags(|f| f.indexed = true, |c| c.value_as(e, Use::Receiver));
+                let (element, reported) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
+                    Some((_, TypeKind::Array(element))) => (Some(element), None),
+                    Some((_, TypeKind::Optional(payload)))
+                        if matches!(payload.kind(), TypeKind::Array(_)) =>
+                    {
+                        (
+                            None,
+                            Some(c.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
+                        )
+                    }
+                    Some((ty, TypeKind::Optional(payload))) if c.table.is_open_any(payload) => {
+                        c.table.poison(ty);
+                        (
+                            None,
+                            Some(c.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
+                        )
+                    }
+                    Some((ty, _)) if c.table.is_open_any(ty) => {
+                        (None, Some(c.report_open_use(e.span, ty)))
+                    }
+                    Some((ty, _)) => {
+                        let shown = c.table.default_open(ty);
+                        if ty.holds_infer() {
+                            c.table.poison(ty);
+                        }
+                        let found = c.type_name(shown);
+                        let from_zero =
+                            shown == Type::I64 && !c.source.text(e.span).starts_with('{');
+                        let d = DiagnosticKind::ForNeedsArray {
+                            found,
+                            at: e.span,
+                            from_zero,
+                        };
+                        (None, Some(c.error(d)))
+                    }
+                    None => (None, None),
+                };
+                let checked = match checked {
+                    Ok(expr) if element.is_some() => Ok(expr),
+                    Ok(_) => Err(reported.expect("a `for` over no array should report it")),
+                    Err(failed) => Err(failed.reported),
+                };
+                (checked, element)
+            });
+            let frame = LoopFrame::new(LoopKind::For, keyword, label.cloned(), Expectation::None);
+            let ((x, body_checked), _) = self.loop_body(frame, |c| {
+                c.body.hints.flags.dropped = Some(body.span);
+                c.unwrapping_block("for", name, bound, body, Expectation::None)
+            });
+            if let Ok(body_checked) = &body_checked {
+                self.discard_tail(body, body_checked);
+            }
+            let ast_body_span = body.span;
+            let (iterable, body) = match (checked, body_checked) {
+                (Ok(iterable), Ok(body)) => (iterable, body),
+                (Err(reported), _) | (_, Err(Poisoned { reported, .. })) => {
+                    return Err(Poisoned::typed(Type::UNIT, reported));
+                }
+            };
+            let cover = Some(Box::new(tir::LoopCover {
+                span: keyword,
+                body_span: ast_body_span,
+                header_span: keyword.to(e.span),
+                body_id: None,
+                exit_id: None,
+            }));
+            return Ok(tir::Stmt::ForArray {
+                item: x,
+                iterable,
+                body,
+                span,
+                cover,
+            });
+        }
+        let ast::ForSource::Range(range) = source else {
+            unreachable!("array `for` loops return `Stmt::ForArray` above");
+        };
+        let (header, bound) = self.in_header(keyword, label.cloned(), |c| c.for_range(span, range));
         let frame = LoopFrame::new(LoopKind::For, keyword, label.cloned(), Expectation::None);
         let for_body_span = body.span;
         let ((x, checked), _) = self.loop_body(frame, |c| {
-            c.body.dropped = Some(body.span);
+            c.body.hints.flags.dropped = Some(body.span);
             c.unwrapping_block("for", name, bound, body, Expectation::None)
         });
         if let Ok(checked) = &checked {
@@ -956,6 +1041,8 @@ impl Checker<'_> {
         let step = tir::Stmt::Assign {
             place: tir::Place::Local(counter),
             value: expr(next, Type::I64),
+            span,
+            cover: None,
         };
         let block = |stmts| tir::Block {
             stmts,
@@ -975,6 +1062,8 @@ impl Checker<'_> {
                 tir::Stmt::Assign {
                     place: tir::Place::Local(go),
                     value: expr(last, Type::BOOL),
+                    span,
+                    cover: None,
                 },
                 tir::Stmt::Expr(expr(
                     ExprKind::If {
@@ -1025,122 +1114,6 @@ impl Checker<'_> {
             },
         )));
         Ok(tir::Stmt::Expr(block_expr(stmts, None, Type::UNIT, span)))
-    }
-
-    /// The header of `for x in e`, and the type of `x`: the element type, `None` (`Error`) when
-    /// `e` is no array.
-    fn for_array(
-        &mut self,
-        span: Span,
-        e: &ast::Expr,
-    ) -> (Result<ForHeader, Reported>, Option<Type>) {
-        // The subject is indexed in the loop: a `?.` fix of an E0062 in it leads to a `for` on an
-        // optional, as an index does.
-        let outer = std::mem::replace(&mut self.body.indexed, true);
-        let checked = self.value_as(e, Use::Receiver);
-        self.body.indexed = outer;
-        let (element, reported) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
-            Some((_, TypeKind::Array(element))) => (Some(element), None),
-            Some((_, TypeKind::Optional(payload)))
-                if matches!(payload.kind(), TypeKind::Array(_)) =>
-            {
-                (
-                    None,
-                    Some(self.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
-                )
-            }
-            Some((ty, TypeKind::Optional(payload))) if self.table.is_open_any(payload) => {
-                self.table.poison(ty);
-                (
-                    None,
-                    Some(self.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
-                )
-            }
-            Some((ty, _)) if self.table.is_open_any(ty) => {
-                (None, Some(self.report_open_use(e.span, ty)))
-            }
-            Some((ty, _)) => {
-                let shown = self.table.default_open(ty);
-                if ty.holds_infer() {
-                    self.table.poison(ty);
-                }
-                let found = self.type_name(shown);
-                // `0..{ n } {` does not parse.
-                let from_zero = shown == Type::I64 && !self.source.text(e.span).starts_with('{');
-                let d = DiagnosticKind::ForNeedsArray {
-                    found,
-                    at: e.span,
-                    from_zero,
-                };
-                (None, Some(self.error(d)))
-            }
-            None => (None, None),
-        };
-        let ty = type_of(&checked).unwrap_or(Type::UNIT);
-        // A place that cannot change during the loop is read in place, not copied into a local
-        // that parameter inference would take for a consume.
-        let fixed = checked.as_ref().is_ok_and(|e| self.fixed_place(e));
-        let array = (!fixed).then(|| self.fresh(ty));
-        let len = self.fresh(Type::I64);
-        let counter = self.fresh_var(Type::I64);
-        let (checked, element) = match (checked, element) {
-            (Ok(checked), Some(element)) => (checked, element),
-            (checked, element) => {
-                let failed = (checked.err().map(|failed| failed.reported))
-                    .or(reported)
-                    .expect("a `for` over no array should report it or fail its subject");
-                return (Err(failed), element);
-            }
-        };
-        let expr = |kind, ty| tir::Expr::new(kind, ty, span);
-        let read = || match array {
-            Some(array) => local(array, ty, e.span),
-            None => reread(&checked),
-        };
-        let mut stmts = Vec::new();
-        let (len_init, item_base) = (read(), read());
-        if let Some(array) = array {
-            stmts.push(tir::Stmt::Let {
-                local: array,
-                init: checked,
-            });
-        }
-        stmts.push(tir::Stmt::Let {
-            local: len,
-            init: expr(ExprKind::Len(Box::new(len_init)), Type::I64),
-        });
-        stmts.push(tir::Stmt::Let {
-            local: counter,
-            init: expr(ExprKind::Int(0), Type::I64),
-        });
-        let item = ExprKind::Index {
-            base: Box::new(item_base),
-            index: Box::new(local(counter, Type::I64, span)),
-        };
-        let header = ForHeader {
-            stmts,
-            counter,
-            limit: len,
-            go: None,
-            item: expr(item, element),
-        };
-        (Ok(header), Some(element))
-    }
-
-    /// Whether `e` names a value that no code can change while a `for` over it runs. A local
-    /// without `mut` is one. So is a field without `mut` of such a place (W0002 and ADR 0011). So
-    /// is a field of a struct in such a place: a struct has no field that can change alone.
-    fn fixed_place(&self, e: &tir::Expr) -> bool {
-        match &e.kind {
-            ExprKind::Local(local) => !self.body.locals[local.0].mutable,
-            ExprKind::Field { base, index } => {
-                matches!(base.ty.kind(), TypeKind::Class(class, _)
-                    if !self.classes[class.0].fields[*index].mutable)
-                    && self.fixed_place(base)
-            }
-            ExprKind::StructField { base, .. } => self.fixed_place(base),
-            _ => false,
-        }
     }
 
     /// The header of `for x in start..end`, or `start..=end` when `inclusive`, and the type of
@@ -1204,10 +1177,10 @@ impl Checker<'_> {
 
     /// `return`, of type `never` even when it fails.
     pub(super) fn return_expr(&mut self, span: Span, value: Option<&ast::Expr>) -> Checked {
-        self.body.exits += 1;
+        self.body.state.exits += 1;
         let never = |reported| Poisoned::typed(Type::NEVER, reported);
         let value = match value {
-            None => match self.body.ret {
+            None => match self.body.state.ret {
                 Some(ret) if ret != Type::UNIT => {
                     let want = self.type_name(ret);
                     let reported = self.error(DiagnosticKind::ReturnNeedsValue { want, at: span });
@@ -1215,7 +1188,7 @@ impl Checker<'_> {
                 }
                 _ => None,
             },
-            Some(value) if self.body.ret == Some(Type::UNIT) => {
+            Some(value) if self.body.state.ret == Some(Type::UNIT) => {
                 let outer_open = self.table_state.open_let_span;
                 self.table_state.open_let_span = Some(value.span);
                 let checked = self.with_pick_guide(Some((value.span, Type::UNIT, false)), |c| {
@@ -1260,13 +1233,15 @@ impl Checker<'_> {
                 }
             }
             Some(value) => {
-                if let (Some(want), Some(text)) = (self.body.ret, self.body.ret_shown.clone()) {
+                if let (Some(want), Some(text)) =
+                    (self.body.state.ret, self.body.state.ret_shown.clone())
+                {
                     self.show(value.span, want, &text);
                 }
                 let value = self
                     .expect(
                         value,
-                        Expectation::or_poisoned(self.body.ret, self.returns()),
+                        Expectation::or_poisoned(self.body.state.ret, self.returns()),
                     )
                     .map_err(|failed| never(failed.reported))?;
                 Some(Box::new(value))
@@ -1296,7 +1271,7 @@ impl Checker<'_> {
             Type::UNIT,
             "return of `unit` should not call `no_return`"
         );
-        let Some(Owner::Func(f)) = self.body.owner else {
+        let Some(Owner::Func(f)) = self.body.state.owner else {
             return None;
         };
         let sig = &self.signatures[f.0];
@@ -1325,9 +1300,12 @@ impl Checker<'_> {
         label: Option<ast::Ident>,
         f: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        self.body.loops.push(LoopContext::Header { keyword, label });
+        self.body
+            .state
+            .loops
+            .push(LoopContext::Header { keyword, label });
         let checked = f(self);
-        self.body.loops.pop();
+        self.body.state.loops.pop();
         checked
     }
 
@@ -1340,7 +1318,7 @@ impl Checker<'_> {
         if let (Some(label), Some((at, outer))) = (&frame.label, outer) {
             // Deleting either loop label would fix the error, so neither warns as unused, and
             // neither loop gets a type: their jumps may have meant the other one.
-            self.body.failed_labels.extend([outer, label.span]);
+            self.body.state.failed_labels.extend([outer, label.span]);
             let reported = self.error(DiagnosticKind::LabelReused {
                 name: label.name.to_string(),
                 at: label.span,
@@ -1349,14 +1327,14 @@ impl Checker<'_> {
             self.fail_loops(at..=at, reported);
             frame.failed = Some(reported);
         }
-        self.body.loops.push(LoopContext::Body(frame));
+        self.body.state.loops.push(LoopContext::Body(frame));
         let checked = f(self);
-        let Some(LoopContext::Body(frame)) = self.body.loops.pop() else {
+        let Some(LoopContext::Body(frame)) = self.body.state.loops.pop() else {
             unreachable!("a loop's body should pop the frame it pushed");
         };
         if let Some(label) = &frame.label
             && !frame.label_used
-            && !self.body.failed_labels.contains(&label.span)
+            && !self.body.state.failed_labels.contains(&label.span)
         {
             self.warn(DiagnosticKind::UnusedLabel {
                 name: label.name.to_string(),
@@ -1376,46 +1354,46 @@ impl Checker<'_> {
 
     /// The loop labels open around the code being checked, innermost last.
     pub(super) fn open_labels(&self) -> impl DoubleEndedIterator<Item = &ast::Ident> {
-        (0..self.body.loops.len()).filter_map(|at| self.open_labels_at(at))
+        (0..self.body.state.loops.len()).filter_map(|at| self.open_labels_at(at))
     }
 
-    /// The loop label of the loop context at `at` in `body.loops`, if it has one.
+    /// The loop label of the loop context at `at` in `body.state.loops`, if it has one.
     fn open_labels_at(&self, at: usize) -> Option<&ast::Ident> {
-        match &self.body.loops[at] {
+        match &self.body.state.loops[at] {
             LoopContext::Body(frame) => frame.label.as_ref(),
             LoopContext::Header { label, .. } => label.as_ref(),
         }
     }
 
-    /// Where in `body.loops` the innermost open loop label `name` is, and its span.
+    /// Where in `body.state.loops` the innermost open loop label `name` is, and its span.
     fn open_label(&self, name: Symbol) -> Option<(usize, Span)> {
-        (0..self.body.loops.len()).rev().find_map(|at| {
+        (0..self.body.state.loops.len()).rev().find_map(|at| {
             let label = self.open_labels_at(at)?;
             (label.name == name).then_some((at, label.span))
         })
     }
 
-    /// Fails the loop bodies in `range` of `body.loops` by the error `reported`: they get no
+    /// Fails the loop bodies in `range` of `body.state.loops` by the error `reported`: they get no
     /// type, so the code after them reports nothing more.
     fn fail_loops(
         &mut self,
         range: impl SliceIndex<[LoopContext], Output = [LoopContext]>,
         reported: Reported,
     ) {
-        for context in &mut self.body.loops[range] {
+        for context in &mut self.body.state.loops[range] {
             if let LoopContext::Body(frame) = context {
                 frame.failed.get_or_insert(reported);
             }
         }
     }
 
-    /// Records that a failed jump named the innermost open loop label `name`, so that it is not
-    /// reported unused, and where in `body.loops` that loop label is.
+    /// Records that a failed jump named the innermost open loop label `name`, so it is not
+    /// reported unused. Returns that label's index in `body.state.loops`.
     fn named_by_failed_jump(&mut self, name: Symbol) -> usize {
         let (at, span) = self
             .open_label(name)
             .expect("a failed jump should name an open loop label");
-        self.body.failed_labels.insert(span);
+        self.body.state.failed_labels.insert(span);
         at
     }
 
@@ -1438,7 +1416,7 @@ impl Checker<'_> {
     /// the value fails already, and an open loop header cannot hold such a `break` (E0082).
     fn skip_value(&mut self, value: Span, reported: Reported) {
         let labels: Vec<Span> = self.open_labels().map(|l| l.span).collect();
-        self.body.failed_labels.extend(labels);
+        self.body.state.failed_labels.extend(labels);
         // A parsed value has balanced brackets, so `lex` cannot fail here; if it does, any loop
         // may be named.
         let Ok(lexed) = crate::lexer::lex(self.source.text(value)) else {
@@ -1447,6 +1425,7 @@ impl Checker<'_> {
         };
         let innermost = self
             .body
+            .state
             .loops
             .iter()
             .rposition(|context| matches!(context, LoopContext::Body(_)));
@@ -1516,7 +1495,14 @@ impl Checker<'_> {
                 Declared::Poisoned(_) => None,
             }
         }
-        if let Some(binding) = self.body.scopes.iter().rev().find_map(|s| s.get(&name)) {
+        if let Some(binding) = self
+            .body
+            .state
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.get(&name))
+        {
             // A local that hides a poisoned name is no binding, and the poisoned item gives no
             // clash.
             return (!binding.hides_name).then_some((ClashKind::Binding, Some(binding.span)));
@@ -1533,10 +1519,6 @@ impl Checker<'_> {
                 ClashKind::Constant,
                 at(constant, |id| self.const_infos[id.0].span),
             ));
-        }
-        if let Some(id) = self.names.class(name) {
-            let span = at(id, |id| self.classes[id.0].name.span);
-            return Some((ClashKind::Class, span));
         }
         if let Some(id) = self.names.struct_id(name) {
             let span = at(id, |id| self.structs[id.0].name.span);
@@ -1566,7 +1548,7 @@ impl Checker<'_> {
         label: Option<&ast::Ident>,
         value: Option<&ast::Expr>,
     ) -> Checked {
-        self.body.exits += 1;
+        self.body.state.exits += 1;
         let (target, depth) = self.target(span, keyword, label)?;
         if let Some(label) = label
             && let Some((kind, declared)) = self.in_scope(label.name)
@@ -1598,16 +1580,17 @@ impl Checker<'_> {
         });
         if keyword == "break"
             && self.frame(target).kind == LoopKind::Loop
-            && let Some(&node) = self.body.break_stashes.active.last()
+            && let Some(&node) = self.body.state.break_stashes.active.last()
         {
             self.frame(target).stashed.push(node);
         }
         let value = value
             .map(|v| {
                 let start = label.is_none().then(|| v.span.start());
-                let outer = std::mem::replace(&mut self.body.break_start, start);
-                let checked = self.break_value(span, target, v, typo.as_ref());
-                self.body.break_start = outer;
+                let checked = self.with_expr_flags(
+                    |f| f.break_start = start,
+                    |c| c.break_value(span, target, v, typo.as_ref()),
+                );
                 checked.map(Box::new)
             })
             .transpose()
@@ -1627,8 +1610,8 @@ impl Checker<'_> {
     }
 
     /// The loop the jump at `span` acts on, the one with its loop `label` or else the innermost:
-    /// its index in `body.loops`, and how many loop bodies lie between them. A `break` marks it
-    /// broken, and a label marks it used. A loop header on the way, the target's own included,
+    /// its index in `body.state.loops`, and how many loop bodies lie between them. A `break` marks
+    /// it broken, and a label marks it used. A loop header on the way, the target's own included,
     /// would be left, so the jump is E0082 there.
     fn target(
         &mut self,
@@ -1640,8 +1623,8 @@ impl Checker<'_> {
         let mut header = None;
         let mut found = None;
         let mut depth = 0;
-        for at in (0..self.body.loops.len()).rev() {
-            match &mut self.body.loops[at] {
+        for at in (0..self.body.state.loops.len()).rev() {
+            match &mut self.body.state.loops[at] {
                 LoopContext::Header {
                     keyword: loop_at,
                     label: own,
@@ -1686,13 +1669,13 @@ impl Checker<'_> {
             // Only `continue` takes a name that is no open loop label; outside a loop, the
             // jump is the error.
             _ => match label {
-                Some(label) if !self.body.loops.is_empty() => Err(Poisoned::untyped(
+                Some(label) if !self.body.state.loops.is_empty() => Err(Poisoned::untyped(
                     self.missing_label(label, "continue", None),
                 )),
                 _ => {
                     let reported =
                         self.error(DiagnosticKind::JumpOutsideLoop { keyword, at: span });
-                    self.body.invalid_jump = true;
+                    self.body.state.invalid_jump = true;
                     Err(Poisoned {
                         jumped: true,
                         ..Poisoned::typed(Type::NEVER, reported)
@@ -1717,10 +1700,10 @@ impl Checker<'_> {
         body: &ast::Block,
         expected: Expectation,
     ) -> Checked {
-        let dropped = self.body.dropped == Some(span);
+        let dropped = self.body.hints.flags.dropped == Some(span);
         let frame = LoopFrame::new(LoopKind::Loop, keyword, label.cloned(), expected);
         let (mut checked, mut frame) = self.loop_body(frame, |c| {
-            c.body.dropped = Some(body.span);
+            c.body.hints.flags.dropped = Some(body.span);
             c.block(body, Expectation::None)
         });
         if let Ok(checked) = &checked {
@@ -1758,9 +1741,10 @@ impl Checker<'_> {
             let errors = self.diagnostics.errors();
             let mut members = whole_members(&mut values, &labels);
             let required = Expectation::Required(Type::UNIT, Origin::BareBreak { at });
-            let outer = std::mem::replace(&mut self.body.dropped_join, dropped);
-            let joined = self.join_form(JoinForm::Loop, heading, &mut members, required, None);
-            self.body.dropped_join = outer;
+            let joined = self.with_expr_flags(
+                |f| f.dropped_join = dropped,
+                |c| c.join_form(JoinForm::Loop, heading, &mut members, required, None),
+            );
             match joined {
                 Err(poisoned) if self.diagnostics.errors() > errors => {
                     frame.failed = Some(poisoned.reported());
@@ -1792,8 +1776,9 @@ impl Checker<'_> {
             }
             Some(joined)
         };
+        let settled = frame.expected != Expectation::Member || frame.bare.is_some();
         if !dropped
-            && (frame.expected != Expectation::Member || frame.bare.is_some())
+            && settled
             && ty.as_ref().is_some_and(Result::is_ok)
             && let Some(reported) =
                 (values.iter_mut()).find_map(|value| self.refuse_settled_valueless(value))
@@ -1809,8 +1794,16 @@ impl Checker<'_> {
                 .count();
             super::WIDENED_BREAKS.set(super::WIDENED_BREAKS.get() + count);
         }
-        if let Some(found) = values.iter().flatten().find_map(|e| self.unlifted(e)) {
-            self.body.loop_unlifted.insert(span, found);
+        if settled && ty.as_ref().is_some_and(Result::is_ok) {
+            let branches = super::expr::LoopBranches {
+                valueless: dropped
+                    .then(|| values.iter().flatten().find_map(|e| self.valueless(e)))
+                    .flatten(),
+                unlifted: values.iter().flatten().find_map(|e| self.unlifted(e)),
+            };
+            if !branches.is_empty() {
+                self.body.memos.loop_branches.insert(span, branches);
+            }
         }
         if let (Ok(body), Some(_)) = (&mut checked, &ty) {
             self.restore_loop_breaks(body, &mut frame, labels, values);
@@ -1848,9 +1841,9 @@ impl Checker<'_> {
         }
     }
 
-    /// The loop body open at `at` in `self.body.loops`.
+    /// The loop body open at `at` in `self.body.state.loops`.
     fn frame(&mut self, at: usize) -> &mut LoopFrame {
-        match &mut self.body.loops[at] {
+        match &mut self.body.state.loops[at] {
             LoopContext::Body(frame) => frame,
             LoopContext::Header { .. } => unreachable!("a jump's target should be a loop body"),
         }
@@ -1871,12 +1864,51 @@ impl Checker<'_> {
             return;
         }
         let bare = frame.bare.is_some();
-        let inner_depth = 1 + body_depth(&self.body.loops);
-        // `frame` was popped from `self.body.loops`, so open outer loops have index `< target`.
-        let target = self.body.loops.len();
-        body.each_expr_mut(&mut |e| {
-            put_back_breaks(e, 0, frame.crossed, (&mut values, bare));
-        });
+        let inner_depth = 1 + body_depth(&self.body.state.loops);
+        // `frame` was popped from `self.body.state.loops`, so open outer loops have index
+        // `< target`.
+        let target = self.body.state.loops.len();
+        let mut on_before = |e: &mut tir::Expr, depth: usize, nested: bool| {
+            #[cfg(test)]
+            {
+                super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
+                if nested {
+                    super::WRAP_LOOPS.set(super::WRAP_LOOPS.get() + 1);
+                }
+            }
+            let _ = nested;
+            let span = e.span;
+            if let ExprKind::Break {
+                depth: target,
+                value,
+            } = &mut e.kind
+                && *target == depth
+            {
+                match value {
+                    Some(placeholder) if matches!(placeholder.kind, ExprKind::None) => {
+                        if let Some(put) = values.remove(&span) {
+                            **placeholder = put;
+                        }
+                    }
+                    None if bare => {
+                        *value = Some(Box::new(tir::Expr::new(ExprKind::Unit, Type::UNIT, span)));
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let mut on_for_array = || {
+            #[cfg(test)]
+            super::WRAP_LOOPS.set(super::WRAP_LOOPS.get() + 1);
+        };
+        super::join::each_loop_break_block_mut(
+            body,
+            0,
+            frame.crossed,
+            &mut on_before,
+            &mut |_, _| {},
+            &mut on_for_array,
+        );
         let mut visited = FxHashSet::default();
         for node_id in std::mem::take(&mut frame.stashed) {
             #[cfg(test)]
@@ -1884,7 +1916,7 @@ impl Checker<'_> {
             let Some(dest_id) = self.resolve_stashed(node_id, target) else {
                 continue;
             };
-            let dest = self.body.break_stashes.nodes[dest_id];
+            let dest = self.body.state.break_stashes.nodes[dest_id];
             if !visited.insert((dest.owner, dest.slot)) {
                 continue;
             }
@@ -1894,11 +1926,13 @@ impl Checker<'_> {
                     "`resolve_stashed` should return only a `BreakSlot::Value(_, Ok(_))` slot"
                 );
             };
-            put_back_breaks(
+            super::join::each_loop_break_expr_mut(
                 expr,
                 dest.depth - inner_depth,
                 frame.crossed,
-                (&mut values, bare),
+                &mut on_before,
+                &mut |_, _| {},
+                &mut on_for_array,
             );
         }
         debug_assert!(values.is_empty(), "each `break` value should be put back");
@@ -1916,7 +1950,7 @@ impl Checker<'_> {
             };
             #[cfg(test)]
             super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
-            let node = self.body.break_stashes.nodes[id];
+            let node = self.body.state.break_stashes.nodes[id];
             if node.owner >= target {
                 skipped.push(id);
                 cur = node.parent;
@@ -1941,7 +1975,7 @@ impl Checker<'_> {
         };
         if let Some(stop) = stop {
             for id in skipped {
-                self.body.break_stashes.nodes[id].parent = Some(stop);
+                self.body.state.break_stashes.nodes[id].parent = Some(stop);
             }
         }
         dest
@@ -1994,29 +2028,33 @@ impl Checker<'_> {
             (None, _) => Expectation::Poisoned,
             (_, expected) => branch_expectation(self.branches_expect(expected)),
         };
-        self.body.label_typo = typo.map(|name| (name.span, span.start()));
-        if let Some(slot) = slot {
-            let depth = body_depth(&self.body.loops);
-            let id = self.body.break_stashes.nodes.len();
-            let parent = self.body.break_stashes.active.last().copied();
-            self.body.break_stashes.nodes.push(BreakNode {
-                owner: target,
-                slot,
-                depth,
-                parent,
-            });
-            self.body.break_stashes.active.push(id);
-        }
-        let carry_mark = slot.map(|_| self.table.enter_close());
-        let checked = self.expr(v, expected);
-        if let Some(mark) = carry_mark {
-            let carried = self.table.take_touched(mark);
-            self.frame(target).touched.extend(carried);
-        }
-        if slot.is_some() {
-            self.body.break_stashes.active.pop();
-        }
-        self.body.label_typo = None;
+        let checked = self.with_expr_flags(
+            |f| f.label_typo = typo.map(|name| (name.span, span.start())),
+            |c| {
+                if let Some(slot) = slot {
+                    let depth = body_depth(&c.body.state.loops);
+                    let id = c.body.state.break_stashes.nodes.len();
+                    let parent = c.body.state.break_stashes.active.last().copied();
+                    c.body.state.break_stashes.nodes.push(BreakNode {
+                        owner: target,
+                        slot,
+                        depth,
+                        parent,
+                    });
+                    c.body.state.break_stashes.active.push(id);
+                }
+                let carry_mark = slot.map(|_| c.table.enter_close());
+                let checked = c.expr(v, expected);
+                if let Some(mark) = carry_mark {
+                    let carried = c.table.take_touched(mark);
+                    c.frame(target).touched.extend(carried);
+                }
+                if slot.is_some() {
+                    c.body.state.break_stashes.active.pop();
+                }
+                checked
+            },
+        );
         let checked = self.refuse_unwanted(v, checked, expected, false);
         let Some(slot) = slot else {
             if let Some(ty) = type_of(&checked) {
@@ -2061,7 +2099,7 @@ impl Checker<'_> {
         block: &ast::Block,
         expected: Expectation,
     ) -> (tir::LocalId, CheckedBlock) {
-        self.body.scopes.push(FxHashMap::default());
+        self.body.state.scopes.push(FxHashMap::default());
         let close_mark = self.table.enter_close();
         let bind = self.bind_unwrapped(keyword, name, ty);
         self.table.close_held(close_mark);
@@ -2094,8 +2132,8 @@ impl Checker<'_> {
     }
 
     fn fresh_local(&mut self, ty: Type, mutable: bool) -> tir::LocalId {
-        let local = tir::LocalId(self.body.locals.len());
-        self.body.locals.push(tir::Local {
+        let local = tir::LocalId(self.body.state.locals.len());
+        self.body.state.locals.push(tir::Local {
             name: None,
             ty,
             mutable,
@@ -2107,26 +2145,58 @@ impl Checker<'_> {
     /// last exiting one to a fresh local, in source order, so each read of them comes after
     /// every exit. The bindings, and the operands with those reads in place.
     pub(super) fn spill(&mut self, operands: Vec<tir::Expr>) -> (Vec<tir::Stmt>, Vec<tir::Expr>) {
-        self.spill_before(operands, false)
+        self.spill_inner(operands, false, true)
+    }
+
+    /// `spill` for a place write: skips `keep_move` so counted bases and exiting indexes bind.
+    pub(super) fn spill_place(
+        &mut self,
+        operands: Vec<tir::Expr>,
+    ) -> (Vec<tir::Stmt>, Vec<tir::Expr>) {
+        self.spill_inner(operands, false, false)
+    }
+
+    /// `spill_place` for place operands that an expression after them follows, exiting when
+    /// `later_exits`.
+    pub(super) fn spill_place_before(
+        &mut self,
+        operands: Vec<tir::Expr>,
+        later_exits: bool,
+    ) -> (Vec<tir::Stmt>, Vec<tir::Expr>) {
+        self.spill_inner(operands, later_exits, false)
     }
 
     /// `spill` of `operands` that an expression after them follows, which exits when
     /// `later_exits`: then each operand is bound if one of them is counted, as that expression is
     /// the last exit. The expression itself is not an operand and stays where it is.
-    pub(super) fn spill_before(
+    fn spill_inner(
         &mut self,
         operands: Vec<tir::Expr>,
         later_exits: bool,
+        keep_move_reads: bool,
     ) -> (Vec<tir::Stmt>, Vec<tir::Expr>) {
         let Some(last_exit) = self.last_spilled(operands.iter(), later_exits) else {
             return (Vec::new(), operands);
         };
         let mut spills = Vec::new();
+        let mut saw_move_only = false;
+        let last_move = keep_move_reads
+            .then(|| operands.iter().rposition(tir::Expr::has_move))
+            .flatten();
         let operands = operands
             .into_iter()
             .enumerate()
             .map(|(i, operand)| {
-                if i > last_exit {
+                let keep_move = last_move.is_some_and(|lm| i < lm)
+                    && is_place_read(self, &operand)
+                    && operand
+                        .ty
+                        .may_be_counted(&self.lowered_enums, &self.lowered_structs);
+                if is_move_only_place_read(self, &operand) || keep_move {
+                    saw_move_only = true;
+                    return operand;
+                }
+                if i > last_exit || saw_move_only {
                     return operand;
                 }
                 let bind = self.fresh(operand.ty);
@@ -2150,6 +2220,7 @@ impl Checker<'_> {
         let (mut first_counted, mut last_exit, mut len) = (None, None, 0);
         for (i, e) in operands.enumerate() {
             if first_counted.is_none()
+                && !is_move_only_place_read(self, e)
                 && (e.ty).may_be_counted(&self.lowered_enums, &self.lowered_structs)
             {
                 first_counted = Some(i);
@@ -2207,7 +2278,7 @@ impl Checker<'_> {
         ty: Option<Type>,
     ) -> tir::LocalId {
         let local = self.declare(name, ty, BindingKind::Param, None);
-        self.body.locals[local.0].mutable = true;
+        self.body.state.locals[local.0].mutable = true;
         if let Some(b) = self.lookup(name.name) {
             b.kind = BindingKind::Var;
             b.mut_param = true;
@@ -2223,8 +2294,8 @@ impl Checker<'_> {
         kind: BindingKind,
         keyword: Option<Span>,
     ) -> tir::LocalId {
-        let local = tir::LocalId(self.body.locals.len());
-        self.body.locals.push(tir::Local {
+        let local = tir::LocalId(self.body.state.locals.len());
+        self.body.state.locals.push(tir::Local {
             name: Some(name.name.to_string()),
             // An `Error` local never reaches `tir`: the error behind it stops the program.
             ty: ty.unwrap_or(Type::UNIT),
@@ -2233,6 +2304,7 @@ impl Checker<'_> {
         let shadows_mut = self.lookup(name.name).is_some_and(|b| b.keyword.is_some());
         let scope = self
             .body
+            .state
             .scopes
             .last_mut()
             .expect("a scope should be open while a block is checked");
@@ -2283,6 +2355,7 @@ impl Checker<'_> {
     pub(super) fn pop_scope(&mut self) {
         let scope = self
             .body
+            .state
             .scopes
             .pop()
             .expect("a scope should be open while a block is checked");
@@ -2304,13 +2377,13 @@ impl Checker<'_> {
                 removal_end(self.source.comments, k.end(), b.span.start()),
             )
         });
-        if let Some(Owner::Func(func)) = self.body.owner
+        if let Some(Owner::Func(func)) = self.body.state.owner
             && !b.read
             && !b.mut_param
             && !name.as_str().starts_with('_')
         {
             let param = b.kind == BindingKind::Param;
-            if param && self.body.todo {
+            if param && self.body.state.todo {
                 return;
             }
             // Only a `for` or pattern name can become `_`, in each place that binds it.
@@ -2357,15 +2430,22 @@ impl Checker<'_> {
         (func, name): (tir::FuncId, Symbol),
         mut_self: &ast::MutSelf,
     ) {
-        if !self.body.self_mut
-            || self.body.self_written != 0
-            || self.body.todo
+        if !self.body.state.self_mode.is_mut()
+            || self.body.state.self_written != 0
+            || self.body.state.todo
             || mut_self.annotation.is_some()
             || self.named_for_requirement.contains(&func)
         {
             return;
         }
-        let remove = mut_self_removal(self.source.comments, mut_self);
+        let remove = Span::new(
+            mut_self.keyword.start(),
+            removal_end(
+                self.source.comments,
+                mut_self.keyword.end(),
+                mut_self.receiver.start(),
+            ),
+        );
         self.unused_mut_self
             .push((func, name, mut_self.receiver, remove));
     }
@@ -2390,22 +2470,15 @@ impl Checker<'_> {
     /// `todo` body does not hide, and that is not a method's for a requirement: the requirement
     /// spells its `mut`, or E0152 reports it.
     fn never_reassigned_param(&self, b: &Binding) -> Option<NeverReassignedForm> {
-        if !b.mut_param || self.body.todo {
+        if !b.mut_param || self.body.state.todo {
             return None;
         }
-        if let Some(Owner::Func(func)) = self.body.owner
+        if let Some(Owner::Func(func)) = self.body.state.owner
             && self.named_for_requirement.contains(&func)
         {
             return None;
         }
-        Some(NeverReassignedForm::Param {
-            class: b.ty.is_some_and(|ty| {
-                matches!(
-                    unwrapped(self.resolve_local(ty)).kind(),
-                    TypeKind::Class(..)
-                )
-            }),
-        })
+        Some(NeverReassignedForm::Param)
     }
 
     /// Reports W0011 for the checked condition `cond` at `at` of a `while` whose body checked,
@@ -2413,10 +2486,10 @@ impl Checker<'_> {
     /// start of the condition) wrote one, and nothing left the loop or reported an error.
     fn unchanged_condition(&mut self, at: Span, cond: &tir::Expr, before: (u32, u32, u32)) {
         let (errors, writes, exits) = before;
-        if self.diagnostics.errors() != errors || self.body.exits != exits {
+        if self.diagnostics.errors() != errors || self.body.state.exits != exits {
             return;
         }
-        let Some(locals) = self.condition_locals(cond).filter(|l| !l.is_empty()) else {
+        let Some(locals) = Self::condition_locals(cond).filter(|l| !l.is_empty()) else {
             return;
         };
         if !locals.iter().all(|&id| self.unchanged(id, writes)) {
@@ -2440,14 +2513,14 @@ impl Checker<'_> {
 
     /// The locals `cond` reads, each once, in source order; `None` when it holds a node that
     /// can see a change the body makes through an object or a function (W0011's rule 1).
-    fn condition_locals(&self, cond: &tir::Expr) -> Option<Vec<tir::LocalId>> {
+    fn condition_locals(cond: &tir::Expr) -> Option<Vec<tir::LocalId>> {
         let mut locals = (Vec::new(), FxHashSet::default());
-        self.read_locals(cond, &mut locals).then_some(locals.0)
+        Self::read_locals(cond, &mut locals).then_some(locals.0)
     }
 
     /// Adds the locals `e` reads to `locals`, in order and with the set of those already in it;
     /// false at a node rule 1 does not allow.
-    fn read_locals(&self, e: &tir::Expr, locals: &mut Locals) -> bool {
+    fn read_locals(e: &tir::Expr, locals: &mut Locals) -> bool {
         match &e.kind {
             ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -2462,36 +2535,29 @@ impl Checker<'_> {
                 true
             }
             ExprKind::Wrap(operand) | ExprKind::Unary { operand, .. } | ExprKind::Len(operand) => {
-                self.read_locals(operand, locals)
+                Self::read_locals(operand, locals)
             }
             ExprKind::Equal { lhs, rhs, .. } => {
-                // `==` on a value that holds a class runs the class's written `eq`, which reads
-                // fields that can change with no write of a local.
-                // Both sides have one type, up to an optional, so `lhs` tells for both.
-                let none = matches!(lhs.kind, ExprKind::None) || matches!(rhs.kind, ExprKind::None);
-                (none || !self.holds(lhs.ty).class)
-                    && self.read_locals(lhs, locals)
-                    && self.read_locals(rhs, locals)
+                Self::read_locals(lhs, locals) && Self::read_locals(rhs, locals)
             }
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
-            | ExprKind::Is { lhs, rhs }
             | ExprKind::Index {
                 base: lhs,
                 index: rhs,
-            } => self.read_locals(lhs, locals) && self.read_locals(rhs, locals),
+            } => Self::read_locals(lhs, locals) && Self::read_locals(rhs, locals),
             ExprKind::Slice {
                 base, start, end, ..
             } => {
-                self.read_locals(base, locals)
+                Self::read_locals(base, locals)
                     && start
                         .iter()
                         .chain(end)
-                        .all(|bound| self.read_locals(bound, locals))
+                        .all(|bound| Self::read_locals(bound, locals))
             }
             ExprKind::Compare { operands, .. } => operands
                 .iter()
-                .all(|operand| self.read_locals(operand, locals)),
+                .all(|operand| Self::read_locals(operand, locals)),
             _ => false,
         }
     }
@@ -2502,23 +2568,27 @@ impl Checker<'_> {
         if self.holds(self.local_type(id)).poison {
             return false;
         }
-        if id.0 == 0 && self.body.self_type != SelfType::Absent {
-            return self.body.self_written <= writes;
+        if id.0 == 0 && self.body.types.self_type != SelfType::Absent {
+            return self.body.state.self_written <= writes;
         }
         // A local with no name is a checker temporary, so it has no binding.
-        let name = self.body.locals[id.0].name.as_deref().map(Symbol::intern);
+        let name = self.body.state.locals[id.0]
+            .name
+            .as_deref()
+            .map(Symbol::intern);
         name.and_then(|name| self.lookup(name))
             .is_some_and(|b| b.local == id && b.written <= writes)
     }
 
     /// The name of the local `id`, which `unchanged` accepted.
     fn local_name(&self, id: tir::LocalId) -> Symbol {
-        let name = self.body.locals[id.0].name.as_deref();
+        let name = self.body.state.locals[id.0].name.as_deref();
         Symbol::intern(name.expect("a local that `unchanged` accepts should have a name"))
     }
 
     pub(super) fn lookup(&mut self, name: Symbol) -> Option<&mut Binding> {
         self.body
+            .state
             .scopes
             .iter_mut()
             .rev()
@@ -2563,75 +2633,12 @@ fn is_plain_exit(block: &ast::Block) -> bool {
     }
 }
 
-/// A new expression for the fixed place `e` (see `fixed_place`).
-fn reread(e: &tir::Expr) -> tir::Expr {
-    let kind = match &e.kind {
-        ExprKind::Local(local) => ExprKind::Local(*local),
-        ExprKind::Field { base, index } => ExprKind::Field {
-            base: Box::new(reread(base)),
-            index: *index,
-        },
-        ExprKind::StructField { base, index } => ExprKind::StructField {
-            base: Box::new(reread(base)),
-            index: *index,
-        },
-        _ => unreachable!("a fixed place should be a local or a field of one"),
-    };
-    tir::Expr::new(kind, e.ty, e.span)
-}
-
 /// How many open loop bodies lie in `loops`.
 fn body_depth(loops: &[LoopContext]) -> usize {
     loops
         .iter()
         .filter(|entry| matches!(entry, LoopContext::Body(_)))
         .count()
-}
-
-/// Puts each value of `values` back in its `break` in `e`, by the span of that `break`. Each such
-/// `break` ends the loop `depth` loops out from `e`. With `bare`, it gives each bare `break` there
-/// a `unit` value. It enters nested loops only when `crossed`: when a `break` in one targets that
-/// loop.
-fn put_back_breaks(
-    e: &mut tir::Expr,
-    depth: usize,
-    crossed: bool,
-    (values, bare): (&mut FxHashMap<Span, tir::Expr>, bool),
-) {
-    let nested = matches!(e.kind, ExprKind::Loop { .. });
-    if nested && !crossed {
-        return;
-    }
-    #[cfg(test)]
-    {
-        super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
-        if nested {
-            super::WRAP_LOOPS.set(super::WRAP_LOOPS.get() + 1);
-        }
-    }
-    let span = e.span;
-    if let ExprKind::Break {
-        depth: target,
-        value,
-    } = &mut e.kind
-        && *target == depth
-    {
-        match value {
-            Some(placeholder) if matches!(placeholder.kind, ExprKind::None) => {
-                if let Some(put) = values.remove(&span) {
-                    **placeholder = put;
-                }
-            }
-            None if bare => {
-                *value = Some(Box::new(tir::Expr::new(ExprKind::Unit, Type::UNIT, span)));
-            }
-            _ => {}
-        }
-    }
-    let inner = depth + usize::from(nested);
-    ensure_stack(|| {
-        e.each_child_mut(&mut |child| put_back_breaks(child, inner, crossed, (values, bare)));
-    });
 }
 
 /// Whether `value` is a conversion: a wrap to an optional, a box to `any` or a number
@@ -2654,7 +2661,9 @@ fn stmt_type(stmt: &tir::Stmt) -> Type {
         | tir::Stmt::Assign { .. }
         | tir::Stmt::Append { .. }
         | tir::Stmt::Push { .. }
-        | tir::Stmt::LetElse { .. } => Type::UNIT,
+        | tir::Stmt::Compound { .. }
+        | tir::Stmt::LetElse { .. }
+        | tir::Stmt::ForArray { .. } => Type::UNIT,
         tir::Stmt::Expr(e) => e.ty,
     }
 }
@@ -2694,6 +2703,37 @@ fn lower_loop(
         cover,
     };
     expr(loop_kind, Type::UNIT)
+}
+
+/// Whether `e` reads a place or projection directly, or wraps one in a spill block.
+pub(super) fn is_place_read(checker: &Checker<'_>, e: &tir::Expr) -> bool {
+    if matches!(
+        e.kind,
+        ExprKind::Local(_) | ExprKind::StructField { .. } | ExprKind::Index { .. }
+    ) {
+        return true;
+    }
+    if let ExprKind::Block(block) = &e.kind
+        && !block.stmts.is_empty()
+        && block.stmts.iter().all(|s| {
+            matches!(
+                s,
+                tir::Stmt::Let { local, .. }
+                    if checker.body.state.locals.get(local.0).is_some_and(|l| l.name.is_none())
+            )
+        })
+        && let Some(val) = &block.value
+        && val.span == e.span
+    {
+        return is_place_read(checker, val);
+    }
+    false
+}
+
+/// Whether `e` reads a move-only place or projection directly, or wraps one in a spill block.
+/// These reads must stay inline instead of being hoisted into a value-copying `Stmt::Let`.
+pub(super) fn is_move_only_place_read(checker: &Checker<'_>, e: &tir::Expr) -> bool {
+    checker.is_move_only(e.ty) && is_place_read(checker, e)
 }
 
 /// A value that `discard` warns about: its type, the span the warning points at, the span its

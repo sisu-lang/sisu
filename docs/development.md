@@ -836,18 +836,17 @@ must pass eight properties. Each one has the name of its check:
    that parameter. Each such call in `shapes`, or in a generic function that it
    calls, passes a place and prints it after the call as `@d<n> <value>`. The
    calls through `any` and through generic functions that take a `mut` parameter
-   print their lines in the same way. A requirement can also take `mut self`. An
-   enum meets it with `mut self` or with plain `self`, and a class meets it with
-   plain `self`. A generic function calls it on a `let mut` copy of its
+   print their lines in the same way. A requirement can also take `mut self`. A
+   struct or an enum meets it with `mut self` or with plain `self`. A generic function calls it on a `let mut` copy of its
    parameter. These lines are, in order, a prefix of the
    values that a correct dispatch reaches; a `main` that returns before the
    calls prints none.
 6. The bound check. A broken bound gives E0154 and nothing else. A bound site is
-   an argument of a call of a bounded generic function or class. Its parameter
+   an argument of a call of a bounded generic function or struct. Its parameter
    is a bare type parameter, and no earlier argument names that type parameter.
    For each bound site, a copy of the program has that argument replaced by a
    value that does not conform to the bound. The copy also ends with
-   `class NoBound {}`. The checker, alone, with no build, reports at least one
+   `struct NoBound {}`. The checker, alone, with no build, reports at least one
    error. Each error is E0154, and each starts at the replaced argument. Any
    other error is a cascade, as in issue #283. The bound check runs after the
    clean check, before the builds.
@@ -866,7 +865,7 @@ must pass eight properties. Each one has the name of its check:
      removed. The error is E0053 at the call.
    - `declaration`: a local with a use is declared with another name. There is
      one E0033 at each use.
-   - `duplicate`: a top-level function, class, struct, enum, interface, constant or type
+   - `duplicate`: a top-level function, struct, enum, interface, constant or type
      alias is written again before itself. The error is E0034 at the name of
      the original, which is now the second definition. No control holds this
      kind: a use of a name that is defined twice gets no checks, so the other
@@ -1117,9 +1116,7 @@ match a name that the program chooses, such as a user function or a type.
 start of a line, or an indented `call` line. A near program that spells the
 needle must not set the mark. A near program also tests that the form takes the path you
 expect. For example, `"a" < "b" < "c"` goes to `check::string_chain` and never
-reaches `lang::compare`, so that chain needs a generic function. And
-`sisu_rc.drain.<Name>` is no mark for a class drain, because a recursive enum
-with the same name gets one too.
+reaches `lang::compare`, so that chain needs a generic function.
 
 When the form finds a compiler bug, fix the bug in the same work, with its own
 case in `tests/run`.
@@ -1713,7 +1710,7 @@ These flags run the pipeline up to one stage and stop there.
 | --- | --- |
 | `sisu build --emit tokens file.sisu` | The lexer's tokens |
 | `sisu build --emit ast file.sisu` | The parser's syntax tree |
-| `sisu build --emit tir file.sisu` | The checker's typed tree, `tir`, after `mono` has copied each generic function, class and enum once per list of type arguments, such as `first<i64>`; it also shows each prelude function that the program reaches, such as `[i64].sum`. Its first line, `// mono: fast path` or `// mono: instantiated`, says which path `mono` took |
+| `sisu build --emit tir file.sisu` | The checker's typed tree, `tir`, after `mono` has copied each generic function, struct and enum once per list of type arguments, such as `first<i64>`; it also shows each prelude function that the program reaches, such as `[i64].sum`. Its first line, `// mono: fast path` or `// mono: instantiated`, says which path `mono` took |
 | `sisu build --emit mir file.sisu` | The mid-level IR, `mir`, after parameter inference, the reuse pass, the ownership pass, the hoist, elaboration and pair removal: every copy, move and release is a statement, a borrowed parameter is marked `borrow`, a slice that reads its base in place prints no `move`, a `match` arm that takes its scrutinee apart prints `take_apart` and `free`, and a construction that builds into a freed box prints `into [..]`; it also shows each prelude function that the program reaches |
 | `sisu build --emit ir file.sisu` | The LLVM IR, before and after `always-inline,mem2reg` |
 | `sisu build -O2 --emit ir file.sisu` | The LLVM IR, before and after LLVM's `default<O2>` pipeline |
@@ -1804,8 +1801,8 @@ Linux.
 
 `sisu build --rc-checks file.sisu` builds an executable that checks its
 reference counts. Before each retain or release, it checks that the count is
-at least 1. Before each read of a string, class or array local, it checks that
-the local still holds a reference, which a compiler bug could have moved out.
+at least 1. Before each read of a string, box or array local, it checks the
+reference. A compiler bug could have moved it out.
 At a normal exit, it checks that no object is still allocated.
 A failed check prints a line that starts with `sisu: rc check:` and exits
 with code 102. `--rc-checks` works only when building an executable or with

@@ -11,9 +11,9 @@ use rustc_hash::FxHashMap;
 
 use crate::ast::{
     AliasDecl, Align, Applied, Arg, Arm, AssocChoice, AssocType, AttrArg, AttrValue, Attribute,
-    BinaryOp, Block, Bound, Broken, BrokenKind, Class, CompareOp, Const, Enum, Expr, ExprKind,
-    Extend, FieldDecl, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal, Member,
-    MutSelf, Param, Part, Pattern, PatternKind, PayloadField, Program, Range as RangeExpr,
+    BinaryOp, Block, Bound, Broken, BrokenKind, CompareOp, Const, Enum, Expr, ExprKind, Extend,
+    FieldDecl, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal, Member, MutSelf,
+    Param, ParamMode, Part, Pattern, PatternKind, PayloadField, Program, Range as RangeExpr,
     Requirement, Stmt, StmtKind, Struct, TypeExpr, TypeKind, TypeParam, UnaryOp, Variant,
 };
 use crate::diagnostic::{
@@ -347,7 +347,6 @@ thread_local! {
 /// An infix operator other than the comparisons of level 4.
 enum Infix {
     Binary(BinaryOp),
-    Is,
     Coalesce,
 }
 
@@ -358,7 +357,6 @@ fn infix_op(kind: &TokenKind) -> Option<(u8, Infix)> {
         TokenKind::AndAnd => (2, Infix::Binary(BinaryOp::And)),
         TokenKind::EqEq => (3, Infix::Binary(BinaryOp::Eq)),
         TokenKind::NotEq => (3, Infix::Binary(BinaryOp::Ne)),
-        TokenKind::Is => (3, Infix::Is),
         TokenKind::QuestionQuestion => (5, Infix::Coalesce),
         TokenKind::Plus => (6, Infix::Binary(BinaryOp::Add)),
         TokenKind::Minus => (6, Infix::Binary(BinaryOp::Sub)),
@@ -481,8 +479,8 @@ fn right_operand(e: &Expr) -> Option<&Expr> {
         }
         | ExprKind::Binary { rhs: last, .. }
         | ExprKind::Coalesce { rhs: last, .. }
-        | ExprKind::Is { rhs: last, .. }
-        | ExprKind::Unary { operand: last, .. } => Some(last),
+        | ExprKind::Unary { operand: last, .. }
+        | ExprKind::Move { operand: last, .. } => Some(last),
         ExprKind::Range(range) => range.end.as_deref(),
         ExprKind::Compare { operands, .. } => operands.last(),
         _ => None,
@@ -540,6 +538,7 @@ fn starts_operand(kind: &TokenKind) -> bool {
                 | TokenKind::Continue
                 | TokenKind::Minus
                 | TokenKind::Bang
+                | TokenKind::Move
         ),
     }
 }
@@ -595,7 +594,6 @@ struct Signature {
 /// What owns a method in the parser.
 #[derive(Clone, Copy)]
 enum Owner {
-    Class,
     Enum,
     Interface,
     Struct,
@@ -948,7 +946,6 @@ impl<'a> Parser<'a> {
         matches!(
             kind,
             TokenKind::Fn
-                | TokenKind::Class
                 | TokenKind::Struct
                 | TokenKind::Enum
                 | TokenKind::Const
@@ -1973,9 +1970,6 @@ impl<'a> Parser<'a> {
             TokenKind::Fn => self.checked(end, |p| {
                 Ok((Item::Function(p.function(Receiver::Free)?), Vec::new()))
             }),
-            TokenKind::Class => self.with_methods(end, |p, errors, methods| {
-                p.class_body(errors, methods).map(Item::Class)
-            }),
             TokenKind::Struct => self.with_methods(end, |p, errors, methods| {
                 p.struct_body(errors, methods).map(Item::Struct)
             }),
@@ -2007,7 +2001,6 @@ impl<'a> Parser<'a> {
     fn header(&self, start: usize) -> Option<Broken> {
         let kind = match self.tokens[start].kind {
             TokenKind::Fn => BrokenKind::Function,
-            TokenKind::Class => BrokenKind::Class,
             TokenKind::Struct => BrokenKind::Struct,
             TokenKind::Enum => BrokenKind::Enum,
             TokenKind::Const => BrokenKind::Constant,
@@ -2106,7 +2099,6 @@ impl<'a> Parser<'a> {
             self.tokens[i].kind,
             TokenKind::At
                 | TokenKind::Fn
-                | TokenKind::Class
                 | TokenKind::Struct
                 | TokenKind::Const
                 | TokenKind::Type
@@ -2310,56 +2302,16 @@ impl<'a> Parser<'a> {
         Ok(broken_methods)
     }
 
-    /// The class itself, adding each broken method's error to `errors` and its bytes to
-    /// `methods`.
-    fn class_body(
-        &mut self,
-        errors: &mut Vec<Diagnostic>,
-        methods: &mut Vec<Range<usize>>,
-    ) -> Result<Class, Diagnostic> {
-        let Struct {
-            attrs,
-            name,
-            type_params,
-            conforms,
-            assoc,
-            members,
-            broken_methods,
-            ..
-        } = self.type_body(errors, methods, &TokenKind::Class, "a class name")?;
-        Ok(Class {
-            attrs,
-            name,
-            type_params,
-            conforms,
-            assoc,
-            members,
-            broken_methods,
-        })
-    }
-
-    /// The struct itself, as `class_body` reads a class. A `mut` field is E0175 (`member`).
+    /// The struct itself, adding each broken method's error to `errors` and its bytes to
+    /// `methods`. A `mut` field is E0175 (`member`).
     fn struct_body(
         &mut self,
         errors: &mut Vec<Diagnostic>,
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Struct, Diagnostic> {
-        self.type_body(errors, methods, &TokenKind::Struct, "a struct name")
-    }
-
-    /// The body of a class or a struct, which start with `word` and then a name that `what`
-    /// describes. The two share it, so it gives an `ast::Struct`, the one with a keyword: a class
-    /// drops the keyword.
-    fn type_body(
-        &mut self,
-        errors: &mut Vec<Diagnostic>,
-        methods: &mut Vec<Range<usize>>,
-        word: &TokenKind,
-        what: &str,
-    ) -> Result<Struct, Diagnostic> {
         let attrs = mem::take(&mut self.attrs);
-        let keyword = self.expect(word)?.span;
-        let name = self.name(what)?;
+        let keyword = self.expect(&TokenKind::Struct)?.span;
+        let name = self.name("a struct name")?;
         let type_params = self.type_params()?;
         let conforms = self.interface_list()?;
         self.expect(&TokenKind::LBrace)?;
@@ -2367,14 +2319,9 @@ impl<'a> Parser<'a> {
         let mut assoc = Vec::new();
         // Only a type that lists an interface may choose an associated type.
         let chooses = !conforms.is_empty();
-        let owner = if *word == TokenKind::Struct {
-            Owner::Struct
-        } else {
-            Owner::Class
-        };
-        let outer = mem::replace(&mut self.checked_self, matches!(owner, Owner::Struct));
+        let outer = mem::replace(&mut self.checked_self, true);
         let broken_methods = self.member_lines(errors, methods, |p, end| {
-            match p.checked(end, |p| p.class_line(chooses, owner))? {
+            match p.checked(end, |p| p.class_line(chooses, Owner::Struct))? {
                 ClassLine::Member(member) => members.push(member),
                 ClassLine::Assoc(choice) => assoc.push(choice),
             }
@@ -2547,7 +2494,7 @@ impl<'a> Parser<'a> {
         let attrs = mem::take(&mut self.attrs);
         self.expect(&TokenKind::Enum)?;
         // `class` is not `Eof`, so the token after it exists.
-        if self.at(&TokenKind::Class)
+        if self.at(&TokenKind::Reserved("class"))
             && !self.starts_item_line(self.pos)
             && let next = &self.tokens[self.pos + 1]
             && let TokenKind::Ident(_) = next.kind
@@ -2851,26 +2798,36 @@ impl<'a> Parser<'a> {
             loop {
                 let first = self_param.is_none() && params.is_empty();
                 let receiver = if first { kind } else { Receiver::Free };
-                let mut mutable = false;
-                if self.at(&TokenKind::Mut) {
-                    // `mut` is never `Eof`, so the token after it exists.
-                    match (&self.tokens[self.pos + 1].kind, receiver) {
-                        (TokenKind::SelfKw, Receiver::Of(Owner::Class)) => {
-                            return Err(self.mut_self_error());
+                let mut mode = ParamMode::Plain;
+                if let Some(kw_mode) = match self.peek().kind {
+                    TokenKind::Mut => Some(ParamMode::Mut),
+                    TokenKind::Move => Some(ParamMode::Move),
+                    _ => None,
+                } {
+                    // `mut` and `move` are never `Eof`, so the token after them exists.
+                    match (&self.tokens[self.pos + 1].kind, receiver, kw_mode) {
+                        (TokenKind::SelfKw, Receiver::Of(Owner::Interface), ParamMode::Move) => {
+                            let keyword = self.peek().span;
+                            let receiver_span = self.tokens[self.pos + 1].span;
+                            return Err(DiagnosticKind::MoveSelfInRequirement {
+                                at: keyword.to(receiver_span),
+                            }
+                            .into());
                         }
-                        (TokenKind::SelfKw, Receiver::Of(_) | Receiver::Extension) => {
+                        (TokenKind::SelfKw, Receiver::Of(_) | Receiver::Extension, _) => {
                             mut_self = Some(MutSelf {
+                                mode: kw_mode,
                                 keyword: self.bump().span,
                                 receiver: self.peek().span,
                                 annotation: None,
                             });
                         }
-                        (TokenKind::SelfKw, Receiver::Free) => {
+                        (TokenKind::SelfKw, Receiver::Free, _) => {
                             self.bump();
                         }
-                        (TokenKind::Ident(_), _) => {
+                        (TokenKind::Ident(_), _, _) => {
                             self.bump();
-                            mutable = true;
+                            mode = kw_mode;
                         }
                         _ => {}
                     }
@@ -2903,7 +2860,7 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::Colon)?;
                 let ty = self.parse_type()?;
                 self.depth = Height::default();
-                params.push(Param { name, ty, mutable });
+                params.push(Param { name, ty, mode });
                 if self.eat(&TokenKind::Comma).is_none() {
                     break;
                 }
@@ -2975,7 +2932,7 @@ impl<'a> Parser<'a> {
                 // A field that is itself wrong gets its own error.
                 let start = self.peek().span;
                 // Its token is no `fn`, so no method takes the owner.
-                self.member(Owner::Class)?;
+                self.member(Owner::Struct)?;
                 return Err(DiagnosticKind::InterfaceBody {
                     at: start.to(self.last_span()),
                     form: InterfaceBodyForm::Field,
@@ -3307,7 +3264,6 @@ impl<'a> Parser<'a> {
             | TokenKind::Ge
             | TokenKind::AndAnd
             | TokenKind::OrOr
-            | TokenKind::Is
             | TokenKind::QuestionQuestion
             | TokenKind::Dot
             | TokenKind::QuestionDot => ClashForm::Operator { next: next.span },
@@ -4311,44 +4267,6 @@ impl<'a> Parser<'a> {
             .map_or(end, |d| d.span().start())
     }
 
-    /// The E0018 for the `mut self` at the next token in a class method.
-    fn mut_self_error(&mut self) -> Diagnostic {
-        // `self` is not `Eof`, so the token after it exists.
-        let after = &self.tokens[self.pos + 2].kind;
-        let keyword = self.peek().span;
-        let receiver = self.tokens[self.pos + 1].span;
-        let remove = Span::new(
-            keyword.start(),
-            self.removal_end(keyword.end(), receiver.start()),
-        );
-        let safe = matches!(after, TokenKind::Comma | TokenKind::RParen);
-        let annotation = if matches!(after, TokenKind::Colon) {
-            self.mut_self_type()
-        } else {
-            None
-        };
-        DiagnosticKind::MutSelf {
-            keyword,
-            remove,
-            annotation,
-            safe,
-        }
-        .into()
-    }
-
-    /// The `: Type` of a `mut self: Type` at `mut`, when the type parses and a `,` or a `)`
-    /// follows it. The span runs to the end of the text that the type consumed, as the node span
-    /// of `(i64)` leaves its `)` out. The error of a type that does not parse is dropped: the
-    /// caller reports the `mut`, and `checked` resumes at the end of the item.
-    fn mut_self_type(&mut self) -> Option<Span> {
-        // `mut`, `self` and `:` are not `Eof`, so the tokens up to the type exist.
-        let colon = self.tokens[self.pos + 2].span;
-        self.pos += 3;
-        self.parse_type().ok()?;
-        matches!(self.peek().kind, TokenKind::Comma | TokenKind::RParen)
-            .then(|| Span::new(colon.start(), self.consumed_end()))
-    }
-
     /// Skips a `label:` before a sub-pattern, and returns the label's span and the span from it
     /// to the sub-pattern. `Name::` is no label: `pattern` reports the path.
     fn pattern_label(&mut self) -> Option<(Span, Span)> {
@@ -5134,23 +5052,14 @@ impl<'a> Parser<'a> {
                             lhs: lhs_box,
                             rhs: rhs_box,
                         },
-                        Infix::Is => ExprKind::Is {
-                            lhs: lhs_box,
-                            rhs: rhs_box,
-                        },
                         Infix::Coalesce => ExprKind::Coalesce {
                             lhs: lhs_box,
                             rhs: rhs_box,
                         },
                     },
                 };
-                // Level 3 is non-associative: a second `==`/`!=`/`is` is an error, not a chain.
-                if level == 3
-                    && matches!(
-                        self.peek().kind,
-                        TokenKind::Is | TokenKind::EqEq | TokenKind::NotEq
-                    )
-                {
+                // Level 3 is non-associative: a second `==`/`!=` is an error, not a chain.
+                if level == 3 && matches!(self.peek().kind, TokenKind::EqEq | TokenKind::NotEq) {
                     return Err(DiagnosticKind::EqualityChain {
                         at: self.peek().span,
                     }
@@ -5307,6 +5216,18 @@ impl<'a> Parser<'a> {
             TokenKind::Minus => UnaryOp::Neg,
             TokenKind::Bang => UnaryOp::Not,
             TokenKind::Mut => return Err(self.mut_not_argument(false)),
+            TokenKind::Move => {
+                self.reach(self.depth.link())?;
+                let keyword = self.bump().span;
+                let operand = self.unary()?;
+                return Ok(Expr {
+                    span: keyword.to(operand.span),
+                    kind: ExprKind::Move {
+                        keyword,
+                        operand: Box::new(operand),
+                    },
+                });
+            }
             _ => return self.postfix(),
         };
         // Each prefix operator is a link of a chain.
@@ -5780,6 +5701,9 @@ impl<'a> Parser<'a> {
         } else {
             (None, None)
         };
+        if mut_keyword.is_some() && self.at(&TokenKind::Move) {
+            return Err(self.expected("an expression"));
+        }
         Ok(Arg {
             label,
             colon,
@@ -5918,9 +5842,7 @@ fn starts_negative(e: &Expr) -> bool {
             op: UnaryOp::Neg, ..
         } => true,
         ExprKind::Int { negative, .. } => negative.is_some(),
-        ExprKind::Binary { lhs, .. }
-        | ExprKind::Coalesce { lhs, .. }
-        | ExprKind::Is { lhs, .. } => starts_negative(lhs),
+        ExprKind::Binary { lhs, .. } | ExprKind::Coalesce { lhs, .. } => starts_negative(lhs),
         ExprKind::Compare { operands, .. } => operands.first().is_some_and(starts_negative),
         _ => false,
     }
@@ -6038,10 +5960,8 @@ mod tests {
     /// Each "expected X" error at the token found instead. The first four name a place in the
     /// grammar and the last three the token itself; the `E0011-expected-*` fixtures pin each text.
     #[test]
-    fn expectation_errors_sit_on_the_token_found() {
+    fn expectation_errors_should_sit_on_the_token_found() {
         for (src, line, col) in [
-            ("class {}", 1, 7),
-            ("class A {\n    mut 1: i64\n}", 2, 9),
             ("fn f(a: ) {}", 1, 9),
             ("fn main() {\n    print([1].0)\n}", 2, 15),
             ("fn f(a) {}", 1, 7),
@@ -7046,8 +6966,9 @@ mod tests {
 
     #[test]
     fn new_tokens_should_be_errors_where_they_do_not_belong() {
-        // `self` is an expression now, so its row hits a different error.
-        for src in ["class", "is", "let self = 1", ".", "?", "?.", "??"] {
+        // `class` reports E0083 (`ReservedWord`); `self` is an expression now.
+        assert_eq!(expr_err("class").0, Code::ReservedWord);
+        for src in ["let self = 1", ".", "?", "?.", "??"] {
             assert_eq!(expr_err(src).0, Code::Expected, "{src}");
         }
     }
@@ -7062,7 +6983,7 @@ mod tests {
     }
 
     #[test]
-    fn expression_shapes() {
+    fn expression_shapes_should_match_the_expected_trees() {
         let rows = [
             ("1 + 2 * 3", "(+ 1 (* 2 3))"),
             ("1 - 2 - 3", "(- (- 1 2) 3)"),
@@ -7108,8 +7029,6 @@ mod tests {
             ("x ?? 0 == 1", "(== (?? x 0) 1)"),
             ("a?.b?.c()", "(call (?. (?. a b) c))"),
             ("a?.b.c", "(. (?. a b) c)"),
-            ("!(a is b)", "(! (is a b))"),
-            ("a == b && c is d", "(&& (== a b) (is c d))"),
         ];
         for (src, expected) in rows {
             assert_eq!(expr(src), expected, "{src}");
@@ -7181,20 +7100,6 @@ mod tests {
     }
 
     #[test]
-    fn is_does_not_chain() {
-        assert_eq!(
-            parse_err("fn main() { print(a is b is c) }"),
-            (Code::EqualityChain, 1, 26)
-        );
-    }
-
-    #[test]
-    fn mixed_is_and_equality_do_not_chain() {
-        assert_eq!(expr_err("a is b == c"), (Code::EqualityChain, 1, 20));
-        assert_eq!(expr_err("a == b is c"), (Code::EqualityChain, 1, 20));
-    }
-
-    #[test]
     fn assignment_through_safe_access_should_parse() {
         for src in [
             "a?.b = 1",
@@ -7228,7 +7133,7 @@ mod tests {
     }
 
     #[test]
-    fn underscore_errors() {
+    fn underscore_names_should_report_errors() {
         for (src, code, line, col) in [
             (
                 "fn main() {\n    let mut _ = 1\n}",
@@ -7240,9 +7145,6 @@ mod tests {
             ("fn main() {\n    _ = f()\n}", Code::UnderscoreValue, 2, 5),
             ("fn main() {\n    _ += 1\n}", Code::UnderscoreValue, 2, 5),
             ("fn _() {}", Code::UnderscoreName, 1, 4),
-            ("class _ {}", Code::UnderscoreName, 1, 7),
-            ("class C {\n    _: i64\n}", Code::UnderscoreName, 2, 5),
-            ("class C {\n    mut _: i64\n}", Code::UnderscoreName, 2, 9),
             ("fn f(_: i64) {}", Code::UnderscoreName, 1, 6),
             ("fn f(a: i64, _: i64) {}", Code::UnderscoreName, 1, 14),
         ] {
@@ -7251,7 +7153,7 @@ mod tests {
     }
 
     #[test]
-    fn const_items() {
+    fn const_items_should_parse() {
         for (src, want) in [
             ("const A = 1", "(const A 1)"),
             ("const B: u8 = 240", "(const B u8 240)"),
@@ -7276,7 +7178,6 @@ mod tests {
             ("const _ = 1", Code::UnderscoreName, 1, 7),
             ("const A = 1 2", Code::Expected, 1, 13),
             ("const A 1", Code::Expected, 1, 9),
-            ("class C {\n    const A = 1\n}", Code::Expected, 2, 5),
             // A `const` statement that does not parse as a `let`, or does not end its line,
             // reports that error first, so the fix to `let` is offered only when it parses.
             ("fn f() { const C }", Code::Expected, 1, 18),
@@ -7416,21 +7317,6 @@ mod tests {
     }
 
     #[test]
-    fn class_with_members() {
-        assert_eq!(
-            program(
-                "class Tree {\n    value: i64\n    mut left: Tree\n\n    fn sum(self) -> i64 { self.value }\n}"
-            ),
-            "(class Tree (value i64) (mut left Tree) (fn sum (self) i64 (block (. self value))))"
-        );
-    }
-
-    #[test]
-    fn empty_class() {
-        assert_eq!(program("class E {}"), "(class E)");
-    }
-
-    #[test]
     fn enum_items() {
         let variants = "    A\n    B(i64)\n    C(x: i64, y: [u8])\n";
         for (src, expected) in [
@@ -7473,7 +7359,6 @@ mod tests {
             ("enum E { enum }", Code::Expected, 1, 10),
             ("enum E { A(i64 i64) }", Code::Expected, 1, 16),
             ("enum E {\n    A()\n}", Code::Expected, 2, 7),
-            ("class C { enum }", Code::Expected, 1, 11),
         ] {
             assert_eq!(parse_err(src), (code, line, col), "{src}");
         }
@@ -7529,9 +7414,9 @@ mod tests {
     }
 
     #[test]
-    fn unnamed_item_ends_at_the_next_enum() {
+    fn unnamed_item_should_end_at_the_next_enum() {
         // `next_line_item` stops at `enum`, so only the first item is lost.
-        let parsed = parsed("class {\n}\nenum E {\n    A\n}");
+        let parsed = parsed("struct {\n}\nenum E {\n    A\n}");
         assert_eq!(parsed.diagnostics.len(), 1, "{:?}", parsed.diagnostics);
         assert!(!parsed.checkable);
         assert_eq!(parsed.program.to_string(), "(enum E A)");
@@ -7546,41 +7431,41 @@ mod tests {
     }
 
     #[test]
-    fn items_in_any_mix() {
+    fn items_should_parse_in_any_mix() {
         assert_eq!(
-            program("fn f() {}\nclass E {}\nfn g() {}"),
-            "(fn f () unit (block))\n(class E)\n(fn g () unit (block))"
+            program("fn f() {}\nstruct E {}\nfn g() {}"),
+            "(fn f () unit (block))\n(struct E)\n(fn g () unit (block))"
         );
     }
 
     #[test]
-    fn method_params_follow_self() {
+    fn method_params_should_follow_self() {
         assert_eq!(
-            program("class A {\n    fn f(self, a: i64, b: bool) {}\n}"),
-            "(class A (fn f (self (a i64) (b bool)) unit (block)))"
+            program("struct A {\n    fn f(self, a: i64, b: bool) {}\n}"),
+            "(struct A (fn f (self (a i64) (b bool)) unit (block)))"
         );
     }
 
     #[test]
-    fn method_without_self() {
+    fn method_without_self_should_be_rejected() {
         assert_eq!(
-            parse_err("class A {\n    fn f() {}\n}"),
+            parse_err("struct A {\n    fn f() {}\n}"),
             (Code::MethodNeedsSelf, 2, 8)
         );
     }
 
     #[test]
-    fn self_not_first() {
+    fn self_not_first_should_be_rejected() {
         assert_eq!(
-            parse_err("class A {\n    fn f(x: i64, self) {}\n}"),
+            parse_err("struct A {\n    fn f(x: i64, self) {}\n}"),
             (Code::SelfNotFirst, 2, 18)
         );
     }
 
     #[test]
-    fn self_repeated() {
+    fn repeated_self_should_be_rejected() {
         assert_eq!(
-            parse_err("class A {\n    fn f(self, self) {}\n}"),
+            parse_err("struct A {\n    fn f(self, self) {}\n}"),
             (Code::SelfNotFirst, 2, 16)
         );
     }
@@ -7601,20 +7486,7 @@ mod tests {
     }
 
     #[test]
-    fn bad_class_member() {
-        assert_eq!(parse_err("class A { 1 }"), (Code::Expected, 1, 11));
-    }
-
-    #[test]
-    fn class_members_need_a_line_break() {
-        assert_eq!(
-            parse_err("class A { x: i64 y: i64 }"),
-            (Code::Expected, 1, 18)
-        );
-    }
-
-    #[test]
-    fn optional_types() {
+    fn optional_types_should_parse() {
         assert_eq!(
             body("fn main() { let x: Tree? = None }"),
             "(block (let x Tree? None))"
@@ -7622,10 +7494,6 @@ mod tests {
         assert_eq!(
             program("fn f(t: Tree?) -> i64? {}"),
             "(fn f ((t Tree?)) i64? (block))"
-        );
-        assert_eq!(
-            program("class A {\n    mut next: A?\n}"),
-            "(class A (mut next A?))"
         );
         // The span runs through the `?`.
         let f = first_fn("fn f() -> Tree? {}");
@@ -7644,16 +7512,8 @@ mod tests {
                 "(fn pair<K, V> ((k K) (v V)) unit (block))",
             ),
             (
-                "class Stack<T> {\n    mut items: [T]\n}",
-                "(class Stack<T> (mut items [T]))",
-            ),
-            (
                 "enum Tree<T> {\n    Leaf\n    Node(Tree<T>, T, Tree<T>)\n}",
                 "(enum Tree<T> Leaf (Node Tree<T> T Tree<T>))",
-            ),
-            (
-                "class Stack<T> {\n    fn map_all<U>(self, f: U) {}\n}",
-                "(class Stack<T> (fn map_all<U> (self (f U)) unit (block)))",
             ),
             ("const c: Stack<i64>= x", "(const c Stack<i64> x)"),
         ];
@@ -7665,7 +7525,6 @@ mod tests {
     #[test]
     fn a_bad_type_parameter_list_should_be_rejected() {
         assert_eq!(parse_err("fn f<>() {}"), (Code::Expected, 1, 6));
-        assert_eq!(parse_err("class A<_> {}"), (Code::UnderscoreName, 1, 9));
         // A bound is a type, so a list that ends before it is missing a type.
         assert_eq!(parse_err("fn f<T: >() {}"), (Code::Expected, 1, 9));
         assert_eq!(parse_err("fn f<T: A &>() {}"), (Code::Expected, 1, 12));
@@ -7705,20 +7564,8 @@ mod tests {
             ),
             ("interface Marker {}", "(interface Marker)"),
             (
-                "class Circle: Shape, Same {\n    r: f64\n}",
-                "(class Circle (: Shape Same) (r f64))",
-            ),
-            (
                 "enum E: Same {\n    A\n    fn same(self, other: Self) -> bool { true }\n}",
                 "(enum E (: Same) A (fn same (self (other Self)) bool (block true)))",
-            ),
-            (
-                "class Countdown: Source {\n    type Item = i64\n    n: i64\n}",
-                "(class Countdown (: Source) (type Item i64) (n i64))",
-            ),
-            (
-                "class C {\n    fn f(self, a: Self, b: [Self], c: Self?) -> Self? {}\n}",
-                "(class C (fn f (self (a Self) (b [Self]) (c Self?)) Self? (block)))",
             ),
             (
                 "extend Circle {\n    fn grow(self) {}\n}",
@@ -7819,17 +7666,11 @@ mod tests {
                 "extend Circle {\n    type Item = i64\n}",
                 (Code::Expected, 2, 5),
             ),
-            ("class C {\n    type Item = i64\n}", (Code::Expected, 2, 5)),
             // `extend` and `Self` are keywords, not names.
             ("fn main() {\n    let extend = 1\n}", (Code::Expected, 2, 9)),
             (
                 "fn main() {\n    let interface = 1\n}",
                 (Code::Expected, 2, 9),
-            ),
-            ("class Self {}", (Code::Expected, 1, 7)),
-            (
-                "class C {\n    fn f(self) {\n        Self(r: 1)\n    }\n}",
-                (Code::Expected, 3, 9),
             ),
             // Nothing follows an `extend` target but `:` and `{`.
             ("extend C: A, B {}", (Code::Expected, 1, 12)),
@@ -7856,16 +7697,7 @@ mod tests {
                 "interface I {\n    fn f(self) x\n}",
                 (Code::Expected, 2, 16),
             ),
-            ("class C: {}", (Code::Expected, 1, 10)),
             ("enum E: {}", (Code::Expected, 1, 9)),
-            // Neither `type` nor `=` ends a line, so what is missing is found on the next one.
-            ("class C: S {\n    type\n}", (Code::Expected, 3, 1)),
-            ("class C: S {\n    type Item\n}", (Code::Expected, 2, 14)),
-            ("class C: S {\n    type Item =\n}", (Code::Expected, 3, 1)),
-            (
-                "class C: S {\n    type Item = i64 x\n}",
-                (Code::Expected, 2, 21),
-            ),
             ("enum E: S {\n    type Item\n}", (Code::Expected, 2, 14)),
             // Only an enum that lists an interface chooses an associated type.
             (
@@ -8113,6 +7945,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn move_keyword_should_be_e0011_as_name() {
+        assert_eq!(
+            parse_err("fn main() {\n    let move = 1\n}"),
+            (Code::Expected, 2, 9)
+        );
+    }
+
+    #[test]
+    fn move_prefix_should_parse_all_forms() {
+        for src in [
+            "fn f() { return move x }",
+            "fn f() { loop { break move x } }",
+            "fn f() { let _ = move c.f }",
+            "fn f() { let _ = move (c) }",
+            "fn f() { let _ = (move c).size() }",
+            "fn f() { let _ = move -1 }",
+            "fn f() { let _ = move move c }",
+            "fn f(move c: i64) { g(x: move c) }",
+        ] {
+            drop(parse_ok(src));
+        }
+    }
+
+    #[test]
+    fn move_self_should_display_in_ast() {
+        let program = parse_ok("struct S {\n    fn close(move self) {}\n}");
+        let printed = program.to_string();
+        assert!(printed.contains("((move self)"), "{printed}");
+    }
+
     /// In an `extend` block the parser cannot tell a class from an enum, so it records `mut self`
     /// for the checker, with the `: Type` that makes its fix unsafe.
     #[test]
@@ -8143,6 +8006,7 @@ mod tests {
             };
             let span = |r: Range<usize>| Span::new(r.start, r.end);
             let want = MutSelf {
+                mode: ParamMode::Mut,
                 keyword: span(keyword),
                 receiver: span(receiver.clone()),
                 annotation: annotation.map(span),
@@ -8150,11 +8014,6 @@ mod tests {
             assert_eq!(extend.methods[0].mut_self, Some(want), "{src}");
             assert_eq!(extend.methods[0].self_param, Some(span(receiver)), "{src}");
         }
-        // A class method has no record: its `mut self` is an error at once.
-        assert_eq!(
-            parse_err("class C {\n    fn f(mut self) {}\n}"),
-            (Code::MutSelf, 2, 10)
-        );
     }
 
     #[test]
@@ -8205,10 +8064,6 @@ mod tests {
     fn a_line_break_after_type_arguments_should_end_the_statement() {
         for (src, expected) in [
             (
-                "class D {\n    b: Box<i64>\n    n: i64\n}",
-                "(class D (b Box<i64>) (n i64))",
-            ),
-            (
                 "fn f(\n    a: Box<i64>\n) {}",
                 "(fn f ((a Box<i64>)) unit (block))",
             ),
@@ -8231,10 +8086,6 @@ mod tests {
             ),
             // A function's header goes on after its type parameters.
             ("fn f<T>\n(x: T) {}", "(fn f<T> ((x T)) unit (block))"),
-            (
-                "class C {\n    fn m<U>\n    (self, y: U) {}\n}",
-                "(class C (fn m<U> (self (y U)) unit (block)))",
-            ),
             // So does a call's line after its type arguments, though a `:` comes before them,
             // and a comparison's, though one is inside its parentheses.
             (
@@ -8243,11 +8094,6 @@ mod tests {
             ),
             // A constant's comparison goes on too.
             ("const b = 2 >\n    1", "(const b (> 2 1))"),
-            // A type with an inner list closed at a line's end goes on to its outer `>`.
-            (
-                "class D {\n    b: Box<Box<i64>\n    >\n    n: i64\n}",
-                "(class D (b Box<Box<i64>>) (n i64))",
-            ),
             // A `>=` that closes a type annotation holds its `=`, so a comparison in the value
             // after it goes on, fused, spaced and nested alike.
             (
@@ -8331,7 +8177,7 @@ mod tests {
     #[test]
     fn an_unclosed_method_list_should_report_the_name_on_the_next_line() {
         assert_eq!(
-            parse_err("class C {\n    fn m<T\n    x: i64\n}"),
+            parse_err("struct C {\n    fn m<T\n    x: i64\n}"),
             (Code::Expected, 3, 5)
         );
     }
@@ -8363,15 +8209,10 @@ mod tests {
             parse_err("fn f(x: Box<i64>\n{}) {}"),
             (Code::BraceOnNewLine, 2, 1)
         );
-        // A split header's brace on its own line gets that error alone, in a function and a
-        // method.
+        // A split header's brace on its own line gets that error alone.
         assert_eq!(
             parse_err("fn f<T>\n(x: T) -> Box<T>\n{\n}"),
             (Code::BraceOnNewLine, 3, 1)
-        );
-        assert_eq!(
-            parse_err("class C {\n    fn m<U>\n    (self, y: U) -> Box<U>\n    {\n    }\n}"),
-            (Code::BraceOnNewLine, 4, 5)
         );
     }
 
@@ -10151,7 +9992,7 @@ mod tests {
     /// THEN each edit ends where the comment starts, so the fix keeps the comment
     #[test]
     fn a_removal_should_keep_a_comment_in_its_gap() {
-        let rows: [(&str, &[&str]); 9] = [
+        let rows: [(&str, &[&str]); 6] = [
             ("fn main() {\n    let mut // c\n    _ = 1\n}", &["mut "]),
             (
                 "fn main() {\n    match e {\n        E.P(x: // c\n            a, y: b) => print(a)\n    }\n}",
@@ -10162,8 +10003,6 @@ mod tests {
                 "fn main() {\n    match e {\n        E.P(x:// c\n            a, y: b) => print(a)\n    }\n}",
                 &["x:", "y: "],
             ),
-            ("enum class // c\nFoo {\n    A\n}", &["class "]),
-            ("class A {\n    let // c\n    x: i64\n}", &["let "]),
             ("fn main() {\n    _: // c\n    loop {\n    }\n}", &["_: "]),
             (
                 "fn main() {\n    match o {\n        case // c\n        Some(x) => print(x)\n    }\n}",
@@ -10172,10 +10011,6 @@ mod tests {
             (
                 "fn main() {\n    match o {\n        case let // c\n        .Some(x) => print(x)\n    }\n}",
                 &["case ", "let ", "."],
-            ),
-            (
-                "class A {\n    fn get(mut // c\n        self) -> i64 { 1 }\n}",
-                &["mut "],
             ),
         ];
         for (src, want) in rows {
@@ -10242,7 +10077,7 @@ mod tests {
     /// nothing
     #[test]
     fn a_removal_with_no_comment_in_its_gap_should_reach_the_next_token() {
-        let rows: [(&str, &[&str]); 8] = [
+        let rows: [(&str, &[&str]); 5] = [
             (
                 "fn main() {\n    // before\n    let mut\n    _ = 1 // later\n}",
                 &["mut\n    "],
@@ -10250,14 +10085,6 @@ mod tests {
             (
                 "fn main() {\n    match e {\n        // before\n        E.P(x:\n            a, y: b) => print(a) // later\n    }\n}",
                 &["x:\n            ", "y: "],
-            ),
-            (
-                "// before\nenum class\nFoo { // later\n    A\n}",
-                &["class\n"],
-            ),
-            (
-                "class A {\n    // before\n    let\n    x: i64 // later\n}",
-                &["let\n    "],
             ),
             (
                 "fn main() {\n    // before\n    _:\n    loop { // later\n    }\n}",
@@ -10270,10 +10097,6 @@ mod tests {
             (
                 "fn main() {\n    match o {\n        // before\n        case let\n        .Some(x) => print(x) // later\n    }\n}",
                 &["case ", "let\n        ", "."],
-            ),
-            (
-                "class A {\n    // before\n    fn get(mut\n        self) -> i64 { 1 } // later\n}",
-                &["mut\n        "],
             ),
         ];
         for (src, want) in rows {
@@ -10412,7 +10235,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "one row per idiom, so the table reads in one place"
     )]
-    fn match_errors() {
+    fn match_errors_should_be_reported() {
         let main = |body: &str| format!("fn main() {{\n{body}\n}}");
         let arm = |arm: &str| main(&format!("    match e {{\n        {arm}\n    }}"));
         // Each row: the source, its code, the position and text of the label, whether the fix
@@ -10487,13 +10310,6 @@ mod tests {
                 (3, 11, "->"),
                 true,
                 arm("A => 1"),
-            ),
-            (
-                "enum class Color {\n    Red\n}".to_string(),
-                Code::MatchIdiom,
-                (1, 6, "class"),
-                true,
-                "enum Color {\n    Red\n}".to_string(),
             ),
             (
                 main("    let x = Color::Red"),
@@ -11514,7 +11330,7 @@ mod tests {
     }
 
     #[test]
-    fn redundant_semicolon_fix() {
+    fn redundant_semicolon_should_offer_a_fix() {
         for (src, position, at, replacement) in [
             ("fn main() {\n    let x = 1;\n}", (2, 14), 25, ""),
             ("fn main() { let x = 1; }", (1, 22), 21, ""),
@@ -11524,7 +11340,6 @@ mod tests {
                 24,
                 "",
             ),
-            ("class A {\n    x: i64;\n}", (2, 11), 20, ""),
             ("interface I {};", (1, 15), 14, ""),
             ("extend C {};", (1, 12), 11, ""),
             // `return;` has no value.
@@ -11570,20 +11385,20 @@ mod tests {
     }
 
     #[test]
-    fn semicolon_mid_line_separates() {
+    fn semicolon_mid_line_should_separate_statements() {
         // A complete statement, then more code on the line.
         for src in [
             "fn main() { let x = 1; let y = 2 }",
-            "class A {\n    x: i64; y: i64\n}",
+            "struct A {\n    x: i64; y: i64\n}",
             // A `>` that closes a field's type arguments ends the field, as `i64` does.
-            "class D { c: Box<i64>; n: i64 }",
-            "class D { c: Box<Box<i64>>; n: i64 }",
+            "struct D { c: Box<i64>; n: i64 }",
+            "struct D { c: Box<Box<i64>>; n: i64 }",
             "fn main() { let b: Box<i64> = x; let n = 1 }",
         ] {
             parse_ok(src);
         }
         // At a line's end the `;` is redundant there, as after `i64`.
-        let src = "class D {\n    c: Box<i64>;\n    n: i64\n}";
+        let src = "struct D {\n    c: Box<i64>;\n    n: i64\n}";
         let codes: Vec<_> = parsed(src)
             .diagnostics
             .iter()
@@ -11778,19 +11593,19 @@ mod tests {
     }
 
     #[test]
-    fn var_is_reserved_everywhere() {
+    fn var_should_be_reserved_everywhere() {
         let var = Code::Var;
         assert_eq!(parse_err("fn main() {\n    var x = 1\n}"), (var, 2, 5));
         assert_eq!(parse_err("fn var() {}"), (var, 1, 4));
         assert_eq!(parse_err("fn main() { let var = 1 }"), (var, 1, 17));
-        assert_eq!(parse_err("class P {\n    var hp: i64\n}"), (var, 2, 5));
+        assert_eq!(parse_err("struct P {\n    var hp: i64\n}"), (var, 2, 5));
     }
 
     #[test]
-    fn var_has_a_help_and_no_fix() {
+    fn var_should_have_a_help_and_no_fix() {
         // The binding and the field each name their own idiom.
         let binding = parse_diagnostic("fn main() {\n    var x = 1\n}");
-        let field = parse_diagnostic("class P {\n    var hp: i64\n}");
+        let field = parse_diagnostic("struct P {\n    var hp: i64\n}");
         for d in [&binding, &field] {
             assert!(d.help().is_some());
             assert_eq!(fix_edits(d), None);
@@ -11801,13 +11616,17 @@ mod tests {
     fn reserved_words_should_be_errors_where_a_name_goes() {
         // One row per place that wants a name or an expression.
         for (src, line, col) in [
-            ("fn main() {\n    let weak = 1\n}", 2, 9),
-            ("class C {\n    move: i64\n}", 2, 5),
-            ("fn main() {\n    print(p.weak)\n}", 2, 13),
+            ("fn main() {\n    let class = 1\n}", 2, 9),
+            ("struct C {\n    as: i64\n}", 2, 5),
+            ("fn main() {\n    print(p.class)\n}", 2, 13),
             ("import x", 1, 1),
         ] {
             assert_eq!(parse_err(src), (Code::ReservedWord, line, col), "{src}");
         }
+        assert_eq!(
+            parse_err("struct C {\n    move: i64\n}"),
+            (Code::Expected, 2, 5)
+        );
     }
 
     #[test]
@@ -11817,11 +11636,10 @@ mod tests {
 
     /// `todo` is a keyword, so where a name goes it is reported as any other keyword is.
     #[test]
-    fn todo_is_not_a_name() {
+    fn todo_should_not_be_a_name() {
         for (src, line, col) in [
             ("fn main() {\n    let todo = 1\n}", 2, 9),
             ("fn todo() {}", 1, 4),
-            ("class todo {}", 1, 7),
         ] {
             assert_eq!(parse_err(src), (Code::Expected, line, col), "{src}");
         }
@@ -11952,21 +11770,13 @@ mod tests {
     }
 
     #[test]
-    fn one_line_class() {
-        assert_eq!(
-            program("class UserId { value: i64 }"),
-            "(class UserId (value i64))"
-        );
-    }
-
-    #[test]
-    fn field_let_fix() {
+    fn field_let_should_offer_a_fix() {
         // The rest of the line is a field: `let ` goes, up to the next token.
         for (src, position, edit) in [
-            ("class P {\n    let hp: [Tree?]\n}", (2, 5), (14, 18)),
-            ("class P {\n    let mut hp: i64\n}", (2, 5), (14, 18)),
-            ("class P { let hp: i64 }", (1, 11), (10, 14)),
-            ("class P {\n    let   hp: i64 // note\n}", (2, 5), (14, 20)),
+            ("struct P {\n    let hp: [Tree?]\n}", (2, 5), (15, 19)),
+            ("struct P {\n    let mut hp: i64\n}", (2, 5), (15, 19)),
+            ("struct P { let hp: i64 }", (1, 12), (11, 15)),
+            ("struct P {\n    let   hp: i64 // note\n}", (2, 5), (15, 21)),
         ] {
             let d = parse_diagnostic(src);
             assert_eq!(d.code(), Code::FieldLet, "{src}");
@@ -11981,24 +11791,16 @@ mod tests {
     }
 
     #[test]
-    fn safe_field_let_fix_removes_the_error() {
-        let src = "class P {\n    let mut hp: i64\n    name: [i64]\n}\n";
-        let result = fixed(src);
-        assert_eq!(result, "class P {\n    mut hp: i64\n    name: [i64]\n}\n");
-        parse_ok(&result);
-    }
-
-    #[test]
-    fn let_field_with_anything_else_is_a_help() {
+    fn let_field_with_extra_tokens_should_give_a_help() {
         for (src, position) in [
             // Not a field, with and without `mut`.
-            ("class P {\n    let hp = 1\n}", (2, 5)),
-            ("class C { let mut n = 0 }", (1, 11)),
-            ("class P {\n    let\n}", (2, 5)),
+            ("struct P {\n    let hp = 1\n}", (2, 5)),
+            ("struct C { let mut n = 0 }", (1, 12)),
+            ("struct P {\n    let\n}", (2, 5)),
             // A field, but the line goes on.
-            ("class P {\n    let hp: i64, y: i64\n}", (2, 5)),
-            ("class P {\n    let hp: i64 y\n}", (2, 5)),
-            ("class P {\n    let mut hp: i64 y\n}", (2, 5)),
+            ("struct P {\n    let hp: i64, y: i64\n}", (2, 5)),
+            ("struct P {\n    let hp: i64 y\n}", (2, 5)),
+            ("struct P {\n    let mut hp: i64 y\n}", (2, 5)),
         ] {
             let d = parse_diagnostic(src);
             assert_eq!(d.code(), Code::FieldLet, "{src}");
@@ -12009,14 +11811,9 @@ mod tests {
     }
 
     #[test]
-    fn comma_between_members() {
+    fn comma_between_members_should_be_rejected() {
         // The fix is safe: it deletes a comma that ends its line, and replaces any other with `;`.
         for (src, at, expected) in [
-            (
-                "class P {\n    x: i64, y: i64\n}",
-                (2, 11),
-                "class P {\n    x: i64; y: i64\n}",
-            ),
             (
                 "enum E {\n    A,\n    B\n}",
                 (2, 6),
@@ -12025,12 +11822,6 @@ mod tests {
             ("enum E { A, B }", (1, 11), "enum E { A; B }"),
             ("enum E { A,   B(i64) }", (1, 11), "enum E { A;   B(i64) }"),
             ("enum E { A, }", (1, 11), "enum E { A }"),
-            // A `;` after the comma already separates.
-            (
-                "class C { x: i64,; y: i64 }",
-                (1, 17),
-                "class C { x: i64; y: i64 }",
-            ),
             (
                 "enum E {\n    A, // c\n    B\n}",
                 (2, 6),
@@ -12059,13 +11850,7 @@ mod tests {
     #[test]
     fn comma_fix_should_parse_clean() {
         // Each fix, applied to the one comma error, leaves a program that parses clean.
-        for src in [
-            "class P { x: i64, y: i64 }",
-            "fn main() { match 1 { 0 => 1, _ => 2 } }",
-            "class P {\n    x: i64,\n    y: i64\n}",
-        ] {
-            parse_ok(&fixed(src));
-        }
+        parse_ok(&fixed("fn main() { match 1 { 0 => 1, _ => 2 } }"));
         // A comma before `}` goes, because a `;` there would be a redundant one.
         let src = "enum E { A, B, }";
         let parsed = parsed(src);
@@ -12109,113 +11894,11 @@ mod tests {
     }
 
     #[test]
-    fn comma_after_a_method_is_not_a_field_comma() {
+    fn comma_after_a_method_should_not_be_a_field_comma() {
         assert_eq!(
-            parse_err("class C {\n fn f(self) {},\n}"),
+            parse_err("struct C {\n fn f(self) {},\n}"),
             (Code::Expected, 2, 15)
         );
-    }
-
-    #[test]
-    fn mut_self_fix_should_be_safe_only_when_self_ends_the_parameter() {
-        // Safe only when `self` ends the parameter. A type that does not parse, or a token other
-        // than `,` or `)` after the type, keeps the one edit that removes `mut `.
-        for (src, edit, safe) in [
-            ("class C {\n    fn f(mut self) {}\n}", (19, 23), true),
-            (
-                "class C {\n    fn f(mut   self, n: i64) {}\n}",
-                (19, 25),
-                true,
-            ),
-            ("class C {\n    fn f(mut self: ) {}\n}", (19, 23), false),
-            (
-                "class C {\n    fn f(mut self: i64 x) {}\n}",
-                (19, 23),
-                false,
-            ),
-        ] {
-            let d = parse_diagnostic(src);
-            assert_eq!(d.code(), Code::MutSelf, "{src}");
-            assert_eq!(line_col(src, d.span().start()), (2, 10), "{src}");
-            assert_eq!(
-                fix_edits(&d),
-                Some((safe, vec![(edit.0, edit.1, String::new())])),
-                "{src}"
-            );
-            assert!(d.help().is_some(), "{src}");
-        }
-        // A typed receiver also loses its type, as the parser refuses a type on `self`.
-        let typed = "class C {\n    fn f(mut self: i64) {}\n}";
-        let d = parse_diagnostic(typed);
-        assert_eq!(
-            fix_edits(&d),
-            Some((
-                false,
-                vec![(19, 23, String::new()), (27, 32, String::new())]
-            ))
-        );
-    }
-
-    /// GIVEN a `mut self` with a type, in a class or an interface
-    /// WHEN the fix is applied
-    /// THEN the `mut` and the whole type are gone, and the source has no syntax error
-    #[test]
-    fn a_typed_receiver_fix_should_remove_the_mut_and_the_type() {
-        for (src, line, want) in [
-            (
-                "class C {\n    fn f(mut self: i64) {}\n}",
-                2,
-                "class C {\n    fn f(self) {}\n}",
-            ),
-            (
-                "class C {\n    fn f(mut self: i64, a: i64) {}\n}",
-                2,
-                "class C {\n    fn f(self, a: i64) {}\n}",
-            ),
-            (
-                "class C {\n    fn f(mut self: Box<i64>) {}\n}",
-                2,
-                "class C {\n    fn f(self) {}\n}",
-            ),
-            (
-                "class C {\n    fn f(mut self: [i64]?) {}\n}",
-                2,
-                "class C {\n    fn f(self) {}\n}",
-            ),
-            (
-                "class C {\n    fn f(mut self: (i64)) {}\n}",
-                2,
-                "class C {\n    fn f(self) {}\n}",
-            ),
-            (
-                "class C {\n    fn f(mut self: (Box<i64>)) {}\n}",
-                2,
-                "class C {\n    fn f(self) {}\n}",
-            ),
-        ] {
-            let d = parse_diagnostic(src);
-            assert_eq!(d.code(), Code::MutSelf, "{src}");
-            assert_eq!(line_col(src, d.span().start()), (line, 10), "{src}");
-            assert!(
-                matches!(d.fixes(), [fix] if !fix.safe()),
-                "{src}: {:?}",
-                d.fixes()
-            );
-            let result = apply_fix(src, &d);
-            assert_eq!(result, want, "{src}");
-            assert!(parsed(&result).diagnostics.is_empty(), "{result}");
-        }
-    }
-
-    #[test]
-    fn safe_mut_self_fix_removes_the_error() {
-        let src = "class C {\n    mut n: i64\n    fn add(mut self, by: i64) { self.n += by }\n}\n";
-        let result = fixed(src);
-        assert_eq!(
-            result,
-            "class C {\n    mut n: i64\n    fn add(self, by: i64) { self.n += by }\n}\n"
-        );
-        parse_ok(&result);
     }
 
     /// GIVEN `struct P { mut x: i64 }`
@@ -12232,12 +11915,8 @@ mod tests {
     }
 
     #[test]
-    fn mut_self_outside_the_receiver_position() {
+    fn mut_self_outside_receiver_should_be_rejected() {
         assert_eq!(parse_err("fn f(mut self) {}"), (Code::SelfNotFirst, 1, 10));
-        assert_eq!(
-            parse_err("class C {\n    fn f(self, n: i64, mut self) {}\n}"),
-            (Code::SelfNotFirst, 2, 28)
-        );
     }
 
     /// GIVEN `fn f(mut xs: [i64], n: i64) {}`
@@ -12246,7 +11925,7 @@ mod tests {
     #[test]
     fn mut_parameter_should_parse() {
         let f = first_fn("fn f(mut xs: [i64], n: i64) {}");
-        let mutable: Vec<_> = f.params.iter().map(|p| p.mutable).collect();
+        let mutable: Vec<_> = f.params.iter().map(|p| p.mode.is_mut()).collect();
         assert_eq!(mutable, [true, false]);
     }
 
@@ -12612,38 +12291,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn broken_items_keep_their_names() {
-        let src = "fn f() {\n    let = 1\n}\nclass C {\n    x i64\n}\nclass D {\n    fn m(self) {\n        let = 1\n    }\n}\n";
-        let parsed = parsed(src);
-        assert!(parsed.checkable);
-        assert_eq!(parsed.diagnostics.len(), 3, "{:?}", parsed.diagnostics);
-        let ident = |name: &str, start| Ident {
-            name: Symbol::intern(name),
-            span: Span::new(start, start + 1),
-        };
-        assert_eq!(
-            parsed.program.broken,
-            [
-                Broken {
-                    name: ident("f", 3),
-                    kind: BrokenKind::Function
-                },
-                Broken {
-                    name: ident("C", 29),
-                    kind: BrokenKind::Class
-                }
-            ]
-        );
-        match parsed.program.items.as_slice() {
-            [Item::Class(d)] => {
-                assert_eq!(d.members, []);
-                assert_eq!(d.broken_methods, [ident("m", 62)]);
-            }
-            items => panic!("expected class D alone, found {items:?}"),
-        }
-    }
-
     /// GIVEN a struct with a `mut` field and a struct with a syntax error
     /// WHEN the parser reads them
     /// THEN the first is a struct item that keeps its `struct` keyword and reads the field as
@@ -12773,106 +12420,6 @@ mod tests {
         assert!(fix_edits(&d).is_none());
     }
 
-    #[test]
-    fn enum_before_class_on_next_line_should_not_emit_enum_class_fix() {
-        let split_rows = [
-            (
-                "comment before newline",
-                "enum // c\nclass Tray<T> {\n    item: T\n\npub  -> C2 {\n}\n}",
-                vec![(Code::Expected, (2, 1)), (Code::ReservedWord, (5, 1))],
-            ),
-            (
-                "direct newline with reserved word",
-                "enum\nclass Tray {\n    x: i64\n    pub -> C2 {}\n}",
-                vec![(Code::Expected, (2, 1)), (Code::ReservedWord, (4, 5))],
-            ),
-            (
-                "blank line before class",
-                "enum\n\nclass Tray {\n    x: i64\n}",
-                vec![(Code::Expected, (3, 1))],
-            ),
-            (
-                "indented class on next line",
-                "enum\n    class Tray {\n    x: i64\n}",
-                vec![(Code::Expected, (2, 5))],
-            ),
-            (
-                "bodyless class on next line",
-                "enum // c\nclass Tray",
-                vec![(Code::Expected, (2, 1)), (Code::Expected, (2, 11))],
-            ),
-            (
-                "valid class after comment newline",
-                "enum // c\nclass Tray {\n    x: i64\n}\nfn main() {}",
-                vec![(Code::Expected, (2, 1))],
-            ),
-        ];
-        for (name, src, want) in split_rows {
-            let ds = parsed(src).diagnostics;
-            let got: Vec<_> = ds
-                .iter()
-                .map(|d| (d.code(), line_col(src, d.span().start())))
-                .collect();
-            assert_eq!(got, want, "row `{name}`");
-            assert!(
-                ds.iter().all(|d| fix_edits(d).is_none()),
-                "row `{name}` should have no fix"
-            );
-        }
-
-        let mixed = "enum class Foo {\n    A\n}\nenum\nclass Bar {\n    x: i64\n}";
-        let ds = parsed(mixed).diagnostics;
-        let got: Vec<_> = ds
-            .iter()
-            .map(|d| (d.code(), line_col(mixed, d.span().start())))
-            .collect();
-        assert_eq!(
-            got,
-            [(Code::MatchIdiom, (1, 6)), (Code::Expected, (5, 1))],
-            "mixed enum class and split enum/class"
-        );
-        assert_eq!(
-            fix_edits(&ds[0]),
-            Some((true, vec![(5, 11, String::new())])),
-            "mixed safe fix"
-        );
-        assert!(fix_edits(&ds[1]).is_none(), "mixed second error has no fix");
-
-        for (name, src, at, edit, want) in [
-            (
-                "same-line enum class, unchanged",
-                "enum class Color {\n    Red\n    Blue\n}\nfn main() {}",
-                (1, 6),
-                (5, 11),
-                "enum Color {\n    Red\n    Blue\n}\nfn main() {}",
-            ),
-            (
-                "same-line enum class with comment before name, unchanged",
-                "enum class // c\nFoo {\n    A\n}",
-                (1, 6),
-                (5, 11),
-                "enum // c\nFoo {\n    A\n}",
-            ),
-            (
-                "same-line enum class with newline before name, unchanged",
-                "enum class\nFoo {\n    A\n}",
-                (1, 6),
-                (5, 11),
-                "enum Foo {\n    A\n}",
-            ),
-        ] {
-            let d = parse_diagnostic(src);
-            assert_eq!(d.code(), Code::MatchIdiom, "row `{name}`");
-            assert_eq!(line_col(src, d.span().start()), at, "row `{name}`");
-            assert_eq!(
-                fix_edits(&d),
-                Some((true, vec![(edit.0, edit.1, String::new())])),
-                "row `{name}`"
-            );
-            assert_eq!(apply_fix(src, &d), want, "row `{name}`");
-        }
-    }
-
     type CodeAt = (Code, (usize, usize));
     type FixAt = (usize, bool, String);
     type DiagnosticFixRow<'a> = (&'a str, String, Vec<CodeAt>, Option<FixAt>);
@@ -12956,13 +12503,13 @@ mod tests {
                 Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case $ x in class method",
-                "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            case $ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
+                "case $ x in struct method",
+                "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nstruct S {\n    fn f(self, e: E) {\n        match e {\n            case $ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
                 vec![(Code::MatchIdiom, (8, 13)), (Code::UnexpectedCharacter, (8, 18))],
                 Some((
                     0,
                     false,
-                    "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            $ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
+                    "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nstruct S {\n    fn f(self, e: E) {\n        match e {\n            $ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
                 )),
             ),
             (
@@ -12977,29 +12524,15 @@ mod tests {
 
     #[test]
     fn removal_end_should_stop_before_a_lexer_error() {
-        let rows = [
-            (
-                "enum class $ E",
-                "enum class $ E {\n    A\n}".to_string(),
-                vec![(Code::MatchIdiom, (1, 6))],
-                Some((0, true, "enum $ E {\n    A\n}".to_string())),
-            ),
-            (
-                "struct mut $ x",
-                "struct S {\n    mut $ x: i64\n}".to_string(),
-                vec![
-                    (Code::StructFieldMut, (2, 5)),
-                    (Code::UnexpectedCharacter, (2, 9)),
-                ],
-                Some((0, true, "struct S {\n    $ x: i64\n}".to_string())),
-            ),
-            (
-                "fn mut $ self",
-                "class C {\n    fn f(mut $ self) {}\n}".to_string(),
-                vec![(Code::MutSelf, (2, 10))],
-                Some((0, true, "class C {\n    fn f($ self) {}\n}".to_string())),
-            ),
-        ];
+        let rows = [(
+            "struct mut $ x",
+            "struct S {\n    mut $ x: i64\n}".to_string(),
+            vec![
+                (Code::StructFieldMut, (2, 5)),
+                (Code::UnexpectedCharacter, (2, 9)),
+            ],
+            Some((0, true, "struct S {\n    $ x: i64\n}".to_string())),
+        )];
         assert_diagnostic_fix_table(&rows);
     }
 
@@ -13177,15 +12710,6 @@ mod tests {
                 ],
             ),
             (
-                "class two commas before parse error",
-                "class C {\n    x: i64,\n    y: i64,\n    123\n}",
-                vec![
-                    (Code::FieldComma, (2, 11)),
-                    (Code::FieldComma, (3, 11)),
-                    (Code::Expected, (4, 5)),
-                ],
-            ),
-            (
                 "enum two commas before parse error",
                 "enum E {\n    A,\n    B,\n    123\n}",
                 vec![
@@ -13350,12 +12874,6 @@ mod tests {
                 None,
             ),
             (
-                "class broken method",
-                "class C {\n    x: i64,\n    y: i64\n    fn f(self, x \"\") {}\n}",
-                vec![(Code::FieldComma, (2, 11)), (Code::Expected, (4, 18))],
-                None,
-            ),
-            (
                 "struct same-line lexer error",
                 "struct S {\n    x: i64, fn f(self, $) {}\n}\nfn g(mut s: S) {\n    s.f()\n}\nfn main() {}",
                 vec![
@@ -13363,12 +12881,6 @@ mod tests {
                     (Code::UnexpectedCharacter, (2, 24)),
                 ],
                 None,
-            ),
-            (
-                "class comma semicolon, unchanged",
-                "class C { x: i64,; y: i64 }",
-                vec![(Code::FieldComma, (1, 17))],
-                Some((0, "class C { x: i64; y: i64 }")),
             ),
             (
                 "enum comma semicolon, unchanged",
@@ -13434,7 +12946,6 @@ mod tests {
     #[test]
     fn comma_recovery_should_keep_the_item_intact() {
         for src in [
-            "class C { x: i64,; y: i64 }",
             "enum E { A,; B }",
             "fn main() { match 1 { 0 => print(1),; _ => print(2) } }",
             "struct S { x: i64, fn f(self) { $ } }",
@@ -13529,14 +13040,6 @@ mod tests {
             (
                 "struct comma before broken method and outer lexer error",
                 "struct S {\n    x: i64,\n    fn f(self) { $ }\n    $\n    y: i64\n}",
-                vec![
-                    (Code::FieldComma, (2, 11)),
-                    (Code::UnexpectedCharacter, (3, 18)),
-                ],
-            ),
-            (
-                "class comma before broken method and outer lexer error",
-                "class C {\n    x: i64,\n    fn f(self) { $ }\n    $\n    y: i64\n}",
                 vec![
                     (Code::FieldComma, (2, 11)),
                     (Code::UnexpectedCharacter, (3, 18)),
@@ -13680,11 +13183,6 @@ mod tests {
                 "struct",
                 "@deprecated(reason: \"x\")\nstruct S {}",
                 "(@ (deprecated (reason \"x\")) (struct S))",
-            ),
-            (
-                "class",
-                "@deprecated(reason: \"x\")\nclass C {}",
-                "(@ (deprecated (reason \"x\")) (class C))",
             ),
             (
                 "enum",

@@ -1,4 +1,4 @@
-class Circle {
+struct Circle {
     r: f64
 
     fn grow(self, by: f64) -> f64 {

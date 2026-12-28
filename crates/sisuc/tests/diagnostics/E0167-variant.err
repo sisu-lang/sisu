@@ -4,7 +4,7 @@ error[E0167]: `Some(…)` takes no `mut` argument: it copies each value into its
 7 |     let s = Some(mut x)
   |                  ^^^ no `mut` here
   |
-  = help: an enum value never changes after it is built
+  = help: a constructor takes plain values, never `mut` arguments
 help: remove `mut`
   |
 7 -     let s = Some(mut x)

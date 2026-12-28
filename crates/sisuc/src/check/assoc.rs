@@ -206,7 +206,7 @@ impl Checker<'_> {
         if choices.is_empty() {
             return Vec::new();
         }
-        self.body.choosing = choices.iter().map(|choice| choice.name.name).collect();
+        self.body.types.choosing = choices.iter().map(|choice| choice.name.name).collect();
         let mut first = FxHashMap::default();
         let mut resolved = Vec::new();
         for choice in choices {
@@ -220,7 +220,7 @@ impl Checker<'_> {
                 });
             }
         }
-        self.body.choosing.clear();
+        self.body.types.choosing.clear();
         resolved
     }
 
@@ -232,7 +232,6 @@ impl Checker<'_> {
         match self.signatures[func.0].extension {
             Some(at) => Rc::clone(&self.extensions[at].assoc),
             None => match owner.and_then(super::extend::holder_of) {
-                Some(Holder::Class(c)) => Rc::clone(&self.classes[c.0].assoc),
                 Some(Holder::Struct(id)) => Rc::clone(&self.structs[id.0].assoc),
                 Some(Holder::Enum(e)) => Rc::clone(&self.enums[e.0].assoc),
                 Some(Holder::Array | Holder::Number(_)) | None => Rc::default(),
@@ -243,9 +242,8 @@ impl Checker<'_> {
     /// What the bare `name`, written at `at`, stands for. A name whose choice is being resolved
     /// is reported (E0030).
     pub(super) fn assoc_named(&mut self, name: Symbol, at: Span) -> Named {
-        if self.body.choosing.contains(&name) {
-            let shadows = self.names.class(name).is_some()
-                || self.names.struct_id(name).is_some()
+        if self.body.types.choosing.contains(&name) {
+            let shadows = self.names.struct_id(name).is_some()
                 || self.names.enum_id(name).is_some()
                 || self.names.alias(name).is_some()
                 || built_in_type(name.as_str()).is_some();
@@ -258,7 +256,7 @@ impl Checker<'_> {
         }
         #[cfg(test)]
         super::CHOICE_STEPS.set(super::CHOICE_STEPS.get() + 1);
-        match self.body.assoc.get(name) {
+        match self.body.types.assoc.get(name) {
             Some(Choice { ty: Some(ty), .. }) => Named::Type(*ty),
             Some(_) => Named::Failed,
             None => Named::Unknown,
@@ -273,7 +271,7 @@ impl Checker<'_> {
         owner: &str,
     ) -> Rc<Choices> {
         let resolved = Rc::new(Choices::new(self.resolve_choices(choices, owner)));
-        self.body.assoc = Rc::clone(&resolved);
+        self.body.types.assoc = Rc::clone(&resolved);
         resolved
     }
 
@@ -310,7 +308,7 @@ impl Checker<'_> {
         let base_ty = self.resolve(base)?;
         if !matches!(base_ty.kind(), TypeKind::Param(..) | TypeKind::Assoc(..)) {
             let own = matches!(base.kind, ast::TypeKind::SelfType)
-                && self.body.assoc.get(name.name).is_some();
+                && self.body.types.assoc.get(name.name).is_some();
             self.error(DiagnosticKind::UnknownType {
                 name: name.name.to_string(),
                 at: ty.bare,
@@ -318,7 +316,7 @@ impl Checker<'_> {
             });
             return None;
         }
-        if self.body.alias.is_some() {
+        if self.body.types.alias.is_some() {
             // The bounds of an associated type are not known when the aliases resolve, so the
             // body writes no associated type of one.
             if matches!(base_ty.kind(), TypeKind::Assoc(..)) {
@@ -344,7 +342,7 @@ impl Checker<'_> {
                         .is_some_and(|p| p.active == Some(iface));
                 if self.ensure_assoc_bounds(iface, k as usize, Some(name.name), self_read) {
                     self.interfaces[iface.0].assoc[k as usize].bounds.failed = true;
-                    self.body.unknown_assoc.insert(base_ty);
+                    self.body.types.unknown_assoc.insert(base_ty);
                     self.error(DiagnosticKind::UnknownType {
                         name: name.name.to_string(),
                         at: name.span,
@@ -367,8 +365,8 @@ impl Checker<'_> {
                         if self.ensure_deferred_self_param(id, place) {
                             if self.pending_param_declares(id, place, name.name) {
                                 self.interfaces[id.0].bounds[place].failed = true;
-                                if !self.body.unknown.contains(&place) {
-                                    self.body.unknown.push(place);
+                                if !self.body.types.unknown.contains(&place) {
+                                    self.body.types.unknown.push(place);
                                 }
                                 self.error(DiagnosticKind::UnknownType {
                                     name: name.name.to_string(),
@@ -428,6 +426,7 @@ impl Checker<'_> {
             self.index_closure(base_ty);
             let by_interface = self
                 .body
+                .types
                 .named
                 .get(&base_ty)
                 .map(|index| &index.by_interface);
@@ -507,18 +506,18 @@ impl Checker<'_> {
     /// The closure of `ty` that `closure_len` found.
     fn closure_entries(&self, ty: Type) -> &[(InterfaceId, TypeArgs)] {
         match ty.kind() {
-            TypeKind::Param(_, place) => (self.body.conforming[place as usize].as_deref())
+            TypeKind::Param(_, place) => (self.body.types.conforming[place as usize].as_deref())
                 .expect("the closure of a type parameter should be found by now"),
-            _ => &self.body.assoc_conforming[&ty],
+            _ => &self.body.types.assoc_conforming[&ty],
         }
     }
 
     /// Indexes by interface the entries of the closure of `ty` that are not indexed yet, after it
     /// has grown: the work follows the entries, not the lookups.
     fn index_closure(&mut self, ty: Type) {
-        let done = self.body.named.get(&ty).map_or(0, |index| index.done);
+        let done = self.body.types.named.get(&ty).map_or(0, |index| index.done);
         let new = self.closure_entries(ty)[done..].to_vec();
-        let index = self.body.named.entry(ty).or_default();
+        let index = self.body.types.named.entry(ty).or_default();
         for (at, (interface, args)) in (done..).zip(new) {
             #[cfg(test)]
             super::LOOKUP_STEPS.set(super::LOOKUP_STEPS.get() + 1);
@@ -539,11 +538,11 @@ impl Checker<'_> {
         match ty.kind() {
             TypeKind::Param(_, place) => {
                 self.param_interfaces(place as usize);
-                self.body.unknown.contains(&(place as usize))
+                self.body.types.unknown.contains(&(place as usize))
             }
             TypeKind::Assoc(..) => {
                 self.assoc_interfaces(ty);
-                self.body.unknown_assoc.contains(&ty)
+                self.body.types.unknown_assoc.contains(&ty)
             }
             TypeKind::Any(..) => self.any_unknown(ty),
             _ => false,
@@ -572,7 +571,7 @@ impl Checker<'_> {
         #[cfg(test)]
         super::reached("assoc_conforms");
         self.assoc_interfaces(ty).contains(&(interface, args))
-            || self.body.unknown_assoc.contains(&ty)
+            || self.body.types.unknown_assoc.contains(&ty)
     }
 
     /// The interfaces that the associated type `ty` conforms to through the bounds of its
@@ -588,7 +587,7 @@ impl Checker<'_> {
         if self.assoc_is_active(interface, k as usize) {
             self.mark_partial_assoc_read();
         }
-        if !self.body.assoc_conforming.contains_key(&ty) {
+        if !self.body.types.assoc_conforming.contains_key(&ty) {
             // The declaration's bounds are over the interface's parameters, `Self` first.
             let mut with = vec![base];
             with.extend_from_slice(args.get());
@@ -611,20 +610,20 @@ impl Checker<'_> {
             }
             // The flag is final once its interface signature is done.
             if self.closure_inherits_failed(&out) {
-                self.body.unknown_assoc.insert(ty);
+                self.body.types.unknown_assoc.insert(ty);
             }
-            self.body.assoc_conforming.insert(ty, out);
+            self.body.types.assoc_conforming.insert(ty, out);
         }
         if self.interfaces[interface.0].assoc[k as usize].bounds.failed {
-            self.body.unknown_assoc.insert(ty);
+            self.body.types.unknown_assoc.insert(ty);
         }
-        &self.body.assoc_conforming[&ty]
+        &self.body.types.assoc_conforming[&ty]
     }
 
     /// Reports the bound written at `at` of the associated type `ty`, whose closure went past the
     /// limit: once for the bound, whatever bodies read it. The type is then unknown in this body.
     pub(super) fn too_wide_assoc(&mut self, ty: Type, at: Span) {
-        self.body.unknown_assoc.insert(ty);
+        self.body.types.unknown_assoc.insert(ty);
         if self.wide_reported.insert(at) {
             let text = self.source.type_text(at);
             self.error(DiagnosticKind::BoundTooWide {

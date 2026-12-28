@@ -5,11 +5,11 @@ interface Shown {
     fn shown(self) -> i64
 }
 
-class Made: Shown {
+struct Made: Shown {
     fn shown(self) -> i64 { 1 }
 }
 
-class Bound<T: Shown> {
+struct Bound<T: Shown> {
     value: T
 }
 
@@ -19,7 +19,7 @@ interface Of<T> {
     fn of(self) -> T
 }
 
-class One: Of<i64> {
+struct One: Of<i64> {
     fn of(self) -> i64 { 2 }
 }
 
@@ -29,14 +29,14 @@ interface Named {
     type Name
 }
 
-class Name: Named {
+struct Name: Named {
     type Name = i64
     fn size(self) -> i64 { 3 }
 }
 
 type Items<S> = [S.Name]
 
-class Kept {
+struct Kept {
     items: Items<Name>
 }
 

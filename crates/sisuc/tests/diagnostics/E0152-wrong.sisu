@@ -7,7 +7,7 @@ interface Same {
     fn same(self) -> bool
 }
 
-class Circle: Shape {
+struct Circle: Shape {
     r: f64
 
     fn area(self) -> i64 {

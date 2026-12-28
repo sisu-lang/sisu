@@ -1,20 +1,20 @@
 error[E0152]: `E<T>` does not meet `Eq`
- --> E0153-generated-block-bounded.sisu:2:12
+ --> E0153-generated-block-bounded.sisu:5:12
   |
-2 | enum E<T>: Eq {
-  |            ^^ `E<T>` gets no generated `Eq`, since `Node` has none
+5 | enum E<T>: Eq {
+  |            ^^ `E<T>` gets no generated `Eq`, since `any Display` has none
   |
   = help: fn eq(self, other: Self) -> bool
 
 error[E0153]: `E<T>` conforms to `Eq` twice
- --> E0153-generated-block-bounded.sisu:6:22
+ --> E0153-generated-block-bounded.sisu:9:22
   |
-6 | extend<U: Ord> E<U>: Eq {
+9 | extend<U: Ord> E<U>: Eq {
   |                      ^^
   |
- ::: E0153-generated-block-bounded.sisu:2:12
+ ::: E0153-generated-block-bounded.sisu:5:12
   |
-2 | enum E<T>: Eq {
+5 | enum E<T>: Eq {
   |            -- first conformance here
 
 sisu: 2 errors

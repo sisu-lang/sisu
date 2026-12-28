@@ -1,11 +1,14 @@
-class Node {
-    id: i64
+// GIVEN a conformance to `Eq` that holds a non-`Eq` struct field
+// WHEN `sisu check` runs on it
+// THEN it reports `E0152`
+struct Node {
+    d: any Display
 }
 
-class Leaf: Eq {
-    id: i64
+struct Leaf: Eq {
+    d: any Display
 }
 
 fn main() {
-    print(Node(id: 1).id + Leaf(id: 2).id)
+    print(0)
 }

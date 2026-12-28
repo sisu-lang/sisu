@@ -1,19 +1,24 @@
 // Optionals that hold counted payloads: objects and arrays in fields, locals and arrays. The
 // harness's leak checks prove each overwritten payload is released once.
-class Obj {
+struct Obj {
     v: i64
+    _xs: [i64]
 }
 
-class Slot {
-    mut item: Obj?
-    mut list: [i64]?
+fn obj(v: i64) -> Obj {
+    Obj(v: v, _xs: [v])
+}
+
+struct Slot {
+    item: Obj?
+    list: [i64]?
 }
 
 // An optional field overwritten with another object, with `None`, and back.
 fn field_overwrite() {
-    let s = Slot(item: Obj(v: 1), list: [1, 2])
+    let mut s = Slot(item: obj(1), list: [1, 2])
     let held = s.item
-    s.item = Obj(v: 2)
+    s.item = obj(2)
     print(s.item?.v ?? 0)             // 2
     print(held?.v ?? 0)               // 1
     s.item = None
@@ -29,12 +34,12 @@ fn field_overwrite() {
 // `??` with a counted default, used and unused.
 fn coalesce() {
     let none: Obj? = None
-    let a = none ?? Obj(v: 5)
+    let a = none ?? obj(5)
     print(a.v)                        // 5
-    let some: Obj? = Obj(v: 6)
-    let b = some ?? Obj(v: 7)
+    let some: Obj? = obj(6)
+    let b = some ?? obj(7)
     print(b.v)                        // 6
-    print((none ?? Obj(v: 8)).v)      // 8
+    print((none ?? obj(8)).v)      // 8
     let xs: [i64]? = None
     let ys = xs ?? [1, 2]
     print(ys.len())                   // 2
@@ -44,8 +49,8 @@ fn coalesce() {
 
 // The binding hides the outer `x`, also an `Obj`, until the block ends.
 fn shadow() {
-    let x = Obj(v: 9)
-    let m: Obj? = Obj(v: 4)
+    let x = obj(9)
+    let m: Obj? = obj(4)
     if let x = m {
         print(x.v)                    // 4
     }
@@ -58,10 +63,10 @@ fn shadow() {
 }
 
 fn in_array() {
-    let mut slots: [Obj?] = [Obj(v: 1), None, Obj(v: 3)]
+    let mut slots: [Obj?] = [obj(1), None, obj(3)]
     let kept = slots[0]
     slots[0] = None
-    slots[1] = Obj(v: 2)
+    slots[1] = obj(2)
     let mut total = 0
     for s in slots {
         total += s?.v ?? 0

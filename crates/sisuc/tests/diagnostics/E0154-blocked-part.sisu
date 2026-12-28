@@ -1,8 +1,11 @@
-class Node {
-    v: i64
+// GIVEN a type holding `struct NoEq { d: any Display }` where `Eq` is required
+// WHEN `sisu check` runs on it
+// THEN it reports `E0154`
+struct Node {
+    d: any Display
 }
 
-class Pair<A> {
+struct Pair<A> {
     a: A
 }
 
@@ -12,7 +15,7 @@ extend<A: Eq> Pair<A>: Eq {
     }
 }
 
-class Box<B> {
+struct Box<B> {
     b: B
 }
 
@@ -32,7 +35,7 @@ extend<A: Eq> Wrap<A>: Eq {
     }
 }
 
-class Two<A, B> {
+struct Two<A, B> {
     a: A
     b: B
 }
@@ -43,7 +46,7 @@ extend<A: Eq, B: Eq> Two<A, B>: Eq {
     }
 }
 
-class Mix<A, B> {
+struct Mix<A, B> {
     a: A
     b: B
 }
@@ -57,37 +60,37 @@ extend<A: Eq, B: Ord> Mix<A, B>: Eq {
 fn need_eq<T: Eq>(_x: T) {}
 
 fn from_contains() {
-    let ps = [Pair(a: Node(v: 1))]
-    print(ps.contains(Pair(a: Node(v: 1))))
+    let ps = [Pair(a: Node(d: 1))]
+    print(ps.contains(Pair(a: Node(d: 1))))
 }
 
 fn from_bound() {
-    need_eq(Pair(a: Node(v: 1)))
+    need_eq(Pair(a: Node(d: 1)))
 }
 
 fn nested_array() {
-    let ps = [[Pair(a: Node(v: 1))]]
-    print(ps.contains([Pair(a: Node(v: 1))]))
+    let ps = [[Pair(a: Node(d: 1))]]
+    print(ps.contains([Pair(a: Node(d: 1))]))
 }
 
 fn array_inside() {
-    let ps = [Pair(a: [Node(v: 1)])]
-    print(ps.contains(Pair(a: [Node(v: 1)])))
+    let ps = [Pair(a: [Node(d: 1)])]
+    print(ps.contains(Pair(a: [Node(d: 1)])))
 }
 
 fn two_blocks() {
-    let ps = [Box(b: Pair(a: Node(v: 1)))]
-    print(ps.contains(Box(b: Pair(a: Node(v: 1)))))
+    let ps = [Box(b: Pair(a: Node(d: 1)))]
+    print(ps.contains(Box(b: Pair(a: Node(d: 1)))))
 }
 
 fn enum_block() {
-    let ps = [Wrap.One(Node(v: 1))]
-    print(ps.contains(Wrap.One(Node(v: 1))))
+    let ps = [Wrap.One(Node(d: 1))]
+    print(ps.contains(Wrap.One(Node(d: 1))))
 }
 
 fn second_parameter() {
-    let ps = [Two(a: 1, b: Node(v: 1))]
-    print(ps.contains(Two(a: 1, b: Node(v: 1))))
+    let ps = [Two(a: 1, b: Node(d: 1))]
+    print(ps.contains(Two(a: 1, b: Node(d: 1))))
 }
 
 fn optional_element() {

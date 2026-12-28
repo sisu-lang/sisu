@@ -1,5 +1,5 @@
-class Square {
-    mut side: i64
+struct Square {
+    side: i64
 
     fn area(self) -> i64 {
         self.side * self.side

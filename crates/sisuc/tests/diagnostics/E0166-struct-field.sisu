@@ -1,0 +1,22 @@
+// GIVEN immutable struct bindings `b` and `o` with array fields
+// WHEN `main` passes `b.cells` or `o.inner.cells` to a `mut` parameter without `mut`
+// THEN E0166 names the root binding `b` or `o` in the `let mut` help
+
+struct Inner {
+    cells: [i64]
+}
+
+struct Outer {
+    inner: Inner
+}
+
+fn bump(mut xs: [i64]) {
+    xs.push(1)
+}
+
+fn main() {
+    let b = Inner(cells: [])
+    bump(b.cells)
+    let o = Outer(inner: Inner(cells: []))
+    bump(o.inner.cells)
+}

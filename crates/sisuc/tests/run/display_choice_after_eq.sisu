@@ -1,13 +1,20 @@
-// The choice of a written `to_string` does not depend on the order of the queries. The `Eq` of `H`
-// and the `Display` of `Wr<B>` meet in the `Eq` of `A`, which fails because `Node` has no `Eq`.
-// So `Wr<B>` has no written `to_string`, and prints as the compiler writes it, after the `==`.
-class Node {}
+// GIVEN `H` whose `Eq` and `Wr<B>`'s `Display` meet in `A`, which has no `Eq`
+// WHEN `main` checks `h == h` before printing `Wr<B>`
+// THEN `Wr<B>` prints its generated `Display`, not `WRITTEN`.
+// `Node` holds `any I`, so `Node` and `A` have no `Eq`.
+interface I {}
 
-class Box<T> {
+struct E0: I {}
+
+struct Node {
+    _v: any I
+}
+
+struct Box<T> {
     _v: T
 }
 
-class Wr<T> {
+struct Wr<T> {
     _v: T
 }
 
@@ -38,8 +45,8 @@ enum B {
 }
 
 fn main() {
-    let h = H.P(Box(_v: Wr(_v: A.Y(Node()))))
+    let h = H.P(Box(_v: Wr(_v: A.Y(Node(_v: E0())))))
     print(h == h) // true
-    print(Wr(_v: B.M(h))) // Wr<B>
-    print(A.X(B.Z(A.Y(Node())))) // X(Z(Y(Node)))
+    print(Wr(_v: B.M(h))) // Wr(_v: M(P(Box(_v: Wr(_v: Y(Node(_v: E0())))))))
+    print(A.X(B.Z(A.Y(Node(_v: E0()))))) // X(Z(Y(Node(_v: E0()))))
 }

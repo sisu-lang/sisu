@@ -2,8 +2,8 @@
 // WHEN `sisu check` runs on it
 // THEN it reports E0166 on the argument and nothing else
 // AND there is no fix and no help: `mut opt?.cells` would be E0170
-class Board {
-    mut cells: [i64]
+struct Board {
+    cells: [i64]
 }
 
 fn set(mut xs: [i64]) {

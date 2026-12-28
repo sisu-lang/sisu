@@ -7,9 +7,9 @@
 // AND so does an argument with `mut`, or at a `mut` parameter, also in a call that fails
 // AND so does one at a `mut` parameter of a method that a call written as a function names
 // AND a `push` onto `[i64]??` gets no help and no fix: an unwrap gives a copy, and the peeled `push` gives E0021
-class Node {
+struct Node {
     v: i64
-    mut ys: [i64]
+    ys: [i64]
     fn get(self) -> i64 { self.v }
 }
 
@@ -45,28 +45,28 @@ fn f8(c: Node???) {
     print(c.v)
 }
 
-class Pusher {
-    mut count: i64
+struct Pusher {
+    count: i64
     fn push(self, x: i64) {}
 }
 
-class Leaf {
-    mut v: i64
-    mut ys: [i64]
+struct Leaf {
+    v: i64
+    ys: [i64]
 }
 
-class Tree {
-    mut v: i64
-    mut ys: [i64]
-    mut n: Tree?
-    mut m: Leaf
-    mut q: Pusher
+struct Tree {
+    v: i64
+    ys: [i64]
+    n: Tree?
+    m: Leaf
+    q: Pusher
     fn all(self) -> [i64] { self.ys }
     fn get(self) -> i64 { self.v }
     fn bumpm(self, mut x: i64) { x += 1 }
     fn readm(self, x: i64) {}
     fn putg<U>(self, mut x: U) {}
-    // GIVEN a method of `self` called as a function, in a method of its class
+    // GIVEN a method of `self` called as a function, in a method of its struct
     // THEN the value at a `mut` parameter gets the `if let` help, and one at a plain parameter the peel help
     fn e1(self, c: Tree??) {
         bumpm(c.m.v)
@@ -117,7 +117,7 @@ fn r6(c: Tree??) {
     }
 }
 
-fn s1(c: Tree??) {
+fn peel_first(c: Tree??) {
     print(c.ys[0..1])
 }
 
@@ -165,7 +165,7 @@ fn g7(c: Tree??) {
     c.m.ys.push(1)
 }
 
-class Bumper {
+struct Bumper {
     fn bumpm(self, mut x: i64) {
         x += 1
     }
@@ -237,7 +237,7 @@ interface Bp {
     fn bp(self, mut x: i64)
 }
 
-class Box<T> {
+struct Box<T> {
     v: T
     fn put(self, mut x: T) {
         x = self.v
@@ -279,7 +279,7 @@ enum Sh {
     }
 }
 
-class Bx {
+struct Bx {
     fn put<T>(self, mut x: T?, n: i64) {
         x = None
     }
@@ -399,27 +399,27 @@ fn row_g3(c: Tree??) {
     Tree.readm(c.m.v)
 }
 
-class Rd {
+struct Rd {
     fn put(self, x: i64) {}
 }
 
-class Wr {
+struct Wr {
     fn put(self, x: i64, mut y: i64) {}
     fn g4(self, r: Rd, c: Tree??) {
         put(r, c.m.v)
     }
 }
 
-class Wr4 {
+struct Wr4 {
     fn bumpm(self, mut x: Tree, y: i64) {}
     fn g5(self, c: Tree??, d: Tree??) {
         bumpm(c.m, d.m.v)
     }
 }
 
-// GIVEN the method of a generic class, or of an enum, called as a function
+// GIVEN the method of a generic struct, or of an enum, called as a function
 // THEN the value at a `mut` parameter gets the `if let` help
-class Gc<T> {
+struct Gc<T> {
     v: T
     fn put(self, mut x: T) {
         x = self.v

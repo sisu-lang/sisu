@@ -2,7 +2,8 @@
 
 Status: accepted, 2026-10-15. Integers panic ([ADR 0003](0003-arithmetic-panics.md));
 `f64` does not. It replaces the roadmap's line that a silent NaN is a wrong
-answer.
+answer. Class notes in this ADR are removed by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27).
 
 `f64` arithmetic, methods and comparisons never panic. Division by zero gives
 infinity or NaN, `(-1.0).sqrt()` gives NaN, and an operation that overflows gives

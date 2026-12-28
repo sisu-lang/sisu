@@ -67,45 +67,6 @@ fn mut_unit_argument_should_need_no_out() {
     assert!(!main.contains("out 0"), "{main}");
 }
 
-/// GIVEN S10's `replace`, whose `mut` parameter is the `nodes` field of a `Bag`
-/// WHEN the mir of `main` is built
-/// THEN the store-back takes the old `nodes` out, stores the new value into the field, and only
-/// then releases the old value
-#[test]
-fn store_back_should_write_before_it_releases() {
-    let printed = built(
-        "class Node {\n    value: i64\n}\n\
-         class Bag {\n    mut nodes: [Node]\n}\n\
-         fn replace(mut nodes: [Node], b: Bag) {\n    print(b.nodes.len())\n    nodes = [Node(value: 1)]\n}\n\
-         fn main() {\n    let b = Bag(nodes: [Node(value: 1), Node(value: 2)])\n    replace(mut b.nodes, b)\n    print(b.nodes.len())\n}",
-    );
-    has(
-        &printed,
-        "main",
-        &["= out 0", "= take b#0.0", "b#0.0 = move _", "release _"],
-    );
-}
-
-/// The slices program: `pop_front` trims its array.
-const POP_FRONT: &str = "class Queue {\n    mut items: [i64]\n}\n\
-    fn pop_front(mut xs: [i64]) {\n    xs = xs[1..]\n}\n\
-    fn via_field(q: Queue) {\n    pop_front(mut q.items)\n}\n\
-    fn via_local() {\n    let mut ys = [1, 2, 3]\n    pop_front(mut ys)\n    print(ys)\n}\n\
-    fn main() {\n    via_field(Queue(items: [1, 2]))\n    via_local()\n}";
-
-/// GIVEN `fn pop_front(mut xs: [i64]) { xs = xs[1..] }`
-/// WHEN the mir of `pop_front(mut q.items)` and of `pop_front(mut ys)` on a local is built
-/// THEN the store-back into the field has a `trim` before the store, and the one into the local has
-/// none
-#[test]
-fn store_back_into_a_field_should_trim() {
-    let printed = built(POP_FRONT);
-    has(&printed, "via_field", &["= out 0", "= trim ", ".0 = move"]);
-    let local = function(&printed, "via_local");
-    let after = &local[local.find("= out 0").expect("an `out` follows the call")..];
-    assert!(!after.contains("trim"), "{local}");
-}
-
 /// GIVEN `show`, whose `mut` parameter the body only reads
 /// WHEN its mir is built
 /// THEN the signature line prints no `borrow` for the parameter
@@ -199,4 +160,588 @@ fn set_outs_should_read_only_the_mut_parameters() {
     };
     let [one, two, three] = [100, 200, 300].map(steps);
     assert_near_linear(one, two, three);
+}
+
+/// GIVEN `mut` arguments on `s.a.xs`, `ss[0].xs`, `grid[1]`, `s.b.xs` (with `b` a box), and the
+/// `mut self` receiver `s.b`
+/// WHEN the mir is built
+/// THEN each form has a `take` of the place, the call, `out 0`, `trim` for arrays, and a store.
+/// There is no `copy` of the place and no `release` after the store.
+#[test]
+fn mut_argument_on_a_place_should_be_taken() {
+    let rows = [
+        (
+            "s.a.xs",
+            "struct A { xs: [i64] }\nstruct S { a: A }\n\
+             fn add(mut xs: [i64], n: i64) { xs.push(n) }\n\
+             fn target() {\n    let mut s = S(a: A(xs: [1]))\n    add(mut s.a.xs, 2)\n    print(s.a.xs)\n}",
+            "s#0.a.xs",
+            true,
+        ),
+        (
+            "ss[0].xs",
+            "struct S { xs: [i64] }\n\
+             fn add(mut xs: [i64], n: i64) { xs.push(n) }\n\
+             fn target() {\n    let mut ss = [S(xs: [1])]\n    add(mut ss[0].xs, 2)\n    print(ss[0].xs)\n}",
+            "ss#0[0].xs",
+            true,
+        ),
+        (
+            "grid[1]",
+            "fn add(mut xs: [i64], n: i64) { xs.push(n) }\n\
+             fn target() {\n    let mut grid = [[0], [1]]\n    add(mut grid[1], 2)\n    print(grid[1])\n}",
+            "grid#0[1]",
+            true,
+        ),
+        (
+            "s.b.xs (boxed)",
+            "struct A { b: B }\nstruct B { a: A?; xs: [i64] }\n\
+             fn add(mut xs: [i64], n: i64) { xs.push(n) }\n\
+             fn target() {\n    let mut s = A(b: B(a: None, xs: [1]))\n    add(mut s.b.xs, 2)\n    print(s.b.xs)\n}",
+            "(s#0.b as box).xs",
+            true,
+        ),
+        (
+            "s.b (receiver)",
+            "struct B { xs: [i64]\n    fn add(mut self, n: i64) { self.xs.push(n) }\n}\n\
+             struct S { b: B }\n\
+             fn target() {\n    let mut s = S(b: B(xs: [1]))\n    s.b.add(2)\n    print(s.b.xs)\n}",
+            "s#0.b",
+            false,
+        ),
+    ];
+    for (row, src, place, trim) in rows {
+        let printed = built(src);
+        let f = function(&printed, "target");
+        let take_line = format!("= take {place}");
+        let copy_line = format!("= copy {place}");
+        let store_line = format!("{place} = move _");
+        let call_kw = if row.contains("receiver") {
+            "call B.add("
+        } else {
+            "call add("
+        };
+        assert!(!f.contains(&copy_line), "row `{row}`:\n{f}");
+        if trim {
+            has(
+                &printed,
+                "target",
+                &[&take_line, call_kw, "= out 0", "= trim ", &store_line],
+            );
+        } else {
+            has(
+                &printed,
+                "target",
+                &[&take_line, call_kw, "= out 0", &store_line],
+            );
+        }
+        let after_store = &f[f.find(&store_line).expect("store line") + store_line.len()..];
+        assert!(
+            !after_store
+                .lines()
+                .nth(1)
+                .is_some_and(|l| l.trim_start().starts_with("release ")),
+            "row `{row}` should not release after the store:\n{f}"
+        );
+    }
+}
+
+/// GIVEN `struct A { b: B }`, `struct B { a: A?; xs: [i64] }`, and `add(mut y.b.xs, 9)`
+/// WHEN the mir is built
+/// THEN `make_unique` of the box comes before the `take` of `y.b.xs`
+#[test]
+fn mut_argument_through_a_box_should_be_taken() {
+    let printed = built(
+        "struct A { b: B }\nstruct B { a: A?; xs: [i64] }\n\
+         fn add(mut a: [i64], b: i64) { a.push(b) }\n\
+         fn target() {\n    let mut y = A(b: B(a: None, xs: [1]))\n    add(mut y.b.xs, 9)\n    print(y.b.xs)\n}",
+    );
+    has(
+        &printed,
+        "target",
+        &[
+            "make_unique (y#0.b as box)",
+            "= take (y#0.b as box).xs",
+            "call add(",
+        ],
+    );
+}
+
+/// GIVEN `two(mut s.a.xs, mut t.b.xs)` where `b` is a box and `s.a.xs` is a struct field
+/// WHEN the mir is built
+/// THEN both walks run before either `take`
+#[test]
+fn mut_arguments_should_walk_every_path_before_any_take() {
+    let printed = built(
+        "struct A { xs: [i64] }\nstruct S { a: A }\n\
+         struct BoxA { b: B }\nstruct B { a: BoxA?; xs: [i64] }\n\
+         fn two(mut x: [i64], mut y: [i64]) { x.push(1); y.push(2) }\n\
+         fn target() {\n    let mut s = S(a: A(xs: [0]))\n    let mut t = BoxA(b: B(a: None, xs: [0]))\n    two(mut s.a.xs, mut t.b.xs)\n    print(s.a.xs)\n    print(t.b.xs)\n}",
+    );
+    has(
+        &printed,
+        "target",
+        &[
+            "make_unique (t#1.b as box)",
+            "= take s#0.a.xs",
+            "= take (t#1.b as box).xs",
+            "call two(",
+        ],
+    );
+}
+
+/// GIVEN `two(mut s.xs, mut grid[1])`
+/// WHEN the mir is built
+/// THEN the bounds `check` of `grid[1]` comes before the `take` of `s.xs`
+#[test]
+fn mut_arguments_should_check_every_index_before_any_take() {
+    let printed = built(
+        "struct S { xs: [i64] }\n\
+         fn two(mut x: [i64], mut y: [i64]) { x.push(1); y.push(2) }\n\
+         fn target() {\n    let mut s = S(xs: [0])\n    let mut grid = [[0], [1]]\n    two(mut s.xs, mut grid[1])\n    print(s.xs)\n    print(grid)\n}",
+    );
+    has(
+        &printed,
+        "target",
+        &[
+            "check grid#1[1]",
+            "make_unique grid#1",
+            "= take s#0.xs",
+            "= take grid#1[1]",
+        ],
+    );
+}
+
+/// GIVEN `add(mut s.xs, 1)` on a struct field
+/// WHEN it is built with `Takes::Off`
+/// THEN the mir copies `s.xs` before the call and takes only at the store-back
+#[test]
+fn no_take_switch_should_lower_the_copy() {
+    let program = checked(
+        "struct S { xs: [i64] }\n\
+         fn add(mut xs: [i64], n: i64) { xs.push(n) }\n\
+         fn target() {\n    let mut s = S(xs: [0; 100])\n    add(mut s.xs, 1)\n    print(s.xs[0])\n}",
+    );
+    let printed = print(&build_with(&program, Takes::Off), &program);
+    has(
+        &printed,
+        "target",
+        &[
+            "= copy s#0.xs",
+            "call add(",
+            "= out 0",
+            "= trim ",
+            "= take s#0.xs",
+            "s#0.xs = move _",
+            "release _",
+        ],
+    );
+}
+
+/// GIVEN an empty array whose element type is open at a dead `touch(mut xs[0])` call and then
+/// unifies to `unit`
+/// WHEN the mir is built
+/// THEN lowering does not panic and emits no `take` of `xs[0]`
+#[test]
+fn open_unit_element_mut_argument_should_not_panic() {
+    let printed = built(
+        "fn noop() {}\n\
+         fn touch<T>(mut u: T) { u = u }\n\
+         fn target() {\n    let mut xs = []\n    if false { touch(mut xs[0]) }\n    xs.push(noop())\n    print(xs)\n}",
+    );
+    let f = function(&printed, "target");
+    assert!(!f.contains("= take xs#0[0]"), "{f}");
+}
+
+/// GIVEN a generic struct `struct Box<T> { v: T }` and `fn set<T>(mut x: T, y: T) { x = y }`
+/// WHEN `set(mut b.v, y)` is instantiated with `T = [i64]` and with `T = i64`
+/// THEN the `[i64]` instance takes `b.v` before the call and the `i64` instance does not
+/// AND a `mut` field holding `Box<i64>` is not taken
+#[test]
+fn generic_mut_field_should_take_when_counted_and_copy_when_uncounted() {
+    let printed = built(
+        "struct Box<T> { v: T }\n\
+         struct Outer<T> { b: Box<T> }\n\
+         fn set<T>(mut x: T, y: T) { x = y }\n\
+         fn update<T>(mut b: Box<T>, y: T) { set(mut b.v, y) }\n\
+         fn target() {\n\
+             let mut a = Box<[i64]>(v: [1])\n\
+             update(mut a, [2])\n\
+             print(a.v)\n\
+             let mut n = Box<i64>(v: 1)\n\
+             update(mut n, 2)\n\
+             print(n.v)\n\
+             let mut o = Outer<i64>(b: Box<i64>(v: 1))\n\
+             set(mut o.b, Box<i64>(v: 3))\n\
+             print(o.b.v)\n\
+         }",
+    );
+    let counted = function(&printed, "update<[i64]>");
+    has(
+        &printed,
+        "update<[i64]>",
+        &[
+            "= take b#0.v",
+            "call set<[i64]>(",
+            "= out 0",
+            "b#0.v = move _",
+        ],
+    );
+    assert!(!counted.contains("= copy b#0.v"), "{counted}");
+    let uncounted = function(&printed, "update<i64>");
+    assert!(!uncounted.contains("= take b#0.v"), "{uncounted}");
+    let target = function(&printed, "target");
+    assert!(!target.contains("= take o#"), "{target}");
+}
+
+/// GIVEN a bounded generic function `fn run<T: I>(mut w: Wrap<T>) { w.v.flip() }`
+/// WHEN it is instantiated with a counted struct `S` implementing `I`
+/// THEN `run<S>` takes `w.v` before calling `S.flip`
+#[test]
+fn bounded_generic_mut_self_should_take_when_counted() {
+    let printed = built(
+        "interface I { fn flip(mut self) }\n\
+         struct Wrap<T> { v: T }\n\
+         struct S: I {\n\
+             xs: [i64]\n\
+             fn flip(mut self) { self.xs.push(1) }\n\
+         }\n\
+         fn run<T: I>(mut w: Wrap<T>) { w.v.flip() }\n\
+         fn target() {\n\
+             let mut w = Wrap<S>(v: S(xs: [0]))\n\
+             run(mut w)\n\
+             print(w.v.xs)\n\
+         }",
+    );
+    let f = function(&printed, "run<S>");
+    has(&printed, "run<S>", &["= take w#0.v", "call S.flip("]);
+    assert!(!f.contains("= copy w#0.v"), "{f}");
+}
+
+/// GIVEN `both<A, B>(mut a: Box<A>, mut b: Box<B>, x: A, y: B)` calling
+/// `two(mut a.v, mut b.v, x, y)`
+/// WHEN it is instantiated with `<i64, [i64]>`
+/// THEN `b.v` is taken and stored back, and the uncounted `a.v` still runs its store-back
+#[test]
+fn generic_mixed_counted_and_uncounted_mut_call_should_store_both() {
+    let printed = built(
+        "struct Box<T> { v: T }\n\
+         fn two<A, B>(mut a: A, mut b: B, x: A, y: B) { a = x; b = y }\n\
+         fn both<A, B>(mut a: Box<A>, mut b: Box<B>, x: A, y: B) { two(mut a.v, mut b.v, x, y) }\n\
+         fn target() {\n\
+             let mut a = Box<i64>(v: 1)\n\
+             let mut b = Box<[i64]>(v: [1])\n\
+             both(mut a, mut b, 2, [3])\n\
+             print(a.v)\n\
+             print(b.v)\n\
+         }",
+    );
+    has(
+        &printed,
+        "both<i64, [i64]>",
+        &[
+            "= take b#1.v",
+            "call two<i64, [i64]>(",
+            "= out 1",
+            "b#1.v = move _",
+            "a#0.v = _",
+        ],
+    );
+}
+
+/// GIVEN `two(mut xs[i], mut xs[j])` with runtime index locals `i` and `j`
+/// WHEN the mir is built
+/// THEN the predecessor compares `i` and `j` and branches to the take path and the copy path
+#[test]
+fn mut_elements_with_run_time_indexes_should_branch_on_their_test() {
+    let printed = built(
+        "fn two(mut a: [i64], mut b: [i64]) { a.push(1); b.push(2) }\n\
+         fn target(i: i64, j: i64) {\n    let mut xs = [[0], [0]]\n    two(mut xs[i], mut xs[j])\n    print(xs)\n}",
+    );
+    let f = function(&printed, "target");
+    assert!(f.contains("!= "), "expected index inequality test:\n{f}");
+    assert!(f.contains("branch "), "expected branch on index test:\n{f}");
+    assert!(
+        f.contains("= take xs#2[i#0]"),
+        "expected take path on true edge:\n{f}"
+    );
+    assert!(
+        f.contains("= copy xs#2[i#0]"),
+        "expected copy path on false edge:\n{f}"
+    );
+}
+
+/// GIVEN `two(mut p.a, mut p.b)` on generic `Pair<A, B>`, `two(mut rs[i].n, mut rs[j].xs)`, and
+/// `two(mut rs[i].n, mut rs[0])` on generic `R<T>`, plus `three(mut rs[i].n, mut rs[0], mut s.xs)`
+/// WHEN monomorphized with `<i64, [i64]>` and `<[i64], [i64]>`
+/// THEN an uncounted part demotes the whole root and drops its `apart` test.
+/// Differing fields take without a branch, and overlapping counted paths branch.
+#[test]
+fn generic_multi_part_root_should_demote_when_any_part_is_uncounted() {
+    let printed = built(
+        "struct Pair<A, B> { a: A; b: B }\n\
+         struct R<T> { n: T; xs: [i64] }\n\
+         struct S { xs: [i64] }\n\
+         fn two<A, B>(mut a: A, mut b: B) { a = a; b = b }\n\
+         fn three<A, B>(mut a: A, mut b: B, mut c: [i64]) { a = a; b = b; c.push(1) }\n\
+         fn pair_call<A, B>(mut p: Pair<A, B>) { two(mut p.a, mut p.b) }\n\
+         fn elem_fields<T>(mut rs: [R<T>], i: i64, j: i64) { two(mut rs[i].n, mut rs[j].xs) }\n\
+         fn elem_overlap<T>(mut rs: [R<T>], i: i64) { two(mut rs[i].n, mut rs[0]) }\n\
+         fn elem_with_other<T>(mut rs: [R<T>], mut s: S, i: i64) { three(mut rs[i].n, mut rs[0], mut s.xs) }\n\
+         fn target(i: i64, j: i64) {\n\
+             let mut mixed = Pair<i64, [i64]>(a: 1, b: [2])\n\
+             pair_call(mut mixed)\n\
+             let mut both = Pair<[i64], [i64]>(a: [1], b: [2])\n\
+             pair_call(mut both)\n\
+             let mut r_mixed = [R<i64>(n: 1, xs: [2]), R<i64>(n: 3, xs: [4])]\n\
+             let mut s = S(xs: [0])\n\
+             elem_fields(mut r_mixed, i, j)\n\
+             elem_overlap(mut r_mixed, i)\n\
+             elem_with_other(mut r_mixed, mut s, i)\n\
+             let mut r_both = [R<[i64]>(n: [1], xs: [2]), R<[i64]>(n: [3], xs: [4])]\n\
+             elem_fields(mut r_both, i, j)\n\
+             elem_overlap(mut r_both, i)\n\
+             print(mixed.a)\n\
+             print(both.a)\n\
+             print(r_mixed[0].n)\n\
+             print(r_both[0].n)\n\
+             print(s.xs)\n\
+         }",
+    );
+    let pair_mixed = function(&printed, "pair_call<i64, [i64]>");
+    let before_mixed = &pair_mixed[..pair_mixed
+        .find("call two<i64, [i64]>(")
+        .expect("mixed Pair calls two")];
+    assert!(
+        before_mixed.contains("= copy p#0.b") && !before_mixed.contains("= take p#0.b"),
+        "mixed Pair should demote whole root to copy:\n{pair_mixed}"
+    );
+    let pair_both = function(&printed, "pair_call<[i64], [i64]>");
+    let before_both = &pair_both[..pair_both
+        .find("call two<[i64], [i64]>(")
+        .expect("counted Pair calls two")];
+    assert!(
+        before_both.contains("= take p#0.a")
+            && before_both.contains("= take p#0.b")
+            && !before_both.contains("= copy p#0."),
+        "counted Pair should take both:\n{pair_both}"
+    );
+    let fields_mixed = function(&printed, "elem_fields<i64>");
+    let before_fields_mixed = &fields_mixed[..fields_mixed
+        .find("call two<i64, [i64]>(")
+        .expect("mixed elem fields calls two")];
+    assert!(
+        before_fields_mixed.contains("= copy rs#0[")
+            && !before_fields_mixed.contains("= take rs#0["),
+        "mixed elem fields should demote whole root to copy:\n{fields_mixed}"
+    );
+    let fields_both = function(&printed, "elem_fields<[i64]>");
+    let before_fields_both = &fields_both[..fields_both
+        .find("call two<[i64], [i64]>(")
+        .expect("counted elem fields calls two")];
+    assert!(
+        before_fields_both.contains("= take rs#0[i#1].n")
+            && before_fields_both.contains("= take rs#0[j#2].xs")
+            && !fields_both.contains("branch "),
+        "counted differing fields should take both without a branch:\n{fields_both}"
+    );
+    let overlap_mixed = function(&printed, "elem_overlap<i64>");
+    let before_overlap_mixed = &overlap_mixed[..overlap_mixed
+        .find("call two<i64, R<i64>>(")
+        .expect("mixed elem overlap calls two")];
+    assert!(
+        before_overlap_mixed.contains("= copy rs#0[0]")
+            && !before_overlap_mixed.contains("= take rs#0[")
+            && !overlap_mixed.contains("!= "),
+        "mixed elem overlap should demote whole root to copy without a test:\n{overlap_mixed}"
+    );
+    let overlap_both = function(&printed, "elem_overlap<[i64]>");
+    assert!(
+        overlap_both.contains("!= ")
+            && overlap_both.contains("branch ")
+            && overlap_both.contains("= take rs#0[i#1].n")
+            && overlap_both.contains("= copy rs#0[i#1].n"),
+        "counted elem overlap should branch between take and copy:\n{overlap_both}"
+    );
+    let with_other = function(&printed, "elem_with_other<i64>");
+    let before_with_other = &with_other[..with_other
+        .find("call three<i64, R<i64>>(")
+        .expect("mixed elem with other calls three")];
+    assert!(
+        before_with_other.contains("= take s#1.xs")
+            && before_with_other.contains("= copy rs#0[0]")
+            && !with_other.contains("!= "),
+        "demoted root beside a taken root should drop its apart test:\n{with_other}"
+    );
+}
+
+/// GIVEN `two(mut xs[i], mut xs[j])` with runtime index locals `i` and `j`
+/// WHEN it is built with `Takes::Off`
+/// THEN no index inequality test is built and the copy path runs
+#[test]
+fn no_take_switch_should_build_no_test_for_two_elements() {
+    let program = checked(
+        "fn two(mut a: [i64], mut b: [i64]) { a.push(1); b.push(2) }\n\
+         fn target(i: i64, j: i64) {\n    let mut xs = [[0], [0]]\n    two(mut xs[i], mut xs[j])\n    print(xs)\n}",
+    );
+    let printed = print(&build_with(&program, Takes::Off), &program);
+    let f = function(&printed, "target");
+    assert!(!f.contains("!= "), "unexpected index test:\n{f}");
+    has(
+        &printed,
+        "target",
+        &["= copy xs#2[i#0]", "= copy xs#2[j#1]", "call two("],
+    );
+}
+
+/// GIVEN an interface with `mut self` requirements `f` and `f3`, and a struct conforming with
+/// plain `self`
+/// WHEN generic functions call `xs[i].f(mut xs[j])` and `xs[i].f3(mut xs[j], mut xs[k])`
+/// THEN `mono::plain_receiver` drops `apart` entries touching part `0` and shifts the rest
+#[test]
+fn plain_receiver_should_drop_and_shift_apart_entries() {
+    let printed = built(
+        "interface I {\n\
+             fn f(mut self, mut other: Self)\n\
+             fn f3(mut self, mut a: Self, mut b: Self)\n\
+         }\n\
+         struct S: I {\n\
+             xs: [i64]\n\
+             fn f(self, mut other: S) { other.xs.push(1); print(self.xs) }\n\
+             fn f3(self, mut a: S, mut b: S) { a.xs.push(1); b.xs.push(2); print(self.xs) }\n\
+         }\n\
+         fn call_two<T: I>(mut xs: [T], i: i64, j: i64) { xs[i].f(mut xs[j]) }\n\
+         fn call_three<T: I>(mut xs: [T], i: i64, j: i64, k: i64) { xs[i].f3(mut xs[j], mut xs[k]) }\n\
+         fn target(i: i64, j: i64, k: i64) {\n\
+             let mut xs = [S(xs: [0]), S(xs: [1]), S(xs: [2])]\n\
+             call_two(mut xs, i, j)\n\
+             call_three(mut xs, i, j, k)\n\
+             print(xs[0].xs)\n\
+         }",
+    );
+    let two = function(&printed, "call_two<S>");
+    assert!(
+        two.contains("= take xs#0[j#2]") && !two.contains("!= "),
+        "expected single take with no apart test:\n{two}"
+    );
+    let three = function(&printed, "call_three<S>");
+    assert!(
+        three.contains("j#2 != k#3")
+            && !three.contains("i#1 != ")
+            && !three.contains("!= i#1")
+            && three.contains("= take xs#0[j#2]")
+            && three.contains("= take xs#0[k#3]"),
+        "expected only j#2 != k#3 and both takes:\n{three}"
+    );
+}
+
+/// GIVEN `interface K { fn add(mut self) }` and a struct `S: K`
+/// WHEN a `mut self` call runs on an element `xs[0]` of `[any K]`
+/// THEN `dyn_call` moves the receiver temporary and `out 0` restores it before the store
+#[test]
+fn mut_self_through_any_should_move_receiver_and_read_out_zero() {
+    let printed = built(
+        "interface K { fn add(mut self); fn n(self) -> i64 }\n\
+         struct S: K {\n\
+             count: i64\n\
+             fn add(mut self) { self.count += 1 }\n\
+             fn n(self) -> i64 { self.count }\n\
+         }\n\
+         fn target() {\n\
+             let mut xs: [any K] = [S(count: 0)]\n\
+             xs[0].add()\n\
+             print(xs[0].n())\n\
+         }",
+    );
+    has(
+        &printed,
+        "target",
+        &[
+            "= take xs#0[0]",
+            "dyn_call K.add(move _)",
+            "= out 0",
+            "xs#0[0] = move _",
+        ],
+    );
+}
+
+/// GIVEN place writes whose exiting index or value also moves a `NoCopy` token
+/// WHEN they lower to MIR and pass the certifier
+/// THEN every counted place base and index spills cleanly with no panic or leak
+#[test]
+fn place_writes_with_exiting_move_rhs_should_lower_and_certify() {
+    let base = "struct Tok: NoCopy {\n\
+                    n: i64\n\
+                    fn close(move self) -> i64 { self.n }\n\
+                }\n\
+                struct Item { n: i64 }\n\
+                struct BoxI {\n\
+                    x: i64\n\
+                    s: string\n\
+                    xs: [i64]\n\
+                    xss: [[i64]]\n\
+                    items: [Item?]\n\
+                }\n\
+                struct ArrBox { arrs: [[i64]] }\n\
+                struct OptArr { xs: [[i64]?] }\n\
+                struct Holder { b: BoxI }\n\
+                fn mk_h() -> Holder {\n\
+                    Holder(b: BoxI(x: 1, s: \"a\", xs: [1, 2], xss: [[1, 2]], items: [Item(n: 1)]))\n\
+                }\n\
+                fn mk_b() -> BoxI {\n\
+                    BoxI(x: 1, s: \"a\", xs: [1, 2], xss: [[1, 2]], items: [Item(n: 1)])\n\
+                }\n";
+    let cases = [
+        (
+            "push",
+            "fn f(flag: bool) -> i64 { let mut h = mk_h(); let t = Tok(n: 1); h.b.xs.push(if flag { let _ = t.close(); 2 } else { return 0 }); h.b.xs.len() }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "index assign",
+            "fn f(flag: bool) -> i64 { let mut h = mk_h(); let t = Tok(n: 1); h.b.xs[0] = if flag { let _ = t.close(); 9 } else { return 0 }; h.b.xs[0] }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "field assign",
+            "fn f(flag: bool) -> i64 { let mut h = mk_h(); let t = Tok(n: 1); h.b.x = if flag { let _ = t.close(); 2 } else { return 0 }; h.b.x }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "array field assign",
+            "fn f(flag: bool) -> i64 { let mut bs = [mk_b()]; let t = Tok(n: 1); bs[0].x = if flag { let _ = t.close(); 2 } else { return 0 }; bs[0].x }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "field compound",
+            "fn f(flag: bool) -> i64 { let mut h = mk_h(); let t = Tok(n: 1); h.b.x += if flag { let _ = t.close(); 2 } else { return 0 }; h.b.x }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "field append",
+            "fn f(flag: bool) -> string { let mut h = mk_h(); let t = Tok(n: 1); h.b.s += if flag { let _ = t.close(); \"b\" } else { return \"\" }; h.b.s }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "nested pop",
+            "fn f(flag: bool) -> i64 { let mut b = ArrBox(arrs: [[10, 20]]); let t = Tok(n: 1); b.arrs[if flag { let _ = t.close(); 0 } else { return 0 }].pop() ?? 0 }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "nested index assign",
+            "fn f(flag: bool) -> i64 { let mut h = mk_h(); let t = Tok(n: 1); h.b.xss[if flag { let _ = t.close(); 0 } else { return 0 }][0] = 2; h.b.xss[0][0] }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "safe field assign",
+            "fn f(flag: bool) -> i64 { let mut h = mk_h(); let t = Tok(n: 1); h.b.items[if flag { let _ = t.close(); 0 } else { return 0 }]?.n = 2; h.b.items[0]?.n ?? 0 }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "safe field compound",
+            "fn f(flag: bool) -> i64 { let mut h = mk_h(); let t = Tok(n: 1); h.b.items[if flag { let _ = t.close(); 0 } else { return 0 }]?.n += 2; h.b.items[0]?.n ?? 0 }\nfn target() { print(f(true)) }",
+        ),
+        (
+            "safe push",
+            "fn f(flag: bool) -> i64 { let mut b = OptArr(xs: [[1]]); let t = Tok(n: 1); b.xs[if flag { let _ = t.close(); 0 } else { return 0 }]?.push(2); b.xs[0]?.len() ?? 0 }\nfn target() { print(f(true)) }",
+        ),
+    ];
+    for (name, body) in cases {
+        let printed = built(&format!("{base}{body}"));
+        assert!(
+            printed.contains("fn f("),
+            "{name}: missing lowered fn f:\n{printed}"
+        );
+    }
 }

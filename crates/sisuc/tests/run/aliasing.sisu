@@ -1,22 +1,8 @@
-// Aliasing: an array is a value, so a write copies a shared array first (ADR 0007); an object
-// is shared, so a field write through one reference shows through every other. `values.sisu`
-// covers writes to the original and to a row of one grid; these write to the copy.
-class Box {
-    mut v: i64
-}
-
-class Bag {
-    mut items: [i64]
-}
-
-// Recursive so that `-O2` cannot inline it. Three depths keep constant propagation from
-// unrolling it.
-// o2-calls: through_call set 3
-fn set(b: Box, v: i64, depth: i64) {
-    if depth > 0 {
-        set(b, v, depth - 1)
-    }
-    b.v = v
+// GIVEN arrays, nested grids, and a struct holding an array
+// WHEN the program copies them and writes through the copies
+// THEN each write copies a shared array first (ADR 0007). Originals stay unchanged.
+struct Bag {
+    items: [i64]
 }
 
 // The second `let mut` is the one written: the original keeps its elements.
@@ -45,7 +31,7 @@ fn nested_copy() {
 
 // An array copied out of a field, then written; then the field written.
 fn field_copy() {
-    let bag = Bag(items: [5, 6])
+    let mut bag = Bag(items: [5, 6])
     let mut mine = bag.items
     mine[0] = 50
     print(bag.items[0])               // 5
@@ -55,35 +41,8 @@ fn field_copy() {
     print(bag.items[1])               // 60
 }
 
-fn shared_object() {
-    let a = Box(v: 1)
-    let b = a
-    b.v = 2
-    print(a.v)                        // 2
-    a.v += 10
-    print(b.v)                        // 12
-    print(a is b)                     // true
-}
-
-// A function writes a field of its argument; an array copy shares its objects.
-fn through_call() {
-    let a = Box(v: 1)
-    set(a, 7, 1)
-    print(a.v)                        // 7
-    let xs = [a, Box(v: 2)]
-    set(xs[1], 8, 2)
-    print(xs[1].v)                    // 8
-    let mut ys = xs
-    ys[1] = Box(v: 3)
-    set(ys[0], 9, 3)
-    print(a.v)                        // 9
-    print(xs[1].v)                    // 8
-}
-
 fn main() {
     copy_then_write()
     nested_copy()
     field_copy()
-    shared_object()
-    through_call()
 }

@@ -19,7 +19,7 @@ interface Part: Shape, Named, Sized {
     fn id(self) -> i64
 }
 
-class Circle: Part {
+struct Circle: Part {
     r: f64
 
     fn area(self) -> f64 {
@@ -74,7 +74,7 @@ interface Sink<T> {
     fn put(self, x: T) -> i64
 }
 
-class Cup: Sink<i64> {
+struct Cup: Sink<i64> {
     n: i64
 
     fn put(self, x: i64) -> i64 {
@@ -87,7 +87,7 @@ interface Source {
     fn sink(self) -> any Sink<Item>
 }
 
-class Src: Source {
+struct Src: Source {
     type Item = i64
     c: Cup
 

@@ -129,39 +129,6 @@ fn element_write_should_follow_value_check_unique_store_order() {
     assert!(!function(&printed, "f").contains("take"), "{printed}");
 }
 
-/// A field store borrows a local base when the value leaves every local as it was (B5), and
-/// otherwise reads the base into a temporary first and releases it after the store.
-#[test]
-fn field_store_base_borrowed_or_copied() {
-    let printed = lowered(
-        "class O {\n    mut n: i64\n}\nfn g(o: O) -> i64 { 1 }\nfn f(o: O) {\n    o.n = 1\n}\nfn h(o: O) {\n    o.n = g(o)\n}",
-    );
-    has(&printed, "f", &["o#0.0 = 1"]);
-    assert!(!function(&printed, "f").contains("use"), "{printed}");
-    has(
-        &printed,
-        "h",
-        &["_ = use o#0", "_ = call g(use o#0)", "_.0 = _", "release _"],
-    );
-}
-
-/// The base of an element write's field root is read into a temporary, never borrowed, even
-/// when the value is a constant.
-#[test]
-fn field_root_of_element_write_should_not_be_borrowed() {
-    let printed = lowered("class O {\n    mut xs: [i64]\n}\nfn f(o: O) {\n    o.xs[0] = 5\n}");
-    has(
-        &printed,
-        "f",
-        &[
-            "_ = use o#0",
-            "make_unique _.0[0]",
-            "_.0[0] = 5",
-            "release _",
-        ],
-    );
-}
-
 #[test]
 fn nested_read_copies_the_middle_level() {
     let printed = lowered("fn f(a: [[string]], i: i64, j: i64) {\n    let x = a[i][j]\n}");
@@ -265,43 +232,60 @@ fn push_through_a_safe_access_should_test_the_optional_again_after_its_argument(
     assert_eq!(f.matches("call name()").count(), 1, "{f}");
 }
 
-/// A `push` through a chain of optional objects is lowered in steps in proportion to the chain.
-/// Each `?.` is an `if let` that binds its object, so the chain lowers one arm for each link
-/// (`ARM_STEPS`), and the pin rule walks the expressions of the chain once (`WALKED`). The counts
-/// follow the shape of the typed tree, so this guards the shape that the checker gives the chain.
-/// A change to lowering that repeats work without a tick does not change them. Other traversals
-/// of the chain are not counted here: the passes after lowering, which run on the mir (`certify`
-/// counts its own walks), the `owners` map (one entry per borrowed binding) and the printer.
+/// A `push` through a chain of optional structs copies paths in linear steps (`PATH_COPIES`).
 #[test]
-fn push_through_a_chain_of_objects_should_lower_in_linear_steps() {
-    let steps = |objects: usize| {
-        let program = checked(&chain(objects));
+fn push_through_a_chain_of_structs_should_lower_in_linear_steps() {
+    let steps = |links: usize| {
+        let program = checked(&chain(links));
+        PATH_COPIES.set(0);
+        drop(lowered_of(&program));
+        PATH_COPIES.get()
+    };
+    assert!(steps(32) > steps(16), "PATH_COPIES should grow with chain");
+    // Base 8 probes 8, 16, 24, 64, 128, staying below the 256 chain-nesting limit.
+    assert_near_linear_at(8, steps);
+}
+
+/// A read through a chain of optional structs lowers arms (`ARM_STEPS`) and walks expressions
+/// (`WALKED`) in linear steps.
+#[test]
+fn read_through_a_chain_of_structs_should_lower_in_linear_steps() {
+    let read_chain = |links: usize| {
+        format!(
+            "struct C {{\n    next: C?\n    v: i64\n}}\nfn f(c: C?) -> i64? {{ c{}?.v }}",
+            "?.next".repeat(links)
+        )
+    };
+    let arm_steps = |links: usize| {
+        let program = checked(&read_chain(links));
         ARM_STEPS.set(0);
+        drop(lowered_of(&program));
+        ARM_STEPS.get()
+    };
+    let walked_steps = |links: usize| {
+        let program = checked(&read_chain(links));
         WALKED.set(0);
         drop(lowered_of(&program));
-        (ARM_STEPS.get(), WALKED.get())
+        WALKED.get()
     };
-    // 10, 20 and 30 objects, the sizes `n`, `2n` and `3n` that the assertion takes.
-    let [(arms, walked), (arms2, walked2), (arms3, walked3)] = [10, 20, 30].map(steps);
-    assert_near_linear(arms, arms2, arms3);
-    assert_near_linear(walked, walked2, walked3);
+    assert!(
+        arm_steps(32) > arm_steps(16),
+        "ARM_STEPS should grow with chain"
+    );
+    assert!(
+        walked_steps(32) > walked_steps(16),
+        "WALKED should grow with chain"
+    );
+    // Base 8 probes 8, 16, 24, 64, 128, staying below the 256 chain-nesting limit.
+    assert_near_linear_at(8, arm_steps);
+    assert_near_linear_at(8, walked_steps);
 }
 
-/// The place that the `push` of a chain writes has two projections, whatever the length of the
-/// chain: the type of `Place::Field` takes an expression as its base, so the path starts at the
-/// object of the last `?.`.
-#[test]
-fn push_through_a_chain_of_objects_should_write_a_path_of_two_projections() {
-    let f = function(&lowered(&chain(10)), "f");
-    assert_eq!(f.matches("push ").count(), 1, "{f}");
-    assert!(f.contains("push (_.1 as some), 1"), "{f}");
-}
-
-/// `c?.next?. ... ?.items?.push(1)` with `objects` links.
-fn chain(objects: usize) -> String {
+/// `c?.next?. ... ?.items?.push(1)` with `links` links.
+fn chain(links: usize) -> String {
     format!(
-        "class C {{\n    next: C?\n    mut items: [i64]?\n}}\nfn f(c: C?) {{ c{}?.items?.push(1) }}",
-        "?.next".repeat(objects)
+        "struct C {{\n    next: C?\n    items: [i64]?\n}}\nfn f(mut c: C?) {{ c{}?.items?.push(1) }}",
+        "?.next".repeat(links)
     )
 }
 
@@ -520,6 +504,7 @@ fn unreachable_blocks_should_find_a_disconnected_cycle() {
         params: 0,
         borrowed: Vec::new(),
         muts: Vec::new(),
+        move_params: Vec::new(),
         ret: Type::UNIT,
         is_test: false,
         prelude: false,
@@ -592,56 +577,20 @@ fn store_order_index_then_value_then_check() {
     );
 }
 
-/// Store order: a field root's base, and a field store's base, run before the value, so a value
-/// that replaces `o` writes into the old object.
-#[test]
-fn store_order_field_base_should_run_before_the_value() {
-    let printed = lowered(
-        "class Box {\n    mut xs: [i64]\n}\nclass Holder {\n    mut v: i64\n}\n\
-         fn noisy(n: i64) -> i64 {\n    print(n)\n    n\n}\n\
-         fn get(h: Holder, n: i64) -> Holder {\n    print(n)\n    h\n}\n\
-         fn f() {\n    let mut o = Box(xs: [1])\n    o.xs[0] = if true {\n        o = Box(xs: [2])\n        3\n    } else {\n        0\n    }\n}\n\
-         fn g(h: Holder) {\n    get(h, 1).v = noisy(2)\n}",
-    );
-    has(
-        &printed,
-        "f",
-        &[
-            "_ = use o#0",
-            "o#0 = move _",
-            "make_unique _.0[0]",
-            "_.0[0] = _",
-            "release _",
-        ],
-    );
-    has(
-        &printed,
-        "g",
-        &[
-            "_ = call get(use h#0, 1)",
-            "_ = call noisy(2)",
-            "_.0 = _",
-            "release _",
-        ],
-    );
-}
-
 /// `mentions` finds a local wherever an expression or a statement holds it: each named
 /// local of `f` stands in one kind of node.
 #[test]
 fn mentions_should_find_a_local_in_every_kind_of_node() {
-    let src = "class O {\n    mut n: i64\n    mut s: string\n}\n\
-               enum E {\n    V(i64)\n    W\n}\n\
+    let src = "enum E {\n    V(i64)\n    W\n}\n\
                fn g(x: i64) -> i64 { x }\n\
-               fn f(call: i64, new: i64, math: f64, len: [i64], chars: string, bytes: string, \
-               words: string, from: [char], sum: [i64], field: O, wrap: i64, convert: i64, \
-               unary: i64, binary: i64, concat: string, equal: i64, is1: O, is2: O, \
+               fn f(call: i64, math: f64, len: [i64], chars: string, bytes: string, \
+               words: string, from: [char], sum: [i64], wrap: i64, convert: i64, \
+               unary: i64, binary: i64, concat: string, equal: i64, \
                fill: i64, index: [i64], contains: [i64], compare: i64, part: string, lit: i64, \
                variant: i64, cond: bool, some: i64?, scrutinee: E, guard: i64, looped: bool, \
-               assigned: i64, placed: O, at: i64, root: i64, appended: O, returned: i64, panicked: string, \
+               assigned: i64, at: i64, root: i64, returned: i64, panicked: string, \
                checked: i64?, elsed: i64) -> i64 {\n\
                print(g(call))\n\
-               let made = O(n: new, s: \"\")\n\
                print(math.abs())\n\
                print(len.len())\n\
                print(chars.chars().len())\n\
@@ -649,14 +598,12 @@ fn mentions_should_find_a_local_in_every_kind_of_node() {
                print(words.words().len())\n\
                print(string(from))\n\
                print(sum.sum())\n\
-               print(field.n)\n\
                let wrapped: i64? = wrap\n\
                let converted = u8(convert)\n\
                print(-unary)\n\
                print(binary + 1)\n\
                print(concat + \"a\")\n\
                print(equal == 1)\n\
-               print(is1 is is2)\n\
                print([fill; 2].len())\n\
                print(index[0])\n\
                print(contains.contains(1))\n\
@@ -670,10 +617,8 @@ fn mentions_should_find_a_local_in_every_kind_of_node() {
                while looped { break }\n\
                let mut local = 0\n\
                local = assigned\n\
-               placed.n = 1\n\
                let mut xs = [1]\n\
                xs[at] = root\n\
-               appended.s += \"x\"\n\
                if cond { return returned }\n\
                let kept = checked else { print(elsed)\n return 0 }\n\
                print(kept)\n\
@@ -702,53 +647,46 @@ fn every_kind_of_node_should_lower() {
         &printed,
         "f",
         &[
-            "fn f(o#0: O, p#1: O, xs#2: [i64], s#3: string, cs#4: [char], c#5: bool, x#6: f64, k#7: char) -> unit {",
-            "_ = copy \"\"",
-            "m#8 = new O(1, move _)",
-            "v#9 = variant E.V(2)",
+            "fn f(n#0: i64, xs#1: [i64], s#2: string, cs#3: [char], c#4: bool, x#5: f64, k#6: char) -> unit {",
+            "v#7 = variant E.V(2)",
             "_ = call g(3)",
-            "w#10 = wrap _",
-            "none#11 = None",
-            "_ = o#0.0",
-            "b#12 = convert _",
-            "_ = math abs(x#6)",
+            "w#8 = wrap _",
+            "none#9 = None",
+            "b#10 = convert n#0",
+            "_ = math abs(x#5)",
             "call print(_)",
-            "_ = o#0.0",
-            "_ = -_",
-            "_ = 1.5 * x#6",
-            "_ = k#7 == 'a'",
-            "_ = use s#3",
+            "_ = -n#0",
+            "_ = 1.5 * x#5",
+            "_ = k#6 == 'a'",
+            "_ = use s#2",
             "_ = copy \"t\"",
             "_ = _ != _\n    release _\n    release _",
-            "_ = use o#0",
-            "_ = use p#1",
-            "_ = _ is _\n    release _\n    release _",
-            "_ = xs#2[0]",
+            "_ = xs#1[0]",
             "_ = 1 < _",
             "branch _ bb1 bb2",
             "_ = _ < 3",
-            "_ = c#5",
+            "_ = c#4",
             "branch _ bb3 bb4",
-            "_ = len xs#2",
+            "_ = len xs#1",
             "_ = _ > 0",
-            "_ = c#5",
+            "_ = c#4",
             "branch _ bb6 bb5",
             "_ = false",
-            "_ = call [i64].contains(use xs#2, 2)",
+            "_ = call [i64].contains(use xs#1, 2)",
             "_ = array[4; 2]",
             "_ = call [i64].sum(move _)",
-            "_ = len_words s#3",
-            "ws#13 = words s#3",
-            "bs#14 = bytes s#3",
-            "chs#15 = chars s#3",
-            "_ = string cs#4\n    call print(_)\n    release _",
-            "_ = interp(fmt(x#6, \">8\"))",
-            "line#16 = call read_line()",
+            "_ = len_words s#2",
+            "ws#11 = words s#2",
+            "bs#12 = bytes s#2",
+            "chs#13 = chars s#2",
+            "_ = string cs#3\n    call print(_)\n    release _",
+            "_ = interp(fmt(x#5, \">8\"))",
+            "line#14 = call read_line()",
             "call eprint(1)",
             "_ = call name()\n    release _",
-            "branch c#5 bb10 bb11",
+            "branch c#4 bb10 bb11",
             "bb10:\n    goto bb7",
-            "release? line#16",
+            "release? line#14",
             "return",
         ],
     );
@@ -811,35 +749,28 @@ fn lowers_chains_and_exits() {
 }
 
 /// An element read reads its base in place when the index leaves every local as it was
-/// (B1), and a field store its base when the value does (B5); otherwise the base is read
-/// into a temporary first, and released after.
+/// (B1); otherwise the base is read into a temporary first, and released after.
 #[test]
-fn base_borrowed_when_the_sibling_leaves_locals() {
+fn base_should_stay_borrowed_when_sibling_leaves_locals() {
     let printed = lowered(
-        "class P {\n    mut n: i64\n    mut b: bool\n}\n\
-         fn g(x: i64) -> i64 { x }\n\
-         fn borrowed(xs: [i64], p: P, i: i64, u: u8) {\n\
+        "fn g(x: i64) -> i64 { x }\n\
+         fn borrowed(xs: [i64], i: i64, u: u8) {\n\
              print(xs[-i])\n\
              print(xs[i64(u)])\n\
              print(xs[xs.len() - 1])\n\
-             print(xs[p.n])\n\
-             p.b = 1 < i\n\
          }\n\
-         fn copied(xs: [i64], p: P, i: i64) {\n\
+         fn copied(xs: [i64], i: i64) {\n\
              print(xs[g(i)])\n\
              print(xs[i + g(1)])\n\
-             p.b = 1 < g(i)\n\
          }",
     );
     has(
         &printed,
         "borrowed",
         &[
-            "_ = -i#2\n    _ = xs#0[_]",
-            "_ = convert u#3\n    _ = xs#0[_]",
+            "_ = -i#1\n    _ = xs#0[_]",
+            "_ = convert u#2\n    _ = xs#0[_]",
             "_ = len xs#0\n    _ = _ - 1\n    _ = xs#0[_]",
-            "_ = p#1.0\n    _ = xs#0[_]",
-            "_ = 1 < i#2\n    p#1.1 = _",
         ],
     );
     assert!(!function(&printed, "borrowed").contains("use"));
@@ -847,9 +778,8 @@ fn base_borrowed_when_the_sibling_leaves_locals() {
         &printed,
         "copied",
         &[
-            "_ = use xs#0\n    _ = call g(i#2)\n    _ = _[_]\n    release _",
-            "_ = use xs#0\n    _ = call g(1)\n    _ = i#2 + _\n    _ = _[_]\n    release _",
-            "_ = use p#1\n    _ = call g(i#2)\n    _ = 1 < _\n    _.1 = _\n    release _",
+            "_ = use xs#0\n    _ = call g(i#1)\n    _ = _[_]\n    release _",
+            "_ = use xs#0\n    _ = call g(1)\n    _ = i#1 + _\n    _ = _[_]\n    release _",
         ],
     );
 }
@@ -1337,12 +1267,12 @@ fn an_identity_conversion_should_leave_no_to_any() {
     );
 }
 
-/// `wrap` at an object type or an enum converts, and at an `any` type, which the conversion
+/// `wrap` at a struct or an enum converts, and at an `any` type, which the conversion
 /// already made, it converts nothing.
 #[test]
 fn a_bounded_conversion_should_lower_to_to_any_only_where_it_makes_a_value() {
     let printed = built(&format!(
-        "{ANY_SHAPE}enum Slab: Shape {{\n    Plain\n    fn area(self) -> f64 {{ 1.0 }}\n}}\nfn wrap<T: Shape>(x: T) -> any Shape {{ x }}\nfn main() {{\n    let s: any Shape = Circle(r: 1.0)\n    print(wrap(s).area())\n    print(wrap(Circle(r: 2.0)).area())\n    print(wrap(Slab.Plain).area())\n}}"
+        "{ANY_SHAPE}enum Slab: Shape {{\n    Plain\n    fn area(self) -> f64 {{ 1.0 }}\n}}\nfn wrap<T: Shape>(x: T) -> any Shape {{ x }}\nfn main() {{\n    let s: any Shape = Circle(r: 1.0, n: \"\")\n    print(wrap(s).area())\n    print(wrap(Circle(r: 2.0, n: \"\")).area())\n    print(wrap(Slab.Plain).area())\n}}"
     ));
     assert!(
         !function(&printed, "wrap<any Shape>").contains("to_any"),
@@ -1433,16 +1363,6 @@ fn a_slice_should_print_each_form_of_range() {
 /// that consumes it, then the place that takes the trimmed value.
 const TRIM_POINTS: &[(&str, &str, &[&str])] = &[
     (
-        "a class constructor argument",
-        "class Holder {\n    mut xs: [i64]\n}\nfn f(xs: [i64]) -> Holder { Holder(xs: xs[..1]) }",
-        &["slice use xs#0[..1]", "trim move _", "new Holder(move _)"],
-    ),
-    (
-        "a class field store",
-        "class Holder {\n    mut xs: [i64]\n}\nfn f(h: Holder, xs: [i64]) { h.xs = xs[..1] }",
-        &["slice use xs#1[..1]", "trim move _", "_.0 = move _"],
-    ),
-    (
         "an enum payload",
         "enum Tok {\n    Word(string)\n    End\n}\nfn f(s: string) -> Tok { Tok.Word(s[..1]) }",
         &[
@@ -1475,26 +1395,6 @@ const TRIM_POINTS: &[(&str, &str, &[&str])] = &[
         "a conversion to `any`",
         "fn f(xs: [i64]) -> i64 {\n    let d: any Display = xs[..1]\n    d.to_string().len()\n}",
         &["slice use xs#0[..1]", "trim move _", "to_any move _"],
-    ),
-    (
-        "an optional constructor argument",
-        "class Holder {\n    top: [i64]?\n}\nfn f(xs: [i64]) -> Holder { Holder(top: Some(xs[..1])) }",
-        &[
-            "slice use xs#0[..1]",
-            "wrap move _",
-            "trim move _",
-            "new Holder(move _)",
-        ],
-    ),
-    (
-        "an optional inside an optional",
-        "class Holder {\n    top: [i64]??\n}\nfn f(xs: [i64]) -> Holder { Holder(top: Some(Some(xs[..1]))) }",
-        &[
-            "wrap move _",
-            "wrap move _",
-            "trim move _",
-            "new Holder(move _)",
-        ],
     ),
 ];
 
@@ -1563,21 +1463,6 @@ fn trim_should_not_precede_a_local_an_argument_a_return_or_some() {
 /// the literal, then the place, with no `trim` between them.
 const LITERAL_PLACES: &[(&str, &str, &[&str])] = &[
     (
-        "a class constructor argument",
-        "class Holder {\n    s: string\n}\nfn f() -> Holder { Holder(s: \"ab\") }",
-        &["copy \"ab\"", "new Holder(move _)"],
-    ),
-    (
-        "the empty literal at a class constructor argument",
-        "class Holder {\n    s: string\n}\nfn f() -> Holder { Holder(s: \"\") }",
-        &["copy \"\"", "new Holder(move _)"],
-    ),
-    (
-        "a class field store",
-        "class Holder {\n    mut s: string\n}\nfn f(h: Holder) { h.s = \"ab\" }",
-        &["copy \"ab\"", ".0 = move _"],
-    ),
-    (
         "an enum payload",
         "enum Tok {\n    Word(string)\n    End\n}\nfn f() -> Tok { Tok.Word(\"ab\") }",
         &["copy \"ab\"", "variant Tok.Word(move _)"],
@@ -1617,26 +1502,6 @@ const LITERAL_PLACES: &[(&str, &str, &[&str])] = &[
         "fn f() -> i64 {\n    let d: any Display = \"ab\"\n    d.to_string().len()\n}",
         &["copy \"ab\"", "to_any move _"],
     ),
-    (
-        "an optional constructor argument",
-        "class Holder {\n    top: string?\n}\nfn f() -> Holder { Holder(top: Some(\"ab\")) }",
-        &["copy \"ab\"", "wrap move _", "new Holder(move _)"],
-    ),
-    (
-        "an optional constructor argument, with no written `Some`",
-        "class Holder {\n    top: string?\n}\nfn f() -> Holder { Holder(top: \"ab\") }",
-        &["copy \"ab\"", "wrap move _", "new Holder(move _)"],
-    ),
-    (
-        "an optional inside an optional",
-        "class Holder {\n    top: string??\n}\nfn f() -> Holder { Holder(top: Some(Some(\"ab\"))) }",
-        &[
-            "copy \"ab\"",
-            "wrap move _",
-            "wrap move _",
-            "new Holder(move _)",
-        ],
-    ),
 ];
 
 /// GIVEN a string literal at each trim point of ADR 0042, one source for each
@@ -1662,32 +1527,12 @@ fn a_string_literal_should_reach_each_trim_point_untrimmed() {
 
 /// One source for each value at a trim point that is no string literal. Each row also gives the
 /// number of `trim` that the value keeps, and the mir it must hold.
-const KEPT_TRIMS: &[(&str, &str, usize, &[&str])] = &[
-    (
-        "an interpolation (passes before the fix)",
-        "class Holder {\n    s: string\n}\nfn f(n: i64) -> Holder { Holder(s: \"a{n}\") }",
-        1,
-        &["trim move _", "new Holder(move _)"],
-    ),
-    (
-        "a `Some` of an interpolation (passes before the fix)",
-        "class Holder {\n    top: string?\n}\nfn f(n: i64) -> Holder { Holder(top: Some(\"a{n}\")) }",
-        1,
-        &["wrap move _", "trim move _", "new Holder(move _)"],
-    ),
-    (
-        "a `Some` of a literal and a `None` in an array",
-        "fn f() -> [string?] { [Some(\"q\"), None] }",
-        1,
-        &["trim None", "array[move _, move _]"],
-    ),
-    (
-        "an array literal of a literal",
-        "class Holder {\n    xs: [string]\n}\nfn f() -> Holder { Holder(xs: [\"ab\"]) }",
-        1,
-        &["array[move _]", "trim move _", "new Holder("],
-    ),
-];
+const KEPT_TRIMS: &[(&str, &str, usize, &[&str])] = &[(
+    "a `Some` of a literal and a `None` in an array",
+    "fn f() -> [string?] { [Some(\"q\"), None] }",
+    1,
+    &["trim None", "array[move _, move _]"],
+)];
 
 /// GIVEN a value at a trim point that is no string literal: an interpolation, a `Some` of one,
 /// a `None`, and an array literal
@@ -1758,7 +1603,7 @@ fn boxed_struct_write_path_should_copy_linear_projections() {
         assert_eq!(copies, 2 * k, "depth {k}");
         assert_eq!(uniques, 1, "depth {k}");
     }
-    let helpers = "class Holder {\n    mut s: S0\n}\nfn add(mut x: i64) {\n    x += 1\n}\n";
+    let helpers = "fn add(mut x: i64) {\n    x += 1\n}\n";
     let cases = [
         ("push", "    s.p.p.p.xs.push(1)"),
         ("safe push", "    s.p.p.p.opt?.push(1)"),
@@ -1770,10 +1615,6 @@ fn boxed_struct_write_path_should_copy_linear_projections() {
         (
             "replace box opt",
             "    let copy_s = s\n    s.p.p.p._p = Some(copy_s)",
-        ),
-        (
-            "class root",
-            "    let h = Holder(s: s)\n    h.s.p.p.p.n = 2",
         ),
         ("mut arg", "    add(mut s.p.p.p.n)"),
         ("mut self", "    s.p.p.p.bump()"),
@@ -1857,12 +1698,11 @@ fn mixed_boxed_and_array_write_path_should_copy_linear_projections() {
 #[test]
 fn place_printer_should_format_wrapping_projections() {
     let program = checked(
-        "class C {\n    mut s: S0\n}\n\
-         struct S0 {\n    p: S1\n}\n\
+        "struct S0 {\n    p: S1\n}\n\
          struct S1 {\n    _p: S0?\n    e: E?\n}\n\
          enum E {\n    Wrap(E)\n    Leaf([i64])\n}",
     );
-    let c_ty = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
+    let s_ty = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
     let e_ty = Type::intern(TypeKind::Enum(EnumId(0), TypeArgs::NONE));
     let print_place = |name: &str, ty: Type, projections: Vec<Projection>| {
         let mut b = Builder::new("f");
@@ -1890,12 +1730,8 @@ fn place_printer_should_format_wrapping_projections() {
 
     let mixed = print_place(
         "x",
-        c_ty,
+        s_ty,
         vec![
-            Projection::Field {
-                index: 0,
-                mutable: true,
-            },
             Projection::StructField { index: 0 },
             Projection::Box,
             Projection::StructField { index: 1 },
@@ -1911,7 +1747,7 @@ fn place_printer_should_format_wrapping_projections() {
         ],
     );
     assert!(
-        mixed.contains("(((x#0.0.p as box).e as some) as 1).0[0] = 1"),
+        mixed.contains("(((x#0.p as box).e as some) as 1).0[0] = 1"),
         "{mixed}"
     );
 
@@ -2051,4 +1887,48 @@ fn optional_wrap_chain_should_read_type_entries_linearly_in_mir() {
         crate::types::READS.get()
     };
     assert_near_linear(reads(40), reads(80), reads(120));
+}
+
+#[test]
+fn optional_boxed_chain_write_should_copy_linear_projections() {
+    let mut block_counts = Vec::new();
+    for k in [16, 32, 64] {
+        let path = ".next?".repeat(k);
+        let src = format!(
+            "struct N {{\n    v: i64\n    next: N?\n}}\n\
+             fn main() {{\n    let mut n = N(v: 0, next: None)\n    n{path}.v = 1\n    print(n.v)\n}}"
+        );
+        let (copies, uniques, chains, singles, blocks) = crate::on_compiler_stack(|| {
+            let program = checked(&src);
+            PATH_COPIES.set(0);
+            let mir = lowered_of(&program);
+            let copies = PATH_COPIES.get();
+            let printed = print(&mir, &program);
+            let main = function(&printed, "main");
+            let uniques = main.matches("make_unique ").count();
+            let chains = main.matches("test_present_chain ").count();
+            let singles = main.matches("test_present ").count();
+            let blocks = mir
+                .functions
+                .iter()
+                .find(|f| f.name == "main")
+                .expect("main should exist")
+                .blocks
+                .len();
+            (copies, uniques, chains, singles, blocks)
+        });
+        assert_eq!(copies, 2 * k, "depth {k}");
+        assert_eq!(uniques, 1, "depth {k}");
+        assert_eq!(chains, 2, "depth {k}");
+        assert_eq!(singles, 0, "depth {k}");
+        block_counts.push(blocks);
+    }
+    assert_eq!(
+        block_counts[0], block_counts[1],
+        "block count should stay constant"
+    );
+    assert_eq!(
+        block_counts[1], block_counts[2],
+        "block count should stay constant"
+    );
 }

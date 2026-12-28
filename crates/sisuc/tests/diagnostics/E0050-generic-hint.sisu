@@ -1,7 +1,7 @@
 fn mk2<X>() -> Two<X, bool> { panic("no") }
 fn id<V>(v: V) -> V { v }
 
-class Two<A, B> {
+struct Two<A, B> {
     a: A
     b: B
 }
@@ -81,7 +81,7 @@ fn typed_sum_first(x: i64) { let z = (x + 1) + id(mk2()) }
 // A value is kept only by its own E0050. An E0050 beside it, in a block statement or an earlier
 // operand, does not make the value fail. The default `i64` of an operator is no one's type.
 fn pair<T>(a: T, b: T) -> T { a }
-class K {
+struct K {
     fn g<T>(self, t: T) -> T { t }
 }
 

@@ -1,0 +1,10 @@
+error[E0189]: an interface requirement cannot take `move self`
+ --> E0189.sisu:2:14
+  |
+2 |     fn close(move self)
+  |              ^^^^^^^^^ `any` cannot hold a move-only value, so no call could run
+  |
+  = help: write this method on the type
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0189

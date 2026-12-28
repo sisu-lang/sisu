@@ -1,0 +1,109 @@
+// GIVEN move-only enums matched with wildcard `Or`, nested `Or`, and `let ... else` `Or` arms
+// WHEN `main` matches every variant by move
+// THEN each prints its value with no panic, copy, leak, or RC fault
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+enum E {
+    A(i64)
+    B(i64)
+    C(File)
+}
+
+enum Inner {
+    B(File)
+    C(File)
+}
+
+enum Outer {
+    A(Inner)
+    D(File)
+}
+
+enum CopyTree {
+    Node(CopyTree, string)
+    Leaf(string)
+}
+
+enum MoveWrap {
+    A(File, CopyTree)
+    B(File, CopyTree)
+}
+
+fn show_tree(t: CopyTree) -> string {
+    match t {
+        CopyTree.Node(_, s) => s
+        CopyTree.Leaf(s) => s
+    }
+}
+
+fn open(n: i64) -> File { File(name: "f-{n}") }
+
+fn let_else_or(move e: E) -> i64 {
+    let E.A(_) | E.B(_) = move e else {
+        return 99
+    }
+    11
+}
+
+fn main() {
+    let e1 = E.A(1)
+    let r1 = match move e1 {
+        E.A(_) | E.B(_) => 10
+        E.C(f) => f.close()
+    }
+    print(r1) // 10
+
+    let e2 = E.C(open(123))
+    let r2 = match move e2 {
+        E.A(_) | E.B(_) => 10
+        E.C(f) => f.close()
+    }
+    print(r2) // 5
+
+    let o1 = Outer.A(Inner.B(open(1)))
+    let r3 = match move o1 {
+        Outer.A(Inner.B(f) | Inner.C(f)) | Outer.D(f) => f.close()
+    }
+    print(r3) // 3
+
+    let o2 = Outer.A(Inner.C(open(12)))
+    let r4 = match move o2 {
+        Outer.A(Inner.B(f) | Inner.C(f)) => f.close()
+        Outer.D(f) => f.close() + 100
+    }
+    print(r4) // 4
+
+    print(let_else_or(E.B(2))) // 11
+    print(let_else_or(E.C(open(9)))) // 99
+
+    let o3 = Outer.D(open(1234))
+    let r5 = match move o3 {
+        Outer.A(Inner.B(f) | Inner.C(f)) | Outer.D(f) => f.close()
+    }
+    print(r5) // 6
+
+    let shared = CopyTree.Node(CopyTree.Leaf("leaf-{1}"), "node-{2}")
+    let mw = MoveWrap.A(open(1), shared)
+    let r6 = match move mw {
+        MoveWrap.A(f, CopyTree.Node(_, s)) | MoveWrap.B(f, CopyTree.Node(_, s)) => {
+            f.close() + s.len()
+        }
+        _ => 0
+    }
+    print(r6) // 9
+    print(show_tree(shared)) // node-2
+
+    let mw2 = MoveWrap.B(open(22), shared)
+    let r7 = match move mw2 {
+        MoveWrap.A(f, CopyTree.Node(_, s)) | MoveWrap.B(f, CopyTree.Node(_, s)) => {
+            f.close() + s.len()
+        }
+        _ => 0
+    }
+    print(r7) // 10
+    print(show_tree(shared)) // node-2
+}

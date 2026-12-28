@@ -1,0 +1,124 @@
+// GIVEN structs with `mut self` methods, an enum with `mut self`, and optional bindings
+// WHEN `main` calls each method through `?.` with and without another `mut` argument
+// THEN present values update, absent values do nothing, and return values are optional
+struct Inner {
+    n: i64
+
+    fn add(mut self) {
+        self.n += 1
+    }
+
+    fn show(self) -> i64 {
+        self.n
+    }
+}
+
+struct Other {
+    n: i64
+
+    fn show(mut self) {
+        self.n += 1
+    }
+}
+
+struct P {
+    n: i64
+    s: string
+    i: Inner
+
+    fn add(mut self) {
+        self.n += 1
+    }
+
+    fn bump(mut self) -> i64 {
+        self.n += 1
+        self.n
+    }
+
+    fn tag(mut self, suffix: string) -> string {
+        self.s += suffix
+        self.s
+    }
+
+    fn on(mut self, mut other: i64, x: i64) -> i64 {
+        self.n += x
+        other += x
+        self.n
+    }
+}
+
+enum Switch {
+    Off
+    On
+
+    fn flip(mut self) {
+        self = match self {
+            Switch.Off => Switch.On
+            Switch.On => Switch.Off
+        }
+    }
+
+    fn code(self) -> i64 {
+        match self {
+            Switch.Off => 0
+            Switch.On => 1
+        }
+    }
+}
+
+fn clear_opt(mut o: P?) -> i64 {
+    o = None
+    7
+}
+
+fn boom() -> i64 {
+    print("boom")
+    9
+}
+
+fn main() {
+    let mut o: P? = P(n: 1, s: "a", i: Inner(n: 1))
+    o?.add()
+    print(o?.n ?? 0)                    // 2
+    o?.i?.add()
+    print(o?.i?.n ?? 0)                 // 2
+    print(o?.i?.show() ?? 0)            // 2
+    print(o?.bump() ?? 0)               // 3
+    print(o?.tag("-b") ?? "none")       // a-b
+
+    let mut m = 10
+    print(o?.on(mut m, 5) ?? -1)        // 8
+    print(m)                            // 15
+
+    let mut absent: P? = None
+    absent?.add()
+    absent?.i?.add()
+    print(absent == None)               // true
+    print(absent?.bump() ?? -1)         // -1
+    print(absent?.tag("-x") ?? "none")  // none
+    print(absent?.on(mut m, boom()) ?? -1) // -1
+    print(m)                            // 15
+
+    let mut cleared: P? = P(n: 1, s: "c", i: Inner(n: 1))
+    print(cleared?.on(mut m, clear_opt(mut cleared)) ?? -1) // -1
+    print(cleared == None)              // true
+    print(m)                            // 15
+
+    let mut sw: Switch? = Switch.Off
+    sw?.flip()
+    print(sw?.code() ?? -1)             // 1
+    let mut sw_none: Switch? = None
+    sw_none?.flip()
+    print(sw_none == None)              // true
+
+    let mut held: P? = P(n: 10, s: "keep", i: Inner(n: 1))
+    if let Some(copy) = held {
+        held?.add()
+        print(copy.n)                   // 10
+        print(held?.n ?? 0)             // 11
+    }
+
+    let mut u = Other(n: 0)
+    u.show()
+    print(u.n)                          // 1
+}

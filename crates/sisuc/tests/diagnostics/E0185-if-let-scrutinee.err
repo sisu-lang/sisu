@@ -1,0 +1,13 @@
+error[E0185]: `f` cannot give up its value
+  --> E0185-if-let-scrutinee.sisu:12:16
+   |
+12 |         g(move f)
+   |                ^ `f` only reads `o`
+   |
+help: write `move o`
+   |
+11 |     if let Some(f) = move o {
+   |                      ++++
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0185

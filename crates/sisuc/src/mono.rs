@@ -1,4 +1,4 @@
-//! Monomorphization: the checked program, whose generic functions, classes and enums were each
+//! Monomorphization: the checked program, whose generic functions, structs and enums were each
 //! checked once for all their type arguments, becomes one with no type parameter left. Each list
 //! of type arguments the program reaches gets its own copy of the declaration, named with its
 //! arguments as a program writes them (`first<i64>`, `Stack<[string]>`, `Stack<i64>.push`,
@@ -14,8 +14,8 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::conformance::{
-    Cause, Decide, Holds, Source, Stuck, StuckChoices, any_closure, ensure_stack, fields_of, find,
-    holds, makes_group, normalize_noting, parts, prints_by_helper,
+    Cause, Decide, Holds, Source, Stuck, StuckChoices, any_closure, ensure_stack, find, holds,
+    makes_group, normalize_noting, parts, prints_by_helper,
 };
 use crate::diagnostic::{Diagnostic, DiagnosticKind, InstanceLimit, UnknownForm};
 use crate::lang::{self, Cx, Dispatch};
@@ -23,9 +23,9 @@ use crate::payload_limit;
 use crate::source::Span;
 use crate::tir::{
     Align, AnyLayout, AnyTable, Arm, AssertCompareDispatch, AssertCompareOp, AssertKind, Block,
-    ChoicePlace, Class, ClassId, CompareOp, CompileMode, Conformance, Conformances, Enum, EnumId,
-    Expr, ExprKind, Field, FuncId, Function, InterfaceId, Local, Node, PatternKind, Place, Program,
-    Stmt, Struct, StructId, Type, TypeArgs, TypeKind, head_of, layout_types,
+    ChoicePlace, CompareOp, CompileMode, Conformance, Conformances, DynArgMode, Enum, EnumId, Expr,
+    ExprKind, FuncId, Function, InterfaceId, Local, Node, PatternKind, Place, Program, Stmt,
+    Struct, StructId, Type, TypeArgs, TypeKind, head_of, layout_types, propagate_move_only,
 };
 use crate::types::{Head, SharedMemo, write_args_with, write_method_with, write_type};
 
@@ -90,8 +90,7 @@ pub(crate) fn instantiate_with_mode(
     let generic = program.functions[..prelude.funcs]
         .iter()
         .any(|f| !f.type_params.is_empty())
-        || (program.classes[..prelude.classes].iter()).any(|c| !c.type_params.is_empty())
-        || (program.structs.iter()).any(|s| !s.type_params.is_empty())
+        || (program.structs[..prelude.structs].iter()).any(|s| !s.type_params.is_empty())
         || (program.enums[..prelude.enums].iter()).any(|e| !e.type_params.is_empty());
     if mode == CompileMode::Program
         && !has_test
@@ -108,7 +107,7 @@ pub(crate) fn instantiate_with_mode(
         // prelude method for a type outside the prelude (`prelude_method_of_outside_type`), so
         // the prelude's items are all templates or unused.
         program.functions.truncate(prelude.funcs);
-        program.classes.truncate(prelude.classes);
+        program.structs.truncate(prelude.structs);
         program.enums.truncate(prelude.enums);
         // A method of a conformance block has its interface in its symbol.
         for i in 0..program.functions.len() {
@@ -141,11 +140,9 @@ fn prelude_method_of_outside_type(program: &Program) -> bool {
     let prelude = program.prelude;
     program.conformances.iter().any(|(_, conformance)| {
         let in_prelude = match head_of(conformance.target) {
-            Some(Head::Class(id)) => id.0 >= prelude.classes,
+            Some(Head::Struct(id)) => id.0 >= prelude.structs,
             Some(Head::Enum(id)) => id.0 >= prelude.enums,
-            // The prelude declares no struct. `head_of` gives only a class, a struct or an enum,
-            // and `Conformances::add` admits only those targets. `false` leaves the fast path.
-            Some(Head::Struct(_) | Head::Interface(_) | Head::Assoc(..)) | None => false,
+            Some(Head::Interface(_) | Head::Assoc(..)) | None => false,
         };
         !in_prelude && conformance.methods.iter().any(|f| f.0 >= prelude.funcs)
     })
@@ -192,7 +189,6 @@ impl Limits {
 /// Which generic declaration owns the array types and expansion units currently being charged.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GenericDecl {
-    Class(ClassId),
     Enum(EnumId),
     Struct(StructId),
     Func(FuncId),
@@ -200,16 +196,14 @@ enum GenericDecl {
 
 /// Per-declaration counts used to name the busiest generic item in E0163.
 struct DeclCounts {
-    classes: Vec<usize>,
     enums: Vec<usize>,
     structs: Vec<usize>,
     functions: Vec<usize>,
 }
 
 impl DeclCounts {
-    fn new(classes: usize, enums: usize, structs: usize, functions: usize) -> DeclCounts {
+    fn new(enums: usize, structs: usize, functions: usize) -> DeclCounts {
         DeclCounts {
-            classes: vec![0; classes],
             enums: vec![0; enums],
             structs: vec![0; structs],
             functions: vec![0; functions],
@@ -218,7 +212,6 @@ impl DeclCounts {
 
     fn add(&mut self, decl: GenericDecl, amount: usize) {
         let slot = match decl {
-            GenericDecl::Class(id) => &mut self.classes[id.0],
             GenericDecl::Enum(id) => &mut self.enums[id.0],
             GenericDecl::Struct(id) => &mut self.structs[id.0],
             GenericDecl::Func(id) => &mut self.functions[id.0],
@@ -234,11 +227,6 @@ enum Work {
         decl: FuncId,
         args: TypeArgs,
         name: String,
-    },
-    Class {
-        id: ClassId,
-        decl: ClassId,
-        args: TypeArgs,
     },
     Enum {
         id: EnumId,
@@ -263,12 +251,9 @@ struct Mono {
     /// The checked program's generic functions, and the prelude's functions, at their ids; a
     /// non-generic function of the user's has moved to `functions`.
     decls: Vec<Option<Function>>,
-    /// The checked program's generic classes, at their ids.
-    class_decls: Vec<Option<Class>>,
     /// The output's id of each declaration and argument list reached, the non-generic ones with
     /// `TypeArgs::NONE`.
     function_ids: FxHashMap<(FuncId, TypeArgs), FuncId>,
-    class_ids: FxHashMap<(ClassId, TypeArgs), ClassId>,
     enum_ids: FxHashMap<(EnumId, TypeArgs), EnumId>,
     struct_ids: FxHashMap<(StructId, TypeArgs), StructId>,
     /// The checked program's generic enums, at their ids.
@@ -298,15 +283,14 @@ struct Mono {
     input_payloads: Vec<Vec<Type>>,
     /// What decides whether a written conformance holds for a type, in the checked program's ids.
     decide: Decide,
-    /// The field types of the checked program's classes, in its ids. The record walk of a `dbg`
-    /// reads them, as the output's classes name the output's ids.
-    input_fields: Vec<Vec<Type>>,
     /// The field types of the checked program's structs, in its ids. The record walk reads them,
     /// as `fields` of the output's structs name the output's ids.
     input_structs: Vec<Vec<Type>>,
-    /// The `(type, interface, dbg)` triples the record walk has entered, in the checked program's
-    /// ids, mapped to whether generic accounting has already run for that triple.
-    walked: FxHashMap<(Type, InterfaceId, bool), bool>,
+    input_move_only_enums: Vec<bool>,
+    input_move_only_structs: Vec<bool>,
+    /// The `(type, interface)` pairs the record walk has entered, in the checked program's
+    /// ids, mapped to whether generic accounting has already run for that pair.
+    walked: FxHashMap<(Type, InterfaceId), bool>,
     /// The locals of the function whose body the worklist is lowering; operators that make
     /// temporaries add to them.
     locals: Vec<Local>,
@@ -388,24 +372,19 @@ impl Mono {
     }
 
     /// `new`, with `run` enforcing `limits` and rooting functions according to `mode`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "initializes every Mono table and splits non-generic from generic declarations"
-    )]
     fn with_limits_and_mode(program: Program, limits: Limits, mode: CompileMode) -> Mono {
         // `out` takes the structs, so their checked field types are kept first.
         let input_structs = (program.structs.iter())
             .map(|s| s.fields.iter().map(|f| f.ty).collect())
             .collect();
-        let num_classes = program.classes.len();
+        let input_move_only_enums = program.enums.iter().map(|e| e.move_only).collect();
+        let input_move_only_structs = program.structs.iter().map(|s| s.move_only).collect();
         let num_enums = program.enums.len();
         let num_structs = program.structs.len();
         let num_funcs = program.functions.len();
         let mut mono = Mono {
             decls: Vec::with_capacity(num_funcs),
-            class_decls: Vec::with_capacity(num_classes),
             function_ids: FxHashMap::default(),
-            class_ids: FxHashMap::default(),
             enum_ids: FxHashMap::default(),
             enum_decls: Vec::with_capacity(num_enums),
             struct_ids: FxHashMap::default(),
@@ -426,12 +405,9 @@ impl Mono {
                 .iter()
                 .map(|e| (e.variants.iter().flat_map(|v| &v.fields).map(|p| p.ty)).collect())
                 .collect(),
-            input_fields: program
-                .classes
-                .iter()
-                .map(|c| c.fields.iter().map(|f| f.ty).collect())
-                .collect(),
             input_structs,
+            input_move_only_enums,
+            input_move_only_structs,
             decide: Decide::default(),
             walked: FxHashMap::default(),
             locals: Vec::new(),
@@ -450,8 +426,8 @@ impl Mono {
             expansion: 0,
             expansion_limit: limits.expansion,
             current_decl: None,
-            decl_arrays: DeclCounts::new(num_classes, num_enums, num_structs, num_funcs),
-            decl_expansion: DeclCounts::new(num_classes, num_enums, num_structs, num_funcs),
+            decl_arrays: DeclCounts::new(num_enums, num_structs, num_funcs),
+            decl_expansion: DeclCounts::new(num_enums, num_structs, num_funcs),
             generic_seen: FxHashSet::default(),
             subst_memo: FxHashMap::default(),
             func_costs: vec![None; num_funcs],
@@ -473,16 +449,6 @@ impl Mono {
                 mono.decls.push(None);
             } else {
                 mono.decls.push(Some(f));
-            }
-        }
-        for (i, class) in program.classes.into_iter().enumerate() {
-            if class.type_params.is_empty() {
-                let id = ClassId(mono.out.classes.len());
-                mono.class_ids.insert((ClassId(i), TypeArgs::NONE), id);
-                mono.out.classes.push(class);
-                mono.class_decls.push(None);
-            } else {
-                mono.class_decls.push(Some(class));
             }
         }
         for (i, e) in program.enums.into_iter().enumerate() {
@@ -510,6 +476,58 @@ impl Mono {
         mono
     }
 
+    fn propagate_phantom_move_only(&mut self) {
+        let count = self.out.enums.len();
+        let mut extra = Vec::new();
+        let mut seen = FxHashSet::default();
+        let mut stack = Vec::new();
+        let mut add = |holder: usize, args: TypeArgs| {
+            for &arg in args.get() {
+                let out_arg = self.types.get(&arg).map_or(arg, |&(t, _)| t);
+                out_arg.for_each_value_holder(&mut seen, &mut stack, |head| match head {
+                    Head::Enum(e) => extra.push((holder, e.0)),
+                    Head::Struct(s) => extra.push((holder, count + s.0)),
+                    Head::Interface(_) | Head::Assoc(..) => {}
+                });
+            }
+        };
+        for (&(_, args), &out_id) in &self.enum_ids {
+            add(out_id.0, args);
+        }
+        for (&(_, args), &out_id) in &self.struct_ids {
+            add(count + out_id.0, args);
+        }
+        if !extra.is_empty() {
+            propagate_move_only(&mut self.out.enums, &mut self.out.structs, &extra);
+        }
+    }
+
+    /// Resolves provisional `MoveOnlyRead` marks on `DynCall` arguments back to `Owned` for
+    /// copyable types, now that `layout_types` and `propagate_phantom_move_only` have finished.
+    fn finalize_dyn_modes(&mut self) {
+        let structs = &self.out.structs;
+        let enums = &self.out.enums;
+        for func in self.functions.iter_mut().flatten() {
+            func.body
+                .each_expr_mut(&mut |expr| Self::finalize_dyn_expr(expr, structs, enums));
+        }
+    }
+
+    fn finalize_dyn_expr(expr: &mut Expr, structs: &[Struct], enums: &[Enum]) {
+        if let ExprKind::DynCall { args, modes, .. } = &mut expr.kind {
+            for (arg, mode) in args.iter().zip(modes.iter_mut()).skip(1) {
+                if *mode == DynArgMode::MoveOnlyRead
+                    && !arg
+                        .ty
+                        .is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only)
+                {
+                    *mode = DynArgMode::Owned;
+                }
+            }
+        }
+        expr.each_child_mut(&mut |child| Self::finalize_dyn_expr(child, structs, enums));
+    }
+
     fn run(mut self) -> Result<Program, Vec<Diagnostic>> {
         self.expand();
         if self.failed() {
@@ -520,6 +538,8 @@ impl Mono {
             return Err(vec![self.too_many_instances()]);
         }
         layout_types(&mut self.out.enums, &mut self.out.structs);
+        self.propagate_phantom_move_only();
+        self.finalize_dyn_modes();
         debug_assert!(
             payload_limit::measure(&self.out.enums, &self.out.structs)
                 .iter()
@@ -543,21 +563,6 @@ impl Mono {
     /// Lowers the non-generic items, then each instance on the worklist, until the worklist is
     /// empty or `failed` holds.
     fn expand(&mut self) {
-        for i in 0..self.out.classes.len() {
-            if self.over_limit() {
-                return;
-            }
-            self.note_item(self.out.classes[i].span);
-            let mut fields = mem::take(&mut self.out.classes[i].fields);
-            for field in &mut fields {
-                if self.over_limit() {
-                    self.out.classes[i].fields = fields;
-                    return;
-                }
-                field.ty = self.output(field.ty);
-            }
-            self.out.classes[i].fields = fields;
-        }
         for i in 0..self.out.enums.len() {
             if self.over_limit() {
                 return;
@@ -653,30 +658,6 @@ impl Mono {
                 self.function(&mut f, args);
                 self.current_decl = None;
                 self.functions[id.0] = Some(f);
-            }
-            Work::Class { id, decl, args } => {
-                self.current_decl = Some(GenericDecl::Class(decl));
-                self.note_item(self.out.classes[id.0].span);
-                let fields = self.class_decls[decl.0]
-                    .as_ref()
-                    .expect("an instantiated class should be generic")
-                    .fields
-                    .iter()
-                    .map(|field| (field.ty, field.name.clone(), field.mutable))
-                    .collect::<Vec<_>>();
-                let mut lowered = Vec::with_capacity(fields.len());
-                for (ty, name, mutable) in fields {
-                    if self.over_limit() {
-                        break;
-                    }
-                    lowered.push(Field {
-                        name,
-                        ty: self.ty(ty, args),
-                        mutable,
-                    });
-                }
-                self.out.classes[id.0].fields = lowered;
-                self.current_decl = None;
             }
             Work::Enum { id, decl, args } => {
                 self.current_decl = Some(GenericDecl::Enum(decl));
@@ -806,10 +787,7 @@ impl Mono {
                     }
                     stack.push(inner);
                 }
-                TypeKind::Class(_, args)
-                | TypeKind::Enum(_, args)
-                | TypeKind::Struct(_, args)
-                | TypeKind::Any(_, args) => {
+                TypeKind::Enum(_, args) | TypeKind::Struct(_, args) | TypeKind::Any(_, args) => {
                     let slice = args.get();
                     if !slice.is_empty() {
                         self.charge_expansion(slice.len());
@@ -837,16 +815,13 @@ impl Mono {
 
     /// The generic item with the highest nonzero count in `counts`.
     fn busiest_in(&self, counts: &DeclCounts) -> (String, Span, usize) {
-        let classes = (self.class_decls.iter().zip(&counts.classes))
-            .filter_map(|(decl, &n)| decl.as_ref().map(|d| (d.name.as_str(), d.span, n)));
         let enums = (self.enum_decls.iter().zip(&counts.enums))
             .filter_map(|(decl, &n)| decl.as_ref().map(|d| (d.name.as_str(), d.span, n)));
         let structs = (self.struct_decls.iter().zip(&counts.structs))
             .filter_map(|(decl, &n)| decl.as_ref().map(|d| (d.name.as_str(), d.span, n)));
         let functions = (self.decls.iter().zip(&counts.functions))
             .filter_map(|(decl, &n)| decl.as_ref().map(|d| (d.name.as_str(), d.span, n)));
-        let (name, at, count) = classes
-            .chain(enums)
+        let (name, at, count) = enums
             .chain(structs)
             .chain(functions)
             .max_by_key(|&(_, _, n)| n)
@@ -863,14 +838,10 @@ impl Mono {
     /// instances of the prelude's `Result`. One walk over the maps of instances.
     fn busiest(&self) -> (String, Span, usize) {
         let mut counts = DeclCounts::new(
-            self.class_decls.len(),
             self.enum_decls.len(),
             self.struct_decls.len(),
             self.decls.len(),
         );
-        for &(decl, _) in self.class_ids.keys() {
-            counts.classes[decl.0] += 1;
-        }
         for &(decl, _) in self.enum_ids.keys() {
             counts.enums[decl.0] += 1;
         }
@@ -1061,10 +1032,6 @@ impl Mono {
         // An optional or an array of an instance has the instance in its type. The entry of the
         // inner type, which `output` has just made, says which: no walk down the type.
         let (done, held) = ensure_stack(|| match ty.kind() {
-            TypeKind::Class(id, args) => (
-                Type::intern(TypeKind::Class(self.class(id, args), TypeArgs::NONE)),
-                None,
-            ),
             TypeKind::Enum(id, args) => {
                 let id = self.enum_id(id, args);
                 (
@@ -1214,7 +1181,6 @@ impl Mono {
                 return;
             }
         }
-        let any_object = self.out.lang.any_object;
         let mut tables = Vec::with_capacity(layout.len());
         for &(interface, args) in layout.iter() {
             if self.failed() {
@@ -1227,21 +1193,17 @@ impl Mono {
                     return;
                 }
             }
-            if interface == any_object {
-                tables.push(Vec::new());
-            } else {
-                let entries = self.entries(source, interface, args);
+            let entries = self.entries(source, interface, args);
+            if self.failed() {
+                return;
+            }
+            if self.current_decl.is_some() {
+                self.charge_expansion(entries.len());
                 if self.failed() {
                     return;
                 }
-                if self.current_decl.is_some() {
-                    self.charge_expansion(entries.len());
-                    if self.failed() {
-                        return;
-                    }
-                }
-                tables.push(entries.to_vec());
             }
+            tables.push(entries.to_vec());
         }
         let (ty, any) = (self.output(source), self.output(target));
         if self.failed() {
@@ -1274,12 +1236,8 @@ impl Mono {
         ENTRIES.set(ENTRIES.get() + 1);
         let display = self.out.lang.display;
         let entries: Rc<[Option<FuncId>]> = if interface == display {
-            // The helpers show the value in both modes, through the written `to_string`.
-            self.walk(source, display, false);
-            if self.failed() {
-                return Rc::from([]);
-            }
-            self.walk(source, display, true);
+            // The helpers show the value through the written `to_string`.
+            self.walk(source, display);
             if self.failed() {
                 return Rc::from([]);
             }
@@ -1340,10 +1298,6 @@ impl Mono {
     /// `(head, true)` when the name was cut (`#id`), and `(name, false)` when it is whole.
     fn named(&self, ty: Type) -> Option<(&str, bool)> {
         let (name, head) = match ty.kind() {
-            TypeKind::Class(id, args) if args != TypeArgs::NONE => {
-                let out = self.class_ids.get(&(id, args))?;
-                (self.out.classes[out.0].name.as_str(), Head::Class(id))
-            }
             TypeKind::Enum(id, args) if args != TypeArgs::NONE => {
                 let out = self.enum_ids.get(&(id, args))?;
                 (self.out.enums[out.0].name.as_str(), Head::Enum(id))
@@ -1352,8 +1306,7 @@ impl Mono {
                 let out = self.struct_ids.get(&(id, args))?;
                 (self.out.structs[out.0].name.as_str(), Head::Struct(id))
             }
-            TypeKind::Class(..)
-            | TypeKind::Enum(..)
+            TypeKind::Enum(..)
             | TypeKind::Struct(..)
             | TypeKind::Any(..)
             | TypeKind::Array(_)
@@ -1469,81 +1422,11 @@ impl Mono {
                 Some(decl) => &decl.name,
                 None => &self.out.structs[self.struct_ids[&(id, TypeArgs::NONE)].0].name,
             },
-            Head::Class(id) => match &self.class_decls[id.0] {
-                Some(decl) => &decl.name,
-                None => &self.out.classes[self.class_ids[&(id, TypeArgs::NONE)].0].name,
-            },
             Head::Enum(id) => match &self.enum_decls[id.0] {
                 Some(decl) => &decl.name,
                 None => &self.out.enums[self.enum_ids[&(id, TypeArgs::NONE)].0].name,
             },
         }
-    }
-
-    /// The output id of class `id` with `args`, given and put on the worklist when first reached.
-    fn class(&mut self, id: ClassId, args: TypeArgs) -> ClassId {
-        if let Some(&done) = self.class_ids.get(&(id, args)) {
-            return done;
-        }
-        let prev = self.current_decl;
-        if prev.is_none() {
-            self.current_decl = Some(GenericDecl::Class(id));
-        }
-        let (name_cost, field_cost) = {
-            let decl = self.class_decls[id.0]
-                .as_ref()
-                .expect("a class reached with arguments should be generic");
-            let field_cost = decl.fields.iter().fold(0usize, |acc, field| {
-                acc.saturating_add(FIELD_WEIGHT)
-                    .saturating_add(field.name.len() / STR_BYTES_PER_UNIT)
-            });
-            (decl.name.len() / STR_BYTES_PER_UNIT, field_cost)
-        };
-        self.charge_expansion(name_cost);
-        if !self.over_limit() {
-            self.reach(args.get());
-        }
-        if self.over_limit() {
-            self.current_decl = prev;
-            return ClassId(0);
-        }
-        let done = ClassId(self.out.classes.len());
-        let (name, span) = {
-            let decl = self.class_decls[id.0]
-                .as_ref()
-                .expect("a class reached with arguments should be generic");
-            (
-                self.type_instance_name(&decl.name, args.get(), done.0),
-                decl.span,
-            )
-        };
-        self.charge_expansion((name.len() / STR_BYTES_PER_UNIT).saturating_sub(name_cost));
-        self.current_decl = prev;
-        if self.over_limit() {
-            return ClassId(0);
-        }
-        self.charge_expansion_for(GenericDecl::Class(id), field_cost);
-        if self.over_limit() {
-            return ClassId(0);
-        }
-        let class = Class {
-            name,
-            span,
-            type_params: Vec::new(),
-            fields: Vec::new(),
-        };
-        self.out.classes.push(class);
-        self.instances += 1;
-        self.class_ids.insert((id, args), done);
-        self.work.push_back((
-            self.user_at,
-            Work::Class {
-                id: done,
-                decl: id,
-                args,
-            },
-        ));
-        done
     }
 
     /// Records the expression that `expr` lowers as the first use of the output enum or struct
@@ -1620,6 +1503,7 @@ impl Mono {
             counted: false,
             cycle: None,
             reaches: false,
+            move_only: false,
         };
         self.out.enums.push(e);
         self.uses.push(self.at);
@@ -1691,6 +1575,9 @@ impl Mono {
             counted: false,
             cycle: None,
             reaches: false,
+            move_only: self.struct_decls[id.0]
+                .as_ref()
+                .is_some_and(|d| d.move_only),
         };
         self.out.structs.push(s);
         self.struct_uses.push(self.at);
@@ -1842,9 +1729,10 @@ impl Mono {
             }
             match stmt {
                 Stmt::Let { init: e, .. } | Stmt::Expr(e) => self.expr(e, args),
-                Stmt::Assign { place, value }
-                | Stmt::Append { place, value }
-                | Stmt::Push { place, value, .. } => {
+                Stmt::Assign { place, value, .. }
+                | Stmt::Append { place, value, .. }
+                | Stmt::Push { place, value, .. }
+                | Stmt::Compound { place, value, .. } => {
                     self.place(place, args);
                     self.expr(value, args);
                 }
@@ -1855,6 +1743,10 @@ impl Mono {
                 } => {
                     self.expr(scrutinee, args);
                     self.block(else_block, args);
+                }
+                Stmt::ForArray { iterable, body, .. } => {
+                    self.expr(iterable, args);
+                    self.block(body, args);
                 }
             }
         }
@@ -1872,7 +1764,6 @@ impl Mono {
         }
         match place {
             Place::Local(_) => {}
-            Place::Field { base, .. } => self.expr(base, args),
             Place::Index { base, index } => {
                 self.place(base, args);
                 self.expr(index, args);
@@ -1923,7 +1814,7 @@ impl Mono {
                     e.kind = lang::equal(dispatch, negated, lhs, rhs, e.span);
                 } else if !matches!(lhs.kind, K::None) && !matches!(rhs.kind, K::None) {
                     // `x == None` tests presence, and runs no `eq`.
-                    self.walk(ty, eq, false);
+                    self.walk(ty, eq);
                 }
             }
             K::Compare {
@@ -1960,18 +1851,16 @@ impl Mono {
                     return;
                 }
                 if prints_by_helper(ty) {
-                    self.walk(ty, self.out.lang.display, false);
+                    self.walk(ty, self.out.lang.display);
                 }
             }
             K::Dbg { operand, .. } => {
-                // The `dbg` helper also writes the fields of a class with no written `to_string`,
-                // each by the `print` helper.
                 let ty = self.subst(operand.ty, args);
                 if self.failed() {
                     return;
                 }
                 if prints_by_helper(ty) {
-                    self.walk(ty, self.out.lang.display, true);
+                    self.walk(ty, self.out.lang.display);
                 }
             }
             K::Assert {
@@ -2010,13 +1899,13 @@ impl Mono {
                         Some(Dispatch::Generated) | None => {
                             *dispatch = AssertCompareDispatch::Generated;
                             if is_eq {
-                                self.walk(ty, self.out.lang.eq, false);
+                                self.walk(ty, self.out.lang.eq);
                             }
                         }
                     }
                 }
                 if prints_by_helper(ty) {
-                    self.walk(ty, self.out.lang.display, true);
+                    self.walk(ty, self.out.lang.display);
                 }
             }
             K::Interpolate { parts, formats } => {
@@ -2059,7 +1948,7 @@ impl Mono {
                         return;
                     }
                     if prints_by_helper(ty) {
-                        self.walk(ty, self.out.lang.display, false);
+                        self.walk(ty, self.out.lang.display);
                     }
                 }
             }
@@ -2129,11 +2018,21 @@ impl Mono {
                     }
                     let mut operands = mem::take(operands);
                     self.exprs(&mut operands, args);
+                    let info = &self.out.interfaces[interface.0];
+                    let modes = (0..operands.len())
+                        .map(|i| {
+                            if i == 0 || info.is_move_param(*method, i - 1) {
+                                DynArgMode::Owned
+                            } else {
+                                DynArgMode::MoveOnlyRead
+                            }
+                        })
+                        .collect();
                     e.kind = K::DynCall {
                         interface: *interface,
                         iargs: TypeArgs::intern(&called),
                         method: *method,
-                        muts: vec![false; operands.len()],
+                        modes,
                         args: operands,
                     };
                     return;
@@ -2199,16 +2098,6 @@ impl Mono {
                     args: operands,
                 };
             }
-            K::New {
-                class,
-                args: operands,
-            } => {
-                let TypeKind::Class(id, _) = ty.kind() else {
-                    panic!("the checker should type a construction as its class")
-                };
-                *class = id;
-                self.exprs(operands, args);
-            }
             K::Variant {
                 id, args: operands, ..
             } => {
@@ -2234,8 +2123,7 @@ impl Mono {
             }
             | K::Compare { operands, .. } => self.exprs(operands, args),
             K::DynCall { .. } => unreachable!("the checker should make no call through a table"),
-            K::Field { base: operand, .. }
-            | K::StructField { base: operand, .. }
+            K::StructField { base: operand, .. }
             | K::ToAny(operand)
             | K::Wrap(operand)
             | K::Convert { operand, .. }
@@ -2248,6 +2136,7 @@ impl Mono {
             | K::Words(operand)
             | K::FromChars(operand)
             | K::Unary { operand, .. }
+            | K::Move { operand }
             | K::Break {
                 value: Some(operand),
                 ..
@@ -2278,12 +2167,12 @@ impl Mono {
                     self.expr(message, args);
                 }
             }
+            K::Pop { place, .. } => self.place(place, args),
             K::ArrayFill { value: a, len: b }
             | K::Index { base: a, index: b }
             | K::Binary { lhs: a, rhs: b, .. }
             | K::Concat { lhs: a, rhs: b }
-            | K::Equal { lhs: a, rhs: b, .. }
-            | K::Is { lhs: a, rhs: b } => {
+            | K::Equal { lhs: a, rhs: b, .. } => {
                 self.expr(a, args);
                 self.expr(b, args);
             }
@@ -2325,18 +2214,58 @@ impl Mono {
                 }
             }
             K::Loop { body: block, .. } | K::Block(block) => self.block(block, args),
-            K::MutCall { call, muts, back } => {
+            K::MutCall {
+                call,
+                muts,
+                back,
+                apart,
+                safe,
+            } => {
+                if let Some(safe) = safe {
+                    if self.failed() {
+                        return;
+                    }
+                    self.place(&mut safe.place, args);
+                    if self.failed() {
+                        return;
+                    }
+                    self.block(&mut safe.lets, args);
+                }
                 for m in muts.iter_mut() {
-                    for (_, object) in &mut m.keep {
+                    for stmt in &mut m.setup {
+                        let mut wrap = Block {
+                            stmts: vec![mem::replace(
+                                stmt,
+                                Stmt::Expr(Expr::new(ExprKind::Unit, Type::UNIT, Span::new(0, 0))),
+                            )],
+                            value: None,
+                            ty: Type::UNIT,
+                        };
+                        self.block(&mut wrap, args);
+                        *stmt = wrap
+                            .stmts
+                            .pop()
+                            .expect("setup statement wrapper should hold one statement");
                         if self.failed() {
                             return;
                         }
-                        self.expr(object, args);
                     }
                     if self.failed() {
                         return;
                     }
                     self.expr(&mut m.read, args);
+                }
+                for test in apart.iter_mut() {
+                    for (lhs, rhs) in &mut test.pairs {
+                        if self.failed() {
+                            return;
+                        }
+                        self.expr(lhs, args);
+                        if self.failed() {
+                            return;
+                        }
+                        self.expr(rhs, args);
+                    }
                 }
                 if self.failed() {
                     return;
@@ -2348,15 +2277,18 @@ impl Mono {
                 // A call through a table does not know its callee: it flags the temporaries.
                 if let K::DynCall {
                     args: operands,
-                    muts: flags,
+                    modes,
                     ..
                 } = &mut call.kind
                 {
                     let mut rest = muts.iter().peekable();
-                    for (flag, operand) in flags.iter_mut().zip(operands.iter()) {
-                        *flag = rest
+                    for (mode, operand) in modes.iter_mut().zip(operands.iter()) {
+                        if rest
                             .next_if(|m| matches!(operand.kind, K::Local(l) if l == m.temp))
-                            .is_some();
+                            .is_some()
+                        {
+                            *mode = DynArgMode::Mut;
+                        }
                     }
                 }
                 self.block(back, args);
@@ -2374,7 +2306,14 @@ impl Mono {
     /// stay. The callee has no out slot for its receiver, so the change is nothing to keep.
     fn plain_receiver(&self, e: &mut Expr) {
         use ExprKind as K;
-        let K::MutCall { call, muts, back } = &mut e.kind else {
+        let K::MutCall {
+            call,
+            muts,
+            back,
+            apart,
+            safe,
+        } = &mut e.kind
+        else {
             return;
         };
         let K::Call { func, args, .. } = &call.kind else {
@@ -2394,13 +2333,22 @@ impl Mono {
         );
         let part = muts.remove(0);
         back.stmts.remove(0);
-        let mut stmts: Vec<Stmt> = (part.keep.into_iter())
-            .map(|(local, init)| Stmt::Let { local, init })
-            .collect();
-        stmts.push(Stmt::Let {
+        apart.retain_mut(|test| {
+            if test.first == 0 || test.second == 0 {
+                return false;
+            }
+            test.first -= 1;
+            test.second -= 1;
+            true
+        });
+        if let Some(safe) = safe {
+            safe.plain = Some(part.temp);
+            return;
+        }
+        let stmts = vec![Stmt::Let {
             local: part.temp,
             init: part.read,
-        });
+        }];
         let (ty, span) = (e.ty, e.span);
         // A `MutCall` with no part left is its plain call.
         let inner = if muts.is_empty() { hole(call) } else { hole(e) };
@@ -2418,6 +2366,8 @@ impl Mono {
             conformances: &self.conformances,
             enums: self.input_payloads.as_slice(),
             structs: self.input_structs.as_slice(),
+            move_only_enums: self.input_move_only_enums.as_slice(),
+            move_only_structs: self.input_move_only_structs.as_slice(),
             lang: self.out.lang,
             interfaces: self.out.interfaces.as_slice(),
         };
@@ -2427,10 +2377,7 @@ impl Mono {
     /// The method that a written conformance of `interface` runs for `ty`, as the call that the
     /// operator makes of it.
     fn dispatch(&mut self, ty: Type, interface: InterfaceId) -> Option<Dispatch> {
-        if !matches!(
-            ty.kind(),
-            TypeKind::Class(..) | TypeKind::Enum(..) | TypeKind::Struct(..)
-        ) {
+        if !matches!(ty.kind(), TypeKind::Enum(..) | TypeKind::Struct(..)) {
             return None;
         }
         match self.holds(ty, interface) {
@@ -2480,17 +2427,14 @@ impl Mono {
 
     /// Reaches the written conformances of `interface` that the helper for an operand of the
     /// checked type `ty` may call: the output gets one record for each type in `ty`, through its
-    /// parts, that a written conformance holds for, and the methods are instantiated. With `dbg`,
-    /// the helper is the one that `dbg` calls. A class with no written conformance also has its
-    /// field types walked, each as `print` writes it.
-    fn walk(&mut self, ty: Type, interface: InterfaceId, dbg: bool) {
-        let mut stack = vec![(ty, dbg, self.current_decl)];
-        while let Some((ty, dbg, owner)) = stack.pop() {
+    /// parts, that a written conformance holds for, and the methods are instantiated.
+    fn walk(&mut self, ty: Type, interface: InterfaceId) {
+        let mut stack = vec![(ty, self.current_decl)];
+        while let Some((ty, owner)) = stack.pop() {
             if self.failed() {
                 return;
             }
             let item_decl = match ty.kind() {
-                TypeKind::Class(id, args) if args != TypeArgs::NONE => Some(GenericDecl::Class(id)),
                 TypeKind::Enum(id, args) if args != TypeArgs::NONE => Some(GenericDecl::Enum(id)),
                 TypeKind::Struct(id, args) if args != TypeArgs::NONE => {
                     Some(GenericDecl::Struct(id))
@@ -2498,8 +2442,7 @@ impl Mono {
                 TypeKind::Infer(_) => {
                     unreachable!("the checker's write_back should leave no inference variable")
                 }
-                TypeKind::Class(..)
-                | TypeKind::Enum(..)
+                TypeKind::Enum(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Any(..)
                 | TypeKind::Array(_)
@@ -2516,7 +2459,7 @@ impl Mono {
             };
             let child_owner = item_decl.or(owner);
             let has_generic = self.current_decl.is_some() || child_owner.is_some();
-            let key = (ty, interface, dbg);
+            let key = (ty, interface);
             match self.walked.get(&key) {
                 Some(&true) => continue,
                 Some(&false) if !has_generic => continue,
@@ -2537,27 +2480,12 @@ impl Mono {
             if self.failed() {
                 return;
             }
-            if matches!(
-                ty.kind(),
-                TypeKind::Class(..) | TypeKind::Enum(..) | TypeKind::Struct(..)
-            ) && let Holds::Written(k, stands) = self.holds(ty, interface)
+            if matches!(ty.kind(), TypeKind::Enum(..) | TypeKind::Struct(..))
+                && let Holds::Written(k, stands) = self.holds(ty, interface)
             {
                 if prev_accounted.is_none() {
                     self.record(ty, interface, k, stands);
                 }
-                continue;
-            }
-            if dbg && matches!(ty.kind(), TypeKind::Class(..)) {
-                fields_of(
-                    &self.conformances,
-                    self.input_fields.as_slice(),
-                    ty,
-                    |part| {
-                        #[cfg(test)]
-                        WALK_PART_VISITS.set(WALK_PART_VISITS.get() + 1);
-                        stack.push((part, false, child_owner));
-                    },
-                );
                 continue;
             }
             parts(
@@ -2570,7 +2498,7 @@ impl Mono {
                 |part| {
                     #[cfg(test)]
                     WALK_PART_VISITS.set(WALK_PART_VISITS.get() + 1);
-                    stack.push((part, dbg, child_owner));
+                    stack.push((part, child_owner));
                 },
             );
         }
@@ -2603,6 +2531,7 @@ impl Mono {
                 methods: lowered,
                 assoc: Vec::new(),
                 bounds: Vec::new(),
+                no_copy: Vec::new(),
             },
         );
     }
@@ -2675,13 +2604,12 @@ fn hole(expr: &mut Expr) -> Expr {
 /// Asserts that no type in `program` names a type parameter or holds type arguments: `mir` and
 /// codegen read neither, so one left behind would be miscounted or mislaid silently.
 fn assert_concrete(program: &Program) {
-    let class_fields = program.classes.iter().flat_map(|c| &c.fields).map(|f| f.ty);
     let struct_fields = program.structs.iter().flat_map(|s| &s.fields).map(|p| p.ty);
     let payloads = (program.enums.iter())
         .flat_map(|e| &e.variants)
         .flat_map(|v| &v.fields)
         .map(|p| p.ty);
-    for ty in class_fields.chain(struct_fields).chain(payloads) {
+    for ty in struct_fields.chain(payloads) {
         assert!(
             concrete(ty),
             "mono should leave no generic field type: {ty:?}"
@@ -2709,7 +2637,12 @@ fn assert_concrete(program: &Program) {
                 ),
                 ExprKind::Match { arms, .. } => blocks.extend(arms.iter().map(|arm| &arm.body)),
                 ExprKind::Loop { body: block, .. } | ExprKind::Block(block) => blocks.push(block),
-                ExprKind::MutCall { back, .. } => blocks.push(back),
+                ExprKind::MutCall { back, safe, .. } => {
+                    if let Some(safe) = safe {
+                        blocks.push(&safe.lets);
+                    }
+                    blocks.push(back);
+                }
                 _ => {}
             }
         }
@@ -2741,13 +2674,6 @@ fn assert_concrete(program: &Program) {
             );
         }
     }
-    for c in &program.classes {
-        assert!(
-            c.type_params.is_empty(),
-            "mono should leave no generic class: {}",
-            c.name
-        );
-    }
     for s in &program.structs {
         assert!(
             s.type_params.is_empty(),
@@ -2778,9 +2704,7 @@ fn concrete(ty: Type) -> bool {
             unreachable!("the checker's write_back should leave no inference variable")
         }
         TypeKind::Param(..) | TypeKind::Assoc(..) => false,
-        TypeKind::Class(_, args) | TypeKind::Enum(_, args) | TypeKind::Struct(_, args) => {
-            args == TypeArgs::NONE
-        }
+        TypeKind::Enum(_, args) | TypeKind::Struct(_, args) => args == TypeArgs::NONE,
         TypeKind::Any(_, args) => args.get().iter().all(|&arg| concrete(arg)),
         TypeKind::Array(inner) | TypeKind::Optional(inner) => concrete(inner),
         TypeKind::Int(_)
@@ -2859,7 +2783,7 @@ mod tests {
                 k - 2
             );
         }
-        let _ = writeln!(src, "class C: I{n} {{");
+        let _ = writeln!(src, "struct C: I{n} {{");
         for k in 1..=n {
             let _ = writeln!(src, "    fn f{k}(self) {{}}");
         }
@@ -2893,7 +2817,7 @@ mod tests {
         }
         let _ = write!(
             src,
-            "class C: I{} {{\n    fn f(self) {{}}\n}}\nfn main() {{\n    let x: any I{} = C()\n    x.f()\n}}",
+            "struct C: I{} {{\n    fn f(self) {{}}\n}}\nfn main() {{\n    let x: any I{} = C()\n    x.f()\n}}",
             n - 1,
             n - 1
         );
@@ -2940,7 +2864,7 @@ mod tests {
     #[test]
     fn a_conversion_should_reach_the_methods_of_the_table() {
         let program = instantiated(
-            "interface Run {\n    fn run(self)\n    fn stop(self)\n}\nclass C: Run {\n    fn run(self) {}\n    fn stop(self) {}\n}\nfn main() {\n    let r: any Run = C()\n    r.run()\n}",
+            "interface Run {\n    fn run(self)\n    fn stop(self)\n}\nstruct C: Run {\n    fn run(self) {}\n    fn stop(self) {}\n}\nfn main() {\n    let r: any Run = C()\n    r.run()\n}",
         );
         let names = function_names(&program);
         assert!(
@@ -2968,18 +2892,18 @@ mod tests {
         program.functions.iter().map(|f| f.name.as_str()).collect()
     }
 
-    fn class_names(program: &Program) -> Vec<&str> {
-        program.classes.iter().map(|c| c.name.as_str()).collect()
+    fn struct_names(program: &Program) -> Vec<&str> {
+        program.structs.iter().map(|s| s.name.as_str()).collect()
     }
 
     const FIRST: &str =
         "fn first<T>(xs: [T]) -> T? {\n    if xs.len() > 0 { xs[0] } else { None }\n}";
 
-    /// The names of `program`'s functions, classes and enums.
+    /// The names of `program`'s functions, structs and enums.
     fn all_names(program: &Program) -> Vec<&str> {
         let enums = program.enums.iter().map(|e| e.name.as_str());
         let mut names = function_names(program);
-        names.extend(class_names(program).into_iter().chain(enums));
+        names.extend(struct_names(program).into_iter().chain(enums));
         names
     }
 
@@ -2988,7 +2912,7 @@ mod tests {
     #[test]
     fn instance_names_should_stay_bounded() {
         let mut src =
-            String::from("class P<A, B> {\n    a: A\n    b: B\n}\nenum Q<A> {\n    V(A)\n}\n");
+            String::from("struct P<A, B> {\n    a: A\n    b: B\n}\nenum Q<A> {\n    V(A)\n}\n");
         for i in 1..=24 {
             writeln!(
                 src,
@@ -3035,19 +2959,19 @@ mod tests {
         }
     }
 
-    /// The class name is longer than `NAME_LIMIT`, so the two instances of `g`, of `P` and of
-    /// `P.m` agree in their first `NAME_LIMIT` bytes and differ only in their last argument.
+    /// The struct name is longer than `NAME_LIMIT`. The two instances of `g`, `P`, and `P.m`
+    /// agree in their first `NAME_LIMIT` bytes. They differ only in their last argument.
     #[test]
     fn cut_names_should_stay_distinct() {
         let long = format!("A{}", "a".repeat(300));
         let program = instantiated(&format!(
-            "class {long} {{\n    x: i64\n}}\nclass P<A, B> {{\n    a: A\n    b: B\n    fn m(self) -> i64 {{ 1 }}\n}}\n\
+            "struct {long} {{\n    x: i64\n}}\nstruct P<A, B> {{\n    a: A\n    b: B\n    fn m(self) -> i64 {{ 1 }}\n}}\n\
              fn g<T>(x: T) -> i64 {{ 1 }}\nfn main() {{\n    let p = P(a: {long}(x: 1), b: 1)\n    \
              let q = P(a: {long}(x: 1), b: \"s\")\n    print(g(p) + g(q) + p.m() + q.m() + g(1))\n}}"
         ));
         let functions = function_names(&program);
-        let classes = class_names(&program);
-        for (names, count) in [(&functions, 4), (&classes, 2)] {
+        let structs = struct_names(&program);
+        for (names, count) in [(&functions, 4), (&structs, 2)] {
             let cut: Vec<(usize, &str)> = (names.iter().copied().enumerate())
                 .filter(|(_, name)| name.contains("..."))
                 .collect();
@@ -3060,7 +2984,7 @@ mod tests {
         }
         // A name under the limit gets no `#`.
         assert!(functions.contains(&"g<i64>"), "{functions:?}");
-        for name in functions.iter().chain(&classes) {
+        for name in functions.iter().chain(&structs) {
             assert_eq!(name.contains('#'), name.contains("..."), "{name}");
         }
     }
@@ -3081,7 +3005,7 @@ mod tests {
     /// its `less`, and the same for `==`.
     #[test]
     fn generic_operators_should_be_lowered_again_for_their_type_argument() {
-        let src = "class Circle: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\n\
+        let src = "struct Circle: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\n\
                    fn bigger<T: Ord>(a: T, b: T) -> bool {\n    a > b\n}\n\
                    fn same<T: Eq>(a: T, b: T) -> bool {\n    a == b\n}\n\
                    fn main() {\n    let c = Circle(r: 1)\n    print(bigger(1.5, 2.5))\n    print(bigger(c, c))\n    print(same(1, 2))\n    print(same(c, c))\n}";
@@ -3113,53 +3037,18 @@ mod tests {
     }
 
     /// `x == None` tests presence and calls no `eq`, so it reaches no written conformance: the
-    /// output holds no record for the class that `x` holds, and `x == x` makes one.
+    /// output holds no record for the struct that `x` holds, and `x == x` makes one.
     #[test]
     fn equality_with_none_should_make_no_record() {
-        let class = "class Circle: Eq {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n}\n\
+        let decl = "struct Circle: Eq {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n}\n\
                      fn same<T: Eq>(x: T?, y: T?) -> bool {\n    x == y\n}\n\
                      fn missing<T: Eq>(x: T?) -> bool {\n    x == None\n}\n";
         let records = |main: &str| {
-            let program = instantiated(&format!("{class}fn main() {{\n    {main}\n}}"));
+            let program = instantiated(&format!("{decl}fn main() {{\n    {main}\n}}"));
             program.conformances.iter().count()
         };
         assert_eq!(records("print(missing(Circle(r: 1)))"), 0);
         assert_eq!(records("print(same(Circle(r: 1), Circle(r: 2)))"), 1);
-    }
-
-    /// `dbg` of an `Outer<i64>` shows its field `inner`, an `Inner<i64>` whose written
-    /// `to_string` nothing else calls. The output holds the record of that `to_string`, whether
-    /// `dbg` takes the object, an array of it or an optional of it. `print` of the object writes
-    /// only its name, so it makes no record.
-    #[test]
-    fn dbg_should_make_a_record_for_a_written_to_string_in_a_field_but_print_should_not() {
-        let decls = "class Inner<T> {\n    v: T\n}\nextend<T> Inner<T>: Display {\n    fn to_string(self) -> string {\n        \"inner\"\n    }\n}\nclass Outer<T> {\n    inner: Inner<T>\n}\n";
-        for (shown, records) in [
-            ("print(o)", 0),
-            ("print([o])", 0),
-            ("dbg(o)", 1),
-            ("dbg([o])", 1),
-            ("dbg(Some(o))", 1),
-        ] {
-            let program = instantiated(&format!(
-                "{decls}fn main() {{\n    let o = Outer(inner: Inner(v: 1))\n    {shown}\n    print(o.inner.v)\n}}"
-            ));
-            assert_eq!(program.conformances.iter().count(), records, "{shown}");
-        }
-    }
-
-    /// An enum `Slot` with a written `to_string` shows that text, so `dbg` of it, of an array of
-    /// it or of an enum that holds it makes the record of that `to_string` alone, and none of the
-    /// `to_string` of `Inner`, the class in its payload.
-    #[test]
-    fn dbg_should_make_no_record_below_an_enum_with_a_written_to_string() {
-        let decls = "class Inner<T> {\n    v: T\n}\nextend<T> Inner<T>: Display {\n    fn to_string(self) -> string {\n        \"inner\"\n    }\n}\nenum Slot<T> {\n    Full(Inner<T>)\n}\nextend<T> Slot<T>: Display {\n    fn to_string(self) -> string {\n        \"slot\"\n    }\n}\nenum Pick<T> {\n    One(Slot<T>)\n}\n";
-        for shown in ["dbg(s)", "dbg([s])", "dbg(Some(s))", "dbg(Pick.One(s))"] {
-            let program = instantiated(&format!(
-                "{decls}fn main() {{\n    let s = Slot.Full(Inner(v: 1))\n    {shown}\n}}"
-            ));
-            assert_eq!(program.conformances.iter().count(), 1, "{shown}");
-        }
     }
 
     #[test]
@@ -3186,21 +3075,24 @@ mod tests {
             ["main", "a<i64>", "b<i64>", "c<i64>", "d<i64>"]
         );
         let program = instantiated(
-            "class Box<T> {\n    v: T\n}\nclass Holder {\n    b: Box<i64>\n}\n\
+            "struct Box<T> {\n    v: T\n}\nstruct Holder {\n    b: Box<i64>\n}\n\
              fn main() {\n    let b = Box(v: \"a\")\n}",
         );
-        assert_eq!(class_names(&program), ["Holder", "Box<i64>", "Box<string>"]);
+        assert_eq!(
+            struct_names(&program),
+            ["Holder", "Box<i64>", "Box<string>"]
+        );
         // Enum payloads come before any function body.
         let program = instantiated(
-            "enum S {\n    A(Box<i64>)\n}\nclass Box<T> {\n    v: T\n}\n\
+            "enum S {\n    A(Box<i64>)\n}\nstruct Box<T> {\n    v: T\n}\n\
              fn main() {\n    let b = Box(v: \"a\")\n}",
         );
-        assert_eq!(class_names(&program), ["Box<i64>", "Box<string>"]);
+        assert_eq!(struct_names(&program), ["Box<i64>", "Box<string>"]);
         // An instance inside a type argument comes before the instance that takes it.
         let program = instantiated(
-            "class Box<T> {\n    v: T\n}\nfn main() {\n    let b = Box(v: Box(v: 1))\n}",
+            "struct Box<T> {\n    v: T\n}\nfn main() {\n    let b = Box(v: Box(v: 1))\n}",
         );
-        assert_eq!(class_names(&program), ["Box<i64>", "Box<Box<i64>>"]);
+        assert_eq!(struct_names(&program), ["Box<i64>", "Box<Box<i64>>"]);
     }
 
     #[test]
@@ -3226,12 +3118,12 @@ mod tests {
     #[test]
     fn methods_should_be_instantiated_on_demand() {
         let program = instantiated(
-            "class C<T> {\n    v: T\n    fn up(self) -> C<[T]> { C(v: [self.v]) }\n}\n\
+            "struct C<T> {\n    v: T\n    fn up(self) -> C<[T]> { C(v: [self.v]) }\n}\n\
              fn main() {\n    let c = C(v: 1).up()\n}",
         );
         assert_eq!(function_names(&program), ["main", "C<i64>.up"]);
         // `main`'s local `c` is a `C<[i64]>`, and a function's locals come before its body.
-        assert_eq!(class_names(&program), ["C<[i64]>", "C<i64>"]);
+        assert_eq!(struct_names(&program), ["C<[i64]>", "C<i64>"]);
     }
 
     /// A generic body that holds every kind of statement, place and expression, a non-generic
@@ -3241,12 +3133,12 @@ mod tests {
     fn every_node_should_be_instantiated() {
         let program = instantiated(
             "enum Unused<T> {\n    U(T)\n}\nenum Shape {\n    Boxed(Box<i64>)\n    Empty\n}\n\
-             class Box<T> {\n    v: T\n}\n\
+             struct Box<T> {\n    v: T\n}\n\
              fn fill<T>(xs: [Box<T>], x: T) -> i64 {\n    let mut ys = xs\n    ys[0] = Box(v: x)\n\
                  let mut s = [\"s\"]\n    s[0] += \"a\"\n    let words = \"a b\".words()\n\
                  let n = [1, 2].sum() + \"ab\".bytes().len() + string(\"ab\".chars()).len() + words.len()\n\
                  let m = 2.min(3) + [0; 2].len() + (i64(2.5) ?? 0)\n\
-                 if [1].contains(1) && ys[0] is Box(v: x) {\n        panic(\"{n} {m}\")\n    }\n\
+                 if [1].contains(1) && [ys[0]].len() == 1 {\n        panic(\"{n} {m}\")\n    }\n\
                  match Shape.Boxed(Box(v: 1)) {\n        Boxed(b) if [x].len() > b.v => [x].len()\n\
                      _ => [x, x].len()\n    }\n}\n\
              fn main() {\n    print(fill([Box(v: 2)], 3))\n}",
@@ -3263,7 +3155,7 @@ mod tests {
                 "[i64].contains"
             ]
         );
-        assert_eq!(class_names(&program), ["Box<i64>"]);
+        assert_eq!(struct_names(&program), ["Box<i64>"]);
         let enums: Vec<&str> = program.enums.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(enums, ["Shape"]);
         let mut exprs = Vec::new();
@@ -3275,15 +3167,15 @@ mod tests {
         assert_eq!(program.type_name(variant.ty), "Shape");
     }
 
-    /// A generic class or enum that is the program's only generic declaration is still
+    /// A generic struct or enum that is the program's only generic declaration is still
     /// instantiated, or dropped when nothing reaches it.
     #[test]
     fn a_lone_generic_class_or_enum_should_be_instantiated() {
         let used =
-            instantiated("class Box<T> {\n    v: T\n}\nfn main() {\n    print(Box(v: 42).v)\n}");
-        assert_eq!(class_names(&used), ["Box<i64>"]);
-        let unused = instantiated("class C<T> {\n    v: T\n}\nfn main() {\n    print(1)\n}");
-        assert!(unused.classes.is_empty(), "{:?}", class_names(&unused));
+            instantiated("struct Box<T> {\n    v: T\n}\nfn main() {\n    print(Box(v: 42).v)\n}");
+        assert_eq!(struct_names(&used), ["Box<i64>"]);
+        let unused = instantiated("struct C<T> {\n    v: T\n}\nfn main() {\n    print(1)\n}");
+        assert!(unused.structs.is_empty(), "{:?}", struct_names(&unused));
         let unused = instantiated("enum Wrap<T> {\n    W(T)\n}\nfn main() {\n    print(1)\n}");
         assert!(unused.enums.is_empty(), "{:?}", unused.enums);
     }
@@ -3408,16 +3300,16 @@ mod tests {
     fn concrete_should_look_through_arrays_and_optionals() {
         let param = Type::intern(TypeKind::Param(crate::symbol::Symbol::intern("T"), 0));
         let i64s = TypeArgs::intern(&[Type::I64]);
-        let class = |args| Type::intern(TypeKind::Class(ClassId(0), args));
+        let s = |args| Type::intern(TypeKind::Struct(StructId(0), args));
         let enumeration = Type::intern(TypeKind::Enum(EnumId(0), i64s));
         for (ty, want) in [
             (Type::I64, true),
-            (Type::array(Type::optional(class(TypeArgs::NONE))), true),
+            (Type::array(Type::optional(s(TypeArgs::NONE))), true),
             (param, false),
-            (class(i64s), false),
+            (s(i64s), false),
             (enumeration, false),
             (Type::array(param), false),
-            (Type::optional(class(i64s)), false),
+            (Type::optional(s(i64s)), false),
         ] {
             assert_eq!(concrete(ty), want, "{ty:?}");
         }
@@ -3447,6 +3339,7 @@ mod tests {
         };
         let cond = || Box::new(Expr::new(ExprKind::Bool(true), Type::BOOL, span));
         let if_some = |then_block| ExprKind::IfSome {
+            origin: Box::new(crate::tir::IfSomeOrigin::IfLet),
             bind: LocalId(0),
             scrutinee: Box::new(Expr::new(ExprKind::None, Type::optional(Type::I64), span)),
             then_block,
@@ -3523,7 +3416,7 @@ mod tests {
 
     #[test]
     fn a_program_without_generics_should_stay_unchanged() {
-        let src = "class P {\n    x: i64\n    fn get(self) -> i64 { self.x }\n}\n\
+        let src = "struct P {\n    x: i64\n    fn get(self) -> i64 { self.x }\n}\n\
                    enum E {\n    A(P)\n    B\n}\n\
                    fn f(e: E) -> i64 {\n    match e {\n        E.A(p) => p.get()\n        E.B => 0\n    }\n}\n\
                    fn main() {\n    print(f(E.A(P(x: 1))))\n}";
@@ -3535,22 +3428,22 @@ mod tests {
         assert_eq!(program.functions.len(), count);
     }
 
-    /// The arguments of a conformance's interface name output classes: `G<i64>` in the symbol is
-    /// the output's class.
+    /// The arguments of a conformance's interface name output structs: `G<i64>` in the symbol is
+    /// the output's struct.
     #[test]
     fn a_conformance_method_should_name_its_interface_arguments_by_output_ids() {
         let program = instantiated(
-            "interface Label<T> {\n    fn name(self) -> T\n}\nclass G<T> {\n    value: T\n}\nclass C {}\nextend C: Label<G<i64>> {\n    fn name(self) -> G<i64> { G(value: 1) }\n}\nfn main() {\n    print(C().name().value)\n}",
+            "interface Label<T> {\n    fn name(self) -> T\n}\nstruct G<T> {\n    value: T\n}\nstruct C {}\nextend C: Label<G<i64>> {\n    fn name(self) -> G<i64> { G(value: 1) }\n}\nfn main() {\n    print(C().name().value)\n}",
         );
         let method = (program.functions.iter())
             .find(|f| f.name == "C.Label<G<i64>>.name")
             .expect("the method should be kept");
         let (_, args) = method.conformance.expect("the conformance should be kept");
-        let [TypeKind::Class(id, _)] = args.get().iter().map(|t| t.kind()).collect::<Vec<_>>()[..]
+        let [TypeKind::Struct(id, _)] = args.get().iter().map(|t| t.kind()).collect::<Vec<_>>()[..]
         else {
-            panic!("the argument should be a class: {args:?}");
+            panic!("the argument should be a struct: {args:?}");
         };
-        assert_eq!(program.classes[id.0].name, "G<i64>");
+        assert_eq!(program.structs[id.0].name, "G<i64>");
     }
 
     /// The checker sets `instantiates` at a call from the user's file into the prelude, and not at
@@ -3575,10 +3468,10 @@ mod tests {
         let show = "extend C {\n    fn to_string(self) -> string { \"custom\" }\n}\n";
         let show_enum = "extend E {\n    fn to_string(self) -> string { \"custom\" }\n}\n";
         let eq = "extend C: Eq {\n    fn eq(self, _other: C) -> bool { true }\n}\n";
-        let main = |body: &str| format!("class C {{}}\nfn main() {{\n    {body}\n}}");
+        let main = |body: &str| format!("struct C {{}}\nfn main() {{\n    {body}\n}}");
         for (row, prelude, src, method) in [
             (
-                "display on a class",
+                "display on a struct",
                 show,
                 main("print(C())"),
                 "C.to_string",
@@ -3589,7 +3482,7 @@ mod tests {
                 "enum E {\n    A\n}\nfn main() {\n    print(E.A)\n}".to_string(),
                 "E.to_string",
             ),
-            ("eq on a class", eq, main("print(C() == C())"), "C.Eq.eq"),
+            ("eq on a struct", eq, main("print(C() == C())"), "C.Eq.eq"),
         ] {
             let before = FAST_PATHS.get();
             let (program, diagnostics) = crate::front_end::front_end_with(prelude, &src);
@@ -3604,28 +3497,22 @@ mod tests {
     /// rest of the prelude.
     #[test]
     fn a_prelude_method_of_a_prelude_type_should_keep_the_fast_path() {
-        for (row, prelude) in [
-            (
-                "a class in the prelude",
-                "class P {}\nextend P {\n    fn to_string(self) -> string { \"p\" }\n}\n",
-            ),
-            (
-                "an enum in the prelude",
-                "enum Q {\n    A\n}\nextend Q {\n    fn to_string(self) -> string { \"q\" }\n}\n",
-            ),
-        ] {
-            let before = FAST_PATHS.get();
-            let (program, diagnostics) =
-                crate::front_end::front_end_with(prelude, "fn main() {\n    print(1)\n}");
-            let program = program.unwrap_or_else(|| panic!("{row}: {diagnostics:?}"));
-            assert_eq!(FAST_PATHS.get(), before + 1, "{row}");
-            assert_eq!(function_names(&program), ["main"], "{row}");
-        }
+        let (row, prelude) = (
+            "an enum in the prelude",
+            "enum Q {\n    A\n}\nextend Q {\n    fn to_string(self) -> string { \"q\" }\n}\n",
+        );
+        let before = FAST_PATHS.get();
+        let (program, diagnostics) =
+            crate::front_end::front_end_with(prelude, "fn main() {\n    print(1)\n}");
+        let program = program.unwrap_or_else(|| panic!("{row}: {diagnostics:?}"));
+        assert_eq!(FAST_PATHS.get(), before + 1, "{row}");
+        assert_eq!(function_names(&program), ["main"], "{row}");
     }
 
-    /// The prelude of the tests below: a class and an enum that are not generic, so `mono` roots
-    /// them only when the user's file reaches them.
-    const ITEMS_PRELUDE: &str = "class Probe {\n    n: i64\n}\nenum Light {\n    Red\n    Green\n}\nfn probe() -> i64 { 1 }\n";
+    /// The prelude of the tests below: a struct, an enum and a function that are not generic, so
+    /// `mono` roots them only when the user's file reaches them.
+    const ITEMS_PRELUDE: &str =
+        "struct Probe {}\nenum Light {\n    Red\n    Green\n}\nfn probe() -> i64 { 1 }\n";
 
     /// The program `front_end_with` gives for `src` over `ITEMS_PRELUDE`, with the fast paths
     /// that `mono` took while it ran.
@@ -3636,23 +3523,27 @@ mod tests {
         (program, FAST_PATHS.get() - before)
     }
 
-    /// The user's file reaches a class, an enum variant, a function or a type name of the prelude
-    /// that is not generic, and so leaves the path that instantiates nothing. A program that
-    /// reaches none takes it, and drops all of the prelude's items.
+    /// The user's file reaches a non-generic prelude item, so it leaves the fast path.
+    /// A program that reaches none takes it, and drops all prelude items.
     #[test]
     fn a_use_of_a_prelude_item_that_is_not_generic_should_leave_the_path_that_instantiates_nothing()
     {
         for (src, kept) in [
-            ("fn main() {\n    print(Probe(n: 1).n)\n}", "Probe"),
+            ("fn main() {\n    let p = Probe()\n}", "Probe"),
+            (
+                "fn main() {\n    let p: [Probe] = []\n    print(p.len())\n}",
+                "Probe",
+            ),
+            (
+                "fn main() {\n    let p: Probe? = None\n    print(p == None)\n}",
+                "Probe",
+            ),
+            ("fn f(_p: Probe) {}\nfn main() {}", "Probe"),
             (
                 "fn main() {\n    match Light.Red {\n        Light.Red => print(1)\n        Light.Green => print(2)\n    }\n}",
                 "Light",
             ),
             ("fn main() {\n    print(probe())\n}", "probe"),
-            (
-                "fn main() {\n    let p: Probe? = None\n    print(p == None)\n}",
-                "Probe",
-            ),
             (
                 "fn main() {\n    let l: [Light] = []\n    print(l.len())\n}",
                 "Light",
@@ -3660,7 +3551,7 @@ mod tests {
         ] {
             let (program, fast) = instantiated_over_items(src);
             assert_eq!(fast, 0, "{src}");
-            let names: Vec<&str> = (program.classes.iter().map(|c| c.name.as_str()))
+            let names: Vec<&str> = (program.structs.iter().map(|s| s.name.as_str()))
                 .chain(program.enums.iter().map(|e| e.name.as_str()))
                 .chain(function_names(&program))
                 .collect();
@@ -3668,7 +3559,7 @@ mod tests {
         }
         let (program, fast) = instantiated_over_items("fn main() {\n    print(1)\n}");
         assert_eq!(fast, 1);
-        assert!(program.classes.is_empty() && program.enums.is_empty());
+        assert!(program.structs.is_empty() && program.enums.is_empty());
         assert_eq!(function_names(&program), ["main"]);
     }
 
@@ -3676,7 +3567,7 @@ mod tests {
     /// in them, on the path that instantiates nothing and on the one that does.
     #[test]
     fn two_conformances_of_a_generic_interface_should_get_two_symbols() {
-        let blocks = "interface Convert<T> {\n    fn convert(self) -> T\n}\nclass Fahrenheit {\n    d: f64\n}\nclass Kelvin {\n    d: f64\n}\nclass Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\n";
+        let blocks = "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\n";
         let main = "fn main() {\n    let c = Celsius(d: 1.0)\n    let f: Fahrenheit = c.convert()\n    let k: Kelvin = c.convert()\n    print(f.d + k.d)\n}";
         // Nothing generic: the fast path, which writes the symbols from the checker's fields.
         let before = FAST_PATHS.get();
@@ -3702,7 +3593,7 @@ mod tests {
     fn conformances_with_long_interface_arguments_should_get_distinct_symbols() {
         let long = "L".repeat(100);
         let src = format!(
-            "interface Conv4<A, B, C, D> {{\n    fn convert(self) -> D\n}}\nclass {long} {{}}\nclass C {{}}\nextend C: Conv4<{long}, {long}, {long}, i64> {{\n    fn convert(self) -> i64 {{ 1 }}\n}}\nextend C: Conv4<{long}, {long}, {long}, bool> {{\n    fn convert(self) -> bool {{ true }}\n}}\nfn main() {{\n    let c = C()\n    let a: i64 = c.convert()\n    let b: bool = c.convert()\n    print(a)\n    print(b)\n}}"
+            "interface Conv4<A, B, C, D> {{\n    fn convert(self) -> D\n}}\nstruct {long} {{}}\nstruct C {{}}\nextend C: Conv4<{long}, {long}, {long}, i64> {{\n    fn convert(self) -> i64 {{ 1 }}\n}}\nextend C: Conv4<{long}, {long}, {long}, bool> {{\n    fn convert(self) -> bool {{ true }}\n}}\nfn main() {{\n    let c = C()\n    let a: i64 = c.convert()\n    let b: bool = c.convert()\n    print(a)\n    print(b)\n}}"
         );
         let before = FAST_PATHS.get();
         let program = instantiated(&src);
@@ -3722,7 +3613,7 @@ mod tests {
     #[test]
     fn conformances_of_one_instantiation_should_name_the_interface_arguments() {
         let program = instantiated(
-            "interface Convert<T> {\n    fn convert(self) -> T\n}\nclass Box<T> {\n    value: T\n}\nextend<T> Box<T>: Convert<T> {\n    fn convert(self) -> T { self.value }\n}\nextend<T> Box<[T]>: Convert<T> {\n    fn convert(self) -> T { self.value[0] }\n}\nfn main() {\n    let b = Box(value: [1])\n    let a: [i64] = b.convert()\n    let n: i64 = b.convert()\n    print(a.len() + n)\n}",
+            "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Box<T> {\n    value: T\n}\nextend<T> Box<T>: Convert<T> {\n    fn convert(self) -> T { self.value }\n}\nextend<T> Box<[T]>: Convert<T> {\n    fn convert(self) -> T { self.value[0] }\n}\nfn main() {\n    let b = Box(value: [1])\n    let a: [i64] = b.convert()\n    let n: i64 = b.convert()\n    print(a.len() + n)\n}",
         );
         let names = function_names(&program);
         for want in [
@@ -3741,9 +3632,9 @@ mod tests {
     fn a_method_of_an_extend_block_should_be_named_from_its_owner() {
         let program = instantiated(
             "interface Same {\n    fn same(self, other: Self) -> bool\n}\n\
-             class Circle: Same {\n    r: f64\n    fn same(self, other: Circle) -> bool { self.r == other.r }\n}\n\
-             class Stack<T> {\n    items: [T]\n}\n\
-             class Pair<T> {\n    first: T\n    second: T\n}\n\
+             struct Circle: Same {\n    r: f64\n    fn same(self, other: Circle) -> bool { self.r == other.r }\n}\n\
+             struct Stack<T> {\n    items: [T]\n}\n\
+             struct Pair<T> {\n    first: T\n    second: T\n}\n\
              extend<T> Stack<T> {\n    fn top(self) -> T? { self.items[0] }\n}\n\
              extend<T> Stack<[T]> {\n    fn flat(self) -> [T] { self.items[0] }\n}\n\
              extend Stack<f64> {\n    fn sum2<U>(self, u: U) -> U { u }\n}\n\
@@ -3766,11 +3657,11 @@ mod tests {
     /// names stay two, on the path that names no instance too.
     #[test]
     fn a_cut_method_name_should_end_in_the_id_of_the_function_when_nothing_is_instantiated() {
-        let src = "interface Label {\n    fn name(self) -> string\n}\nclass C {}\nextend C: Label {\n    fn name(self) -> string { \"c\" }\n}\nfn main() {\n    print(C().name())\n}";
+        let src = "interface Label {\n    fn name(self) -> string\n}\nstruct C {}\nextend C: Label {\n    fn name(self) -> string { \"c\" }\n}\nfn main() {\n    print(C().name())\n}";
         let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
         let mut program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
         // The interface's arguments name a type longer than a name may be.
-        let mut deep = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
+        let mut deep = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
         for _ in 0..NAME_LIMIT {
             deep = Type::array(deep);
         }
@@ -3797,7 +3688,7 @@ mod tests {
     /// checked program, and the printed owner of its conformance method reads the output's.
     #[test]
     fn a_conformance_method_should_name_its_owner_by_the_output_id() {
-        let src = "interface Label {\n    fn name(self) -> string\n}\nclass G<T> {\n    value: T\n}\nclass C {}\nextend C: Label {\n    fn name(self) -> string { \"c\" }\n}\nfn main() {\n    print(C().name())\n}";
+        let src = "interface Label {\n    fn name(self) -> string\n}\nstruct G<T> {\n    value: T\n}\nstruct C {}\nextend C: Label {\n    fn name(self) -> string { \"c\" }\n}\nfn main() {\n    print(C().name())\n}";
         let program = instantiated(src);
         assert!(
             program.to_string().contains("(fn C.Label.name ("),
@@ -3811,9 +3702,9 @@ mod tests {
     fn an_interface_call_should_become_a_call_of_the_conformance_method() {
         let program = instantiated(
             "interface Shape {\n    fn area(self) -> f64\n}\n\
-             class Circle {\n    r: f64\n}\n\
+             struct Circle {\n    r: f64\n}\n\
              extend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\n\
-             class Square: Shape {\n    side: f64\n    fn area(self) -> f64 { self.side }\n}\n\
+             struct Square: Shape {\n    side: f64\n    fn area(self) -> f64 { self.side }\n}\n\
              fn total<T: Shape>(x: T) -> f64 {\n    x.area()\n}\n\
              fn main() {\n    print(total(Circle(r: 1.0)))\n    print(total(Square(side: 2.0)))\n}",
         );
@@ -3833,9 +3724,9 @@ mod tests {
     fn an_interface_call_should_find_the_conformance_by_the_arguments_of_its_bound() {
         let program = instantiated(
             "interface Convert<T> {\n    fn convert(self) -> T\n}\n\
-             class Fahrenheit {\n    d: f64\n}\n\
-             class Kelvin {\n    d: f64\n}\n\
-             class Celsius {\n    d: f64\n}\n\
+             struct Fahrenheit {\n    d: f64\n}\n\
+             struct Kelvin {\n    d: f64\n}\n\
+             struct Celsius {\n    d: f64\n}\n\
              extend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\n\
              extend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\n\
              fn to_f<T: Convert<Fahrenheit>>(x: T) -> Fahrenheit {\n    x.convert()\n}\n\
@@ -3858,7 +3749,7 @@ mod tests {
     fn an_interface_call_should_instantiate_the_method_with_its_own_type_arguments() {
         let program = instantiated(
             "interface Keep {\n    fn keep<U>(self, x: U) -> U\n}\n\
-             class C {}\n\
+             struct C {}\n\
              extend C: Keep {\n    fn keep<V>(self, x: V) -> V { x }\n}\n\
              fn go<T: Keep>(t: T) -> string {\n    let n: i64 = t.keep(1)\n    t.keep(\"a\")\n}\n\
              fn main() {\n    print(go(C()))\n}",
@@ -3890,10 +3781,10 @@ mod tests {
 
     const LOOPING: &str = "interface Sized: Eq {\n    fn size(self) -> i64\n}\n\
         interface Source {\n    type A: Sized\n    type B: Sized\n    fn first(self) -> A\n    fn second(self) -> B\n}\n\
-        class Thing: Sized {\n    fn size(self) -> i64 { 1 }\n}\n\
+        struct Thing: Sized {\n    fn size(self) -> i64 { 1 }\n}\n\
         extend Thing: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\n\
-        class Leaf: Source {\n    type A = Thing\n    type B = Thing\n    fn first(self) -> A { Thing() }\n    fn second(self) -> B { Thing() }\n}\n\
-        class Holder<T> {\n    value: T\n}\n\
+        struct Leaf: Source {\n    type A = Thing\n    type B = Thing\n    fn first(self) -> A { Thing() }\n    fn second(self) -> B { Thing() }\n}\n\
+        struct Holder<T> {\n    value: T\n}\n\
         enum Maybe<T> {\n    Just(T)\n    Nothing\n}\n";
 
     /// The starts of the diagnostics that `instantiate` gives for `program`, each an E0030.
@@ -3954,7 +3845,7 @@ mod tests {
         const STACK: usize = 256 * 1024;
         let (n, k) = (160, 3);
         let mut src = String::from(
-            "class W<T> {\n    value: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        self.value == other.value\n    }\n}\n",
+            "struct W<T> {\n    value: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        self.value == other.value\n    }\n}\n",
         );
         for i in 0..n - 1 {
             let (open, close) = ("W<".repeat(k), ">".repeat(k));
@@ -4264,26 +4155,21 @@ mod tests {
         );
     }
 
-    /// `n` classes in a chain: `C{k}` holds `C{k-1}` twice, with `[T]` and `T?`, so `C{n}<i64>`
+    /// `n` structs in a chain: `C{k}` holds `C{k-1}` twice, with `[T]` and `T?`, so `C{n}<i64>`
     /// makes 2^n - 1 instances in all.
-    fn class_chain(n: usize) -> String {
-        let mut src = String::from("class C1<T> {\n    a: [T]\n    b: T?\n}\n");
+    fn struct_chain(n: usize) -> String {
+        let mut src = String::from("struct C1<T> {\n    a: [T]\n    b: T?\n}\n");
         for k in 2..=n {
             let prev = k - 1;
             writeln!(
                 src,
-                "class C{k}<T> {{\n    a: C{prev}<[T]>\n    b: C{prev}<T?>\n}}"
+                "struct C{k}<T> {{\n    a: C{prev}<[T]>\n    b: C{prev}<T?>\n}}"
             )
             .expect("writing to a `String` should succeed");
         }
         write!(src, "fn main() {{\n    let x: C{n}<i64>? = None\n}}\n")
             .expect("writing to a `String` should succeed");
         src
-    }
-
-    /// The same chain of generic structs.
-    fn struct_chain(n: usize) -> String {
-        class_chain(n).replace("class ", "struct ")
     }
 
     /// The same chain of generic enums.
@@ -4356,11 +4242,6 @@ mod tests {
     }
 
     #[test]
-    fn mono_should_report_e0163_at_the_first_class_of_a_chain_over_the_limit() {
-        assert_chain_stops_at_its_first_item("class", &class_chain(6), "C1");
-    }
-
-    #[test]
     fn mono_should_report_e0163_at_the_first_struct_of_a_chain_over_the_limit() {
         assert_chain_stops_at_its_first_item("struct", &struct_chain(6), "C1");
     }
@@ -4380,7 +4261,7 @@ mod tests {
     /// the user's source.
     #[test]
     fn mono_should_name_the_prelude_item_that_has_the_most_instances_and_point_into_user_source() {
-        let src = "class W<T> {\n    v: T\n}\nfn main() {\n    let a: W<i64> = W(v: 1)\n    let b: W<bool> = W(v: true)\n    let c: Result<i64, i64> = Result.Ok(1)\n    let d: Result<i64, bool> = Result.Ok(1)\n    let e: Result<bool, i64> = Result.Ok(true)\n    let f: Result<bool, bool> = Result.Ok(true)\n    let g: Result<string, i64> = Result.Ok(\"a\")\n}\n";
+        let src = "struct W<T> {\n    v: T\n}\nfn main() {\n    let a: W<i64> = W(v: 1)\n    let b: W<bool> = W(v: true)\n    let c: Result<i64, i64> = Result.Ok(1)\n    let d: Result<i64, bool> = Result.Ok(1)\n    let e: Result<bool, i64> = Result.Ok(true)\n    let f: Result<bool, bool> = Result.Ok(true)\n    let g: Result<string, i64> = Result.Ok(\"a\")\n}\n";
         let program = (mono_with_limit(src, INSTANCE_LIMIT).run())
             .unwrap_or_else(|found| panic!("{found:?}"));
         let results = program
@@ -4449,7 +4330,7 @@ mod tests {
                 .expect("writing to a `String` should succeed");
         }
         src.push_str(
-            "class K {\n    a: B6<i64>?\n    b: B6<bool>?\n}\nfn main() {\n    print(1)\n}\n",
+            "struct K {\n    a: B6<i64>?\n    b: B6<bool>?\n}\nfn main() {\n    print(1)\n}\n",
         );
         let found = mono_with_limit(&src, 40).run().err();
         let found = found.expect("the instances of `Result` should pass the limit 40");
@@ -4465,7 +4346,7 @@ mod tests {
     /// item that the worklist lowered before.
     #[test]
     fn mono_should_point_e0163_at_the_call_that_reached_an_item_of_the_prelude() {
-        let src = "class W<T>: Eq {\n    v: T\n    fn eq(self, other: Self) -> bool {\n        true\n    }\n}\nfn main() {\n    let c: Result<i64, i64> = Result.Ok(1)\n    let d: Result<i64, bool> = Result.Ok(1)\n    let e: Result<bool, i64> = Result.Ok(true)\n    let ws = [W(v: 1)]\n    print(ws.contains(W(v: 1)))\n    print(2)\n}\n";
+        let src = "struct W<T>: Eq {\n    v: T\n    fn eq(self, other: Self) -> bool {\n        true\n    }\n}\nfn main() {\n    let c: Result<i64, i64> = Result.Ok(1)\n    let d: Result<i64, bool> = Result.Ok(1)\n    let e: Result<bool, i64> = Result.Ok(true)\n    let ws = [W(v: 1)]\n    print(ws.contains(W(v: 1)))\n    print(2)\n}\n";
         let found = mono_with_limit(src, 5)
             .run()
             .expect_err("6 instances pass 5");
@@ -4508,7 +4389,7 @@ mod tests {
         }
         writeln!(
             src,
-            "\nclass C {{\n    v: A{n:04}\n    o: A{n:04}?\n}}\n\nenum E {{\n    V(A{n:04})\n    W([A{n:04}])\n}}\n\nenum G<T> {{\n    V(B{n:04}<T>)\n    W\n}}\n\nfn main() {{"
+            "\nstruct C {{\n    v: A{n:04}\n    o: A{n:04}?\n}}\n\nenum E {{\n    V(A{n:04})\n    W([A{n:04}])\n}}\n\nenum G<T> {{\n    V(B{n:04}<T>)\n    W\n}}\n\nfn main() {{"
         )
         .expect("writing to a `String` should succeed");
         src.push_str("    let a0000: A0000 = P.Y(2)\n");
@@ -4561,22 +4442,19 @@ mod tests {
 
     #[test]
     fn cut_instance_names_should_reuse_cut_children_with_balanced_delimiters() {
-        let src = "enum P<A, B> {\n    X(A)\n    Y(B)\n}\nclass C<A, B> {\n    a: A\n    b: B\n}\nstruct S<A, B> {\n    a: A\n    b: B\n}\ninterface I<T> {\n    fn tag(self) -> i64\n}\nclass Box<T>: I<T> {\n    v: T\n    fn tag(self) -> i64 { 1 }\n}\ntype A0 = P<i64, i64>\ntype A1 = P<A0, A0>\ntype A2 = P<A1, A1>\ntype A3 = P<A2, A2>\ntype A4 = P<A3, A3>\ntype A5 = P<A4, A4>\ntype A6 = P<A5, A5>\nfn f<T>(x: T) -> i64 { 1 }\nfn main() {\n    let a0: A0 = P.X(1)\n    let a1: A1 = P.X(a0)\n    let a2: A2 = P.X(a1)\n    let a3: A3 = P.X(a2)\n    let a4: A4 = P.X(a3)\n    let a5: A5 = P.X(a4)\n    let a6: A6 = P.X(a5)\n    let c = C(a: a5, b: a5)\n    let s = S(a: a5, b: a5)\n    let opt: A6? = a6\n    let iface: any I<A6> = Box(v: a6)\n    let opt_iface: (any I<A6>)? = iface\n    print(f(a6) + f([a6]) + f(opt) + f(iface) + f(opt_iface) + f(c) + f(s))\n}\n";
+        let src = "enum P<A, B> {\n    X(A)\n    Y(B)\n}\nstruct S<A, B> {\n    a: A\n    b: B\n}\ninterface I<T> {\n    fn tag(self) -> i64\n}\nstruct Box<T>: I<T> {\n    v: T\n    fn tag(self) -> i64 { 1 }\n}\ntype A0 = P<i64, i64>\ntype A1 = P<A0, A0>\ntype A2 = P<A1, A1>\ntype A3 = P<A2, A2>\ntype A4 = P<A3, A3>\ntype A5 = P<A4, A4>\ntype A6 = P<A5, A5>\nfn f<T>(x: T) -> i64 { 1 }\nfn main() {\n    let a0: A0 = P.X(1)\n    let a1: A1 = P.X(a0)\n    let a2: A2 = P.X(a1)\n    let a3: A3 = P.X(a2)\n    let a4: A4 = P.X(a3)\n    let a5: A5 = P.X(a4)\n    let a6: A6 = P.X(a5)\n    let s = S(a: a5, b: a5)\n    let opt: A6? = a6\n    let iface: any I<A6> = Box(v: a6)\n    let opt_iface: (any I<A6>)? = iface\n    print(f(a6) + f([a6]) + f(opt) + f(iface) + f(opt_iface) + f(s))\n}\n";
         let program = instantiated(src);
         let names: Vec<&str> = program
             .functions
             .iter()
             .map(|f| f.name.as_str())
-            .chain(program.classes.iter().map(|c| c.name.as_str()))
             .chain(program.enums.iter().map(|e| e.name.as_str()))
             .chain(program.structs.iter().map(|s| s.name.as_str()))
             .collect();
         for prefix in [
             "P<P<...>, P<...>>#",
-            "C<P<...>, P<...>>#",
             "S<P<...>, P<...>>#",
             "f<P<...>>#",
-            "f<C<...>>#",
             "f<S<...>>#",
             "f<[P<...>]>#",
             "f<P<...>?>#",
@@ -4607,11 +4485,11 @@ mod tests {
             }
             writeln!(
                 src,
-                "interface Conv<T> {{\n    fn f<U>(self, u: U) -> U\n}}\nclass C {{}}\nextend C: Conv<A{n}> {{\n    fn f<U>(self, u: U) -> U {{ u }}\n}}"
+                "interface Conv<T> {{\n    fn f<U>(self, u: U) -> U\n}}\nstruct C {{}}\nextend C: Conv<A{n}> {{\n    fn f<U>(self, u: U) -> U {{ u }}\n}}"
             )
             .expect("writing to a `String` should succeed");
             for i in 0..n {
-                writeln!(src, "class T{i} {{}}").expect("writing to a `String` should succeed");
+                writeln!(src, "struct T{i} {{}}").expect("writing to a `String` should succeed");
             }
             src.push_str("fn main() {\n    let c = C()\n");
             for i in 0..n {
@@ -4633,7 +4511,7 @@ mod tests {
             conformance_steps(60),
         );
 
-        let prefix = "enum P<A, B> {\n    X(A)\n    Y(B)\n}\nclass Stack<T> {\n    items: [T]\n}\nextend<T> Stack<[T]> {\n    fn flat(self) -> i64 { self.items.len() }\n}\ntype A0 = P<i64, i64>\ntype A1 = P<A0, A0>\ntype A2 = P<A1, A1>\ntype A3 = P<A2, A2>\ntype A4 = P<A3, A3>\ntype A5 = P<A4, A4>\nfn main() {\n    let a0: A0 = P.X(1)\n    let a1: A1 = P.X(a0)\n    let a2: A2 = P.X(a1)\n    let a3: A3 = P.X(a2)\n    let a4: A4 = P.X(a3)\n    let a5: A5 = P.X(a4)\n";
+        let prefix = "enum P<A, B> {\n    X(A)\n    Y(B)\n}\nstruct Stack<T> {\n    items: [T]\n}\nextend<T> Stack<[T]> {\n    fn flat(self) -> i64 { self.items.len() }\n}\ntype A0 = P<i64, i64>\ntype A1 = P<A0, A0>\ntype A2 = P<A1, A1>\ntype A3 = P<A2, A2>\ntype A4 = P<A3, A3>\ntype A5 = P<A4, A4>\nfn main() {\n    let a0: A0 = P.X(1)\n    let a1: A1 = P.X(a0)\n    let a2: A2 = P.X(a1)\n    let a3: A3 = P.X(a2)\n    let a4: A4 = P.X(a3)\n    let a5: A5 = P.X(a4)\n";
         let direct = instantiated(&format!(
             "{prefix}    print(Stack(items: [[a5]]).flat())\n}}\n"
         ));
@@ -4660,7 +4538,7 @@ mod tests {
     fn non_generic_long_conformance_arg_should_match_fast_path() {
         let l252 = format!("L{}", "a".repeat(251));
         let base = format!(
-            "class {l252} {{}}\ninterface Conv<T> {{\n    fn convert(self) -> i64\n}}\nclass C {{}}\nextend C: Conv<{l252}> {{\n    fn convert(self) -> i64 {{ 1 }}\n}}\nfn main() {{\n    print(C().convert())\n}}\n"
+            "struct {l252} {{}}\ninterface Conv<T> {{\n    fn convert(self) -> i64\n}}\nstruct C {{}}\nextend C: Conv<{l252}> {{\n    fn convert(self) -> i64 {{ 1 }}\n}}\nfn main() {{\n    print(C().convert())\n}}\n"
         );
         let with_generic = format!("fn id<T>(x: T) -> T {{ x }}\n{base}");
         let expected = format!("C.Conv<{l252}>.convert");
@@ -4798,9 +4676,6 @@ mod tests {
             .type_params
             .push("T".to_string());
 
-        let mut fieldless_class = instantiated("class C {}\nfn main() {}");
-        fieldless_class.classes[0].type_params.push("T".to_string());
-
         let mut fieldless_enum = instantiated("enum E { A }\nfn main() {}");
         fieldless_enum.enums[0].type_params.push("T".to_string());
 
@@ -4812,7 +4687,6 @@ mod tests {
             ("struct field with Param", struct_param),
             ("struct field with Assoc", struct_assoc),
             ("fieldless struct with type_params", fieldless_struct),
-            ("fieldless class with type_params", fieldless_class),
             ("fieldless enum with type_params", fieldless_enum),
             ("empty fn with type_params", empty_fn),
         ] {
@@ -4888,11 +4762,6 @@ mod tests {
                 found[0].span()
             );
         }
-    }
-
-    #[test]
-    fn mono_should_reject_17_class_chain_below_100k() {
-        assert_chain_rejected(&chain_17_sub100k("class"), InstanceLimit::Instances, false);
     }
 
     #[test]
@@ -5092,13 +4961,6 @@ mod tests {
                 8,
             ),
             (
-                "generic class",
-                "class Pair<T> {\n    a: T\n    b: T\n}\nfn main() {\n    let p = Pair(a: 1, b: 2)\n    print(p.a)\n}\n"
-                    .to_string(),
-                "Pair",
-                18,
-            ),
-            (
                 "generic struct",
                 "struct Pair<T> {\n    a: T\n    b: T\n}\nfn main() {\n    let p = Pair(a: 1, b: 2)\n    print(p.a)\n}\n"
                     .to_string(),
@@ -5131,7 +4993,7 @@ mod tests {
             ),
             (
                 "generic conformance method",
-                "interface Showable {\n    fn show_it(self) -> i64\n}\nclass Box<T> {}\nextend<T> Box<T>: Showable {\n    fn show_it(self) -> i64 {\n        let a = 1\n        a + 2\n    }\n}\nfn main() {\n    print(Box<i64>().show_it())\n}\n"
+                "interface Showable {\n    fn show_it(self) -> i64\n}\nstruct Box<T> {}\nextend<T> Box<T>: Showable {\n    fn show_it(self) -> i64 {\n        let a = 1\n        a + 2\n    }\n}\nfn main() {\n    print(Box<i64>().show_it())\n}\n"
                     .to_string(),
                 "Box<T>.show_it",
                 13,
@@ -5394,7 +5256,7 @@ mod tests {
             }
             writeln!(
                 src,
-                "class Box<T>: I{} {{\n    v: T\n    fn f(self) -> i64 {{ 1 }}\n}}",
+                "struct Box<T>: I{} {{\n    v: T\n    fn f(self) -> i64 {{ 1 }}\n}}",
                 ifaces - 1
             )
             .expect("writing to a `String` should succeed");
@@ -5621,36 +5483,6 @@ mod tests {
         assert!(
             steps_short <= 1_000,
             "output ran {steps_short} steps for instance limit 100"
-        );
-    }
-
-    #[test]
-    fn mono_should_not_panic_in_mut_call_when_limit_fires_during_copy_in() {
-        let mut src = String::from(
-            "class Inner {\n    mut x: i64\n}\nclass Outer<T> {\n    items: [Inner]\n}\n",
-        );
-        for i in 0..10 {
-            writeln!(src, "fn unused{i}<T>(x: T) -> T {{ x }}")
-                .expect("writing to a `String` should succeed");
-        }
-        src.push_str(
-            "fn change(mut x: i64) {\n    x = x + 1\n}\nfn g<T>(o: Outer<T>?) {\n    if let o = o {\n        change(mut o.items[0].x)\n    }\n}\nfn main() {\n    g<i64>(None)\n}\n",
-        );
-        // `o.items` (`[Inner]`) triggers `arrays: 0` inside `m.keep`, before `change` is rewritten.
-        let limits = Limits {
-            instances: INSTANCE_LIMIT,
-            arrays: 0,
-            expansion: EXPANSION_LIMIT,
-        };
-        let mut mono = mono_with_limits(&src, limits);
-        mono.expand();
-        assert_eq!(mono.limit_hit(), Some(InstanceLimit::ArrayTypes));
-        let Err(found) = mono_with_limits(&src, limits).run() else {
-            panic!("copy-in over array limit 0 should return E0163");
-        };
-        assert_eq!(
-            found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
-            [crate::diagnostic::Code::TooManyInstances]
         );
     }
 
@@ -6232,21 +6064,6 @@ mod tests {
         writeln!(fn_any_arg, "fn main() {{\n    print(g9<any I{big}>(0))\n}}")
             .expect("writing to a `String` should succeed");
 
-        let mut class_class_arg = format!("class Cls{big} {{}}\nclass K1<T> {{\n    a: T?\n}}\n");
-        for k in 2..=9 {
-            let prev = k - 1;
-            writeln!(
-                class_class_arg,
-                "class K{k}<T> {{\n    a: K{prev}<[T]>?\n    b: K{prev}<T?>?\n}}"
-            )
-            .expect("writing to a `String` should succeed");
-        }
-        writeln!(
-            class_class_arg,
-            "fn main() {{\n    let x: K9<Cls{big}>? = None\n    print(x == None)\n}}"
-        )
-        .expect("writing to a `String` should succeed");
-
         let mut enum_enum_arg =
             format!("enum En{big} {{\n    A\n}}\nenum E1<T> {{\n    V(T?)\n}}\n");
         for k in 2..=9 {
@@ -6280,10 +6097,6 @@ mod tests {
             (
                 "131KB any interface type arg to generic fn chain",
                 fn_any_arg,
-            ),
-            (
-                "131KB class type arg to generic class chain",
-                class_class_arg,
             ),
             ("131KB enum type arg to generic enum chain", enum_enum_arg),
             ("131KB conformance type arg chain", conf_type_arg),
@@ -6376,10 +6189,6 @@ mod tests {
         // Non-generic nominal types walked by `dbg` must stay exempt from generic array limits.
         for (row, src) in [
             (
-                "non-generic class",
-                "class PlainClass {\n    a: [i64]\n}\nfn main() {\n    let x = PlainClass(a: [1])\n    dbg(x)\n}\n",
-            ),
-            (
                 "non-generic enum",
                 "enum PlainEnum {\n    A([i64])\n}\nfn main() {\n    let x = PlainEnum.A([1])\n    dbg(x)\n}\n",
             ),
@@ -6399,18 +6208,13 @@ mod tests {
         // Removing any arm's `args != TypeArgs::NONE` guard shifts blame to the outer item.
         for (row, src, expected_owner) in [
             (
-                "generic class inside generic enum",
-                "class GenClass<T> {\n    a: [T]\n}\nenum OuterForClass<T> {\n    Wrap(GenClass<T>)\n}\nfn main() {\n    let x: OuterForClass<i64>? = None\n    dbg(x)\n}\n",
-                "GenClass",
-            ),
-            (
                 "generic struct inside generic enum",
                 "struct GenStruct<T> {\n    a: [T]\n}\nenum OuterForStruct<T> {\n    Wrap(GenStruct<T>)\n}\nfn main() {\n    let x: OuterForStruct<i64>? = None\n    dbg(x)\n}\n",
                 "GenStruct",
             ),
             (
-                "generic enum inside generic class",
-                "enum GenEnum<T> {\n    Wrap([T])\n}\nclass OuterForEnum<T> {\n    inner: GenEnum<T>\n}\nfn main() {\n    let x: OuterForEnum<i64>? = None\n    dbg(x)\n}\n",
+                "generic enum inside generic struct",
+                "enum GenEnum<T> {\n    Wrap([T])\n}\nstruct OuterForEnum<T> {\n    inner: GenEnum<T>\n}\nfn main() {\n    let x: OuterForEnum<i64>? = None\n    dbg(x)\n}\n",
                 "GenEnum",
             ),
         ] {

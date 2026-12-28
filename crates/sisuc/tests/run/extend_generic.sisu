@@ -16,7 +16,7 @@ interface Ord2: Same {
     fn less(self, other: Self) -> bool
 }
 
-class Circle: Ord2 {
+struct Circle: Ord2 {
     tag: string
     r: f64
 
@@ -29,7 +29,7 @@ class Circle: Ord2 {
     }
 }
 
-class Rack<T: Ord2>: Ord2 {
+struct Rack<T: Ord2>: Ord2 {
     items: [T]
 
     fn less(self, other: Self) -> bool {
@@ -47,7 +47,7 @@ fn order<T: Ord2>(x: T) -> bool {
     x.same(x)
 }
 
-class Stack<T>: Same {
+struct Stack<T>: Same {
     items: [T]
 
     fn same(self, other: Self) -> bool {
@@ -55,7 +55,7 @@ class Stack<T>: Same {
     }
 }
 
-class Pair<T> {
+struct Pair<T> {
     first: T
     second: T
 }

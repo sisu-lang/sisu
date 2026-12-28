@@ -1,0 +1,17 @@
+// GIVEN two `mut` arguments indexed by a mutable local
+// WHEN `sisu check` runs on it
+// THEN it reports E0188 naming `rows[i]`, not `rows[_]`
+
+struct File: NoCopy { name: string }
+
+fn two(mut a: File, mut b: File) {
+    a.name = "a"
+    b.name = "b"
+}
+
+fn main() {
+    let mut rows = [File(name: "x")]
+    let mut i = 0
+    i = 0
+    two(mut rows[i], mut rows[i])
+}

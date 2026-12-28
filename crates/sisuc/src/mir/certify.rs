@@ -26,14 +26,17 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::fmt;
 
-use rustc_hash::FxHashMap;
+use crate::tir;
+use crate::types::Type;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use self::graph::Graph;
 use self::range::RangeMin;
 use self::tree::Tree;
 use self::wavelet::Wavelet;
 use super::{
-    BlockId, Const, Function, LocalId, Operand, Place, Projection, Rvalue, Statement, Terminator,
+    BinaryOp, BlockId, Const, Function, LocalId, Operand, Place, Projection, Rvalue, Statement,
+    Terminator,
 };
 
 /// The first point where a function breaks a rule, and the local that breaks it.
@@ -166,8 +169,8 @@ pub(crate) fn certify_in(function: &Function, functions: &[Function]) -> Result<
 /// argument only.
 fn outs(function: &Function, functions: &[Function]) -> Result<(), Violation> {
     for (b, block) in function.blocks.iter().enumerate() {
-        // The arguments of the nearest call, and its flags when they are known.
-        let mut call: Option<(&[Operand], Option<&[bool]>)> = None;
+        // The arguments of the nearest call, and its `mut` flags when they are known.
+        let mut call: Option<(&[Operand], Option<CallMuts<'_>>)> = None;
         for stmt in &block.stmts {
             match stmt {
                 Statement::Assign {
@@ -176,20 +179,29 @@ fn outs(function: &Function, functions: &[Function]) -> Result<(), Violation> {
                             func, args: passed, ..
                         },
                     ..
-                } => call = Some((passed, functions.get(func.0).map(|f| f.muts.as_slice()))),
+                } => {
+                    call = Some((
+                        passed,
+                        functions
+                            .get(func.0)
+                            .map(|f| CallMuts::Flags(f.muts.as_slice())),
+                    ));
+                }
                 Statement::Assign {
                     value:
                         Rvalue::DynCall {
-                            args: passed, muts, ..
+                            args: passed,
+                            modes,
+                            ..
                         },
                     ..
-                } => call = Some((passed, Some(muts))),
+                } => call = Some((passed, Some(CallMuts::Modes(modes.as_slice())))),
                 Statement::Assign {
                     dest: Some(dest),
                     value: Rvalue::Out { index },
                 } => {
                     let passed = call
-                        .filter(|(_, muts)| muts.is_none_or(|muts| muts.get(*index) == Some(&true)))
+                        .filter(|(_, muts)| muts.is_none_or(|muts| muts.is_mut(*index)))
                         .and_then(|(args, _)| args.get(*index))
                         .and_then(operand_place);
                     if passed != Some((*dest, &[])) {
@@ -206,6 +218,21 @@ fn outs(function: &Function, functions: &[Function]) -> Result<(), Violation> {
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum CallMuts<'a> {
+    Flags(&'a [bool]),
+    Modes(&'a [tir::DynArgMode]),
+}
+
+impl CallMuts<'_> {
+    fn is_mut(self, index: usize) -> bool {
+        match self {
+            CallMuts::Flags(flags) => flags.get(index) == Some(&true),
+            CallMuts::Modes(modes) => modes.get(index) == Some(&tir::DynArgMode::Mut),
+        }
+    }
 }
 
 /// The set that reaches each scope release of a `named` local (one a `release?` names), keyed by
@@ -263,10 +290,10 @@ fn regions(
 ) -> Result<(), Violation> {
     let graph = Graph::new(function);
     let tree = Tree::new(&graph);
-    takes(function, &tree)?;
     if clobbers {
         proved(function, &tree)?;
     }
+    takes(function, &graph, &tree)?;
     let mentions = mentions(function, &tree)?;
     let shape = Shape::new(function, &graph, &tree);
     let clobbers = clobbers.then(|| Clobbers::new(function, &tree));
@@ -373,11 +400,18 @@ impl Clobbers {
                 } = stmt
                     && let Some(place) = borrowed_place(value)
                 {
-                    if !place.projections.iter().all(Projection::stable) && !unstable[dest.0] {
+                    let exempt = function.locals[dest.0].move_only
+                        || function.locals[place.local.0].move_only;
+                    if !exempt
+                        && !place.projections.iter().all(Projection::stable)
+                        && !unstable[dest.0]
+                    {
                         unstable[dest.0] = true;
                         work.push(dest.0);
                     }
-                    edges.push((place.local.0, dest.0));
+                    if !exempt {
+                        edges.push((place.local.0, dest.0));
+                    }
                 }
                 so_far += usize::from(stmt.clobbers(function));
             }
@@ -417,6 +451,18 @@ thread_local! {
     /// each read of the `return` counts. Reads of a `Shape` vector that go with a counted edge
     /// or query (`component`, `join_at`) are not counted again.
     pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many open-take lookups or entries Rule 6 checks on this thread.
+    pub(super) static TAKE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one open-take lookup or entry that Rule 6 checks.
+#[cfg_attr(
+    not(test),
+    expect(clippy::missing_const_for_fn, reason = "counts only in tests")
+)]
+fn tick_take() {
+    #[cfg(test)]
+    TAKE_STEPS.set(TAKE_STEPS.get() + 1);
 }
 
 /// Counts `n` reads of the function's structure.
@@ -713,9 +759,6 @@ struct Event {
     block: usize,
     at: usize,
     effect: Effect,
-    /// A write whose path goes through a field of a class, from the local, its optional or a
-    /// struct path: into an object, which a borrow and its root name alike.
-    into_object: bool,
 }
 
 /// Calls `f` with each local `stmt` mentions, its effect and the place it is the root of. With
@@ -742,7 +785,9 @@ pub(super) fn statement<'a>(
                 );
             }
         }
-        Statement::Take { dest, place } => {
+        Statement::Take { dest, place }
+        | Statement::MoveOut { dest, place }
+        | Statement::Pop { dest, place } => {
             self::place(place, Effect::Write, lowered, f);
             f(*dest, Effect::Assign, None);
         }
@@ -791,7 +836,6 @@ fn borrowed_place(value: &Rvalue) -> Option<&Place> {
         | Rvalue::CopyStr(_)
         | Rvalue::Unwrap(_)
         | Rvalue::Call { .. }
-        | Rvalue::New { .. }
         | Rvalue::Struct { .. }
         | Rvalue::Variant { .. }
         | Rvalue::ArrayLit(_)
@@ -817,7 +861,6 @@ fn borrowed_place(value: &Rvalue) -> Option<&Place> {
         | Rvalue::Binary { .. }
         | Rvalue::Compare { .. }
         | Rvalue::Equal { .. }
-        | Rvalue::Is { .. }
         | Rvalue::Print { .. }
         | Rvalue::Dbg { .. } => None,
     }
@@ -868,12 +911,20 @@ fn rvalue<'a>(
                 }
             }
         }
-        // The receiver is read in place and stays with the caller; the others are consumed.
-        Rvalue::DynCall { args, .. } => {
+        // A `mut` receiver is consumed so `out 0` restores it; otherwise it is read in place.
+        Rvalue::DynCall { args, modes, .. } => {
             if let Some((receiver, rest)) = args.split_first() {
-                operand(receiver, lowered, f);
-                for op in rest {
-                    consumed(op, lowered, f);
+                if modes.first() == Some(&tir::DynArgMode::Mut) {
+                    consumed(receiver, lowered, f);
+                } else {
+                    operand(receiver, lowered, f);
+                }
+                for (op, mode) in rest.iter().zip(&modes[1..]) {
+                    if *mode == tir::DynArgMode::MoveOnlyRead {
+                        operand(op, lowered, f);
+                    } else {
+                        consumed(op, lowered, f);
+                    }
                 }
             }
         }
@@ -885,7 +936,7 @@ fn rvalue<'a>(
                 f(*token, Effect::Reuse, None);
             }
         }
-        Rvalue::New { args, .. } | Rvalue::Struct { args, .. } | Rvalue::ArrayLit(args) => {
+        Rvalue::Struct { args, .. } | Rvalue::ArrayLit(args) => {
             for op in args {
                 consumed(op, lowered, f);
             }
@@ -923,8 +974,7 @@ fn rvalue<'a>(
         }
         Rvalue::Binary { lhs, rhs, .. }
         | Rvalue::Compare { lhs, rhs, .. }
-        | Rvalue::Equal { lhs, rhs, .. }
-        | Rvalue::Is { lhs, rhs } => {
+        | Rvalue::Equal { lhs, rhs, .. } => {
             operand(lhs, lowered, f);
             operand(rhs, lowered, f);
         }
@@ -955,7 +1005,9 @@ pub(super) fn terminator<'a>(
         }
         Terminator::IfPresent { optional, .. } => f(*optional, Effect::Read, None),
         // A presence test reads in place too, and sets no state on either edge.
-        Terminator::SwitchTag { place, .. } | Terminator::TestPresent { place, .. } => {
+        Terminator::SwitchTag { place, .. }
+        | Terminator::TestPresent { place, .. }
+        | Terminator::TestPresentChain { place, .. } => {
             self::place(place, Effect::ReadInPlace, lowered, f);
         }
         Terminator::Goto(_) | Terminator::Return(None) | Terminator::Unreachable => {}
@@ -1050,26 +1102,43 @@ fn same_projections(a: &[Projection], b: &[Projection]) -> bool {
 /// Whether `stmt` cannot change whether the optionals of `write`'s path hold a value, so a chain
 /// of proofs runs through it. A `check` only panics. A `cover` writes only the coverage bitmap.
 /// A `make_unique` copies a shared block and changes no value; its own `Some`s have their own
-/// proofs. An assignment of a copy or a use changes only its own local. That local is neither the
-/// root of the path nor an index local of it.
-fn keeps_proofs(stmt: &Statement, write: &Place) -> bool {
+/// proofs. An assignment of a copy or a use changes only its own local, which is neither the root
+/// of the path nor an index local of it.
+fn keeps_proofs(stmt: &Statement, write: &Place, last: usize) -> bool {
     match stmt {
         Statement::Check(_) | Statement::MakeUnique { .. } | Statement::Cover(_) => true,
         Statement::Assign {
             dest: Some(dest),
-            value: Rvalue::Use(_) | Rvalue::Copy(_),
+            value:
+                Rvalue::Use(_)
+                | Rvalue::Copy(_)
+                | Rvalue::Binary { .. }
+                | Rvalue::Concat { .. }
+                | Rvalue::Trim(_),
         } => *dest != write.local && !indexed_by(write, *dest),
+        Statement::Take { dest, place } => {
+            *dest != write.local
+                && !indexed_by(write, *dest)
+                && (place.local != write.local
+                    || (place.projections.len() > last
+                        && same_projections(
+                            &place.projections[..=last],
+                            &write.projections[..=last],
+                        )))
+        }
         _ => false,
     }
 }
 
-/// Whether the `push` or `make_unique` of `write` at statement `at` of block `b` has a proof
-/// for each `Some` of its path. The last `Some` is proved by a test of its prefix on the one
-/// edge into the block, the one before it by a test on the one edge into that test's block, and
-/// so on. Each block between a proof and the write holds only statements that `keeps_proofs`
-/// names: a join, a call or any other statement may change an optional. A `make_unique` that
-/// matches the write up to its last `Some` stops the walk: it has its own proof of each of
-/// those `Some`s, and the walk has checked every statement after it.
+/// Whether the access to `write` at statement `at` of block `b` proves each `Some` of its path.
+/// Each level walks back over empty single-entry `TestPresent` blocks to the matching test.
+/// Intervening statements must satisfy `keeps_proofs`. A string `Release(old)` is also allowed
+/// when matched to an earlier `Take` from `write`. A `make_unique` matching `write` up to its
+/// last `Some` stops the walk, because it checks its own proof.
+#[expect(
+    clippy::too_many_lines,
+    reason = "backward proof walk keeps statement filtering and predecessor matching together"
+)]
 fn proves(
     function: &Function,
     entries: &[(usize, usize)],
@@ -1086,13 +1155,22 @@ fn proves(
         .rev()
         .filter(|&k| write.projections[k] == Projection::Some);
     let (mut block, mut end) = (b, at);
+    // A `Store` restoring a `Take` of the same local-rooted place is already proved.
+    // The intervening `Call` or `Out` cannot touch that local value.
+    if let Some(Statement::Store { place: stored, .. }) = function.blocks[b].stmts.get(at)
+        && restores_proved_take(function, b, at, stored)
+    {
+        return true;
+    }
     for k in levels {
         count(1);
+        let mut pending_takes: Vec<LocalId> = Vec::new();
         for stmt in function.blocks[block].stmts[..end].iter().rev() {
             count(1);
             match stmt {
                 Statement::MakeUnique { place, .. }
-                    if place.local == write.local
+                    if pending_takes.is_empty()
+                        && place.local == write.local
                         && place.projections.len() > last
                         && same_projections(
                             &place.projections[..=last],
@@ -1101,33 +1179,137 @@ fn proves(
                 {
                     return true;
                 }
-                stmt if keeps_proofs(stmt, write) => {}
+                Statement::Release(local)
+                    if function.locals[local.0].ty == Type::STRING
+                        && *local != write.local
+                        && !indexed_by(write, *local) =>
+                {
+                    pending_takes.push(*local);
+                }
+                Statement::Take { dest, place }
+                    if *dest != write.local
+                        && !indexed_by(write, *dest)
+                        && place.local == write.local
+                        && same_projections(&place.projections, &write.projections) =>
+                {
+                    if let Some(pos) = pending_takes.iter().position(|id| id == dest) {
+                        pending_takes.swap_remove(pos);
+                    }
+                }
+                stmt if keeps_proofs(stmt, write, last) => {}
                 _ => return false,
             }
         }
-        // The entry block is also entered from outside, so no edge proves anything there.
-        let (1, from) = entries[block] else {
-            return false;
-        };
-        let Terminator::TestPresent { place, some, .. } = &function.blocks[from].term else {
-            return false;
-        };
-        if block == 0
-            || some.0 != block
-            || place.local != write.local
-            || !same_projections(&place.projections, &write.projections[..k])
-        {
+        if !pending_takes.is_empty() {
             return false;
         }
-        (block, end) = (from, function.blocks[from].stmts.len());
+        loop {
+            // The entry block is also entered from outside, so no edge proves anything there.
+            if block == 0 {
+                return false;
+            }
+            let (1, from) = entries[block] else {
+                return false;
+            };
+            count(1);
+            match &function.blocks[from].term {
+                Terminator::TestPresentChain { place, some, .. }
+                    if some.0 == block
+                        && place.local == write.local
+                        && k <= place.projections.len()
+                        && same_projections(&place.projections[..k], &write.projections[..k])
+                        && (k == place.projections.len()
+                            || place.projections[k] == Projection::Some) =>
+                {
+                    return true;
+                }
+                Terminator::TestPresent { place, some, .. }
+                    if some.0 == block
+                        && place.local == write.local
+                        && same_projections(&place.projections, &write.projections[..k]) =>
+                {
+                    (block, end) = (from, function.blocks[from].stmts.len());
+                    break;
+                }
+                Terminator::TestPresent { some, .. }
+                | Terminator::TestPresentChain { some, .. }
+                    if function.blocks[from].stmts.is_empty() && some.0 == block =>
+                {
+                    block = from;
+                }
+                Terminator::Goto(_)
+                | Terminator::Branch { .. }
+                | Terminator::IfPresent { .. }
+                | Terminator::TestPresent { .. }
+                | Terminator::TestPresentChain { .. }
+                | Terminator::SwitchTag { .. }
+                | Terminator::SwitchValue { .. }
+                | Terminator::Return(_)
+                | Terminator::Panic { .. }
+                | Terminator::AssertPanic { .. }
+                | Terminator::Unreachable => return false,
+            }
+        }
     }
     true
 }
 
-/// Checks the proof of every `push` and `make_unique` through `Some` in the reachable blocks,
-/// and reports the first that has none. The walks cost the statements and the path lengths of
-/// the writes: a `make_unique` that matches a write up to its last `Some` stops the walk of
-/// that write.
+/// Whether a `Store` restores a `Take` of the same local-rooted place earlier in the block.
+/// Returns false when any intervening statement writes `stored.local` or its index locals.
+#[deny(clippy::wildcard_enum_match_arm)]
+fn restores_proved_take(function: &Function, block: usize, at: usize, stored: &Place) -> bool {
+    for stmt in function.blocks[block].stmts[..at].iter().rev() {
+        count(1);
+        match stmt {
+            Statement::Take { place, .. }
+                if place.local == stored.local
+                    && same_projections(&place.projections, &stored.projections) =>
+            {
+                return true;
+            }
+            Statement::Take { dest, place }
+            | Statement::MoveOut { dest, place }
+            | Statement::Pop { dest, place } => {
+                if *dest == stored.local
+                    || indexed_by(stored, *dest)
+                    || overlaps(stored, place.local, Some(place))
+                {
+                    return false;
+                }
+            }
+            Statement::Store { place, .. }
+            | Statement::Push { place, .. }
+            | Statement::MakeUnique { place, .. } => {
+                if overlaps(stored, place.local, Some(place)) {
+                    return false;
+                }
+            }
+            Statement::Assign { dest, .. } => {
+                if let Some(dest) = dest
+                    && (*dest == stored.local || indexed_by(stored, *dest))
+                {
+                    return false;
+                }
+            }
+            Statement::Release(local) => {
+                if *local == stored.local || indexed_by(stored, *local) {
+                    return false;
+                }
+            }
+            Statement::ScopeRelease(_) | Statement::Free(_) | Statement::TakeApart { .. } => {
+                return false;
+            }
+            Statement::Check(_)
+            | Statement::End(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => {}
+        }
+    }
+    false
+}
+
+/// Checks the proof of every `push`, `make_unique`, `store`, and `take` through `Some` in the
+/// reachable blocks, and reports the first that has none.
 fn proved(function: &Function, tree: &Tree) -> Result<(), Violation> {
     // The number of edges into each block, and the block the last one comes from.
     let mut entries = vec![(0, NONE); function.blocks.len()];
@@ -1143,7 +1325,16 @@ fn proved(function: &Function, tree: &Tree) -> Result<(), Violation> {
             continue;
         }
         for (at, stmt) in block.stmts.iter().enumerate() {
-            let (Statement::Push { place, .. } | Statement::MakeUnique { place, .. }) = stmt else {
+            let (Statement::Push { place, .. }
+            | Statement::Pop { place, .. }
+            | Statement::MakeUnique { place, .. }
+            | Statement::Store { place, .. }
+            | Statement::Take { place, .. }
+            | Statement::Assign {
+                value: Rvalue::Copy(place) | Rvalue::Use(Operand::Read(place)),
+                ..
+            }) = stmt
+            else {
                 continue;
             };
             if place.projections.contains(&Projection::Some)
@@ -1170,11 +1361,7 @@ fn mentions(function: &Function, tree: &Tree) -> Result<Vec<Vec<Event>>, Violati
             continue;
         }
         let mut found = None;
-        let mut note = |at: usize,
-                        local: LocalId,
-                        effect: Effect,
-                        into_object: bool,
-                        in_place: &mut Vec<LocalId>| {
+        let mut note = |at: usize, local: LocalId, effect: Effect, in_place: &mut Vec<LocalId>| {
             if !function.locals[local.0].counted {
                 return;
             }
@@ -1201,23 +1388,17 @@ fn mentions(function: &Function, tree: &Tree) -> Result<Vec<Vec<Event>>, Violati
                 block: b,
                 at,
                 effect,
-                into_object,
             });
         };
         for (at, stmt) in block.stmts.iter().enumerate() {
             in_place.clear();
-            statement(stmt, false, &mut |local, effect, place| {
-                let into_object = place.is_some_and(|place| {
-                    effect == Effect::Write
-                        && (place.projections.iter())
-                            .any(|projection| matches!(projection, Projection::Field { .. }))
-                });
-                note(at, local, effect, into_object, &mut in_place);
+            statement(stmt, false, &mut |local, effect, _| {
+                note(at, local, effect, &mut in_place);
             });
         }
         in_place.clear();
         terminator(&block.term, false, &mut |local, effect, _| {
-            note(block.stmts.len(), local, effect, false, &mut in_place);
+            note(block.stmts.len(), local, effect, &mut in_place);
         });
         if let Some(violation) = found {
             return Err(violation);
@@ -1230,50 +1411,98 @@ fn mentions(function: &Function, tree: &Tree) -> Result<Vec<Vec<Event>>, Violati
 /// place. A store of a counted value needs its place taken, and a read of a taken place, a
 /// second `take` of it, a change to a local its indexes read, or the end of the block while
 /// it is taken is an error. The last keeps the store's place the one the `take` addressed.
-fn takes(function: &Function, tree: &Tree) -> Result<(), Violation> {
+fn takes(function: &Function, graph: &Graph, tree: &Tree) -> Result<(), Violation> {
     for (b, block) in function.blocks.iter().enumerate() {
         if !tree.reachable(b) {
             continue;
         }
-        let mut taken: Vec<&Place> = Vec::new();
+        let mut state = BlockTakes {
+            by_root: FxHashMap::default(),
+            index_users: FxHashMap::default(),
+            guard: None,
+            killed_before: None,
+            and_killed: false,
+        };
         let mut found = None;
-        let mut check =
-            |taken: &[&Place], local: LocalId, at: Option<&Place>, own: bool, changes| {
-                if found.is_none()
-                    && taken.iter().any(|t| {
-                        (!own && overlaps(t, local, at)) || (changes && indexed_by(t, local))
+        for (stmt_idx, stmt) in block.stmts.iter().enumerate() {
+            let (store_target, take_target) = match stmt {
+                Statement::Store { place, .. } => (Some(place), None),
+                Statement::Take { place, .. } => (None, Some(place)),
+                Statement::Assign { .. }
+                | Statement::Release(_)
+                | Statement::ScopeRelease(_)
+                | Statement::MakeUnique { .. }
+                | Statement::Check(_)
+                | Statement::End(_)
+                | Statement::TakeApart { .. }
+                | Statement::Push { .. }
+                | Statement::Pop { .. }
+                | Statement::MoveOut { .. }
+                | Statement::Free(_)
+                | Statement::RecordAssert
+                | Statement::Cover(_) => (None, None),
+            };
+            statement(stmt, false, &mut |local, effect, at| {
+                let own = at
+                    .zip(store_target)
+                    .is_some_and(|(at, target)| std::ptr::eq(at, target));
+                let is_take = at
+                    .zip(take_target)
+                    .is_some_and(|(at, target)| std::ptr::eq(at, target));
+                if found.is_none() {
+                    if !own
+                        && state.conflicts(
+                            function,
+                            graph,
+                            (b, block, stmt_idx),
+                            (local, at, is_take),
+                        )
+                    {
+                        found = Some(local);
+                    }
+                    if found.is_none() && (own || effect.kills()) {
+                        tick_take();
+                        if state.index_users.get(&local).copied().unwrap_or(0) > 0 {
+                            found = Some(local);
+                        }
+                    }
+                }
+            });
+            state.note_stmt(stmt);
+            if let Statement::Store { place, value } = stmt {
+                let closed = state.by_root.get_mut(&place.local).and_then(|open| {
+                    let i = open.iter().position(|t| *t == place)?;
+                    Some(open.swap_remove(i))
+                });
+                if let Some(closed) = closed {
+                    if state.by_root.get(&place.local).is_some_and(Vec::is_empty) {
+                        state.by_root.remove(&place.local);
+                    }
+                    update_index_users(&mut state.index_users, closed, false);
+                } else if counted_value(function, value)
+                    || overlapping(state.by_root.get(&place.local).map(Vec::as_slice), place)
+                {
+                    found = found.or(Some(place.local));
+                }
+            } else if let Statement::Take { place, .. } = stmt {
+                state.by_root.entry(place.local).or_default().push(place);
+                update_index_users(&mut state.index_users, place, true);
+            }
+        }
+        terminator(&block.term, false, &mut |local, _, at| {
+            if found.is_none() {
+                tick_take();
+                if let Some(open) = state.by_root.get(&local)
+                    && open.iter().any(|t| {
+                        tick_take();
+                        overlaps(t, local, at)
                     })
                 {
                     found = Some(local);
                 }
-            };
-        for stmt in &block.stmts {
-            // A store's own place is its target, not a read.
-            let target = if let Statement::Store { place, .. } = stmt {
-                Some(place)
-            } else {
-                None
-            };
-            statement(stmt, false, &mut |local, effect, at| {
-                let own = at
-                    .zip(target)
-                    .is_some_and(|(at, target)| std::ptr::eq(at, target));
-                check(&taken, local, at, own, own || effect.kills());
-            });
-            if let Statement::Store { place, value } = stmt {
-                if let Some(i) = taken.iter().position(|t| *t == place) {
-                    taken.swap_remove(i);
-                } else if counted_value(function, value) || overlapping(&taken, place) {
-                    check(&[place], place.local, None, false, false);
-                }
-            } else if let Statement::Take { place, .. } = stmt {
-                taken.push(place);
             }
-        }
-        terminator(&block.term, false, &mut |local, _, at| {
-            check(&taken, local, at, false, false);
         });
-        if let Some(local) = found.or_else(|| taken.first().map(|t| t.local)) {
+        if let Some(local) = found.or_else(|| state.by_root.keys().copied().min_by_key(|id| id.0)) {
             return Err(Violation {
                 block: BlockId(b),
                 local,
@@ -1282,6 +1511,469 @@ fn takes(function: &Function, tree: &Tree) -> Result<(), Violation> {
         }
     }
     Ok(())
+}
+
+/// Per-block tracking state for Rule 6's open takes and lazy branch guard.
+struct BlockTakes<'a> {
+    by_root: FxHashMap<LocalId, Vec<&'a Place>>,
+    index_users: FxHashMap<LocalId, usize>,
+    guard: Option<TakeGuard>,
+    killed_before: Option<FxHashSet<LocalId>>,
+    and_killed: bool,
+}
+
+impl BlockTakes<'_> {
+    fn note_stmt(&mut self, stmt: &Statement) {
+        if let Some(killed) = self.killed_before.as_mut() {
+            let guard = self.guard.as_ref();
+            statement(stmt, false, &mut |local, effect, _| {
+                if effect.kills() || effect == Effect::Write {
+                    killed.insert(local);
+                    if guard.is_some_and(|g| g.and_locals.contains(&local)) {
+                        self.and_killed = true;
+                    }
+                }
+            });
+        }
+    }
+
+    /// Checks whether a mention of `(local, at)` conflicts with an open take on `local`.
+    fn conflicts(
+        &mut self,
+        function: &Function,
+        graph: &Graph,
+        (block_idx, block, stmt_idx): (usize, &super::Block, usize),
+        (local, at, is_take): (LocalId, Option<&Place>, bool),
+    ) -> bool {
+        tick_take();
+        let Some(open) = self.by_root.get(&local) else {
+            return false;
+        };
+        open.iter().any(|taken| {
+            tick_take();
+            if !overlaps(taken, local, at) {
+                return false;
+            }
+            if !is_take {
+                return true;
+            }
+            let Some(place) = at else {
+                return true;
+            };
+            let guard = self
+                .guard
+                .get_or_insert_with(|| TakeGuard::parse(function, graph, block_idx));
+            if guard.is_empty() {
+                return true;
+            }
+            if self.killed_before.is_none() {
+                let mut set = FxHashSet::default();
+                for prev in &block.stmts[..stmt_idx] {
+                    statement(prev, false, &mut |killed_local, eff, _| {
+                        if eff.kills() || eff == Effect::Write {
+                            set.insert(killed_local);
+                            if guard.and_locals.contains(&killed_local) {
+                                self.and_killed = true;
+                            }
+                        }
+                    });
+                }
+                self.killed_before = Some(set);
+            }
+            if self.and_killed {
+                return true;
+            }
+            let killed = self
+                .killed_before
+                .as_ref()
+                .expect("`killed_before` should be initialized before checking a guard");
+            !guard.separates(taken, place, killed)
+        })
+    }
+}
+
+/// An index operand that Rule 6 can compare: a whole local or an integer constant.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum IndexAtom {
+    Local(LocalId),
+    Const(i64),
+}
+
+impl Ord for IndexAtom {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (*self, *other) {
+            (Self::Local(lhs), Self::Local(rhs)) => lhs.0.cmp(&rhs.0),
+            (Self::Const(lhs), Self::Const(rhs)) => lhs.cmp(&rhs),
+            (Self::Local(_), Self::Const(_)) => std::cmp::Ordering::Less,
+            (Self::Const(_), Self::Local(_)) => std::cmp::Ordering::Greater,
+        }
+    }
+}
+
+impl PartialOrd for IndexAtom {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn canonical_pair(lhs: IndexAtom, rhs: IndexAtom) -> (IndexAtom, IndexAtom) {
+    if lhs <= rhs { (lhs, rhs) } else { (rhs, lhs) }
+}
+
+fn index_atom(op: &Operand) -> Option<IndexAtom> {
+    match op {
+        Operand::Const(Const::Int(n, _)) => Some(IndexAtom::Const(*n)),
+        Operand::Read(place) if place.projections.is_empty() => Some(IndexAtom::Local(place.local)),
+        _ => None,
+    }
+}
+
+/// The inequality clauses proven by the single predecessor's `Branch` into a block.
+///
+/// A multi-pair `Or` clause must match the full set of differing index steps between the two
+/// places, while a single-pair clause matches any step.
+struct TakeGuard {
+    by_exact: FxHashSet<Vec<(IndexAtom, IndexAtom)>>,
+    by_single: FxHashSet<(IndexAtom, IndexAtom)>,
+    and_locals: FxHashSet<LocalId>,
+}
+
+impl TakeGuard {
+    fn is_empty(&self) -> bool {
+        self.by_exact.is_empty() && self.by_single.is_empty()
+    }
+
+    fn parse(function: &Function, graph: &Graph, block_idx: usize) -> Self {
+        let empty = Self {
+            by_exact: FxHashSet::default(),
+            by_single: FxHashSet::default(),
+            and_locals: FxHashSet::default(),
+        };
+        // Walk back past empty single-entry `TestPresent` blocks (from `rewalk_optional_place`)
+        // so a `Branch` guard emitted before step 3 stays visible to Rule 6.
+        let mut cur = block_idx;
+        let (pred, cond_place) = loop {
+            if cur == 0 {
+                return empty;
+            }
+            let [p] = graph.preds(cur) else {
+                return empty;
+            };
+            let p_block = &function.blocks[*p];
+            match &p_block.term {
+                Terminator::TestPresent { some, .. }
+                | Terminator::TestPresentChain { some, .. }
+                    if p_block.stmts.is_empty() && some.0 == cur =>
+                {
+                    cur = *p;
+                }
+                Terminator::Branch {
+                    cond: Operand::Read(cond_place),
+                    then,
+                    else_,
+                } if cond_place.projections.is_empty() && then.0 == cur && else_.0 != cur => {
+                    break (*p, cond_place);
+                }
+                Terminator::Goto(_)
+                | Terminator::Branch { .. }
+                | Terminator::IfPresent { .. }
+                | Terminator::TestPresent { .. }
+                | Terminator::TestPresentChain { .. }
+                | Terminator::SwitchTag { .. }
+                | Terminator::SwitchValue { .. }
+                | Terminator::Return(_)
+                | Terminator::Panic { .. }
+                | Terminator::AssertPanic { .. }
+                | Terminator::Unreachable => return empty,
+            }
+        };
+        let pred_block = &function.blocks[pred];
+        let mut last_write: FxHashMap<LocalId, usize> = FxHashMap::default();
+        let mut last_assign: FxHashMap<LocalId, usize> = FxHashMap::default();
+        for (idx, stmt) in pred_block.stmts.iter().enumerate() {
+            tick_take();
+            statement(stmt, false, &mut |local, effect, _| {
+                if effect.kills() || effect == Effect::Write {
+                    last_write.insert(local, idx);
+                }
+            });
+            if let Statement::Assign {
+                dest: Some(dest), ..
+            } = stmt
+            {
+                last_assign.insert(*dest, idx);
+            }
+        }
+        let mut parser = GuardParser {
+            stmts: &pred_block.stmts,
+            last_write: &last_write,
+            last_assign: &last_assign,
+            and_locals: FxHashSet::default(),
+            seen_and: FxHashSet::default(),
+            clause_roots: Vec::new(),
+            visited_or: FxHashSet::default(),
+            bad_or: FxHashSet::default(),
+            by_exact: FxHashSet::default(),
+            by_single: FxHashSet::default(),
+        };
+        parser.collect_and(cond_place.local, pred_block.stmts.len());
+        parser.parse_clauses();
+        Self {
+            by_exact: parser.by_exact,
+            by_single: parser.by_single,
+            and_locals: parser.and_locals,
+        }
+    }
+
+    fn separates(&self, first: &Place, second: &Place, killed_before: &FxHashSet<LocalId>) -> bool {
+        let mut step_pairs = Vec::new();
+        for pair in first.projections.iter().zip(&second.projections) {
+            tick_take();
+            if let (Projection::Index { index: ia, .. }, Projection::Index { index: ib, .. }) = pair
+                && let (Some(xa), Some(xb)) = (index_atom(ia), index_atom(ib))
+                && xa != xb
+            {
+                let killed = |atom| matches!(atom, IndexAtom::Local(local) if killed_before.contains(&local));
+                if killed(xa) || killed(xb) {
+                    continue;
+                }
+                step_pairs.push(canonical_pair(xa, xb));
+            }
+        }
+        if step_pairs.is_empty() {
+            return false;
+        }
+        step_pairs.sort_unstable();
+        step_pairs.dedup();
+        if step_pairs.len() > 1 {
+            tick_take();
+            if self.by_exact.contains(&step_pairs) {
+                return true;
+            }
+        }
+        step_pairs.iter().any(|key| {
+            tick_take();
+            self.by_single.contains(key)
+        })
+    }
+}
+
+struct GuardParser<'a> {
+    stmts: &'a [Statement],
+    last_write: &'a FxHashMap<LocalId, usize>,
+    last_assign: &'a FxHashMap<LocalId, usize>,
+    and_locals: FxHashSet<LocalId>,
+    seen_and: FxHashSet<usize>,
+    clause_roots: Vec<(LocalId, usize)>,
+    visited_or: FxHashSet<usize>,
+    bad_or: FxHashSet<usize>,
+    by_exact: FxHashSet<Vec<(IndexAtom, IndexAtom)>>,
+    by_single: FxHashSet<(IndexAtom, IndexAtom)>,
+}
+
+impl<'a> GuardParser<'a> {
+    /// Returns `local`'s last assignment strictly before `before` when no later write or kill
+    /// touches `local`.
+    fn last_unmodified_assign(&self, local: LocalId, before: usize) -> Option<(usize, &'a Rvalue)> {
+        let &pos = self.last_assign.get(&local)?;
+        if pos >= before {
+            return None;
+        }
+        if self
+            .last_write
+            .get(&local)
+            .is_some_and(|&write| write > pos)
+        {
+            return None;
+        }
+        let Statement::Assign { value, .. } = &self.stmts[pos] else {
+            return None;
+        };
+        Some((pos, value))
+    }
+
+    fn collect_and(&mut self, local: LocalId, before: usize) {
+        tick_take();
+        let Some((pos, value)) = self.last_unmodified_assign(local, before) else {
+            return;
+        };
+        if !self.seen_and.insert(pos) {
+            return;
+        }
+        if let Rvalue::Binary {
+            op: BinaryOp::And,
+            lhs,
+            rhs,
+            ..
+        } = value
+        {
+            self.and_locals.insert(local);
+            if let Some(lhs) = whole_local(lhs) {
+                self.collect_and(lhs, pos);
+            }
+            if let Some(rhs) = whole_local(rhs) {
+                self.collect_and(rhs, pos);
+            }
+        } else {
+            self.clause_roots.push((local, pos));
+        }
+    }
+
+    fn parse_clauses(&mut self) {
+        let roots = std::mem::take(&mut self.clause_roots);
+        for (_, pos) in roots {
+            let Statement::Assign { value, .. } = &self.stmts[pos] else {
+                continue;
+            };
+            let mut pairs = Vec::new();
+            let mut seen_or = FxHashSet::default();
+            if self.collect_or(pos, pos, value, &mut seen_or, &mut pairs) && !pairs.is_empty() {
+                pairs.sort_unstable();
+                pairs.dedup();
+                tick_take();
+                if let [only] = pairs.as_slice() {
+                    self.by_single.insert(*only);
+                } else {
+                    self.by_exact.insert(pairs);
+                }
+            }
+        }
+    }
+
+    fn collect_or(
+        &mut self,
+        root_pos: usize,
+        pos: usize,
+        value: &'a Rvalue,
+        seen_or: &mut FxHashSet<usize>,
+        pairs: &mut Vec<(IndexAtom, IndexAtom)>,
+    ) -> bool {
+        tick_take();
+        // Skip `Or` children that are already collected as stronger `And` clauses.
+        // Reject cross-clause shared `Or` nodes so the walk stays linear in the block size.
+        if (pos != root_pos && self.seen_and.contains(&pos)) || self.bad_or.contains(&pos) {
+            return false;
+        }
+        if !seen_or.insert(pos) {
+            return true;
+        }
+        if matches!(
+            value,
+            Rvalue::Binary {
+                op: BinaryOp::Or,
+                ..
+            }
+        ) && !self.visited_or.insert(pos)
+        {
+            return false;
+        }
+        let ok = match value {
+            Rvalue::Binary {
+                op: BinaryOp::Or,
+                lhs,
+                rhs,
+                ..
+            } => {
+                let (Some(lhs), Some(rhs)) = (whole_local(lhs), whole_local(rhs)) else {
+                    return self.mark_bad_or(pos);
+                };
+                let Some((lpos, lval)) = self.last_unmodified_assign(lhs, pos) else {
+                    return self.mark_bad_or(pos);
+                };
+                if !self.collect_or(root_pos, lpos, lval, seen_or, pairs) {
+                    return self.mark_bad_or(pos);
+                }
+                let Some((rpos, rval)) = self.last_unmodified_assign(rhs, pos) else {
+                    return self.mark_bad_or(pos);
+                };
+                self.collect_or(root_pos, rpos, rval, seen_or, pairs)
+            }
+            Rvalue::Equal {
+                negated: true,
+                lhs,
+                rhs,
+                calls: false,
+                none: None,
+            } => {
+                let (Some(xa), Some(xb)) = (index_atom(lhs), index_atom(rhs)) else {
+                    return self.mark_bad_or(pos);
+                };
+                if xa == xb {
+                    return self.mark_bad_or(pos);
+                }
+                for atom in [xa, xb] {
+                    if let IndexAtom::Local(id) = atom {
+                        // Reject self-clobbering comparisons such as `i = (i != j)`.
+                        if self.last_write.get(&id).is_some_and(|&write| write >= pos) {
+                            return self.mark_bad_or(pos);
+                        }
+                    }
+                }
+                pairs.push(canonical_pair(xa, xb));
+                true
+            }
+            _ => false,
+        };
+        if !ok {
+            self.bad_or.insert(pos);
+        }
+        ok
+    }
+
+    fn mark_bad_or(&mut self, pos: usize) -> bool {
+        self.bad_or.insert(pos);
+        false
+    }
+}
+
+fn whole_local(op: &Operand) -> Option<LocalId> {
+    match op {
+        Operand::Read(place) if place.projections.is_empty() => Some(place.local),
+        _ => None,
+    }
+}
+
+/// Whether an index of `t` reads `local`.
+fn indexed_by(t: &Place, local: LocalId) -> bool {
+    let mut found = false;
+    for_each_index_local(t, |read| found |= read == local);
+    found
+}
+
+/// Counts or removes each local that an index of `place` reads.
+fn update_index_users(index_users: &mut FxHashMap<LocalId, usize>, place: &Place, add: bool) {
+    for_each_index_local(place, |read| {
+        if add {
+            *index_users.entry(read).or_default() += 1;
+        } else if let Some(count) = index_users.get_mut(&read) {
+            *count -= 1;
+            if *count == 0 {
+                index_users.remove(&read);
+            }
+        }
+    });
+}
+
+/// Calls `f` for each local read by an index projection of `place`.
+fn for_each_index_local(place: &Place, mut f: impl FnMut(LocalId)) {
+    for projection in &place.projections {
+        match projection {
+            Projection::Index { index, .. } => operand(index, false, &mut |read, _, _| f(read)),
+            Projection::Payload { .. }
+            | Projection::Some
+            | Projection::StructField { .. }
+            | Projection::Box => {}
+        }
+    }
+}
+
+fn overlapping(taken: Option<&[&Place]>, place: &Place) -> bool {
+    taken.is_some_and(|open| {
+        open.iter().any(|t| {
+            tick_take();
+            overlaps(t, place.local, Some(place))
+        })
+    })
 }
 
 /// Whether a store of `value` moves a counted reference into its place.
@@ -1296,39 +1988,26 @@ pub(super) fn counted_value(function: &Function, value: &Operand) -> bool {
     }
 }
 
-/// Whether an index of `t` reads `local`.
-fn indexed_by(t: &Place, local: LocalId) -> bool {
-    let mut found = false;
-    for projection in &t.projections {
-        match projection {
-            Projection::Index { index, .. } => operand(index, false, &mut |read, _, _| {
-                found |= read == local;
-            }),
-            Projection::Field { .. }
-            | Projection::Payload { .. }
-            | Projection::Some
-            | Projection::StructField { .. }
-            | Projection::Box => {}
-        }
-    }
-    found
-}
-
-fn overlapping(taken: &[&Place], place: &Place) -> bool {
-    taken.iter().any(|t| overlaps(t, place.local, Some(place)))
-}
-
 /// Whether a mention of `local`, through `place` or whole, may touch the taken place `t`:
-/// the same root, and one path a prefix of the other. Any two indexes may be equal.
-fn overlaps(t: &Place, local: LocalId, place: Option<&Place>) -> bool {
-    t.local == local
+/// the same root, and one path a prefix of the other. Two different constant indexes are apart;
+/// any other two indexes may be equal.
+fn overlaps(taken: &Place, local: LocalId, place: Option<&Place>) -> bool {
+    taken.local == local
         && place.is_none_or(|place| {
-            t.projections
+            taken
+                .projections
                 .iter()
                 .zip(&place.projections)
                 .all(|pair| match pair {
-                    (Projection::Index { .. }, Projection::Index { .. }) => true,
-                    (a, b) => a == b,
+                    (
+                        Projection::Index { index: lhs_idx, .. },
+                        Projection::Index { index: rhs_idx, .. },
+                    ) => !matches!(
+                        (index_atom(lhs_idx), index_atom(rhs_idx)),
+                        (Some(IndexAtom::Const(lhs_val)), Some(IndexAtom::Const(rhs_val)))
+                            if lhs_val != rhs_val
+                    ),
+                    (lhs, rhs) => lhs == rhs,
                 })
         })
 }
@@ -2230,7 +2909,7 @@ impl Region<'_> {
         if states & bad != 0 {
             return Err(self.violation(block, rule));
         }
-        if effect == Effect::Write && states & BORROWED != 0 && !event.into_object {
+        if effect == Effect::Write && states & BORROWED != 0 {
             return Err(self.violation(block, Rule::WriteBorrowed));
         }
         Ok(after)

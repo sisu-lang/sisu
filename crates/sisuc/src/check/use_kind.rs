@@ -38,7 +38,7 @@ impl Use {
     /// The use of the root name of a place that `change` writes or passes.
     pub(super) fn of_change(change: Change) -> Self {
         match change {
-            Change::Assign | Change::Element | Change::Push | Change::Field => Self::Write,
+            Change::Assign | Change::Element | Change::Push(..) | Change::Field => Self::Write,
             Change::MutArg => Self::MutArgument,
             Change::Receiver(..) => Self::Receiver,
         }
@@ -59,7 +59,8 @@ impl Checker<'_> {
     /// The use of the root name of the base of a field or an index: the use of the place that
     /// the chain writes or passes, at any depth, else `Receiver`.
     pub(super) fn chain_use(&self) -> Use {
-        (self.body.write_chain).map_or(Use::Receiver, |(_, change)| Use::of_change(change))
+        (self.body.hints.flags.write_chain)
+            .map_or(Use::Receiver, |(_, change)| Use::of_change(change))
     }
 }
 
@@ -76,7 +77,7 @@ mod tests {
         let table = [
             (Change::Assign, Use::Write),
             (Change::Element, Use::Write),
-            (Change::Push, Use::Write),
+            (Change::Push(None), Use::Write),
             (Change::Field, Use::Write),
             (Change::MutArg, Use::MutArgument),
             (Change::Receiver(method, false), Use::Receiver),

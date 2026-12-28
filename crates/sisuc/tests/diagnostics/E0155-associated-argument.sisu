@@ -7,7 +7,7 @@ interface Convert<T> {
     fn convert(self) -> T
 }
 
-class Peek<S> {
+struct Peek<S> {
     inner: S
 }
 

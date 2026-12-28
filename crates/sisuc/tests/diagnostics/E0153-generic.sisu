@@ -2,7 +2,7 @@ interface Named {
     fn name(self) -> string
 }
 
-class Stack<T> {
+struct Stack<T> {
     items: [T]
 }
 

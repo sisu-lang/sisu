@@ -79,11 +79,6 @@ const CASES: &[(&str, &str, &[&[&str]])] = &[
         &[&[]],
     ),
     (
-        "field_store",
-        "class K {\n    mut xs: [i64]\n}\nfn f(xs: [i64], keep: K) -> [i64] {\n    let mut a = xs\n    for j in 0..3 {\n        keep.xs = a\n        a[j] = j\n    }\n    a\n}",
-        &[&[]],
-    ),
-    (
         "let_copy",
         "fn f(xs: [i64]) -> [i64] {\n    let mut a = xs\n    for j in 0..3 {\n        let b = a\n        a[j] = b[0]\n    }\n    a\n}",
         &[&[]],
@@ -141,11 +136,6 @@ const CASES: &[(&str, &str, &[&[&str]])] = &[
         &[&["a"]],
     ),
     (
-        "field_root",
-        "class O {\n    mut xs: [i64]\n}\nfn f(o: O) {\n    for j in 0..3 {\n        o.xs[j] = 1\n    }\n}",
-        &[&[]],
-    ),
-    (
         "outer_barred_inner_hoists",
         OUTER_BARRED_INNER_HOISTS,
         &[&[], &["a"]],
@@ -184,8 +174,8 @@ const CASES: &[(&str, &str, &[&[&str]])] = &[
     // in each loop.
     (
         "inside_other_kinds",
-        "class E {}\nfn e(xs: [i64]) -> E {\n    E()\n}\nfn g(xs: [i64]) -> i64 {\n    xs[0]\n}\nfn s(xs: [i64]) -> string {\n    \"x\"\n}\nfn f(xs: [i64]) -> [i64] {\n    let mut a = xs\n    let o = E()\n    for j in 0..3 {\n        a[j] = -g(a)\n    }\n    for j in 0..3 {\n        if j == 9 {\n            panic(s(a))\n        }\n        a[j] = 0\n    }\n    for j in 0..3 {\n        a[j] = s(a).chars().len()\n    }\n    for j in 0..3 {\n        a[j] = s(a).bytes().len()\n    }\n    for j in 0..3 {\n        a[j] = string(s(a).chars()).len()\n    }\n    for j in 0..3 {\n        if e(a) is o {\n            a[j] = 0\n        }\n    }\n    for j in 0..3 {\n        if a.contains(j) {\n            a[j] = 0\n        }\n    }\n    a\n}",
-        &[&[], &[], &[], &[], &[], &[], &[]],
+        "fn g(xs: [i64]) -> i64 {\n    xs[0]\n}\nfn s(xs: [i64]) -> string {\n    \"x\"\n}\nfn f(xs: [i64]) -> [i64] {\n    let mut a = xs\n    for j in 0..3 {\n        a[j] = -g(a)\n    }\n    for j in 0..3 {\n        if j == 9 {\n            panic(s(a))\n        }\n        a[j] = 0\n    }\n    for j in 0..3 {\n        a[j] = s(a).chars().len()\n    }\n    for j in 0..3 {\n        a[j] = s(a).bytes().len()\n    }\n    for j in 0..3 {\n        a[j] = string(s(a).chars()).len()\n    }\n    for j in 0..3 {\n        if a.contains(j) {\n            a[j] = 0\n        }\n    }\n    a\n}",
+        &[&[], &[], &[], &[], &[], &[]],
     ),
     // Review Focus 5: a borrowed read never bars, so a loop whose only read of `a` is a B6
     // borrow hoists it.

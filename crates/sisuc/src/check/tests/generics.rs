@@ -8,8 +8,8 @@ use crate::check::infer::{DROP_HELD_STEPS, MASK_PLACE_ASSOC_STEPS};
 use crate::check::join::{PUT_BACK_STEPS, VALUE_STEPS};
 use crate::mir::tests::assert_near_linear_at;
 
-/// The classes the rows name, and an empty `main`, after the line a row tests.
-const DECLS: &str = "class Cell<T> {\n    value: T\n    next: Cell<T>?\n}\nclass Stack<T> {\n    mut top: Cell<T>?\n}\nclass Point {\n    x: i64\n}\nfn main() {}";
+/// The structs the rows name, and an empty `main`, after the line a row tests.
+const DECLS: &str = "struct Cell<T> {\n    value: T\n    next: Cell<T>?\n}\nstruct Stack<T> {\n    top: Cell<T>?\n}\nstruct Point {\n    x: i64\n}\nfn main() {}";
 
 /// `line` on line 1, then `DECLS`.
 pub(super) fn with_decls(line: &str) -> String {
@@ -28,20 +28,20 @@ fn generic_declarations_should_check_clean() {
         "fn none<T>(x: T?) -> bool { x == Option<T>.None }",
         "fn none<T>(x: T?) -> bool { Option<T>.None != x }",
         // Only `Option.Some` is `Some`: a method of that name gives its own type.
-        "class C {\n    n: i64\n    fn Some(self, _x: i64?) -> i64 { self.n }\n}\nfn f(c: C) -> i64 {\n    let r = id(c.Some(None))\n    r\n}\nfn id<T>(x: T) -> T { x }",
+        "struct C {\n    n: i64\n    fn Some(self, _x: i64?) -> i64 { self.n }\n}\nfn f(c: C) -> i64 {\n    let r = id(c.Some(None))\n    r\n}\nfn id<T>(x: T) -> T { x }",
         "enum Wrap<T> { W(T) }",
-        "class Queue<T> {\n    mut front: Cell<T>?\n    fn peek(self) -> Cell<T>? { self.front }\n    fn empty(self) -> bool { self.front == None }\n}",
+        "struct Queue<T> {\n    front: Cell<T>?\n    fn peek(self) -> Cell<T>? { self.front }\n    fn empty(self) -> bool { self.front == None }\n}",
         "enum Tree<T> {\n    Leaf\n    Node(Tree<T>, T, Tree<T>)\n}",
-        "class Holder<T> {\n    value: T\n    fn get(self) -> T { self.value }\n    fn pair<U>(self, u: U) -> [U] { [u] }\n}",
+        "struct Holder<T> {\n    value: T\n    fn get(self) -> T { self.value }\n    fn pair<U>(self, u: U) -> [U] { [u] }\n}",
         "fn id<Point>(x: Point) -> Point { x }",
         "fn f(s: Stack<i64>, t: [Stack<[i64]>]) {}",
         "fn f(s: Stack<[i64?]>) {}",
         "fn f(s: Stack<i64>) -> Cell<i64>? { s.top }",
         // A field is assigned the type the receiver's arguments make it, as it is read.
-        "class Box<T> {\n    mut v: T\n}\nfn f<U>(b: Box<U>, u: U) { b.v = u }",
-        "class Box<T> {\n    mut v: T\n}\nfn f(b: Box<i64>) { b.v = 1 }",
-        "class Box<T> {\n    mut v: T\n}\nfn f(b: Box<i64>) { b.v += 1 }",
-        "class Box<T> {\n    mut v: T\n}\nfn f(b: Box<[i64]>) { b.v[0] += 1 }",
+        "struct Box<T> {\n    v: T\n}\nfn f<U>(mut b: Box<U>, u: U) { b.v = u }",
+        "struct Box<T> {\n    v: T\n}\nfn f(mut b: Box<i64>) { b.v = 1 }",
+        "struct Box<T> {\n    v: T\n}\nfn f(mut b: Box<i64>) { b.v += 1 }",
+        "struct Box<T> {\n    v: T\n}\nfn f(mut b: Box<[i64]>) { b.v[0] += 1 }",
         "fn f<T>(n: i64) -> [T?] { [None; n] }",
         "fn g<T>(xs: [T]) -> [[T]] { [xs; 2] }",
         "fn g(a: i64, b: i64, c: i64, d: i64) { f((a < b), c > (d)) }\nfn f(x: bool, y: bool) {}",
@@ -57,7 +57,7 @@ fn generic_declarations_should_check_clean() {
 fn type_parameter_lists_should_check_clean_over_many_lines() {
     for src in [
         "fn f<\n    T\n>(x: T) -> T {\n    x\n}",
-        "class C<\n    T,\n    U\n> {\n    a: T\n    b: U\n}",
+        "struct C<\n    T,\n    U\n> {\n    a: T\n    b: U\n}",
         "enum E<\n    T\n> {\n    A(T)\n}",
     ] {
         clean(&with_decls(src));
@@ -69,11 +69,11 @@ fn type_parameter_lists_should_check_clean_over_many_lines() {
 fn type_parameters_should_reach_tir() {
     contains(
         &with_decls(
-            "class Holder<T> {\n    value: T\n    fn pair<U>(self, u: U) -> [U] { [u] }\n}\nenum Opt<T> {\n    No\n    Yes(T)\n    fn pick<U>(self, u: U) -> U { u }\n}",
+            "struct Holder<T> {\n    value: T\n    fn pair<U>(self, u: U) -> [U] { [u] }\n}\nenum Opt<T> {\n    No\n    Yes(T)\n    fn pick<U>(self, u: U) -> U { u }\n}",
         ),
         &[
-            "(class Holder<T> (value T))",
-            "(class Stack<T> (mut top Cell<T>?))",
+            "(struct Holder (value T))",
+            "(struct Stack (top Cell<T>?))",
             "(enum Opt<T> No (Yes T))",
             "(fn Holder<T>.pair<U> ((self#0 Holder<T>) (u#1 U)) [U] ",
             "(fn Opt<T>.pick<U> ((self#0 Opt<T>) (u#1 U)) U ",
@@ -108,11 +108,11 @@ fn type_arguments_that_do_not_fit_a_type_should_be_reported() {
         ("fn f(s: Stack<Zz>) {}", vec![(Code::UnknownType, (1, 15))]),
         ("fn f(w: Wrap) {}\nenum Wrap<T> { W(T) }", arguments((1, 9))),
         (
-            "fn f(p: Pair<i64>) {}\nclass Pair<A, B> { a: A }",
+            "fn f(p: Pair<i64>) {}\nstruct Pair<A, B> { a: A }",
             arguments((1, 13)),
         ),
         (
-            "fn f(p: Pair) {}\nclass Pair<A, B> { a: A }",
+            "fn f(p: Pair) {}\nstruct Pair<A, B> { a: A }",
             arguments((1, 9)),
         ),
     ] {
@@ -211,15 +211,15 @@ fn type_arguments_on_a_value_should_report_only_the_value() {
 
 /// A pattern's qualifier that names a type other than an enum fits no enum.
 #[test]
-fn a_class_qualifier_should_fit_no_enum() {
+fn a_struct_qualifier_should_fit_no_enum() {
     codes(
-        "class K {\n    x: i64\n}\nenum E { A }\nfn f(e: E) -> i64 {\n    match e {\n        K.A => 1\n        _ => 0\n    }\n}\nfn main() {}",
+        "struct K {\n    x: i64\n}\nenum E { A }\nfn f(e: E) -> i64 {\n    match e {\n        K.A => 1\n        _ => 0\n    }\n}\nfn main() {}",
         &[(Code::Mismatch, (7, 9))],
     );
 }
 
 /// The declarations the misread-comparison tests call.
-const MISREAD_DECLS: &str = "enum E { A(bool, bool) }\nclass K {\n    fn m(self, x: bool, y: bool) {}\n}\nclass C {\n    x: bool\n    y: bool\n}\nfn g(x: i64) -> i64 { x }\nfn h(x: bool, y: bool) -> bool { x }\nfn p(x: bool, y: bool) {}\nfn main() {}";
+const MISREAD_DECLS: &str = "enum E { A(bool, bool) }\nstruct K {\n    fn m(self, x: bool, y: bool) {}\n}\nstruct C {\n    x: bool\n    y: bool\n}\nfn g(x: i64) -> i64 { x }\nfn h(x: bool, y: bool) -> bool { x }\nfn p(x: bool, y: bool) {}\nfn main() {}";
 
 /// Any `a<b, c>(d)` that does not check hides the count, whatever `a` is: a member of a type
 /// that is a value, and a built-in's method, are compared, and an unknown name is reported
@@ -299,7 +299,7 @@ fn a_failed_list_with_a_comma_should_hide_the_count() {
 /// outer errors hidden.
 #[test]
 fn accepted_type_arguments_should_keep_outer_errors() {
-    let decls = "fn h(a: bool, b: bool) -> bool { a }\nfn two<T, U>(t: T, u: U) -> bool { true }\nfn three<T, U, V>(t: T, u: U, v: V) -> bool { true }\nclass C {\n    v: i64\n}\nclass Box<T> {\n    v: T\n    fn two<U, V>(self, u: U, v: V) -> bool { true }\n}\nfn main() {}";
+    let decls = "fn h(a: bool, b: bool) -> bool { a }\nfn two<T, U>(t: T, u: U) -> bool { true }\nfn three<T, U, V>(t: T, u: U, v: V) -> bool { true }\nstruct C {\n    v: i64\n}\nstruct Box<T> {\n    v: T\n    fn two<U, V>(self, u: U, v: V) -> bool { true }\n}\nfn main() {}";
     for (line, expected) in [
         (
             "fn f() { print(h(two<i64, bool>(1, \"x\"))) }",
@@ -438,20 +438,12 @@ fn values_of_parameter_types_should_have_no_operators() {
             vec![(Code::NotConform, (1, 34))],
         ),
         (
-            "fn f<T>(a: T, b: T) -> [T] { [a; 2] }",
-            vec![(Code::SameObject, (1, 31))],
-        ),
-        (
             "fn f<T>(a: T, b: T) -> i64 { a.len() }",
             vec![(Code::NoMember, (1, 32))],
         ),
         (
             "fn f<T>(a: T, b: T) -> i64 { a.x }",
             vec![(Code::NoMember, (1, 32))],
-        ),
-        (
-            "fn f<T>(a: T, b: T) -> bool { a is b }",
-            vec![(Code::IsNeedsObjects, (1, 31))],
         ),
         // Only the comparison is reported: `b` is still a `bool`.
         (
@@ -490,7 +482,7 @@ fn type_parameter_names_should_not_clash() {
         ("fn f<i64>() {}", vec![(Code::BuiltInName, (1, 6))]),
         ("fn f<T, T>() {}", vec![(Code::DefinedTwice, (1, 9))]),
         (
-            "class Holder<T> {\n    value: T\n    fn get<T>(self) -> T { self.value }\n}",
+            "struct Holder<T> {\n    value: T\n    fn get<T>(self) -> T { self.value }\n}",
             vec![(Code::DefinedTwice, (3, 12))],
         ),
         // A reported parameter binds to nothing at a call, and is not reported again there.
@@ -503,12 +495,12 @@ fn type_parameter_names_should_not_clash() {
             vec![(Code::BuiltInName, (1, 6))],
         ),
         (
-            "class Box<T> {\n    v: T\n    fn m<T>(self, x: T) -> T { x }\n}\nfn g(b: Box<i64>) {\n    print(b.m(2))\n}",
+            "struct Box<T> {\n    v: T\n    fn m<T>(self, x: T) -> T { x }\n}\nfn g(b: Box<i64>) {\n    print(b.m(2))\n}",
             vec![(Code::DefinedTwice, (3, 10))],
         ),
         (
-            "class Box<T, T> {\n    v: T\n}\nfn g() {\n    print(Box(v: 1).v)\n}",
-            vec![(Code::DefinedTwice, (1, 14))],
+            "struct Box<T, T> {\n    v: T\n}\nfn g() {\n    print(Box(v: 1).v)\n}",
+            vec![(Code::DefinedTwice, (1, 15))],
         ),
         (
             "enum E<T, T> {\n    A(T)\n}\nfn g() {\n    let e = E.A(1)\n}",
@@ -525,7 +517,7 @@ fn type_parameter_names_should_not_clash() {
     // A class's parameters are out of scope after it, here with no function after the class to
     // reset the scope.
     codes(
-        "fn main() {}\nclass C<T> {\n    x: T\n}\nconst N: T = 1",
+        "fn main() {}\nstruct C<T> {\n    x: T\n}\nconst N: T = 1",
         &[(Code::UnknownType, (5, 10))],
     );
 }
@@ -544,32 +536,8 @@ fn generic_enums_should_be_built_only_from_arguments_that_can_be() {
             vec![],
         ),
         (
-            "class K {\n    x: i64\n}\nenum Two<T> { Both(T, T) }\nenum F<T> { A(Two<Two<K>>, Two<T>, F<T>) }",
-            vec![(Code::NeverConstructed, (5, 6))],
-        ),
-        // The chain reaches `Two<Leaf>` only if a class argument is held unbuildable.
-        (
-            "class Leaf {\n    e: Expr\n}\nenum Two<T> { Both(T, T) }\nenum Expr { Pair(Two<Leaf>) }",
-            vec![(Code::NeverConstructed, (5, 6))],
-        ),
-        // `A` needs `C` through an argument, so only `B`, which needs nothing else, is reported.
-        (
-            "enum Two<T> { Both(T, T) }\nenum A { X(Two<C>) }\nclass C {\n    b: B\n}\nenum B { Y(B) }",
-            vec![(Code::NeverConstructed, (6, 6))],
-        ),
-        (
             "enum Nest<T> { A(Nest<[T]>) }",
             vec![(Code::NeverConstructed, (1, 6))],
-        ),
-        // A class no value can be built of is reported when an argument hides its cycle,
-        // and `E`, which only needs it, is not.
-        (
-            "class C<T> {\n    x: T\n}\nclass B {\n    c: C<B>\n}\nenum E { A(B) }",
-            vec![(Code::NeverConstructed, (4, 7))],
-        ),
-        (
-            "class Box<T> {\n    v: T\n}\nclass C {\n    b: Box<C>\n}",
-            vec![(Code::NeverConstructed, (4, 7))],
         ),
         // `Ignore<Bad>` can be built, so `E` does not need a `Bad` and is reported on its own.
         (
@@ -585,21 +553,7 @@ fn generic_enums_should_be_built_only_from_arguments_that_can_be() {
             "enum Opt<T> {\n    No\n    Yes(T)\n}\nenum List {\n    Cons(i64, Opt<List>)\n}",
             vec![],
         ),
-        (
-            "class Box<T> {\n    v: T?\n}\nclass Node {\n    next: Box<Node>\n}",
-            vec![],
-        ),
         ("enum Ignore<T> { A }\nenum E { A(Ignore<E>) }", vec![]),
-        (
-            "class Box<T> {\n    v: T\n}\nenum E { A }\nenum Good { A(Box<E>) }",
-            vec![],
-        ),
-        // `E` is built after `Good` is first tried, which then holds `Box<E>` rather than the
-        // `Box` of an argument that cannot be built.
-        (
-            "class Box<T> {\n    v: T\n}\nenum E { A(i64) }\nenum Good { A(Box<E>) }",
-            vec![],
-        ),
         // Building `E` counts the field that consulted it twice as buildable once.
         (
             "enum E { A(i64) }\nenum Two<T, U> { A(T, U) }\nenum Bad { A(Two<E, E>, Bad) }",
@@ -613,55 +567,47 @@ fn generic_enums_should_be_built_only_from_arguments_that_can_be() {
             "enum Ignore<T> { A }\nenum Bad { A(Bad) }\nenum Good { A(Ignore<Bad>) }",
             vec![(Code::NeverConstructed, (2, 6))],
         ),
-        // A field whose type is unknown builds nothing, and is passed over on the chain.
-        (
-            "class C {\n    a: Zz\n    b: E\n}\nenum E { A(C) }",
-            vec![
-                (Code::UnknownType, (2, 8)),
-                (Code::NeverConstructed, (5, 6)),
-            ],
-        ),
     ] {
         codes(&format!("{src}\nfn main() {{}}"), &expected);
     }
 }
 
-/// A key that `needs` or the chain asks for after `run` ends is built as `run` would build it,
-/// so the classes that need it are reported as the others are.
+/// A key requested after `run` ends is built like keys in `run`.
+/// Structs that need it are reported like other structs.
 #[test]
 fn generic_keys_found_after_the_fixed_point_should_be_built_before_they_are_read() {
     for (src, expected) in [
         // `needs` adds the key `C<X, N>` after `run`, with `X` built late. That key is built.
         // So the chain skips `N.c`, reports `N` through `N.w`, and does not stop at `C`.
         (
-            "class Y {\n}\nclass X {\n    y: Y\n}\nclass C<A, B> {\n    y: Y\n}\nclass W<T> {\n    t: T\n}\nclass N {\n    c: C<X, N>\n    w: W<N>\n}",
-            vec![(Code::NeverConstructed, (12, 7))],
+            "struct Y {\n}\nstruct X {\n    y: Y\n}\nstruct C<A, B> {\n    y: Y\n}\nstruct W<T> {\n    t: T\n}\nstruct N {\n    c: C<X, N>\n    w: W<N>\n}",
+            vec![(Code::NeverConstructed, (12, 8))],
         ),
         // The flags of this key changed after its field was found buildable. The chain asks
         // for `C<X, N>` with `X` built, but `run` interned only `C<X, N>` with `X` not built.
         (
-            "class Y {\n}\nclass X {\n    y: Y\n}\nclass C<A, B> {\n}\nclass W<T> {\n    c: C<X, T>\n    t: T\n}\nclass N {\n    w: W<N>\n}",
-            vec![(Code::NeverConstructed, (12, 7))],
+            "struct Y {\n}\nstruct X {\n    y: Y\n}\nstruct C<A, B> {\n}\nstruct W<T> {\n    c: C<X, T>\n    t: T\n}\nstruct N {\n    w: W<N>\n}",
+            vec![(Code::NeverConstructed, (12, 8))],
         ),
         // `U` needs nothing but itself once `C<X, Bad>` is known to be built. A late key that
         // stays unbuilt makes `U` seem to need `Bad`, and then `U` is not reported.
         (
-            "class Y {\n}\nclass X {\n    y: Y\n}\nclass C<A, B> {\n    y: Y\n}\nclass W<T> {\n    t: T\n}\nclass Bad {\n    w: W<Bad>\n}\nclass U {\n    c: C<X, Bad>\n    w: W<U>\n}",
+            "struct Y {\n}\nstruct X {\n    y: Y\n}\nstruct C<A, B> {\n    y: Y\n}\nstruct W<T> {\n    t: T\n}\nstruct Bad {\n    w: W<Bad>\n}\nstruct U {\n    c: C<X, Bad>\n    w: W<U>\n}",
             vec![
-                (Code::NeverConstructed, (12, 7)),
-                (Code::NeverConstructed, (15, 7)),
+                (Code::NeverConstructed, (12, 8)),
+                (Code::NeverConstructed, (15, 8)),
             ],
         ),
         // The two programs of issue 178, in which only `K3` and only `K5` cannot be built.
         (
-            "class P {\n}\nclass Q {\n}\nclass K0<T0> {\n    f1: K2<K1<P, Q>, K2<[T0], T0>>\n}\nclass K1<T0, T1> {\n}\nclass K2<T0, T1> {\n}\nclass K3<T0, T1> {\n    f1: K4<K3<T1, K0<T0>>, K1<Q, [T0]>>\n}\nclass K4<T0, T1> {\n    f0: K1<K1<K3<T1, P>, K0<Q>>, K3<T1, T1>>\n    f1: T0\n}",
-            vec![(Code::NeverConstructed, (12, 7))],
+            "struct P {\n}\nstruct Q {\n}\nstruct K0<T0> {\n    f1: K2<K1<P, Q>, K2<[T0], T0>>\n}\nstruct K1<T0, T1> {\n}\nstruct K2<T0, T1> {\n}\nstruct K3<T0, T1> {\n    f1: K4<K3<T1, K0<T0>>, K1<Q, [T0]>>\n}\nstruct K4<T0, T1> {\n    f0: K1<K1<K3<T1, P>, K0<Q>>, K3<T1, T1>>\n    f1: T0\n}",
+            vec![(Code::NeverConstructed, (12, 8))],
         ),
         (
-            "class P {\n}\nclass Q {\n}\nclass K0 {\n}\nclass K1<T0, T1, T2> {\n}\nclass K2<T0, T1, T2> {\n    f0: K1<K3<[T1], T2>, K1<K1<T2, T2, T0>, i64, T0>, [K3<T1, T0>]>\n}\nenum K3<T0, T1> {\n}\nclass K4<T0, T1> {\n    f0: T0\n}\nclass K5<T0> {\n    f0: K2<K4<K1<P, P, T0>, K0>, K5<i64>, K1<[Q], [i64], [Q]>>\n    f1: K4<K5<K0>, K1<K3<T0, T0>, [P], K0>>\n}",
+            "struct P {\n}\nstruct Q {\n}\nstruct K0 {\n}\nstruct K1<T0, T1, T2> {\n}\nstruct K2<T0, T1, T2> {\n    f0: K1<K3<[T1], T2>, K1<K1<T2, T2, T0>, i64, T0>, [K3<T1, T0>]>\n}\nenum K3<T0, T1> {\n}\nstruct K4<T0, T1> {\n    f0: T0\n}\nstruct K5<T0> {\n    f0: K2<K4<K1<P, P, T0>, K0>, K5<i64>, K1<[Q], [i64], [Q]>>\n    f1: K4<K5<K0>, K1<K3<T0, T0>, [P], K0>>\n}",
             vec![
                 (Code::EmptyEnum, (12, 6)),
-                (Code::NeverConstructed, (17, 7)),
+                (Code::NeverConstructed, (17, 8)),
             ],
         ),
     ] {
@@ -678,7 +624,7 @@ fn the_can_be_built_fixed_point_should_scan_linearly() {
         let names: Vec<String> = (0..n).map(|i| format!("E{i}")).collect();
         let fields: Vec<String> = names.iter().map(|name| wrap.replace('_', name)).collect();
         let src = format!(
-            "class Box<T> {{\n    v: T\n}}\nenum {} {{ A(i64) }}\nenum Root {{ A({}) }}\nfn main() {{}}",
+            "struct Box<T> {{\n    v: T\n}}\nenum {} {{ A(i64) }}\nenum Root {{ A({}) }}\nfn main() {{}}",
             names.join(" { A(i64) }\nenum "),
             fields.join(", ")
         );
@@ -701,7 +647,7 @@ fn alias_chain(p: &str, n: usize) -> String {
     format!("{p}\ntype A0 = P<i64, i64>\n{links}")
 }
 
-const CLASS_P: &str = "class P<A, B> {\n    a: A\n    b: B\n}";
+const CLASS_P: &str = "struct P<A, B> {\n    a: A\n    b: B\n}";
 const ENUM_P: &str = "enum P<A, B> {\n    X(A)\n    Y(B)\n}";
 
 /// The chain `B0<T> = P<T, T>` to `Bn<T> = P<Bn-1<T>, Bn-1<T>>`, with a parameter at the leaves.
@@ -732,10 +678,10 @@ fn declaration_type_walks_should_visit_each_distinct_type_once() {
             alias_chain(ENUM_P, n) + &format!("enum E {{\n    V(A{n})\n    W\n}}\nfn main() {{}}")
         }),
         ("class field", |n| {
-            alias_chain(CLASS_P, n) + &format!("class C {{\n    v: A{n}\n}}\nfn main() {{}}")
+            alias_chain(CLASS_P, n) + &format!("struct C {{\n    v: A{n}\n}}\nfn main() {{}}")
         }),
         ("optional class field", |n| {
-            alias_chain(CLASS_P, n) + &format!("class C {{\n    v: A{n}?\n}}\nfn main() {{}}")
+            alias_chain(CLASS_P, n) + &format!("struct C {{\n    v: A{n}?\n}}\nfn main() {{}}")
         }),
         ("array payload", |n| {
             alias_chain(ENUM_P, n) + &format!("enum E {{\n    V([A{n}])\n    W\n}}\nfn main() {{}}")
@@ -743,13 +689,13 @@ fn declaration_type_walks_should_visit_each_distinct_type_once() {
         ("generic argument", |n| {
             alias_chain(ENUM_P, n)
                 + &format!(
-                    "class W<T> {{\n    t: T?\n}}\nenum E {{\n    V(W<A{n}>)\n    U\n}}\nfn main() {{}}"
+                    "struct W<T> {{\n    t: T?\n}}\nenum E {{\n    V(W<A{n}>)\n    U\n}}\nfn main() {{}}"
                 )
         }),
         ("parameter at the leaves", |n| {
             parameter_chain(CLASS_P, n)
                 + &format!(
-                    "class C<T> {{\n    v: B{n}<T>\n}}\nclass D {{\n    c: C<D>?\n}}\nfn main() {{}}"
+                    "struct C<T> {{\n    v: B{n}<T>\n}}\nstruct D {{\n    c: C<D>?\n}}\nfn main() {{}}"
                 )
         }),
         ("generic enum payload", |n| {
@@ -767,11 +713,11 @@ fn declaration_type_walks_should_visit_each_distinct_type_once() {
         ("E0027 leaf", |n| {
             let chain = alias_chain(CLASS_P, n).replace("P<i64, i64>", "P<Bad, Bad>");
             format!(
-                "enum Bad {{\n    V(Bad)\n}}\n{chain}class C {{\n    v: A{n}\n}}\nfn main() {{}}"
+                "enum Bad {{\n    V(Bad)\n}}\n{chain}struct C {{\n    v: A{n}\n}}\nfn main() {{}}"
             )
         }),
         ("E0027 chain", |n| {
-            alias_chain(CLASS_P, n) + &format!("class C {{\n    v: P<C, A{n}>\n}}\nfn main() {{}}")
+            alias_chain(CLASS_P, n) + &format!("struct C {{\n    v: P<C, A{n}>\n}}\nfn main() {{}}")
         }),
         // `Ln` is `n` arrays of `i64` and `Rn` is `P<Rn-1, Ln>`. `n` types share the wrapper chain
         // of `Ln`. So a walk that unwraps each use of it again does work in step with `n * n`.
@@ -787,7 +733,7 @@ fn declaration_type_walks_should_visit_each_distinct_type_once() {
                 .collect::<Vec<_>>()
                 .concat();
             format!(
-                "{CLASS_P}\ntype L0 = i64\ntype R0 = i64\n{links}class C {{\n    v: R{n}\n}}\nfn main() {{}}"
+                "{CLASS_P}\ntype L0 = i64\ntype R0 = i64\n{links}struct C {{\n    v: R{n}\n}}\nfn main() {{}}"
             )
         }),
         // The same chains with `==` on arrays of `Rn`, so that `holds` reads the chain too.
@@ -833,7 +779,7 @@ fn declaration_type_walks_should_visit_each_distinct_type_once() {
 fn never_constructed_should_be_reported_through_an_alias_chain() {
     let src = alias_chain(CLASS_P, 4).replace("P<i64, i64>", "P<Bad, Bad>");
     codes(
-        &format!("enum Bad {{\n    V(Bad)\n}}\n{src}class C {{\n    v: A4\n}}\nfn main() {{}}"),
+        &format!("enum Bad {{\n    V(Bad)\n}}\n{src}struct C {{\n    v: A4\n}}\nfn main() {{}}"),
         &[(Code::NeverConstructed, (1, 6))],
     );
 }
@@ -844,7 +790,7 @@ fn never_constructed_should_be_reported_through_an_alias_chain() {
 #[test]
 fn never_constructed_should_ignore_arguments_of_an_application_that_can_be_built() {
     codes(
-        "enum Bad {\n    V(Bad)\n}\nclass W<A> {\n    x: i64\n}\nenum E {\n    V(W<Bad>, E)\n}\nfn main() {}",
+        "enum Bad {\n    V(Bad)\n}\nstruct W<A> {\n    x: i64\n}\nenum E {\n    V(W<Bad>, E)\n}\nfn main() {}",
         &[
             (Code::NeverConstructed, (1, 6)),
             (Code::NeverConstructed, (7, 6)),
@@ -897,7 +843,7 @@ fn type_arguments_in_expressions_should_be_reported_at_the_list() {
             arguments((2, 24)),
         ),
         (
-            "class K {\n    fn m(self) -> i64 { 1 }\n}\nfn g(k: K) -> i64 { k.m<i64>() }",
+            "struct K {\n    fn m(self) -> i64 { 1 }\n}\nfn g(k: K) -> i64 { k.m<i64>() }",
             arguments((4, 24)),
         ),
         ("enum E { A }\nfn g() -> E { E<i64>.A }", arguments((2, 16))),
@@ -996,7 +942,7 @@ fn an_unknown_member_should_be_reported_alone() {
 }
 
 /// The generic declarations the inference rows call, after `DECLS`.
-const GENERIC: &str = "fn id<T>(x: T) -> T { x }\nfn first<T>(xs: [T]) -> T? {\n    if xs.len() == 0 { return None }\n    xs[0]\n}\nfn pair<T>(a: T, b: T) -> [T] { [a, b] }\nfn opt<T>(x: T?) -> T? { x }\nfn wrap<T>(x: T) -> [T] { [x] }\nfn make<T>() -> [T] { [] }\nfn make_ints() -> [i64] { [1] }\nfn fill<T>(xs: [T], s: Stack<T>) {}\nfn take<U>(x: U, n: i64) {}\nclass Pile<T> {\n    mut top: Cell<T>?\n    fn push(self, x: T) { self.top = Cell(value: x, next: self.top) }\n}\nclass Box<T> {\n    v: T\n    fn map_all<U>(self, u: U) -> [U] { [u] }\n    fn make<U>(self) -> [U] { [] }\n}\nenum Tree<T> {\n    Leaf\n    Node(Tree<T>, T, Tree<T>)\n}\nenum Opt2<T> {\n    S(T)\n    N\n}\nenum Wrap<T> { W(T) }\nenum E<T> {\n    A(T)\n    fn map<U>(self, u: U) -> [U] { [u] }\n}";
+const GENERIC: &str = "fn id<T>(x: T) -> T { x }\nfn first<T>(xs: [T]) -> T? {\n    if xs.len() == 0 { return None }\n    xs[0]\n}\nfn pair<T>(a: T, b: T) -> [T] { [a, b] }\nfn opt<T>(x: T?) -> T? { x }\nfn wrap<T>(x: T) -> [T] { [x] }\nfn make<T>() -> [T] { [] }\nfn make_ints() -> [i64] { [1] }\nfn fill<T>(xs: [T], s: Stack<T>) {}\nfn take<U>(x: U, n: i64) {}\nstruct Pile<T> {\n    top: Cell<T>?\n    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }\n}\nstruct Box<T> {\n    v: T\n    fn map_all<U>(self, u: U) -> [U] { [u] }\n    fn make<U>(self) -> [U] { [] }\n}\nenum Tree<T> {\n    Leaf\n    Node(Tree<T>, T, Tree<T>)\n}\nenum Opt2<T> {\n    S(T)\n    N\n}\nenum Wrap<T> { W(T) }\nenum E<T> {\n    A(T)\n    fn map<U>(self, u: U) -> [U] { [u] }\n}";
 
 /// `line` on line 1, then `GENERIC` and `DECLS`.
 pub(super) fn with_generics(line: &str) -> String {
@@ -1019,8 +965,8 @@ fn call_types(src: &str, callee: &str) -> Vec<String> {
             (tir::ExprKind::Call { func, types, .. }, _) => {
                 (&program.functions[func.0].name, *types)
             }
-            (tir::ExprKind::New { .. }, TypeKind::Class(id, args)) => {
-                (&program.classes[id.0].name, args)
+            (tir::ExprKind::Struct { .. }, TypeKind::Struct(id, args)) => {
+                (&program.structs[id.0].name, args)
             }
             (tir::ExprKind::Variant { .. }, TypeKind::Enum(id, args)) => {
                 (&program.enums[id.0].name, args)
@@ -1080,7 +1026,7 @@ fn arguments_should_bind_type_parameters() {
         // `Pile.push` builds a `Cell<T>` of its own parameter.
         ("fn g() {}", "Cell", &["T", "Cell<T>"]),
         (
-            "fn g(s: Pile<string>) { s.push(\"a\") }",
+            "fn g(mut s: Pile<string>) { s.push(\"a\") }",
             "Pile.push",
             &["string", "unit"],
         ),
@@ -1116,18 +1062,18 @@ fn arguments_should_bind_type_parameters() {
         ),
         // Written type arguments follow the receiver's.
         (
-            "class Duo<T> {\n    v: T\n    fn both<A, B>(self, a: A, b: B) -> B { b }\n}\nfn g() -> string { Duo(v: true).both<i64, string>(1, \"s\") }",
+            "struct Duo<T> {\n    v: T\n    fn both<A, B>(self, a: A, b: B) -> B { b }\n}\nfn g() -> string { Duo(v: true).both<i64, string>(1, \"s\") }",
             "Duo.both",
             &["bool", "i64", "string", "string"],
         ),
         // A type argument that names no parameter must be the argument's.
         (
-            "class Two<A, B> {\n    a: A\n    b: B\n}\nfn snd<T>(t: Two<T, i64>) -> T { t.a }\nfn g(t: Two<string, i64>) -> string { snd(t) }",
+            "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn snd<T>(t: Two<T, i64>) -> T { t.a }\nfn g(t: Two<string, i64>) -> string { snd(t) }",
             "snd",
             &["string", "string"],
         ),
         (
-            "class Two<A, B> {\n    a: A\n    b: B\n}\nfn g() {\n    let t = Two(a: 1, b: \"s\")\n}",
+            "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn g() {\n    let t = Two(a: 1, b: \"s\")\n}",
             "Two",
             &["i64", "string", "Two<i64, string>"],
         ),
@@ -1161,7 +1107,7 @@ fn the_expected_type_should_bind_the_rest() {
         ),
         // What of the return type meets the expected type binds, each part on its own.
         (
-            "class Two<A, B> {\n    a: A\n    b: B\n}\nfn two<A, B>(x: A, y: B) -> Two<A, B> { Two(a: x, b: y) }\nfn g() {\n    let x: Two<f64, [i64]> = two(1, [])\n}",
+            "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn two<A, B>(x: A, y: B) -> Two<A, B> { Two(a: x, b: y) }\nfn g() {\n    let x: Two<f64, [i64]> = two(1, [])\n}",
             "two",
             &["f64", "[i64]", "Two<f64, [i64]>"],
         ),
@@ -1201,8 +1147,8 @@ fn an_optional_expected_type_should_bind_the_payload_unless_an_argument_waits() 
 /// whatever its arguments are: the context of an outer generic call fixes the parameter.
 #[test]
 fn a_call_whose_arguments_cannot_bind_a_parameter_should_wait_for_context() {
-    let pair = "class Tag<T, U> {\n    a: T\n}\n";
-    let bag = "class Bag<T> {\n    v: T\n    fn conv<U>(self, n: i64) -> [U] { [] }\n}\n";
+    let pair = "struct Tag<T, U> {\n    a: T\n}\n";
+    let bag = "struct Bag<T> {\n    v: T\n    fn conv<U>(self, n: i64) -> [U] { [] }\n}\n";
     infers(&[
         // A function whose return type alone names a parameter.
         (
@@ -1239,7 +1185,7 @@ fn a_call_whose_arguments_cannot_bind_a_parameter_should_wait_for_context() {
 /// at the inner call, not at the outer one.
 #[test]
 fn an_unnamed_parameter_should_be_reported_at_its_own_call() {
-    let keep = "class Bag<T> {\n    v: T\n    fn keep<U, V>(self, u: U) -> U { u }\n}\n";
+    let keep = "struct Bag<T> {\n    v: T\n    fn keep<U, V>(self, u: U) -> U { u }\n}\n";
     for (src, expected) in [
         (
             "fn f<T, U>(x: T) -> T { x }\nfn g() {\n    let r = id(f(1))\n}".to_string(),
@@ -1265,19 +1211,19 @@ fn an_unnamed_parameter_should_be_reported_at_its_own_call() {
             "fn f<T, T>(x: i64) -> T { todo }\nfn g() {\n    let r: i64 = id(f(1))\n}".to_string(),
             vec![(Code::DefinedTwice, (1, 9)), (Code::TodoLeft, (1, 27))],
         ),
-        // A broken name in a class, an enum or a built-in name is reported once, at its
+        // A broken name in a struct, an enum or a built-in name is reported once, at its
         // declaration, and no call waits for it.
         (
-            "class Tag<T, T> {\n    a: T\n}\nfn g() {\n    let r = id(Tag(a: 1))\n}".to_string(),
-            vec![(Code::DefinedTwice, (1, 14))],
+            "struct Tag<T, T> {\n    a: T\n}\nfn g() {\n    let r = id(Tag(a: 1))\n}".to_string(),
+            vec![(Code::DefinedTwice, (1, 15))],
         ),
         (
             "enum Pick<T, T> {\n    O(T)\n}\nfn g() {\n    let r = id(Pick.O(1))\n}".to_string(),
             vec![(Code::DefinedTwice, (1, 14))],
         ),
         (
-            "class Tag<T, i64> {\n    a: T\n}\nfn g() {\n    let r = id(Tag(a: 1))\n}".to_string(),
-            vec![(Code::BuiltInName, (1, 14))],
+            "struct Tag<T, i64> {\n    a: T\n}\nfn g() {\n    let r = id(Tag(a: 1))\n}".to_string(),
+            vec![(Code::BuiltInName, (1, 15))],
         ),
     ] {
         codes(&with_generics(&src), &expected);
@@ -1289,7 +1235,7 @@ fn an_unnamed_parameter_should_be_reported_at_its_own_call() {
 #[test]
 fn a_call_that_binds_its_parameters_should_not_wait_for_context() {
     clean(&with_generics(
-        "class Bag<T> {\n    v: T\n    fn keep<U>(self, u: U) -> T { self.v }\n}\nfn g(b: Bag<i64>) {\n    let s = id(b.keep(\"a\"))\n}",
+        "struct Bag<T> {\n    v: T\n    fn keep<U>(self, u: U) -> T { self.v }\n}\nfn g(b: Bag<i64>) {\n    let s = id(b.keep(\"a\"))\n}",
     ));
     clean(&with_generics(
         "fn g() {\n    let b = id(Option.Some(1))\n}",
@@ -1330,7 +1276,7 @@ fn named_parameters_should_be_found_in_one_walk() {
     // A call that does not fit its declaration is not walked at all: a function, a method, a
     // class and a variant.
     let src = format!(
-        "fn id<T>(x: T) -> T {{ x }}\nfn f<T>(x: T) -> T {{ x }}\nclass Bag<T> {{\n    v: T\n    fn keep<U>(self, u: U) -> T {{ self.v }}\n}}\nenum Pick<T> {{ O(T) }}\nfn main(b: Bag<i64>) {{\n{}}}",
+        "fn id<T>(x: T) -> T {{ x }}\nfn f<T>(x: T) -> T {{ x }}\nstruct Bag<T> {{\n    v: T\n    fn keep<U>(self, u: U) -> T {{ self.v }}\n}}\nenum Pick<T> {{ O(T) }}\nfn main(b: Bag<i64>) {{\n{}}}",
         "    let r: i64 = id(f())\n    let s: i64 = id(b.keep())\n    let t: Bag<i64> = id(Bag())\n    let u: Pick<i64> = id(Pick.O())\n".repeat(20),
     );
     generic::MARKED.set(0);
@@ -1367,7 +1313,7 @@ fn generic_methods_should_wait_for_context() {
             &["i64", "i64", "[i64]"],
         ),
         (
-            "class Holder {\n    b: Box<i64>\n}\nfn g(h: Holder) {\n    let xs: [i64] = id(h.b.make())\n}",
+            "struct Holder {\n    b: Box<i64>\n}\nfn g(h: Holder) {\n    let xs: [i64] = id(h.b.make())\n}",
             "Box.make",
             &["i64", "i64", "[i64]"],
         ),
@@ -1394,7 +1340,7 @@ fn generic_methods_should_wait_for_context() {
             &["i64", "i64", "[i64]"],
         ),
         (
-            "class Cup<T> {\n    v: T\n    fn make<U>(self) -> [U] { [] }\n    fn all(self) -> [i64] { id(self.make()) }\n}",
+            "struct Cup<T> {\n    v: T\n    fn make<U>(self) -> [U] { [] }\n    fn all(self) -> [i64] { id(self.make()) }\n}",
             "Cup.make",
             &["T", "i64", "[i64]"],
         ),
@@ -1428,7 +1374,7 @@ fn generic_methods_should_wait_for_context() {
         ),
         // A method without type parameters of its own takes its receiver's, so does not wait.
         (
-            "class Jar<T> {\n    v: T\n    fn put(self, xs: [T]) -> [T] { xs }\n}\nfn g(j: Jar<i64>) {\n    let xs = id(j.put([]))\n}",
+            "struct Jar<T> {\n    v: T\n    fn put(self, xs: [T]) -> [T] { xs }\n}\nfn g(j: Jar<i64>) {\n    let xs = id(j.put([]))\n}",
             "Jar.put",
             &["i64", "[i64]"],
         ),
@@ -2355,12 +2301,12 @@ fn a_call_whose_type_its_arguments_do_not_give_should_rank_concrete() {
     let decls = "fn id<T>(x: T) -> T { x }\n\
         fn pick<T>(a: T, b: T) -> T { a }\n\
         fn len_of<T>(xs: [T]) -> i64 { 0 }\n\
-        class Bx<T> {\n    v: T\n\
+        struct Bx<T> {\n    v: T\n\
         fn get<U>(self, u: U) -> T { self.v }\n\
         fn put<U>(self, x: T, u: U) -> T { x }\n}\n";
     // The requirement call is in `f`, which the other rows do not need.
     let bound = "interface G<A> {\n    fn rget<U>(self, u: U) -> A\n}\n\
-        class C {}\n\
+        struct C {}\n\
         extend C: G<u8?> {\n    fn rget<U>(self, u: U) -> u8? { Some(4) }\n}\n\
         fn f<X: G<u8?>>(x: X) -> u8 {\n    let r: u8? = id(x.rget(1))\n    r ?? 0\n}\n";
     for (row, more) in [
@@ -2393,9 +2339,9 @@ fn a_method_that_returns_an_optional_should_make_the_call_that_holds_it_optional
     let decls = "fn id<T>(x: T) -> T { x }\n\
         fn pick<T>(a: T, b: T) -> T { a }\n\
         fn pick3<T>(a: T, b: T, c: T) -> T { a }\n\
-        class Bx<T> {\n    v: T\n    fn mk<U>(self, u: U) -> U? { Some(u) }\n}\n\
+        struct Bx<T> {\n    v: T\n    fn mk<U>(self, u: U) -> U? { Some(u) }\n}\n\
         interface G {\n    fn ropt<U>(self, u: U) -> U?\n}\n\
-        class C {}\n\
+        struct C {}\n\
         extend C: G {\n    fn ropt<U>(self, u: U) -> U? { Some(u) }\n}\n\
         fn f<X: G>(x: X) -> u8? { id(x.ropt(1)) }\n";
     for row in [
@@ -2437,16 +2383,16 @@ fn an_optional_argument_should_bind_before_a_plain_literal() {
         fn two<T>(a: T, b: i64) -> [T] { [a] }\n\
         fn mk<T>(x: T) -> Bx<T> { Bx(v: x) }\n\
         fn unbox<T>(b: Bx<T>) -> T { b.v }\n\
-        class Bx<T> {\n    v: T\n}\n\
+        struct Bx<T> {\n    v: T\n}\n\
         fn snd<T>(_a: i64, b: T) -> [T] { [b] }\n\
-        class P2<T> {\n    a: i64\n    b: T\n}\n\
+        struct P2<T> {\n    a: i64\n    b: T\n}\n\
         fn second<T>(p: P2<T>) -> T { p.b }\n\
         enum Holds<T> {\n    Full(T)\n}\n\
         fn get<T>(h: Holds<T>) -> T {\n    match h {\n        Holds.Full(v) => v\n    }\n}\n\
         interface W {\n    fn wrap<T>(self, x: T) -> [T]\n}\n\
-        class Wc: W {\n    fn wrap<T>(self, x: T) -> [T] { [x] }\n}\n\
+        struct Wc: W {\n    fn wrap<T>(self, x: T) -> [T] { [x] }\n}\n\
         fn via<X: W>(w: X) -> i64? {\n    let x = pick([1], w.wrap(Some(2)))\n    x[0]\n}\n\
-        class Holder {\n    fn pick<T>(self, a: T, b: T) -> T { a }\n\
+        struct Holder {\n    fn pick<T>(self, a: T, b: T) -> T { a }\n\
         fn wrap<T>(self, x: T) -> [T] { [x] }\n}\n";
     // The reversed orders passed before this change: they are controls.
     for row in [
@@ -2536,10 +2482,10 @@ const PLACES_DECLS: &str = "fn k2<T, U>(_a: T, b: U) -> U { b }\n\
     fn opt<T>(x: T) -> T? { Some(x) }\n\
     fn id<T>(x: T) -> T { x }\n\
     fn g<T>(a: T, _xs: [T?]) -> T { a }\n\
-    class Bx<T> {\n    v: T?\n}\n\
+    struct Bx<T> {\n    v: T?\n}\n\
     fn gb<T>(a: T, _b: Bx<T?>) -> T { a }\n\
     fn q<T>(a: T, _b: T?) -> T? { Some(a) }\n\
-    class Mk {\n    n: i64\n    fn o<T>(self, x: T) -> T? { Some(x) }\n}\n";
+    struct Mk {\n    n: i64\n    fn o<T>(self, x: T) -> T? { Some(x) }\n}\n";
 
 /// `row` in a `main` that has `x: u8`, after the `PLACES_DECLS`. It is the only statement, so its
 /// text is at the line `decls + 3`.
@@ -2746,7 +2692,7 @@ fn a_context_should_meet_a_call_whose_argument_holds_an_optional() {
         fn k<T>(a: T, b: [T]) -> T { a }\n\
         fn wrap<T>(x: T) -> [T] { [x] }\n\
         fn unbox<T>(b: Bx<T>) -> T { b.v }\n\
-        class Bx<T> {\n    v: T\n}\n";
+        struct Bx<T> {\n    v: T\n}\n";
     for row in [
         "let v: i64? = first([Some(1)])",
         "let v: u8? = first([Some(1)])",
@@ -2772,9 +2718,9 @@ fn a_safe_call_should_make_the_call_that_holds_it_optional() {
     with_prelude();
     let decls = "fn id<T>(x: T) -> T { x }\n\
         fn pick<T>(a: T, b: T) -> T { a }\n\
-        class B {\n    fn m<T>(self, x: T) -> T { x }\n}\n\
+        struct B {\n    fn m<T>(self, x: T) -> T { x }\n}\n\
         interface R {\n    fn r<T>(self, x: T) -> T\n}\n\
-        class Q: R {\n    fn r<T>(self, x: T) -> T { x }\n}\n\
+        struct Q: R {\n    fn r<T>(self, x: T) -> T { x }\n}\n\
         fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }\n";
     for row in [
         "let r: i64? = id(b?.m(1))",
@@ -2810,8 +2756,8 @@ fn a_branch_local_should_hide_an_outer_local_while_ranking() {
         "let r: u8? = id(if let b = o {\n none_of(b.m(5))\n } else {\n Some(1)\n })",
     ] {
         let src = format!(
-            "{TRANSPARENT_DECLS}class A {{\n    x: i64\n}}\n\
-             class B {{\n    fn m<T>(self, x: T) -> T {{ x }}\n}}\n\
+            "{TRANSPARENT_DECLS}struct A {{\n    x: i64\n}}\n\
+             struct B {{\n    fn m<T>(self, x: T) -> T {{ x }}\n}}\n\
              fn main() {{\n    let c = true\n    let o: B? = B()\n    let b = A(x: 1)\n    {row}\n    print(\"{{b.x}}\")\n}}"
         );
         clean_row(row, &src);
@@ -2941,10 +2887,10 @@ fn callee_params_should_not_be_the_callers() {
 fn members_and_patterns_should_substitute_the_arguments() {
     for line in [
         "fn g(s: Stack<string>) -> Cell<string>? { s.top }",
-        "fn g(s: Stack<i64>) { s.top = None }",
+        "fn g(mut s: Stack<i64>) { s.top = None }",
         "fn g(o: Opt2<bool>) -> i64 {\n    match o {\n        Opt2.S(true) => 1\n        Opt2.S(false) => 2\n        Opt2.N => 3\n    }\n}",
         "fn g(o: Opt2<i64>) -> i64 {\n    match o {\n        Opt2.S(n) => n\n        Opt2.N => 0\n    }\n}",
-        "class Q<T> {\n    v: T\n    fn put(self, x: T) {}\n}\nfn g(q: Q<i64>) { q.put(1) }",
+        "struct Q<T> {\n    v: T\n    fn put(self, x: T) {}\n}\nfn g(q: Q<i64>) { q.put(1) }",
     ] {
         clean(&with_generics(line));
     }
@@ -3018,7 +2964,7 @@ fn a_generic_call_that_does_not_check_should_report_once() {
             vec![(Code::UnknownVariant, (2, 18))],
         ),
         (
-            "fn g(c: Cell<i64>?) -> bool {\n    Tree<i64>.None is c\n}",
+            "fn g(c: Cell<i64>?) -> bool {\n    Tree<i64>.None == c\n}",
             vec![(Code::UnknownVariant, (2, 15))],
         ),
         (
@@ -3199,7 +3145,7 @@ fn a_call_with_written_type_arguments_should_report_a_mismatch_at_the_call() {
 /// by its payload.
 #[test]
 fn an_argument_that_fits_the_context_should_not_be_reported() {
-    let two = "class Two<A, B> {\n    a: A\n    b: B\n}\nfn both<A, B>(a: A, b: B) -> Two<A, B> {\n    Two(a: a, b: b)\n}\nfn first_of<A, B>(a: A, b: B) -> [A] {\n    [a]\n}\n";
+    let two = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn both<A, B>(a: A, b: B) -> Two<A, B> {\n    Two(a: a, b: b)\n}\nfn first_of<A, B>(a: A, b: B) -> [A] {\n    [a]\n}\n";
     for (body, at) in [
         // `s` fits `string`, which the context gives `B`.
         (
@@ -3267,11 +3213,11 @@ fn parameters_and_built_ins_should_take_no_type_arguments() {
 /// argument whose type cannot fit its parameter's leaves the parameter to the others.
 #[test]
 fn generic_arguments_that_do_not_check_should_report_as_other_arguments() {
-    let two = "class Two<A, B> {\n    a: A\n    b: B\n}\n";
+    let two = "struct Two<A, B> {\n    a: A\n    b: B\n}\n";
     for (line, expected) in [
         // A method that takes no type arguments of its own is reported once.
         (
-            "fn g(p: Pile<i64>) {\n    p.push<i64>(1)\n}".to_string(),
+            "fn g(mut p: Pile<i64>) {\n    p.push<i64>(1)\n}".to_string(),
             vec![(Code::TypeArguments, (2, 11))],
         ),
         // A variant's misplaced list leaves nothing to infer.
@@ -3292,7 +3238,7 @@ fn generic_arguments_that_do_not_check_should_report_as_other_arguments() {
             vec![(Code::UnknownType, (1, 12))],
         ),
         (
-            "class Bad<T> {\n    v: Nope<T>\n}\nfn g() {\n    let b = Bad(v: 1)\n}".into(),
+            "struct Bad<T> {\n    v: Nope<T>\n}\nfn g() {\n    let b = Bad(v: 1)\n}".into(),
             vec![(Code::UnknownType, (2, 8))],
         ),
         // The expected type fits the result alone, and `n` for `A` is reported against it.
@@ -3437,7 +3383,7 @@ fn work_done_ahead_should_not_be_done_again() {
         // `string` of `f` is a typed poisoned left (the call row of S14), so the join is a
         // `string` and `let n: u8` reports it.
         (
-            "class Bx {\n    fn make<U>(self) -> [U] { [] }\n}\nfn f<T>(x: T) -> string { \"\" }\nfn g() {\n    let n: u8 = f(({ nope; Bx() }).make()) + \"x\"\n}",
+            "struct Bx {\n    fn make<U>(self) -> [U] { [] }\n}\nfn f<T>(x: T) -> string { \"\" }\nfn g() {\n    let n: u8 = f(({ nope; Bx() }).make()) + \"x\"\n}",
             vec![
                 (Code::CannotInfer, (6, 17)),
                 (Code::Mismatch, (6, 17)),
@@ -3507,11 +3453,11 @@ fn waiting_calls_should_report_their_own_shape() {
             vec![(Code::NoMember, (3, 32))],
         ),
         (
-            "class Two<A, B> {\n    a: A\n    b: B\n}\nfn g() {\n    let t: Two<[i64], [i64]> = id(Two(b: [], a: []))\n}",
+            "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn g() {\n    let t: Two<[i64], [i64]> = id(Two(b: [], a: []))\n}",
             vec![(Code::FieldOutOfOrder, (6, 39))],
         ),
         (
-            "class Two<A, B> {\n    a: A\n    b: B\n}\nfn g() {\n    let t = id(Two(b: [], a: []))\n}",
+            "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn g() {\n    let t = id(Two(b: [], a: []))\n}",
             vec![(Code::FieldOutOfOrder, (6, 20))],
         ),
         // Without, a labeled argument is still checked, as in the call alone.
@@ -3555,15 +3501,15 @@ fn waiting_calls_should_report_their_own_shape() {
             vec![(Code::UnknownType, (1, 20))],
         ),
         (
-            "class Bin {\n    fn put<U>(self, x: Nope<U>) -> [U] { [] }\n}\nfn g(b: Bin) {\n    let x = id(b.put([]))\n}",
+            "struct Bin {\n    fn put<U>(self, x: Nope<U>) -> [U] { [] }\n}\nfn g(b: Bin) {\n    let x = id(b.put([]))\n}",
             vec![(Code::UnknownType, (2, 24))],
         ),
         (
-            "class Bin {\n    fn put<U>(self, x: [U]) -> Nope<U> {}\n}\nfn g(b: Bin) {\n    let x = id(b.put([]))\n}",
+            "struct Bin {\n    fn put<U>(self, x: [U]) -> Nope<U> {}\n}\nfn g(b: Bin) {\n    let x = id(b.put([]))\n}",
             vec![(Code::UnknownType, (2, 32))],
         ),
         (
-            "class Bad<T> {\n    v: Nope<T>\n}\nfn g() {\n    let b = id(Bad(v: []))\n}",
+            "struct Bad<T> {\n    v: Nope<T>\n}\nfn g() {\n    let b = id(Bad(v: []))\n}",
             vec![(Code::UnknownType, (2, 8))],
         ),
         (
@@ -3615,11 +3561,10 @@ fn growing_instantiation_cycles_should_be_one_error_each() {
             vec![(2, 17)],
         ),
         ("enum Nest<T> { A(Nest<[T]>)\n B }", (1, 18), vec![]),
-        ("class C<T> { next: C<[T]>? }", (1, 20), vec![]),
         ("fn f<T>(x: T) { let y: [T] = [x]\n f(y) }", (2, 2), vec![]),
-        // A method is its own declaration, its class's parameters first.
+        // A method is its own declaration, its struct's parameters first.
         (
-            "class C<T> {\n    v: T\n    fn m(self) { C(v: [self.v]).m() }\n}",
+            "struct C<T> {\n    v: T\n    fn m(self) { C(v: [self.v]).m() }\n}",
             (3, 18),
             vec![],
         ),
@@ -3633,18 +3578,10 @@ fn growing_instantiation_cycles_should_be_one_error_each() {
         ("fn f<T, U>(x: T, y: U) { f(y, [x]) }", (1, 26), vec![]),
         // Each parameter grows into itself at one call, reported once.
         ("fn f<T, U>(x: T, y: U) { f([x], [y]) }", (1, 26), vec![]),
-        ("class P<A, B> { next: P<[A], [B]>? }", (1, 23), vec![]),
         (
-            "class Cell<T> {\n    v: T\n    fn spread<U>(self, x: U) { Cell(v: [self.v]).spread([x]) }\n}",
+            "struct Cell<T> {\n    v: T\n    fn spread<U>(self, x: U) { Cell(v: [self.v]).spread([x]) }\n}",
             (3, 32),
             vec![],
-        ),
-        // Two growing edges, one error, at the first in source order: the payload, not the
-        // field, though classes are numbered first.
-        (
-            "enum E<T> { A(C<[T]>)\n B }\nclass C<T> {\n    e: E<[T]>?\n}",
-            (1, 15),
-            vec![(4, 8)],
         ),
         // The way back is the shortest: `g` calls `f` directly as well as through `h`.
         (
@@ -3664,19 +3601,12 @@ fn growing_instantiation_cycles_should_be_one_error_each() {
             (1, 17),
             vec![(4, 5)],
         ),
-        // An argument mentions a parameter inside a class, an enum or an optional, and a
-        // second class or enum is numbered after the first.
-        (
-            "class B<T> { v: T }\nclass C<T> { next: C<B<T>>? }",
-            (2, 20),
-            vec![],
-        ),
+        // An argument mentions a parameter inside an enum.
         (
             "enum E<T> { A(T)\n B }\nenum N<T> { A(N<E<T>>)\n B }",
             (3, 15),
             vec![],
         ),
-        ("class C<T> { next: C<[T?]>? }", (1, 20), vec![]),
         // Calls inside a guard, a loop and an appended value.
         (
             "fn f<T>(x: T) -> bool {\n    match 1 {\n        n if f([x]) => true\n        _ => false\n    }\n}",
@@ -3709,10 +3639,9 @@ fn growing_instantiation_cycles_should_be_one_error_each() {
     for src in [
         "fn f<T>(x: T, n: i64) { if n > 0 { f(x, n - 1) } }",
         "fn f<T>(x: T) { g(x) }\nfn g<T>(x: T) { f(x) }",
-        "class List<T> { next: List<T>? }",
         "enum Tree<T> { Leaf\n Node(Tree<T>, T, Tree<T>) }",
         "fn f<T>(x: T) { g([x]) }\nfn g<T>(x: T) {}",
-        "class C<T> { v: T\n fn up(self) -> C<[T]> { C(v: [self.v]) } }\nfn g() -> C<[i64]> { C(v: 1).up() }",
+        "struct C<T> { v: T\n fn up(self) -> C<[T]> { C(v: [self.v]) } }\nfn g() -> C<[i64]> { C(v: 1).up() }",
         "fn f<T, U>(x: T, y: U, n: i64) { if n > 0 { f(y, x, n - 1) } }",
     ] {
         clean(&format!("{src}\nfn main() {{}}"));
@@ -3735,25 +3664,13 @@ fn instantiation_cycles_should_be_reported_beside_other_errors() {
         "enum Nest<T> { A(Nest<[T]>) }\nfn main() {}",
         &[(Code::NeverConstructed, (1, 6))],
     );
-    codes(
-        "class C<T> {\n    next: C<[T]>\n}\nfn main() {}",
-        &[(Code::NeverConstructed, (2, 5))],
-    );
-    // A class that cannot be built only through another's error keeps its own cycle.
-    codes(
-        "enum Bad { A(Bad) }\nclass C<T> {\n    b: Bad\n    next: C<[T]>?\n}\nfn main() {}",
-        &[
-            (Code::NeverConstructed, (1, 6)),
-            (Code::InstantiationCycle, (4, 11)),
-        ],
-    );
 }
 
 /// `tir` writes a call's type arguments as a program writes them, a class by its name.
 #[test]
 fn call_type_arguments_should_name_their_classes_in_tir() {
     contains(
-        "class Box<T> {\n    v: T\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    print(id(Box(v: 1)).v)\n}",
+        "struct Box<T> {\n    v: T\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    print(id(Box(v: 1)).v)\n}",
         &["(call id<Box<i64>> "],
     );
 }
@@ -3852,7 +3769,7 @@ fn waiting_generic_call_should_bind_the_rest_of_a_partly_bound_parameter() {
 fn waiting_generic_method_call_should_bind_the_rest_of_a_partly_bound_parameter() {
     with_prelude();
     let src = "fn f<T>(r: Result<T, string>) -> T { panic(\"e\") }\n\
-               class Maker {\n    fn make<U, E>(self, u: U) -> Result<U, E> { Ok(u) }\n}\n\
+               struct Maker {\n    fn make<U, E>(self, u: U) -> Result<U, E> { Ok(u) }\n}\n\
                fn main() {\n    let m = Maker()\n    let x = f(m.make(1))\n    print(x)\n}";
     assert_eq!(call_types(src, "f"), ["i64", "i64"]);
 }
@@ -3929,7 +3846,7 @@ fn context_that_no_variant_meets_should_be_reported_as_a_mismatch_at_the_argumen
 #[test]
 fn waiting_call_that_conflicts_in_a_bound_part_should_mismatch_at_the_call() {
     with_prelude();
-    let src = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
                fn f<T>(p: Two<T, bool>) {}\n\
                fn mk<E>() -> Two<E, string> { panic(\"e\") }\n\
                fn main() {\n    f(mk())\n}";
@@ -3943,7 +3860,7 @@ fn waiting_call_that_conflicts_in_a_bound_part_should_mismatch_at_the_call() {
 #[test]
 fn no_parameter_part_should_not_meet_a_value_that_holds_a_hole() {
     with_prelude();
-    let src = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
                fn f<T, U>(p: Two<Result<T, string>, U>) -> T { panic(\"e\") }\n\
                fn mk<E>() -> Two<Result<i64, i64>, [E]> { panic(\"e\") }\n\
                fn main() {\n    let x = f(mk())\n    print(x)\n}";
@@ -3960,7 +3877,7 @@ fn no_parameter_part_should_not_meet_a_value_that_holds_a_hole() {
 #[test]
 fn optional_result_should_mismatch_a_context_that_is_not_optional() {
     with_prelude();
-    let src = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
                fn f<T>(r: Two<T, string>) {}\n\
                fn mk<E>() -> Two<E, string>? { panic(\"e\") }\n\
                fn main() {\n    f(mk())\n}";
@@ -3972,8 +3889,8 @@ fn optional_result_should_mismatch_a_context_that_is_not_optional() {
 #[test]
 fn safe_call_should_mismatch_a_context_that_is_not_optional() {
     with_prelude();
-    let src = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
-               class Maker {\n    n: i64\n    fn make<E>(self) -> Two<E, string> { panic(\"e\") }\n}\n\
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
+               struct Maker {\n    n: i64\n    fn make<E>(self) -> Two<E, string> { panic(\"e\") }\n}\n\
                fn f<T>(r: Two<T, string>) {}\n\
                fn main() {\n    let m: Maker? = None\n    f(m?.make())\n}";
     codes(src, &[(Code::Mismatch, (12, 7))]);
@@ -3992,7 +3909,7 @@ fn no_value_main(decls: &str, lets: &str, call: &str) -> (String, usize) {
 #[test]
 fn call_with_no_value_should_report_no_value() {
     with_prelude();
-    let maker = "class Maker {\n    n: i64\n    fn make<E>(self, x: E?) {}\n}\n";
+    let maker = "struct Maker {\n    n: i64\n    fn make<E>(self, x: E?) {}\n}\n";
     let (fun, m) = ("fn mk<E>(x: E?) {}\n", "let m: Maker? = None\n    ");
     for (decls, lets, call, code) in [
         (fun, "", "f(mk(Some(1)))", Code::NoValue),
@@ -4012,7 +3929,7 @@ fn call_with_no_value_should_report_no_value() {
 #[test]
 fn a_call_whose_arguments_do_not_give_its_type_should_report_its_parameter() {
     with_prelude();
-    let maker = "class Maker {\n    n: i64\n    fn make<E>(self, x: E?) {}\n}\n";
+    let maker = "struct Maker {\n    n: i64\n    fn make<E>(self, x: E?) {}\n}\n";
     let (fun, m) = ("fn mk<E>(x: E?) {}\n", "let m: Maker? = None\n    ");
     let (src, line) = no_value_main(fun, "", "f(mk(None))");
     codes_row(
@@ -4034,7 +3951,7 @@ fn a_call_whose_arguments_do_not_give_its_type_should_report_its_parameter() {
 #[test]
 fn waiting_call_with_its_own_mistake_should_report_only_that_mistake() {
     with_prelude();
-    let src = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
                fn f<T>(p: Two<T, bool>) {}\n\
                fn mk<E>(n: i64) -> Two<E, string> { panic(\"e\") }\n\
                fn main() {\n    f(mk(\"x\"))\n}";
@@ -4100,8 +4017,8 @@ fn some_should_be_checked_once_a_later_waiting_call_binds_its_parameter() {
 fn an_associated_type_argument_should_wait_for_the_argument_that_binds_its_base() {
     const DECLS: &str = "interface I {\n    type Item\n}\n\
         enum Wrap<T> {\n    N\n    X(T)\n}\n\
-        class Box<T> {\n    value: T\n}\n\
-        class W<T>: I {\n    type Item = Wrap<T>\n}\n\
+        struct Box<T> {\n    value: T\n}\n\
+        struct W<T>: I {\n    type Item = Wrap<T>\n}\n\
         enum Two<A, B> {\n    P(A, B)\n}\n\
         fn pair<E>(x: W<i64>) -> Two<W<i64>, E?> { Two.P(x, None) }\n\
         fn id<X>(x: X) -> X { x }\n";
@@ -4149,8 +4066,8 @@ const ASSOC_DECLS: &str = "interface I {\n    type Item\n}\n\
     interface Holds<Y> {\n    type Item\n}\n\
     enum Wrap<T> {\n    N\n    X(T)\n}\n\
     enum Two<A, B> {\n    P(A, B)\n}\n\
-    class W: I {\n    type Item = i64\n}\n\
-    class P: Holds<i64> {\n    type Item = string\n}\n\
+    struct W: I {\n    type Item = i64\n}\n\
+    struct P: Holds<i64> {\n    type Item = string\n}\n\
     fn five() -> i64 { 5 }\n";
 
 /// The `main` of `ASSOC_DECLS` and `decls` that holds `call`, and the line of `call`.
@@ -4291,17 +4208,17 @@ fn an_associated_type_argument_should_report_its_own_mistake() {
 /// enum variant, a class and a method; `mk` and `id` are generic calls, and `pr` leaves `F` to
 /// its context. `W` chooses `Item` for the interface `I`.
 const PARTIAL_DECLS: &str = "enum Two<A, B> {\n    P(A, B)\n}\n\
-    class Box<A, B> {\n    a: A\n    b: B\n}\n\
-    class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+    struct Box<A, B> {\n    a: A\n    b: B\n}\n\
+    struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
     enum Other<A, B> {\n    Q(A, B)\n}\n\
-    class C {\n    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {\n        Two.P(a, b)\n    }\n}\n\
-    class G<T> {\n    fn pair<B>(self, a: T, b: B) -> Two<T, B> {\n        Two.P(a, b)\n    }\n}\n\
+    struct C {\n    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {\n        Two.P(a, b)\n    }\n}\n\
+    struct G<T> {\n    fn pair<B>(self, a: T, b: B) -> Two<T, B> {\n        Two.P(a, b)\n    }\n}\n\
     fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }\n\
     fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }\n\
     fn id<T>(x: T) -> T { x }\n\
     fn pr<E, F>(x: E) -> Two<E, F>? { None }\n\
     interface I {\n    type Item\n}\n\
-    class W: I {\n    type Item = i64\n}\n";
+    struct W: I {\n    type Item = i64\n}\n";
 
 /// A row of a table of the partial-context tests. It has the declarations after `PARTIAL_DECLS`
 /// and the lines of `main`. It also has the codes, each with the text of the last line where it
@@ -4340,27 +4257,27 @@ const PART_ROWS: &[PartialRow<'static>] = {
     const S: &str = "\"s\"";
     &[
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>?) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let d: D? = D()\nh(true, d?.m2(\"s\"))",
             &[(Mismatch, "h(")],
         ),
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>?) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let d: D? = D()\nh(true, id(d?.m2(\"s\")))",
             &[(Mismatch, "h(")],
         ),
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: [Two<U, V>?]) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: [Two<U, V>?]) {}\n",
             "let d: D? = D()\nh(true, [d?.m2(\"s\")])",
             &[(Mismatch, "h(")],
         ),
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>??) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>??) {}\n",
             "let d: D? = D()\nh(true, Some(d?.m2(\"s\")))",
             &[(Mismatch, "h(")],
         ),
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn hn<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn hn<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
             "let d: D? = D()\nhn(true, Two.P(d?.m2(\"s\"), 2))",
             &[(Mismatch, "hn(")],
         ),
@@ -4760,7 +4677,7 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
     use Code::Mismatch;
     &[
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "let d: D? = D()\nh(true, d?.m2(\"s\"))",
             &[(Mismatch, "\"s\"")],
         ),
@@ -4907,17 +4824,17 @@ const SAFE_ROWS: &[PartialRow<'static>] = {
     use Code::Mismatch;
     &[
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "let d: D? = D()\nh(true, id(d?.m2(\"s\")))",
             &[(Mismatch, "id(")],
         ),
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: [Two<U, V>]) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: [Two<U, V>]) {}\n",
             "let d: D? = D()\nh(true, [d?.m2(\"s\")])",
             &[(Mismatch, "d?.m2(")],
         ),
         (
-            "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn hn<U, V>(a: U, b: Two<Two<U, V>, i64>) {}\n",
+            "struct D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn hn<U, V>(a: U, b: Two<Two<U, V>, i64>) {}\n",
             "let d: D? = D()\nhn(true, Two.P(d?.m2(\"s\"), 2))",
             &[(Mismatch, "Two.P(")],
         ),
@@ -4963,12 +4880,12 @@ const BARE_ROWS: &[PartialRow<'static>] = {
             &[(Mismatch, "ho(")],
         ),
         (
-            "class K { fn k4<A>(self) -> Two<string, A> { panic(\"e\") } }\nfn ho<U, V>(a: U, b: Two<U, V>?) {}\n",
+            "struct K { fn k4<A>(self) -> Two<string, A> { panic(\"e\") } }\nfn ho<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let kk: K? = K()\nho(true, id(kk?.k4()))",
             &[(Mismatch, "ho(")],
         ),
         (
-            "class K { fn k4<A>(self) -> Two<string, A> { panic(\"e\") } }\nfn hno<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
+            "struct K { fn k4<A>(self) -> Two<string, A> { panic(\"e\") } }\nfn hno<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
             "let kk: K? = K()\nhno(true, Two.P(kk?.k4(), 2))",
             &[(Mismatch, "hno(")],
         ),
@@ -5198,8 +5115,8 @@ fn a_constructor_of_many_type_parameters_should_note_each_lone_argument_once() {
 /// A generic call nested `d` deep, as an argument of a generic call, and a join or an operator
 /// nested so. Each argument, element, branch and operand of these rows is a member of its join
 /// (Tasks 5c and 5d-2), so no level ranks its siblings: the count of rank steps is the same at
-/// each depth. `body.ranked` would answer a second rank of a span. The depths are far below the
-/// nesting limit of the parser (256).
+/// each depth. `body.memos.ranked` would answer a second rank of a span. The depths are far below
+/// the nesting limit of the parser (256).
 #[test]
 fn nested_generic_calls_should_rank_each_expression_once() {
     crate::on_compiler_stack(|| {
@@ -5357,8 +5274,8 @@ const NESTED_ARRAY_DECLS: &str = "enum Two<A, B> {\n    P(A, B)\n}\n\
     fn f3<T>(_x: [[[Two<T, i64>]]]) -> i64 { 0 }\n\
     fn fs<T>(_x: [[Two<T, i64>]]?) -> i64 { 0 }\n\
     interface I {\n    type Item\n}\n\
-    class W: I {\n    type Item = i64\n}\n\
-    class V: I {\n    type Item = bool\n}\n\
+    struct W: I {\n    type Item = i64\n}\n\
+    struct V: I {\n    type Item = bool\n}\n\
     fn mkw() -> Two<i64, W> { Two.P(1, W()) }\n\
     fn mkv() -> Two<bool, V> { Two.P(true, V()) }\n\
     fn fa<T: I>(_x: [[Two<T.Item, T>]]) -> i64 { 0 }\n\
@@ -5475,8 +5392,8 @@ fn nested_array_literals_should_keep_their_types() {
 /// context can bind.
 const REJECT_DECLS: &str = "interface J {\n}\n\
     interface K<X> {\n}\n\
-    class V: K<i64> {\n}\n\
-    class Plain {\n}\n\
+    struct V: K<i64> {\n}\n\
+    struct Plain {\n    d: any Display\n}\n\
     fn none<T>() -> T? { None }\n\
     fn two<A, B>() -> Two<A, B> { panic(\"e\") }\n";
 
@@ -5590,27 +5507,27 @@ const REJECT_ROWS: &[PartialRow<'static>] = {
         ),
         (
             "fn f<T: Eq>(_a: T, _b: T) {}\n",
-            "f(Plain(), 5)",
-            &[(NotConform, "Plain()")],
+            "f(Plain(d: 1), 5)",
+            &[(NotConform, "Plain(d: 1)")],
         ),
-        // A method, a method of a generic class, a safe call, a construction and a variant.
+        // A method, a method of a generic struct, a safe call, a construction and a variant.
         (
-            "class Bx {\n    fn m<T: I>(self, _p: Two<T, i64>, _a: T) {}\n}\n",
+            "struct Bx {\n    fn m<T: I>(self, _p: Two<T, i64>, _a: T) {}\n}\n",
             "let n: i64 = 5\nBx().m(Two.P(n, 7), W())",
             &[(NotConform, P)],
         ),
         (
-            "class Gr<X> {\n    x: X\n    fn m<U: I>(self, _p: Two<U, i64>, _a: U) {}\n}\n",
+            "struct Gr<X> {\n    x: X\n    fn m<U: I>(self, _p: Two<U, i64>, _a: U) {}\n}\n",
             "let n: i64 = 5\nGr(x: true).m(Two.P(n, 7), W())",
             &[(NotConform, P)],
         ),
         (
-            "class Sf {\n    fn m<T: I>(self, _p: Two<T, i64>, _a: T) {}\n}\n",
+            "struct Sf {\n    fn m<T: I>(self, _p: Two<T, i64>, _a: T) {}\n}\n",
             "let n: i64 = 5\nlet o: Sf? = Sf()\no?.m(Two.P(n, 7), W())",
             &[(NotConform, P)],
         ),
         (
-            "class Hold<T: I> {\n    p: Two<T, i64>\n    a: T\n}\n",
+            "struct Hold<T: I> {\n    p: Two<T, i64>\n    a: T\n}\n",
             "let n: i64 = 5\nHold(p: Two.P(n, 7), a: W())",
             &[(NotConform, P)],
         ),
@@ -5751,7 +5668,7 @@ const NESTED_REJECT_ROWS: &[PartialRow<'static>] = {
             &[(NotConform, "5")],
         ),
         (
-            "class Gm {\n    fn m<X>(self, x: X) -> X { x }\n}\n\
+            "struct Gm {\n    fn m<X>(self, x: X) -> X { x }\n}\n\
              fn h<T: I>(_p: T, _a: T?) {}\n",
             "h(5, Gm().m(none()))",
             &[(NotConform, "5")],
@@ -5838,7 +5755,7 @@ const NESTED_REJECT_ROWS: &[PartialRow<'static>] = {
             &[(NotConform, "5")],
         ),
         (
-            "class Sf {\n    fn m<X>(self, x: X?) -> X? { None }\n}\n\
+            "struct Sf {\n    fn m<X>(self, x: X?) -> X? { None }\n}\n\
              fn h<T: I>(_p: T, _a: [T?]?) {}\n",
             "let o: Sf? = Sf()\nh(5, o?.m(none()))",
             &[(NotConform, "5")],
@@ -5880,7 +5797,7 @@ const UNBOUND_NEXT_ROWS: &[PartialRow<'static>] = {
     &[
         // `B` of `two_p` sits at `U`, which no bound rejected.
         (
-            "class P {}\n\
+            "struct P {}\n\
              fn two_p<B>() -> Two<P, B> { panic(\"e\") }\n\
              fn h<T: I, U>(_a: T, _b: Two<T, U>) {}\n",
             "h(P(), two_p())",
@@ -5993,9 +5910,9 @@ fn a_call_that_rejected_a_parameter_should_blame_no_argument_for_its_expected_ty
 
 /// The declarations that the rows of `a_context_that_fails_a_bound_should_blame_no_argument`
 /// share. `Vi` conforms to `I`, as `W` does.
-const CONTEXT_BOUND_DECLS: &str = "class Vi: I {\n    type Item = bool\n}\n\
-    class Gr<X: I> {\n    x: X\n    fn n<U: I>(self, a: U) -> X { self.x }\n}\n\
-    class Bx {\n    fn m<T: I>(self, a: T) -> T { a }\n}\n\
+const CONTEXT_BOUND_DECLS: &str = "struct Vi: I {\n    type Item = bool\n}\n\
+    struct Gr<X: I> {\n    x: X\n    fn n<U: I>(self, a: U) -> X { self.x }\n}\n\
+    struct Bx {\n    fn m<T: I>(self, a: T) -> T { a }\n}\n\
     fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }\n\
     fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }\n\
     fn g<T: I>(a: T) -> T { a }\n\
@@ -6074,10 +5991,10 @@ fn a_context_that_fails_a_bound_should_blame_no_argument() {
 
 /// Classes that conform to `K` for a type that holds the parameter of a bound: the arguments of
 /// the bound name the parameter in an array, an optional, an enum and a class.
-const WAIT_SHAPE_DECLS: &str = "class Va: K<[i64]> {\n}\n\
-    class Vo: K<i64?> {\n}\n\
-    class Vt: K<Two<i64, bool>> {\n}\n\
-    class Vc: K<Box<i64, bool>> {\n}\n";
+const WAIT_SHAPE_DECLS: &str = "struct Va: K<[i64]> {\n}\n\
+    struct Vo: K<i64?> {\n}\n\
+    struct Vt: K<Two<i64, bool>> {\n}\n\
+    struct Vc: K<Box<i64, bool>> {\n}\n";
 
 /// The rows of `a_bound_that_names_a_parameter_in_a_larger_type_should_wait_for_it`.
 const WAIT_SHAPE_ROWS: &[PartialRow<'static>] = {
@@ -6099,8 +6016,8 @@ const WAIT_SHAPE_ROWS: &[PartialRow<'static>] = {
         // The bound fails once `U` is bound, and is reported at the argument for `T`.
         (
             "fn h<T: K<[U]>, U>(_a: T, _b: U) {}\n",
-            "h(Plain(), 1)",
-            &[(NotConform, "Plain()")],
+            "h(Plain(d: 1), 1)",
+            &[(NotConform, "Plain(d: 1)")],
         ),
     ]
 };
@@ -6120,7 +6037,7 @@ const REJECTED_BASE_ROWS: &[PartialRow<'static>] = {
     use Code::NotConform;
     &[(
         "fn h<T: I, U: K<T.Item>>(_p: Two<T, U>) {}\n",
-        "h(Two.P(Plain(), V()))",
+        "h(Two.P(Plain(d: 1), V()))",
         &[(NotConform, "Two.P(Plain")],
     )]
 };
@@ -6164,7 +6081,7 @@ const REJECT_EXPECTED_ROWS: &[PartialRow<'static>] = {
             &[(NotConform, P)],
         ),
         (
-            "class Sf {\n    fn m<T: I>(self, _p: Two<T, i64>, _a: T) -> T? { None }\n}\n",
+            "struct Sf {\n    fn m<T: I>(self, _p: Two<T, i64>, _a: T) -> T? { None }\n}\n",
             "let n: i64 = 5\nlet o: Sf? = Sf()\nlet x: W? = o?.m(Two.P(n, 7), W())",
             &[(NotConform, P)],
         ),
@@ -6211,7 +6128,7 @@ const HELD_BOUND_ROWS: &[PartialRow<'static>] = {
         // The receiver binds `T`, and no bound of the method is there to fail. The associated
         // type is still replaced.
         (
-            "class Gi<T: I> {\n    x: T\n    fn m(self, _a: T.Item) {}\n}\n",
+            "struct Gi<T: I> {\n    x: T\n    fn m(self, _a: T.Item) {}\n}\n",
             "Gi(x: W()).m(5)\nGi(x: W()).m(\"s\")",
             &[(Mismatch, "\"s\"")],
         ),
@@ -6264,8 +6181,8 @@ fn a_call_that_does_not_fit_should_be_checked_first_in_an_array_argument() {
 /// `a_waiting_call_should_wait_for_a_later_argument_that_binds_its_context` share. `mk2` and `mk`
 /// leave `X` and `E` to their context. `g` takes a call and then the argument that binds its
 /// parameter. `gr`, `gb` and `gv` take a call that binds some of its own parameters.
-const WAIT_CALL_DECLS: &str = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
-    class Bx<A, B> {\n    a: A\n}\n\
+const WAIT_CALL_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
+    struct Bx<A, B> {\n    a: A\n}\n\
     fn mk<E>() -> Result<i64, E> { Ok(1) }\n\
     fn mks<E>() -> Result<string, E> { Ok(\"s\") }\n\
     fn mk2<X>() -> Two<X, bool> { panic(\"e\") }\n\
@@ -6278,7 +6195,7 @@ const WAIT_CALL_DECLS: &str = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
     fn gv<U>(_c: Mb<i64, U>, _d: Result<U, string>) -> i64 { 0 }\n\
     fn g2<T>(_c: Two<T, bool>, _e: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }\n\
     interface I {\n    type Item\n}\n\
-    class W: I {\n    type Item = i64\n}\n\
+    struct W: I {\n    type Item = i64\n}\n\
     fn mkw<E>() -> Result<W, E> { Ok(W()) }\n\
     fn ga<T: I>(_c: Two<T.Item, bool>, _d: Result<T, string>) -> i64 { 0 }\n\
     fn mkv<X>() -> Two<i64, X> { panic(\"e\") }\n\
@@ -6305,7 +6222,7 @@ const WAIT_CALL_DECLS: &str = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
     fn gla<T>(_c: [T], _d: Result<T, string>) -> i64 { 0 }\n\
     fn mkxx<X>() -> Two<Two<X, bool>, W> { panic(\"e\") }\n\
     interface Holds<Y> {\n    type Item\n}\n\
-    class H: Holds<string> {\n    type Item = i64\n}\n\
+    struct H: Holds<string> {\n    type Item = i64\n}\n\
     fn mkh<E>() -> Result<H, E> { Ok(H()) }\n\
     fn mkxh<X>() -> Two<X, H> { panic(\"e\") }\n\
     fn gh<T: Holds<U>, U>(_c: Two<T.Item, T>, _d: Result<T, string>, _e: Result<U, string>) -> i64 { 0 }\n\
@@ -6317,7 +6234,7 @@ const WAIT_CALL_DECLS: &str = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
     fn mky<X, Y>(y: Y) -> Two<X, Y> { panic(\"e\") }\n\
     fn gy<T, U>(_c: Two<T, [U]>, _d: Result<T, string>, _e: Result<U, string>) -> i64 { 0 }\n\
     fn gw2<T, U>(_a: Two<U, bool>, _c: Two<T, [U]>, _d: Result<T, string>) -> i64 { 0 }\n\
-    class WV: I {\n    type Item = [i64]\n}\n\
+    struct WV: I {\n    type Item = [i64]\n}\n\
     fn mkwv<E>() -> Result<WV, E> { Ok(WV()) }\n\
     fn mkb<X, Y>(y: Y) -> Two<X, [Y]> { panic(\"e\") }\n\
     fn gz<T: I>(_c: Two<T, T.Item>, _d: Result<T, string>) -> i64 { 0 }\n\
@@ -6488,7 +6405,7 @@ fn waiting_calls_should_be_tested_a_linear_number_of_times() {
             .collect();
         let args = vec!["mk2()"; n].join(", ");
         let src = format!(
-            "class Two<A, B> {{\n    a: A\n    b: B\n}}\n\
+            "struct Two<A, B> {{\n    a: A\n    b: B\n}}\n\
              fn mk<E>() -> Result<i64, E> {{ Ok(1) }}\n\
              fn mk2<X>() -> Two<X, bool> {{ panic(\"e\") }}\n\
              fn c<{}>({}) -> i64 {{ 0 }}\n\
@@ -6510,7 +6427,7 @@ fn waiting_calls_should_be_tested_a_linear_number_of_times() {
             .map(|i| format!("_d{i}: Result<T{i}, string>"))
             .collect();
         let src = format!(
-            "class Tup<{}> {{\n{}}}\n\
+            "struct Tup<{}> {{\n{}}}\n\
              fn mk<E>() -> Result<i64, E> {{ Ok(1) }}\n\
              fn mkz<X>() -> Tup<{}> {{ panic(\"e\") }}\n\
              fn gk<{}>(_c: Tup<{}>, {}) -> i64 {{ 0 }}\n\
@@ -6533,8 +6450,8 @@ fn waiting_calls_should_be_tested_a_linear_number_of_times() {
         let fields: Vec<String> = (0..k).map(|i| format!("    f{i}: A{i}\n")).collect();
         let order: Vec<String> = (0..k).map(|i| format!("T{}", i * 7 % k)).collect();
         let src = format!(
-            "class Tup<{}> {{\n{}}}\n\
-             class Wrap<A> {{\n    a: A\n}}\n\
+            "struct Tup<{}> {{\n{}}}\n\
+             struct Wrap<A> {{\n    a: A\n}}\n\
              fn mkw<X>() -> Wrap<X> {{ panic(\"e\") }}\n\
              fn mkt() -> Tup<{}> {{ panic(\"e\") }}\n\
              fn gs<{}>(_c: Wrap<Tup<{}>>, _d: Tup<{}>) -> i64 {{ 0 }}\n\
@@ -6635,7 +6552,7 @@ const FAILED_ARGUMENT_ROWS: &[PartialRow<'static>] = {
         ),
         // A safe call gets the same context as a plain one.
         (
-            "class O {\n    fn m<X>(self, x: X?) -> X? { x }\n}\n\
+            "struct O {\n    fn m<X>(self, x: X?) -> X? { x }\n}\n\
              fn mko() -> O? { None }\n\
              fn none<T>() -> T? { None }\n\
              fn h<T>(_a: T, _b: T?) -> i64 { 1 }\n",
@@ -6661,7 +6578,7 @@ const KNOWN_CONTEXT_ROWS: &[PartialRow<'static>] = {
         fn fi(_x: i64?) -> i64 { 0 }\n\
         fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }\n\
         fn g2<T>(_c: T?, _d: T) -> i64 { 0 }\n\
-        class O {\n    fn m<X>(self) -> Box<X, bool> { panic(\"no\") }\n}\n\
+        struct O {\n    fn m<X>(self) -> Box<X, bool> { panic(\"no\") }\n}\n\
         fn mko() -> O? { None }\n";
     &[
         (DECLS, "print(g(mkp(), mkr()))", &[(Mismatch, "g(")]),
@@ -6785,7 +6702,7 @@ fn misfitting_arguments_should_be_joined_a_linear_number_of_times() {
         // The call returns the type parameter `R`, so it waits for its context, and the other
         // side of `==` hints it.
         let src = format!(
-            "class Two<A, B> {{\n    a: A\n    b: B\n}}\nfn one() -> i64 {{ 1 }}\n\
+            "struct Two<A, B> {{\n    a: A\n    b: B\n}}\nfn one() -> i64 {{ 1 }}\n\
              fn mk<X>() -> Two<X, bool> {{ panic(\"no\") }}\n\
              fn h<{}>({}, {}) -> R {{ panic(\"no\") }}\nfn main() {{\n    print(1 == h({}))\n}}",
             params.join(", "),
@@ -6876,14 +6793,14 @@ fn a_concrete_pattern_should_not_be_peeled_for_an_origin() {
 /// The declarations of the parity tables. Each generic callee has a concrete twin of the same
 /// name length (see `CONCRETE_TWINS`), which returns `Two<i64, bool>` where it returns
 /// `Two<X, bool>`.
-const PARITY_DECLS: &str = "class Two<A, B> {\n    a: A\n    b: B\n}\n\
-    class P {\n    a: i64\n}\n\
+const PARITY_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
+    struct P {\n    a: i64\n}\n\
     fn mk2<X>() -> Two<X, bool> { panic(\"no\") }\n\
     fn mkc() -> Two<i64, bool> { panic(\"no\") }\n\
     fn mkq<X>(_b: bool) -> Two<X, bool> { panic(\"no\") }\n\
     fn mkd(_b: bool) -> Two<i64, bool> { panic(\"no\") }\n\
     fn id<T>(x: T) -> T { x }\n\
-    class O {\n    \
+    struct O {\n    \
         fn m<X>(self) -> Two<X, bool> { panic(\"no\") }\n    \
         fn n(self) -> Two<i64, bool> { panic(\"no\") }\n    \
         fn w<X>(self, _x: i64?) -> Two<X, bool> { panic(\"no\") }\n    \
@@ -7028,7 +6945,7 @@ const PARITY_ROWS: &[ParityRow<'static>] = &[
 ];
 
 /// A class with a method that takes an optional, for a row of `PARITY_ROWS`.
-const Q_DECL: &str = "class Q {\n    fn take(self, _x: i64?) -> i64 { 0 }\n}\n";
+const Q_DECL: &str = "struct Q {\n    fn take(self, _x: i64?) -> i64 { 0 }\n}\n";
 
 /// A generic call whose result cannot meet its context hands the type it found to the code that
 /// uses the value. That code reports what it reports for a concrete callee. So the two programs
@@ -7101,7 +7018,7 @@ fn a_clash_with_an_unbound_shape_should_report_the_argument() {
         &'static str,
         &'static [(Code, &'static str)],
     );
-    let decls = "fn id<X>(x: X) -> X {\n    x\n}\nclass Box<A> {\n    v: A\n}\n\
+    let decls = "fn id<X>(x: X) -> X {\n    x\n}\nstruct Box<A> {\n    v: A\n}\n\
         interface Shape {\n    fn area(self) -> i64\n}\n";
     let rows: &[Row] = &[
         (
@@ -7238,7 +7155,7 @@ fn a_never_statement_before_a_misfit_tail_should_give_e0050_at_the_call() {
             "print(f(None))",
         ),
         (
-            "class S {\n    fn g(self) -> i64 {\n        return 1\n        mk2()\n    }\n}\n",
+            "struct S {\n    fn g(self) -> i64 {\n        return 1\n        mk2()\n    }\n}\n",
             "print(S().g())",
         ),
         (
@@ -7293,6 +7210,8 @@ fn a_failed_never_block_as_a_value_should_give_e0050_and_e0043() {
 /// than its concrete twin, or one at another place. Each text is true, and none of the programs
 /// is accepted. Each row pins the code and the place of each diagnostic. The line counts from
 /// the first line of the row's own text, `fn main() {` included, and the column is its column.
+type Placed = (Code, (usize, usize));
+
 const KEPT_E0050_ROWS: &[(ParityRow<'static>, &[Placed])] = &[
     // A comparison holds its operands to the first one's type. A generic call gives none, so
     // nothing names the type that has no `<`: the call cannot infer `X`.
@@ -7355,46 +7274,6 @@ fn a_misfit_with_no_type_to_report_against_should_keep_a_true_diagnostic() {
     }
 }
 
-/// A diagnostic's code and its line in `main` and column there.
-type Placed = (Code, (usize, usize));
-
-/// Rows where a generic call that misfits reports at another place or with another code than its
-/// concrete twin. Each row pins the code and the place of each diagnostic, by its line in `main`
-/// and its column there. Each text is true, and none of the programs is accepted.
-const DEPARTURE_ROWS: &[(ParityRow<'static>, &[Placed])] = &[
-    // The misfit gives no whole type, so the rule of E0067 sees no class.
-    (
-        ("", "let xs: [i64] = [mk2(); 3]\nprint(xs)"),
-        &[(Code::Mismatch, (1, 18))],
-    ),
-    // No side gives a type, so no class has a missing `!=`, and the call cannot infer `X`.
-    (
-        ("", "print(mk2() != mk2())"),
-        &[(Code::CannotInfer, (1, 7))],
-    ),
-];
-
-/// A generic call that misfits and departs from its concrete twin gives the pinned diagnostics of
-/// `DEPARTURE_ROWS`. A row that comes to match its twin moves to `PARITY_ROWS`.
-#[test]
-fn a_misfit_that_departs_from_its_twin_should_give_its_pinned_diagnostics() {
-    with_prelude();
-    for &(row, want) in DEPARTURE_ROWS {
-        let program = parity_program(row, false);
-        let main = (program.lines())
-            .position(|l| l == "fn main() {")
-            .map_or(0, |i| i + 1);
-        let (failed, found) = parity_found(&program);
-        let got: Vec<_> = (found.iter())
-            .map(|&(code, (line, column), _)| (code, (line - main, column - 4)))
-            .collect();
-        assert!(failed, "row `{}`", row.1);
-        assert_eq!(got, want, "row `{}`", row.1);
-        let (_, concrete) = parity_found(&parity_program(row, true));
-        assert_ne!(found, concrete, "row `{}` matches its twin", row.1);
-    }
-}
-
 /// An argument that checks with no error rejects no parameter, though it binds none: a `panic`
 /// is `never`. So the waiting call after it still binds the parameter to `never`, and the call
 /// reports that `never` cannot be a type argument.
@@ -7414,10 +7293,10 @@ fn a_never_argument_before_a_waiting_call_should_keep_its_type_argument_error() 
 /// walks of the checker meet the chain; each shape is a call, or a pair of calls, that one of
 /// the walks of `TYPE_STEPS` visits.
 fn shared_chain(shape: &str, n: usize) -> String {
-    let mut src = String::from("class Two<A, B> {\n    a: A\n    b: B\n}\n");
+    let mut src = String::from("struct Two<A, B> {\n    a: A\n    b: B\n}\n");
     if shape.starts_with("assoc") {
         src +=
-            "interface I {\n    type Item\n}\nclass K {}\nextend K: I {\n    type Item = i64\n}\n";
+            "interface I {\n    type Item\n}\nstruct K {}\nextend K: I {\n    type Item = i64\n}\n";
     }
     src += "type A1<T> = Two<T, T>\n";
     for k in 2..=n {
@@ -10134,7 +10013,6 @@ fn a_mut_argument_should_be_checked_before_the_result_of_its_call() {
             vec![(Code::MutArgumentType, (10, 11))],
         ),
     ];
-    // `tests/diagnostics/E0170-chain-unbound.err` pins the text: `g` writes back `[i64]`.
     error_rows(&rows);
 }
 
@@ -11172,7 +11050,7 @@ fn failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_on
 
 #[test]
 fn type_alias_with_concrete_base_and_param_interface_arg_should_check_assoc_fields() {
-    let rows: [AssocNeedleRow; 4] = [
+    let rows: [AssocNeedleRow; 3] = [
         (
             "struct alias with open interface arg rejects mismatched associated field",
             "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BoxA<U> = Boxed<A, U>\nfn main() {\n    let n = None\n    let _b = BoxA(_a: A(), _b: n, c: \"wrong\")\n    let _k: i64? = n\n}",
@@ -11186,11 +11064,6 @@ fn type_alias_with_concrete_base_and_param_interface_arg_should_check_assoc_fiel
         (
             "enum alias with open interface arg rejects mismatched associated payload",
             "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nenum EBox<T: Has<U>, U> {\n    One(T, U, T.Item)\n}\ntype EnumA<U> = EBox<A, U>\nfn main() {\n    let n = None\n    let _e = EnumA.One(A(), n, \"wrong\")\n    let _k: i64? = n\n}",
-            &[(Code::Mismatch, "\"wrong\"")],
-        ),
-        (
-            "class alias with open interface arg rejects mismatched associated field",
-            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nclass CBox<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype ClassA<U> = CBox<A, U>\nfn main() {\n    let n = None\n    let _c = ClassA(_a: A(), _b: n, c: \"wrong\")\n    let _k: i64? = n\n}",
             &[(Code::Mismatch, "\"wrong\"")],
         ),
     ];
@@ -11210,7 +11083,7 @@ fn type_alias_with_concrete_base_and_param_interface_arg_should_check_assoc_fiel
 
 #[test]
 fn type_alias_with_concrete_base_and_param_interface_arg_controls_should_keep_existing_behavior() {
-    let rows: [AssocNeedleRow; 4] = [
+    let rows: [AssocNeedleRow; 3] = [
         (
             "valid struct alias with concrete base and param interface arg, unchanged",
             "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BoxA<U> = Boxed<A, U>\nfn main() {\n    let n = None\n    let _b = BoxA(_a: A(), _b: n, c: 42)\n    let _k: i64? = n\n}",
@@ -11219,11 +11092,6 @@ fn type_alias_with_concrete_base_and_param_interface_arg_controls_should_keep_ex
         (
             "valid enum alias with concrete base and param interface arg, unchanged",
             "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nenum EBox<T: Has<U>, U> {\n    One(T, U, T.Item)\n}\ntype EnumA<U> = EBox<A, U>\nfn main() {\n    let n = None\n    let _e = EnumA.One(A(), n, 42)\n    let _k: i64? = n\n}",
-            &[],
-        ),
-        (
-            "valid class alias with concrete base and param interface arg, unchanged",
-            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nclass CBox<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype ClassA<U> = CBox<A, U>\nfn main() {\n    let n = None\n    let _c = ClassA(_a: A(), _b: n, c: 42)\n    let _k: i64? = n\n}",
             &[],
         ),
         (
@@ -11364,17 +11232,6 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
                 "{PRELUDE}fn main() {{\n\
                  \x20   let _u1: Two<Wrap<u8>, u8> = TwoItem(a: None, b: Some(5))\n\
                  \x20   let _u2: Two<Wrap<u8>, u8> = two(None, Some(5))\n\
-                 }}"
-            ),
-            &[],
-        ),
-        (
-            "class alias with assoc return infers T",
-            format!(
-                "{PRELUDE}class ClsTwo<A: Has, B> {{ a: A?; b: B? }}\n\
-                 type ClsTwoItem<T> = ClsTwo<T, T.Item>\n\
-                 fn main() {{\n\
-                 \x20   let _c: ClsTwo<Wrap<i64>, i64> = ClsTwoItem(a: None, b: Some(5))\n\
                  }}"
             ),
             &[],
@@ -14526,7 +14383,7 @@ fn paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc() {
             "interface Has { type Item }\n\
              struct A: Has { type Item = i64? }\n\
              struct B: Has { type Item = string }\n\
-             class Pair<X, Y> { a: X; b: Y }\n\
+             struct Pair<X, Y> { a: X; b: Y }\n\
              fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
              fn take<T: Has, V>(_a: T, _t: Pair<V, T.Item>) {}\n\
              fn main() {\n\
@@ -16963,10 +16820,10 @@ fn main() {}
 ",
         ),
         (
-            "nominal_class_enum_any_wrappers_on_param_assoc",
+            "nominal_struct_enum_any_wrappers_on_param_assoc",
             "\
 interface Source<X> { type Item }
-class BoxC<A> { a: A }
+struct BoxC<A> { a: A }
 enum MaybeE<A> { Val(A); Empty }
 interface BoxI<A> {}
 struct WrapS<A> { a: A }
@@ -17098,26 +16955,26 @@ fn generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflic
     let rows: &[DiagRow<'_>] = &[
         (
             "one_optional_param_first",
-            "class NoEq {}\nfn f_eq1<T: Eq>(_x: T?, _y: T) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_eq1(a, 1)) }",
-            (3, 41, "a"),
+            "struct NoEq { d: any Display }\nfn f_eq1<T: Eq>(_x: T?, _y: T) -> i64 { 1 }\nfn main() { let a = NoEq(d: 1); print(f_eq1(a, 1)) }",
+            (3, 45, "a"),
             &[(2, 13)],
         ),
         (
             "one_optional_param_second",
-            "class NoEq {}\nfn f_eq1_rev<T: Eq>(_y: T, _x: T?) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_eq1_rev(1, a)) }",
-            (3, 48, "a"),
+            "struct NoEq { d: any Display }\nfn f_eq1_rev<T: Eq>(_y: T, _x: T?) -> i64 { 1 }\nfn main() { let a = NoEq(d: 1); print(f_eq1_rev(1, a)) }",
+            (3, 52, "a"),
             &[(2, 17)],
         ),
         (
             "two_optional_param_first",
-            "class NoEq {}\nfn f_eq2<T: Eq>(_x: T??, _y: T) -> i64 { 1 }\nfn main() { let oa: NoEq? = Some(NoEq()); print(f_eq2(oa, 1)) }",
-            (3, 55, "oa"),
+            "struct NoEq { d: any Display }\nfn f_eq2<T: Eq>(_x: T??, _y: T) -> i64 { 1 }\nfn main() { let oa: NoEq? = Some(NoEq(d: 1)); print(f_eq2(oa, 1)) }",
+            (3, 59, "oa"),
             &[(2, 13)],
         ),
         (
             "two_optional_param_second",
-            "class NoEq {}\nfn f_eq2_rev<T: Eq>(_y: T, _x: T??) -> i64 { 1 }\nfn main() { let oa: NoEq? = Some(NoEq()); print(f_eq2_rev(1, oa)) }",
-            (3, 62, "oa"),
+            "struct NoEq { d: any Display }\nfn f_eq2_rev<T: Eq>(_y: T, _x: T??) -> i64 { 1 }\nfn main() { let oa: NoEq? = Some(NoEq(d: 1)); print(f_eq2_rev(1, oa)) }",
+            (3, 66, "oa"),
             &[(2, 17)],
         ),
     ];
@@ -17133,7 +16990,7 @@ fn generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflic
 )]
 fn generic_deferred_bounds_should_report_exact_diagnostics_with_live_body() {
     type Expected<'a> = &'a [(Code, (usize, usize), bool)];
-    let rows: [(&str, &str, Expected<'_>); 14] = [
+    let rows: [(&str, &str, Expected<'_>); 13] = [
         (
             "p2_missing_bound",
             "\
@@ -17213,19 +17070,6 @@ fn f2<U>(u: U) {
 fn main() {}
 ",
             &[(Code::NotConform, (11, 15), false)],
-        ),
-        (
-            "p10_deferred_fill_generic",
-            "\
-interface Source<X> { type Item }
-fn make<X, S: Source<X>>(_x: X, v: S) -> S { v }
-fn go<T: Source<i64>>(t: T) {
-    let x = 1
-    let _a = [make(x, t); 2]
-}
-fn main() {}
-",
-            &[(Code::SameObject, (5, 15), false)],
         ),
         (
             "p12_failed_return_type_with_held",
@@ -17384,7 +17228,7 @@ fn generic_nested_optional_controls_should_keep_valid_return_and_bound_calls_unc
     let rows = [
         (
             "optional_any_return_from_concrete_arg, unchanged",
-            "interface Seen { fn read(self) -> i64 }\nclass Eye: Seen { v: i64; fn read(self) -> i64 { self.v } }\nfn opt<T>(x: T) -> T? { x }\nfn main() { let _v: (any Seen)? = opt(Eye(v: 1)) }",
+            "interface Seen { fn read(self) -> i64 }\nstruct Eye: Seen { v: i64; fn read(self) -> i64 { self.v } }\nfn opt<T>(x: T) -> T? { x }\nfn main() { let _v: (any Seen)? = opt(Eye(v: 1)) }",
         ),
         (
             "open_int_box_one_wrap_return_target, unchanged",
@@ -17491,17 +17335,17 @@ fn generic_nested_optional_controls_should_keep_open_numeric_pair_bound_selectio
     let rows = [
         (
             "open_int_pair_meets_closed_i64_u8_pair_for_bound, unchanged",
-            "class Pair<A, B> { a: A; b: B }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let x: i64 = 1; let p: Pair<i64, u8> = Pair(a: 1, b: 1); print(f_eq(Pair(a: x, b: 1), p)) }",
-            (3, 99, "p"),
+            "struct NoEq { d: any Display }\nstruct Pair<A, B> { a: A; b: B; n: NoEq }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let x: i64 = 1; let n = NoEq(d: 1); let p: Pair<i64, u8> = Pair(a: 1, b: 1, n: n); print(f_eq(Pair(a: x, b: 1, n: n), p)) }",
+            (4, 131, "p"),
         ),
         (
             "open_int_pair_meets_closed_f64_i64_pair_for_bound, unchanged",
-            "class Pair<A, B> { a: A; b: B }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Pair<f64, i64> = Pair(a: 1.0, b: 1); print(f_eq(Pair(a: 1, b: y), p)) }",
-            (3, 97, "p"),
+            "struct NoEq { d: any Display }\nstruct Pair<A, B> { a: A; b: B; n: NoEq }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let n = NoEq(d: 1); let p: Pair<f64, i64> = Pair(a: 1.0, b: 1, n: n); print(f_eq(Pair(a: 1, b: y, n: n), p)) }",
+            (4, 129, "p"),
         ),
     ];
     for (row, src, pos) in rows {
-        diagnostic_row(row, src, Code::NotConform, pos, &[(2, 12)]);
+        diagnostic_row(row, src, Code::NotConform, pos, &[(3, 12)]);
     }
 }
 
@@ -17974,8 +17818,9 @@ fn broken_member_should_scale_linearly_on_shared_root_and_wide_open_composites()
             let mut args = vec!["C(a: w, b: 1)"; n];
             args.push("p");
             let src = format!(
-                "class C<A, B> {{ a: A; b: B }}\n\
-                 fn f<T: Eq>({}, _p: T) {{}}\n\
+                "interface Tag {{}}\n\
+                 struct C<A, B> {{ a: A; b: B }}\n\
+                 fn f<T: Tag>({}, _p: T) {{}}\n\
                  fn main() {{\n\
                      let w = [{}]\n\
                      let p: C<[u8], u8>? = None\n\
@@ -18001,9 +17846,10 @@ fn broken_member_should_scale_linearly_on_shared_root_and_wide_open_composites()
         let mut args = vec!["C(a: s, b: 1)"; n];
         args.push("p");
         let src = format!(
-            "class Wide<{}> {{ {} }}\n\
-             class C<A, B> {{ a: A; b: B }}\n\
-             fn f<T: Eq>({}, _p: T) {{}}\n\
+            "interface Tag {{}}\n\
+             struct Wide<{}> {{ {} }}\n\
+             struct C<A, B> {{ a: A; b: B }}\n\
+             fn f<T: Tag>({}, _p: T) {{}}\n\
              fn main() {{\n\
                  let s = Wide({})\n\
                  let p: C<Wide<{}>, u8>? = None\n\
@@ -18026,8 +17872,9 @@ fn broken_member_should_scale_linearly_on_shared_root_and_wide_open_composites()
         let elems = vec!["1"; n];
         let calls = vec!["    f(C(a: w, b: 1), p)"; n];
         let src = format!(
-            "class C<A, B> {{ a: A; b: B }}\n\
-             fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+            "interface Tag {{}}\n\
+             struct C<A, B> {{ a: A; b: B }}\n\
+             fn f<T: Tag>(_a: T, _b: T) {{}}\n\
              fn main() {{\n\
                  let w = [{}]\n\
                  let p: C<[u8], u8>? = None\n\
@@ -18093,11 +17940,11 @@ fn wide_open_assoc_program(shape: WideOpenAssocShape, n: usize) -> String {
         WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ColdManyCalls => "",
     };
     let common = format!(
-        "class NoEq {{}}\n\
+        "struct NoEq {{ d: any Display }}\n\
          interface Source {{ type Item; fn get(self) -> Self.Item }}\n\
          struct Wide<{}> {{ {} }}\n\
          struct Pair<X, Y> {{ x: X; y: Y }}\n\
-         extend Wide<{i64s}>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+         extend Wide<{i64s}>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq(d: 1) }} }}\n\
          {u8_ext} {{ type Item = string; fn get(self) -> string {{ \"ok\" }} }}\n\
          fn get_item<S: Source>(s: S) -> S.Item {{ s.get() }}\n",
         tparams.join(", "),
@@ -18124,8 +17971,9 @@ fn wide_open_assoc_program(shape: WideOpenAssocShape, n: usize) -> String {
             let calls = vec!["    f(C(a: t, b: 1), p)"; n].join("\n");
             format!(
                 "{common}\
-                 class C<A, B> {{ a: A; b: B }}\n\
-                 fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+                 interface Tag {{}}\n\
+                 struct C<A, B> {{ a: A; b: B }}\n\
+                 fn f<T: Tag>(_a: T, _b: T) {{}}\n\
                  fn main() {{\n    let x0 = 1\n{x1_let}    let s = Wide({inits})\n\
                      let t = Pair(x: x0, y: get_item(s))\n\
                      let p: C<Pair<u8, string>, u8>? = None\n{calls}\n}}\n",
@@ -18253,16 +18101,17 @@ fn wide_subst_assoc_program(shape: WideSubstAssocShape, n: usize) -> String {
             let bs = vec!["B"; width].join(", ");
             let calls = vec!["    f(C(a: t, b: 1), p)"; n].join("\n");
             format!(
-                "class NoEq {{}}\n\
+                "struct NoEq {{ d: any Display }}\n\
+                 interface Tag {{}}\n\
                  interface Source {{ type Item; fn get(self) -> Self.Item }}\n\
                  struct _Wide<{tparams}> {{ {fields} }}\n\
                  struct Box<A, B> {{ a: A; b: B }}\n\
-                 class C<A, B> {{ a: A; b: B }}\n\
+                 struct C<A, B> {{ a: A; b: B }}\n\
                  struct Pair<A, B> {{ x: A; y: B }}\n\
-                 extend<B> Box<i64, B>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+                 extend<B> Box<i64, B>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq(d: 1) }} }}\n\
                  extend<B> Box<u8, B>: Source {{ type Item = _Wide<{bs}>; fn get(self) -> _Wide<{bs}> {{ panic(\"no\") }} }}\n\
                  fn get_item<S: Source>(s: S) -> S.Item {{ s.get() }}\n\
-                 fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+                 fn f<T: Tag>(_a: T, _b: T) {{}}\n\
                  fn main() {{\n\
                      let x0 = 1\n\
                      let b = Box(a: x0, b: \"k\")\n\
@@ -18281,13 +18130,13 @@ fn wide_subst_assoc_program(shape: WideSubstAssocShape, n: usize) -> String {
             let mut args = vec!["Pair(x: t, y: 1)"; n];
             args.push("p");
             format!(
-                "class NoEq {{}}\n\
+                "struct NoEq {{ d: any Display }}\n\
                  interface Source<U> {{ type Item; fn get(self) -> Self.Item }}\n\
                  struct _Wide<{tparams}> {{ {fields} }}\n\
                  struct Box<A> {{ a: A }}\n\
                  struct Pair<A, B> {{ x: A; y: B }}\n\
-                 extend<A> Box<A>: Source<_Wide<{as_list}>> {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
-                 extend Box<i64>: Source<string> {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+                 extend<A> Box<A>: Source<_Wide<{as_list}>> {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq(d: 1) }} }}\n\
+                 extend Box<i64>: Source<string> {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq(d: 1) }} }}\n\
                  extend Box<u8>: Source<string> {{ type Item = string; fn get(self) -> string {{ \"ok\" }} }}\n\
                  fn get_item<S: Source<string>>(s: S) -> S.Item {{ s.get() }}\n\
                  fn f<T: Eq>({params}, _p: T) {{}}\n\
@@ -18428,14 +18277,14 @@ fn broken_member_controls_should_keep_non_optional_fallback_unchanged() {
     let rows: &[DiagRow<'_>] = &[
         (
             "non_optional_struct_param_skips_one_wrap_fallback, unchanged",
-            "struct P<A, B> { a: A; b: B }\nclass NoEq {}\nfn f<T: Eq>(_x: P<T?, T>, _y: T) -> i64 { 1 }\nfn main() { let y = NoEq(); print(f(P(a: 1, b: 1), y)) }",
-            (4, 52, "y"),
+            "struct P<A, B> { a: A; b: B }\nstruct NoEq { d: any Display }\nfn f<T: Eq>(_x: P<T?, T>, _y: T) -> i64 { 1 }\nfn main() { let y = NoEq(d: 1); print(f(P(a: 1, b: 1), y)) }",
+            (4, 56, "y"),
             &[(3, 9)],
         ),
         (
             "non_optional_array_param_open_call_skips_one_wrap_fallback, unchanged",
-            "class NoEq {}\nfn id<U>(x: U) -> U { x }\nfn f_arr_opt<T: Eq>(_x: [T?], _y: T) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_arr_opt(id([1]), a)) }",
-            (4, 54, "a"),
+            "struct NoEq { d: any Display }\nfn id<U>(x: U) -> U { x }\nfn f_arr_opt<T: Eq>(_x: [T?], _y: T) -> i64 { 1 }\nfn main() { let a = NoEq(d: 1); print(f_arr_opt(id([1]), a)) }",
+            (4, 58, "a"),
             &[(3, 17)],
         ),
     ];
@@ -18449,27 +18298,27 @@ fn broken_member_controls_should_keep_open_numeric_unification_unchanged() {
     let rows: &[DiagRow<'_>] = &[
         (
             "pure_integer_open_part_rejects_f64_closed_part, unchanged",
-            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Box<f64> = Box(v: 1.0); print(f_eq(Box(v: y), p)) }",
-            (3, 66, "Box(v: y)"),
-            &[(2, 12)],
+            "struct NoEq { d: any Display }\nstruct Box<T> { v: T; n: NoEq }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let n = NoEq(d: 1); let p: Box<f64> = Box(v: 1.0, n: n); print(f_eq(Box(v: y, n: n), p)) }",
+            (4, 92, "Box(v: y, n: n)"),
+            &[(3, 12)],
         ),
         (
             "pure_integer_open_part_meets_u8_closed_part, unchanged",
-            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Box<u8> = Box(v: 1); print(f_eq(Box(v: y), p)) }",
-            (3, 74, "p"),
-            &[(2, 12)],
+            "struct NoEq { d: any Display }\nstruct Box<T> { v: T; n: NoEq }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let n = NoEq(d: 1); let p: Box<u8> = Box(v: 1, n: n); print(f_eq(Box(v: y, n: n), p)) }",
+            (4, 106, "p"),
+            &[(3, 12)],
         ),
         (
             "mixed_integer_and_int_open_part_meets_u8_f64_closed_part, unchanged",
-            "class Pair<A, B> { a: A; b: B }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Pair<u8, f64> = Pair(a: 1, b: 1.0); print(f_eq(Pair(a: y, b: 1), p)) }",
-            (3, 96, "p"),
-            &[(2, 12)],
+            "struct NoEq { d: any Display }\nstruct Pair<A, B> { a: A; b: B; n: NoEq }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let n = NoEq(d: 1); let p: Pair<u8, f64> = Pair(a: 1, b: 1.0, n: n); print(f_eq(Pair(a: y, b: 1, n: n), p)) }",
+            (4, 128, "p"),
+            &[(3, 12)],
         ),
         (
             "repeated_root_open_parts_meet_closed_pair_for_bound_check, unchanged",
-            "class Pair<A, B> { a: A; b: B }\nfn f_eq3<T: Eq>(_a: T, _b: T, _c: T) -> i64 { 1 }\nfn main() { let y1 = 1; let y2 = 1; let p: Pair<u8, u8> = Pair(a: 1, b: 1); print(f_eq3(Pair(a: y1, b: y1), Pair(a: y2, b: y2), p)) }",
-            (3, 129, "p"),
-            &[(2, 13)],
+            "struct NoEq { d: any Display }\nstruct Pair<A, B> { a: A; b: B; n: NoEq }\nfn f_eq3<T: Eq>(_a: T, _b: T, _c: T) -> i64 { 1 }\nfn main() { let y1 = 1; let y2 = 1; let n = NoEq(d: 1); let p: Pair<u8, u8> = Pair(a: 1, b: 1, n: n); print(f_eq3(Pair(a: y1, b: y1, n: n), Pair(a: y2, b: y2, n: n), p)) }",
+            (4, 167, "p"),
+            &[(3, 13)],
         ),
     ];
     for &(row, src, pos, secondary) in rows {
@@ -18489,11 +18338,11 @@ fn broken_member_controls_should_report_self_bound_before_cross_parameter_bound_
 }
 
 const BROKEN_MEMBER_ASSOC_DECLS: &str = "\
-class NoEq {}
+struct NoEq { d: any Display }
 interface Source { type Item; fn get(self) -> Self.Item }
 struct Box<A> { v: A }
 struct Pair<X, Y> { x: X; y: Y }
-extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq() } }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
 extend Box<u8>: Source { type Item = string; fn get(self) -> string { \"ok\" } }
 fn get_item<S: Source>(s: S) -> S.Item { s.get() }
 ";
@@ -18782,15 +18631,15 @@ fn broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict(
         ),
         (
             "open_int_literal_meeting_optional_f64_box_reports_closed_arg",
-            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<f64>? = Some(Box(v: 1.0))\n    print(f_eq(Box(v: 1), p))\n}\n",
-            (5, 27, "p"),
-            &[(2, 12)],
+            "interface Tag {}\nstruct Box<T> { v: T }\nfn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<f64>? = Some(Box(v: 1.0))\n    print(f_tag(Box(v: 1), p))\n}\n",
+            (6, 28, "p"),
+            &[(3, 13)],
         ),
         (
             "reverse_wrap_open_int_literal_meeting_plain_f64_box_reports_closed_arg",
-            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<f64> = Box(v: 1.0)\n    print(f_eq(Some(Box(v: 1)), p))\n}\n",
-            (5, 33, "p"),
-            &[(2, 12)],
+            "interface Tag {}\nstruct Box<T> { v: T }\nfn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<f64> = Box(v: 1.0)\n    print(f_tag(Some(Box(v: 1)), p))\n}\n",
+            (6, 34, "p"),
+            &[(3, 13)],
         ),
     ];
     for &(row, src, pos, secondary) in not_conform_rows {
@@ -18860,7 +18709,7 @@ fn broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged()
         "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nlet p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))\nprint(f_eq(Some(Some(Pair(x: get_item(b), y: b))), p_plain))\n}\n",
     );
     let non_unifying_src = with_decls(
-        "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nlet p_noeq_opt: Pair<NoEq, Box<u8>>? = Some(Pair(x: NoEq(), y: Box(v: 2)))\nprint(f_eq(Pair(x: get_item(b), y: b), p_noeq_opt))\n}\n",
+        "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nlet p_noeq_opt: Pair<NoEq, Box<u8>>? = Some(Pair(x: NoEq(d: 1), y: Box(v: 2)))\nprint(f_eq(Pair(x: get_item(b), y: b), p_noeq_opt))\n}\n",
     );
     let none_plain_src = with_decls(
         "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nprint(f_eq(Pair(x: get_item(b), y: b), None))\n}\n",
@@ -18910,9 +18759,9 @@ fn broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged()
         ),
         (
             "integer_local_rejects_optional_f64_box, unchanged",
-            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let y = 1\n    let p: Box<f64>? = Some(Box(v: 1.0))\n    print(f_eq(Box(v: y), p))\n}\n",
-            (6, 16, "Box(v: y)"),
-            &[(2, 12)],
+            "interface Tag {}\nstruct Box<T> { v: T }\nfn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let y = 1\n    let p: Box<f64>? = Some(Box(v: 1.0))\n    print(f_tag(Box(v: y), p))\n}\n",
+            (7, 17, "Box(v: y)"),
+            &[(3, 13)],
         ),
         (
             "partial_unification_failure_rolls_back_open_var, unchanged",
@@ -19469,7 +19318,7 @@ struct AInt: HasU<i64> { type Item = string }
 struct BStr: Has { type Item = string }
 struct BInt: Has { type Item = i64 }
 struct BOpt: Has { type Item = string? }
-class NoEq {}
+struct NoEq { d: any Display }
 fn get_item<T: Has>(_a: T?) -> T.Item? { None }
 fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic(\"x\") }
 fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
@@ -19548,7 +19397,7 @@ fn take_arr_field<V>(_t: Two<V, [string?]>) {}
         ),
         (
             "bounded_eq_with_open_assoc_reports_not_conform",
-            "    let b = None\n    take_eq(Two(_a: NoEq(), _b: Two(_a: 1, _b: get_item(b))))\n    let _k: BStr? = b",
+            "    let b = None\n    take_eq(Two(_a: NoEq(d: 1), _b: Two(_a: 1, _b: get_item(b))))\n    let _k: BStr? = b",
             vec![(Code::NotConform, (base_line + 2, 13))],
         ),
     ]

@@ -180,9 +180,7 @@ impl Checker<'_> {
             // The base is a value: the value check reports it.
             Resolved::Local { .. }
             | Resolved::Constant(_)
-            | Resolved::Item(
-                ItemId::Class(_) | ItemId::Struct(_) | ItemId::Function(_) | ItemId::Interface(_),
-            ) => {
+            | Resolved::Item(ItemId::Struct(_) | ItemId::Function(_) | ItemId::Interface(_)) => {
                 return None;
             }
             _ => {}
@@ -375,7 +373,7 @@ impl Checker<'_> {
             _ => return,
         };
         let at = lhs.0.span.to(rhs.0.span);
-        self.body.nans += 1;
+        self.body.state.nans += 1;
         self.diagnostics
             .warn(DiagnosticKind::NanComparison { at, negated, fix });
     }

@@ -1,4 +1,4 @@
-class Point {
+struct Point {
     depth: i64
     height: i64
 }

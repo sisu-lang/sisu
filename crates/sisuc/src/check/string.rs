@@ -168,16 +168,19 @@ impl Checker<'_> {
                 }
                 reported = error;
             }
-            if !reported {
-                self.warn_if_optional(part, &value);
-            }
             if let Some(found) = type_of(&value) {
+                let shown = self.check_display(found, part.span);
+                if !reported && shown {
+                    self.warn_if_optional(part, &value);
+                }
                 self.record_shown(found, self.lang.display);
+            } else if !reported {
+                self.warn_if_optional(part, &value);
             }
             checked.push(value);
         }
         if let Some(at) = never_at {
-            self.body.never_part = Some((span, at));
+            self.body.state.never_part = Some((span, at));
         }
         match checked.into_iter().collect::<Result<Vec<_>, _>>() {
             Ok(parts) => Ok(
@@ -374,7 +377,7 @@ impl Checker<'_> {
                 && self.source.quotes.binary_search(&e.span.start()).is_ok(),
         };
         let unsafe_fix =
-            !(compound || self.body.in_constant.is_some() || !printed || commented || lines);
+            !(compound || self.body.state.in_constant.is_some() || !printed || commented || lines);
         let other = if e.span == lhs.span {
             rhs.span
         } else {
@@ -705,8 +708,8 @@ impl Checker<'_> {
                 }
                 .into(),
             },
-            _ if fails && self.body.in_constant.is_some() => {
-                let fix = self.body.in_constant.as_ref().and_then(|site| {
+            _ if fails && self.body.state.in_constant.is_some() => {
+                let fix = self.body.state.in_constant.as_ref().and_then(|site| {
                     let arg = checked.as_ref().ok()?;
                     site.literal(span, to, arg)
                 });
@@ -868,12 +871,13 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
         }
         // A `bool`, which no conversion holds: never reached, and grouping is always right.
         // A jump has no value to convert either.
-        ExprKind::Is { .. }
-        | ExprKind::Compare { .. }
+        ExprKind::Compare { .. }
         | ExprKind::Return { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. } => false,
-        ExprKind::Unary { operand, .. } => e.span.end() != operand.span.end(),
+        ExprKind::Unary { operand, .. } | ExprKind::Move { operand, .. } => {
+            e.span.end() != operand.span.end()
+        }
         ExprKind::Range(range) => e.span != range.span,
         ExprKind::Block(block) => e.span != block.span,
         ExprKind::Loop { body, .. } => e.span.end() != body.span.end(),

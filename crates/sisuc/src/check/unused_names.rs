@@ -59,12 +59,9 @@ pub(super) enum Owner {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Used {
     Func(tir::FuncId),
-    Class(tir::ClassId),
     Struct(tir::StructId),
     /// A variant, by its index in its enum.
     Variant(tir::EnumId, usize),
-    /// A field read, by the field's index in its class.
-    Field(tir::ClassId, usize),
     /// A field read, by the field's index in its struct.
     StructField(tir::StructId, usize),
     Const(usize),
@@ -184,12 +181,9 @@ impl Used {
         match self {
             Used::Func(f) => Some(Owner::Func(f)),
             Used::Const(c) => Some(Owner::Const(c)),
-            Used::Class(_)
-            | Used::Struct(_)
-            | Used::Variant(..)
-            | Used::Field(..)
-            | Used::StructField(..)
-            | Used::Interface(_) => None,
+            Used::Struct(_) | Used::Variant(..) | Used::StructField(..) | Used::Interface(_) => {
+                None
+            }
         }
     }
 }
@@ -219,14 +213,10 @@ fn make_live(live: &mut [bool], stack: &mut Vec<usize>, o: usize) {
 struct Reached {
     /// Each owner that live code uses, by its index (`Checker::owner_index`).
     live: Vec<bool>,
-    /// Each class that live code builds.
-    built: Vec<bool>,
     /// Each enum one of whose variants live code builds.
     enum_built: Vec<bool>,
     /// Each variant that live code builds, by enum.
     variants: Vec<Vec<bool>>,
-    /// Each field that live code reads, by class.
-    read: Vec<Vec<bool>>,
     /// Each struct that live code builds.
     struct_built: Vec<bool>,
     /// Each field that live code reads by name, by struct.
@@ -235,14 +225,11 @@ struct Reached {
     interfaces: Vec<bool>,
 }
 
-/// Where each item's and member's list of cited uses is, past the owners: the classes, the
-/// enums, the structs, then each class's fields, each enum's variants and each struct's fields.
+/// Where each item's and member's list of cited uses is, past the owners: the enums, the structs,
+/// then each enum's variants and each struct's fields.
 struct Slots {
-    classes: usize,
     enums: usize,
     structs: usize,
-    /// The first slot of each class's fields.
-    fields: Vec<usize>,
     /// The first slot of each enum's variants.
     variants: Vec<usize>,
     /// The first slot of each struct's fields.
@@ -254,10 +241,8 @@ struct Slots {
 
 type ShownAt = (Span, crate::diagnostic::ShownBy);
 
-/// What live code shows of its classes and structs (see `Checker::shown_types`).
+/// What live code shows of its structs (see `Checker::shown_types`).
 struct Shown {
-    /// By class, the first live `dbg` or `assert` that can show its fields.
-    classes: Vec<Option<ShownAt>>,
     /// By struct, the first live `dbg` or `assert` that can show its fields.
     dbg_structs: Vec<Option<ShownAt>>,
     /// By struct, whether live code reads each of its fields by showing it.
@@ -302,21 +287,17 @@ impl Checker<'_> {
     pub(super) fn record(&mut self, to: Used, at: Span) {
         let of_prelude = match to {
             Used::Func(func) => func.0 >= self.prelude.funcs,
-            Used::Class(class) => class.0 >= self.prelude.classes,
+            Used::Struct(id) => id.0 >= self.prelude.structs,
             Used::Variant(id, _) => id.0 >= self.prelude.enums,
-            Used::Struct(_)
-            | Used::Field(..)
-            | Used::StructField(..)
-            | Used::Const(_)
-            | Used::Interface(_) => false,
+            Used::StructField(..) | Used::Const(_) | Used::Interface(_) => false,
         };
         self.reaches_prelude(of_prelude, at);
-        if let Some(from) = self.body.owner {
+        if let Some(from) = self.body.state.owner {
             self.uses.push(Use { from, to, at });
         } else if let Used::Interface(interface) = to {
             // An alias body has no owner, and nothing is dead in it: the interface it names counts
             // as used. A signature keeps its `any` types for `signature`.
-            if self.body.alias.is_some() {
+            if self.body.types.alias.is_some() {
                 self.aliases.named_interfaces.push(interface);
             } else if let Some(anys) = &mut self.signature_anys {
                 anys.push((interface, at));
@@ -347,7 +328,7 @@ impl Checker<'_> {
     /// in the prelude does not count either: the prelude is out of the user's sight.
     fn names_outside_item(&self, item: Holder, ty: &ast::TypeExpr, at: Span) -> bool {
         let own = self.extend_head == Some(ty.span.start())
-            || (self.body.self_type.known()).and_then(holder_of) == Some(item);
+            || (self.body.types.self_type.known()).and_then(holder_of) == Some(item);
         !(own || at.in_prelude())
     }
 
@@ -413,7 +394,6 @@ impl Checker<'_> {
         let slots = self.slots(functions + self.extensions.len() + constants.len());
         let mut cited = self.cited(&reached, &slots);
         let built = |holder: Holder| match holder {
-            Holder::Class(c) => reached.built[c.0],
             Holder::Enum(e) => reached.enum_built[e.0],
             Holder::Struct(s) => reached.struct_built[s.0],
             Holder::Array | Holder::Number(_) => true,
@@ -493,31 +473,6 @@ impl Checker<'_> {
             }
         }
         let mut shown = None;
-        for (c, class) in self.classes.iter().enumerate() {
-            if reached.built[c] {
-                for (f, field) in class.fields.iter().enumerate() {
-                    if !reached.read[c][f] {
-                        let shown = shown.get_or_insert_with(|| self.shown_types(&reached.live));
-                        let dbg = shown.classes[c];
-                        report(
-                            Definition::Field,
-                            field.name.span,
-                            slots.fields[c] + f,
-                            dbg,
-                            None,
-                        );
-                    }
-                }
-            } else {
-                report(
-                    Definition::Class,
-                    class.name.span,
-                    slots.classes + c,
-                    None,
-                    None,
-                );
-            }
-        }
         for (e, info) in self.enums.iter().enumerate() {
             if !reached.enum_built[e] {
                 report(
@@ -676,7 +631,6 @@ impl Checker<'_> {
             (mode, None, ty)
         }));
         let mut shown = Shown {
-            classes: vec![None; self.classes.len()],
             dbg_structs: vec![None; self.structs.len()],
             read: vec![false; self.structs.len()],
         };
@@ -722,12 +676,6 @@ impl Checker<'_> {
                 #[cfg(test)]
                 SHOWN_VISITS.set(SHOWN_VISITS.get() + 1);
                 match ty.kind() {
-                    // A class shows its name, and `dbg` shows its fields.
-                    TypeKind::Class(class, _) => {
-                        if let Some(call) = call {
-                            shown.classes[class.0].get_or_insert(call);
-                        }
-                    }
                     TypeKind::Array(part) | TypeKind::Optional(part) => walk.push(part),
                     TypeKind::Enum(..) | TypeKind::Struct(..) => {
                         if let TypeKind::Struct(id, _) = ty.kind() {
@@ -808,8 +756,8 @@ impl Checker<'_> {
     /// being checked. Only `Display` and `Eq` count (see `shown_types`).
     pub(super) fn record_shown(&mut self, ty: Type, interface: tir::InterfaceId) {
         let counts = interface == self.lang.display || interface == self.lang.eq;
-        if counts && self.body.owner.is_some() {
-            self.read_shown.push((self.body.owner, ty, interface));
+        if counts && self.body.state.owner.is_some() {
+            self.read_shown.push((self.body.state.owner, ty, interface));
         }
     }
 
@@ -862,23 +810,19 @@ impl Checker<'_> {
 
     /// The slots past the first `owners`.
     fn slots(&self, owners: usize) -> Slots {
-        let classes = owners;
-        let enums = classes + self.classes.len();
+        let enums = owners;
         let structs = enums + self.enums.len();
         let mut len = structs + self.structs.len();
         let mut next = |count: usize| {
             len += count;
             len - count
         };
-        let fields = self.classes.iter().map(|c| next(c.fields.len())).collect();
         let variants = self.enums.iter().map(|e| next(e.variants.len())).collect();
         let struct_fields = self.structs.iter().map(|s| next(s.fields.len())).collect();
         let interfaces = next(self.interfaces.len());
         Slots {
-            classes,
             enums,
             structs,
-            fields,
             variants,
             struct_fields,
             interfaces,
@@ -896,12 +840,10 @@ impl Checker<'_> {
                 continue;
             }
             match u.to {
-                Used::Class(c) => self.cite(&mut cited[slots.classes + c.0], i),
                 Used::Variant(e, v) => {
                     self.cite(&mut cited[slots.enums + e.0], i);
                     self.cite(&mut cited[slots.variants[e.0] + v], i);
                 }
-                Used::Field(c, f) => self.cite(&mut cited[slots.fields[c.0] + f], i),
                 Used::Struct(s) => self.cite(&mut cited[slots.structs + s.0], i),
                 Used::StructField(s, f) => {
                     self.cite(&mut cited[slots.struct_fields[s.0] + f], i);
@@ -956,10 +898,6 @@ impl Checker<'_> {
 
     /// What the uses reach from the roots: `main`, and each function, method and constant whose
     /// name starts with `_`. Owners are indexed by `Checker::owner_index`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one walk with an arm for each kind of use, so the reach reads in one place"
-    )]
     fn reach(&self, constants: &[Option<Span>]) -> Reached {
         let functions = self.signatures.len();
         let blocks = self.extensions.len();
@@ -987,12 +925,8 @@ impl Checker<'_> {
             .map(|(o, _)| o)
             .inspect(|&o| live[o] = true)
             .collect();
-        let mut built = vec![false; self.classes.len()];
         let mut variants: Vec<Vec<bool>> = (self.enums.iter())
             .map(|e| vec![false; e.variants.len()])
-            .collect();
-        let mut read: Vec<Vec<bool>> = (self.classes.iter())
-            .map(|c| vec![false; c.fields.len()])
             .collect();
         let conforming = self.conformance_methods();
         let conforming_blocks = self.conformance_blocks();
@@ -1021,9 +955,6 @@ impl Checker<'_> {
             for &i in &edges[o] {
                 let to = self.uses[i].to;
                 let started = match to {
-                    Used::Class(c) => {
-                        Some((Holder::Class(c), !std::mem::replace(&mut built[c.0], true)))
-                    }
                     Used::Variant(e, _) => Some((
                         Holder::Enum(e),
                         !std::mem::replace(&mut enum_started[e.0], true),
@@ -1049,13 +980,12 @@ impl Checker<'_> {
                 }
                 match to {
                     Used::Variant(e, v) => variants[e.0][v] = true,
-                    Used::Field(c, f) => read[c.0][f] = true,
                     Used::StructField(s, f) => struct_read[s.0][f] = true,
                     Used::Interface(interface) => {
                         use_interface(&mut interfaces, &mut to_follow, interface.0);
                     }
-                    // A class or a struct is built above, and an owner is reached next.
-                    Used::Class(_) | Used::Func(_) | Used::Const(_) | Used::Struct(_) => {}
+                    // A struct is built above, and an owner is reached next.
+                    Used::Func(_) | Used::Const(_) | Used::Struct(_) => {}
                 }
                 if let Some(owner) = to.owner() {
                     make_live(&mut live, &mut stack, self.owner_index(owner));
@@ -1065,10 +995,8 @@ impl Checker<'_> {
         self.follow_interfaces(&mut interfaces, to_follow);
         Reached {
             live,
-            built,
             enum_built: variants.iter().map(|v| v.contains(&true)).collect(),
             variants,
-            read,
             struct_built: struct_started,
             struct_read,
             interfaces,
@@ -1149,10 +1077,6 @@ impl Checker<'_> {
         chosen: &FxHashMap<Holder, Vec<Type>>,
     ) -> impl Iterator<Item = tir::InterfaceId> {
         let (bounds, declared): (_, Box<dyn Iterator<Item = Type>>) = match holder {
-            Holder::Class(c) => (
-                &self.classes[c.0].bounds,
-                Box::new((self.classes[c.0].fields.iter()).filter_map(|f| f.ty)),
-            ),
             Holder::Enum(e) => (
                 &self.enums[e.0].bounds,
                 Box::new(
@@ -1179,13 +1103,6 @@ impl Checker<'_> {
     /// The class, enum or struct of each function that is a method, by its `FuncId`.
     fn holders(&self) -> Vec<Option<Holder>> {
         let mut holders = vec![None; self.signatures.len()];
-        for (c, class) in self.classes.iter().enumerate() {
-            for method in class.methods.values() {
-                if let Declared::Known(f) = method {
-                    holders[f.0] = Some(Holder::Class(tir::ClassId(c)));
-                }
-            }
-        }
         for (e, info) in self.enums.iter().enumerate() {
             for method in info.methods.values() {
                 if let Declared::Known(f) = method {

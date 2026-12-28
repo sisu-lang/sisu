@@ -441,7 +441,6 @@ impl<'a> Finder<'a> {
         for item in &program.items {
             match item {
                 Item::Function(f) => drop(self.visit_block(&f.body)),
-                Item::Class(c) => self.members(&c.members),
                 Item::Struct(s) => self.members(&s.members),
                 Item::Enum(e) => self.methods(&e.methods),
                 Item::Extend(e) => self.methods(&e.methods),
@@ -683,14 +682,11 @@ impl<'a> Finder<'a> {
                 eff.promote_reads();
                 eff
             }
-            ExprKind::Unary { operand, .. } => self.visit_expr(operand),
+            ExprKind::Unary { operand, .. } | ExprKind::Move { operand, .. } => {
+                self.visit_expr(operand)
+            }
             ExprKind::Binary { op, lhs, rhs, .. } => self.visit_binary(*op, lhs, rhs),
             ExprKind::Coalesce { lhs, rhs } => self.visit_coalesce(e.span, lhs, rhs),
-            ExprKind::Is { lhs, rhs } => {
-                let mut eff = self.visit_expr(lhs);
-                eff.merge(self.visit_expr(rhs));
-                eff
-            }
             ExprKind::Compare { operands, .. } => self.visit_exprs(operands),
             ExprKind::ArrayLit(items) => self.visit_array_lit(items),
             ExprKind::ArrayFill { value, len } => {
@@ -1083,9 +1079,9 @@ fn not_optional(e: &Expr) -> bool {
             | ExprKind::Str(_)
             | ExprKind::Interpolate(_)
             | ExprKind::Unary { .. }
+            | ExprKind::Move { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Compare { .. }
-            | ExprKind::Is { .. }
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }
             | ExprKind::Range(_)
@@ -1101,7 +1097,7 @@ fn one_type_parameter(f: &Function, args: &[Arg]) -> Option<(usize, usize)> {
     }
     let place = |at: usize| match &f.params[at].ty.kind {
         TypeKind::Name(name)
-            if !f.params[at].mutable
+            if f.params[at].mode == crate::ast::ParamMode::Plain
                 && args[at].mut_keyword.is_none()
                 && f.type_params.iter().any(|t| t.name.name == *name) =>
         {

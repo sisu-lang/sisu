@@ -1,13 +1,13 @@
 error[E0122]: write `enum Color`
- --> E0122-enum-class.sisu:1:6
+ --> E0122-enum-class.sisu:4:6
   |
-1 | enum class Color {
+4 | enum class Color {
   |      ^^^^^
   |
 help: remove the `class`
   |
-1 - enum class Color {
-1 + enum Color {
+4 - enum class Color {
+4 + enum Color {
   |
 
 sisu: 1 error

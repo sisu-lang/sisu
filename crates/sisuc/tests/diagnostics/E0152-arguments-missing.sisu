@@ -3,7 +3,7 @@ interface Convert<T> {
     fn scale(self, by: T) -> Self
 }
 
-class Meter {
+struct Meter {
     d: f64
 }
 

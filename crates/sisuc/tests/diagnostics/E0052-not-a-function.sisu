@@ -1,5 +1,5 @@
 // GIVEN a call of a constant, of a binding, of a parameter and of a type parameter
-// AND a type parameter of a function and one of a class
+// AND a type parameter of a function and one of a struct
 // AND a constant that has the name of a type parameter, and a local that hides a constant
 // AND a call of a constant with an unknown argument, and a constant with an unknown type
 // WHEN `sisu check` runs on it
@@ -9,7 +9,7 @@ const K = 1
 const J: Zzz = 1
 const k2 = 1
 
-class Owner<W> {
+struct Owner<W> {
     fn m(self, w: W) {
         W(w)
     }

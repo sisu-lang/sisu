@@ -1,13 +1,13 @@
-// Keeps a small slice of each of many large arrays in a class field. A store to a field is a
+// Keeps a small slice of each of many large arrays in a struct field. A store to a field is a
 // trim point, so each slice is copied out and its large array is freed. Without the trim, all
 // 2 000 arrays of 10 000 elements would stay alive until the end.
-class Holder {
-    mut top: [i64]
+struct Holder {
+    top: [i64]
 }
 
 fn make(seed: i64) -> Holder {
     let all = [seed; 10_000]
-    let h = Holder(top: [])
+    let mut h = Holder(top: [])
     h.top = all[..4]
     h
 }

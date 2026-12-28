@@ -1,0 +1,57 @@
+// GIVEN a struct with `mut self` methods returning `string`, `string?`, and `unit`
+// WHEN `main` calls them on present, absent, and argument-cleared optionals
+// THEN `unit` returns `unit?`, optional returns flatten, and discarded counted values release
+struct Bag {
+    s: string
+
+    fn take_next(mut self, tag: string) -> string {
+        let old = self.s
+        self.s = tag
+        old
+    }
+
+    fn maybe(mut self, tag: string) -> string? {
+        if tag == "skip" {
+            return None
+        }
+        self.s += tag
+        Some(self.s)
+    }
+
+    fn touch(mut self, tag: string) {
+        self.s += tag
+    }
+}
+
+fn clear_bag(mut b: Bag?) -> string {
+    b = None
+    "dropped{1}"
+}
+
+fn main() {
+    let mut b: Bag? = Bag(s: "start{1}")
+    print(b?.take_next("next{1}") ?? "none")  // start1
+    print(b?.maybe("-ok") ?? "none")          // next1-ok
+    print(b?.maybe("skip") ?? "none")         // none
+    let u: unit? = b?.touch("-u")
+    print(u != None)                          // true
+
+    let mut absent: Bag? = None
+    print(absent?.take_next("x{1}") ?? "none") // none
+    print(absent?.maybe("x{1}") ?? "none")     // none
+    let u_none: unit? = absent?.touch("-u")
+    print(u_none == None)                      // true
+
+    let mut c1: Bag? = Bag(s: "a{1}")
+    print(c1?.take_next(clear_bag(mut c1)) ?? "none") // none
+    print(c1 == None)                                 // true
+
+    let mut c2: Bag? = Bag(s: "b{1}")
+    print(c2?.maybe(clear_bag(mut c2)) ?? "none")     // none
+    print(c2 == None)                                 // true
+
+    let mut c3: Bag? = Bag(s: "c{1}")
+    let u_cleared: unit? = c3?.touch(clear_bag(mut c3))
+    print(u_cleared == None)                          // true
+    print(c3 == None)                                 // true
+}

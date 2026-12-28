@@ -6,6 +6,7 @@ use crate::parser::parse_ok;
 use crate::payload_limit;
 use crate::tir::BinaryOp;
 use inkwell::GlobalVisibility;
+use inkwell::types::BasicMetadataTypeEnum;
 use inkwell::values::{AnyValue, CallSiteValue, InstructionOpcode, InstructionValue, Operand};
 use std::panic::{self, AssertUnwindSafe};
 
@@ -91,10 +92,10 @@ fn compiled_over_at<'ctx>(
     module
 }
 
-/// A program of enums for `payload_bound_should_cover_the_llvm_layout_of_each_enum`: scalars of
-/// each alignment, strings, arrays, classes, optionals and optionals of optionals, enums that
-/// hold enums, recursive enums with a box, generic enums and the prelude's `Result`.
-const ENUM_LAYOUTS: &str = "class Node {
+/// A program of enums for `payload_bound_should_cover_the_llvm_layout_of_each_enum`.
+/// Covers scalars, strings, arrays, structs, optionals, nested enums, recursive enums, generic
+/// enums, and `Result`.
+const ENUM_LAYOUTS: &str = "struct Node {
     v: i64
 }
 
@@ -875,244 +876,15 @@ fn assert_panics_with(ir: &str, message: &str) {
     assert!(ir.contains(&call), "missing {call:?} in\n{ir}");
 }
 
-#[test]
-fn class_layout_should_come_from_the_data_layout() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class Q {}\nclass P {\n    x: i64\n    mut y: bool\n    q: Q\n}\nfn main() {\n    let p = P(x: 1, y: true, q: Q())\n    print(p.x)\n}",
-    )
-    .print_to_string()
-    .to_string();
-    for wanted in [
-        "%sisu.P = type { i64, i64, ptr, i1 }",
-        "call ptr @sisu_alloc_small(i64 32)",
-    ] {
-        assert!(ir.contains(wanted), "missing {wanted:?} in\n{ir}");
-    }
-}
-
-/// Each constructor argument is stored through the struct element of its field, after the
-/// fields are sorted by alignment: `S`'s `b` moves ahead of `a`.
-#[test]
-fn class_fields_should_follow_their_elements() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class S {\n    a: bool\n    b: i64\n    c: bool\n}\nfn main() {\n    let s = S(a: true, b: 7, c: false)\n    print(s.b)\n}",
-    )
-    .print_to_string()
-    .to_string();
-    for wanted in [
-        "%sisu.S = type { i64, i64, i1, i1 }",
-        "call ptr @sisu_alloc_small(i64 24)",
-    ] {
-        assert!(ir.contains(wanted), "missing {wanted:?} in\n{ir}");
-    }
-    let main = function_body(&ir, "define internal void @sisu.main()");
-    let lines: Vec<&str> = main.lines().map(str::trim).collect();
-    // The struct element each field GEP in `main` reaches, by the value it defines.
-    let elements: FxHashMap<&str, &str> = lines
-        .iter()
-        .filter_map(|line| {
-            let (value, text) = line.split_once(" = ")?;
-            let (_, operands) = text.split_once("%sisu.S, ptr ")?;
-            let (_, element) = operands.rsplit_once(", i32 0, i32 ")?;
-            Some((value, element))
-        })
-        .collect();
-    // Each value goes to the element its field moved to: `b` first, then `a` and `c`.
-    for (stored, element) in [("i64 7", "1"), ("i1 true", "2"), ("i1 false", "3")] {
-        let store = format!("store {stored}, ptr ");
-        let field = lines
-            .iter()
-            .find_map(|l| l.strip_prefix(&store)?.split(',').next())
-            .unwrap_or_else(|| panic!("no {store:?} in\n{main}"));
-        assert_eq!(elements.get(field), Some(&element), "{stored} in\n{main}");
-    }
-}
-
-#[test]
-fn empty_class_should_allocate_its_count() {
-    let context = Context::create();
-    let ir = compiled(&context, "class E {}\nfn main() { E() }")
-        .print_to_string()
-        .to_string();
-    let lines: Vec<&str> = ir.lines().map(str::trim).collect();
-    let (_, object, _) = instruction(&lines, &|t| t == "call ptr @sisu_alloc_small(i64 8)")
-        .unwrap_or_else(|| panic!("no 8-byte allocation in\n{ir}"));
-    let count = format!("store i64 1, ptr {object},");
-    assert!(
-        lines.iter().any(|l| l.starts_with(&count)),
-        "missing {count:?} in\n{ir}"
-    );
-}
-
-#[test]
-fn method_symbols() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class P {\n    x: i64\n\n    fn m(self) { print(self.x) }\n}\nfn main() { P(x: 1).m() }",
-    )
-    .print_to_string()
-    .to_string();
-    assert!(ir.contains("define internal void @sisu.P.m(ptr"), "{ir}");
-}
-
-#[test]
-fn verifies_field_assignment_through_a_call() {
-    compiled(
-        &Context::create(),
-        "class C {\n    mut n: i64\n}\nfn make() -> C { C(n: 0) }\nfn main() {\n    make().n = 1\n}",
-    );
-}
-
-#[test]
-fn helpers_are_generated() {
-    let context = Context::create();
-    let ir = compiled(&context, "class P {}\nfn main() { P() }")
-        .print_to_string()
-        .to_string();
-    for wanted in [
-        "define internal void @sisu_rc.retain(ptr",
-        "define internal void @sisu_rc.release.P(ptr",
-        "define internal void @sisu_rc.drop.P(ptr",
-    ] {
-        assert!(ir.contains(wanted), "missing {wanted:?} in\n{ir}");
-    }
-}
-
-/// `T` is deep through `l`, which is not its chain field (`r`), and has a `string` field too.
-#[test]
-fn class_drop_should_call_no_drop_or_release_of_its_own_class() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class Node {\n    value: i64\n    next: Node?\n}\nclass T {\n    l: T?\n    r: T?\n    name: string\n}\nfn main() {}",
-    )
-    .print_to_string()
-    .to_string();
-    for name in ["Node", "T"] {
-        let body = function_body(
-            &ir,
-            &format!("define internal void @sisu_rc.drop.{name}(ptr"),
-        );
-        assert!(body.contains("phi ptr"), "no loop in\n{body}");
-        assert_eq!(body.matches("@sisu_free_fast(").count(), 1, "{body}");
-        for unwanted in [
-            format!("@sisu_rc.drop.{name}("),
-            format!("@sisu_rc.release.{name}("),
-        ] {
-            assert!(!body.contains(&unwanted), "{unwanted:?} in\n{body}");
-        }
-    }
-    let tree = function_body(&ir, "define internal void @sisu_rc.drop.T(ptr");
-    assert!(tree.contains("@sisu_rc.release.string("), "{tree}");
-}
-
-/// `Node` holds itself in a `Node??`, and `A` and `B` hold each other in a `B??` and an `A???`,
-/// so each has a loop, not a call of the drop of the class that its field holds.
-#[test]
-fn class_drop_should_loop_on_fields_with_more_than_one_optional() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class Node {\n    next: Node??\n}\nclass A {\n    b: B??\n}\nclass B {\n    a: A???\n}\nfn main() {}",
-    )
-    .print_to_string()
-    .to_string();
-    let node = function_body(&ir, "define internal void @sisu_rc.drop.Node(ptr");
-    assert!(node.contains("phi ptr"), "no loop in\n{node}");
-    // The drop tests the flag of the outer `?` before the link. The `true` branch of the flag
-    // takes the payload out and tests it for null.
-    let lines: Vec<&str> = node.lines().map(str::trim).collect();
-    let flag = lines
-        .iter()
-        .position(|line| line.contains("= extractvalue { i1, ptr }") && line.ends_with(", 0"))
-        .unwrap_or_else(|| panic!("no flag test in\n{node}"));
-    let branch = lines[flag + 1]
-        .strip_prefix("br i1 ")
-        .unwrap_or_else(|| panic!("no branch on the flag in\n{node}"));
-    let some = branch
-        .split("label %")
-        .nth(1)
-        .and_then(|label| label.split(',').next())
-        .unwrap_or_else(|| panic!("no target in {branch:?}"));
-    let some = node
-        .split_once(&format!("\n{some}:"))
-        .and_then(|(_, rest)| rest.split("\n\n").next())
-        .unwrap_or_else(|| panic!("no block {some} in\n{node}"));
-    assert!(
-        some.contains("= extractvalue { i1, ptr }") && some.contains("icmp eq ptr"),
-        "no payload null test in\n{some}"
-    );
-    let a = function_body(&ir, "define internal void @sisu_rc.drop.A(ptr");
-    assert!(a.contains("@sisu_rc.drain.A("), "{a}");
-    let drain = function_body(&ir, "define internal void @sisu_rc.drain.A(ptr");
-    assert_eq!(drain.matches("@sisu_free_fast(").count(), 2, "{drain}");
-    for body in [&node, &a, &drain] {
-        for unwanted in ["@sisu_rc.drop.", "@sisu_rc.release."] {
-            assert!(!body.contains(unwanted), "{unwanted:?} in\n{body}");
-        }
-    }
-}
-
-/// `A` and `B` hold each other, so they are one cycle with one `drain` helper. `H` holds `A`
-/// but is in no cycle, so its drop releases `A` as before.
-#[test]
-fn class_drop_should_call_no_drop_or_release_of_the_other_class_in_its_cycle() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class A {\n    b: B?\n}\nclass B {\n    a: A?\n    c: C\n    name: string\n}\nclass C {}\nclass H {\n    a: A?\n}\nfn main() {}",
-    )
-    .print_to_string()
-    .to_string();
-    let drop = |name| {
-        function_body(
-            &ir,
-            &format!("define internal void @sisu_rc.drop.{name}(ptr"),
-        )
-    };
-    // `B` holds a class `C` outside the cycle, so the cycle counts the drop depth. A drop then
-    // names its own function when it defers, and that is not a call.
-    for name in ["A", "B"] {
-        let body = drop(name);
-        assert!(body.contains("@sisu_rc.drain.A("), "{body}");
-        for unwanted in [
-            "@sisu_free_fast(",
-            "@sisu_free(",
-            "call void @sisu_rc.drop.",
-            "@sisu_rc.release.",
-        ] {
-            assert!(!body.contains(unwanted), "{unwanted:?} in\n{body}");
-        }
-    }
-    let drain = function_body(&ir, "define internal void @sisu_rc.drain.A(ptr");
-    assert_eq!(drain.matches("@sisu_free_fast(").count(), 2, "{drain}");
-    for wanted in ["@sisu_rc.release.string(", "@sisu_rc.release.C("] {
-        assert!(drain.contains(wanted), "no {wanted:?} in\n{drain}");
-    }
-    for unwanted in [
-        "@sisu_rc.drop.",
-        "@sisu_rc.release.A(",
-        "@sisu_rc.release.B(",
-    ] {
-        assert!(!drain.contains(unwanted), "{unwanted:?} in\n{drain}");
-    }
-    assert!(drop("H").contains("@sisu_rc.release.A("));
-}
-
-/// The helpers of an enum and the drop of a class hand an inline enum field to its own helper by
-/// address. A copy in a stack slot makes each frame as large as the field, so a chain of
-/// nested enums needs stack quadratic in its depth.
+/// The helpers of an enum hand an inline enum field to its own helper by address. A copy in a
+/// stack slot makes each frame as large as the field. Nested enums then need stack quadratic in
+/// depth.
 #[test]
 fn helpers_should_pass_inline_enum_fields_by_address() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "enum Inner {\n    P(string, i64, i64, i64)\n    Q\n}\nenum Outer {\n    W(Inner)\n    V\n}\nenum Tree {\n    Leaf\n    Node(Tree, Inner)\n}\nclass Holder {\n    inner: Inner\n}\nfn same(a: Outer, b: Outer, e: Tree, f: Tree) -> bool { a == b && e == f }\nfn keep(o: Outer) -> [Outer] { [o, o] }\nfn drop(o: Outer, t: Tree, h: Holder) {\n    let k = o\n    let u = t\n    let v = h\n}\nfn main() {}",
+        "enum Inner {\n    P(string, i64, i64, i64)\n    Q\n}\nenum Outer {\n    W(Inner)\n    V\n}\nenum Tree {\n    Leaf\n    Node(Tree, Inner)\n}\nfn same(a: Outer, b: Outer, e: Tree, f: Tree) -> bool { a == b && e == f }\nfn keep(o: Outer) -> [Outer] { [o, o] }\nfn drop(o: Outer, t: Tree) {\n    let k = o\n    let u = t\n}\nfn main() {}",
     )
     .print_to_string()
     .to_string();
@@ -1128,10 +900,6 @@ fn helpers_should_pass_inline_enum_fields_by_address() {
         (
             "define internal void @sisu_rc.retain.Outer(ptr",
             "@sisu_rc.retain.Inner(",
-        ),
-        (
-            "define internal void @sisu_rc.drop.Holder(ptr",
-            "@sisu_rc.release.Inner(",
         ),
         (
             "define internal void @sisu_rc.walk.Tree(ptr",
@@ -1177,30 +945,11 @@ fn drop_should_free_with_the_allocated_layout() {
     let context = Context::create();
     let ir = compiled_with(
         &context,
-        "class Q {}\nclass P {\n    x: i64\n    mut y: bool\n    q: Q\n}\nclass S {\n    a: bool\n    b: i64\n    c: bool\n}\nfn main() {\n    let p = P(x: 1, y: true, q: Q())\n    let s = S(a: true, b: 7, c: false)\n    print(s.b)\n    let a = [1, 2, 3]\n    let b = [true, false]\n    let c: [i64?] = [None, 1]\n    print(p.x + a[0])\n}",
+        "fn main() {\n    let a = [1, 2, 3]\n    let b = [true, false]\n    let c: [i64?] = [None, 1]\n    print(a[0])\n}",
         true,
     )
     .print_to_string()
     .to_string();
-    // The classes: `P` is 32 bytes aligned to 8 (see
-    // `class_layout_should_come_from_the_data_layout`), and `S` is 24 with sorted fields (see
-    // `class_fields_should_follow_their_elements`). The block is the drop's own argument.
-    for (name, bytes) in [("P", "32"), ("S", "24")] {
-        assert!(
-            ir.contains(&format!("call ptr @sisu_alloc(i64 {bytes}, i64 8)")),
-            "{name}: no alloc of {bytes} bytes in\n{ir}"
-        );
-        let class = function_body(
-            &ir,
-            &format!("define internal void @sisu_rc.drop.{name}(ptr"),
-        );
-        let (pointer, size, align) = free_operands(class);
-        assert!(
-            class.trim_start().starts_with(&format!("{pointer})")),
-            "{class}"
-        );
-        assert_eq!((size.as_str(), align.as_str()), (bytes, "8"), "{class}");
-    }
     // An array: the 24-byte header plus `cap` elements, aligned to 8; the element sizes are
     // those of `literal_should_allocate_header_and_elements`, recomputed from the capacity. The
     // literal of each type in `main` allocates `24 + len * element_size` bytes, the size the drop
@@ -1271,9 +1020,8 @@ fn array_drop_should_free_the_size_of_its_capacity() {
 /// GIVEN a constructor and two field stores of an `[i64]`, and a constructor and one field store
 /// of a `string`
 /// WHEN the module is compiled
-/// THEN every trim point calls the trim function of its type (3 calls, and 2), the module
-/// defines each function once, and at `-O2` the module still defines each once, as `noinline`,
-/// and holds the size tests of the trim only in them
+/// THEN every trim point calls the trim function of its type (3 calls and 2). The module defines
+/// each once at `-O2`, as `noinline`, and keeps the size tests only in them.
 #[test]
 fn trim_should_call_one_function_per_type() {
     const FUNCTIONS: [(&str, usize); 2] =
@@ -1281,7 +1029,7 @@ fn trim_should_call_one_function_per_type() {
     let context = Context::create();
     let module = optimized_after(
         &context,
-        "class Holder {\n    mut xs: [i64]\n    mut s: string\n}\n\nfn first(h: Holder, xs: [i64]) {\n    h.xs = xs[..1]\n}\n\nfn second(h: Holder, xs: [i64]) {\n    h.xs = xs[..2]\n}\n\nfn text(h: Holder, s: string) {\n    h.s = s[..1]\n}\n\nfn main(args: [string]) {\n    let n = args.len()\n    let h = Holder(xs: [0; n + 1], s: \"abc{n}\")\n    let xs = [7; n + 400]\n    first(h, xs)\n    second(h, xs)\n    text(h, \"{n} and more\")\n    print(h.xs.len() + h.s.len())\n}",
+        "struct Holder {\n    xs: [i64]\n    s: string\n}\n\nfn first(mut h: Holder, xs: [i64]) {\n    h.xs = xs[..1]\n}\n\nfn second(mut h: Holder, xs: [i64]) {\n    h.xs = xs[..2]\n}\n\nfn text(mut h: Holder, s: string) {\n    h.s = s[..1]\n}\n\nfn main(args: [string]) {\n    let n = args.len()\n    let mut h = Holder(xs: [0; n + 1], s: \"abc{n}\")\n    let xs = [7; n + 400]\n    first(mut h, xs)\n    second(mut h, xs)\n    text(mut h, \"{n} and more\")\n    print(h.xs.len() + h.s.len())\n}",
         OptLevel::O2,
         |module| {
             let ir = module.print_to_string().to_string();
@@ -1827,29 +1575,6 @@ fn push_should_grow_to_the_larger_of_one_more_and_the_capped_double() {
     );
 }
 
-/// A class gets no generated `eq` helper: it compares by identity. A class with a written `Eq`
-/// gets the helper that calls its `eq`, which the helper of an array of it calls.
-#[test]
-fn class_should_get_no_eq_helper_and_its_array_should_call_the_written_eq() {
-    let context = Context::create();
-    let plain = compiled(
-        &context,
-        "class C {\n    v: i64\n}\n\nfn main() {\n    let c = C(v: 1)\n    print(c is c)\n}\n",
-    );
-    assert!(plain.get_function("sisu_rc.eq.C").is_none());
-    let written = compiled(
-        &context,
-        "class C: Eq {\n    v: i64\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\n\nfn main() {\n    print([C(v: 1)] == [C(v: 2)])\n}\n",
-    )
-    .print_to_string()
-    .to_string();
-    // A written `eq` can recurse through an array of its class, so this helper grows the stack.
-    let array = function_body(&written, "define internal i1 @\"sisu_rc.eq.[C].body\"(ptr");
-    assert!(array.contains("call i1 @sisu_rc.eq.C("), "{array}");
-    let helper = function_body(&written, "define internal i1 @sisu_rc.eq.C(ptr");
-    assert!(helper.contains("call i1 @sisu.C.eq("), "{helper}");
-}
-
 /// GIVEN programs that use an enum of 2 KiB or more at each site
 ///   (local, call, array, optional, `match` and box)
 /// WHEN they compile
@@ -1973,85 +1698,24 @@ fn wide_struct_copy_should_never_copy_a_place_onto_itself() {
     }
 }
 
-/// `x == None` on a counted optional tests whether it holds a value, so it needs no `eq` helper,
-/// which a class has none of: the pointer is tested against `null`.
-#[test]
-fn comparing_an_optional_class_with_none_should_test_the_pointer() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class Node {\n    next: Node?\n}\nfn present(n: Node) -> bool { n.next != None }\nfn absent(n: Node) -> bool { None == n.next }\nfn main() {}",
-    )
-    .print_to_string()
-    .to_string();
-    assert!(!ir.contains("sisu_rc.eq."), "{ir}");
-    // `!=` is the test itself, and `==` is its negation.
-    for (name, negated) in [("present", false), ("absent", true)] {
-        let body = function_body(&ir, &format!("define internal i1 @sisu.{name}(ptr"));
-        let test = body
-            .lines()
-            .find(|line| line.contains("icmp ne ptr") && line.ends_with(", null"));
-        let result = test
-            .and_then(|line| line.trim().split_once(" = "))
-            .map_or_else(
-                || panic!("{name}: no test against null in\n{body}"),
-                |(result, _)| result,
-            );
-        // The negation takes the result of that test, whatever LLVM calls it.
-        let negation = format!("xor i1 {result}, true");
-        assert_eq!(body.contains(&negation), negated, "{name}:\n{body}");
-    }
-}
-
-/// `a is b` on a `T: AnyObject` costs nothing at run time. With `T = Node` it is one pointer
-/// comparison with no helper. A `T?` local is a bare pointer, as any `Node?` is.
-#[test]
-fn is_on_a_t_any_object_should_be_one_pointer_compare() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class Node {}\nfn same<T: AnyObject>(a: T, b: T) -> bool { a is b }\nfn kept<T: AnyObject>(a: T) -> bool {\n    let held: T? = a\n    held is a\n}\nfn main() {\n    let n = Node()\n    print(same(n, n))\n    print(kept(n))\n}",
-    )
-    .print_to_string()
-    .to_string();
-    let compares = |body: &str| {
-        body.lines()
-            .filter(|line| line.contains("icmp eq ptr ") && !line.ends_with(", null"))
-            .count()
-    };
-    let same = function_body(&ir, "define internal i1 @\"sisu.same<Node>\"(ptr");
-    assert_eq!(compares(same), 1, "{same}");
-    assert!(!same.contains("call"), "{same}");
-    let kept = function_body(&ir, "define internal i1 @\"sisu.kept<Node>\"(ptr");
-    assert_eq!(compares(kept), 1, "{kept}");
-    // The `T?` local is one of the allocas: a pair `{ i1, ptr }` there would be a flag and a
-    // pointer. The only other type is the `i1` of the result.
-    let slots: Vec<&str> = kept
-        .lines()
-        .filter_map(|line| line.split_once(" = alloca ")?.1.split(',').next())
-        .collect();
-    assert!(!slots.is_empty(), "{kept}");
-    assert!(slots.iter().all(|ty| matches!(*ty, "ptr" | "i1")), "{kept}");
-}
-
 /// An `eq` helper answers "equal" for one pointer on both sides only when its type's `==` is
-/// reflexive; where an `f64` is reachable, or a class has a written `eq`, which need not be
-/// reflexive, one block or object may differ from itself, so only two `null`s are equal at once.
+/// reflexive. Where an `f64` is reachable or a struct writes `eq`, one block may differ from
+/// itself. Only two `null`s are equal at once.
 #[test]
 fn same_pointer_shortcut_should_be_taken_only_when_equality_is_reflexive() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "class Node: Eq {\n    value: i64\n    fn eq(self, other: Self) -> bool { self.value == other.value }\n}\nfn same(e: [i64], f: [i64], g: [f64], h: [f64], i: [Node], j: [Node], k: [Node?], l: [Node?]) -> bool { e == f && g == h && i == j && k == l }\nfn main() {}",
+        "struct Node: Eq {\n    value: i64\n    fn eq(self, other: Self) -> bool { self.value == other.value }\n}\nfn same(e: [i64], f: [i64], g: [f64], h: [f64], i: [Node], j: [Node], k: [Node?], l: [Node?]) -> bool { e == f && g == h && i == j && k == l }\nfn main() {}",
     )
     .print_to_string()
     .to_string();
     for (helper, reflexive) in [
         ("@\"sisu_rc.eq.[i64]\"(ptr", true),
         ("@\"sisu_rc.eq.[f64]\"(ptr", false),
-        // A written `eq` can recurse through an array of its class, so these grow the stack.
-        ("@\"sisu_rc.eq.[Node].body\"(ptr", false),
-        ("@\"sisu_rc.eq.[Node?].body\"(ptr", false),
+        // A written `eq` on a struct need not be reflexive, so only `null` matches at once.
+        ("@\"sisu_rc.eq.[Node]\"(ptr", false),
+        ("@\"sisu_rc.eq.[Node?]\"(ptr", false),
     ] {
         let body = function_body(&ir, &format!("define internal i1 {helper}"));
         // The shortcut is a pointer comparison against another pointer, not against `null`.
@@ -2103,15 +1767,14 @@ fn eq_helpers_should_compare_data_and_length_before_answering_equal_at_once() {
     }
 }
 
-/// An enum's reflexivity is looked up apart from the classes': the box of a recursive enum
-/// is compared by pointer first only when no `f64` is reachable from the enum, whatever the
-/// classes before it in the program hold.
+/// The box of a recursive enum is compared by pointer first only when no `f64` is reachable from
+/// the enum.
 #[test]
 fn enum_box_shortcut_should_be_taken_only_when_equality_is_reflexive() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "class Pt {\n    x: f64\n}\nclass Other {\n    n: i64\n}\nenum Ints {\n    Nil\n    Cons(i64, Ints)\n}\nenum Floats {\n    Nil\n    Cons(f64, Floats)\n}\nfn main() {\n    let _ = Pt(x: 1.0)\n    let _ = Other(n: 1)\n    print(Ints.Nil == Ints.Nil)\n    print(Floats.Nil == Floats.Nil)\n}",
+        "enum Ints {\n    Nil\n    Cons(i64, Ints)\n}\nenum Floats {\n    Nil\n    Cons(f64, Floats)\n}\nfn main() {\n    print(Ints.Nil == Ints.Nil)\n    print(Floats.Nil == Floats.Nil)\n}",
     )
     .print_to_string()
     .to_string();
@@ -2142,15 +1805,15 @@ fn eq_component_should_not_call_an_eq_component_helper() {
     assert!(!body.contains("@sisu_rc.eq_component."), "{body}");
 }
 
-/// `Pair` has a link and then a class field with a written `eq`. `eq_component` compares in field
-/// order: it queues the link, enters it, and calls the class's `eq` only after it pops the queue,
-/// in the `resume` block. So no call of it comes before that block.
+/// `Pair` has a link and then a struct field with a written `eq`. `eq_component` compares in
+/// field order. It queues the link, enters it, and calls the struct's `eq` only after it pops
+/// the queue, in the `resume` block. So no call of it comes before that block.
 #[test]
 fn eq_component_should_compare_a_field_after_a_link_only_when_it_resumes() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "class C: Eq {\n    n: i64\n    fn eq(self, other: Self) -> bool { self.n == other.n }\n}\nenum E {\n    Leaf\n    Pair(E, C)\n}\nfn main() {\n    print(E.Pair(E.Leaf, C(n: 1)) == E.Leaf)\n}",
+        "struct C: Eq {\n    n: i64\n    fn eq(self, other: Self) -> bool { self.n == other.n }\n}\nenum E {\n    Leaf\n    Pair(E, C)\n}\nfn main() {\n    print(E.Pair(E.Leaf, C(n: 1)) == E.Leaf)\n}",
     )
     .print_to_string()
     .to_string();
@@ -2161,30 +1824,6 @@ fn eq_component_should_compare_a_field_after_a_link_only_when_it_resumes() {
         .unwrap_or_else(|| panic!("no resume block in\n{body}"));
     assert!(!before.contains("@sisu_rc.eq.C("), "{body}");
     assert!(after.contains("@sisu_rc.eq.C("), "{body}");
-}
-
-#[test]
-fn helper_names_cannot_collide() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "fn retain() {}\nclass release {\n    fn Tree(self) {}\n}\nclass Tree {}\nfn main() {\n    retain()\n    release().Tree()\n}",
-    )
-    .print_to_string()
-    .to_string();
-    // The method `release.Tree` and the helper for class `Tree` must both keep their names:
-    // LLVM renames the second of two equal names with a numeric suffix.
-    for wanted in [
-        "define internal void @sisu.retain()",
-        "define internal void @sisu.release.Tree(ptr",
-        "define internal void @sisu_rc.release.Tree(ptr",
-    ] {
-        assert!(ir.contains(wanted), "missing {wanted:?} in\n{ir}");
-    }
-    assert!(
-        !ir.contains("@sisu.release.Tree."),
-        "a renamed symbol in\n{ir}"
-    );
 }
 
 #[test]
@@ -2275,7 +1914,6 @@ fn niche_layouts_should_follow_the_payload() {
         ("bool??", "None", "i8", Some("i8 3")),
         ("E", "E.B", "i8", Some("i8 1")),
         ("E?", "None", "i8", Some("i8 2")),
-        ("Node?", "None", "ptr", Some("ptr null")),
         (
             "[i64]?",
             "None",
@@ -2287,12 +1925,6 @@ fn niche_layouts_should_follow_the_payload() {
             "None",
             "{ i1, { ptr, ptr, i64 } }",
             Some("{ i1, { ptr, ptr, i64 } } zeroinitializer"),
-        ),
-        (
-            "Node??",
-            "None",
-            "{ i1, ptr }",
-            Some("{ i1, ptr } zeroinitializer"),
         ),
         (
             "i64?",
@@ -2335,7 +1967,7 @@ fn niche_layouts_should_follow_the_payload() {
         enum Wide {\n    A\n    B(i64)\n}\n\
         enum Two {\n    A(char)\n    B(char)\n}\n";
     let src = format!(
-        "class Node {{\n    n: i64\n}}\nenum E {{\n    A\n    B\n}}\n{enums}{takers}fn main() {{\n    let _ = Node(n: 1)\n    let _ = E.A\n    let _ = E.B\n{lets}}}\n"
+        "enum E {{\n    A\n    B\n}}\n{enums}{takers}fn main() {{\n    let _ = E.A\n    let _ = E.B\n{lets}}}\n"
     );
     let module = compiled(&context, &src);
     let main = module
@@ -2546,42 +2178,6 @@ fn scalar_not_equal_should_be_one_instruction() {
     assert!(!g.contains("icmp"), "{g}");
 }
 
-#[test]
-fn field_read_retains_before_releasing_base() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class N {}\nclass C {\n    next: N\n}\nfn make() -> C { C(next: N()) }\nfn main() { make().next }",
-    )
-    .print_to_string()
-    .to_string();
-    let main = function_body(&ir, "define internal void @sisu.main()");
-    let lines: Vec<&str> = main.lines().map(str::trim).collect();
-    let at = |wanted: &dyn Fn(&str) -> bool, what: &str| {
-        lines
-            .iter()
-            .position(|l| wanted(l))
-            .unwrap_or_else(|| panic!("no {what} in\n{main}"))
-    };
-    // The field's load carries its TBAA tag; a local's slot has none.
-    let (_, next, _) = instruction(&lines, &|t| {
-        t.starts_with("load ptr, ptr ") && t.contains("!tbaa")
-    })
-    .unwrap_or_else(|| panic!("no load of `next` in\n{main}"));
-    let order = [
-        at(&|l| l.starts_with(&format!("{next} = load ptr")), "load"),
-        at(
-            &|l| l == format!("call void @sisu_rc.retain(ptr {next})"),
-            "retain of the field",
-        ),
-        at(
-            &|l| l.starts_with("call void @sisu_rc.release.C(ptr "),
-            "release of the base",
-        ),
-    ];
-    assert!(order.is_sorted(), "{order:?} in\n{main}");
-}
-
 /// The object whose count `text`, an instruction `<op> i64 <count>, ...`, uses: the pointer
 /// `<count>` is loaded from in `lines`.
 fn count_owner<'a>(lines: &[&'a str], text: &str) -> Option<&'a str> {
@@ -2641,10 +2237,9 @@ fn assert_faults_on(lines: &[&str], dead: &str, kind: u32, body: &str) -> usize 
 #[test]
 fn rc_checks_should_guard_retain_release_drop_and_exit() {
     let context = Context::create();
-    // `next` holds the class itself, so the drop lists the next object after a checked decrement.
     // `fill` shares one array among its slots; `write` makes a shared array unique.
     let src = format!(
-        "class P {{\n    next: P?\n}}\nfn fill(n: i64) -> [[i64]] {{ [[1]; n] }}\nfn write(xs: [i64]) -> [i64] {{\n    let mut ys = xs\n    ys[0] = 1\n    ys\n}}\n{FIB}"
+        "fn fill(n: i64) -> [[i64]] {{ [[1]; n] }}\nfn write(xs: [i64]) -> [i64] {{\n    let mut ys = xs\n    ys[0] = 1\n    ys\n}}\n{FIB}"
     );
     let ir = compiled_with(&context, &src, true)
         .print_to_string()
@@ -2652,14 +2247,6 @@ fn rc_checks_should_guard_retain_release_drop_and_exit() {
     let retain = function_body(&ir, "define internal void @sisu_rc.retain(ptr");
     assert_count_checked(retain, 0, &|t| {
         t.starts_with("add i64 ") && t.ends_with(", 1")
-    });
-    let release = function_body(&ir, "define internal void @sisu_rc.release.P(ptr");
-    assert_count_checked(release, 1, &|t| {
-        t.starts_with("add i64 ") && t.ends_with(", -1")
-    });
-    let drop = function_body(&ir, "define internal void @sisu_rc.drop.P(ptr");
-    assert_count_checked(drop, 1, &|t| {
-        t.starts_with("add i64 ") && t.ends_with(", -1")
     });
     let fill = function_body(
         &ir,
@@ -2755,7 +2342,7 @@ fn main() {}",
     assert!(branch_at < print_at, "{main}");
 }
 
-const MOVED_ROOT_SOURCE: &str = "enum Shape {\n    Dot\n    Circle(i64)\n}\nclass Holder {\n    mut n: i64\n    mut xs: [i64]\n    mut shape: Shape\n}\nfn make_holder() -> Holder { Holder(n: 1, xs: [1, 2], shape: Shape.Dot) }\nfn make_array() -> [i64] { [1, 2] }\nfn take_holder(h: Holder) {}\nfn take_array(xs: [i64]) {}\nfn main() {}";
+const MOVED_ROOT_SOURCE: &str = "enum Shape {\n    Dot\n    Circle(i64)\n}\nstruct Holder {\n    n: i64\n    xs: [i64]\n    shape: Shape\n}\nfn make_holder() -> Holder { Holder(n: 1, xs: [1, 2], shape: Shape.Dot) }\nfn make_array() -> [i64] { [1, 2] }\nfn take_holder(h: Holder) {}\nfn take_array(xs: [i64]) {}\nfn main() {}";
 
 /// The LLVM type of the slot of a local of the counted type `ty`, and the zero that a move leaves
 /// in it: an array or a string is three words, and an object a pointer.
@@ -2873,25 +2460,6 @@ fn whole_place(local: LocalId) -> Place {
 }
 
 #[test]
-fn store_to_a_moved_root_faults() {
-    let holder = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
-    assert_root_read_faults(holder, ("make_holder", "take_holder"), |r| {
-        let place = Place {
-            projections: vec![Projection::Field {
-                index: 0,
-                mutable: true,
-            }],
-            ..whole_place(r)
-        };
-        let value = mir::Operand::Const(Const::Int(5, Type::I64));
-        (
-            vec![Statement::Store { place, value }],
-            Terminator::Goto(BlockId(1)),
-        )
-    });
-}
-
-#[test]
 fn make_unique_of_a_moved_array_should_fault() {
     let array = Type::intern(TypeKind::Array(Type::I64));
     assert_root_read_faults(array, ("make_array", "take_array"), |r| {
@@ -2923,28 +2491,6 @@ fn check_of_a_moved_array_faults() {
     });
 }
 
-/// An enum local is not a pointer, so a moved one is not checked; a switch on the tag of an
-/// enum field reads the class that holds it.
-#[test]
-fn switch_on_a_field_of_a_moved_class_faults() {
-    let holder = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
-    assert_root_read_faults(holder, ("make_holder", "take_holder"), |r| {
-        let shape = Place {
-            projections: vec![Projection::Field {
-                index: 2,
-                mutable: true,
-            }],
-            ..whole_place(r)
-        };
-        let term = Terminator::SwitchTag {
-            place: shape,
-            arms: vec![(0, BlockId(1))],
-            otherwise: Some(BlockId(1)),
-        };
-        (Vec::new(), term)
-    });
-}
-
 #[test]
 fn main_flushes_stdout_before_the_exit_check_and_the_return() {
     let context = Context::create();
@@ -2972,9 +2518,9 @@ fn main_flushes_stdout_before_the_exit_check_and_the_return() {
 #[test]
 fn rc_check_symbols_should_appear_only_in_an_rc_checks_build() {
     let context = Context::create();
-    let src = format!("class P {{}}\n{FIB}");
+    let src = FIB;
     for (rc_checks, present) in [(false, false), (true, true)] {
-        let ir = compiled_with(&context, &src, rc_checks)
+        let ir = compiled_with(&context, src, rc_checks)
             .print_to_string()
             .to_string();
         for symbol in ["sisu_rc_fault", "sisu_rc_check_exit"] {
@@ -2990,13 +2536,11 @@ fn rc_check_symbols_should_appear_only_in_an_rc_checks_build() {
 /// Only the C entry point is visible outside the module: every other function, helpers
 /// included, is internal, so `-O2` can inline and specialise it.
 #[test]
-fn only_main_is_external() {
+fn module_should_export_only_main() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        &format!(
-            "class P {{\n    next: P?\n}}\nfn f(xs: [[i64]], p: P) -> [[i64]] {{ xs }}\n{FIB}"
-        ),
+        &format!("fn f(xs: [[i64]]) -> [[i64]] {{ xs }}\n{FIB}"),
     )
     .print_to_string()
     .to_string();
@@ -3435,7 +2979,6 @@ fn a_hash_part_should_use_a_pretty_sink_only_when_its_type_makes_a_group() {
     // (row, declarations, parameter type, argument, whether a group is laid out)
     for (row, decls, ty, arg, grouped) in [
         ("an `i64`", "", "i64", "1", false),
-        ("a class", "class C {}\n", "C", "C()", false),
         ("an array", "", "[i64]", "[1]", true),
         (
             "an enum",
@@ -3675,92 +3218,21 @@ fn args_declarations_carry_memory_effects() {
     assert!(!plain.contains("sisu_arg"), "{plain}");
 }
 
-/// `xs.len()` and `o.n` on a local neither retain nor release the base: the local keeps it
-/// alive. A counted field read that escapes still retains the field: `counted` hands `a` to
-/// `keep`. A copy that is only read is a pair, which `mir/pairs.rs` makes a borrow.
+/// `xs.len()` on a local neither retains nor releases the base: the local keeps it alive.
 #[test]
 fn len_and_field_of_a_local_should_skip_the_base_count() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "class O {\n    n: i64\n    a: [i64]\n}\n\
-         fn len(xs: [i64]) -> [i64] {\n    print(xs.len() + xs.len())\n    xs\n}\n\
-         fn field(o: O) -> O {\n    print(o.n + o.n)\n    o\n}\n\
-         fn keep(xs: [i64]) {\n    let kept = xs\n}\n\
-         fn counted(o: O) -> O {\n    let a = o.a\n    print(a[0])\n    keep(a)\n    o\n}\n\
-         fn main() {}",
+        "fn len(xs: [i64]) -> [i64] {\n    print(xs.len() + xs.len())\n    xs\n}\nfn main() {}",
     )
     .print_to_string()
     .to_string();
-    for (header, release) in [
-        (
-            "define internal { ptr, ptr, i64 } @sisu.len(ptr",
-            "@\"sisu_rc.release.[i64]\"(",
-        ),
-        ("define internal ptr @sisu.field(ptr", "@sisu_rc.release.O("),
-    ] {
-        let body = function_body(&ir, header);
-        let (before, _) = body
-            .split_once("call void @sisu_print_int(")
-            .unwrap_or_else(|| panic!("no print in\n{body}"));
-        for unwanted in ["@sisu_rc.retain(", release] {
-            assert!(
-                !before.contains(unwanted),
-                "{unwanted:?} before the print in\n{body}"
-            );
-        }
-    }
-    // `a` takes a reference to the field's array, and nothing else is counted before the print.
-    let body = function_body(&ir, "define internal ptr @sisu.counted(ptr");
+    let body = function_body(&ir, "define internal { ptr, ptr, i64 } @sisu.len(ptr");
     let (before, _) = body
         .split_once("call void @sisu_print_int(")
         .unwrap_or_else(|| panic!("no print in\n{body}"));
-    assert_eq!(before.matches("@sisu_rc.retain(").count(), 1, "{body}");
-    assert!(!before.contains("@sisu_rc.release.O("), "{body}");
-}
-
-/// A base that is not a local is still released after `len` and after a field read.
-#[test]
-fn len_and_field_of_a_value_release_the_base() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class O {\n    n: i64\n}\nfn make() -> [i64] { [1] }\nfn o() -> O { O(n: 1) }\n\
-         fn len() -> i64 { make().len() }\nfn field() -> i64 { o().n }\nfn main() {}",
-    )
-    .print_to_string()
-    .to_string();
-    for (header, release) in [
-        (
-            "define internal i64 @sisu.len()",
-            "@\"sisu_rc.release.[i64]\"(",
-        ),
-        ("define internal i64 @sisu.field()", "@sisu_rc.release.O("),
-    ] {
-        let body = function_body(&ir, header);
-        assert!(body.contains(release), "no {release:?} in\n{body}");
-    }
-}
-
-/// `o.x = o.x + 1` on a local neither retains nor releases `o`: the value cannot replace or
-/// move the local, which keeps the object alive. `tests/run/field_assign_local_base.sisu` runs
-/// the values that can.
-#[test]
-fn field_assignment_to_a_local_skips_base_count() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class O {\n    mut x: i64\n}\n\
-         fn f(o: O) -> O {\n    o.x = o.x + 1\n    print(o.x)\n    o\n}\nfn main() {}",
-    )
-    .print_to_string()
-    .to_string();
-    let body = function_body(&ir, "define internal ptr @sisu.f(ptr");
-    let (before, _) = body
-        .split_once("call void @sisu_print_int(")
-        .unwrap_or_else(|| panic!("no print in\n{body}"));
-    assert!(before.contains("store i64"), "no field store in\n{body}");
-    for unwanted in ["@sisu_rc.retain(", "@sisu_rc.release.O("] {
+    for unwanted in ["@sisu_rc.retain(", "@\"sisu_rc.release.[i64]\"("] {
         assert!(
             !before.contains(unwanted),
             "{unwanted:?} before the print in\n{body}"
@@ -3768,74 +3240,19 @@ fn field_assignment_to_a_local_skips_base_count() {
     }
 }
 
-/// The name of the TBAA type that the instruction `line` is tagged with, from the metadata in
-/// `ir`: `!tbaa !t`, then `!t = !{!ty, !ty, i64 0}`, then `!ty = !{!"<name>", ...}`.
-fn tbaa_name<'a>(ir: &'a str, line: &str) -> &'a str {
-    let node = |id: &str| {
-        let head = format!("{id} = !{{");
-        ir.lines()
-            .find_map(|l| l.strip_prefix(&head))
-            .unwrap_or_else(|| panic!("no {id} in\n{ir}"))
-    };
-    let (_, rest) = line
-        .split_once("!tbaa ")
-        .unwrap_or_else(|| panic!("no tag on {line}"));
-    let tag = rest.split(',').next().unwrap_or(rest);
-    let (ty, _) = node(tag)
-        .split_once(", ")
-        .unwrap_or_else(|| panic!("no type in tag {tag}"));
-    let name = node(ty)
-        .strip_prefix("!\"")
-        .unwrap_or_else(|| panic!("no name in {ty}"));
-    name.split_once('"')
-        .unwrap_or_else(|| panic!("no name in {ty}"))
-        .0
-}
-
-/// A field read's load and a field assignment's store carry the tag of their own class and
-/// field, so a store to one field leaves LLVM free to keep another in a register.
+/// A base that is not a local is still released after `len`.
 #[test]
-fn field_accesses_carry_their_fields_tbaa_tag() {
+fn len_of_a_value_should_release_the_base() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "class P {\n    mut x: f64\n    mut y: f64\n}\nclass Q {\n    x: f64\n}\n\
-         fn f(p: P, q: Q) {\n    p.x = p.y\n    p.y = q.x\n}\nfn main() {}",
+        "fn make() -> [i64] { [1] }\nfn len() -> i64 { make().len() }\nfn main() {}",
     )
     .print_to_string()
     .to_string();
-    let body = function_body(&ir, "define internal void @sisu.f(ptr");
-    let lines: Vec<&str> = body.lines().map(str::trim).collect();
-    // The loads and stores of `double`s, less those of the locals' slots.
-    let accesses: Vec<_> = lines
-        .iter()
-        .filter(|l| l.contains(" double") && !l.contains(" alloca "))
-        .filter(|l| {
-            let address = l
-                .split_once(", ptr ")
-                .and_then(|(_, rest)| rest.split(',').next())
-                .unwrap_or_else(|| panic!("no address in {l}"));
-            !lines
-                .iter()
-                .any(|m| m.starts_with(&format!("{address} = alloca ")))
-        })
-        .map(|l| {
-            (
-                l.split(' ').find(|w| *w == "load" || *w == "store"),
-                tbaa_name(&ir, l),
-            )
-        })
-        .collect();
-    assert_eq!(
-        accesses,
-        [
-            (Some("load"), "P.y"),
-            (Some("store"), "P.x"),
-            (Some("load"), "Q.x"),
-            (Some("store"), "P.y"),
-        ],
-        "{body}"
-    );
+    let release = "@\"sisu_rc.release.[i64]\"(";
+    let body = function_body(&ir, "define internal i64 @sisu.len()");
+    assert!(body.contains(release), "no {release:?} in\n{body}");
 }
 
 /// The instructions of `function`'s entry block, in order.
@@ -4074,24 +3491,6 @@ fn words_should_release_a_base_that_is_not_a_local() {
     assert_eq!(local.matches(release).count(), 1, "{local}");
 }
 
-/// Only `drop.[[Node]]` asks for `release.[Node]`: the worklist must define it too.
-#[test]
-fn nested_array_helpers_are_defined() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class Node {}\nfn main() {\n    let g = [[Node()]]\n}",
-    )
-    .print_to_string()
-    .to_string();
-    for wanted in [
-        "define internal void @\"sisu_rc.drop.[[Node]]\"(ptr",
-        "define internal void @\"sisu_rc.release.[Node]\"(ptr",
-    ] {
-        assert!(ir.contains(wanted), "missing {wanted:?} in\n{ir}");
-    }
-}
-
 /// A base that is not a local is released, after the element is loaded.
 #[test]
 fn general_path_releases_base() {
@@ -4130,23 +3529,20 @@ fn general_path_releases_base() {
     assert!(load.is_some_and(|load| load < release), "{ir}");
 }
 
-/// An index built only from whitelisted nodes reads the base in place; one with a call copies
-/// the base, which is released before the element is printed. `call` indexes a `mut` field, `q.xs`:
-/// a borrow of a whole local survives a call, so pair removal (`mir/pairs.rs`) would make a
-/// copy of a whole local a borrow. In `moved` the index's read of `ys` is its last use, which
-/// the ownership pass makes a move, and `xs` is still read in place:
-/// `base_borrowed_when_the_sibling_moves_another_local` (`mir/tests/lower.rs`) covers that rule.
+/// An index built only from whitelisted nodes reads the base in place. In `moved` the index's read
+/// of `ys` is its last use, which the ownership pass makes a move, and `xs` is still read in
+/// place: `base_borrowed_when_the_sibling_moves_another_local` (`mir/tests/lower.rs`) covers that
+/// rule.
 #[test]
 fn fast_path_should_follow_the_index_whitelist() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "class O {\n    n: i64\n}\nclass Q {\n    mut xs: [i64]\n}\nfn g() -> i64 { 0 }\n\
+        "struct O {\n    n: i64\n}\n\
          fn unary(xs: [i64], i: i64) -> [i64] {\n    print(xs[-i + 1])\n    xs\n}\n\
          fn convert(xs: [i64], b: u8) -> [i64] {\n    print(xs[i64(b)])\n    xs\n}\n\
          fn field(xs: [i64], o: O) -> [i64] {\n    print(xs[o.n])\n    print(o.n)\n    xs\n}\n\
          fn length(xs: [i64], ys: [bool]) -> [i64] {\n    print(xs[ys.len()])\n    print(ys.len())\n    xs\n}\n\
-         fn call(q: Q) -> Q {\n    print(q.xs[1 + g()])\n    q\n}\n\
          fn moved(xs: [i64]) -> [i64] {\n    let ys = [true]\n    print(xs[ys.len()])\n    xs\n}\nfn main() {}",
     )
     .print_to_string()
@@ -4156,7 +3552,6 @@ fn fast_path_should_follow_the_index_whitelist() {
         ("convert", true),
         ("field", true),
         ("length", true),
-        ("call", false),
         ("moved", true),
     ] {
         let body = function_body(&ir, &format!("@sisu.{name}("));
@@ -4679,50 +4074,43 @@ fn dbg_in_a_prelude_function_should_report_the_location_of_its_caller() {
     );
 }
 
-/// A class and an enum of the prelude that are not generic, each with a written `to_string` and
-/// `eq`: the user's file builds them.
-const WRITTEN_PRELUDE: &str = "class Probe: Display, Eq {\n    n: i64\n    fn to_string(self) -> string { \"probe\" }\n    fn eq(self, other: Self) -> bool { self.n == other.n }\n}\nenum Light: Display, Eq {\n    Red\n    Green\n    fn to_string(self) -> string { \"light\" }\n    fn eq(self, other: Self) -> bool { true }\n}\n";
+/// An enum of the prelude that is not generic, with a written `to_string` and `eq`: the user's
+/// file builds it.
+const WRITTEN_PRELUDE: &str = "enum Light: Display, Eq {\n    Red\n    Green\n    fn to_string(self) -> string { \"light\" }\n    fn eq(self, other: Self) -> bool { true }\n}\n";
 
 /// The text that a helper passes as the location of a prelude method: a helper is shared by all
 /// callers of its type, so it has no caller to name.
 const HELPER_LOCATION: &str = "<prelude>";
 
-/// The user's file builds a class and an enum of the prelude, and prints them. The helper that
-/// writes each calls the written `to_string`, which takes the two location parameters of a
-/// prelude function. The helper passes them, with the text `<prelude>`.
+/// The user's file builds an enum of the prelude, and prints it. The helper that writes it calls
+/// the written `to_string`, which takes the two location parameters of a prelude function. The
+/// helper passes them, with the text `<prelude>`.
 #[test]
 fn a_show_helper_should_pass_a_location_to_a_written_to_string_of_the_prelude() {
     let context = Context::create();
     let module = compiled_over(
         &context,
         WRITTEN_PRELUDE,
-        "fn main() {\n    print(Probe(n: 1))\n    print([Light.Red])\n    print(\"{Light.Green}\")\n}",
+        "fn main() {\n    print([Light.Red])\n    print(\"{Light.Green}\")\n}",
         false,
         |_| {},
     );
     let ir = module.print_to_string().to_string();
     assert!(ir.contains(&format!("c\"{HELPER_LOCATION}\\00\"")), "{ir}");
     let length = HELPER_LOCATION.len();
-    for (helper, method) in [
-        (
-            "define internal void @sisu_show.Probe(",
-            "@sisu.Probe.to_string(",
-        ),
-        (
-            "define internal void @sisu_show.Light(",
-            "@sisu.Light.to_string(",
-        ),
-    ] {
-        let body = function_body(&ir, helper);
-        let call = body
-            .lines()
-            .find(|line| line.contains(method))
-            .unwrap_or_else(|| panic!("a call of {method} in\n{body}"));
-        assert!(
-            call.contains("ptr @report.text") && call.contains(&format!("i64 {length})")),
-            "{call}"
-        );
-    }
+    let (helper, method) = (
+        "define internal void @sisu_show.Light(",
+        "@sisu.Light.to_string(",
+    );
+    let body = function_body(&ir, helper);
+    let call = body
+        .lines()
+        .find(|line| line.contains(method))
+        .unwrap_or_else(|| panic!("a call of {method} in\n{body}"));
+    assert!(
+        call.contains("ptr @report.text") && call.contains(&format!("i64 {length})")),
+        "{call}"
+    );
 }
 
 /// As the test above, for the helper that compares two arrays of values whose `eq` the prelude
@@ -4733,32 +4121,37 @@ fn an_eq_helper_should_pass_a_location_to_a_written_eq_of_the_prelude() {
     let module = compiled_over(
         &context,
         WRITTEN_PRELUDE,
-        "fn main() {\n    print([Probe(n: 1)] == [Probe(n: 1)])\n    print([Light.Red] == [Light.Green])\n}",
+        "fn main() {\n    print([Light.Red] == [Light.Green])\n}",
         false,
         |_| {},
     );
     let ir = module.print_to_string().to_string();
     let length = HELPER_LOCATION.len();
-    for (helper, method) in [
-        ("define internal i1 @sisu_rc.eq.Probe(", "@sisu.Probe.eq("),
-        ("define internal i1 @sisu_rc.eq.Light(", "@sisu.Light.eq("),
-    ] {
-        let body = function_body(&ir, helper);
-        let call = body
-            .lines()
-            .find(|line| line.contains(method))
-            .unwrap_or_else(|| panic!("a call of {method} in\n{body}"));
-        assert!(
-            call.contains("ptr @report.text") && call.contains(&format!("i64 {length})")),
-            "{call}"
-        );
-    }
+    let (helper, method) = ("define internal i1 @sisu_rc.eq.Light(", "@sisu.Light.eq(");
+    let body = function_body(&ir, helper);
+    let call = body
+        .lines()
+        .find(|line| line.contains(method))
+        .unwrap_or_else(|| panic!("a call of {method} in\n{body}"));
+    assert!(
+        call.contains("ptr @report.text") && call.contains(&format!("i64 {length})")),
+        "{call}"
+    );
 }
 
-/// A method of the prelude for a class of the user's file, which only an implicit call reaches,
-/// is in the module. Each form of implicit call takes its own path in codegen.
+/// An enum of the prelude that the user's file names in a type only, with no construction, still
+/// needs its layout in the program.
 #[test]
-fn an_implicit_call_should_reach_a_prelude_method_of_a_class_of_the_user() {
+fn a_prelude_class_or_enum_named_only_by_a_type_should_compile() {
+    let context = Context::create();
+    let src = "fn main() {\n    let l: [Light] = []\n    print(l.len())\n}";
+    compiled_over(&context, WRITTEN_PRELUDE, src, false, |_| {});
+}
+
+/// A method of the prelude for a struct of the user's file, which only an implicit call
+/// reaches, is in the module. Each form of implicit call takes its own path in codegen.
+#[test]
+fn an_implicit_call_should_reach_a_prelude_method_of_a_struct_of_the_user() {
     let context = Context::create();
     let show = "extend C {\n    fn to_string(self) -> string { \"custom\" }\n}\n";
     let eq = "extend C: Eq {\n    fn eq(self, _other: C) -> bool { true }\n}\n";
@@ -4782,27 +4175,13 @@ fn an_implicit_call_should_reach_a_prelude_method_of_a_class_of_the_user() {
         ("not equal", eq, "print(C() != C())", "@sisu.C.Eq.eq("),
         ("array equal", eq, "print([C()] == [C()])", "@sisu.C.Eq.eq("),
     ] {
-        let src = format!("class C {{}}\nfn main() {{\n    {body}\n}}");
+        let src = format!("struct C {{}}\nfn main() {{\n    {body}\n}}");
         let module = compiled_over(&context, prelude, &src, false, |_| {});
         let ir = module.print_to_string().to_string();
         let calls = ir
             .lines()
             .any(|l| l.contains("call ") && l.contains(method));
         assert!(calls, "{row}: a call of {method} in\n{ir}");
-    }
-}
-
-/// A class and an enum of the prelude that the user's file names in a type only, with no
-/// construction, still need their layout in the program.
-#[test]
-fn a_prelude_class_or_enum_named_only_by_a_type_should_compile() {
-    let context = Context::create();
-    for src in [
-        "fn f(p: Probe?) -> i64 { 1 }\nfn main() {\n    let p: Probe? = None\n    print(f(p))\n}",
-        "fn main() {\n    let q: [Probe] = []\n    print(q.len())\n}",
-        "fn main() {\n    let l: [Light] = []\n    print(l.len())\n}",
-    ] {
-        compiled_over(&context, WRITTEN_PRELUDE, src, false, |_| {});
     }
 }
 
@@ -5197,24 +4576,6 @@ fn optional_array_should_use_a_null_block_as_none() {
     );
 }
 
-/// `binary_trees`' `Node.check` borrows `self.left` and `self.right` and passes each payload in
-/// place: its `-O2` IR calls no counting helper.
-#[test]
-fn optional_field_method_should_count_nothing() {
-    let context = Context::create();
-    let module = optimized_after(
-        &context,
-        "class Node {\n    left: Node?\n    right: Node?\n\n    fn check(self) -> i64 {\n        1 + (self.left?.check() ?? 0) + (self.right?.check() ?? 0)\n    }\n}\n\n\
-         fn make(depth: i64) -> Node {\n    if depth == 0 {\n        Node(left: None, right: None)\n    } else {\n        Node(left: make(depth - 1), right: make(depth - 1))\n    }\n}\n\n\
-         fn main() {\n    print(make(4).check())\n}",
-        OptLevel::O2,
-        |module| keep_functions(module, "Node.check"),
-    );
-    let ir = module.print_to_string().to_string();
-    let check = function_body(&ir, "define internal fastcc i64 @sisu.Node.check(");
-    assert!(!check.contains("@sisu_rc."), "{check}");
-}
-
 /// `partition_should_make_its_array_unique_once` with a `return a` in the loop, which bars the
 /// hoist: the writes in the loop call `unique` again. So the copy path that the TBAA tags and
 /// `unique`'s early release fold away is still there to guard. Same assertions.
@@ -5237,28 +4598,6 @@ fn a_barred_partition_should_make_its_array_unique_once() {
     assert_eq!(partition.matches("@sisu_alloc").count(), 1, "{partition}");
     let bounds = partition.matches("call void @sisu_panic_bounds(").count();
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
-}
-
-/// Objects and an array that never leave a loop iteration are not allocated at `-O2`:
-/// `sisu_alloc_small` and `sisu_free_fast` share an allocator family.
-#[test]
-fn objects_that_stay_local_should_not_be_allocated_at_o2() {
-    let context = Context::create();
-    let module = optimized_after(
-        &context,
-        "class Point {\n    x: i64\n    y: i64\n}\n\nfn dist(a: Point, b: Point) -> i64 {\n    (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)\n}\n\nfn f(n: i64) -> i64 {\n    let mut total = 0\n    for i in 0..n {\n        let p = Point(x: i, y: i + 1)\n        let q = Point(x: 2 * i, y: 3)\n        total += dist(p, q) % 7\n        let xs = [i, i + 1, i + 2]\n        total += xs[1] % 5\n    }\n    total\n}\n\nfn main() {\n    print(f(10))\n}",
-        OptLevel::O2,
-        |module| {
-            keep_functions(module, "f");
-            let ir = module.print_to_string().to_string();
-            let f = function_body(&ir, "@sisu.f(");
-            assert_eq!(f.matches("@sisu_alloc_small(").count(), 3, "{f}");
-        },
-    );
-    let ir = module.print_to_string().to_string();
-    let f = function_body(&ir, "@sisu.f(");
-    assert_eq!(f.matches("@sisu_alloc_small(").count(), 0, "{f}");
-    assert_eq!(f.matches("@sisu_alloc").count(), 0, "{f}");
 }
 
 /// `[true; n]` and `[b; n]` fill with one `memset` at `-O2`, as `[0; n]` does: the fill stores
@@ -5464,7 +4803,7 @@ fn deep_optionals_should_take_linear_layout_steps() {
     let held = |n: usize| {
         let q = "?".repeat(n);
         format!(
-            "class Holder {{\n    mut xs: [i64]{q}\n}}\n\nfn store(h: Holder, xs: [i64]{q}) {{\n    h.xs = xs\n}}\n\nfn main() {{\n    let h = Holder(xs: None)\n    store(h, None)\n    print(h.xs == None)\n}}\n"
+            "struct Holder {{\n    xs: [i64]{q}\n}}\n\nfn store(mut h: Holder, xs: [i64]{q}) {{\n    h.xs = xs\n}}\n\nfn main() {{\n    let mut h = Holder(xs: None)\n    store(mut h, None)\n    print(h.xs == None)\n}}\n"
         )
     };
     // A `bool` has a niche for each layer until the `i8` has no spare value.
@@ -5537,34 +4876,6 @@ fn drop_of_an_enum_component_should_print_the_heads_type_in_linear_size() {
     assert_near_linear(size(100), size(200), size(300));
 }
 
-/// A cycle of `n` classes. Each class is held by a function of its own, so each gets a `drop`.
-fn class_cycle(n: usize) -> String {
-    let classes = (0..n)
-        .map(|i| {
-            format!(
-                "class C{i} {{\n    next: C{}?\n}}\nfn hold{i}(c: C{i}) {{}}\n",
-                (i + 1) % n
-            )
-        })
-        .collect::<Vec<_>>()
-        .concat();
-    format!("{classes}fn main() {{}}\n")
-}
-
-/// `drop` and `drain` of each class of a cycle use the type of the heads of the cycle, as the
-/// helpers of enums do. Each class is dropped in a function of its own, so each gets a `drop`.
-#[test]
-fn drop_of_a_class_cycle_should_print_the_heads_type_in_linear_size() {
-    let size = |n: usize| {
-        let context = Context::create();
-        compiled(&context, &class_cycle(n))
-            .print_to_string()
-            .to_bytes()
-            .len()
-    };
-    assert_near_linear(size(100), size(200), size(300));
-}
-
 /// The slot for the heads of a component is zeroed by one `memset` of constant size. A store of
 /// a zero array would be one store for each member, so the code of `release` would grow with
 /// the ring.
@@ -5581,17 +4892,6 @@ fn release_of_an_enum_ring_should_zero_the_heads_with_one_memset() {
         "{release}"
     );
     assert!(!release.contains("store ["), "{release}");
-}
-
-#[test]
-fn drop_of_a_class_cycle_should_zero_the_heads_with_one_memset() {
-    let context = Context::create();
-    let ir = compiled(&context, &class_cycle(10))
-        .print_to_string()
-        .to_string();
-    let drop = function_body(&ir, "define internal void @sisu_rc.drop.C0(ptr");
-    assert_eq!(drop.matches("call void @llvm.memset.").count(), 1, "{drop}");
-    assert!(!drop.contains("store ["), "{drop}");
 }
 
 /// A `take_apart` finds each place's token and kept value once: a scan of every token, or of
@@ -5655,9 +4955,9 @@ fn instantiation_symbols_should_name_their_arguments() {
     let ir = compiled(
         &context,
         "fn first<T>(xs: [T]) -> T? {\n    if xs.len() > 0 { xs[0] } else { None }\n}\n\
-         class Stack<T> {\n    mut items: [T]\n    fn push(self, x: T) { self.items = [x] }\n}\n\
+         struct Stack<T> {\n    items: [T]\n    fn push(mut self, x: T) { self.items = [x] }\n}\n\
          enum E<T> {\n    A(T)\n    fn map<U>(self, u: U) -> [U] { [u] }\n}\n\
-         fn main() {\n    print(first([1]) ?? 0)\n    print(first([2]) ?? 0)\n    let s = Stack(items: [\"a\"])\n    s.push(\"b\")\n\
+         fn main() {\n    print(first([1]) ?? 0)\n    print(first([2]) ?? 0)\n    let mut s = Stack(items: [\"a\"])\n    s.push(\"b\")\n\
              print(E.A(1).map(\"a\").len())\n}",
     )
     .print_to_string()
@@ -5849,73 +5149,6 @@ fn dbg_helpers(ir: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A program that prints a `[i64]` and `dbg`s a `Node` has a `dbg`-mode helper for `Node` only.
-/// The array holds no class, so `print` and `dbg` share its helper. The helper of `Node` writes
-/// the `next` field by the `print` helper of `Node`, and never calls itself.
-#[test]
-fn dbg_should_make_a_helper_only_for_a_type_that_holds_a_class() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class Node {\n    value: i64\n    next: Node?\n}\nfn main() {\n    let xs = [1]\n    print(xs)\n    let n = Node(value: 1, next: None)\n    dbg(n)\n    print(n.value)\n    print(n.next == None)\n}",
-    )
-    .print_to_string()
-    .to_string();
-    assert_eq!(dbg_helpers(&ir), ["Node"], "{ir}");
-    assert_eq!(
-        ir.matches("define internal void @\"sisu_show.[i64]\"(")
-            .count(),
-        1,
-        "{ir}"
-    );
-    let body = definition(&ir, "sisu_show.dbg.Node");
-    let calls =
-        |callee: &str| (body.lines()).any(|line| line.contains("call ") && line.contains(callee));
-    assert!(calls("@sisu_show.Node("), "{body}");
-    assert!(!calls("@sisu_show.dbg.Node("), "{body}");
-}
-
-/// A class with a written `to_string` is written by its text, in `print` and in `dbg`. So a value
-/// that holds only such a class has no `dbg` helper of its own: `print` and `dbg` share one.
-#[test]
-fn dbg_should_share_the_helper_of_a_type_that_holds_a_class_with_a_written_to_string() {
-    let context = Context::create();
-    let decls = "class Leaf {\n    v: i64\n}\nextend Leaf: Display {\n    fn to_string(self) -> string {\n        \"leaf\"\n    }\n}\nenum Pick {\n    One(Leaf)\n}\n";
-    for (row, value) in [
-        ("a class", "Leaf(v: 1)"),
-        ("an array", "[Leaf(v: 1)]"),
-        ("an optional", "Some(Leaf(v: 1))"),
-        ("an enum payload", "Pick.One(Leaf(v: 1))"),
-    ] {
-        let src = format!(
-            "{decls}fn main() {{\n    let value = {value}\n    print(value)\n    dbg(value)\n}}"
-        );
-        let ir = compiled(&context, &src).print_to_string().to_string();
-        assert!(dbg_helpers(&ir).is_empty(), "{row}: {ir}");
-        assert!(!ir.contains("sisu_show_component.dbg"), "{row}: {ir}");
-    }
-}
-
-/// An enum with a written `to_string` shows that text, so `dbg` writes no field of a class in its
-/// payload. The helper of a value that holds only such an enum is the `print` helper.
-#[test]
-fn dbg_should_share_the_helper_of_an_enum_with_a_written_to_string() {
-    let context = Context::create();
-    let decls = "class Plain {\n    v: i64\n}\nenum Slot {\n    Full(Plain)\n}\nextend Slot: Display {\n    fn to_string(self) -> string {\n        \"slot\"\n    }\n}\nenum Pick {\n    One(Slot)\n}\n";
-    for (row, value) in [
-        ("an enum", "Slot.Full(Plain(v: 1))"),
-        ("an array", "[Slot.Full(Plain(v: 1))]"),
-        ("an optional", "Some(Slot.Full(Plain(v: 1)))"),
-        ("an enum payload", "Pick.One(Slot.Full(Plain(v: 1)))"),
-    ] {
-        let src = format!(
-            "{decls}fn main() {{\n    let value = {value}\n    print(value)\n    dbg(value)\n}}"
-        );
-        let ir = compiled(&context, &src).print_to_string().to_string();
-        assert!(dbg_helpers(&ir).is_empty(), "{row}: {ir}");
-    }
-}
-
 /// A recursive enum that holds no class is written by one helper, whether `print` or `dbg` asks.
 /// So is a pair of enums that hold each other: no class is behind either of them.
 #[test]
@@ -5940,67 +5173,6 @@ fn dbg_should_share_the_helper_of_a_recursive_enum_that_holds_no_class() {
         assert!(dbg_helpers(&ir).is_empty(), "{row}: {ir}");
         assert!(!ir.contains("sisu_show_component.dbg"), "{row}: {ir}");
     }
-}
-
-/// A recursive enum that holds a class has a `dbg`-mode component helper, which writes the class
-/// by its `dbg` helper.
-#[test]
-fn dbg_should_write_a_class_in_the_payload_of_a_recursive_enum_by_its_helper() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "class Node {\n    value: i64\n}\nenum Tree {\n    Leaf(Node)\n    Join(Tree, Tree)\n}\nfn main() {\n    let leaf = Tree.Leaf(Node(value: 1))\n    dbg(Tree.Join(leaf, leaf))\n}",
-    )
-    .print_to_string()
-    .to_string();
-    let body = definition(&ir, "sisu_show_component.dbg.Tree");
-    assert!(body.contains("@sisu_show.dbg.Node("), "{body}");
-    assert!(!body.contains("@sisu_show.Node("), "{body}");
-}
-
-/// The `dbg`-mode helper of a class reads a field in place. It retains a counted `mut` field
-/// whose helper may run a written `to_string` before the field's helper, and releases it after.
-/// A `mut` field that holds a `[i64]` runs no written method, so nothing is
-/// retained.
-#[test]
-fn dbg_should_retain_only_a_mut_field_whose_helper_may_run_a_written_method() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        &std::fs::read_to_string(format!(
-            "{}/tests/run/dbg_field_snapshot.sisu",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .expect("the run case should be readable"),
-    )
-    .print_to_string()
-    .to_string();
-    let body = definition(&ir, "sisu_show.dbg.Owner");
-    let retain = body
-        .find("@sisu_rc.retain(")
-        .unwrap_or_else(|| panic!("no retain in\n{body}"));
-    let branch = body.find("br ").expect("the helper should branch");
-    let release = body
-        .find("@sisu_rc.release.Inner(")
-        .unwrap_or_else(|| panic!("no release in\n{body}"));
-    let done = body.find("show.done:").expect("the helper should join");
-    assert!(
-        retain < branch,
-        "the retain is before the field is shown:\n{body}"
-    );
-    assert!(
-        done < release,
-        "the release is after the field is shown:\n{body}"
-    );
-
-    let ir = compiled(
-        &context,
-        "class Bag {\n    mut xs: [i64]\n    mut tags: [Tag]\n}\nclass Tag {\n    n: i64\n}\nfn main() {\n    let bag = Bag(xs: [1], tags: [])\n    let _ = dbg(bag)\n    bag.xs = [2]\n    print(bag.xs.len() + bag.tags.len())\n}",
-    )
-    .print_to_string()
-    .to_string();
-    let body = definition(&ir, "sisu_show.dbg.Bag");
-    assert!(!body.contains("@sisu_rc."), "{body}");
 }
 
 /// `tir::layout_types` boxes a field on every cycle, so the checker cannot give codegen an
@@ -6037,29 +5209,6 @@ fn lay_out_enums_should_panic_on_an_enum_that_holds_itself_inline() {
     );
 }
 
-/// Converting an object to an `any` value makes no allocation: the value is the object's pointer
-/// and the table, which is a constant global named for the type and the interface.
-#[test]
-fn converting_an_object_to_any_should_allocate_nothing() {
-    let context = Context::create();
-    let ir = compiled(
-        &context,
-        "interface Shape {\n    fn area(self) -> f64\n}\nclass Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nfn main() {\n    let c = Circle(r: 2.0)\n    let s: any Shape = c\n    print(s.area())\n}",
-    )
-    .print_to_string()
-    .to_string();
-    assert!(
-        ir.contains("@\"sisu.Circle:Shape\" = internal constant"),
-        "missing the table in\n{ir}"
-    );
-    let main = function_body(&ir, "define internal void @sisu.main()");
-    // The object is the only block that `main` allocates.
-    assert_eq!(main.matches("@sisu_alloc_small(").count(), 1, "{main}");
-    assert_eq!(main.matches("@sisu_alloc").count(), 1, "{main}");
-    // The call loads its entry from the table and calls it through the pointer.
-    assert!(main.contains("call double %"), "{main}");
-}
-
 /// A chain of interfaces that each inherit the two before them makes a table for each, and its
 /// code grows with the interfaces, not with the paths between them.
 #[test]
@@ -6076,7 +5225,7 @@ fn a_diamond_of_interfaces_should_build_one_table_for_each() {
         )
         .expect("writing to a string should not fail");
     }
-    src.push_str("class C: I30 {\n");
+    src.push_str("struct C: I30 {\n");
     for k in 1..=30 {
         writeln!(src, "    fn f{k}(self) {{}}").expect("writing to a string should not fail");
     }
@@ -6095,8 +5244,7 @@ fn a_diamond_of_interfaces_should_build_one_table_for_each() {
     );
 }
 
-/// Runs `check` on the `Codegen` of `src`, which needs no layout for the drop decisions.
-fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
+fn with_codegen_opt(src: &str, lay_out: bool, check: impl FnOnce(&Codegen<'_, '_>)) {
     let context = Context::create();
     let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
@@ -6105,7 +5253,7 @@ fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
     let mir = mir::build(&program);
     let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
-    let codegen = Codegen::new(
+    let mut codegen = Codegen::new(
         &context,
         &program,
         &mir,
@@ -6117,147 +5265,15 @@ fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
         OptLevel::O0,
         false,
     );
+    if lay_out {
+        codegen.lay_out_types();
+    }
     check(&codegen);
 }
 
-/// The class type named `name` in the program of `codegen`.
-fn class_type(codegen: &Codegen<'_, '_>, name: &str) -> Type {
-    let id = codegen.program.classes.iter().position(|c| c.name == name);
-    let id = id.unwrap_or_else(|| panic!("the program should declare class {name}"));
-    Type::intern(TypeKind::Class(ClassId(id), TypeArgs::NONE))
-}
-
-/// The program of `recursing_should_follow_the_spec_table`.
-const SPEC_TABLE_PROGRAM: &str = "class A {
-    _next: A?
-    _array: [A]
-    _optional_elements: [A?]
-    _nested: [[A]]
-    _optional_array: [A]?
-    _link: Link
-    _generic: Box<A>
-    _boxed: L
-    _tree: Tree
-    _mutual: Second
-    _other: B?
-    _text: string
-    _texts: [string?]
-    _numbers: [i64]
-    _kind: Kind
-    _kinds: [Kind]
-    _outer: Outer
-    _numbers_tree: Expr
-    _bounded_outer: Wrap
-    _texts_nested: [[string]]
-}
-
-class B {
-    _n: i64
-}
-
-enum Link {
-    End
-    To(A)
-}
-
-enum Box<N> {
-    Empty
-    Full(N)
-}
-
-enum L {
-    Nil
-    Cons(A?, L)
-}
-
-enum Tree {
-    Leaf
-    Node([Tree])
-}
-
-enum First {
-    End
-    Next(Second)
-    Hold(A)
-}
-
-enum Second {
-    Back(First)
-}
-
-enum Kind {
-    X
-    Y(i64, string)
-}
-
-enum Outer {
-    End
-    To(Inner)
-}
-
-enum Inner {
-    End
-    To(A)
-}
-
-enum Expr {
-    Num(i64)
-    Add(Expr, Expr)
-}
-
-enum Wrap {
-    W(Kind)
-}
-
-fn main() {}";
-
-/// Class `A` holds a field of each type of the table in the spec ("Which drop functions
-/// count"): the field name says the row. `A` is the holder, so the `A?` of its own cycle is a
-/// link, and `B` is a class that is not in that cycle.
-#[test]
-fn recursing_should_follow_the_spec_table() {
-    let rows = [
-        ("_next", false),
-        ("_array", true),
-        ("_optional_elements", true),
-        ("_nested", true),
-        ("_optional_array", true),
-        ("_link", true),
-        ("_generic", true),
-        ("_boxed", true),
-        ("_tree", true),
-        ("_mutual", true),
-        ("_other", true),
-        ("_text", false),
-        ("_texts", false),
-        ("_numbers", false),
-        ("_kind", false),
-        ("_kinds", false),
-        // Only the flag of the earlier component `Inner` sets the flag of `Outer`.
-        ("_outer", true),
-        // `Add` holds its own component, which sets nothing; the other payload is a number.
-        ("_numbers_tree", false),
-        // The flag of the earlier component `Kind` is clear.
-        ("_bounded_outer", false),
-        // An array of a bounded type is bounded, and `_nested: [[A]]` above recurses.
-        ("_texts_nested", false),
-    ];
-    with_codegen(SPEC_TABLE_PROGRAM, |codegen| {
-        let a = class_type(codegen, "A");
-        let TypeKind::Class(holder, _) = a.kind() else {
-            unreachable!("class_type should give a class");
-        };
-        for (name, want) in rows {
-            let field = codegen.program.classes[holder.0]
-                .fields
-                .iter()
-                .find(|f| f.name == name)
-                .unwrap_or_else(|| panic!("class A should have field {name}"));
-            assert_eq!(codegen.recursing(Some(holder), field.ty), want, "{name}");
-        }
-        // An array element has no holder: a class there is never a link.
-        assert!(codegen.recursing(None, a));
-    });
+/// Runs `check` on the `Codegen` of `src`, which needs no layout for the drop decisions.
+fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
+    with_codegen_opt(src, false, check);
 }
 
 /// GIVEN a leaf array, an array of a recursive enum, and boxes of a number and of a recursive enum
@@ -6293,7 +5309,6 @@ fn main() {
         "\"sisu_rc.eq.[Tree]\"",
         "\"sisu_show.[Tree]\"",
         "sisu_any.show.Link",
-        "sisu_any.show.dbg.Link",
     ] {
         let wanted = format!("@sisu_stack_grow(ptr @{}", thunk_of(name));
         assert!(definition(&ir, name).contains(&wanted), "{name} in\n{ir}");
@@ -6364,199 +5379,6 @@ fn main() {}";
     });
 }
 
-/// `drop_weight` counts the frames from a counting drop function to the next one. `class A {
-/// _next: [A] }` has `drop.A`, `release.[A]`, then `drop.[A]` counts. A string adds `release`
-/// and `drop`; a class whose drop does not count adds its own weight.
-#[test]
-fn drop_weight_should_count_the_helper_frames_between_counting_drops() {
-    let src = "class A {
-    _next: [A]
-}
-
-fn main() {}";
-    with_codegen(src, |codegen| {
-        let a = class_type(codegen, "A");
-        let array = Type::intern(TypeKind::Array(a));
-        assert!(codegen.counts(a));
-        assert!(codegen.counts(array));
-        assert_eq!(
-            codegen.drop_weight(array),
-            2,
-            "release.A, then drop.A counts"
-        );
-        assert_eq!(
-            codegen.drop_weight(a),
-            2,
-            "release.[A], then drop.[A] counts"
-        );
-    });
-
-    // `E0` holds `E1` inline, and `E1` holds an array of `C`.
-    let src = "class C {
-    _next: E0
-}
-
-enum E0 {
-    End
-    To(E1)
-}
-
-enum E1 {
-    End
-    To([C])
-}
-
-fn main() {}";
-    with_codegen(src, |codegen| {
-        let c = class_type(codegen, "C");
-        assert_eq!(
-            codegen.drop_weight(c),
-            4,
-            "drop.C, release.E0, release.E1, release.[C]"
-        );
-    });
-
-    // `S` does not count, so `W` adds the weight of `S`: `release.S`, `drop.S`, then the
-    // `release.string` and `drop.string` of its text.
-    let src = "class S {
-    _text: string
-}
-
-class W {
-    _s: S
-    _next: [W]
-}
-
-fn main() {}";
-    with_codegen(src, |codegen| {
-        let (s, w) = (class_type(codegen, "S"), class_type(codegen, "W"));
-        assert!(!codegen.counts(s));
-        assert_eq!(codegen.drop_weight(s), 3);
-        assert_eq!(
-            codegen.drop_weight(w),
-            5,
-            "drop.W, release.S, drop.S, 2 string frames"
-        );
-    });
-
-    // An enum with boxes adds `release`, `drain` and `walk`, then the release of its class.
-    let src = "class A {
-    _l: L
-}
-
-enum L {
-    Nil
-    Cons(A?, L)
-}
-
-fn main() {}";
-    with_codegen(src, |codegen| {
-        let a = class_type(codegen, "A");
-        assert_eq!(
-            codegen.drop_weight(a),
-            5,
-            "drop.A, release.L, drain.L, walk.L, release.A"
-        );
-    });
-}
-
-/// `A` and `B` hold each other, so one drain frees both. `A` has only a link, but the drain
-/// of its cycle releases `B`'s `E`, which reaches `A` again. So `A` counts, or the chain
-/// `drop.A`, `drain.A`, `release.E`, `release.A` would never meet a counting drop.
-#[test]
-fn counts_should_follow_a_recursing_part_of_any_class_in_the_cycle() {
-    let src = "class A {
-    _b: B?
-}
-
-class B {
-    _a: A?
-    _e: E
-}
-
-enum E {
-    End
-    To(A)
-}
-
-fn main() {}";
-    with_codegen(src, |codegen| {
-        let (a, b) = (class_type(codegen, "A"), class_type(codegen, "B"));
-        assert!(codegen.counts(a));
-        assert!(codegen.counts(b));
-        assert_eq!(
-            codegen.drop_weight(a),
-            4,
-            "drop.A, drain.A, release.E, release.A"
-        );
-        assert_eq!(codegen.drop_weight(b), codegen.drop_weight(a));
-    });
-}
-
-/// A link of the class cycle opens no frame: `define_drop` lists it. The cycle of `N` does not
-/// count, so a drop weight that took the link for a part would ask for the weight of `N` while
-/// it works that weight out.
-#[test]
-fn drop_weight_should_open_no_frame_for_a_link_of_the_class_cycle() {
-    let src = "class N {
-    _next: N?
-    _text: string
-}
-
-fn main() {}";
-    with_codegen(src, |codegen| {
-        let n = class_type(codegen, "N");
-        assert!(!codegen.counts(n));
-        assert_eq!(
-            codegen.drop_weight(n),
-            3,
-            "drop.N, then release.string and drop.string"
-        );
-    });
-}
-
-/// The source nests `LEVELS` enums, each in the one before: `E0` holds `E1`, and the last holds
-/// `A`. The weight and the decision follow the chain one level at a time, so the compiler's own
-/// stack must not set a limit on how long the chain is. Without the guard, a debug build
-/// overflows the stack of a test thread at about 1 700 levels, so the chain is about 10 times
-/// that.
-#[test]
-fn drop_weight_should_follow_a_chain_of_enums_longer_than_the_stack() {
-    const LEVELS: usize = 20_000;
-    let held = |level: usize| match level + 1 {
-        next if next == LEVELS => "A".to_string(),
-        next => format!("E{next}"),
-    };
-    let enums = (0..LEVELS)
-        .map(|level| format!("enum E{level} {{\n    End\n    To({})\n}}\n", held(level)))
-        .collect::<Vec<_>>()
-        .concat();
-    let src = format!("class A {{\n    _next: E0\n}}\n{enums}fn main() {{}}\n");
-    with_codegen(&src, |codegen| {
-        let a = class_type(codegen, "A");
-        assert!(codegen.counts(a));
-        let frames = u32::try_from(LEVELS).expect("the chain length should fit a u32");
-        // `drop.A`, the `release.E` of each level, and the `release.A` of the last.
-        assert_eq!(codegen.drop_weight(a), frames + 2);
-    });
-}
-
-/// The fields that the drop weight walks read while `drop_weight` and `counts` run on each class
-/// of `src`, as the depth check of every drop function asks for them.
-fn weight_reads(src: &str) -> usize {
-    let mut reads = 0;
-    with_codegen(src, |codegen| {
-        deep::PART_READS.set(0);
-        for id in 0..codegen.program.classes.len() {
-            let class = Type::intern(TypeKind::Class(ClassId(id), TypeArgs::NONE));
-            codegen.counts(class);
-            codegen.drop_weight(class);
-        }
-        reads = deep::PART_READS.get();
-    });
-    reads
-}
-
 /// Codegen asks `counts` for each array type of a program. A generic function can build one array
 /// level for each function. So the parser's limit on the nesting of a type does not bound the
 /// levels. Each level of `[[...[i64]...]]` must be decided once. The test asks for the levels from
@@ -6594,9 +5416,62 @@ fn counts_should_read_each_level_of_nested_arrays_once() {
     }
 }
 
+/// The type of the enum named `name` in the program of `codegen`.
+fn enum_type(codegen: &Codegen<'_, '_>, name: &str) -> Type {
+    let id = codegen
+        .program
+        .enums
+        .iter()
+        .position(|e| e.name == name)
+        .unwrap_or_else(|| panic!("no enum `{name}` in the program"));
+    Type::intern(TypeKind::Enum(EnumId(id), TypeArgs::NONE))
+}
+
+/// Counts the fields read by the drop weight walks. Runs `counts` and `drop_weight` on the array
+/// of each enum in `src`.
+fn weight_reads(src: &str) -> usize {
+    let mut reads = 0;
+    with_codegen(src, |codegen| {
+        deep::PART_READS.set(0);
+        for id in 0..codegen.program.enums.len() {
+            let ty = Type::intern(TypeKind::Enum(EnumId(id), TypeArgs::NONE));
+            let array = Type::intern(TypeKind::Array(ty));
+            codegen.counts(array);
+            codegen.drop_weight(array);
+        }
+        reads = deep::PART_READS.get();
+    });
+    reads
+}
+
+/// The source nests `LEVELS` enums, each in the one before: `E0` holds `E1`, and the last holds
+/// `[E0]`. The weight and the decision follow the chain one level at a time, so the compiler's
+/// stack must not limit the chain length. Without the guard, a debug build overflows a test
+/// thread's stack at about 1 700 levels. This chain is about 10 times that.
+#[test]
+fn drop_weight_should_follow_a_chain_of_enums_longer_than_the_stack() {
+    const LEVELS: usize = 20_000;
+    let held = |level: usize| match level + 1 {
+        next if next == LEVELS => "[E0]".to_string(),
+        next => format!("E{next}"),
+    };
+    let enums = (0..LEVELS)
+        .map(|level| format!("enum E{level} {{\n    End\n    To({})\n}}\n", held(level)))
+        .collect::<Vec<_>>()
+        .concat();
+    let src = format!("{enums}fn main() {{\n    let xs: [E0] = []\n    print(xs.len())\n}}\n");
+    with_codegen(&src, |codegen| {
+        let array = Type::intern(TypeKind::Array(enum_type(codegen, "E0")));
+        assert!(codegen.counts(array));
+        let frames = u32::try_from(LEVELS).expect("the chain length should fit a u32");
+        // `drop.[E0]`, the `release.E` of each level, and the `release.[E0]` of the last.
+        assert_eq!(codegen.drop_weight(array), frames + 2);
+    });
+}
+
 /// The weight of an enum is worked out once for each component. A diamond of enums has two
-/// ways from each level to the next, so a walk with no memo for enums reads `2^n` fields. The
-/// sizes are small because that walk, run without the memo, is the failure the test shows.
+/// ways from each level to the next, so a walk with no memo reads `2^n` fields. The sizes are
+/// small because that walk, run without the memo, is the failure the test shows.
 #[test]
 fn drop_weight_should_read_the_fields_of_a_diamond_of_enums_linearly() {
     let reads = |levels: usize| {
@@ -6604,7 +5479,7 @@ fn drop_weight_should_read_the_fields_of_a_diamond_of_enums_linearly() {
             .flat_map(|i| {
                 ["E", "F"].map(|name| {
                     let (left, right) = if i + 1 == levels {
-                        ("A".to_string(), "A".to_string())
+                        ("[E0]".to_string(), "[E0]".to_string())
                     } else {
                         (format!("E{}", i + 1), format!("F{}", i + 1))
                     };
@@ -6614,51 +5489,23 @@ fn drop_weight_should_read_the_fields_of_a_diamond_of_enums_linearly() {
             .collect::<Vec<_>>()
             .concat();
         weight_reads(&format!(
-            "class A {{\n    _next: E0\n}}\n{enums}fn main() {{}}\n"
+            "{enums}fn main() {{\n    let xs: [E0] = []\n    print(xs.len())\n}}\n"
         ))
     };
     assert_near_linear(reads(6), reads(12), reads(18));
 }
 
-/// A class cycle that does not count, and a class for each of its members that holds it. The
-/// decision and the weight of the cycle are made once: without the memos, each holder scans the
-/// whole cycle, which reads the fields `n * n` times.
-#[test]
-fn drop_weight_should_read_the_fields_of_a_cycle_once_for_all_its_holders() {
-    let reads = |n: usize| {
-        let ring = (0..n)
-            .map(|i| {
-                format!(
-                    "class K{i} {{\n    _next: K{}?\n    _text: string\n}}\n",
-                    (i + 1) % n
-                )
-            })
-            .collect::<Vec<_>>()
-            .concat();
-        let holders = (0..n)
-            .map(|i| format!("class H{i} {{\n    _ring: K0\n}}\n"))
-            .collect::<Vec<_>>()
-            .concat();
-        weight_reads(&format!("{ring}{holders}fn main() {{}}\n"))
-    };
-    assert_near_linear(reads(50), reads(100), reads(150));
-}
-
 /// `Expr` and `Two<Expr>` hold each other, with the box on the field of `Pair`. `Both` holds an
-/// `Expr` inline, a link of the component. `Both` also holds a class `C` outside the component.
-/// By hand, the longest chain from `drop.H` is: `drop.H`, `release.Expr`, `drain`, `walk.Two`,
-/// `release.C`, `drop.C`, `release.string`, `drop.string`. That is 8 frames. The walk bound counts
-/// `walk` once for each of the 2 members, so the weight is 9: 1 for `drop.H`, 1 for `release`,
-/// 1 for `drain`, 2 for `walk`, and 4 for the part `C` (`release.C`, then the weight 3 of `C`).
-/// The inline link adds nothing: if it did, `enum_frames` would ask for its own component.
+/// `Expr` inline, a link of the component. `Both` also holds a struct `C` outside the component.
+/// By hand, the longest chain from `drop.[Expr]` is: `drop.[Expr]`, `release.Expr`, `drain`,
+/// `walk.Two`, `release.C`, `release.string`, `drop.string`. That is 7 frames. The walk bound
+/// counts `walk` once per member (2). So the weight is 8: `drop.[Expr]` (1), `release.Expr` (1),
+/// `drain` (1), `walk` (2), and `C` (3). The inline link adds nothing: otherwise `inline_frames`
+/// would ask for its own component.
 #[test]
 fn drop_weight_should_leave_out_the_inline_links_of_an_enum_component() {
-    let src = "class C {
+    let src = "struct C {
     _text: string
-}
-
-class H {
-    _expr: Expr
 }
 
 enum Two<T> {
@@ -6670,17 +5517,29 @@ enum Expr {
     Pair(Two<Expr>)
 }
 
-fn main() {}";
+fn main() {
+    let cs: [C] = []
+    let es: [Expr] = []
+    print(cs.len() + es.len())
+}";
     with_codegen(src, |codegen| {
-        let (c, h) = (class_type(codegen, "C"), class_type(codegen, "H"));
-        assert!(!codegen.counts(c));
+        let c_id = codegen
+            .program
+            .structs
+            .iter()
+            .position(|s| s.name == "C")
+            .expect("the program should declare struct C");
+        let c = Type::intern(TypeKind::Struct(StructId(c_id), TypeArgs::NONE));
+        let c_array = Type::intern(TypeKind::Array(c));
+        let expr_array = Type::intern(TypeKind::Array(enum_type(codegen, "Expr")));
+        assert!(!codegen.counts(c_array));
         assert_eq!(
-            codegen.drop_weight(c),
-            3,
-            "drop.C, release.string, drop.string"
+            codegen.drop_weight(c_array),
+            4,
+            "drop.[C], release.C, release.string, drop.string"
         );
-        assert!(codegen.counts(h));
-        assert_eq!(codegen.drop_weight(h), 9);
+        assert!(!codegen.counts(expr_array));
+        assert_eq!(codegen.drop_weight(expr_array), 8);
     });
 }
 
@@ -6750,7 +5609,7 @@ fn ir_of(src: &str) -> String {
 }
 
 const DROP_OF_A_ARRAY: &str = "define internal void @\"sisu_rc.drop.[A]\"(ptr";
-const CHAIN_THROUGH_AN_ARRAY: &str = "class A {\n    _next: [A]\n}\nfn main() {}";
+const CHAIN_THROUGH_AN_ARRAY: &str = "enum A {\n    Node([A])\n    End\n}\nfn main() {\n    let xs: [A] = [A.End]\n    print(xs.len())\n}";
 
 /// The lines of the block `label` of `blocks`.
 fn block_lines<'b, 'a>(blocks: &'b [(&'a str, Vec<&'a str>)], label: &str) -> &'b [&'a str] {
@@ -6879,28 +5738,26 @@ fn counting_drop_should_empty_the_queue_at_depth_zero() {
     }
 }
 
-/// The `Node` of `bench/binary_trees` holds only links of its own cycle, so its drop frees its
-/// objects in a loop and never recurses. It does not count, and no global of the drop depth and
-/// no function of the queue appears in it.
+/// The `struct Node` of `bench/binary_trees` holds only links of its own cycle, so its release
+/// frees its boxes through the iterative drain helper.
 #[test]
-fn cycle_link_drop_should_not_count_the_depth() {
+fn binary_trees_struct_node_release_should_call_drain() {
     let ir = ir_of(include_str!("../../../../bench/binary_trees/main.sisu"));
-    let body = function_body(&ir, "define internal void @sisu_rc.drop.Node(ptr");
-    for unwanted in ["@sisu_rc.depth", "@sisu_drop_"] {
-        assert!(!body.contains(unwanted), "{unwanted:?} in\n{body}");
-    }
+    let body = function_body(&ir, "define internal void @sisu_rc.release.Node(ptr");
+    assert!(body.contains("call void @sisu_rc.drain.Node("), "{body}");
 }
 
-/// The element of `[string?]` is not a recursing part. `Kind` has a clear reach flag, so
-/// `[Kind]` is bounded too. Neither drop counts.
+/// The element of `[string?]` is not a recursing part. `Kind` and recursive `struct Node` have
+/// clear reach flags, so `[Kind]` and `[Node]` are bounded too. None of the drops count.
 #[test]
 fn bounded_array_drops_should_not_count_the_depth() {
     let ir = ir_of(
-        "enum Kind {\n    X\n    Y(i64, string)\n}\nfn main() {\n    let _a: [string?] = []\n    let _b: [Kind] = []\n}",
+        "enum Kind {\n    X\n    Y(i64, string)\n}\nstruct Node {\n    left: Node?\n    right: Node?\n}\nfn main() {\n    let _a: [string?] = []\n    let _b: [Kind] = []\n    let _c: [Node] = []\n}",
     );
     for header in [
         "define internal void @\"sisu_rc.drop.[string?]\"(ptr",
         "define internal void @\"sisu_rc.drop.[Kind]\"(ptr",
+        "define internal void @\"sisu_rc.drop.[Node]\"(ptr",
     ] {
         let body = function_body(&ir, header);
         assert!(!body.contains("@sisu_rc.depth"), "{header}\n{body}");
@@ -6909,14 +5766,14 @@ fn bounded_array_drops_should_not_count_the_depth() {
 
 /// `param_types` and `split` agree for every kind of value.
 ///
-/// GIVEN a value of each kind: `i64`, `string`, `[i64]`, a class, `[i64]?` and an `any I`
+/// GIVEN a value of each kind: `i64`, `string`, `[i64]`, a struct, `[i64]?` and an `any I`
 /// WHEN `param_types` gives the types of its parts, and `split` cuts the value `join` made of
 /// parts of those types
 /// THEN `split` gives as many parts as `param_types` has types, each of the same LLVM type
 #[test]
 fn convention_should_give_one_type_per_part() {
     let context = Context::create();
-    let src = "interface Shape {\n    fn area(self) -> f64\n}\nclass Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nfn main() {}";
+    let src = "interface Shape {\n    fn area(self) -> f64\n}\nstruct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nfn main() {}";
     let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
@@ -6937,10 +5794,10 @@ fn convention_should_give_one_type_per_part() {
         false,
     );
     codegen.lay_out_types();
-    let class = program
-        .classes
+    let circle = program
+        .structs
         .iter()
-        .position(|class| class.name == "Circle")
+        .position(|s| s.name == "Circle")
         .expect("the program should declare `Circle`");
     let shape = program
         .interfaces
@@ -6952,7 +5809,7 @@ fn convention_should_give_one_type_per_part() {
         Type::I64,
         Type::STRING,
         array,
-        Type::intern(TypeKind::Class(ClassId(class), TypeArgs::NONE)),
+        Type::intern(TypeKind::Struct(StructId(circle), TypeArgs::NONE)),
         Type::optional(array),
         Type::intern(TypeKind::Any(InterfaceId(shape), TypeArgs::NONE)),
     ];
@@ -7418,7 +6275,7 @@ fn entry_glue_should_pass_the_out_pointer() {
     let ir = compiled(
         &context,
         "interface Filler {\n    fn fill(self, mut xs: [i64])\n}\n\
-         class Nines: Filler {\n    fn fill(self, mut xs: [i64]) {\n        xs[0] = 9\n    }\n}\n\
+         struct Nines: Filler {\n    fn fill(self, mut xs: [i64]) {\n        xs[0] = 9\n    }\n}\n\
          fn main() {\n    let mut xs = [0]\n    let f: any Filler = Nines()\n    f.fill(mut xs)\n    print(xs)\n}",
     )
     .print_to_string()
@@ -7468,8 +6325,94 @@ fn entry_glue_should_pass_the_out_pointer() {
     );
 }
 
-/// A program of more than four functions with a class, a generic function and an `any` value.
-/// `Idle` is a class that no function uses; `Lone` is a class that only `use_lone` uses. `Shape`
+/// ```gherkin
+/// GIVEN `interface K { fn add(mut self) }` and a struct `S: K` with `count: i64`
+/// WHEN `main` calls `a.add()` on `let mut a: any K = S(count: 0)`
+/// THEN `main` calls `@sisu_any.unique` out of line before the indirect call
+/// AND `@sisu_any.unique` carries `noinline`, compares the box count against 1, and drops no old
+/// box on copy
+/// AND the entry glue of `S.add` takes no out pointer for `self`, allocates no `self.out`,
+/// and passes the box field pointer directly to `S.add`
+/// ```
+#[test]
+fn mut_self_dyn_call_should_call_any_unique_with_fast_path() {
+    let context = Context::create();
+    let ir = compiled(
+        &context,
+        "interface K {\n    fn add(mut self)\n    fn n(self) -> i64\n}\n\
+         struct S: K {\n    count: i64\n    fn add(mut self) { self.count += 1 }\n    fn n(self) -> i64 { self.count }\n}\n\
+         fn main() {\n    let mut a: any K = S(count: 0)\n    a.add()\n    print(a.n())\n}",
+    )
+    .print_to_string()
+    .to_string();
+    let main = function_body(&ir, "define internal void @sisu.main()");
+    let unique_pos = main
+        .find("@sisu_any.unique(")
+        .unwrap_or_else(|| panic!("expected call to @sisu_any.unique in\n{main}"));
+    let dyn_pos = main
+        .find("call void %")
+        .unwrap_or_else(|| panic!("expected indirect call in\n{main}"));
+    assert!(
+        unique_pos < dyn_pos,
+        "@sisu_any.unique should run before the indirect call:\n{main}"
+    );
+    let unique_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu_any.unique("))
+        .unwrap_or_else(|| panic!("no @sisu_any.unique definition in\n{ir}"));
+    let unique_group = unique_header
+        .rsplit_once('#')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap_or_else(|| {
+            panic!("expected attribute group on @sisu_any.unique:\n{unique_header}")
+        });
+    let unique_attrs = ir
+        .lines()
+        .find(|line| line.starts_with(&format!("attributes #{unique_group} =")))
+        .unwrap_or_else(|| panic!("no attributes #{unique_group} in\n{ir}"));
+    assert!(
+        unique_attrs.contains("noinline"),
+        "@sisu_any.unique should carry noinline:\n{unique_attrs}"
+    );
+    let unique_body = function_body(&ir, unique_header);
+    assert!(
+        unique_body.contains("icmp eq i64 ") && unique_body.contains(", 1"),
+        "@sisu_any.unique should check count == 1:\n{unique_body}"
+    );
+    assert!(
+        !unique_body.contains("@sisu_any.release("),
+        "@sisu_any.unique should decrement count directly, not call @sisu_any.release:\n{unique_body}"
+    );
+    let glue_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu_any.entry.S.add"))
+        .unwrap_or_else(|| panic!("no @sisu_any.entry.S.add in\n{ir}"));
+    let glue_params = glue_header
+        .split_once('(')
+        .and_then(|(_, rest)| rest.rsplit_once(')'))
+        .map_or("", |(params, _)| params);
+    assert_eq!(
+        glue_params.split(',').count(),
+        1,
+        "entry glue should take only the data pointer, not an out pointer for self: {glue_header}"
+    );
+    let glue_body = function_body(&ir, glue_header);
+    assert!(
+        !glue_body.contains("@sisu_rc.retain"),
+        "mut self entry glue should move out of the unique box with no retain:\n{glue_body}"
+    );
+    assert!(
+        !glue_body.contains("alloca "),
+        "mut self entry glue should pass the box field directly, not a self.out alloca:\n{glue_body}"
+    );
+    assert!(
+        glue_body.contains("call void @sisu.S.add(") && glue_body.contains("ptr %boxed)"),
+        "mut self entry glue should pass the boxed field pointer to S.add:\n{glue_body}"
+    );
+}
+
+/// A program of more than four functions with a struct, a generic function and an `any` value.
+/// `Idle` is a struct that no function uses; `Lone` is a struct that only `use_lone` uses. `Shape`
 /// inherits `Named`, so the table of `Circle` for `Shape` has inherited tables.
 const UNIT_SOURCE: &str = "interface Named {
     fn title(self) -> string
@@ -7477,21 +6420,21 @@ const UNIT_SOURCE: &str = "interface Named {
 interface Shape: Named {
     fn area(self) -> i64
 }
-class Circle: Shape {
+struct Circle: Shape {
     r: i64
     fn title(self) -> string { \"circle\" }
     fn area(self) -> i64 { self.r }
 }
-class Lone {
-    v: i64
+struct Lone {
+    v: [i64]
 }
-class Idle {
-    v: i64
+struct Idle {
+    v: [i64]
 }
 fn id<T>(x: T) -> T { x }
 fn use_lone(n: i64) -> i64 {
-    let l = Lone(v: n)
-    l.v
+    let l = Lone(v: [n])
+    l.v.len()
 }
 fn show_shape(s: any Shape) -> i64 {
     print(s.title())
@@ -7779,10 +6722,6 @@ fn one_unit_should_keep_every_function_internal() {
         let function = module.get_function(name).expect("the name was listed");
         assert_eq!(function.get_linkage(), Linkage::Internal, "`{name}`");
     }
-    assert!(
-        has_body(&module, "sisu_rc.release.Idle"),
-        "one unit makes the release helper of every class"
-    );
 }
 
 /// At `-O2` with 2 units, the unit of `main` has a hidden body of `step` that LLVM may drop
@@ -7926,7 +6865,7 @@ fn a_string_append_to_a_field_or_an_element_should_call_the_join_helper() {
     let context = Context::create();
     let module = compiled(
         &context,
-        "class Holder {\n    mut s: string\n}\n\nfn f(h: Holder, xs: [string]) -> string {\n    let mut ys = xs\n    h.s += \"x\"\n    ys[0] += \"y\"\n    ys[0]\n}\n\nfn main() {\n    let h = Holder(s: \"a\")\n    print(f(h, [\"b\"]))\n    print(h.s)\n}",
+        "struct Holder {\n    s: string\n}\n\nfn f(mut h: Holder, xs: [string]) -> string {\n    let mut ys = xs\n    h.s += \"x\"\n    ys[0] += \"y\"\n    ys[0]\n}\n\nfn main() {\n    let mut h = Holder(s: \"a\")\n    print(f(mut h, [\"b\"]))\n    print(h.s)\n}",
     );
     let ir = module.print_to_string().to_string();
     let f = function_body(&ir, "@sisu.f(");
@@ -7976,10 +6915,7 @@ fn tail_return_should_not_take_a_read_of_a_projection_as_the_result() {
         tail(Vec::new()),
         "a read of the whole result should be the result"
     );
-    let field = Projection::Field {
-        index: 0,
-        mutable: false,
-    };
+    let field = Projection::StructField { index: 0 };
     assert!(
         !tail(vec![field]),
         "a read of a field should not be the result"
@@ -9136,24 +8072,13 @@ fn main() {
 #[test]
 fn fast_alloc_should_pick_small_for_bounded_constants_and_fast_for_large_or_dynamic() {
     let context = Context::create();
-    // 127 `i64` fields + 8-byte refcount = 1024 bytes (exact upper bound on 64-bit).
-    let mut fit_fields = String::new();
-    let mut fit_args = String::new();
-    for i in 0..127 {
-        writeln!(fit_fields, "    f{i}: i64").expect("writes");
-        if i > 0 {
-            fit_args.push_str(", ");
-        }
-        write!(fit_args, "f{i}: 0").expect("writes");
-    }
-    // 128 `i64` fields + 8-byte refcount = 1032 bytes (exceeds 1024 bytes).
-    let mut wide_fields = fit_fields.clone();
-    writeln!(wide_fields, "    f127: i64").expect("writes");
-    let wide_args = format!("{fit_args}, f127: 0");
+    // 125 `i64` elements + 24-byte header = 1024 bytes (exact upper bound on 64-bit).
+    let fit_items = vec!["0"; 125].join(", ");
+    // 126 `i64` elements + 24-byte header = 1032 bytes (exceeds 1024 bytes).
+    let wide_items = vec!["0"; 126].join(", ");
     let src = format!(
-        "class Fit {{\n{fit_fields}}}\nclass Wide {{\n{wide_fields}}}\n\
-         fn make_fit() -> Fit {{ Fit({fit_args}) }}\n\
-         fn make_wide() -> Wide {{ Wide({wide_args}) }}\n\
+        "fn make_fit() -> [i64] {{ [{fit_items}] }}\n\
+         fn make_wide() -> [i64] {{ [{wide_items}] }}\n\
          fn make_dyn(n: i64) -> [i64] {{ [0; n] }}\n\
          fn main() {{}}\n"
     );
@@ -9290,28 +8215,25 @@ fn main(args: [string]) {
     );
 }
 
-/// `sisu_alloc_small` touches only inaccessible and errno memory, so LLVM `-O2` reuses a field
+/// `sisu_alloc_small` touches only inaccessible and errno memory, so LLVM `-O2` reuses an element
 /// loaded before an unrelated allocation instead of reloading it after.
 #[test]
 fn fast_alloc_memory_attributes_should_allow_cse_across_allocations_at_o2() {
     let context = Context::create();
     let src = "\
-class Box {
-    x: i64
-}
-class Pair {
+struct Pair {
     sum: i64
-    kept: Box
+    kept: [i64]
 }
-fn read_across_alloc(a: Box) -> Pair {
-    let first = a.x
-    let b = Box(x: first + 1)
-    let second = a.x
+fn read_across_alloc(a: [i64]) -> Pair {
+    let first = a[0]
+    let b = [first + 1]
+    let second = a[0]
     Pair(sum: first + second, kept: b)
 }
 fn main(args: [string]) {
-    let p = read_across_alloc(Box(x: args.len()))
-    print(p.sum + p.kept.x)
+    let p = read_across_alloc([args.len()])
+    print(p.sum + p.kept[0])
 }
 ";
     let module = optimized_after(&context, src, OptLevel::O2, |module| {
@@ -9326,7 +8248,40 @@ fn main(args: [string]) {
     assert_eq!(
         body.matches("load i64,").count(),
         1,
-        "`a.x` should be loaded once across `sisu_alloc_small`:\n{body}"
+        "`a[0]` should be loaded once across `sisu_alloc_small`:\n{body}"
+    );
+}
+
+#[test]
+fn array_pop_on_empty_should_not_call_unique() {
+    let context = Context::create();
+    let src = "fn f(mut xs: [string]) -> string? {\n    xs.pop()\n}\nfn main() {}";
+    let module = compiled(&context, src);
+    let ir = module.print_to_string().to_string();
+    let caller = function_body(&ir, "@sisu.f(");
+    assert!(
+        caller.contains("sisu_rc.pop."),
+        "caller should invoke out-of-line pop helper:\n{caller}"
+    );
+    assert!(
+        !caller.contains("sisu_rc.unique."),
+        "caller should never call unique:\n{caller}"
+    );
+    let body = function_body(&ir, "define internal void @\"sisu_rc.pop.[string]\"(");
+    assert!(
+        !body.contains("sisu_rc.unique."),
+        "pop helper should never call unique:\n{body}"
+    );
+    let empty_start = body
+        .find("pop.empty")
+        .expect("pop.empty block should exist");
+    let empty_end = body[empty_start..]
+        .find("\n\n")
+        .map_or(body.len(), |n| empty_start + n);
+    let empty_block = &body[empty_start..empty_end];
+    assert!(
+        !empty_block.contains("sisu_alloc") && !empty_block.contains("sisu_rc."),
+        "empty pop branch should return None with no allocation or RC call:\n{empty_block}"
     );
 }
 
@@ -9541,17 +8496,14 @@ fn always_inline_should_leave_a_module_without_inline_unchanged() {
 fn live_count_loads_should_carry_range_and_noundef_without_rc_checks() {
     let context = Context::create();
     let src = "\
-class Box {
-    x: i64
-}
-fn touch(b: Box, s: string, t: string) -> string {
+fn touch(b: [i64], s: string, t: string) -> string {
     let b2 = b
     let s2 = s
-    print(b.x + b2.x)
+    print(b[0] + b2[0])
     s + s2 + t
 }
 fn main() {
-    print(touch(Box(x: 1), \"hi\", \"!\"))
+    print(touch([1], \"hi\", \"!\"))
 }
 ";
     let ir = compiled_with(&context, src, false)
@@ -9633,48 +8585,45 @@ fn proven_live_loads_should_mark_nonnull_only_for_non_optional_counted_types() {
     }
     let context = Context::create();
     let src = "\
-class Leaf {
-    n: i64
-}
-class Holder {
-    live: Leaf
-    maybe: Leaf?
+struct Holder {
+    live: [i64]
+    maybe: [i64]?
     maybe_arr: [i64]?
 }
 enum OptLeaf {
     Empty
-    Full(Leaf)
+    Full([i64])
 }
 enum Pair {
-    Both(Leaf, Leaf)
+    Both([i64], [i64])
     Empty
 }
 fn read_live(h: Holder, grid: [[f64]], o: OptLeaf) -> i64 {
     let a = h.live
     let row = grid[0]
     let from_enum = match o {
-        Full(x) => x.n
+        Full(x) => x.len()
         Empty => 0
     }
-    a.n + row.len() + from_enum
+    a.len() + row.len() + from_enum
 }
 fn read_optional(h: Holder) -> i64 {
     let m = h.maybe
     let ma = h.maybe_arr
-    (m?.n ?? 0) + (ma?.len() ?? 0)
+    (m?.len() ?? 0) + (ma?.len() ?? 0)
 }
-fn take_one(p: Pair) -> Leaf {
+fn take_one(p: Pair) -> [i64] {
     match p {
         Both(first, _) => first
-        Empty => Leaf(n: 0)
+        Empty => []
     }
 }
 fn main() {
-    let l = Leaf(n: 7)
+    let l = [7]
     let h = Holder(live: l, maybe: l, maybe_arr: [1, 2])
     print(read_live(h, [[1.0]], OptLeaf.Full(l)))
     print(read_optional(h))
-    print(take_one(Pair.Both(Leaf(n: 1), Leaf(n: 2))).n)
+    print(take_one(Pair.Both([1], [2])).len())
 }
 ";
     let ir = compiled_with(&context, src, false)
@@ -9683,7 +8632,7 @@ fn main() {
 
     let live_body = function_body(&ir, "define internal i64 @sisu.read_live(");
     let nonnull_loads = nonnull_in(live_body);
-    // `h.live` (class), `grid[0]` (array block), and `OptLeaf.Full(x)` (option-shaped payload).
+    // `h.live` (array block), `grid[0]` (array block), and `OptLeaf.Full(x)` (array block).
     assert!(
         nonnull_loads.len() >= 3 && nonnull_loads.iter().all(|line| line.contains("!noundef ")),
         "expected >= 3 `!nonnull !noundef` loads in read_live, got {nonnull_loads:?}:\n{live_body}"
@@ -9697,19 +8646,23 @@ fn main() {
 
     // `take_one` moves `first` with `!nonnull`, zeroes its slot, and releases the enum via
     // `@sisu_rc.release.Pair`, whose `load_value` must NOT carry `!nonnull`.
-    let take_body = function_body(&ir, "define internal ptr @sisu.take_one(");
+    let take_body = function_body(&ir, "define internal { ptr, ptr, i64 } @sisu.take_one(");
     let zeroed_slot = take_body
         .lines()
         .find_map(|line| {
             line.trim()
-                .strip_prefix("store ptr null, ptr ")?
+                .strip_prefix("store { ptr, ptr, i64 } zeroinitializer, ptr ")?
                 .split(',')
                 .next()
         })
-        .unwrap_or_else(|| panic!("expected `store ptr null, ptr <slot>` in:\n{take_body}"));
+        .unwrap_or_else(|| {
+            panic!(
+                "expected `store {{ ptr, ptr, i64 }} zeroinitializer, ptr <slot>` in:\n{take_body}"
+            )
+        });
     assert!(
         take_body.lines().any(|line| {
-            line.contains(&format!("= load ptr, ptr {zeroed_slot},"))
+            line.contains("= load ptr, ptr ")
                 && line.contains("!nonnull ")
                 && line.contains("!noundef ")
         }),
@@ -9880,24 +8833,21 @@ fn main() {
 fn runtime_memory_attrs_should_allow_cse_across_format_and_realloc_at_o2() {
     let context = Context::create();
     let src = "\
-class Cfg {
-    step: i64
-}
-fn grow_with_step(cfg: Cfg, n: i64) -> [i64] {
+fn grow_with_step(cfg: [i64], n: i64) -> [i64] {
     let mut out: [i64] = []
     for i in 0..n {
-        out.push(i + cfg.step)
+        out.push(i + cfg[0])
     }
     out
 }
-fn format_with_step(cfg: Cfg, x: i64) -> string {
-    let a = cfg.step
+fn format_with_step(cfg: [i64], x: i64) -> string {
+    let a = cfg[0]
     let s = \"{x}\"
-    let b = cfg.step
+    let b = cfg[0]
     \"{s}:{a + b}\"
 }
 fn main(args: [string]) {
-    let cfg = Cfg(step: args.len() + 1)
+    let cfg = [args.len() + 1]
     let out = grow_with_step(cfg, args.len() + 5)
     print(out.len())
     print(format_with_step(cfg, out[0]))
@@ -9916,7 +8866,7 @@ fn main(args: [string]) {
 
     let fmt_body = function_body(&ir, "@sisu.format_with_step(");
     assert!(fmt_body.contains("@sisu_write_int("), "{fmt_body}");
-    // `cfg.step` is loaded once before `sisu_write_int` and that SSA value is reused for `a + b`.
+    // `cfg[0]` is loaded once before `sisu_write_int` and that SSA value is reused for `a + b`.
     let (lhs, rhs) = fmt_body
         .lines()
         .find_map(|line| {
@@ -9943,24 +8893,13 @@ fn main(args: [string]) {
 
     let grow_body = function_body(&ir, "@sisu.grow_with_step(");
     assert!(grow_body.contains("@sisu_realloc("), "{grow_body}");
-    let cfg_param = grow_body
+    // `cfg[0]` is loaded once in the entry/preheader across `sisu_realloc`.
+    let cfg_data = grow_body
         .lines()
         .next()
         .and_then(|sig| sig.split(',').next()?.split_whitespace().last())
         .unwrap_or_else(|| panic!("expected first parameter in:\n{grow_body}"));
-    // `cfg.step` is loaded once in the entry/preheader across `sisu_realloc`.
-    let cfg_geps: Vec<&str> = grow_body
-        .lines()
-        .filter(|line| {
-            line.contains("getelementptr ") && line.contains(&format!("ptr {cfg_param}, i64 8"))
-        })
-        .collect();
-    assert_eq!(cfg_geps.len(), 1, "{grow_body}");
-    let grow_step_ptr = cfg_geps[0]
-        .split_whitespace()
-        .next()
-        .expect("gep should bind an SSA name");
-    assert_eq!(loads_of(grow_body, grow_step_ptr), 1, "{grow_body}");
+    assert_eq!(loads_of(grow_body, cfg_data), 1, "{grow_body}");
 }
 
 #[test]
@@ -10049,4 +8988,188 @@ fn main(args: [string]) {
         !main_body.contains("alloca [6 x i64]"),
         "expected formatting sink allocas to stay out of line in:\n{main_body}"
     );
+}
+
+/// Builds a `Big` struct larger than 256 bytes and a `CallSig` covering all five parameter zones.
+fn with_all_zones_sig(check: impl FnOnce(&Codegen<'_, '_>, Type, &CallSig<'_>)) {
+    let fields = (0..33)
+        .map(|i| format!("    f{i}: i64"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src =
+        format!("struct Big {{\n{fields}\n}}\nfn keep(b: Big) -> i64 {{ b.f0 }}\nfn main() {{}}");
+    with_codegen_opt(&src, true, |codegen| {
+        let big_ty = codegen
+            .mir
+            .functions
+            .iter()
+            .find(|f| f.name == "keep")
+            .expect("`keep` should exist in MIR")
+            .locals[0]
+            .ty;
+        let sig = CallSig {
+            raw_receiver: true,
+            params: &[Type::STRING, big_ty],
+            muts: &[false, true],
+            prelude_site: true,
+            ret: Some(big_ty),
+        };
+        check(codegen, big_ty, &sig);
+    });
+}
+
+#[test]
+fn call_sig_should_place_all_five_parameter_zones_and_attributes_in_order() {
+    // GIVEN a `CallSig` covering all five parameter zones
+    with_all_zones_sig(|codegen, _, sig| {
+        // WHEN the function is declared through `declare_fn`
+        let function = codegen.declare_fn("test.all_zones", sig, Linkage::External);
+
+        // THEN all nine LLVM parameters are placed in order and only param 3 has length facts
+        assert_eq!(function.count_params(), 9);
+        let ir = function.print_to_string().to_string();
+        let decl = ir.trim();
+        assert_eq!(
+            decl,
+            "declare void @test.all_zones(ptr, ptr, ptr, i64 noundef range(i64 0, -9223372036854775808), ptr, ptr, ptr, i64, ptr)"
+        );
+    });
+}
+
+#[test]
+fn call_sig_should_unpack_entry_params_and_prelude_site_with_sret() {
+    // GIVEN a declared function with all five parameter zones including trailing `sret`
+    with_all_zones_sig(|codegen, big_ty, sig| {
+        let function = codegen.declare_fn("test.unpack", sig, Linkage::External);
+        let entry = codegen.context.append_basic_block(function, "entry");
+        codegen.builder.position_at_end(entry);
+
+        // WHEN `unpack_entry` decodes the entry parameters
+        let unpacked = codegen.unpack_entry(function, sig);
+
+        // THEN receiver, value, out, and prelude zones align without shifting for trailing `sret`
+        assert_eq!(
+            unpacked.raw_receiver,
+            Some(
+                function
+                    .get_nth_param(0)
+                    .expect("param 0 should be the raw receiver")
+                    .into_pointer_value()
+            )
+        );
+        assert_eq!(unpacked.values.len(), 2);
+        assert_eq!(
+            unpacked.values[1],
+            function
+                .get_nth_param(4)
+                .expect("param 4 should be the `Big` pointer")
+        );
+        assert_eq!(
+            codegen.memory_type(unpacked.values[1]),
+            codegen.llvm_type(big_ty)
+        );
+        assert_eq!(
+            unpacked.out_ptrs,
+            vec![
+                None,
+                Some(
+                    function
+                        .get_nth_param(5)
+                        .expect("param 5 should be the out pointer")
+                        .into_pointer_value()
+                ),
+            ]
+        );
+        assert_eq!(
+            unpacked.prelude_site,
+            Some((
+                function
+                    .get_nth_param(6)
+                    .expect("param 6 should be the prelude location pointer")
+                    .into_pointer_value(),
+                function
+                    .get_nth_param(7)
+                    .expect("param 7 should be the prelude location length")
+                    .into_int_value(),
+            ))
+        );
+    });
+}
+
+#[test]
+fn call_sig_emit_call_should_preserve_assume_len_and_forward_out_ptrs() {
+    // GIVEN an indirect `CallSig` with a raw receiver, a `mut` parameter, and a `string` return
+    with_codegen_opt("fn main() {}", true, |codegen| {
+        let ptr = codegen.context.ptr_type(AddressSpace::default());
+        let i64_ty = codegen.context.i64_type();
+        let holder_ty = codegen
+            .context
+            .void_type()
+            .fn_type(&[ptr.into(), ptr.into(), i64_ty.into(), ptr.into()], false);
+        let holder =
+            codegen
+                .module
+                .add_function("test.forward", holder_ty, Some(Linkage::External));
+        let entry = codegen.context.append_basic_block(holder, "entry");
+        codegen.builder.position_at_end(entry);
+        let callee = holder
+            .get_nth_param(0)
+            .expect("param 0 should be the indirect callee")
+            .into_pointer_value();
+        callee.set_name("callee");
+        let data = holder
+            .get_nth_param(1)
+            .expect("param 1 should be the raw receiver")
+            .into_pointer_value();
+        data.set_name("data");
+        let arg = holder
+            .get_nth_param(2)
+            .expect("param 2 should be the value argument");
+        arg.set_name("arg");
+        let out_ptr = holder
+            .get_nth_param(3)
+            .expect("param 3 should be the forwarded out pointer")
+            .into_pointer_value();
+        out_ptr.set_name("fwd");
+        let sig = CallSig {
+            raw_receiver: true,
+            params: &[Type::I64],
+            muts: &[true],
+            prelude_site: false,
+            ret: Some(Type::STRING),
+        };
+
+        // WHEN `emit_call` emits the indirect call with `OutArgs::Forward`
+        let res = codegen.emit_call(
+            CallTarget::Indirect(callee),
+            &sig,
+            Some(data),
+            &[(arg, Type::I64)],
+            OutArgs::Forward(&[out_ptr]),
+            None,
+        );
+        codegen.builder.build_return(None).expect(POSITIONED);
+
+        // THEN the IR calls indirectly with `%fwd`, emits `llvm.assume`, and allocates no slot
+        assert!(res.value.is_some());
+        assert_eq!(res.out_slots, []);
+        assert!(holder.verify(true));
+        let ir = holder.print_to_string().to_string();
+        let call_line = ir
+            .lines()
+            .find(|line| line.contains("call { ptr, ptr, i64 } "))
+            .unwrap_or_else(|| panic!("expected indirect call returning string in:\n{ir}"));
+        assert!(
+            call_line.contains("%callee(ptr %data, i64 %arg, ptr %fwd)"),
+            "expected forwarded out pointer in indirect call `{call_line}`\n{ir}"
+        );
+        assert!(
+            ir.contains("@llvm.assume("),
+            "expected `llvm.assume` for returned string length in:\n{ir}"
+        );
+        assert!(
+            !ir.contains("alloca"),
+            "expected no `out` alloca with `OutArgs::Forward` in:\n{ir}"
+        );
+    });
 }

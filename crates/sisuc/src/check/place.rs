@@ -11,24 +11,20 @@ use super::unused_names::{Copied, Owner, Used};
 use super::use_kind::Use;
 use super::{
     Binding, BindingKind, Checked, Checker, Declared, Expectation, Origin, Poisoned, as_optional,
-    block_expr, known_type, payload, type_of,
+    block_expr, known_type, payload, type_of, wrap,
 };
 use crate::ast;
-use crate::diagnostic::{
-    DiagnosticKind, Immutable, IndexUsage, SelfTake, UnwrapHelp, ValueKind, Written,
-};
+use crate::diagnostic::{DiagnosticKind, Immutable, IndexUsage, SelfTake, UnwrapHelp, Written};
 use crate::parser::{is_place, is_range_target};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeKind};
 
-/// A place, flattened: its root, the object of a field root, and each step from the root
-/// outwards.
+/// A place, flattened: its root local and each step from the root outwards.
 pub(super) struct Path {
-    pub(super) root: Root,
-    /// For a `Root::Field`: the object whose field the root is.
-    pub(super) base: Option<tir::Expr>,
+    pub(super) root: tir::LocalId,
     pub(super) steps: Vec<PathStep>,
+    has_some: bool,
 }
 
 /// A step of a path past its root.
@@ -37,29 +33,46 @@ pub(super) enum PathStep {
     Field(usize),
     /// The element at the index.
     Index(tir::Expr),
+    /// Unwraps an optional value (`?.`).
+    Some,
 }
 
 impl Path {
+    /// Whether any index operand contains a `Move` or `move self` call.
+    pub(super) fn has_move(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| matches!(step, PathStep::Index(e) if e.has_move()))
+    }
     /// The path of the local `id`.
     fn local(id: tir::LocalId) -> Self {
         Self {
-            root: Root::Local(id),
-            base: None,
+            root: id,
             steps: Vec::new(),
+            has_some: false,
         }
     }
 
-    /// The operands of the path in evaluation order, the base and then each index, and the
-    /// shape that takes them back.
+    pub(super) fn push_some(&mut self) {
+        self.steps.push(PathStep::Some);
+        self.has_some = true;
+    }
+
+    pub(super) fn has_some(&self) -> bool {
+        self.has_some
+    }
+
+    /// The index operands of the path in evaluation order, and the shape that takes them back.
     pub(super) fn split(self) -> (Shape, Vec<tir::Expr>) {
-        let mut operands: Vec<_> = self.base.into_iter().collect();
+        let mut operands = Vec::new();
         let steps = (self.steps.into_iter())
             .map(|step| match step {
-                PathStep::Field(index) => Some(index),
+                PathStep::Field(index) => ShapeStep::Field(index),
                 PathStep::Index(index) => {
                     operands.push(index);
-                    None
+                    ShapeStep::Index
                 }
+                PathStep::Some => ShapeStep::Some,
             })
             .collect();
         let shape = Shape {
@@ -70,33 +83,44 @@ impl Path {
     }
 }
 
-/// A path with its operands taken out: a field index for each struct field, `None` for each
-/// index.
+#[derive(Clone, Copy)]
+enum ShapeStep {
+    Field(usize),
+    Index,
+    Some,
+}
+
+/// A path with its operands taken out.
 #[derive(Clone)]
 pub(super) struct Shape {
-    pub(super) root: Root,
-    steps: Vec<Option<usize>>,
+    pub(super) root: tir::LocalId,
+    steps: Vec<ShapeStep>,
 }
 
 impl Shape {
+    fn has_some(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| matches!(step, ShapeStep::Some))
+    }
+
     /// The path again, with `operands` in the order that `Path::split` gave them.
     pub(super) fn path(self, operands: Vec<tir::Expr>) -> Path {
         let mut operands = operands.into_iter();
-        let base = matches!(self.root, Root::Field(_)).then(|| {
-            (operands.next()).expect("a field root's base should be the first operand of its path")
-        });
-        let steps = (self.steps.into_iter())
+        let steps: Vec<_> = (self.steps.into_iter())
             .map(|step| match step {
-                Some(index) => PathStep::Field(index),
-                None => PathStep::Index(
+                ShapeStep::Field(index) => PathStep::Field(index),
+                ShapeStep::Index => PathStep::Index(
                     (operands.next()).expect("each index of a path should have its operand"),
                 ),
+                ShapeStep::Some => PathStep::Some,
             })
             .collect();
+        let has_some = steps.iter().any(|step| matches!(step, PathStep::Some));
         Path {
             root: self.root,
-            base,
             steps,
+            has_some,
         }
     }
 }
@@ -108,8 +132,8 @@ pub(super) enum Change {
     Assign,
     /// `x[i] = v`, where `x` is the root of the place.
     Element,
-    /// `x.push(v)`.
-    Push,
+    /// `x.push(v)` or `x.pop()`; holds `Some("pop")` for `pop`, `None` for `push`.
+    Push(Option<Symbol>),
     /// `x.n = v` or `x.n[i] = v`, where `x` is the root of the place and `n` a struct field.
     Field,
     /// `mut x` as an argument: the place gives its cause when it cannot change, and reports none.
@@ -130,15 +154,16 @@ impl Change {
     /// The method that a receiver change calls. A `push` has none.
     fn method(self) -> Option<Symbol> {
         match self {
+            Change::Push(method) => method,
             Change::Receiver(method, _) => Some(method),
-            _ => None,
+            Change::Assign | Change::Element | Change::Field | Change::MutArg => None,
         }
     }
 
     /// How a field access of this change uses the field.
     fn access(self) -> Access {
         match self {
-            Change::Push => Access::Push,
+            Change::Push(..) => Access::Push,
             Change::Receiver(_, writes) => Access::Receiver(writes),
             Change::MutArg => Access::Mut,
             Change::Assign | Change::Element | Change::Field => Access::Assign,
@@ -150,13 +175,13 @@ impl Change {
     fn of_part(self) -> Change {
         match self {
             Change::Assign | Change::Element | Change::Field => Change::Field,
-            Change::Push | Change::MutArg | Change::Receiver(..) => self,
+            Change::Push(..) | Change::MutArg | Change::Receiver(..) => self,
         }
     }
 
     /// Whether the change holds its report and its write stamp until the call is found.
     fn holds(self) -> bool {
-        matches!(self, Change::Push | Change::Receiver(..))
+        matches!(self, Change::Push(..) | Change::Receiver(..))
     }
 
     /// Whether the call reads the place before it writes it, so a field on its path is read.
@@ -178,7 +203,7 @@ impl Change {
     /// E0001 for the root `name`, whose write at `at` its `cause` forbids.
     fn immutable(self, name: String, at: Span, cause: Immutable) -> DiagnosticKind {
         match self {
-            Change::Push | Change::Receiver(..) => DiagnosticKind::PushToImmutable {
+            Change::Push(..) | Change::Receiver(..) => DiagnosticKind::PushToImmutable {
                 name,
                 at,
                 cause,
@@ -199,13 +224,6 @@ impl Change {
             },
         }
     }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Root {
-    Local(tir::LocalId),
-    /// Field `index` of the object that is the first operand.
-    Field(usize),
 }
 
 /// The object that the `?.` of a place's root field takes out of an optional. `bind` holds it
@@ -256,9 +274,6 @@ pub(super) struct CheckedPlace {
 pub(super) struct Chain {
     /// The text before the first `?.`, when it is on one line.
     pub(super) name: Option<String>,
-    /// Whether `?.` takes a class object out of its optional: only then does an unwrap of the
-    /// object make its field a place.
-    pub(super) class_object: bool,
 }
 
 impl CheckedPlace {
@@ -280,25 +295,19 @@ impl CheckedPlace {
         }
     }
 
-    /// The type of the place as a value: a `?.` of its root field makes it an optional.
+    /// Whether a `?.` step on this place makes its value optional.
+    fn has_some(&self) -> bool {
+        self.guard.is_some() || self.path.as_ref().is_some_and(Path::has_some)
+    }
+
+    /// The type of the place as a value: a `?.` on its path makes it an optional.
     pub(super) fn value_ty(&self) -> Option<Type> {
-        self.ty.map(|ty| {
-            if self.guard.is_some() {
-                as_optional(ty)
-            } else {
-                ty
-            }
-        })
+        self.ty
+            .map(|ty| if self.has_some() { as_optional(ty) } else { ty })
     }
 }
 
 impl Checker<'_> {
-    /// Whether the `?.` of `place` takes a class object out of its optional.
-    pub(super) fn guards_class(&self, place: &CheckedPlace) -> bool {
-        (place.guard.as_ref())
-            .is_some_and(|guard| matches!(self.local_type(guard.bind).kind(), TypeKind::Class(..)))
-    }
-
     /// `target = value`; a root that cannot be written is reported, and `value` still checked.
     pub(super) fn assign(
         &mut self,
@@ -333,19 +342,20 @@ impl Checker<'_> {
         let pushed = self.push_write_target(place.raw_ty, value.span, value.span);
         let value = self.expect(value, Expectation::or_poisoned(place.ty, origin));
         self.pop_write_target(pushed);
-        self.assigned(span, place, value)
+        self.assigned(span, target.span, place, value)
     }
 
     /// The write of the checked `value` to the checked `place`.
     fn assigned(
         &mut self,
         span: Span,
+        place_span: Span,
         place: CheckedPlace,
         value: Checked,
     ) -> Result<tir::Stmt, Poisoned> {
         match (place.path, value) {
             (Some(path), Ok(value)) if place.writable => {
-                let write = self.write(span, path, value);
+                let write = self.write(span, place_span, path, value);
                 Ok(match place.guard {
                     None => write,
                     guard => {
@@ -369,7 +379,7 @@ impl Checker<'_> {
     pub(super) fn is_push_place(&mut self, e: &ast::Expr) -> bool {
         // A receiver checked ahead of its turn is a value already.
         (is_place(e) || self.is_self_place(e))
-            && !self.body.ahead_at.contains_key(&(e.span, false))
+            && !self.body.memos.ahead_at.contains_key(&(e.span, false))
             && self.rooted(e)
     }
 
@@ -378,14 +388,15 @@ impl Checker<'_> {
     pub(super) fn is_self_place(&self, e: &ast::Expr) -> bool {
         matches!(e.kind, ast::ExprKind::SelfValue)
             && matches!(
-                self.body.self_type.known().map(Type::kind),
+                self.body.types.self_type.known().map(Type::kind),
                 Some(TypeKind::Struct(..) | TypeKind::Enum(..))
             )
     }
 
     /// Whether the call of `method` on `receiver` checks its receiver as a place, which waits for
-    /// the call in `body.pushed`: a `push`, or a method that shares its name with a `mut self`
-    /// method. A path with a `?.` in it is a value: E0062 reports a `mut self` call on it.
+    /// the call in `body.hints.pushed`: a `push`, or a method that shares its name with a
+    /// `mut self` method. When a `?.` call resolves to a plain method, `member_of` reads the parked
+    /// place.
     pub(super) fn parks_receiver(
         &mut self,
         receiver: &ast::Expr,
@@ -393,12 +404,13 @@ impl Checker<'_> {
         safe: bool,
     ) -> bool {
         let named = method.as_str() == "push"
-            || !safe && self.mut_self_names.contains(&method) && first_safe(receiver).is_none();
+            || (!safe && method.as_str() == "pop")
+            || self.mut_self_names.contains(&method) && (safe || first_safe(receiver).is_none());
         named && self.is_push_place(receiver)
     }
 
     /// Whether `receiver.method(..)` skips generic ranking. Returns true for a parked receiver, or
-    /// for a `mut self` call after `?.` that checks under `Body::write_chain`.
+    /// for a `mut self` call after `?.` that checks under `ExprFlags::write_chain`.
     pub(super) fn skips_ranking(
         &mut self,
         receiver: &ast::Expr,
@@ -410,7 +422,7 @@ impl Checker<'_> {
     }
 
     /// Whether `receiver.method(..)` calls a `mut self` method after a `?.` with a walked root.
-    /// When true, `value_kept` checks `receiver` under `Body::write_chain`.
+    /// When true, `value_kept` checks `receiver` under `ExprFlags::write_chain`.
     pub(super) fn chain_mut_self_call(&mut self, receiver: &ast::Expr, method: Symbol) -> bool {
         if !self.mut_self_names.contains(&method)
             || first_safe(receiver).is_none()
@@ -427,7 +439,7 @@ impl Checker<'_> {
         let inner = innermost(ty);
         match inner.kind() {
             TypeKind::Struct(..) | TypeKind::Enum(..) => self.finds_mut_self(inner, method),
-            TypeKind::Param(..) | TypeKind::Assoc(..) => {
+            TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => {
                 let reqs = self.required(inner, method);
                 !reqs.is_empty()
                     && reqs.iter().all(|r| {
@@ -440,9 +452,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the chain of indexes and fields of the place `e` ends in a local or in an
-    /// expression such as a call, whose field is a place. It ends in no constant, function, type
-    /// or unknown name.
+    /// Whether the chain of indexes and fields of `e` ends in a local or a call.
+    /// It ends in no constant, function, type or unknown name.
     pub(super) fn rooted(&mut self, e: &ast::Expr) -> bool {
         match &e.kind {
             ast::ExprKind::Index { base, .. } | ast::ExprKind::Field { base, .. } => {
@@ -451,6 +462,15 @@ impl Checker<'_> {
             &ast::ExprKind::Name(name) => self.lookup(name).is_some(),
             _ => true,
         }
+    }
+
+    /// Whether the root of the place `e` is a local binding or `self` (not a temporary call
+    /// result).
+    pub(super) fn rooted_place(&mut self, e: &ast::Expr) -> bool {
+        matches!(
+            place_root(e).kind,
+            ast::ExprKind::Name(_) | ast::ExprKind::SelfValue
+        ) && self.rooted(e)
     }
 
     /// Whether the root of the place `e` is a binding that a write can change, a `let mut` or a
@@ -464,21 +484,30 @@ impl Checker<'_> {
         }
     }
 
-    /// The receiver of a `push`, checked once as a place. The place waits in `body.pushed` for
-    /// `push`, or for the method lookup that finds the receiver is no array. The result is the
+    /// The receiver of a `push`, checked once as a place. The place waits in `body.hints.pushed`
+    /// for `push`, or for the method lookup that finds the receiver is no array. The result is the
     /// value the place holds, which owns the operands of the place.
     ///
     /// A call of a mutating method counts as a change of the place as soon as the receiver is
     /// checked, whatever the call then gets wrong: `stamp_push` stamps it here. A place of a
     /// class, an enum, a struct, a type parameter or an associated type is not stamped. The call
     /// may be a method of its own, which writes nothing.
-    pub(super) fn push_receiver(&mut self, receiver: &ast::Expr) -> Checked {
-        let place = self.place(receiver.span, receiver, Change::Push);
+    pub(super) fn push_receiver(
+        &mut self,
+        receiver: &ast::Expr,
+        safe: bool,
+        method: Option<Symbol>,
+    ) -> Checked {
+        let place = self.place(receiver.span, receiver, Change::Push(method));
+        let is_array = place
+            .ty
+            .map(innermost)
+            .is_some_and(|ty| matches!(ty.kind(), TypeKind::Array(_)));
+        let defer_guard = safe && !is_array;
         if !matches!(
             place.ty.map(innermost).map(Type::kind),
             Some(
-                TypeKind::Class(..)
-                    | TypeKind::Enum(..)
+                TypeKind::Enum(..)
                     | TypeKind::Struct(..)
                     | TypeKind::Param(..)
                     | TypeKind::Assoc(..)
@@ -486,16 +515,21 @@ impl Checker<'_> {
         ) {
             self.stamp_push(receiver);
         }
-        self.park(receiver, place)
+        self.park(receiver, place, defer_guard)
     }
 
     /// The receiver of a call of `method`, a name that a `mut self` method has, checked once as a
-    /// place. The place waits in `body.pushed` for the call to find the method. Nothing is stamped
-    /// yet: a plain method only reads its receiver.
-    pub(super) fn receiver_place(&mut self, receiver: &ast::Expr, method: Symbol) -> Checked {
+    /// place. The place waits in `body.hints.pushed` for the call to find the method. Nothing is
+    /// stamped yet: a plain method only reads its receiver.
+    pub(super) fn receiver_place(
+        &mut self,
+        receiver: &ast::Expr,
+        method: Symbol,
+        safe: bool,
+    ) -> Checked {
         let writes = self.receiver_writes(receiver, method);
         let place = self.place(receiver.span, receiver, Change::Receiver(method, writes));
-        self.park(receiver, place)
+        self.park(receiver, place, safe)
     }
 
     /// Whether a call of `method` on the place `receiver` writes it, by the declared types: the
@@ -515,12 +549,37 @@ impl Checker<'_> {
         }
     }
 
-    /// Keeps `place`, the place of `receiver`, in `body.pushed`, and gives the value it holds,
-    /// which owns the operands of the place.
-    fn park(&mut self, receiver: &ast::Expr, mut place: CheckedPlace) -> Checked {
+    /// Keeps `place`, the place of `receiver`, in `body.hints.pushed`, and gives the value it
+    /// holds, which owns the operands of the place. When `defer_guard` is true, a guarded place
+    /// stays on `place.path` behind a placeholder so `SafeMethod::ReadParked` reads and wraps it
+    /// cleanly.
+    fn park(
+        &mut self,
+        receiver: &ast::Expr,
+        mut place: CheckedPlace,
+        defer_guard: bool,
+    ) -> Checked {
         // A place of type `Error` has reported itself.
-        let read = match (place.path.take(), place.ty) {
-            (Some(path), Some(_)) => Ok(self.read(build(path), receiver.span)),
+        let read = match (place.path.as_ref(), place.ty) {
+            (Some(path), Some(ty))
+                if path.has_some()
+                    || (defer_guard
+                        && (place.guard.is_some()
+                            || matches!(ty.kind(), TypeKind::Optional(_)))) =>
+            {
+                Ok(tir::Expr::new(
+                    ExprKind::Local(tir::LocalId(0)),
+                    as_optional(ty),
+                    receiver.span,
+                ))
+            }
+            (Some(_), Some(_)) => {
+                let path = place
+                    .path
+                    .take()
+                    .expect("path should be `Some` when `place.path.as_ref()` matched `Some`");
+                Ok(self.read(build(path), receiver.span))
+            }
             (None, Some(_)) if place.temporary.is_some() => Ok(place
                 .temporary
                 .take()
@@ -532,13 +591,13 @@ impl Checker<'_> {
                     .expect("a place with no path or type should have failed"),
             )),
         };
-        self.body.pushed = Some((receiver.span, place));
+        self.body.hints.pushed = Some((receiver.span, place));
         read
     }
 
     /// Takes the place that `push_receiver` checked for `receiver`.
     pub(super) fn take_pushed(&mut self, receiver: &ast::Expr) -> Option<CheckedPlace> {
-        let (at, place) = self.body.pushed.take()?;
+        let (at, place) = self.body.hints.pushed.take()?;
         (at == receiver.span).then_some(place)
     }
 
@@ -554,20 +613,20 @@ impl Checker<'_> {
     /// Takes the place that `park` kept for `receiver`, if it kept one. A place kept for another
     /// receiver stays.
     pub(super) fn take_parked(&mut self, receiver: &ast::Expr) -> Option<CheckedPlace> {
-        let (at, _) = self.body.pushed.as_ref()?;
+        let (at, _) = self.body.hints.pushed.as_ref()?;
         if *at != receiver.span {
             return None;
         }
-        self.body.pushed.take().map(|(_, place)| place)
+        self.body.hints.pushed.take().map(|(_, place)| place)
     }
 
-    /// Whether the `?.` of the root field of the place that `push_receiver` checked makes its
-    /// value optional.
+    /// Whether the `?.` on the place that `push_receiver` checked makes its value optional.
     fn pushed_guarded(&self) -> bool {
         self.body
+            .hints
             .pushed
             .as_ref()
-            .is_some_and(|(_, place)| place.guard.is_some())
+            .is_some_and(|(_, place)| place.has_some())
     }
 
     /// The receiver of `receiver?.push(arg)`, which `push_receiver` checked as `read`. The place
@@ -581,9 +640,24 @@ impl Checker<'_> {
         receiver: &ast::Expr,
         read: Checked,
     ) -> Result<tir::Expr, Checked> {
-        let in_place = held_array_layers(type_of(&read), self.pushed_guarded()) == 1;
+        let layers = held_array_layers(type_of(&read), self.pushed_guarded());
+        let is_array = type_of(&read)
+            .map(innermost)
+            .is_some_and(|ty| matches!(ty.kind(), TypeKind::Array(_)));
+        if layers == 0
+            && !is_array
+            && let Ok(expr) = &read
+        {
+            // A temporary non-array receiver has no `path` for `ReadParked` to mark field reads.
+            if let Some((_, place)) = &self.body.hints.pushed
+                && place.path.is_none()
+            {
+                self.read_pushed(expr, receiver);
+            }
+            return Err(read);
+        }
         match read {
-            Ok(mut array) if in_place => {
+            Ok(mut array) if layers == 1 => {
                 // The array inside the optional that the place stores.
                 if let TypeKind::Optional(payload) = array.ty.kind() {
                     array.ty = payload;
@@ -613,15 +687,18 @@ impl Checker<'_> {
             .take_pushed(receiver)
             .expect("`push_receiver` should have kept the place of a receiver that is a place");
         // A place under a failed `.` is untyped, but its field still declares one.
-        if held_array_layers(type_of(&read).or(place.held_ty), place.guard.is_some()) > 0
+        if held_array_layers(type_of(&read).or(place.held_ty), place.has_some()) > 0
             && let Some(d) = place.held.take()
         {
+            let only_report = place.path.as_ref().is_some_and(Path::has_some)
+                || matches!(&d, DiagnosticKind::PushToTemporary { .. })
+                || matches!(&place.guard, Some(guard)
+                    if matches!(self.local_type(guard.bind).kind(), TypeKind::Struct(..)));
             let reported = self.error(d);
-            // A `?.` on a struct value held the report of its write, which is the only one.
-            if let Some(guard) = &place.guard
-                && matches!(self.local_type(guard.bind).kind(), TypeKind::Struct(..))
-            {
-                return Err(Poisoned::new(type_of(&read), reported));
+            // A `?.` on a struct value or temporary held the report of its write, which is the
+            // only one.
+            if only_report {
+                return Err(Poisoned::untyped(reported));
             }
         }
         if let Ok(read) = &read {
@@ -637,6 +714,10 @@ impl Checker<'_> {
         }
     }
 
+    /// Records the reads of the receiver `e` of a `push` that is no array's, whose value is
+    /// `read`. The local is read. The field at the root of the place is read. A write reads
+    /// neither. It walks each step once, and a root that is no binding, such as the value of a
+    /// call, reads nothing.
     /// Records the reads of the receiver `e` of a `push` that is no array's, whose value is
     /// `read`. The local is read. The field at the root of the place is read. A write reads
     /// neither. It walks each step once, and a root that is no binding, such as the value of a
@@ -659,12 +740,6 @@ impl Checker<'_> {
                     .expect("the root of a checked place should be a binding")
                     .read = true;
             }
-            (ast::ExprKind::Field { .. }, ExprKind::Field { base, index }) => {
-                let TypeKind::Class(class, _) = base.ty.kind() else {
-                    unreachable!("the base of a checked field should be a class")
-                };
-                self.record(Used::Field(class, *index), e.span);
-            }
             (ast::ExprKind::Field { base: inner, .. }, ExprKind::StructField { base, index }) => {
                 let TypeKind::Struct(id, _) = base.ty.kind() else {
                     unreachable!("the base of a checked struct field should be a struct")
@@ -677,33 +752,76 @@ impl Checker<'_> {
         }
     }
 
+    /// Records `Used::Field` and `Used::StructField` along `path` without marking the root local
+    /// binding read. A unit `mut self` call named `push` or `pop` still reports W0014 on an
+    /// otherwise unread local.
+    pub(super) fn read_path_fields(&mut self, path: &Path, at: Span) {
+        #[cfg(test)]
+        super::PATH_STEPS.set(super::PATH_STEPS.get() + 1);
+        let mut ty = Some(self.local_type(path.root));
+        for step in &path.steps {
+            #[cfg(test)]
+            super::PATH_STEPS.set(super::PATH_STEPS.get() + 1);
+            let Some(cur) = ty.map(|cur| self.resolved(cur)) else {
+                break;
+            };
+            ty = match step {
+                PathStep::Field(index) => {
+                    if let TypeKind::Struct(id, _) = cur.kind() {
+                        self.record(Used::StructField(id, *index), at);
+                        self.field_type(cur, *index)
+                    } else {
+                        None
+                    }
+                }
+                PathStep::Index(_) => {
+                    if let TypeKind::Array(elem) = cur.kind() {
+                        Some(elem)
+                    } else {
+                        None
+                    }
+                }
+                PathStep::Some => Some(payload(cur)),
+            };
+        }
+    }
+
     /// `receiver.push(arg)`, `receiver` the checked `receiver_expr`. The place of the receiver
     /// is `place`, if `push_receiver` checked it. The receiver is an array, or its type is
     /// unknown. It gives a `unit` block that holds `Push` of the place, after the spills of its
     /// operands and the value. A receiver that no place takes is reported before the argument.
     /// A receiver that is `Err` but an array, such as the payload of an optional that E0062
     /// reported, gets the same checks and pushes nothing. `safe` makes it `receiver?.push(arg)`:
-    /// a place of an optional type is pushed to where it holds a value, and a root field's `?.`
-    /// holds its object in `place.guard`.
-    pub(super) fn push(
+    /// Shared receiver, writability, held-diagnostic, and arity checks for array `push` and `pop`.
+    fn prepare_array_write(
         &mut self,
         span: Span,
-        safe: bool,
+        method: &'static str,
+        want: usize,
         (receiver, place): (Checked, Option<CheckedPlace>),
         receiver_expr: &ast::Expr,
         args: &[ast::Arg],
-    ) -> Checked {
+    ) -> Result<(tir::Expr, CheckedPlace, Option<Type>, Option<Type>), Poisoned> {
         let array = type_of(&receiver).map(|ty| self.resolved(ty));
-        let element = match array.map(Type::kind) {
-            Some(TypeKind::Array(element)) => Some(element),
-            _ => None,
-        };
-        // A receiver of unknown type may be a class whose `push` gives a value, so its failure
-        // says nothing about the call's value.
-        let unit = |reported| Err(Poisoned::new(element.map(|_| Type::UNIT), reported));
-        let not_pushed = |checker: &mut Self, reported| {
+        let element = array.and_then(|ty| {
+            if let TypeKind::Array(element) = ty.kind() {
+                Some(element)
+            } else {
+                None
+            }
+        });
+        let is_pop = method == "pop";
+        let method_sym = is_pop.then(|| Symbol::intern("pop"));
+        let result_ty = element.map(|el| {
+            if is_pop {
+                super::optional_of(el)
+            } else {
+                Type::UNIT
+            }
+        });
+        let fail = |checker: &mut Self, reported| {
             checker.stray(args);
-            unit(reported)
+            Err(Poisoned::new(result_ty, reported))
         };
         // `push_receiver` stamped the place that it checked. Only a receiver it did not check
         // is stamped here, so a receiver is stamped once.
@@ -715,31 +833,29 @@ impl Checker<'_> {
         // A receiver that failed has reported itself.
         if let Err(failed) = &receiver {
             let failed = failed.reported();
-            // An array that no value reads, such as the payload of an optional, is checked as the
-            // `Ok` path checks it, with no value to push.
+            // Check an unread array (such as an optional payload) as on the `Ok` path, with no
+            // value to write.
             if element.is_none() {
-                // A field under a failed `.` still names its array, so a field that cannot
-                // change gets its E0001.
-                if let Some(place) = place
+                if let Some(mut place) = place
                     && place
                         .held_ty
                         .is_some_and(|t| matches!(payload(t).kind(), TypeKind::Array(_)))
-                    && let Some(d) = place.held
+                    && let Some(d) = place.held.take()
                 {
                     self.error(d);
                 }
-                return not_pushed(self, failed);
+                return fail(self, failed);
             }
         }
         if !is_place(receiver_expr) {
             let at = receiver_expr.span;
-            let range = self.push_range(receiver_expr, args);
+            let range = self.push_range(receiver_expr, args, method_sym);
             let reported = self.error(DiagnosticKind::PushToTemporary {
                 at,
                 range,
-                method: None,
+                method: method_sym,
             });
-            return not_pushed(self, reported);
+            return fail(self, reported);
         }
         let (read, mut place) = match (receiver, place) {
             (Ok(read), Some(place)) => (Ok(read), Some(place)),
@@ -747,55 +863,149 @@ impl Checker<'_> {
             // whose `unit` is reported.
             (Ok(_), None) => {
                 let reported = self.proof(span); // proof: held misfit
-                return not_pushed(self, reported);
+                return fail(self, reported);
             }
             (Err(failed), place) => (Err(failed.reported()), place),
         };
         let held = (place.as_mut().and_then(|place| place.held.take())).map(|d| self.error(d));
-        let [arg] = args else {
+        if args.len() != want {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(
                     array.expect(
                         "a receiver that is `Ok`, or `Err` with an element, should have a type",
                     ),
-                    "push",
+                    method,
                 ),
-                want: 1,
+                want,
                 want_max: None,
                 found: args.len(),
                 at: span,
             };
-            return self.rejected(d.into(), args, element.map(|_| Type::UNIT));
+            return Err(self
+                .rejected(d.into(), args, result_ty)
+                .expect_err("`rejected` always returns Err"));
+        }
+        match (read, place) {
+            (Ok(read), Some(place)) if place.writable => Ok((read, place, element, result_ty)),
+            (read, place) => {
+                let reported = read
+                    .err()
+                    .or(held)
+                    .or_else(|| place.and_then(|place| place.reported))
+                    .expect("a failed array write should have a failed part");
+                Err(Poisoned::new(result_ty, reported))
+            }
+        }
+    }
+
+    /// `receiver.push(arg)`, pushing `arg` onto the array at `place`, which `push_receiver` checked
+    /// for `receiver_expr`, or `receiver?.push(arg)` when `safe`. A place that holds no array, or
+    /// is no place, reports its mistake, and the call stays typed when the receiver is an array:
+    /// a place of an optional type is pushed to where it holds a value, and a root field's `?.`
+    /// holds its object in `place.guard`.
+    pub(super) fn push(
+        &mut self,
+        span: Span,
+        safe: bool,
+        (receiver, place): (Checked, Option<CheckedPlace>),
+        receiver_expr: &ast::Expr,
+        args: &[ast::Arg],
+    ) -> Checked {
+        let array = type_of(&receiver).map(|ty| self.resolved(ty));
+        let element = array.and_then(|ty| {
+            if let TypeKind::Array(element) = ty.kind() {
+                Some(element)
+            } else {
+                None
+            }
+        });
+        let prepared =
+            self.prepare_array_write(span, "push", 1, (receiver, place), receiver_expr, args);
+        let (read, mut place, _, unit_ty) = match prepared {
+            Ok(parts) => parts,
+            Err(failed) => {
+                // Still check labels and argument when the receiver place was not writable.
+                if let [arg] = args
+                    && is_place(receiver_expr)
+                    && element.is_some()
+                {
+                    self.labels(args);
+                    drop(self.expect(&arg.value, Expectation::or_poisoned(element, Origin::None)));
+                }
+                return Err(failed);
+            }
         };
+        let arg = &args[0];
         // A label or a mismatch is reported, and an error withholds the `tir`.
         self.labels(args);
         let raw_element = place
-            .as_ref()
-            .and_then(|p| p.raw_ty)
+            .raw_ty
             .and_then(|t| self.table.peel_array_raw(t))
             .or_else(|| element.filter(|t| t.holds_infer()));
         let pushed = self.push_write_target(raw_element, arg.value.span, arg.value.span);
         let value = self.expect(&arg.value, Expectation::or_poisoned(element, Origin::None));
         self.pop_write_target(pushed);
-        match (value, read, place) {
-            (Ok(value), Ok(read), Some(place)) if place.writable => {
-                self.copy_written(receiver_expr, span, true);
-                let path = unread(read, receiver_expr);
-                // The place stores an optional that `?.` takes the array out of.
-                let some = safe
-                    && place
-                        .ty
-                        .is_some_and(|ty| matches!(ty.kind(), TypeKind::Optional(_)));
-                Ok(self.pushed(span, receiver_expr.span, path, (some, place.guard), value))
-            }
-            (value, read, place) => {
-                let reported = (value.err().map(|failed| failed.reported()))
-                    .or_else(|| read.err())
-                    .or(held)
-                    .or_else(|| place.and_then(|place| place.reported))
-                    .expect("a `push` that fails should have a failed part");
-                unit(reported)
-            }
+        let Ok(value) = value else {
+            return Err(Poisoned::new(
+                unit_ty,
+                value.expect_err("checked Err").reported(),
+            ));
+        };
+        self.copy_written(receiver_expr, span, true);
+        let path = match place.path.take() {
+            Some(path) => path,
+            None => unread(read, receiver_expr),
+        };
+        // The place stores an optional that `?.` takes the array out of.
+        let some = safe
+            && place
+                .ty
+                .is_some_and(|ty| matches!(ty.kind(), TypeKind::Optional(_)));
+        Ok(self.pushed(span, receiver_expr.span, path, (some, place.guard), value))
+    }
+
+    /// `receiver.pop()`: removes and returns the last element of an array place as `T?`, or `None`.
+    pub(super) fn pop(
+        &mut self,
+        span: Span,
+        (receiver, place): (Checked, Option<CheckedPlace>),
+        receiver_expr: &ast::Expr,
+        args: &[ast::Arg],
+    ) -> Checked {
+        let (read, mut place, _, ret) =
+            self.prepare_array_write(span, "pop", 0, (receiver, place), receiver_expr, args)?;
+        let ret_ty = ret.expect("a writable pop receiver should have an optional element type");
+        // `pop` reads and returns an element, so mark the receiver read and skip write-only W0016.
+        self.read_pushed(&read, receiver_expr);
+        self.read_root(place_root(receiver_expr));
+        self.copy_written(receiver_expr, span, false);
+        let path = match place.path.take() {
+            Some(path) => path,
+            None => unread(read, receiver_expr),
+        };
+        let (shape, operands) = path.split();
+        let (stmts, operands) = self.spill_place(operands);
+        let pop_place = build(shape.path(operands));
+        let pop_expr = tir::Expr::new(
+            ExprKind::Pop {
+                place: Box::new(pop_place),
+                span,
+            },
+            ret_ty,
+            span,
+        );
+        if stmts.is_empty() {
+            Ok(pop_expr)
+        } else {
+            Ok(tir::Expr::new(
+                ExprKind::Block(tir::Block {
+                    stmts,
+                    value: Some(Box::new(pop_expr)),
+                    ty: ret_ty,
+                }),
+                ret_ty,
+                span,
+            ))
         }
     }
 
@@ -812,27 +1022,30 @@ impl Checker<'_> {
         value: tir::Expr,
     ) -> tir::Expr {
         let (shape, mut operands) = path.split();
+        let has_some = shape.has_some();
         let mut stmts;
         let mut value = value;
-        if some {
+        if some || has_some {
             // The value runs after the test that the optional holds an array, which mir puts
             // in front of it, so it stays in the `Push`. Only the path is bound, where an exit
             // in the value comes after a counted operand.
             let exits = value.exits();
-            (stmts, operands) = self.spill_before(operands, exits);
+            (stmts, operands) = self.spill_place_before(operands, exits);
         } else {
             operands.push(value);
-            (stmts, operands) = self.spill(operands);
+            (stmts, operands) = self.spill_place(operands);
             value = operands
                 .pop()
                 .expect("`spill` should return one operand per input");
         }
         let mut place = build(shape.path(operands));
-        let cover = some.then(|| {
+        let cover = if has_some {
+            self.optional_chain_cover(receiver_span, span)
+        } else if some {
             let op_span = self
                 .source
                 .token_in_gap(Span::new(receiver_span.end(), span.end()), "?.");
-            Box::new(tir::BranchCover {
+            Some(Box::new(tir::BranchCover {
                 origin: tir::CoverOrigin::OptionalChain,
                 then_span: op_span,
                 then_body: Some(Span::new(op_span.end(), span.end())),
@@ -841,8 +1054,10 @@ impl Checker<'_> {
                 header_span: Some(receiver_span.to(op_span)),
                 then_id: None,
                 else_id: None,
-            })
-        });
+            }))
+        } else {
+            None
+        };
         if some {
             place = tir::Place::Some(Box::new(place));
         }
@@ -884,10 +1099,10 @@ impl Checker<'_> {
         );
         if let ast::ExprKind::Name(name) = target.kind {
             // The target is checked as a value only to give its value back to it: no read.
-            let outer = self.body.quiet.replace(target.span);
-            let result = self.compound_assign_name(span, (op, op_span), (target, name), value);
-            self.body.quiet = outer;
-            return result;
+            return self.with_expr_flags(
+                |f| f.quiet = Some(target.span),
+                |c| c.compound_assign_name(span, (op, op_span), (target, name), value),
+            );
         }
         let place = self.place(span, target, Change::Assign);
         let Some(ty) = place.ty else {
@@ -909,15 +1124,29 @@ impl Checker<'_> {
                 "the parser should produce only arithmetic operators for a compound assignment",
             ),
         );
+        if place.path.as_ref().is_some_and(Path::has_some) {
+            return self.compound_assign_some(
+                span,
+                ((ast_op, op), op_span),
+                target,
+                place,
+                ty,
+                value,
+            );
+        }
         let mut lets = Vec::new();
         let path = place.path.map(|path| {
             let (shape, operands) = path.split();
+            let last_move = operands.iter().rposition(tir::Expr::has_move);
             let temps: Vec<_> = operands
                 .into_iter()
-                .map(|init| {
-                    // Nothing can reassign an immutable local, so it is read twice.
-                    if let ExprKind::Local(l) = init.kind
-                        && !self.body.locals[l.0].mutable
+                .enumerate()
+                .map(|(i, init)| {
+                    // Nothing can reassign an immutable local, so it is read twice unless a later
+                    // operand in the same path moves it.
+                    if last_move.is_none_or(|lm| i >= lm)
+                        && let ExprKind::Local(l) = init.kind
+                        && !self.body.state.locals[l.0].mutable
                     {
                         return (l, init.ty, init.span);
                     }
@@ -954,9 +1183,67 @@ impl Checker<'_> {
             )));
         };
         let operands = reads(&temps);
-        lets.push(self.write(span, shape.path(operands), value));
+        lets.push(self.write(span, target.span, shape.path(operands), value));
         let block = block_expr(lets, None, Type::UNIT, span);
         Ok(tir::Stmt::Expr(guarded(place.guard, block, span)))
+    }
+
+    /// `compound_assign` when `place.path` holds a `PathStep::Some`: defers reading the old
+    /// value and running the operator until lowering tests each `Some`.
+    fn compound_assign_some(
+        &mut self,
+        span: Span,
+        ((ast_op, op), op_span): ((ast::BinaryOp, tir::BinaryOp), Span),
+        target: &ast::Expr,
+        place: CheckedPlace,
+        ty: Type,
+        value: &ast::Expr,
+    ) -> Result<tir::Stmt, Poisoned> {
+        let unit = |reported| Poisoned::typed(Type::UNIT, reported);
+        let dummy = self.fresh(ty);
+        let read = Ok(local(dummy, ty, target.span));
+        let value = self.compound_value(span, ((ast_op, op), op_span), target, value, (ty, read));
+        let failed = (value.as_ref().err().map(Poisoned::reported)).or(place.reported);
+        let (Some(path), Ok(value), true) = (place.path, value, place.writable) else {
+            return Err(unit(failed.expect(
+                "a compound assignment that fails should have a failed part",
+            )));
+        };
+        let (op, rhs) = unwrap_compound_rhs(value);
+        let (shape, operands) = path.split();
+        let has_some = shape.has_some();
+        let (mut stmts, operands) = self.spill_place_before(operands, rhs.exits());
+        let place_tir = build(shape.path(operands));
+        let cover = has_some
+            .then(|| self.optional_chain_cover(target.span, span))
+            .flatten();
+        let stmt = match op {
+            None => tir::Stmt::Append {
+                place: place_tir,
+                value: rhs,
+                cover,
+            },
+            Some(op) => tir::Stmt::Compound {
+                place: place_tir,
+                op,
+                value: rhs,
+                span,
+                cover,
+            },
+        };
+        let write = if stmts.is_empty() {
+            stmt
+        } else {
+            stmts.push(stmt);
+            tir::Stmt::Expr(block_expr(stmts, None, Type::UNIT, span))
+        };
+        Ok(match place.guard {
+            None => write,
+            guard => {
+                let block = block_expr(vec![write], None, Type::UNIT, span);
+                tir::Stmt::Expr(guarded(guard, block, span))
+            }
+        })
     }
 
     /// `compound_assign` of the name `target`, which is `name`.
@@ -1003,7 +1290,7 @@ impl Checker<'_> {
             checked,
             Expectation::or_poisoned(want, Origin::None),
         );
-        self.assigned(span, place, checked)
+        self.assigned(span, target.span, place, checked)
     }
 
     /// The operator `op` of a compound assignment over the place `target`, of type `ty`, whose
@@ -1135,9 +1422,7 @@ impl Checker<'_> {
 
     /// `stamp_push`, or `stamp_call` when `by` names the method.
     fn stamp_change(&mut self, target: &ast::Expr, by: Option<tir::FuncId>) {
-        let (&ast::ExprKind::Name(name), false) =
-            (&place_root(target).kind, self.crosses_class(target))
-        else {
+        let ast::ExprKind::Name(name) = place_root(target).kind else {
             return self.stamp_root(target);
         };
         let stamp = self.write_stamp();
@@ -1157,8 +1442,8 @@ impl Checker<'_> {
 
     /// Counts a write, and gives the stamp to put on what it writes.
     fn write_stamp(&mut self) -> u32 {
-        self.body.writes += 1;
-        self.body.writes
+        self.body.state.writes += 1;
+        self.body.state.writes
     }
 
     /// Stamps the binding, or `self`, at the root of `base`, the base of a written field, which
@@ -1171,7 +1456,7 @@ impl Checker<'_> {
                     b.written = stamp;
                 }
             }
-            ast::ExprKind::SelfValue => self.body.self_written = self.write_stamp(),
+            ast::ExprKind::SelfValue => self.body.state.self_written = self.write_stamp(),
             _ => {}
         }
     }
@@ -1214,7 +1499,13 @@ impl Checker<'_> {
             };
             if typo {
                 // The name may have meant any open binding; none of them warns as unassigned.
-                for b in self.body.scopes.iter_mut().flat_map(|s| s.values_mut()) {
+                for b in self
+                    .body
+                    .state
+                    .scopes
+                    .iter_mut()
+                    .flat_map(|s| s.values_mut())
+                {
                     b.reassigned = true;
                 }
             }
@@ -1256,12 +1547,12 @@ impl Checker<'_> {
     /// and for a `mut` argument, which `mut_place` sends only for a `mut self`. A `push` and a
     /// call stamp it at the call.
     fn self_place(&mut self, span: Span, target: &ast::Expr, change: Change) -> CheckedPlace {
-        let Some(ty) = self.body.self_type.known() else {
+        let Some(ty) = self.body.types.self_type.known() else {
             // Outside a method, or in a block that failed: the value reports it.
             let failed = self.expr(target, Expectation::None).err();
             return CheckedPlace::failed(failed.map(|failed| failed.reported()));
         };
-        let (held, reported) = if self.body.self_mut {
+        let (held, reported) = if self.body.state.self_mode.is_mut() {
             if !change.holds() {
                 self.stamp_root(target);
             }
@@ -1269,11 +1560,10 @@ impl Checker<'_> {
         } else if change.holds() {
             self.forbid(change, "self".to_string(), span, self.struct_self())
         } else {
-            // A class method keeps the text of an object that is shared.
-            let take = (!matches!(ty.kind(), TypeKind::Class(..))).then(|| self.self_take());
+            let take = self.self_take();
             let d = DiagnosticKind::AssignToSelf {
                 at: target.span,
-                take,
+                take: Some(take),
             };
             // No reader needs this report today: `assigned` takes the path, and `self += e`
             // fails first with E0032. It stays, so that each place that failed holds its report.
@@ -1289,10 +1579,13 @@ impl Checker<'_> {
         }
     }
 
-    /// How the plain `self` of this method can change: by taking `mut self`, unless a plain `self`
-    /// requirement binds the method.
+    /// How the plain `self` or `move self` of this method can change: by taking `mut self`,
+    /// unless a plain `self` requirement binds the method or the method takes `move self`.
     pub(super) fn self_take(&self) -> SelfTake {
-        match self.body.owner {
+        if self.body.state.self_mode.is_move() {
+            return SelfTake::MoveSelf;
+        }
+        match self.body.state.owner {
             Some(Owner::Func(func)) if !self.plain_self_requirement.contains(&func) => {
                 (self.signatures[func.0].self_span).map_or(SelfTake::Copy, SelfTake::Fix)
             }
@@ -1300,8 +1593,17 @@ impl Checker<'_> {
         }
     }
 
-    /// Why the plain `self` of this method cannot change.
+    /// Why the plain `self` or `move self` of this method cannot change.
     pub(super) fn struct_self(&self) -> Immutable {
+        if self.body.state.self_mode.is_move() {
+            let declared = match self.body.state.owner {
+                Some(Owner::Func(func)) => self.signatures[func.0]
+                    .self_span
+                    .unwrap_or(self.signatures[func.0].span),
+                _ => Span::new(0, 0),
+            };
+            return Immutable::MoveSelf { declared };
+        }
         Immutable::StructSelf(self.self_take())
     }
 
@@ -1345,33 +1647,18 @@ impl Checker<'_> {
     }
 
     /// Reports E0062 at `base`, the optional array of an element place whose place is `inner`.
-    /// An `if let` of the array binds a copy, which is no place. The help names the object of the
-    /// `?.` only when that object is what makes the array optional: the `?.` field stores an
-    /// array, and the object is a class, so its field is a place. Else no unwrap gives a place.
-    /// `Checker::pushed_array_unwrap` states the same rule for a `push`: change both.
-    fn optional_array_target(&mut self, base: &ast::Expr, inner: &CheckedPlace) -> Reported {
-        let unwrap = match (&base.kind, &inner.guard, inner.ty.map(Type::kind)) {
-            // An unwrap of a struct gives a copy: only a class object makes its field a place.
-            (
-                ast::ExprKind::Field {
-                    base: object,
-                    safe: true,
-                    ..
-                },
-                Some(guard),
-                Some(TypeKind::Array(_)),
-            ) if self.one_line(object.span)
-                && matches!(self.local_type(guard.bind).kind(), TypeKind::Class(..)) =>
-            {
-                UnwrapHelp::Object(self.source.text(object.span).to_string())
-            }
-            _ => UnwrapHelp::Nothing,
-        };
+    /// An `if let` of the array binds a copy, which is no place.
+    fn optional_array_target(&mut self, base: &ast::Expr, _inner: &CheckedPlace) -> Reported {
+        let unwrap = UnwrapHelp::Nothing;
         self.diagnostics.error(must_unwrap(base, unwrap))
     }
 
     /// The place `target` names, which `span` changes as `change` says: `Element` when it is the
     /// base of an index, so the write replaces an element of it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the index arm keeps base, element, and index checks together under with_expr_flags"
+    )]
     pub(super) fn place(&mut self, span: Span, target: &ast::Expr, change: Change) -> CheckedPlace {
         match &target.kind {
             &ast::ExprKind::Name(name) => self.name_place(span, target, name, change),
@@ -1381,54 +1668,63 @@ impl Checker<'_> {
             } => self.field_place(span, target, (base, name, *safe), change),
             ast::ExprKind::Index { base, index } => {
                 let inner_change = match change {
-                    Change::Push | Change::MutArg | Change::Receiver(..) => change,
+                    Change::Push(..) | Change::MutArg | Change::Receiver(..) => change,
                     Change::Assign | Change::Element | Change::Field => Change::Element,
                 };
-                let outer = std::mem::replace(&mut self.body.indexed, true);
-                let mut inner = self.place(span, base, inner_change);
-                // The array of an optional array is no place, but its element has a type.
-                let optional = inner.value_ty().filter(|&ty| is_optional_array(ty));
-                // A root that failed or cannot change has no write to help with.
-                let usage = change.index_usage(inner.reported.is_none() && inner.writable);
-                let elem = optional.and_then(optional_element);
-                let (element, element_report) = match (optional, elem) {
-                    (Some(_), Some(e))
-                        if change == Change::Push
-                            && inner.held.is_some()
-                            && inner.guard.is_some()
-                            && !self.guards_class(&inner)
-                            && (matches!(payload(e).kind(), TypeKind::Array(_))
-                                || self.finds_mut_self(innermost(e), Symbol::intern("push"))) =>
-                    {
-                        let d = inner.held.take().expect("the guard should hold a report");
-                        let d = self.keep_chain_replace(d, base);
-                        let reported = self.error(d);
-                        (Some(e), Some(reported))
-                    }
-                    (Some(_), elem) => {
-                        let reported = self.optional_array_target(base, &inner);
-                        (elem, Some(reported))
-                    }
-                    (None, _) => self.element(base, (inner.value_ty(), false), usage),
-                };
-                // The index is not part of the chain that it ends.
-                self.body.indexed = false;
+                let (inner, optional, element, element_report) = self.with_expr_flags(
+                    |f| f.indexed = true,
+                    |c| {
+                        let mut inner = c.place(span, base, inner_change);
+                        // The array of an optional array is no place, but its element has a type.
+                        let optional = inner.value_ty().filter(|&ty| is_optional_array(ty));
+                        // A root that failed or cannot change has no write to help with.
+                        let usage = change.index_usage(inner.reported.is_none() && inner.writable);
+                        let elem = optional.and_then(optional_element);
+                        let (element, element_report) = match (optional, elem) {
+                            (Some(_), Some(e))
+                                if matches!(change, Change::Push(..))
+                                    && inner.held.is_some()
+                                    && inner.has_some()
+                                    && (matches!(payload(e).kind(), TypeKind::Array(_))
+                                        || c.finds_mut_self(
+                                            innermost(e),
+                                            Symbol::intern("push"),
+                                        )) =>
+                            {
+                                let d = inner.held.take().expect("the guard should hold a report");
+                                let reported = c.error(d);
+                                (Some(e), Some(reported))
+                            }
+                            (Some(_), elem) => {
+                                let reported = c.optional_array_target(base, &inner);
+                                (elem, Some(reported))
+                            }
+                            (None, _) => c.element(base, (inner.value_ty(), false), usage),
+                        };
+                        (inner, optional, element, element_report)
+                    },
+                );
                 // A base with no element, such as a string, takes no `i64` index either.
                 let origin = if element.is_some() {
                     Origin::PlaceIndex
                 } else {
                     Origin::None
                 };
-                let (index, mismatched) =
-                    self.operand(index, Expectation::Required(Type::I64, origin));
-                self.body.indexed = outer;
+                let (index, mismatched) = self.with_expr_flags(
+                    |f| {
+                        // The index is not part of the chain that it ends.
+                        f.indexed = false;
+                    },
+                    |c| c.operand(index, Expectation::Required(Type::I64, origin)),
+                );
                 let reported = (inner.reported.or(element_report))
                     .or_else(|| index.as_ref().err().map(Poisoned::reported));
                 let index = index.ok();
                 let element = element.map(|ty| self.resolved(ty));
+                let from_temp = inner.temporary.is_some();
                 // The read of a temporary goes on to the element.
                 let (temporary, path) = match (inner.temporary, inner.path, index) {
-                    (Some(base), _, Some(index)) => (
+                    (Some(base), _, Some(index)) if element.is_some() && optional.is_none() => (
                         element
                             .filter(|_| !mismatched)
                             .map(|element| self.index_expr(target.span, element, base, index)),
@@ -1448,7 +1744,11 @@ impl Checker<'_> {
                     .filter(|ty| ty.holds_infer());
                 CheckedPlace {
                     path,
-                    ty: element.filter(|_| !mismatched),
+                    ty: if from_temp && optional.is_some() && matches!(change, Change::Push(..)) {
+                        None
+                    } else {
+                        element.filter(|_| !mismatched)
+                    },
                     raw_ty: raw_element.filter(|_| !mismatched),
                     shown: None,
                     writable: inner.writable,
@@ -1459,7 +1759,11 @@ impl Checker<'_> {
                             _ => None,
                         }
                     }),
-                    guard: None,
+                    guard: if optional.is_none() {
+                        inner.guard
+                    } else {
+                        None
+                    },
                     refused: inner.refused,
                     chain: None,
                     reported,
@@ -1473,10 +1777,6 @@ impl Checker<'_> {
     /// The place `target`, the field `name` of `base`, which `span` changes as `change` says.
     /// `safe` makes it `base?.name`. The base is checked once, as a value. The type that holds
     /// the field and the checked tree then decide the place, so a class path is as it was.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "checks safe and plain class and struct field places in one sequence"
-    )]
     fn field_place(
         &mut self,
         span: Span,
@@ -1491,21 +1791,22 @@ impl Checker<'_> {
         let root = place_root(base);
         // The base of a `mut` argument is checked as the base of an index is: a `?.` fix
         // there leads to a path that is no place (E0170).
-        let indexed = self.body.indexed || change == Change::MutArg;
+        let indexed = self.body.hints.flags.indexed || change == Change::MutArg;
         // The root name is no read until the path says whether the write reads it.
         let quiet = match root.kind {
             ast::ExprKind::Name(_) => Some(root.span),
-            _ => self.body.quiet,
+            _ => self.body.hints.flags.quiet,
         };
         // The base of a receiver whose call only reads it is read as any value is.
         let chain = change.writes().then_some((span, change));
-        let outer = (
-            std::mem::replace(&mut self.body.indexed, indexed),
-            std::mem::replace(&mut self.body.quiet, quiet),
-            std::mem::replace(&mut self.body.write_chain, chain),
+        let checked = self.with_expr_flags(
+            |f| {
+                f.indexed = indexed;
+                f.quiet = quiet;
+                f.write_chain = chain;
+            },
+            |c| c.value_as(base, Use::of_change(change)),
         );
-        let checked = self.value_as(base, Use::of_change(change));
-        (self.body.indexed, self.body.quiet, self.body.write_chain) = outer;
         // A `?.` on a base that failed, such as the `?.` of a write before it, reports nothing
         // more.
         if (!safe || checked.is_err())
@@ -1513,8 +1814,6 @@ impl Checker<'_> {
         {
             return self.struct_place(span, target, (base, name), checked, change);
         }
-        self.read_root(root);
-        let mut guard = None;
         // `?.` takes the object out of its optional, where the place starts. The write of the
         // place is the branch where the object is present.
         let checked = if safe {
@@ -1528,29 +1827,13 @@ impl Checker<'_> {
                         change,
                     );
                 }
-                (Ok(payload), Ok(scrutinee)) => {
-                    let op_span = self
-                        .source
-                        .token_in_gap(Span::new(base.span.end(), name.span.start()), "?.");
-                    let cover = Some(Box::new(tir::BranchCover {
-                        origin: tir::CoverOrigin::OptionalChain,
-                        then_span: op_span,
-                        then_body: Some(Span::new(op_span.end(), span.end())),
-                        else_span: op_span,
-                        else_body: Some(base.span.to(op_span)),
-                        header_span: Some(base.span.to(op_span)),
-                        then_id: None,
-                        else_id: None,
-                    }));
+                (Ok(payload), Ok(_scrutinee)) => {
+                    self.read_root(root);
                     let bind = self.fresh(payload);
-                    guard = Some(Guard {
-                        bind,
-                        scrutinee: Ok(scrutinee),
-                        cover,
-                    });
                     Ok(local(bind, payload, base.span))
                 }
                 (payload, scrutinee) => {
+                    self.read_root(root);
                     let failed = (payload.as_ref().err())
                         .or_else(|| scrutinee.as_ref().err())
                         .expect("a `?.` that fails should have a failed part");
@@ -1564,9 +1847,10 @@ impl Checker<'_> {
                 }
             }
         } else {
+            self.read_root(root);
             checked
         };
-        let ((owner, index, ty), on_optional) =
+        let ((_owner, _index, ty), on_optional) =
             match self.field_target(known_type(&checked), base, name, (access, change)) {
                 Ok(found) => found,
                 Err(reported) => {
@@ -1574,81 +1858,11 @@ impl Checker<'_> {
                     return CheckedPlace::failed(Some(reported));
                 }
             };
-        let FieldOwner::Class(class) = owner else {
-            unreachable!("a field of a struct should take the struct arms")
-        };
-        let shown = self.field_shown(owner, index);
-        let (writable, held, refused, forbidden) = self.field_rule(span, change, (class, index));
-        // A field with no type has the error of its declaration.
-        let untyped = ty.is_none() && on_optional.is_none();
-        let on_optional_report = on_optional;
-        let on_optional = on_optional.is_some();
-        // The copy-in reads the field.
-        if change.copies_in() {
-            self.record(owner.used(index), target.span);
-        }
-        // The first error of the place: its base's, if the base failed.
+        // A non-struct field cannot be written or passed `mut`.
         let reported = (checked.as_ref().err().map(Poisoned::reported))
-            .or(on_optional_report)
-            .or(forbidden)
-            .or_else(|| untyped.then(|| self.proof(name.span))); // proof: declaration
-        let raw_ty = checked
-            .as_ref()
-            .ok()
-            .and_then(|base| self.raw_expr_type(base))
-            .and_then(|base_ty| match base_ty.kind() {
-                TypeKind::Class(id, args) => self.classes[id.0].fields[index]
-                    .ty
-                    .map(|field_ty| field_ty.subst(args.get())),
-                _ => None,
-            })
-            .filter(|ty| ty.holds_infer());
-        CheckedPlace {
-            path: checked.ok().filter(|_| !on_optional).map(|base| Path {
-                root: Root::Field(index),
-                base: Some(base),
-                steps: Vec::new(),
-            }),
-            // A place under a failed `.` is untyped: the fix of the E0062 decides it.
-            ty: ty.filter(|_| !on_optional),
-            raw_ty: raw_ty.filter(|_| !on_optional),
-            shown,
-            writable,
-            held,
-            held_ty: ty.filter(|_| on_optional),
-            guard,
-            refused,
-            chain: None,
-            reported,
-            temporary: None,
-        }
-    }
-
-    /// The write rule of field `index` of the class `class`, which `span` changes as `change`
-    /// says (ADR 0011). It gives whether the field can change and the held E0001 of a `push`. It
-    /// also gives the cause of a `mut` argument and the token of the E0001 that it reported.
-    fn field_rule(
-        &mut self,
-        span: Span,
-        change: Change,
-        (class, index): (tir::ClassId, usize),
-    ) -> (
-        bool,
-        Option<DiagnosticKind>,
-        Option<Immutable>,
-        Option<Reported>,
-    ) {
-        let field = &self.classes[class.0].fields[index];
-        if field.mutable {
-            return (true, None, None, None);
-        }
-        let (name, declared) = (field.name.name.to_string(), field.name.span);
-        let cause = Immutable::Field { declared };
-        if change == Change::MutArg {
-            return (false, None, Some(cause), None);
-        }
-        let (held, forbidden) = self.forbid(change, name, span, cause);
-        (false, held, None, forbidden)
+            .or(on_optional)
+            .or_else(|| ty.is_none().then(|| self.proof(name.span))); // proof: declaration
+        CheckedPlace::failed(reported)
     }
 
     /// The type of field `index` of `owner` as its declaration writes it, when it names an alias.
@@ -1657,7 +1871,7 @@ impl Checker<'_> {
     }
 
     /// Marks the binding `root`, the root of a place, as read.
-    fn read_root(&mut self, root: &ast::Expr) {
+    pub(super) fn read_root(&mut self, root: &ast::Expr) {
         if let ast::ExprKind::Name(name) = root.kind
             && let Some(b) = self.lookup(name)
         {
@@ -1684,7 +1898,7 @@ impl Checker<'_> {
         let holder = type_of(&checked).expect("the caller should have found a struct type");
         if matches!(holder.kind(), TypeKind::Optional(_)) {
             self.read_root(root);
-            return self.optional_struct_place(span, target, (base, name), &checked, change);
+            return self.optional_struct_place(target, (base, name), &checked, change);
         }
         let (owner, index, ty) = match self.find_field(holder, base, name, change.access()) {
             Ok(found) => found,
@@ -1732,7 +1946,7 @@ impl Checker<'_> {
                     let d = DiagnosticKind::AssignToExpression { at, range: None };
                     (None, Some(self.error(d)), None)
                 }
-                Change::Push | Change::Receiver(..) => (
+                Change::Push(..) | Change::Receiver(..) => (
                     Some(DiagnosticKind::PushToTemporary {
                         at,
                         range: None,
@@ -1764,14 +1978,14 @@ impl Checker<'_> {
         let mut path = try_unread(read, base).expect("`is_path` should have found a path");
         path.steps.push(PathStep::Field(index));
         let written = change.of_part();
-        let (writable, held, refused, reported) = match (path.root, &root.kind) {
-            (Root::Local(_), &ast::ExprKind::Name(root_name)) => {
+        let (writable, held, refused, reported) = match &root.kind {
+            &ast::ExprKind::Name(root_name) => {
                 let named = self.name_place(span, root, root_name, written);
                 (named.writable, named.held, named.refused, named.reported)
             }
             // The `self` of a `mut self` method can change.
-            (Root::Local(_), _) if self.body.self_mut => (true, None, None, None),
-            (Root::Local(_), _) => {
+            _ if self.body.state.self_mode.is_mut() => (true, None, None, None),
+            _ => {
                 let cause = self.struct_self();
                 if change == Change::MutArg {
                     (true, None, Some(cause), None)
@@ -1779,18 +1993,6 @@ impl Checker<'_> {
                     let (held, forbidden) = self.forbid(written, "self".to_string(), span, cause);
                     (true, held, None, forbidden)
                 }
-            }
-            // A field of a class object: its `mut` decides.
-            (Root::Field(field), _) => {
-                self.read_root(root);
-                let object =
-                    (path.base.as_ref()).expect("a field root's base should be in its path");
-                let TypeKind::Class(class, _) = object.ty.kind() else {
-                    unreachable!("the object of a field root should be a class")
-                };
-                let (writable, held, refused, forbidden) =
-                    self.field_rule(span, written, (class, field));
-                (writable, held, refused, forbidden)
             }
         };
         CheckedPlace {
@@ -1815,7 +2017,6 @@ impl Checker<'_> {
     /// the E0062 of the `.`.
     fn optional_struct_place(
         &mut self,
-        span: Span,
         target: &ast::Expr,
         (base, name): (&ast::Expr, &ast::Ident),
         checked: &Checked,
@@ -1833,40 +2034,6 @@ impl Checker<'_> {
             self.reassign_root(base);
             return CheckedPlace::failed(Some(failed.reported()));
         }
-        if let (Some((index, ty)), Ok(_)) = (found, checked) {
-            let array = ty.is_some_and(|ty| matches!(payload(ty).kind(), TypeKind::Array(_)));
-            let writes = match change {
-                Change::Push => array,
-                Change::MutArg | Change::Receiver(..) => false,
-                Change::Assign | Change::Element | Change::Field => true,
-            };
-            // A `?.` that takes out a class object: the field of the object is a place, and only
-            // the optional is wrong.
-            if (writes || change == Change::MutArg)
-                && let Some(unwrap) = self.class_unwrap(base, checked)
-            {
-                let reported = self.diagnostics.error(must_unwrap(base, unwrap));
-                if change == Change::MutArg {
-                    self.record(FieldOwner::Struct(id).used(index), target.span);
-                    return CheckedPlace::failed(Some(reported));
-                }
-                return CheckedPlace {
-                    ty,
-                    shown: self.field_shown(FieldOwner::Struct(id), index),
-                    reported: Some(reported),
-                    ..CheckedPlace::failed(None)
-                };
-            }
-            if writes && let Some(chain) = first_safe(base) {
-                let d = self.chain_write((span, change), base, chain);
-                return CheckedPlace {
-                    ty,
-                    shown: self.field_shown(FieldOwner::Struct(id), index),
-                    reported: Some(self.error(d)),
-                    ..CheckedPlace::failed(None)
-                };
-            }
-        }
         let ((owner, index, _), on_optional) =
             match self.field_target(known_type(checked), base, name, (change.access(), change)) {
                 Ok(found) => found,
@@ -1882,36 +2049,42 @@ impl Checker<'_> {
         CheckedPlace::failed(on_optional)
     }
 
-    /// The help of the E0062 of `base`, the optional value of a write after `?.`. It is `None`
-    /// unless the checked value `checked` is a `?.` that takes a class object out of its optional.
-    /// The object's field is a place, so the help unwraps the object. So does
-    /// `Checker::optional_array_target` for an element place.
-    pub(super) fn class_unwrap(&self, base: &ast::Expr, checked: &Checked) -> Option<UnwrapHelp> {
-        let Ok(tir::Expr {
-            kind: ExprKind::IfSome { bind, .. },
-            ..
-        }) = checked
+    /// Wraps `body` in an `if let` for `guard`, returning `None` when the guarded class is absent.
+    pub(super) fn guard_optional(span: Span, guard: Option<Guard>, body: tir::Expr) -> tir::Expr {
+        let Some(Guard {
+            bind,
+            scrutinee: Ok(scrutinee),
+            cover,
+        }) = guard
         else {
-            return None;
+            return body;
         };
-        if !matches!(self.local_type(*bind).kind(), TypeKind::Class(..)) {
-            return None;
-        }
-        Some(match &base.kind {
-            ast::ExprKind::Field {
-                base: object,
-                safe: true,
-                ..
-            } if self.one_line(object.span) => {
-                UnwrapHelp::Object(self.source.text(object.span).to_string())
-            }
-            _ => UnwrapHelp::Nothing,
-        })
+        let opt_ty = as_optional(body.ty);
+        let value = if body.ty == opt_ty {
+            body
+        } else {
+            wrap(body, opt_ty)
+        };
+        let none = Some(tir::Expr::new(ExprKind::None, opt_ty, span));
+        let source = scrutinee.span;
+        if_some(
+            tir::IfSomeOrigin::SafeAccess { source },
+            bind,
+            scrutinee,
+            value,
+            none,
+            span,
+            cover,
+        )
     }
 
     /// The place `target`, `base?.name` with the struct `payload` that `?.` takes out of
-    /// `scrutinee`. Part 1 cannot write through it: a write reports at once, and a `push` holds
-    /// the report, which only an array makes. A `mut` argument keeps its guard for E0170.
+    /// `scrutinee`. A `mut` argument and a non-array `push` keep a guard; writes and array
+    /// `push`es build a `Path` containing `PathStep::Some`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles guarded, temporary, and chain `?.` struct places in one place"
+    )]
     fn safe_struct_place(
         &mut self,
         span: Span,
@@ -1927,149 +2100,143 @@ impl Checker<'_> {
                 return CheckedPlace::failed(Some(reported));
             }
         };
-        if matches!(change, Change::Assign | Change::Element | Change::Field) {
-            let d = self.chain_write((span, change), base, (base, name));
+        let shown = self.field_shown(owner, index);
+        if change.copies_in() {
+            self.record(owner.used(index), target.span);
+        }
+        // Keep `mut o?.n` guarded for E0170, and keep non-array `push` receivers guarded for E0062
+        // unless a `mut self` method named `push` exists.
+        let has_mut_push = self.mut_self_names.iter().any(|s| s.as_str() == "push");
+        let keep_guarded = change == Change::MutArg
+            || (matches!(change, Change::Push(..))
+                && !has_mut_push
+                && !ty.is_some_and(|t| {
+                    matches!(super::payload(t).kind(), TypeKind::Array(elem)
+                        if !self.body.hints.flags.indexed
+                            || matches!(super::payload(elem).kind(), TypeKind::Array(_)))
+                }));
+        if keep_guarded {
+            self.read_root(place_root(base));
+            let bind = self.fresh(payload);
+            let mut path = Path::local(bind);
+            path.steps.push(PathStep::Field(index));
             return CheckedPlace {
+                path: ty.map(|_| path),
                 ty,
-                shown: self.field_shown(owner, index),
-                reported: Some(self.error(d)),
+                shown,
+                writable: false,
+                guard: Some(Guard {
+                    bind,
+                    scrutinee: Ok(scrutinee),
+                    cover: None,
+                }),
+                reported: ty.is_none().then(|| self.proof(name.span)), // proof: declaration
                 ..CheckedPlace::failed(None)
             };
         }
-        let held = if change.holds() {
-            Some(self.chain_write((span, change), base, (base, name)))
-        } else {
-            // The copy-in reads the field.
-            self.record(owner.used(index), target.span);
-            None
-        };
-        let bind = self.fresh(payload);
-        let mut path = Path::local(bind);
+        let root = place_root(base);
+        if !is_chain_path(&scrutinee, base) {
+            self.read_root(root);
+            self.reassign_for(target, change);
+            let at = target.span;
+            let temporary = match change {
+                Change::Push(..) | Change::Receiver(..) | Change::MutArg => {
+                    self.safe_temp_read(base.span, at, scrutinee, payload, index, ty)
+                }
+                Change::Assign | Change::Element | Change::Field => None,
+            };
+            let (held, reported) = match change {
+                Change::Push(..) | Change::Receiver(..) => (
+                    Some(DiagnosticKind::PushToTemporary {
+                        at,
+                        range: None,
+                        method: change.method(),
+                    }),
+                    None,
+                ),
+                Change::Assign | Change::Element | Change::Field | Change::MutArg => (
+                    None,
+                    Some(self.error(DiagnosticKind::AssignToExpression { at, range: None })),
+                ),
+            };
+            return CheckedPlace {
+                ty: temporary.as_ref().map(|e| e.ty).or(ty),
+                shown,
+                held,
+                reported: reported.or_else(|| ty.is_none().then(|| self.proof(name.span))), // proof: declaration
+                temporary,
+                ..CheckedPlace::failed(None)
+            };
+        }
+        let (mut path, guard, base_opt) =
+            try_unread_chain(scrutinee, base).expect("`is_chain_path` should have found a path");
+        if base_opt {
+            path.push_some();
+        }
         path.steps.push(PathStep::Field(index));
-        let op_span = self
-            .source
-            .token_in_gap(Span::new(base.span.end(), name.span.start()), "?.");
-        let cover = Some(Box::new(tir::BranchCover {
-            origin: tir::CoverOrigin::OptionalChain,
-            then_span: op_span,
-            then_body: Some(Span::new(op_span.end(), span.end())),
-            else_span: op_span,
-            else_body: Some(base.span.to(op_span)),
-            header_span: Some(base.span.to(op_span)),
-            then_id: None,
-            else_id: None,
-        }));
+        let written = change.of_part();
+        let (writable, held, refused, reported) = match &root.kind {
+            &ast::ExprKind::Name(root_name) => {
+                let named = self.name_place(span, root, root_name, written);
+                (named.writable, named.held, named.refused, named.reported)
+            }
+            _ if self.body.state.self_mode.is_mut() => (true, None, None, None),
+            _ => {
+                let cause = self.struct_self();
+                let (held, forbidden) = self.forbid(written, "self".to_string(), span, cause);
+                (true, held, None, forbidden)
+            }
+        };
         CheckedPlace {
             path: ty.map(|_| path),
             ty,
-            writable: change == Change::MutArg,
+            shown,
+            writable,
             held,
-            guard: Some(Guard {
-                bind,
-                scrutinee: Ok(scrutinee),
-                cover,
-            }),
-            reported: ty.is_none().then(|| self.proof(name.span)), // proof: declaration
+            guard,
+            refused,
+            reported: reported.or_else(|| ty.is_none().then(|| self.proof(name.span))), // proof: declaration
             ..CheckedPlace::failed(None)
         }
     }
 
-    /// The report of a write, at `span` by `change`, that the `?.` after `object` before `name`
-    /// leads to. There, `?.` takes a struct value out of an optional. `base` holds the `?.`. A
-    /// root that cannot change is E0001. Else it is E0062 at the `?.`, with no fix: part 1
-    /// cannot write through it. Its help replaces the value, when the value is a place.
-    pub(super) fn chain_write(
+    /// Projects field `index` of type `ty` through `scrutinee?.field` for a temporary push.
+    fn safe_temp_read(
         &mut self,
-        (span, change): (Span, Change),
-        base: &ast::Expr,
-        (object, name): (&ast::Expr, &ast::Ident),
-    ) -> DiagnosticKind {
-        let root = match self.struct_root(base) {
-            StructRoot::Binding(name) => Some(name.to_string()),
-            StructRoot::SelfValue => Some("self".to_string()),
-            StructRoot::Other => None,
-        };
-        if let (Some(root), Some(cause)) = (root, self.chain_root_cause(base)) {
-            return change.of_part().immutable(root, span, cause);
-        }
-        DiagnosticKind::ChainWriteOnStruct {
-            at: Span::new(object.span.end(), name.span.end()),
-            replace: self.chain_replace(object),
-        }
-    }
-
-    /// The value that the help of a `?.` write or `mut self` call replaces: `object` as written,
-    /// when it is a place on one line whose `?.` takes out a struct or an enum.
-    fn chain_replace(&self, object: &ast::Expr) -> Option<String> {
-        self.one_line(object.span)
-            .then(|| self.replaceable(object))
-            .flatten()
-            .filter(|&(can, ty)| {
-                can && matches!(ty.kind(), TypeKind::Optional(payload)
-                    if matches!(payload.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)))
-            })
-            .map(|_| self.source.text(object.span).to_string())
-    }
-
-    /// The kind wording for `ChainCallOnValue` from the innermost receiver type `ty`.
-    pub(super) fn chain_value_kind(&self, ty: Option<Type>) -> ValueKind {
-        match ty.map(innermost) {
-            // A type parameter or an associated type has no kind of its own: name the type.
-            Some(ty) if matches!(ty.kind(), TypeKind::Param(..) | TypeKind::Assoc(..)) => {
-                ValueKind::Type(self.type_name(ty))
-            }
-            Some(ty) if matches!(ty.kind(), TypeKind::Enum(..)) => ValueKind::Enum,
-            _ => ValueKind::Struct,
-        }
-    }
-
-    /// Strips `replace` from a chain-write report when `struct_walk` fails on `base`, or when the
-    /// field or any nested array element layer is optional.
-    pub(super) fn keep_chain_replace(&self, d: DiagnosticKind, base: &ast::Expr) -> DiagnosticKind {
-        let keep = matches!(self.struct_walk(base), Ok((_, ty)) if !has_optional_layer(ty));
-        if keep {
-            return d;
-        }
-        match d {
-            DiagnosticKind::ChainCallOnValue {
-                at, method, kind, ..
-            } => DiagnosticKind::ChainCallOnValue {
-                at,
-                method,
-                kind,
-                replace: None,
+        base_span: Span,
+        at: Span,
+        scrutinee: tir::Expr,
+        payload: Type,
+        index: usize,
+        ty: Option<Type>,
+    ) -> Option<tir::Expr> {
+        let member_ty = ty?;
+        let bind = self.fresh(payload);
+        let member = tir::Expr::new(
+            ExprKind::StructField {
+                base: Box::new(local(bind, payload, base_span)),
+                index,
             },
-            DiagnosticKind::ChainWriteOnStruct { at, .. } => {
-                DiagnosticKind::ChainWriteOnStruct { at, replace: None }
-            }
-            d => d,
-        }
-    }
-
-    /// The report of the call of the `mut self` method `method` on `receiver`, a value of `kind`
-    /// that the `?.` after `object` before `name` leads to. A root that cannot change is E0001,
-    /// as `chain_write` orders it. Else it is E0062 at the `?.`, with the help of the write form:
-    /// part 1 cannot write through it.
-    pub(super) fn chain_call(
-        &mut self,
-        receiver: &ast::Expr,
-        (object, name): (&ast::Expr, &ast::Ident),
-        (method, kind): (Symbol, ValueKind),
-    ) -> DiagnosticKind {
-        let root = match self.struct_root(receiver) {
-            StructRoot::Binding(name) => Some(name.to_string()),
-            StructRoot::SelfValue => Some("self".to_string()),
-            StructRoot::Other => None,
+            member_ty,
+            at,
+        );
+        let opt_ty = as_optional(member_ty);
+        let none = Some(tir::Expr::new(ExprKind::None, opt_ty, at));
+        let value = if member_ty == opt_ty {
+            member
+        } else {
+            wrap(member, opt_ty)
         };
-        if let (Some(root), Some(cause)) = (root, self.chain_root_cause(receiver)) {
-            return Change::Receiver(method, true).immutable(root, receiver.span, cause);
-        }
-        DiagnosticKind::ChainCallOnValue {
-            at: Span::new(object.span.end(), name.span.end()),
-            method,
-            kind,
-            replace: self.chain_replace(object),
-        }
+        let source = scrutinee.span;
+        Some(if_some(
+            tir::IfSomeOrigin::SafeAccess { source },
+            bind,
+            scrutinee,
+            value,
+            none,
+            at,
+            None,
+        ))
     }
 
     /// Whether the method `func` takes its receiver in the call that the fix of E0070 or E0120
@@ -2082,14 +2249,14 @@ impl Checker<'_> {
         func: tir::FuncId,
         receiver: Option<&ast::Expr>,
     ) -> bool {
-        if !self.signatures[func.0].self_mut {
+        if !self.signatures[func.0].self_mode.is_mut() {
             return true;
         }
         // `struct_root` finds no root for the `self` of an enum: take it here for both kinds.
         let receiver = receiver.filter(|r| !matches!(r.kind, ast::ExprKind::SelfValue));
         let Some(receiver) = receiver else {
-            self.body.self_written = self.write_stamp();
-            return self.body.self_mut;
+            self.body.state.self_written = self.write_stamp();
+            return self.body.state.self_mode.is_mut();
         };
         // A root that `struct_root` does not find, such as a call or a slice, is a temporary.
         let rooted = !matches!(self.struct_root(receiver), StructRoot::Other);
@@ -2110,8 +2277,8 @@ impl Checker<'_> {
             }
             StructRoot::SelfValue => {
                 // As the binding above is reassigned: W0002 of `mut self` must not warn here.
-                self.body.self_written = self.write_stamp();
-                (!self.body.self_mut).then(|| self.struct_self())
+                self.body.state.self_written = self.write_stamp();
+                (!self.body.state.self_mode.is_mut()).then(|| self.struct_self())
             }
             StructRoot::Other => None,
         }
@@ -2127,7 +2294,7 @@ impl Checker<'_> {
             StructRoot::Binding(root) => (root, binding_cause(self.binding(root)?)),
             StructRoot::SelfValue => (
                 Symbol::intern("self"),
-                (!self.body.self_mut).then(|| self.struct_self()),
+                (!self.body.state.self_mode.is_mut()).then(|| self.struct_self()),
             ),
             StructRoot::Other => return None,
         };
@@ -2169,9 +2336,6 @@ impl Checker<'_> {
     /// the root. A path that the declared types do not decide also marks it, such as one with a
     /// missing field. The fix of its error needs the `mut`.
     pub(super) fn reassign_root(&mut self, target: &ast::Expr) {
-        if self.crosses_class(target) {
-            return;
-        }
         match place_root(target).kind {
             ast::ExprKind::Name(name) => {
                 if let Some(b) = self.lookup(name) {
@@ -2179,7 +2343,7 @@ impl Checker<'_> {
                 }
             }
             // `self` has no binding: its stamp is what W0002 of a `mut self` reads.
-            ast::ExprKind::SelfValue => self.body.self_written = self.write_stamp(),
+            ast::ExprKind::SelfValue => self.body.state.self_written = self.write_stamp(),
             _ => {}
         }
     }
@@ -2199,11 +2363,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the path of the place `target` crosses a class object, as `struct_walk` finds it.
-    fn crosses_class(&self, target: &ast::Expr) -> bool {
-        matches!(self.struct_walk(target), Err(WalkStop::Class))
-    }
-
     /// The root of the place `target`, through each field of a struct and each index, by the
     /// declared types alone and with no diagnostics. A class step, a path that the types do not
     /// decide, or another root, is `Other`.
@@ -2220,10 +2379,8 @@ impl Checker<'_> {
             ast::ExprKind::Field { base, name, .. } => {
                 let (root, ty) = self.struct_walk(base)?;
                 let holder = innermost(ty);
-                let id = match holder.kind() {
-                    TypeKind::Struct(id, _) => id,
-                    TypeKind::Class(..) => return Err(WalkStop::Class),
-                    _ => return Err(WalkStop::Undecided),
+                let TypeKind::Struct(id, _) = holder.kind() else {
+                    return Err(WalkStop::Undecided);
                 };
                 let index = (self.structs[id.0].field(name.name)).ok_or(WalkStop::Undecided)?;
                 let ty = self.field_type(holder, index).ok_or(WalkStop::Undecided)?;
@@ -2244,7 +2401,7 @@ impl Checker<'_> {
             &ast::ExprKind::Name(name) => (self.binding(name).and_then(|b| b.ty))
                 .map(|ty| (StructRoot::Binding(name), self.resolve_local(ty)))
                 .ok_or(WalkStop::Undecided),
-            ast::ExprKind::SelfValue => match self.body.self_type.known() {
+            ast::ExprKind::SelfValue => match self.body.types.self_type.known() {
                 Some(ty) if is_struct(ty) => Ok((StructRoot::SelfValue, ty)),
                 _ => Err(WalkStop::Undecided),
             },
@@ -2252,63 +2409,137 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the place `e`, and whether a write can replace its value, by the declared
-    /// types alone. The root is a `let mut` binding, and each struct step and index keeps its
-    /// base's answer. A class step's `mut` field decides there. A help that replaces a value
-    /// names only such a place.
-    pub(super) fn replaceable(&self, e: &ast::Expr) -> Option<(bool, Type)> {
-        match &e.kind {
-            ast::ExprKind::Field {
-                base,
-                name,
-                safe: false,
-                ..
-            } => {
-                let (can, ty) = self.replaceable(base)?;
-                let (info, can) = match ty.kind() {
-                    TypeKind::Struct(id, _) => (&self.structs[id.0], Some(can)),
-                    TypeKind::Class(id, _) => (&self.classes[id.0], None),
-                    _ => return None,
-                };
-                let index = info.field(name.name)?;
-                let can = can.unwrap_or(info.fields[index].mutable);
-                Some((can, self.field_type(ty, index)?))
+    /// Reads a `Path` that may contain `PathStep::Some` steps into a `tir::Expr`, wrapping each
+    /// `Some` step in `IfSome` with `None` on the absent edge.
+    pub(super) fn read_safe_path(&mut self, path: Path, span: Span) -> tir::Expr {
+        enum SafeReadStep {
+            Some,
+            Field(usize),
+            Index(tir::Expr),
+        }
+        let mut steps = Vec::new();
+        let mut cur = build(path);
+        let root = loop {
+            match cur {
+                tir::Place::Some(base) => {
+                    steps.push(SafeReadStep::Some);
+                    cur = *base;
+                }
+                tir::Place::StructField { base, index } => {
+                    steps.push(SafeReadStep::Field(index));
+                    cur = *base;
+                }
+                tir::Place::Index { base, index } => {
+                    steps.push(SafeReadStep::Index(index));
+                    cur = *base;
+                }
+                root @ tir::Place::Local(_) => break root,
             }
-            ast::ExprKind::Index { base, .. } => {
-                let (can, ty) = self.replaceable(base)?;
-                match ty.kind() {
-                    TypeKind::Array(element) => Some((can, element)),
-                    _ => None,
+        };
+        steps.reverse();
+        let mut expr = self.read(root, span);
+        let mut binds = Vec::new();
+        for step in steps {
+            match step {
+                SafeReadStep::Some => {
+                    let TypeKind::Optional(payload) = expr.ty.kind() else {
+                        unreachable!("`Place::Some` should unwrap an optional expression");
+                    };
+                    let bind = self.fresh(payload);
+                    let inner = local(bind, payload, span);
+                    binds.push((bind, expr));
+                    expr = inner;
+                }
+                SafeReadStep::Field(index) => {
+                    if let TypeKind::Struct(id, _) = expr.ty.kind() {
+                        self.record(Used::StructField(id, index), span);
+                    }
+                    let ty = self.field_type(expr.ty, index).expect(
+                        "a place whose type is known should not be a field whose type is `Error`",
+                    );
+                    expr = tir::Expr::new(
+                        ExprKind::StructField {
+                            base: Box::new(expr),
+                            index,
+                        },
+                        self.resolved(ty),
+                        span,
+                    );
+                }
+                SafeReadStep::Index(index) => {
+                    let TypeKind::Array(element) = expr.ty.kind() else {
+                        panic!("an indexed place should hold an array, as `element` checked")
+                    };
+                    expr = self.index_expr(span, element, expr, index);
                 }
             }
-            &ast::ExprKind::Name(name) => {
-                let b = self.binding(name)?;
-                Some((b.kind == BindingKind::Var, self.resolve_local(b.ty?)))
-            }
-            _ => None,
         }
+        if binds.is_empty() {
+            return expr;
+        }
+        let opt_ty = as_optional(expr.ty);
+        let mut wrapped = if expr.ty == opt_ty {
+            expr
+        } else {
+            wrap(expr, opt_ty)
+        };
+        for (bind, scrutinee) in binds.into_iter().rev() {
+            let none = Some(tir::Expr::new(ExprKind::None, opt_ty, span));
+            let source = scrutinee.span;
+            wrapped = if_some(
+                tir::IfSomeOrigin::SafeAccess { source },
+                bind,
+                scrutinee,
+                wrapped,
+                none,
+                span,
+                None,
+            );
+        }
+        wrapped
     }
 
     /// `Assign { place, value }`, the place of `path`, after `spill`
     /// binds what it must of the operands and the value. A field or element place whose value
     /// is `P + t`, `P` reading the place and `t` unable to exit, is `Append { place, t }`
     /// instead; nothing in it can exit, so nothing spills.
-    fn write(&mut self, span: Span, path: Path, value: tir::Expr) -> tir::Stmt {
+    fn write(&mut self, span: Span, place_span: Span, path: Path, value: tir::Expr) -> tir::Stmt {
         let (shape, mut operands) = path.split();
-        operands.push(value);
-        let (mut stmts, mut operands) = self.spill(operands);
-        let value = operands
-            .pop()
-            .expect("`spill` should return one operand per input");
+        let has_some = shape.has_some();
+        let (mut stmts, value) = if has_some {
+            let (stmts, ops) = self.spill_place_before(operands, value.exits());
+            operands = ops;
+            (stmts, value)
+        } else {
+            operands.push(value);
+            let (stmts, mut ops) = self.spill_place(operands);
+            let value = ops
+                .pop()
+                .expect("`spill` should return one operand per input");
+            operands = ops;
+            (stmts, value)
+        };
         let place = build(shape.path(operands));
         // `!rhs.exits()` is defence: `concat` already spills an rhs that can exit, so this never
         // sees one (`places::does_not_recognise`'s `(if c { return } ...)` row covers the spill).
         let append = !matches!(place, tir::Place::Local(_))
             && matches!(&value.kind, ExprKind::Concat { lhs, rhs }
                 if !rhs.exits() && same_place(&place, lhs));
+        let cover = has_some
+            .then(|| self.optional_chain_cover(place_span, span))
+            .flatten();
         let assign = match value.kind {
-            ExprKind::Concat { rhs, .. } if append => tir::Stmt::Append { place, value: *rhs },
-            _ => tir::Stmt::Assign { place, value },
+            ExprKind::Concat { rhs, .. } if append => tir::Stmt::Append {
+                place,
+                value: *rhs,
+                cover,
+            },
+            _ => tir::Stmt::Assign {
+                place,
+                value,
+                span: place_span,
+                cover,
+            },
         };
         if stmts.is_empty() {
             return assign;
@@ -2317,17 +2548,30 @@ impl Checker<'_> {
         tir::Stmt::Expr(block_expr(stmts, None, Type::UNIT, span))
     }
 
+    /// Coverage metadata for an optional-chain write (`place_span` holds `?.` within `stmt_span`).
+    fn optional_chain_cover(
+        &self,
+        place_span: Span,
+        stmt_span: Span,
+    ) -> Option<Box<tir::BranchCover>> {
+        let at = self.source.text(place_span).find("?.")?;
+        let op_span = Span::new(place_span.start() + at, place_span.start() + at + 2);
+        Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::OptionalChain,
+            then_span: op_span,
+            then_body: Some(Span::new(op_span.end(), stmt_span.end())),
+            else_span: op_span,
+            else_body: Some(Span::new(place_span.start(), op_span.end())),
+            header_span: Some(Span::new(place_span.start(), op_span.end())),
+            then_id: None,
+            else_id: None,
+        }))
+    }
+
     /// The value `place` holds, read at `span`.
     pub(super) fn read(&mut self, place: tir::Place, span: Span) -> tir::Expr {
         let (kind, ty) = match place {
             tir::Place::Local(id) => (ExprKind::Local(id), self.local_type(id)),
-            tir::Place::Field { base, index } => {
-                let ty = self.field_type(base.ty, index).expect(
-                    "a place whose type is known should not be a field whose type is `Error`",
-                );
-                let base = Box::new(base);
-                (ExprKind::Field { base, index }, ty)
-            }
             tir::Place::Index { base, index } => {
                 let base = self.read(*base, span);
                 let TypeKind::Array(element) = base.ty.kind() else {
@@ -2344,7 +2588,9 @@ impl Checker<'_> {
                 (ExprKind::StructField { base, index }, ty)
             }
             tir::Place::Some(_) => {
-                unreachable!("only a `push` has a `Some` step, and a `push` reads no place")
+                unreachable!(
+                    "`read` should never receive `Place::Some`, because `park` handles `?.` push places"
+                )
             }
         };
         let ty = self.resolved(ty);
@@ -2395,7 +2641,16 @@ fn guarded(guard: Option<Guard>, block: tir::Expr, span: Span) -> tir::Expr {
             if let Some(cover) = cover.as_deref_mut() {
                 cover.then_body = Some(Span::new(cover.then_span.end(), span.end()));
             }
-            if_some(bind, scrutinee, block, None, span, cover)
+            let source = scrutinee.span;
+            if_some(
+                tir::IfSomeOrigin::SafeAccess { source },
+                bind,
+                scrutinee,
+                block,
+                None,
+                span,
+                cover,
+            )
         }
         _ => block,
     }
@@ -2406,13 +2661,6 @@ fn guarded(guard: Option<Guard>, block: tir::Expr, span: Span) -> tir::Expr {
 fn same_place(place: &tir::Place, read: &tir::Expr) -> bool {
     match (place, &read.kind) {
         (tir::Place::Local(local), ExprKind::Local(read)) => local == read,
-        (
-            tir::Place::Field { base, index },
-            ExprKind::Field {
-                base: read,
-                index: field,
-            },
-        ) => index == field && same_read(base, read),
         (
             tir::Place::Index { base, index },
             ExprKind::Index {
@@ -2427,24 +2675,6 @@ fn same_place(place: &tir::Place, read: &tir::Expr) -> bool {
                 index: field,
             },
         ) => index == field && same_place(base, read),
-        _ => false,
-    }
-}
-
-/// Whether `a` and `b` read the same place, as `same_place` decides.
-fn same_read(a: &tir::Expr, b: &tir::Expr) -> bool {
-    match (&a.kind, &b.kind) {
-        (ExprKind::Local(a), ExprKind::Local(b)) => a == b,
-        (ExprKind::Field { base: a, index: i }, ExprKind::Field { base: b, index: j }) => {
-            i == j && same_read(a, b)
-        }
-        (ExprKind::Index { base: a, index: i }, ExprKind::Index { base: b, index: j }) => {
-            same_index(i, j) && same_read(a, b)
-        }
-        (
-            ExprKind::StructField { base: a, index: i },
-            ExprKind::StructField { base: b, index: j },
-        ) => i == j && same_read(a, b),
         _ => false,
     }
 }
@@ -2475,11 +2705,6 @@ pub(super) fn try_unread(read: tir::Expr, e: &ast::Expr) -> Option<Path> {
         (ast::ExprKind::Name(_) | ast::ExprKind::SelfValue, ExprKind::Local(id)) => {
             Some(Path::local(id))
         }
-        (ast::ExprKind::Field { .. }, ExprKind::Field { base, index }) => Some(Path {
-            root: Root::Field(index),
-            base: Some(*base),
-            steps: Vec::new(),
-        }),
         (ast::ExprKind::Field { base: inner, .. }, ExprKind::StructField { base, index }) => {
             let mut path = try_unread(*base, inner)?;
             path.steps.push(PathStep::Field(index));
@@ -2505,8 +2730,7 @@ fn is_path(read: &tir::Expr, e: &ast::Expr) -> bool {
     #[cfg(test)]
     super::PATH_STEPS.set(super::PATH_STEPS.get() + 1);
     match (&e.kind, &read.kind) {
-        (ast::ExprKind::Name(_) | ast::ExprKind::SelfValue, ExprKind::Local(_))
-        | (ast::ExprKind::Field { .. }, ExprKind::Field { .. }) => true,
+        (ast::ExprKind::Name(_) | ast::ExprKind::SelfValue, ExprKind::Local(_)) => true,
         (ast::ExprKind::Field { base: inner, .. }, ExprKind::StructField { base, .. })
         | (ast::ExprKind::Index { base: inner, .. }, ExprKind::Index { base, .. }) => {
             is_path(base, inner)
@@ -2561,15 +2785,201 @@ fn spilled_base(block: &tir::Block) -> Option<&tir::Expr> {
     Some(init.unwrap_or(base))
 }
 
+/// Extracts the operator (`None` for string concatenation) and right-hand operand from the
+/// expression that `compound_value` built over a placeholder read of a `?.` place.
+fn unwrap_compound_rhs(expr: tir::Expr) -> (Option<tir::BinaryOp>, tir::Expr) {
+    if let ExprKind::Concat { rhs, .. } = expr.kind {
+        return (None, *rhs);
+    }
+    if let ExprKind::Binary { op, rhs, .. } = expr.kind {
+        return (Some(op), *rhs);
+    }
+    if let ExprKind::Block(mut block) = expr.kind {
+        let value = block
+            .value
+            .take()
+            .expect("a spilled compound value should end with its operator");
+        let (op, mut rhs) = unwrap_compound_rhs(*value);
+        if let ExprKind::Local(id) = rhs.kind
+            && let Some(pos) = block
+                .stmts
+                .iter()
+                .position(|s| matches!(s, tir::Stmt::Let { local, .. } if *local == id))
+        {
+            let tir::Stmt::Let { init, .. } = block.stmts.remove(pos) else {
+                unreachable!("matched `Let` above")
+            };
+            rhs = init;
+        }
+        return (op, rhs);
+    }
+    unreachable!(
+        "`compound_value` should produce `Concat`, `Binary`, or a spilled `Block`, got {:?}",
+        expr.kind
+    )
+}
+
+/// Whether `try_unread_chain` accepts `read` for `e`.
+fn is_chain_path(read: &tir::Expr, e: &ast::Expr) -> bool {
+    #[cfg(test)]
+    super::PATH_STEPS.set(super::PATH_STEPS.get() + 1);
+    match &e.kind {
+        ast::ExprKind::Name(_) | ast::ExprKind::SelfValue => {
+            matches!(read.kind, ExprKind::Local(_))
+        }
+        ast::ExprKind::Field {
+            base: inner,
+            safe: false,
+            ..
+        } => {
+            if let ExprKind::StructField { base, .. } = &read.kind {
+                return is_chain_path(base, inner);
+            }
+            false
+        }
+        ast::ExprKind::Index { base: inner, .. } => {
+            if let ExprKind::Index { base, .. } = &read.kind {
+                return is_chain_path(base, inner);
+            }
+            if let ExprKind::Block(block) = &read.kind {
+                return spilled_base(block).is_some_and(|base| is_chain_path(base, inner));
+            }
+            false
+        }
+        ast::ExprKind::Field {
+            base: inner,
+            safe: true,
+            ..
+        } => {
+            let ExprKind::IfSome {
+                bind,
+                scrutinee,
+                then_block,
+                else_block: Some(else_block),
+                ..
+            } = &read.kind
+            else {
+                return false;
+            };
+            if !then_block.stmts.is_empty()
+                || !else_block.stmts.is_empty()
+                || !matches!(
+                    else_block.value.as_deref().map(|v| &v.kind),
+                    Some(ExprKind::None)
+                )
+            {
+                return false;
+            }
+            let Some(raw) = then_block.value.as_deref() else {
+                return false;
+            };
+            let unwrapped = if let ExprKind::Wrap(inner_val) = &raw.kind {
+                inner_val
+            } else {
+                raw
+            };
+            if let ExprKind::StructField { base: b, .. } = &unwrapped.kind
+                && matches!(b.kind, ExprKind::Local(id) if id == *bind)
+            {
+                return is_chain_path(scrutinee, inner);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Like `try_unread`, but also walks `?.` chains made by `safe_value`. Returns the path, an
+/// optional class guard, and whether `e` itself holds an optional to unwrap.
+fn try_unread_chain(read: tir::Expr, e: &ast::Expr) -> Option<(Path, Option<Guard>, bool)> {
+    #[cfg(test)]
+    super::PATH_STEPS.set(super::PATH_STEPS.get() + 1);
+    match &e.kind {
+        ast::ExprKind::Name(_) | ast::ExprKind::SelfValue => {
+            if let ExprKind::Local(id) = read.kind {
+                return Some((Path::local(id), None, true));
+            }
+            None
+        }
+        ast::ExprKind::Field {
+            base: inner,
+            safe: false,
+            ..
+        } => {
+            if let ExprKind::StructField { base, index } = read.kind {
+                let (mut path, guard, _) = try_unread_chain(*base, inner)?;
+                path.steps.push(PathStep::Field(index));
+                return Some((path, guard, true));
+            }
+            None
+        }
+        ast::ExprKind::Index { base: inner, .. } => {
+            if let ExprKind::Index { base, index } = read.kind {
+                let (mut path, guard, _) = try_unread_chain(*base, inner)?;
+                path.steps.push(PathStep::Index(*index));
+                return Some((path, guard, true));
+            }
+            if let ExprKind::Block(block) = read.kind {
+                let (base, index) = spilled_index(block)?;
+                let (mut path, guard, _) = try_unread_chain(base, inner)?;
+                path.steps.push(PathStep::Index(index));
+                return Some((path, guard, true));
+            }
+            None
+        }
+        ast::ExprKind::Field {
+            base: inner,
+            safe: true,
+            ..
+        } => unread_safe_chain(read, inner),
+        _ => None,
+    }
+}
+
+/// Unreads one `inner?.field` step produced by `safe_value`.
+fn unread_safe_chain(read: tir::Expr, inner: &ast::Expr) -> Option<(Path, Option<Guard>, bool)> {
+    let ExprKind::IfSome {
+        bind,
+        scrutinee,
+        then_block,
+        else_block: Some(else_block),
+        ..
+    } = read.kind
+    else {
+        return None;
+    };
+    if !then_block.stmts.is_empty()
+        || !else_block.stmts.is_empty()
+        || !matches!(
+            else_block.value.as_deref().map(|v| &v.kind),
+            Some(ExprKind::None)
+        )
+    {
+        return None;
+    }
+    let raw = *then_block.value?;
+    let (unwrapped, wrapped) = if let ExprKind::Wrap(inner_val) = raw.kind {
+        (*inner_val, true)
+    } else {
+        (raw, false)
+    };
+    if let ExprKind::StructField { base: b, index } = &unwrapped.kind
+        && matches!(b.kind, ExprKind::Local(id) if id == bind)
+    {
+        let index = *index;
+        let (mut path, guard, base_opt) = try_unread_chain(*scrutinee, inner)?;
+        if base_opt {
+            path.push_some();
+        }
+        path.steps.push(PathStep::Field(index));
+        return Some((path, guard, !wrapped));
+    }
+    None
+}
+
 /// The place that `path` names.
 pub(super) fn build(path: Path) -> tir::Place {
-    let mut place = match path.root {
-        Root::Local(id) => tir::Place::Local(id),
-        Root::Field(index) => tir::Place::Field {
-            base: (path.base).expect("a field root's base should be in its path"),
-            index,
-        },
-    };
+    let mut place = tir::Place::Local(path.root);
     for step in path.steps {
         place = match step {
             PathStep::Field(index) => tir::Place::StructField {
@@ -2580,6 +2990,7 @@ pub(super) fn build(path: Path) -> tir::Place {
                 base: Box::new(place),
                 index,
             },
+            PathStep::Some => tir::Place::Some(Box::new(place)),
         };
     }
     place
@@ -2596,8 +3007,6 @@ pub(super) enum StructRoot {
 /// Why `Checker::struct_walk` stops before the root of a place.
 #[derive(Clone, Copy)]
 enum WalkStop {
-    /// The path crosses a class object. A write there changes the object, not the root.
-    Class,
     /// The declared types do not decide the path. It has a missing or untyped field, or a root
     /// with no type. Or it takes a field or an element of a value that is no struct or array.
     Undecided,
@@ -2613,18 +3022,8 @@ fn binding_cause(b: &Binding) -> Option<Immutable> {
             redeclared: b.shadows_mut,
         }),
         BindingKind::Param => Some(Immutable::Param { declared }),
+        BindingKind::MoveParam => Some(Immutable::MoveParam { declared }),
         BindingKind::Unwrapped(keyword) => Some(Immutable::Unwrapped { keyword, declared }),
-    }
-}
-
-/// Whether `ty` or any nested array element layer inside `ty` is optional.
-fn has_optional_layer(mut ty: Type) -> bool {
-    loop {
-        match ty.kind() {
-            TypeKind::Optional(_) => return true,
-            TypeKind::Array(inner) => ty = inner,
-            _ => return false,
-        }
     }
 }
 

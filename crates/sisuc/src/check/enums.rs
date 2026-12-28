@@ -218,7 +218,7 @@ impl Checker<'_> {
     /// share a namespace; each payload's labels have one of their own.
     #[expect(
         clippy::too_many_lines,
-        reason = "variants, payloads and methods share one enum scope"
+        reason = "enum bounds, variants and method signatures read in one pass"
     )]
     pub(super) fn enum_signatures<'a>(
         &mut self,
@@ -234,9 +234,16 @@ impl Checker<'_> {
             });
         }
         let receiver = Type::intern(TypeKind::Enum(id, own_args(&self.enums[id.0].type_params)));
-        self.body.self_type = SelfType::Known(receiver);
-        self.body.set_type_params(&self.enums[id.0].type_params);
-        let bounds = self.declare_bounds(0, Vec::new(), &e.type_params);
+        self.body.types.self_type = SelfType::Known(receiver);
+        self.body
+            .types
+            .set_type_params(&self.enums[id.0].type_params);
+        let bounds = self.declare_bounds(
+            0,
+            Vec::new(),
+            &e.type_params,
+            super::interface::NoCopySite::Allowed,
+        );
         if self.enums[id.0].bounded {
             self.enums[id.0].bounds = bounds;
         }
@@ -304,7 +311,7 @@ impl Checker<'_> {
                 });
             }
         }
-        self.body.clear_type_params();
+        self.body.types.clear_type_params();
         for method in &e.methods {
             let func = tir::FuncId(self.signatures.len());
             if self.first_definition(&mut first, Definition::Method, Some(owner), &method.name) {
@@ -328,8 +335,8 @@ impl Checker<'_> {
                 .methods
                 .insert(method.name, Declared::Poisoned(reported));
         }
-        self.body.self_type = SelfType::Absent;
-        self.body.assoc = std::rc::Rc::default();
+        self.body.types.self_type = SelfType::Absent;
+        self.body.types.assoc = std::rc::Rc::default();
     }
 
     /// `Enum.member`, or `Enum.member(args)` when `call` gives the arguments and the span of their
@@ -468,7 +475,6 @@ impl Checker<'_> {
             let labeled = !labels.is_empty() && labels.iter().all(Option::is_some);
             let callee = Callee::Construct {
                 shown: &shown,
-                class: false,
                 labeled,
             };
             self.refuse_mut(args, callee);
@@ -708,7 +714,7 @@ impl Checker<'_> {
         site: Site<'_>,
         reported: Reported,
     ) -> Checked {
-        if self.body.in_constant.is_none()
+        if self.body.state.in_constant.is_none()
             && let Some((id, variant)) = variant
             && site.written.is_empty()
             && call.is_some() != self.enums[id.0].variants[variant].fields.is_empty()
@@ -780,6 +786,7 @@ impl Checker<'_> {
                 counted: false,
                 cycle: None,
                 reaches: false,
+                move_only: false,
             })
             .collect();
         let mut structs: Vec<tir::Struct> = (self.structs.iter().enumerate())
@@ -804,6 +811,7 @@ impl Checker<'_> {
                 counted: false,
                 cycle: None,
                 reaches: false,
+                move_only: info.no_copy,
             })
             .collect();
         tir::layout_types(&mut lowered, &mut structs);
@@ -819,10 +827,9 @@ impl Checker<'_> {
     /// first enum or struct, or else its first class; a type that only needs one of those is not.
     /// Returns, by node (the classes, the enums, then the structs), whether it is in a component
     /// reported here, or is a class in `cyclic`: whether it has an error of that kind of its own.
-    pub(super) fn never_built(&mut self, cyclic: &[bool]) -> Vec<bool> {
-        let mut fix = Buildable::new(self, cyclic);
+    pub(super) fn never_built(&mut self) -> Vec<bool> {
+        let mut fix = Buildable::new(self);
         fix.run();
-        let classes = self.classes.len();
         let nodes = fix.slots.len();
         let unbuilt = |fix: &Buildable, n: usize| !fix.built[n];
         let needs: Vec<Vec<usize>> = (0..nodes)
@@ -842,7 +849,7 @@ impl Checker<'_> {
             }
         }
         let mut reported = vec![false; nodes];
-        for n in (classes..nodes).chain(0..classes) {
+        for n in 0..nodes {
             if !unbuilt(&fix, n) || !leaves[component[n]] || reported[component[n]] {
                 continue;
             }
@@ -858,19 +865,16 @@ impl Checker<'_> {
                 },
             });
         }
-        (0..nodes)
-            .map(|n| reported[component[n]] || n < classes && cyclic[n])
-            .collect()
+        (0..nodes).map(|n| reported[component[n]]).collect()
     }
 
-    /// The chain of fields from the enum, class or struct at node `start`, through types none of
+    /// The chain of fields from the enum or struct at node `start`, through types none of
     /// which can be built by `fix`. It gives each link's holder (`E.V` or `K.f`) and the type held,
     /// with the arguments the chain gives it. At an enum it takes the first variant's first such
-    /// field, and at a class or a struct the first such field. It ends at the first type it meets
+    /// field, and at a struct the first such field. It ends at the first type it meets
     /// again. It also gives the first struct on the chain, if there is one, as the field that
     /// holds it on the chain declares it: that field is where a `?` ends the chain.
     fn chain(&self, start: usize, fix: &mut Buildable) -> (Vec<(String, String)>, Option<String>) {
-        let classes = self.classes.len();
         let params = self.node_info(start).1;
         // A field named `name` of type `ty`, if that type cannot be built: its name, its type's
         // name, and its node and arguments.
@@ -904,7 +908,7 @@ impl Checker<'_> {
                     .filter_map(|f| typed(&f.ty).map(|(ty, d)| (f.name.name.as_str(), ty, d)));
                 (&class.name, fields.find_map(&mut unbuilt))
             } else {
-                let e = &self.enums[at - classes];
+                let e = &self.enums[at];
                 let mut fields = e.variants.first().into_iter().flat_map(|v| {
                     let name = v.name.name.as_str();
                     (v.fields.iter()).filter_map(move |ty| typed(ty).map(|(ty, d)| (name, ty, d)))
@@ -913,7 +917,7 @@ impl Checker<'_> {
             };
             let (name, ty, declared, next, next_key) =
                 field.expect("a type no value can be built of should need another such type");
-            if first_struct.is_none() && at >= classes + self.enums.len() {
+            if first_struct.is_none() && at >= self.enums.len() {
                 first_struct = Some((at, args, chain.len()));
             }
             chain.push((format!("{}.{name}", holder.name), ty));
@@ -924,7 +928,7 @@ impl Checker<'_> {
         // chain, if any. A field that names the struct only through a type parameter, or no such
         // link, gives the struct with the chain's arguments.
         let first_struct = first_struct.map(|(at, args, link)| {
-            let id = tir::StructId(at - classes - self.enums.len());
+            let id = tir::StructId(at - self.enums.len());
             let holder = match link.checked_sub(1) {
                 Some(before) => held.get(before),
                 None => held.last().filter(|&&(next, _)| next == at),
@@ -942,48 +946,37 @@ impl Checker<'_> {
         if let Some(info) = self.class_node(n) {
             (&info.name, &info.type_params)
         } else {
-            let info = &self.enums[n - self.classes.len()];
+            let info = &self.enums[n];
             (&info.name, &info.type_params)
         }
     }
 
-    /// The class or struct at node `n` of `never_built`, which have the same table; `None` for
-    /// an enum.
+    /// The struct at node `n` of `never_built`; `None` for an enum.
     fn class_node(&self, n: usize) -> Option<&ClassInfo> {
-        let enums = self.classes.len() + self.enums.len();
-        match n.checked_sub(enums) {
-            Some(s) => Some(&self.structs[s]),
-            None => self.classes.get(n),
-        }
+        n.checked_sub(self.enums.len()).map(|s| &self.structs[s])
     }
 
-    /// What a value of each enum, class and struct may hold. The nodes are the enums, then the
-    /// classes, then the structs; a field holds the node its array and optional wrappers end at.
-    /// A field of the poison type marks its node poison; a class field marks an enum or a struct
-    /// `class`. Each fact then spreads to every node that holds a marked one: `class` through
-    /// enums and structs only, `poison` through every node.
+    /// What a value of each enum and struct may hold. The nodes are the enums, then the structs;
+    /// a field holds the node its array and optional wrappers end at. A field of the poison type
+    /// marks its node poison. Each fact then spreads to every node that holds a marked one.
     pub(super) fn holds_table(&self) -> HoldsTable {
         let enums = self.enums.len();
-        let structs = enums + self.classes.len();
+        let structs = enums;
         let mut poison = vec![false; structs + self.structs.len()];
-        // A class node never takes `class`: it is a class object itself.
-        let mut class = vec![false; poison.len()];
-        // Who holds each node.
         let mut holders = vec![Vec::new(); poison.len()];
+        let mut move_only = vec![false; poison.len()];
+        for (i, s) in self.structs.iter().enumerate() {
+            move_only[structs + i] = s.no_copy;
+        }
         let enum_fields = self.enums.iter().enumerate().flat_map(|(i, e)| {
             e.variants
                 .iter()
                 .flat_map(move |v| v.fields.iter().map(move |&ty| (i, ty)))
         });
-        let class_fields = self
-            .classes
-            .iter()
-            .enumerate()
-            .flat_map(|(i, c)| c.fields.iter().map(move |f| (enums + i, f.ty)));
         let struct_fields = (self.structs.iter().enumerate())
             .flat_map(|(i, s)| s.fields.iter().map(move |f| (structs + i, f.ty)));
         let mut seen = FxHashSet::default();
-        for (holder, ty) in enum_fields.chain(class_fields).chain(struct_fields) {
+        for (holder, ty) in enum_fields.chain(struct_fields) {
             let Some(ty) = ty else {
                 poison[holder] = true;
                 continue;
@@ -1000,34 +993,32 @@ impl Checker<'_> {
                 #[cfg(test)]
                 TYPE_WALK_STEPS.set(TYPE_WALK_STEPS.get() + 1);
                 match ty.kind() {
-                    TypeKind::Array(inner) | TypeKind::Optional(inner) => types.push(inner),
-                    TypeKind::Class(id, args) => {
-                        class[holder] |= !(enums..structs).contains(&holder);
-                        holders[enums + id.0].push(holder);
-                        types.extend_from_slice(args.get());
+                    TypeKind::Array(inner) | TypeKind::Optional(inner) => {
+                        types.push(inner);
                     }
                     TypeKind::Enum(id, args) => {
                         holders[id.0].push(holder);
-                        types.extend_from_slice(args.get());
+                        types.extend(args.get().iter().copied());
                     }
                     TypeKind::Struct(id, args) => {
                         holders[structs + id.0].push(holder);
-                        types.extend_from_slice(args.get());
+                        types.extend(args.get().iter().copied());
                     }
                     _ => {}
                 }
             }
         }
         mark_holders(&mut poison, &holders);
-        mark_holders(&mut class, &holders);
+        mark_holders(&mut move_only, &holders);
         let holds = |i: usize| Holds {
-            class: class[i],
             poison: poison[i],
+            move_only: move_only[i],
         };
+        let has_no_copy_structs = self.structs.iter().any(|s| s.no_copy);
         HoldsTable {
             enums: (0..enums).map(holds).collect(),
             structs: (structs..poison.len()).map(holds).collect(),
-            classes: poison[enums..structs].to_vec(),
+            has_no_copy_structs,
             cache: std::cell::RefCell::default(),
         }
     }
@@ -1059,61 +1050,103 @@ impl Checker<'_> {
         held
     }
 
+    /// Whether `ty` is move-only in the current body: a `NoCopy` struct, a type parameter bounded
+    /// by `NoCopy`, or a struct, enum, array, optional or generic instance holding one.
+    pub(super) fn is_move_only(&self, ty: Type) -> bool {
+        if !self.may_have_move_only() {
+            return false;
+        }
+        if !ty.has_param() {
+            return self.holds(ty).move_only;
+        }
+        self.is_move_only_with_param(ty, &mut FxHashMap::default())
+    }
+
+    fn is_move_only_with_param(&self, mut ty: Type, memo: &mut FxHashMap<Type, bool>) -> bool {
+        let mut wrappers = Vec::new();
+        let found = loop {
+            if let Some(&yes) = memo.get(&ty) {
+                break yes;
+            }
+            if !ty.has_param() {
+                break self.holds(ty).move_only;
+            }
+            #[cfg(test)]
+            TYPE_WALK_STEPS.set(TYPE_WALK_STEPS.get() + 1);
+            if let TypeKind::Array(inner) | TypeKind::Optional(inner) = ty.kind() {
+                wrappers.push(ty);
+                ty = inner;
+                continue;
+            }
+            let yes = crate::conformance::ensure_stack(|| match super::infer::nominal(ty) {
+                Some((super::infer::Nominal::Enum(id), args)) => {
+                    self.holds_table.enums[id.0].move_only
+                        || args
+                            .get()
+                            .iter()
+                            .any(|&arg| self.is_move_only_with_param(arg, memo))
+                }
+                Some((super::infer::Nominal::Struct(id), args)) => {
+                    self.holds_table.structs[id.0].move_only
+                        || args
+                            .get()
+                            .iter()
+                            .any(|&arg| self.is_move_only_with_param(arg, memo))
+                }
+                Some((super::infer::Nominal::Any(..), _)) => false,
+                None => {
+                    if let TypeKind::Param(_, place) = ty.kind() {
+                        self.body
+                            .types
+                            .bounds
+                            .get(place as usize)
+                            .is_some_and(|b| b.no_copy)
+                    } else {
+                        false
+                    }
+                }
+            });
+            wrappers.push(ty);
+            break yes;
+        };
+        for wrapper in wrappers {
+            memo.insert(wrapper, found);
+        }
+        found
+    }
+
     /// `holds` for a type that is no array or optional.
     fn holds_of(&self, ty: Type) -> Holds {
         let (own, args) = match ty.kind() {
             TypeKind::Enum(id, args) => (self.holds_table.enums[id.0], args),
             TypeKind::Struct(id, args) => (self.holds_table.structs[id.0], args),
-            TypeKind::Class(id, args) => {
-                let poison = self.holds_table.classes[id.0];
-                (
-                    Holds {
-                        class: true,
-                        poison,
-                    },
-                    args,
-                )
-            }
             _ => return Holds::default(),
         };
         args.get().iter().fold(own, |held, &arg| {
             let arg = self.holds(arg);
             Holds {
-                class: held.class || arg.class,
                 poison: held.poison || arg.poison,
+                move_only: held.move_only || arg.move_only,
             }
         })
     }
 }
 
-/// What a value may hold: a class object, or the poison type.
+/// What a value may hold: the poison type or a move-only value.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Holds {
-    pub(super) class: bool,
     pub(super) poison: bool,
+    pub(super) move_only: bool,
 }
 
-/// `Holds` for each enum, by `EnumId`, and each struct, by `StructId`, and whether each class, by
-/// `ClassId`, holds the poison type.
+/// `Holds` for each enum, by `EnumId`, and each struct, by `StructId`.
 #[derive(Default)]
 pub(super) struct HoldsTable {
     enums: Vec<Holds>,
     structs: Vec<Holds>,
-    classes: Vec<bool>,
+    pub(super) has_no_copy_structs: bool,
     /// What `Checker::holds` has decided, by type.
     cache: std::cell::RefCell<FxHashMap<Type, Holds>>,
-}
-
-/// `ty` without its array and optional wrappers.
-pub(super) fn unwrapped(mut ty: Type) -> Type {
-    while let TypeKind::Array(inner) | TypeKind::Optional(inner) = ty.kind() {
-        // One step for each wrapper it removes, so a walk that unwraps before its seen set or
-        // cache shows the work.
-        #[cfg(test)]
-        TYPE_WALK_STEPS.set(TYPE_WALK_STEPS.get() + 1);
-        ty = inner;
-    }
-    ty
 }
 
 /// Marks every node that holds a marked one, through `holders`; a holder past the end of
@@ -1136,7 +1169,6 @@ fn mark_holders(marked: &mut [bool], holders: &[Vec<usize>]) {
 /// least fixed point over keys, each a declaration (a class's node is its `ClassId`, an
 /// enum's follows the classes) and a flag for each of its parameters.
 struct Buildable {
-    classes: usize,
     /// The node of the first struct: the structs follow the enums.
     structs: usize,
     /// By node, its slots, each of which builds it when all its field types can be built: a
@@ -1167,13 +1199,9 @@ struct Buildable {
 }
 
 impl Buildable {
-    fn new(checker: &Checker<'_>, cyclic: &[bool]) -> Buildable {
+    fn new(checker: &Checker<'_>) -> Buildable {
         let mut slots = Vec::new();
         let mut params = Vec::new();
-        for (c, class) in checker.classes.iter().enumerate() {
-            slots.push(fields_slot(class, cyclic[c]));
-            params.push(class.type_params.len());
-        }
         for info in &checker.enums {
             let waits = |v: &VariantInfo| v.fields.iter().any(|&ty| may_wait(ty));
             slots.push(
@@ -1207,8 +1235,7 @@ impl Buildable {
             })
             .fold(0, usize::saturating_add);
         let mut fix = Buildable {
-            classes: checker.classes.len(),
-            structs: checker.classes.len() + checker.enums.len(),
+            structs: checker.enums.len(),
             slots,
             bound,
             ids: FxHashMap::default(),
@@ -1281,8 +1308,7 @@ impl Buildable {
     /// The node of the class, enum or struct `ty`, and its arguments; `None` for another type.
     fn node_of(&self, ty: Type) -> Option<(usize, TypeArgs)> {
         match ty.kind() {
-            TypeKind::Class(id, args) => Some((id.0, args)),
-            TypeKind::Enum(id, args) => Some((self.classes + id.0, args)),
+            TypeKind::Enum(id, args) => Some((id.0, args)),
             TypeKind::Struct(id, args) => Some((self.structs + id.0, args)),
             _ => None,
         }
@@ -1468,7 +1494,7 @@ fn may_wait(ty: Option<Type>) -> bool {
     ty.is_some_and(|ty| {
         matches!(
             ty.kind(),
-            TypeKind::Class(..) | TypeKind::Enum(..) | TypeKind::Struct(..) | TypeKind::Param(..)
+            TypeKind::Enum(..) | TypeKind::Struct(..) | TypeKind::Param(..)
         )
     })
 }

@@ -1,7 +1,7 @@
-class W<T> {
+struct W<T> {
     v: T
 }
-class V<T> {
+struct V<T> {
     v: T
 }
 extend<T: Ord> V<T>: Eq {

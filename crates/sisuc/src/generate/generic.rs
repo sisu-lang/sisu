@@ -14,7 +14,7 @@ use super::Gen;
 use super::expr::{CHARS, Info};
 use super::item::MAX_FIELDS;
 use super::item::payload;
-use super::scope::{Applied, Class, Enum, Field, RESULT, Struct, Ty, Variant, generic_name};
+use super::scope::{Applied, Enum, Field, RESULT, Struct, Ty, Variant, generic_name};
 use super::stmt::MUT_FUEL;
 use crate::number::IntType;
 
@@ -71,10 +71,7 @@ impl GTy {
         match ty {
             Ty::Array(element) => GTy::Array(Box::new(GTy::lift(element))),
             Ty::Optional(payload) => GTy::Optional(Box::new(GTy::lift(payload))),
-            Ty::Class {
-                applied: Some(a), ..
-            }
-            | Ty::Struct {
+            Ty::Struct {
                 applied: Some(a), ..
             }
             | Ty::Enum {
@@ -144,17 +141,15 @@ pub(crate) struct GVariant {
     recursive: bool,
 }
 
-/// A field of a generic class or struct.
+/// A field of a generic struct.
 #[derive(Clone)]
 pub(crate) struct GField {
     name: String,
     ty: GTy,
-    mutable: bool,
 }
 
 #[derive(Clone)]
 pub(crate) enum Body {
-    Class(Vec<GField>),
     /// A struct, whose fields are never `mut`.
     Struct(Vec<GField>),
     Enum(Vec<GVariant>),
@@ -255,7 +250,7 @@ impl Gen<'_> {
         for _ in 0..self.mut_pick(MAX_GENERIC_STRUCTS + 1) {
             let fuel = std::mem::replace(&mut self.fuel, MUT_FUEL);
             self.swap_streams();
-            self.generic_struct(true);
+            self.generic_struct();
             self.swap_streams();
             self.fuel = fuel;
         }
@@ -350,7 +345,7 @@ impl Gen<'_> {
             shapes.push(Shape::Late);
         }
         match shapes[self.pick(shapes.len())] {
-            Shape::Class => self.generic_struct(false),
+            Shape::Class => self.generic_struct(),
             Shape::Plain => self.generic_enum(Shape::Plain, &wrappers),
             Shape::Recursive => self.generic_enum(Shape::Recursive, &wrappers),
             Shape::Wrapped => self.generic_enum(Shape::Wrapped, &wrappers),
@@ -359,39 +354,31 @@ impl Gen<'_> {
         }
     }
 
-    /// `class G<n><T, U> { g: T ... }`, or with `value`, `struct G<n><T, U> { g: T ... }`: fields
-    /// that name each parameter, and then others. A field of a class can be `mut`; one of a struct
-    /// never is. An assignment to a field of an instance obeys decision 4, as one to a field of a
-    /// declared class does: it never stores a class object.
-    fn generic_struct(&mut self, value: bool) {
+    /// `struct G<n><T, U> { g: T ... }`: fields that name each parameter, and then others.
+    fn generic_struct(&mut self) {
         let id = self.scope.generics.len();
         let params = 1 + self.pick(2);
         let enums = self.all_generic_enums();
         let types = self.gfields(params, &enums, MAX_FIELDS);
         let mut fields = Vec::new();
         for ty in types {
-            let mutable = !value && self.pick(2) == 1;
             let name = self.scope.fresh("g");
-            fields.push(GField { name, ty, mutable });
+            fields.push(GField { name, ty });
         }
-        let keyword = if value { "struct" } else { "class" };
-        self.w.text(&format!("{keyword} G{id}"));
+        self.w.text(&format!("struct G{id}"));
         self.tparams(params, id);
         self.w.text(" ");
         self.w.open();
-        for GField { name, ty, mutable } in &fields {
+        for GField { name, ty, .. } in &fields {
             self.w.line();
-            let keyword = if *mutable { "mut " } else { "" };
-            self.w.text(&format!("{keyword}{name}: {ty}"));
+            self.w.text(&format!("{name}: {ty}"));
         }
         self.w.close();
         self.w.line();
-        let body = if value {
-            Body::Struct(fields)
-        } else {
-            Body::Class(fields)
-        };
-        self.scope.generics.push(Generic { params, body });
+        self.scope.generics.push(Generic {
+            params,
+            body: Body::Struct(fields),
+        });
     }
 
     /// Every generic enum declared so far.
@@ -627,31 +614,6 @@ impl Gen<'_> {
             (generic.params, generic.body.clone())
         };
         let ty = match body {
-            Body::Class(fields) => {
-                let inferable = GTy::name_all(fields.iter().map(|f| &f.ty), params);
-                let mut made = Vec::new();
-                let mut size = 1;
-                for field in &fields {
-                    let ty = self.lower(&field.ty, args);
-                    let cap = self.size_for(&ty, &[GCAP]);
-                    size += cap;
-                    made.push(Field {
-                        name: field.name.clone(),
-                        ty,
-                        mutable: field.mutable,
-                        cap,
-                    });
-                }
-                let id = self.scope.classes.len();
-                let applied = Some(Rc::clone(&key));
-                self.scope.classes.push(Class {
-                    fields: made,
-                    size,
-                    applied: applied.clone(),
-                    inferable,
-                });
-                Ty::Class { id, size, applied }
-            }
             Body::Struct(fields) => {
                 let inferable = GTy::name_all(fields.iter().map(|f| &f.ty), params);
                 let mut made = Vec::new();
@@ -663,11 +625,9 @@ impl Gen<'_> {
                     made.push(Field {
                         name: field.name.clone(),
                         ty,
-                        mutable: false,
                         cap,
                     });
                 }
-                let has_class = made.iter().any(|f| self.scope.contains_class(&f.ty));
                 let id = self.scope.structs.len();
                 let applied = Some(Rc::clone(&key));
                 self.scope.note_struct(&generic_name(generic), &made);
@@ -676,7 +636,6 @@ impl Gen<'_> {
                     size,
                     applied: applied.clone(),
                     inferable,
-                    has_class,
                     cycle: None,
                 });
                 Ty::Struct { id, size, applied }
@@ -685,12 +644,10 @@ impl Gen<'_> {
                 let first = self.instance_variant(&variants[0], args, params);
                 let least = 1 + first.fields.iter().map(Ty::floor).sum::<u64>();
                 let id = self.scope.enums.len();
-                let has_class = args.iter().any(|arg| self.scope.contains_class(arg));
                 let applied = Some(Rc::clone(&key));
                 self.scope.enums.push(Enum {
                     variants: vec![first],
                     least,
-                    has_class,
                     applied: applied.clone(),
                 });
                 let ty = Ty::Enum { id, least, applied };
@@ -927,7 +884,7 @@ impl Gen<'_> {
         );
         let mut parts = Vec::new();
         let (variant, inferable) = match &generic.body {
-            Body::Class(fields) | Body::Struct(fields) => {
+            Body::Struct(fields) => {
                 for field in fields {
                     let part = self.solve(&field.ty.subst(args), env, nesting + 1)?;
                     parts.push((Some(field.name.as_str()), part));
@@ -1179,7 +1136,7 @@ impl Gen<'_> {
         }
         self.w.text(")");
         let size = match ty {
-            Ty::Class { .. } | Ty::Struct { .. } => ty.floor(),
+            Ty::Struct { .. } => ty.floor(),
             _ => (parts.iter().map(|p| p.size).sum::<u64>() + func.extra).min(max),
         };
         Info::of(&parts, size, false)
@@ -1278,7 +1235,7 @@ impl Gen<'_> {
         self.w.text(")");
         let ret = self.lower(&func.ret, &targs);
         let size = match ret {
-            Ty::Class { .. } | Ty::Struct { .. } => ret.floor(),
+            Ty::Struct { .. } => ret.floor(),
             _ => (parts.iter().map(|p| p.size).sum::<u64>() + func.extra)
                 .min(open_ty.floor().max(super::MAX_SIZE)),
         };
@@ -1291,21 +1248,16 @@ impl Gen<'_> {
         !self.open_field_candidates().is_empty()
     }
 
-    fn open_field_candidates(&self) -> Vec<(usize, bool, usize)> {
+    fn open_field_candidates(&self) -> Vec<(usize, usize)> {
         let mut found = Vec::new();
         for (g, generic) in self.scope.generics.iter().enumerate() {
             if generic.params != 1 {
                 continue;
             }
-            let (is_class, fields) = match &generic.body {
-                Body::Class(fields) => (true, fields),
-                Body::Struct(fields) => (false, fields),
-                Body::Enum(_) => continue,
+            let Body::Struct(fields) = &generic.body else {
+                continue;
             };
             for (idx, field) in fields.iter().enumerate() {
-                if is_class && !field.mutable {
-                    continue;
-                }
                 let open_field = match &field.ty {
                     GTy::Param(0) => true,
                     GTy::Optional(inner) | GTy::Array(inner) => **inner == GTy::Param(0),
@@ -1316,37 +1268,22 @@ impl Gen<'_> {
                     .enumerate()
                     .all(|(j, f)| j == idx || matches!(f.ty, GTy::Plain(_)));
                 if open_field && rest_plain {
-                    found.push((g, is_class, idx));
+                    found.push((g, idx));
                 }
             }
         }
         found
     }
 
-    /// A type argument that holds no class object (decision 4).
-    fn class_free_type_arg(&mut self) -> Ty {
-        let mut pool: Vec<Ty> = Ty::VALUES.to_vec();
-        let declared = self.scope.types.iter().chain(&self.scope.generic_types);
-        pool.extend(
-            declared
-                .filter(|t| t.floor() <= ARG_FLOOR && !self.scope.contains_class(t))
-                .cloned(),
-        );
-        pool.extend(Ty::VALUES.iter().map(|t| Ty::Array(Box::new(t.clone()))));
-        pool[self.pick(pool.len())].clone()
-    }
-
-    /// Emits a `let` holding a generic class or struct with an open field value. It then writes
+    /// Emits a `let` holding a generic struct with an open field value. It then writes
     /// that field to settle the type parameter and reads it once.
     pub(crate) fn open_field_write_stmt(&mut self) {
         let candidates = self.open_field_candidates();
-        let (g_id, is_class, target_idx) = candidates[self.pick(candidates.len())];
-        let (fields, target_ty) = match &self.scope.generics[g_id].body {
-            Body::Class(fields) | Body::Struct(fields) => {
-                (fields.clone(), fields[target_idx].ty.clone())
-            }
-            Body::Enum(_) => unreachable!("open field candidate should be class or struct"),
+        let (g_id, target_idx) = candidates[self.pick(candidates.len())];
+        let Body::Struct(fields) = &self.scope.generics[g_id].body else {
+            unreachable!("open field candidate should be a struct");
         };
+        let (fields, target_ty) = (fields.clone(), fields[target_idx].ty.clone());
         let targ = match &target_ty {
             GTy::Param(0) => match self.pick(4) {
                 0 => Ty::Optional(Box::new(self.eq_type())),
@@ -1354,11 +1291,11 @@ impl Gen<'_> {
                 2 => Ty::Int(IntType::U8),
                 _ => Ty::Int(IntType::I64),
             },
-            _ => self.class_free_type_arg(),
+            _ => self.type_arg(),
         };
         let lowered_field = self.lower(&target_ty, std::slice::from_ref(&targ));
         let local = self.scope.local();
-        let kw = if is_class { "let " } else { "let mut " };
+        let kw = "let mut ";
         self.w.text(&format!("{kw}{local} = G{g_id}("));
         for (i, field) in fields.iter().enumerate() {
             if i > 0 {
@@ -1442,7 +1379,7 @@ impl Gen<'_> {
         let (g_id, v_param, p_idx, v_plain, c_idx) = candidates[self.pick(candidates.len())];
         let variants = match &self.scope.generics[g_id].body {
             Body::Enum(variants) => variants.clone(),
-            _ => unreachable!("open or-pattern candidate should be an enum"),
+            Body::Struct(_) => unreachable!("open or-pattern candidate should be an enum"),
         };
         let plain_var = &variants[v_plain];
         let param_var = &variants[v_param];

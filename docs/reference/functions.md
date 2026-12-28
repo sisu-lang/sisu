@@ -21,9 +21,9 @@ A call gives the arguments to the parameters in order ([Calls](expressions.md#ca
 
 ## Declarations
 
-A function declaration is `fn`, the name, the parameters in parentheses, an optional return type after `->`, and the body. A function is declared at the top level. A function, or a method of a struct or an enum, can carry [attributes](attributes.md), such as `@inline`, `@noinline`, `@deprecated` or `@test`. A class and its members take no attribute.
+A function declaration is `fn`, the name, the parameters in parentheses, an optional return type after `->`, and the body. A function is declared at the top level. A function, or a method of a struct or an enum, can carry [attributes](attributes.md), such as `@inline`, `@noinline`, `@deprecated` or `@test`.
 
-A function in the body of a class, a struct or an enum is a method ([Classes](classes.md#methods)). This page shows functions without type parameters. A generic function also has type parameters after its name ([Generics](generics.md#type-parameters)).
+A function in the body of a struct or an enum is a method ([Structs](structs.md#methods)). This page shows functions without type parameters. A generic function also has type parameters after its name ([Generics](generics.md#type-parameters)).
 
 ```sisu
 fn main() {
@@ -37,11 +37,11 @@ fn double(n: i64) -> i64 {
 
 **Names**
 
-- Functions, classes, enums and constants share one set of names. Each name is declared once. [E0034](../diagnostics/E0034.md)
+- Functions, structs, enums and constants share one set of names. Each name is declared once. [E0034](../diagnostics/E0034.md)
 - A function cannot take the name of a built-in type, such as `i64`, or `Option`, `Result`, `Some`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
 - A function cannot take the name `print`, `eprint`, `panic`, `read_line`, `dbg`, `exchange` or `assert` ([Input and output](io.md), [Testing and verification](testing.md)). The section [Files](errors.md#files) is in development, and it changes this rule. [E0034](../diagnostics/E0034.md)
 - A function cannot be named `_`. [E0080](../diagnostics/E0080.md)
-- A binding or a parameter can take the name of a function or a class. A call still finds the function or the class, because a binding is never called ([Shadowing](statements.md#shadowing)).
+- A binding or a parameter can take the name of a function or a struct. A call still finds the function or the struct, because a binding is never called ([Shadowing](statements.md#shadowing)).
 
 **Where a function goes**
 
@@ -165,12 +165,12 @@ In the body, a `mut` parameter is a variable. The body can read it, assign it, w
 The place of a `mut` argument can be any of these:
 
 - a `let mut` variable, or a `mut` parameter
-- a `mut` field of an object, such as `b.cells`
+- a field of a `let mut` struct, such as `b.cells`
 - an element of a place, such as `grid[i]` or `b.rows[i][j]`
 
 ```sisu
-class Board {
-    mut cells: [i64]
+struct Board {
+    cells: [i64]
 }
 
 fn set(mut cells: [i64], i: i64) {
@@ -178,7 +178,7 @@ fn set(mut cells: [i64], i: i64) {
 }
 
 fn main() {
-    let b = Board(cells: [1, 2])
+    let mut b = Board(cells: [1, 2])
     set(mut b.cells, 1)
     print(b.cells)               // [1, 9]
     let mut grid = [[1], [2]]
@@ -196,7 +196,7 @@ fn main() {
 
 **What the place can be**
 
-- The argument must be a place that an assignment can write. A `let` binding, a field without `mut`, a call, a literal and a range index are not places. [E0169](../diagnostics/E0169.md)
+- The argument must be a place that an assignment can write. A `let` binding, a field of a `let`, a call, a literal and a range index are not places. [E0169](../diagnostics/E0169.md)
 - The place must have exactly the type of the parameter, and no conversion applies. An `i64` place is not an `i64?`, because the function could store `None` in it. [E0170](../diagnostics/E0170.md)
 - A path through `?.`, such as `b?.cells`, reads as an optional and writes as the type of the field. No parameter type fits both, so it is an error too. [E0170](../diagnostics/E0170.md)
 
@@ -206,14 +206,14 @@ fn main() {
 - The compiler sees one place when the variable and the fields are the same.
 - Two indexes are the same when they are the same literal or constant, or the same `let` binding or plain parameter.
 - An index that is a `let mut` variable is never an error, because another argument can change it. `swap(mut xs[i], mut xs[j])` is valid, because `i` and `j` can differ.
-- When two places are one at run time, the call is valid, and the last store-back wins. This happens when two references name one object (`mut a.cells, mut b.cells` where `a` and `b` are the same object), and when two indexes are equal.
+- When two places are one at run time, such as when two indexes are equal, the call is valid and the last store-back wins.
 
 **Methods, interfaces and warnings**
 
 - A method can have `mut` parameters.
-- `self` of a class is never `mut`: a method changes the `mut` fields of its receiver through `self`. [E0018](../diagnostics/E0018.md) A method of a struct or an enum can take `mut self` ([Structs](structs.md#mut-self)).
+- A method of a struct or an enum can take `mut self` ([Structs](structs.md#mut-self)).
 - A generic function can have `mut` parameters, and so can an interface requirement.
-- A class that conforms to the interface must write `mut` in the same places. [E0152](../diagnostics/E0152.md)
+- A struct or an enum that conforms to the interface must write `mut` in the same places. [E0152](../diagnostics/E0152.md)
 - A `mut` parameter that the function never changes builds with a warning, because its `mut` changes nothing for the caller. [W0002](../diagnostics/W0002.md)
 
 ```sisu
@@ -232,12 +232,12 @@ fn main() {
 
 A call with `mut` arguments runs in this order:
 
-1. It calculates the arguments from left to right. For a `mut` argument, it calculates the root of the place when the root is not a binding, such as `mk()` in `mut mk().cells`. It also calculates each index along the place, once, and keeps the values. It reads no object and no element of the place yet.
-2. It copies in each `mut` argument, in order. It follows the place from its root, reads each object along it, keeps each of these objects until the store-back, and reads the value of the place. An index that is out of range stops the program with a panic, as `xs[i]` does.
+1. It calculates the arguments from left to right. For a `mut` argument, it calculates each index along the place, once, and keeps the values. It reads no element of the place yet.
+2. It moves or copies in each `mut` argument, in order. It follows the place from its root and reads the value of the place. An index that is out of range stops the program with a panic, as `xs[i]` does. The compiler takes the value out with no copy when the place starts at a local root. Its steps can be struct fields, array elements and boxes. A root's `mut` arguments also copy in when another one on that root is uncounted (such as `i64`). When two `mut` arguments on one root can name the same element, the call tests their indexes at run time. If any tested pair matches, all `mut` arguments of the call copy in. More than 6 `mut` arguments on one root also copy in.
 3. It runs the function. Code that reads the place during the call sees the value from step 2.
-4. It stores back the last value of each `mut` parameter, in order. Each store-back writes the value into the place, on the objects that step 2 kept, with the indexes from step 1. It runs on each way out of the function, `return` included. When two places are one, the last store-back wins.
+4. It stores back the last value of each `mut` parameter, in order. Each store-back writes the value into the place with the indexes from step 1. It runs on each way out of the function, `return` included. When two places are one, the last store-back wins.
 
-So the other arguments run before the copy-in, and a call in one of them can change the place. The copy-in then reads the objects that these calls left: when one of them replaces an object along the place, the function gets the value from the new object.
+So the other arguments run before the copy-in, and a call in one of them can change the place.
 
 ```sisu
 fn g(mut xs: [i64]) -> i64 {
@@ -256,55 +256,17 @@ fn main() {
 }
 ```
 
-A class object is shared. A write by other code during the call to the place that a `mut` argument names is lost: the store-back replaces it.
-
-```sisu
-class Board {
-    mut cells: [i64]
-}
-
-fn grow(mut cells: [i64], b: Board) {
-    b.cells = [9]
-    cells[0] = 1
-}
-
-fn main() {
-    let b = Board(cells: [0, 0])
-    grow(mut b.cells, b)
-    print(b.cells)               // [1, 0]
-}
-```
-
-When the function removes the element that the place names, the store-back has no element to write. It drops the value, and the program goes on.
-
-```sisu
-class Board {
-    mut cells: [i64]
-}
-
-fn set(mut n: i64, b: Board) {
-    b.cells = []
-    n = 9
-}
-
-fn main() {
-    let b = Board(cells: [0])
-    set(mut b.cells[0], b)
-    print(b.cells)               // []
-}
-```
-
 ### exchange
 
 `exchange(mut place, with)` stores `with` in the place, and gives the value that the place held. It is a function of the prelude, so a program cannot declare a top-level item with its name ([E0034](../diagnostics/E0034.md)).
 
 ```sisu
-class Board {
-    mut cells: [i64]
+struct Board {
+    cells: [i64]
 }
 
 fn main() {
-    let b = Board(cells: [1])
+    let mut b = Board(cells: [1])
     let old = exchange(mut b.cells, [])
     print(old)                   // [1]
     print(b.cells)               // []

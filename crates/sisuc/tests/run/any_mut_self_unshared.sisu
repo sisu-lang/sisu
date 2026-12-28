@@ -1,0 +1,55 @@
+fn iterations() -> i64 { 1000 }
+
+// o2-indirect-calls: run 1
+interface Boxed {
+    fn write(mut self, i: i64, depth: i64)
+    fn first(self) -> i64
+}
+
+struct Big: Boxed {
+    xs: [i64]
+    fn write(mut self, i: i64, depth: i64) {
+        if depth > 0 {
+            self.write(i, depth - 1)
+        }
+        self.xs[0] = i
+    }
+    fn first(self) -> i64 {
+        self.xs[0]
+    }
+}
+
+struct Small: Boxed {
+    v: i64
+    fn write(mut self, i: i64, depth: i64) {
+        self.v = i + depth
+    }
+    fn first(self) -> i64 {
+        self.v
+    }
+}
+
+fn run(mut a: any Boxed, n: i64, depth: i64) {
+    if depth > 0 {
+        run(mut a, n, depth - 1)
+    }
+    for i in 0..n {
+        a.write(i, i % 2 + 1)
+    }
+}
+
+fn main() {
+    let n = iterations()
+    let depth = (read_line() ?? "").len()
+    let mut a: any Boxed = if depth > 5 {
+        Small(v: 0)
+    } else {
+        Big(xs: [0; 100])
+    }
+    run(mut a, n, depth)
+    print(a.first()) // 999
+}
+
+// GIVEN `Big` with an array of 100 elements inside `any Boxed`, and a loop of `iterations()` calls
+// WHEN each call recursively writes `self.xs[0] = i`, and the allocations of k = 1000 and k = 0 are compared
+// THEN the difference is 0: an unshared box is mutated in place with no copy

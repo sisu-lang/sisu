@@ -404,14 +404,8 @@ fn field_count(path: &str) -> usize {
         .unwrap_or_else(|| panic!("{} should define struct `{name}`", file.display()))
 }
 
-/// GIVEN each row of docs/register.md that says a struct holds "in N fields"
-/// WHEN the struct that its Where cell names is read with `syn`
-/// THEN the struct has N fields, so a new field updates the row in the same change
-#[test]
-fn register_field_counts_should_match_their_structs() {
-    let register = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/register.md");
-    let text = fs::read_to_string(&register).expect("docs/register.md should be readable");
-    let mut rows = 0;
+/// Checks each row of `text` that says a struct holds "in N fields" against `count_of`.
+fn check_register_field_counts_with(text: &str, count_of: impl Fn(&str) -> usize) -> Vec<String> {
     let mut wrong = Vec::new();
     for line in text.lines().filter(|line| line.starts_with('|')) {
         let Some((_, after)) = line.split_once(" in ") else {
@@ -425,23 +419,52 @@ fn register_field_counts_should_match_their_structs() {
         };
         let place = line.split('|').nth(2).unwrap_or_default().trim();
         let path = place.trim_matches('`');
-        rows += 1;
-        let found = field_count(path);
+        let found = count_of(path);
         if found != count {
             wrong.push(format!(
                 "`{path}`: the row says {count}, the struct has {found}"
             ));
         }
     }
-    assert!(
-        rows > 0,
-        "docs/register.md should have a row with \"in N fields\""
-    );
+    wrong
+}
+
+/// GIVEN each row of docs/register.md that says a struct holds "in N fields"
+/// WHEN the struct that its Where cell names is read with `syn`
+/// THEN the struct has N fields, so a new field updates the row in the same change
+#[test]
+fn register_field_counts_should_match_their_structs() {
+    let register = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/register.md");
+    let text = fs::read_to_string(&register).expect("docs/register.md should be readable");
+    let wrong = check_register_field_counts_with(&text, field_count);
     assert!(
         wrong.is_empty(),
         "correct the field count in docs/register.md:\n{}",
         wrong.join("\n")
     );
+}
+
+/// GIVEN a synthetic register table with one matching count, one wrong count, and a
+/// `check::Body` row
+/// WHEN `check_register_field_counts_with` runs with a stub counter and with `field_count`
+/// THEN it reports only the mismatched row and resolves `check::Body` through `field_count`
+#[test]
+fn register_field_counts_should_report_mismatched_struct_counts() {
+    let text = "| `Foo` holds, in 4 fields, matching count | `mod::Foo` | Never |\n\
+                | `Bar` holds, in 999 fields, wrong count | `mod::Bar` | Never |\n";
+    let wrong = check_register_field_counts_with(text, |path| match path {
+        "mod::Foo" => 4,
+        "mod::Bar" => 7,
+        other => panic!("unexpected struct path `{other}`"),
+    });
+    assert_eq!(wrong.len(), 1);
+    assert!(wrong[0].contains("`mod::Bar`") && wrong[0].contains("999") && wrong[0].contains('7'));
+    let live = check_register_field_counts_with(
+        "| `Body` holds, in 0 fields | `check::Body` | Never |\n",
+        field_count,
+    );
+    assert_eq!(live.len(), 1);
+    assert!(live[0].contains("`check::Body`"));
 }
 
 /// Each package that `cargo tree` reaches through normal dependencies with `args`, on each target
@@ -2724,11 +2747,9 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/member.rs", "Checker::field_is_array", 1),
     ("check/member.rs", "Checker::find_field", 1),
     ("check/member.rs", "Checker::missing_method", 1),
-    ("check/mod.rs", "Checker::never_constructed", 2),
     ("check/mod.rs", "Checker::owner_bounds", 1),
     ("check/mod.rs", "as_optional", 1),
     ("check/mod.rs", "payload", 1),
-    ("check/operator.rs", "Checker::extra_layers", 1),
     ("check/optional.rs", "Checker::some_of", 1),
     ("check/optional.rs", "some_shape", 1),
     ("check/pattern.rs", "Checker::name_pattern", 1),
@@ -2736,15 +2757,10 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/pattern.rs", "literal_fits", 1),
     ("check/pattern.rs", "variant_inside", 1),
     ("check/place.rs", "Checker::chain_mut_self_call", 1),
-    ("check/place.rs", "Checker::field_place", 1),
-    ("check/place.rs", "Checker::optional_array_target", 1),
     ("check/place.rs", "Checker::place", 1),
-    ("check/place.rs", "Checker::push", 1),
     ("check/place.rs", "Checker::receiver_writes", 1),
-    ("check/place.rs", "Checker::replaceable", 2),
     ("check/place.rs", "Checker::struct_place", 1),
-    ("check/place.rs", "Checker::struct_walk", 2),
-    ("check/place.rs", "has_optional_layer", 1),
+    ("check/place.rs", "Checker::struct_walk", 1),
     ("check/range.rs", "Checker::cannot_slice", 1),
     ("check/range.rs", "Checker::range_write", 1),
     ("check/string.rs", "Checker::precision_help", 1),
@@ -2759,13 +2775,11 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("codegen/enums.rs", "Codegen::store_boxed", 1),
     ("codegen/enums.rs", "nested", 1),
     ("codegen/layout.rs", "Codegen::find_niche", 1),
-    ("codegen/mod.rs", "Codegen::object", 1),
     ("codegen/rc.rs", "Codegen::count_counted", 1),
     ("codegen/rc.rs", "Codegen::equal", 1),
     ("codegen/rc.rs", "Codegen::reflexive", 1),
     ("codegen/rc.rs", "array_layers", 1),
     ("codegen/rc.rs", "counted_core", 1),
-    ("codegen/rc.rs", "held_class", 1),
     ("codegen/rc.rs", "reaching_unreflexive", 1),
     ("codegen/show.rs", "Codegen::define_show", 2),
     ("codegen/show.rs", "Codegen::interpolate_compound", 1),
@@ -2799,10 +2813,8 @@ const ALLOWED_TIR_EXPR_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/join.rs", "given", 1),
     ("check/join.rs", "nested_leaves", 1),
     ("check/join/join_report.rs", "Checker::unit_cause", 1),
-    ("check/mut_args.rs", "Checker::bind_base", 1),
     ("check/mut_args.rs", "Checker::hide", 1),
     ("check/mut_args.rs", "Checker::index_step", 1),
-    ("check/mut_args.rs", "Checker::read_key", 1),
     ("check/number.rs", "Checker::nan_comparison", 1),
     ("check/operator.rs", "Checker::integers", 1),
     ("check/place.rs", "Checker::read_pushed", 1),
@@ -2810,13 +2822,10 @@ const ALLOWED_TIR_EXPR_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/place.rs", "is_path", 1),
     ("check/place.rs", "same_index", 1),
     ("check/place.rs", "same_place", 1),
-    ("check/place.rs", "same_read", 1),
     ("check/place.rs", "spilled_index", 1),
     ("check/place.rs", "try_unread", 1),
     ("check/stmt.rs", "Checker::collect", 1),
-    ("check/stmt.rs", "Checker::fixed_place", 1),
     ("check/stmt.rs", "Checker::read_locals", 1),
-    ("check/stmt.rs", "reread", 1),
     ("mir/lower.rs", "Lowering::path", 1),
     ("mir/lower/pattern.rs", "Lowering::borrowed_place", 1),
     ("mono.rs", "Mono::expr_kind", 1),

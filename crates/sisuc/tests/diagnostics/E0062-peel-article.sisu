@@ -9,7 +9,7 @@ struct Box {
     v: i64
 }
 
-class User {
+struct User {
     v: i64
 }
 

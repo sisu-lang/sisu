@@ -9,7 +9,7 @@ interface Base {
 
 interface Holder: Base {}
 
-class Done {
+struct Done {
     n: i64
 }
 
@@ -19,7 +19,7 @@ extend Done: Base {
 
 extend Done: Holder {}
 
-class Start {}
+struct Start {}
 
 extend Start: Base {
     type B = W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<Done>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
@@ -27,7 +27,7 @@ extend Start: Base {
 
 extend Start: Holder {}
 
-class W<T> {
+struct W<T> {
     inner: T
 }
 

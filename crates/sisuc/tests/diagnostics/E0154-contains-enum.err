@@ -1,10 +1,8 @@
 error[E0154]: `Pick` does not conform to `Eq`
-  --> E0154-contains-enum.sisu:10:11
+  --> E0154-contains-enum.sisu:15:11
    |
-10 |     print(picks.contains(Pick.Second))
-   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `Pick: Eq`, and `Node` does not conform to `Eq`
-   |
-   = help: make `Node` conform to `Eq`
+15 |     print(picks.contains(Pick.Second))
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `contains` needs `Pick: Eq`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0154

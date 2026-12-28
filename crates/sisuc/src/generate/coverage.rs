@@ -15,7 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::item::{MAX_ALIASES, MAX_INTERFACES, MAX_KNOWN, MAX_REQUIREMENTS, MOST};
 use super::scope::{
-    Adds, Applied, Class, Const, Enum, Field, Func, MAX_MUT_LEN, Nodes, RESULT, Scope, Ty, Var,
+    Adds, Applied, Const, Enum, Field, Func, MAX_MUT_LEN, Nodes, RESULT, Scope, Struct, Ty, Var,
     Variant,
 };
 use super::stmt::MAX_BLOCKS;
@@ -25,8 +25,8 @@ use super::{
     generate,
 };
 use crate::check::{self, prelude_function_names};
-use crate::codegen::{CLASS_DRAINS, LEN_WORDS, OptLevel, compile, target_machine};
-use crate::conformance::{RESOLVE_ALL_CALLS, holds_class};
+use crate::codegen::{LEN_WORDS, OptLevel, compile, target_machine};
+use crate::conformance::RESOLVE_ALL_CALLS;
 use crate::diagnostic::Severity;
 use crate::front_end::{PRELUDE_SOURCE, front_end, prelude_program};
 use crate::lang::STRING_CHAIN_LINKS;
@@ -49,11 +49,15 @@ const SEED_LEN: usize = 4_096;
 /// What no generated program holds, and why.
 const EXCLUDED: &[(&str, &str)] = &[
     (
-        "ast::BrokenKind::Function",
-        "only an item with a syntax error is broken",
+        "tir::ChildMut::Expr",
+        "a private traversal mode of `tir::Expr::each_child_with_mut`",
     ),
     (
-        "ast::BrokenKind::Class",
+        "tir::ChildMut::Stmt",
+        "a private traversal mode of `tir::Expr::each_child_with_mut`",
+    ),
+    (
+        "ast::BrokenKind::Function",
         "only an item with a syntax error is broken",
     ),
     (
@@ -135,6 +139,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "only a format spec with an error sets it",
     ),
     (
+        "ast::FieldDecl.mutable = true",
+        "struct fields cannot be declared mut after class removal",
+    ),
+    (
         "types::Step::Type",
         "a private worklist item of `types::write_steps`, which is no type",
     ),
@@ -149,10 +157,6 @@ const EXCLUDED: &[(&str, &str)] = &[
     (
         "types::Step::Assoc",
         "a private worklist item of `types::write_steps`, which is no type",
-    ),
-    (
-        "types::Head::Class",
-        "the key by which `types::write_type` asks for a name, which is no type",
     ),
     (
         "types::Head::Struct",
@@ -204,6 +208,127 @@ const RECEIVERS: &[(&str, &[&str])] = &[
 /// How many lengths of an array the walk tries a generated range on.
 const SAMPLE_LENS: usize = 12;
 
+/// Whether `function` copies an `any` local and calls a `mut self` `DynCall` on either local.
+/// Rejects pairs overwritten before the call or whose sibling is not read afterward.
+fn has_shared_any_mut_call(function: &tir::Function) -> bool {
+    let mut copies = Vec::new();
+    let mut calls = Vec::new();
+    let mut assigned: FxHashMap<tir::LocalId, Vec<usize>> = FxHashMap::default();
+    let mut last_read = FxHashMap::default();
+    for (i, stmt) in function.body.stmts.iter().enumerate() {
+        if let tir::Stmt::Let { local, init } = stmt
+            && let tir::ExprKind::Local(src) = init.kind
+            && matches!(function.locals[src.0].ty.kind(), TypeKind::Any(..))
+        {
+            copies.push((i, *local, src));
+        }
+        if let tir::Stmt::Assign {
+            place: tir::Place::Local(id),
+            ..
+        } = stmt
+        {
+            assigned.entry(*id).or_default().push(i);
+        }
+        if let tir::Stmt::Expr(expr) | tir::Stmt::Let { init: expr, .. } = stmt
+            && let tir::ExprKind::MutCall { call, muts, .. } = &expr.kind
+            && matches!(
+                &call.kind,
+                tir::ExprKind::DynCall { modes: flags, .. }
+                    if flags.first() == Some(&tir::DynArgMode::Mut)
+            )
+            && let Some(part) = muts.first()
+            && let tir::ExprKind::Local(target) = part.read.kind
+            && function.locals[target.0].mutable
+        {
+            calls.push((i, target));
+        }
+        stmt.visit_nodes(&mut |node| {
+            if let tir::Node::Expr(expr) = node
+                && let tir::ExprKind::Local(id) = expr.kind
+            {
+                last_read.insert(id, i);
+            }
+        });
+    }
+    if let Some(tail) = &function.body.value {
+        let tail_i = function.body.stmts.len();
+        tail.visit_nodes(&mut |node| {
+            if let tir::Node::Expr(expr) = node
+                && let tir::ExprKind::Local(id) = expr.kind
+            {
+                last_read.insert(id, tail_i);
+            }
+        });
+    }
+    let overwritten = |id: tir::LocalId, from: usize, to: usize| {
+        assigned
+            .get(&id)
+            .is_some_and(|steps| steps.iter().any(|&at| (from..to).contains(&at)))
+    };
+    calls.iter().any(|&(call_i, target)| {
+        copies.iter().any(|&(copy_i, dst, src)| {
+            let sibling = if dst == target {
+                src
+            } else if src == target {
+                dst
+            } else {
+                return false;
+            };
+            copy_i < call_i
+                && !overwritten(dst, copy_i, call_i)
+                && !overwritten(src, copy_i, call_i)
+                && last_read.get(&sibling).is_some_and(|&at| at > call_i)
+        })
+    })
+}
+
+/// Returns `(place_ty, has_some, touches_struct, crosses_boxed_some, is_boxed_field)` for `place`.
+fn safe_place_flags(
+    structs: &[tir::Struct],
+    locals: &[tir::Local],
+    place: &tir::Place,
+) -> Option<(Type, bool, bool, bool, bool)> {
+    match place {
+        tir::Place::Local(id) => Some((locals.get(id.0)?.ty, false, false, false, false)),
+        tir::Place::Index { base, .. } => {
+            let (ty, has_some, is_struct, boxed_some, _) = safe_place_flags(structs, locals, base)?;
+            let TypeKind::Array(elem) = ty.kind() else {
+                return None;
+            };
+            Some((elem, has_some, is_struct, boxed_some, false))
+        }
+        tir::Place::StructField { base, index } => {
+            let (ty, has_some, _, boxed_some, _) = safe_place_flags(structs, locals, base)?;
+            let TypeKind::Struct(id, args) = ty.kind() else {
+                return None;
+            };
+            let field = structs.get(id.0)?.fields.get(*index)?;
+            Some((
+                field.ty.subst(args.get()),
+                has_some,
+                true,
+                boxed_some,
+                field.boxed,
+            ))
+        }
+        tir::Place::Some(base) => {
+            let (ty, _, is_struct, boxed_some, is_boxed_field) =
+                safe_place_flags(structs, locals, base)?;
+            let TypeKind::Optional(inner) = ty.kind() else {
+                return None;
+            };
+            let inner_struct = matches!(inner.kind(), TypeKind::Struct(..));
+            Some((
+                inner,
+                true,
+                is_struct || inner_struct,
+                boxed_some || is_boxed_field,
+                false,
+            ))
+        }
+    }
+}
+
 /// The value of the `i64` expression `e` when the array it reads has `len` elements: an integer
 /// literal, a local that `offsets` holds, `xs.len()`, and `+`, `-` and `%` of these. `None` for
 /// any other expression, and for a division by zero.
@@ -237,9 +362,6 @@ fn bound_value(e: &ast::Expr, len: usize, offsets: &FxHashMap<String, Vec<i128>>
     }
 }
 
-/// The key of a class that is compared with `is`, or against `None`: it has no `==`.
-const IDENTITY: &str = "reach: a class is compared with `is` or against `None`";
-
 /// What the code of the generated programs reaches between them, which no variant shows: without
 /// one, a capability of the generator is off.
 const REACH: &[&str] = &[
@@ -264,6 +386,8 @@ const REACH: &[&str] = &[
     "reach: a field of a struct is written at depth 3",
     "reach: a `mut` argument names an element of an array field",
     "reach: a `mut` argument names an element of an array field at depth 2",
+    "reach: a `mut` argument through a box",
+    "reach: a `mut` argument names an element of an element",
     "reach: a box of a struct holds a value",
     "reach: an index is meant to panic",
     "reach: an index reads a local",
@@ -271,7 +395,6 @@ const REACH: &[&str] = &[
     "reach: an index reads an array literal in bounds",
     "reach: a plain `=` to a local that is not an array",
     "reach: `==` or `!=` compares with `None`",
-    IDENTITY,
     "reach: a `+=` adds chars to a string local",
     "reach: a compound assignment targets a field",
     "reach: a variant is built with labeled fields",
@@ -295,8 +418,6 @@ const REACH: &[&str] = &[
     "reach: a generic function is called with inferred type arguments",
     "reach: a generic function calls a generic function",
     "reach: a generic function matches a generic enum",
-    "reach: a generic class is built with written type arguments",
-    "reach: a generic class is built with inferred type arguments",
     "reach: a generic variant is built with inferred type arguments",
     "reach: a generic type is a type argument",
     "reach: an optional is a type argument",
@@ -321,14 +442,12 @@ const REACH: &[&str] = &[
     "reach: an `Option`-shaped enum holds itself",
     "reach: an interface inherits another",
     "reach: an interface requirement names `Self`",
-    "reach: a class method names `Self`",
     "reach: an enum method names `Self`",
     "reach: a struct method names `Self`",
     "reach: a conformance is in a declaration list",
     "reach: a conformance is an `extend` block",
     "reach: a bound lists two interfaces with `&`",
     "reach: a call goes through an inherited bound",
-    "reach: a generic class has a bound",
     "reach: a generic `extend` block is called",
     "reach: a conditional conformance holds through a bound",
     "reach: an `extend` block extends one instantiation",
@@ -338,13 +457,11 @@ const REACH: &[&str] = &[
     "reach: an associated type has a bound",
     "reach: an associated type's choice is counted",
     "reach: a declaration names a generated conformance",
-    "reach: a class gets `Display` through a `to_string` method",
     "reach: a struct gets `Display` through a `to_string` method",
     "reach: a bound names a language interface",
     "reach: a bounded type parameter is named bare, then inside other types",
     "reach: an operator runs on a bounded type parameter",
     "reach: one function prints and compares a type parameter",
-    "reach: `is` runs on a type parameter",
     "reach: an operator calls a written `eq` or `less`",
     "reach: an `==` or `print` runs a written method inside a value",
     "reach: an `==` or `print` on a compound value runs no written method",
@@ -355,7 +472,6 @@ const REACH: &[&str] = &[
     "reach: a `#` part of a compound type keeps its row",
     "reach: a `#` part is an array",
     "reach: a `#` part is an enum value",
-    "reach: a `#` part is a class object",
     "reach: a `#` part holds an optional",
     "reach: `to_string` runs on a generated `Display`",
     "reach: a top-level optional is printed",
@@ -363,12 +479,10 @@ const REACH: &[&str] = &[
     "reach: an optional is printed through `.to_string()`",
     "reach: `dbg` may run a written `to_string`",
     "reach: `dbg` writes a value that runs no written method",
-    "reach: `dbg` shows the fields of a class with no written `Display`",
     "reach: a `push` appends to an array",
     "reach: a range index of an array lowers to a slice",
     "reach: an array or a string placed in another value lowers to a trim",
     "reach: a range is in bounds",
-    "reach: `?.push` follows a field",
     "reach: `?.push` follows an index",
     "reach: an assignment goes through `?.`",
     "reach: a `mut self` method on a struct",
@@ -377,6 +491,23 @@ const REACH: &[&str] = &[
     "reach: a `mut self` requirement met by `mut self` and by plain `self`",
     "reach: a `mut self` call through a bound",
     "reach: a `mut self` call with a `mut` argument",
+    "reach: a `mut self` call through `any`",
+    "reach: a shared `any` value takes a `mut self` call",
+    "reach: a write through `?.` on a struct",
+    "reach: a write through `?.` on a boxed optional",
+    "reach: a compound write through `?.` on a struct",
+    "reach: a compound write through `?.` on a boxed optional",
+    "reach: a `mut self` call through `?.` on a struct",
+    "reach: a `mut self` call through `?.` on a boxed optional",
+    "reach: a `mut self` call through `?.` on `(any K)?`",
+    "reach: a move-only struct conforms to NoCopy",
+    "reach: a move expression moves a local and a field",
+    "reach: a move parameter and a move self method consume a value",
+    "reach: a move-only array uses pop and is_empty",
+    "reach: a move-only read binding uses if let, for, let else and match",
+    "reach: a move-only value swaps through exchange",
+    "reach: a move-only value crosses a dynamic call",
+    "reach: a move-only value moves inside a branch and reassigns in a loop",
 ];
 
 /// The keys that the forms of `Gen::gap_forms` mark. `Generated::plain` leaves the forms out, so
@@ -421,6 +552,7 @@ const GAP_RULES: &[&str] = &[
     WIDENS,
     CROSSES,
     "reach: two `mut` arguments have one root local",
+    "reach: two `mut` arguments on one array with run-time indexes",
     "reach: a `string` field appends to itself",
     "reach: a program gets W0006",
     "reach: a program gets W0007",
@@ -465,8 +597,6 @@ const GAP_POINTS: &[&str] = &[
     "make_check keeps a conformance",
     "make_check keeps an any",
     "make_check keeps an applied type",
-    "make_any on the right",
-    "make_any on the left",
     "a dbg in a generic function",
     "a dbg of an enum in a generic function",
     "an any conversion in a generic function",
@@ -570,7 +700,7 @@ fn whole_local(operand: &crate::mir::Operand) -> Option<crate::mir::LocalId> {
 fn is_compound(ty: Type) -> bool {
     matches!(
         ty.kind(),
-        TypeKind::Array(_) | TypeKind::Optional(_) | TypeKind::Enum(..) | TypeKind::Class(..)
+        TypeKind::Array(_) | TypeKind::Optional(_) | TypeKind::Enum(..)
     )
 }
 
@@ -979,6 +1109,9 @@ struct Walk {
     struct_links: Vec<Vec<usize>>,
     /// Field and element assignments of a value that may hold a class object (decision 4).
     heap_classes: Vec<String>,
+    /// Set inside the store-back of a no-argument `mut self` call on an `any` receiver. Holds that
+    /// receiver's type, so only its own store-back is skipped.
+    any_mut_back: Option<Type>,
     /// Where a `+=` on a name starts.
     adds: FxHashSet<usize>,
     /// Where the value of a plain `=` to a name starts.
@@ -1033,7 +1166,7 @@ struct Walk {
     function_names: Vec<String>,
     /// How many of the typed tree's functions are the source's: the prelude's follow them.
     user_funcs: usize,
-    class_names: Vec<String>,
+    struct_names: Vec<String>,
     enum_names: Vec<String>,
 }
 
@@ -1152,8 +1285,13 @@ impl Walk {
     /// compound value that may run a written method inside it, and one that cannot. The mir is
     /// that of the program `mono` instantiates, as lowering makes it: `build` sets the same flags
     /// and costs far more.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "marks every TIR variant discovered in built programs"
+    )]
     fn built(&mut self, program: tir::Program) {
-        let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
+        let mut program =
+            crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
         // `mono` makes the call through a table of a call on an `any` value.
         let mut exprs = Vec::new();
         for function in &program.functions {
@@ -1164,11 +1302,48 @@ impl Walk {
                 .any(|e| matches!(e.kind, tir::ExprKind::DynCall { .. }))
             {
                 self.mark("tir::ExprKind::DynCall");
-                break;
+            }
+            for e in &exprs {
+                if let tir::ExprKind::DynCall { modes, .. } = &e.kind {
+                    for mode in modes {
+                        match mode {
+                            tir::DynArgMode::Owned => self.mark("tir::DynArgMode::Owned"),
+                            tir::DynArgMode::MoveOnlyRead => {
+                                self.mark("tir::DynArgMode::MoveOnlyRead");
+                            }
+                            tir::DynArgMode::Mut => self.mark("tir::DynArgMode::Mut"),
+                        }
+                    }
+                }
+            }
+            if exprs.iter().any(|e| {
+                matches!(
+                    &e.kind,
+                    tir::ExprKind::DynCall { modes, .. }
+                        if modes.first() == Some(&tir::DynArgMode::Mut)
+                )
+            }) {
+                self.mark("reach: a `mut self` call through `any`");
+            }
+            if exprs.iter().any(|e| {
+                matches!(
+                    &e.kind,
+                    tir::ExprKind::DynCall { modes, .. }
+                        if modes.contains(&tir::DynArgMode::MoveOnlyRead)
+                )
+            }) {
+                self.mark("reach: a move-only value crosses a dynamic call");
+            }
+            if has_shared_any_mut_call(function) {
+                self.mark("reach: a shared `any` value takes a `mut self` call");
             }
         }
+        drop(exprs);
+        self.mark_move_only(&mut program);
+        for function in &mut program.functions {
+            self.mark_safe_chains(&program.structs, function);
+        }
         let mir = crate::mir::lowered(&program);
-        let mut held = FxHashMap::default();
         for function in &mir.functions {
             for block in &function.blocks {
                 for stmt in &block.stmts {
@@ -1198,25 +1373,12 @@ impl Walk {
                         crate::mir::Rvalue::Interpolate { parts, calls, .. } => {
                             (&parts[..], *calls, false)
                         }
-                        crate::mir::Rvalue::Dbg { calls, operand, .. } => {
+                        crate::mir::Rvalue::Dbg { calls, .. } => {
                             self.mark(if *calls {
                                 "reach: `dbg` may run a written `to_string`"
                             } else {
                                 "reach: `dbg` writes a value that runs no written method"
                             });
-                            let shown = whole_local(operand).is_some_and(|local| {
-                                holds_class(
-                                    (&program.conformances, program.lang.display),
-                                    (program.enums.as_slice(), program.structs.as_slice()),
-                                    function.locals[local.0].ty,
-                                    &mut held,
-                                )
-                            });
-                            if shown {
-                                self.mark(
-                                    "reach: `dbg` shows the fields of a class with no written `Display`",
-                                );
-                            }
                             continue;
                         }
                         _ => continue,
@@ -1260,8 +1422,7 @@ impl Walk {
             .iter()
             .filter_map(|item| match item {
                 ast::Item::Function(f) => Some(f.name.name.as_str().to_string()),
-                ast::Item::Class(_)
-                | ast::Item::Struct(_)
+                ast::Item::Struct(_)
                 | ast::Item::Enum(_)
                 | ast::Item::Const(_)
                 | ast::Item::Alias(_)
@@ -1271,8 +1432,7 @@ impl Walk {
             .collect();
         self.generic_funcs = generic_names(program, |item| match item {
             ast::Item::Function(f) => Some((&f.name, &f.type_params)),
-            ast::Item::Class(_)
-            | ast::Item::Struct(_)
+            ast::Item::Struct(_)
             | ast::Item::Enum(_)
             | ast::Item::Const(_)
             | ast::Item::Alias(_)
@@ -1280,7 +1440,6 @@ impl Walk {
             | ast::Item::Extend(_) => None,
         });
         self.generic_classes = generic_names(program, |item| match item {
-            ast::Item::Class(c) => Some((&c.name, &c.type_params)),
             ast::Item::Struct(s) => Some((&s.name, &s.type_params)),
             ast::Item::Function(_)
             | ast::Item::Enum(_)
@@ -1292,7 +1451,6 @@ impl Walk {
         self.generic_enums = generic_names(program, |item| match item {
             ast::Item::Enum(e) => Some((&e.name, &e.type_params)),
             ast::Item::Function(_)
-            | ast::Item::Class(_)
             | ast::Item::Struct(_)
             | ast::Item::Const(_)
             | ast::Item::Alias(_)
@@ -1313,7 +1471,6 @@ impl Walk {
                         .collect(),
                 )),
                 ast::Item::Function(_)
-                | ast::Item::Class(_)
                 | ast::Item::Struct(_)
                 | ast::Item::Const(_)
                 | ast::Item::Alias(_)
@@ -1335,7 +1492,6 @@ impl Walk {
         for broken in &program.broken {
             self.mark(match broken.kind {
                 ast::BrokenKind::Function => "ast::BrokenKind::Function",
-                ast::BrokenKind::Class => "ast::BrokenKind::Class",
                 ast::BrokenKind::Struct => "ast::BrokenKind::Struct",
                 ast::BrokenKind::Enum => "ast::BrokenKind::Enum",
                 ast::BrokenKind::Constant => "ast::BrokenKind::Constant",
@@ -1351,7 +1507,6 @@ impl Walk {
                     self.ast_function(f);
                     self.note_bounds(f);
                 }
-                ast::Item::Class(c) => self.ast_class(c),
                 ast::Item::Struct(s) => self.ast_struct(s),
                 ast::Item::Interface(interface) => self.ast_interface(interface),
                 ast::Item::Extend(extend) => self.ast_extend(extend),
@@ -1449,43 +1604,6 @@ impl Walk {
         self.owner_bounds.clear();
     }
 
-    /// Walks the bounds and members of `c`.
-    fn ast_class(&mut self, c: &ast::Class) {
-        self.mark("ast::Item::Class");
-        if c.type_params.iter().any(|p| !p.bounds.is_empty()) {
-            self.mark("reach: a generic class has a bound");
-        }
-        self.bounds(&c.type_params);
-        let methods: Vec<&str> = (c.members.iter())
-            .filter_map(|member| match member {
-                ast::Member::Method(f) => Some(f.name.name.as_str()),
-                ast::Member::Field(_) => None,
-            })
-            .collect();
-        self.listed(&c.conforms, &c.assoc, (&methods, false));
-        self.owner_bounds = written_bounds(&c.type_params);
-        for member in &c.members {
-            match member {
-                ast::Member::Field(field) => {
-                    self.mark("ast::Member::Field");
-                    self.mark(&format!("ast::FieldDecl.mutable = {}", field.mutable));
-                    self.type_expr(&field.ty);
-                }
-                ast::Member::Method(f) => {
-                    self.mark("ast::Member::Method");
-                    if f.name.name.as_str() == "to_string" {
-                        self.mark("reach: a class gets `Display` through a `to_string` method");
-                    }
-                    if names_self_in(f) {
-                        self.mark("reach: a class method names `Self`");
-                    }
-                    self.ast_function(f);
-                }
-            }
-        }
-        self.owner_bounds.clear();
-    }
-
     /// Walks the bounds and members of the struct `s`.
     fn ast_struct(&mut self, s: &ast::Struct) {
         self.mark("ast::Item::Struct");
@@ -1546,7 +1664,12 @@ impl Walk {
             }
             self.bounds(&requirement.type_params);
             for param in &requirement.params {
-                self.mark(&format!("ast::Param.mutable = {}", param.mutable));
+                self.mark(&format!("ast::Param.mutable = {}", param.mode.is_mut()));
+                self.mark(match param.mode {
+                    ast::ParamMode::Plain => "ast::ParamMode::Plain",
+                    ast::ParamMode::Mut => "ast::ParamMode::Mut",
+                    ast::ParamMode::Move => "ast::ParamMode::Move",
+                });
                 self.type_expr(&param.ty);
             }
             if let Some(ret) = &requirement.ret {
@@ -1648,12 +1771,17 @@ impl Walk {
         }
         self.params.clear();
         for param in &f.params {
-            self.mark(&format!("ast::Param.mutable = {}", param.mutable));
+            self.mark(&format!("ast::Param.mutable = {}", param.mode.is_mut()));
+            self.mark(match param.mode {
+                ast::ParamMode::Plain => "ast::ParamMode::Plain",
+                ast::ParamMode::Mut => "ast::ParamMode::Mut",
+                ast::ParamMode::Move => "ast::ParamMode::Move",
+            });
             self.type_expr(&param.ty);
             self.params.push(param.name.name.as_str().to_string());
             // A `mut` array holds at least what its caller's place holds, which the generator
             // tells (`Generated::mut_lens`).
-            if param.mutable
+            if param.mode.is_mut()
                 && let Some(&len) = self.mut_lens.get(param.name.name.as_str())
             {
                 self.lens
@@ -2160,7 +2288,9 @@ impl Walk {
         match source {
             ast::ForSource::Array(array) => {
                 self.mark("ast::ForSource::Array");
-                match array_len(array) {
+                let len = name(array)
+                    .map_or_else(|| array_len(array), |name| self.lens.get(name).copied());
+                match len {
                     Some(runs) if runs <= i128::from(MAX_BOUND) => {
                         if runs > 0 {
                             self.mark("reach: a `for` over an array runs its body");
@@ -2763,6 +2893,10 @@ impl Walk {
                 });
                 self.ast_expr(operand);
             }
+            ast::ExprKind::Move { operand, .. } => {
+                self.mark("ast::ExprKind::Move");
+                self.ast_expr(operand);
+            }
             ast::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.mark("ast::ExprKind::Binary");
                 self.binary_op(*op);
@@ -2877,8 +3011,10 @@ impl Walk {
                         if name(base).is_some_and(|local| self.dependent_open.contains(local)) => {}
                     // A place with a length guard: the index is a literal the guard keeps in
                     // bounds, or a remainder by the length itself.
-                    (None, at) if self.guards_index(base, at, index) => {
-                        self.mark("reach: a guard keeps an index of a field in bounds");
+                    (_, at) if self.guards_index(base, at, index) => {
+                        if len.is_none() {
+                            self.mark("reach: a guard keeps an index of a field in bounds");
+                        }
                     }
                     _ => self
                         .out_of_bounds
@@ -2890,11 +3026,6 @@ impl Walk {
             ast::ExprKind::Range(range) => {
                 self.mark("ast::ExprKind::Range");
                 self.ast_range(range);
-            }
-            ast::ExprKind::Is { lhs, rhs } => {
-                self.mark("ast::ExprKind::Is");
-                self.ast_expr(lhs);
-                self.ast_expr(rhs);
             }
             ast::ExprKind::If {
                 cond,
@@ -3111,7 +3242,7 @@ impl Walk {
         }
         self.interface_names = program.interfaces.iter().map(|i| i.name.clone()).collect();
         self.function_names = program.functions.iter().map(|f| f.name.clone()).collect();
-        self.class_names = program.classes.iter().map(|c| c.name.clone()).collect();
+        self.struct_names = program.structs.iter().map(|s| s.name.clone()).collect();
         self.enum_names = program.enums.iter().map(|e| e.name.clone()).collect();
         // A method of an `extend` block over a generic type is named for the type it extends,
         // `G0<T>.top`, and a method of a class for its class alone.
@@ -3142,12 +3273,11 @@ impl Walk {
                 self.picked.extend(blocks);
             }
             // A `string`, a class or an array is reference counted.
-            let counted = conformance.assoc.iter().flatten().any(|choice| {
-                matches!(
-                    choice.kind(),
-                    TypeKind::String | TypeKind::Class(..) | TypeKind::Array(_)
-                )
-            });
+            let counted = conformance
+                .assoc
+                .iter()
+                .flatten()
+                .any(|choice| matches!(choice.kind(), TypeKind::String | TypeKind::Array(_)));
             if counted {
                 self.mark("reach: an associated type's choice is counted");
             }
@@ -3218,7 +3348,7 @@ impl Walk {
         };
         types.iter().zip(bounds).any(|(ty, bounds)| {
             let name = match ty.kind() {
-                TypeKind::Class(id, _) => &self.class_names[id.0],
+                TypeKind::Struct(id, _) => &self.struct_names[id.0],
                 TypeKind::Enum(id, _) => &self.enum_names[id.0],
                 _ => return false,
             };
@@ -3247,11 +3377,7 @@ impl Walk {
         } else {
             matches!(
                 field.ty.kind(),
-                TypeKind::Char
-                    | TypeKind::Bool
-                    | TypeKind::String
-                    | TypeKind::Class(..)
-                    | TypeKind::Array(_)
+                TypeKind::Char | TypeKind::Bool | TypeKind::String | TypeKind::Array(_)
             )
         };
         if !empty.is_empty() || !niche {
@@ -3316,7 +3442,6 @@ impl Walk {
             TypeKind::String => ("types::TypeKind::String", None),
             TypeKind::Unit => ("types::TypeKind::Unit", None),
             TypeKind::Never => ("types::TypeKind::Never", None),
-            TypeKind::Class(..) => ("types::TypeKind::Class", None),
             TypeKind::Struct(..) => ("types::TypeKind::Struct", None),
             TypeKind::Enum(..) => ("types::TypeKind::Enum", None),
             TypeKind::Param(..) => ("types::TypeKind::Param", None),
@@ -3339,6 +3464,214 @@ impl Walk {
         self.mark(&format!("{variant} on {kind}"));
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "collects every move-only REACH flag in one pass over the program"
+    )]
+    fn mark_move_only(&mut self, program: &mut tir::Program) {
+        let has_no_copy = program.structs.iter().any(|s| s.move_only);
+        if has_no_copy {
+            self.mark("reach: a move-only struct conforms to NoCopy");
+        }
+        let mut moved_local = false;
+        let mut moved_field = false;
+        let mut has_move_param = false;
+        let mut has_move_self = false;
+        let mut has_pop = false;
+        let mut has_is_empty = false;
+        let mut has_if_let = false;
+        let mut has_for = false;
+        let mut has_let_else = false;
+        let mut has_match = false;
+        let mut has_exchange = false;
+        let mut branch_move = false;
+        let mut loop_move_reassign = false;
+
+        let structs = &program.structs;
+        let enums = &program.enums;
+        let funcs = &mut program.functions;
+        let func_names: Vec<String> = funcs.iter().map(|f| f.name.clone()).collect();
+        let is_mo =
+            |ty: Type| ty.is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only);
+        for func in funcs {
+            let skip_self = usize::from(func.owner.is_some());
+            if func.move_params.iter().skip(skip_self).any(|&m| m) {
+                has_move_param = true;
+            }
+            if func.owner.is_some() && func.is_move_param(0) {
+                has_move_self = true;
+            }
+            let mut exprs = Vec::new();
+            func.body.exprs(&mut exprs);
+            for expr in &exprs {
+                match &expr.kind {
+                    tir::ExprKind::Move { operand } => match operand.kind {
+                        tir::ExprKind::Local(_) => moved_local = true,
+                        tir::ExprKind::StructField { .. } => moved_field = true,
+                        _ => {}
+                    },
+                    tir::ExprKind::Pop { .. } if is_mo(expr.ty) => has_pop = true,
+                    tir::ExprKind::Equal {
+                        negated: false,
+                        lhs,
+                        rhs,
+                    } if matches!(rhs.kind, tir::ExprKind::Int(0))
+                        && matches!(&lhs.kind, tir::ExprKind::Len(arr) if is_mo(arr.ty)) =>
+                    {
+                        has_is_empty = true;
+                    }
+                    tir::ExprKind::MutCall { call, muts, .. } => {
+                        if let tir::ExprKind::Call { func: callee, .. } = &call.kind
+                            && func_names[callee.0].starts_with("exchange")
+                            && muts.first().is_some_and(|p| is_mo(p.read.ty))
+                        {
+                            has_exchange = true;
+                        }
+                    }
+                    tir::ExprKind::IfSome {
+                        scrutinee, origin, ..
+                    } if matches!(origin.as_ref(), tir::IfSomeOrigin::IfLet)
+                        && is_mo(scrutinee.ty) =>
+                    {
+                        has_if_let = true;
+                    }
+                    tir::ExprKind::Match { scrutinee, .. } if is_mo(scrutinee.ty) => {
+                        has_match = true;
+                    }
+                    tir::ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    } => {
+                        let mut sub = Vec::new();
+                        then_block.exprs(&mut sub);
+                        if let Some(eb) = else_block {
+                            eb.exprs(&mut sub);
+                        }
+                        if sub
+                            .iter()
+                            .any(|e| matches!(e.kind, tir::ExprKind::Move { .. }))
+                        {
+                            branch_move = true;
+                        }
+                    }
+                    tir::ExprKind::Loop { body, .. } => {
+                        let mut sub = Vec::new();
+                        body.exprs(&mut sub);
+                        let moved = sub
+                            .iter()
+                            .any(|e| matches!(e.kind, tir::ExprKind::Move { .. }));
+                        let reassigned = body.stmts.iter().any(
+                            |s| matches!(s, tir::Stmt::Assign { value, .. } if is_mo(value.ty)),
+                        );
+                        if moved && reassigned {
+                            loop_move_reassign = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            func.body.each_stmt_mut(&mut |stmt| match stmt {
+                tir::Stmt::ForArray { iterable, .. } if is_mo(iterable.ty) => has_for = true,
+                tir::Stmt::LetElse { scrutinee, .. } if is_mo(scrutinee.ty) => {
+                    has_let_else = true;
+                }
+                tir::Stmt::Let { .. }
+                | tir::Stmt::Assign { .. }
+                | tir::Stmt::Append { .. }
+                | tir::Stmt::Push { .. }
+                | tir::Stmt::Compound { .. }
+                | tir::Stmt::ForArray { .. }
+                | tir::Stmt::LetElse { .. }
+                | tir::Stmt::Expr(_) => {}
+            });
+        }
+        if moved_local && moved_field {
+            self.mark("reach: a move expression moves a local and a field");
+        }
+        if has_move_param && has_move_self {
+            self.mark("reach: a move parameter and a move self method consume a value");
+        }
+        if has_pop && has_is_empty {
+            self.mark("reach: a move-only array uses pop and is_empty");
+        }
+        if has_if_let && has_for && has_let_else && has_match {
+            self.mark("reach: a move-only read binding uses if let, for, let else and match");
+        }
+        if has_exchange {
+            self.mark("reach: a move-only value swaps through exchange");
+        }
+        if branch_move && loop_move_reassign {
+            self.mark("reach: a move-only value moves inside a branch and reassigns in a loop");
+        }
+    }
+
+    fn mark_safe_chains(&mut self, structs: &[tir::Struct], function: &mut tir::Function) {
+        let locals = &function.locals;
+        let mut exprs = Vec::new();
+        function.body.exprs(&mut exprs);
+        for expr in exprs {
+            if let tir::ExprKind::MutCall {
+                call,
+                safe: Some(safe),
+                ..
+            } = &expr.kind
+                && let Some((ty, true, is_struct, boxed_some, _)) =
+                    safe_place_flags(structs, locals, &safe.place)
+            {
+                if is_struct || matches!(ty.kind(), TypeKind::Struct(..)) {
+                    self.mark("reach: a `mut self` call through `?.` on a struct");
+                }
+                if boxed_some {
+                    self.mark("reach: a `mut self` call through `?.` on a boxed optional");
+                }
+                if matches!(
+                    &call.kind,
+                    tir::ExprKind::DynCall { modes, .. }
+                        if modes.first() == Some(&tir::DynArgMode::Mut)
+                ) {
+                    self.mark("reach: a `mut self` call through `?.` on `(any K)?`");
+                }
+            }
+        }
+        function.body.each_stmt_mut(&mut |stmt| match stmt {
+            tir::Stmt::Assign { place, .. } => {
+                if let Some((_, true, is_struct, boxed_some, _)) =
+                    safe_place_flags(structs, locals, place)
+                {
+                    if is_struct {
+                        self.mark("reach: a write through `?.` on a struct");
+                    }
+                    if boxed_some {
+                        self.mark("reach: a write through `?.` on a boxed optional");
+                    }
+                }
+            }
+            tir::Stmt::Compound { place, .. } => {
+                if let Some((_, true, is_struct, boxed_some, _)) =
+                    safe_place_flags(structs, locals, place)
+                {
+                    if is_struct {
+                        self.mark("reach: a compound write through `?.` on a struct");
+                    }
+                    if boxed_some {
+                        self.mark("reach: a compound write through `?.` on a boxed optional");
+                    }
+                }
+            }
+            tir::Stmt::Let { .. }
+            | tir::Stmt::Expr(_)
+            | tir::Stmt::Append { .. }
+            | tir::Stmt::Push { .. }
+            | tir::Stmt::LetElse { .. }
+            | tir::Stmt::ForArray { .. } => {}
+        });
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per `tir::Stmt` variant with reach marks"
+    )]
     fn tir_block(&mut self, block: &tir::Block) {
         self.ty(block.ty);
         for stmt in &block.stmts {
@@ -3347,9 +3680,10 @@ impl Walk {
                     self.mark("tir::Stmt::Let");
                     self.tir_expr(init, Parent::Other);
                 }
-                tir::Stmt::Assign { place, value } => {
+                tir::Stmt::Assign { place, value, .. } => {
                     self.mark("tir::Stmt::Assign");
-                    if !matches!(place, tir::Place::Local(_))
+                    if self.any_mut_back != Some(value.ty)
+                        && !matches!(place, tir::Place::Local(_))
                         && self.holds_class(value.ty, &mut Vec::new())
                     {
                         self.heap_classes
@@ -3373,11 +3707,10 @@ impl Walk {
                     self.place(place);
                     self.tir_expr(value, Parent::Other);
                 }
-                tir::Stmt::Append { place, value } => {
+                tir::Stmt::Append { place, value, .. } => {
                     self.mark("tir::Stmt::Append");
-                    // `+=` and `a.f = a.f + e` both give an `Append`, whose `same_read` decides
-                    // that the value reads the place.
-                    if matches!(place, tir::Place::Field { .. }) && value.ty == Type::STRING {
+                    // `+=` and `a.f = a.f + e` both give an `Append`.
+                    if matches!(place, tir::Place::StructField { .. }) && value.ty == Type::STRING {
                         self.mark("reach: a `string` field appends to itself");
                     }
                     self.struct_depth(place);
@@ -3391,9 +3724,6 @@ impl Walk {
                     // place after it stores.
                     if let tir::Place::Some(base) = place {
                         match **base {
-                            tir::Place::Field { .. } => {
-                                self.mark("reach: `?.push` follows a field");
-                            }
                             tir::Place::Index { .. } => {
                                 self.mark("reach: `?.push` follows an index");
                             }
@@ -3402,6 +3732,12 @@ impl Walk {
                             | tir::Place::StructField { .. } => {}
                         }
                     }
+                    self.place(place);
+                    self.tir_expr(value, Parent::Other);
+                }
+                tir::Stmt::Compound { place, value, .. } => {
+                    self.mark("tir::Stmt::Compound");
+                    self.struct_depth(place);
                     self.place(place);
                     self.tir_expr(value, Parent::Other);
                 }
@@ -3435,6 +3771,11 @@ impl Walk {
                         }
                     }
                     self.tir_block(else_block);
+                }
+                tir::Stmt::ForArray { iterable, body, .. } => {
+                    self.mark("tir::Stmt::ForArray");
+                    self.tir_expr(iterable, Parent::Other);
+                    self.tir_block(body);
                 }
                 tir::Stmt::Expr(e) => {
                     self.mark("tir::Stmt::Expr");
@@ -3477,9 +3818,7 @@ impl Walk {
     /// looked into. A type parameter of a generic body may stand for a class.
     fn holds_class(&self, ty: Type, seen: &mut Vec<tir::Inline>) -> bool {
         match ty.kind() {
-            TypeKind::Class(..) | TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => {
-                true
-            }
+            TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => true,
             TypeKind::Array(inner) | TypeKind::Optional(inner) => self.holds_class(inner, seen),
             TypeKind::Struct(id, args) => {
                 !seen.contains(&tir::Inline::Struct(id)) && {
@@ -3537,8 +3876,7 @@ impl Walk {
                         .any(|field| self.holds_optional(field.subst(args), seen))
                 }
             }
-            TypeKind::Class(..)
-            | TypeKind::Param(..)
+            TypeKind::Param(..)
             | TypeKind::Assoc(..)
             | TypeKind::Any(..)
             | TypeKind::Int(_)
@@ -3557,10 +3895,6 @@ impl Walk {
     fn place(&mut self, place: &tir::Place) {
         match place {
             tir::Place::Local(_) => self.mark("tir::Place::Local"),
-            tir::Place::Field { base, .. } => {
-                self.mark("tir::Place::Field");
-                self.tir_expr(base, Parent::Other);
-            }
             tir::Place::Index { base, index } => {
                 self.mark("tir::Place::Index");
                 self.place(base);
@@ -3607,7 +3941,6 @@ impl Walk {
                 | TypeKind::Never
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
-                | TypeKind::Class(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Enum(..)
                 | TypeKind::Param(..)
@@ -3715,10 +4048,6 @@ impl Walk {
                 }
                 self.tir_exprs(args);
             }
-            tir::ExprKind::New { args, .. } => {
-                self.mark("tir::ExprKind::New");
-                self.tir_exprs(args);
-            }
             tir::ExprKind::Struct { id, args } => {
                 self.mark("tir::ExprKind::Struct");
                 // The link of a struct on a cycle holds a `Some` of a struct.
@@ -3738,10 +4067,6 @@ impl Walk {
             tir::ExprKind::Variant { args, .. } => {
                 self.mark("tir::ExprKind::Variant");
                 self.tir_exprs(args);
-            }
-            tir::ExprKind::Field { base, .. } => {
-                self.mark("tir::ExprKind::Field");
-                self.tir_expr(base, Parent::Other);
             }
             tir::ExprKind::Wrap(inner) => {
                 self.mark("tir::ExprKind::Wrap");
@@ -3894,6 +4219,14 @@ impl Walk {
                 });
                 self.tir_expr(operand, Parent::Other);
             }
+            tir::ExprKind::Move { operand } => {
+                self.mark("tir::ExprKind::Move");
+                self.tir_expr(operand, Parent::Other);
+            }
+            tir::ExprKind::Pop { place, .. } => {
+                self.mark("tir::ExprKind::Pop");
+                self.place(place);
+            }
             tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.mark("tir::ExprKind::Binary");
                 self.mark(match op {
@@ -3936,7 +4269,6 @@ impl Walk {
                     match part.ty.kind() {
                         TypeKind::Array(_) => self.mark("reach: a `#` part is an array"),
                         TypeKind::Enum(..) => self.mark("reach: a `#` part is an enum value"),
-                        TypeKind::Class(..) => self.mark("reach: a `#` part is a class object"),
                         _ => {}
                     }
                     if self.holds_optional(part.ty, &mut Vec::new()) {
@@ -3979,12 +4311,6 @@ impl Walk {
             }
             tir::ExprKind::Equal { lhs, rhs, .. } => {
                 self.mark("tir::ExprKind::Equal");
-                // A class has no `Eq`: only the comparison with `None` is left of it.
-                let none = matches!(lhs.kind, tir::ExprKind::None)
-                    || matches!(rhs.kind, tir::ExprKind::None);
-                if none && matches!(lhs.ty.without_optionals().kind(), TypeKind::Class(..)) {
-                    self.mark(IDENTITY);
-                }
                 // `x == None` on a `T?` calls nothing and needs no bound.
                 if lhs.ty.has_param()
                     && !matches!(lhs.kind, tir::ExprKind::None)
@@ -3995,15 +4321,6 @@ impl Walk {
                 if matches!(lhs.ty.kind(), TypeKind::Param(..)) {
                     self.compared_params.insert(lhs.ty);
                     self.both_param(lhs.ty);
-                }
-                self.tir_expr(lhs, Parent::Other);
-                self.tir_expr(rhs, Parent::Other);
-            }
-            tir::ExprKind::Is { lhs, rhs } => {
-                self.mark("tir::ExprKind::Is");
-                self.mark(IDENTITY);
-                if matches!(lhs.ty.without_optionals().kind(), TypeKind::Param(..)) {
-                    self.mark("reach: `is` runs on a type parameter");
                 }
                 self.tir_expr(lhs, Parent::Other);
                 self.tir_expr(rhs, Parent::Other);
@@ -4022,12 +4339,20 @@ impl Walk {
                 }
             }
             tir::ExprKind::IfSome {
+                origin,
                 scrutinee,
                 then_block,
                 else_block,
                 ..
             } => {
                 self.mark("tir::ExprKind::IfSome");
+                match **origin {
+                    tir::IfSomeOrigin::IfLet => self.mark("tir::IfSomeOrigin::IfLet"),
+                    tir::IfSomeOrigin::Coalesce => self.mark("tir::IfSomeOrigin::Coalesce"),
+                    tir::IfSomeOrigin::SafeAccess { .. } => {
+                        self.mark("tir::IfSomeOrigin::SafeAccess");
+                    }
+                }
                 // Only a `??` starts where its scrutinee does, but for the `(`s around it: an
                 // `if let` starts at `if`, and a `?.` on an optional of an optional is an error
                 // (E0062).
@@ -4101,8 +4426,18 @@ impl Walk {
                 self.mark("tir::ExprKind::Block");
                 self.tir_block(block);
             }
-            tir::ExprKind::MutCall { call, muts, back } => {
+            tir::ExprKind::MutCall {
+                call,
+                muts,
+                back,
+                apart,
+                safe,
+            } => {
                 self.mark("tir::ExprKind::MutCall");
+                if let Some(safe) = safe {
+                    self.place(&safe.place);
+                    self.tir_block(&safe.lets);
+                }
                 let roots: Vec<_> = muts.iter().filter_map(|m| root_local(&m.read)).collect();
                 if roots
                     .iter()
@@ -4111,25 +4446,52 @@ impl Walk {
                 {
                     self.mark("reach: two `mut` arguments have one root local");
                 }
+                if !apart.is_empty() {
+                    self.mark("reach: two `mut` arguments on one array with run-time indexes");
+                }
                 for m in muts {
-                    for (_, object) in &m.keep {
-                        self.tir_expr(object, Parent::Other);
+                    for stmt in &m.setup {
+                        let block = tir::Block {
+                            stmts: vec![stmt.clone()],
+                            value: None,
+                            ty: Type::UNIT,
+                        };
+                        self.tir_block(&block);
                     }
-                    if let tir::ExprKind::Index { base, .. } = &m.read.kind
-                        && matches!(base.kind, tir::ExprKind::StructField { .. })
-                    {
-                        self.mark("reach: a `mut` argument names an element of an array field");
-                        if expr_struct_depth(base) >= 2 {
-                            self.mark(
-                                "reach: a `mut` argument names an element of an array field at depth 2",
-                            );
+                    if m.take && self.through_box(&m.read) {
+                        self.mark("reach: a `mut` argument through a box");
+                    }
+                    if let tir::ExprKind::Index { base, .. } = &m.read.kind {
+                        if matches!(base.kind, tir::ExprKind::StructField { .. }) {
+                            self.mark("reach: a `mut` argument names an element of an array field");
+                            if expr_struct_depth(base) >= 2 {
+                                self.mark(
+                                    "reach: a `mut` argument names an element of an array field at depth 2",
+                                );
+                            }
+                        } else if m.take && matches!(base.kind, tir::ExprKind::Index { .. }) {
+                            self.mark("reach: a `mut` argument names an element of an element");
                         }
                     }
                     self.tir_expr(&m.read, Parent::Other);
                 }
                 self.mut_self_call(call, muts);
                 self.tir_expr(call, Parent::Other);
+                // A no-argument `mut self` call through `any` stores back the same receiver value,
+                // so it cannot introduce a new class reference cycle.
+                let was = self.any_mut_back;
+                self.any_mut_back = match (&call.kind, muts.first()) {
+                    (tir::ExprKind::InterfaceCall { args, .. }, Some(part))
+                        if args.len() == 1
+                            && matches!(part.read.ty.kind(), TypeKind::Any(..))
+                            && matches!(args[0].kind, tir::ExprKind::Local(temp) if temp == part.temp) =>
+                    {
+                        Some(part.read.ty)
+                    }
+                    _ => None,
+                };
                 self.tir_block(back);
+                self.any_mut_back = was;
             }
         }
     }
@@ -4153,7 +4515,7 @@ impl Walk {
         if !matches!(receiver.kind, tir::ExprKind::Local(temp) if temp == part.temp) {
             return;
         }
-        if through_bound {
+        if through_bound && !matches!(part.read.ty.kind(), TypeKind::Any(..)) {
             self.mark("reach: a `mut self` call through a bound");
         }
         // A direct call with a `mut` argument reaches the receiver forms of E0171, and the parts
@@ -4161,16 +4523,11 @@ impl Walk {
         if !through_bound && muts.len() > 1 {
             self.mark("reach: a `mut self` call with a `mut` argument");
         }
-        let held = |base: &tir::Expr| {
-            matches!(
-                base.kind,
-                tir::ExprKind::Field { .. } | tir::ExprKind::StructField { .. }
-            )
-        };
+        let held = |base: &tir::Expr| matches!(base.kind, tir::ExprKind::StructField { .. });
         self.mut_self_places.insert(match &part.read.kind {
             tir::ExprKind::Index { base, .. } if held(base) => "an element of a field",
             tir::ExprKind::Index { .. } => "an element",
-            tir::ExprKind::Field { .. } | tir::ExprKind::StructField { .. } => "a field",
+            tir::ExprKind::StructField { .. } => "a field",
             tir::ExprKind::Local(_) => "a local",
             _ => return,
         });
@@ -4178,6 +4535,18 @@ impl Walk {
             self.mark(
                 "reach: a `mut self` call on a local, a field, an element and an element of a field",
             );
+        }
+    }
+
+    /// Whether `e` reads through a boxed field of a struct.
+    fn through_box(&self, e: &tir::Expr) -> bool {
+        match &e.kind {
+            tir::ExprKind::StructField { base, index } => {
+                let boxed = matches!(base.ty.kind(), TypeKind::Struct(id, _) if self.struct_links[id.0].contains(index));
+                boxed || self.through_box(base)
+            }
+            tir::ExprKind::Index { base, .. } => self.through_box(base),
+            _ => false,
         }
     }
 
@@ -4193,7 +4562,7 @@ impl Walk {
                     at = base;
                 }
                 tir::Place::Index { base, .. } | tir::Place::Some(base) => at = base,
-                tir::Place::Local(_) | tir::Place::Field { .. } => break,
+                tir::Place::Local(_) => break,
             }
         }
         if depth >= 2 {
@@ -4288,7 +4657,6 @@ fn kind_name(ty: Type) -> &'static str {
         TypeKind::String => "String",
         TypeKind::Unit => "Unit",
         TypeKind::Never => "Never",
-        TypeKind::Class(..) => "Class",
         TypeKind::Struct(..) => "Struct",
         TypeKind::Enum(..) => "Enum",
         TypeKind::Param(..) => "Param",
@@ -4340,7 +4708,7 @@ fn array_len(e: &ast::Expr) -> Option<i128> {
 fn root_local(e: &tir::Expr) -> Option<tir::LocalId> {
     match &e.kind {
         tir::ExprKind::Local(id) => Some(*id),
-        tir::ExprKind::Field { base, .. } | tir::ExprKind::Index { base, .. } => root_local(base),
+        tir::ExprKind::Index { base, .. } => root_local(base),
         _ => None,
     }
 }
@@ -5010,7 +5378,7 @@ struct Cell: Step {
     }
 }
 
-class Plain: Step {
+struct Plain: Step {
     n: i64
 
     fn step(self) {
@@ -5129,14 +5497,13 @@ fn box_key_should_mark_only_a_filled_link() {
 /// this, the walk's arms for them would never run until the generator writes them.
 #[test]
 fn the_ast_walk_should_mark_what_interfaces_and_extend_blocks_hold() {
-    let src = "interface Shape<T: Same>: Named {\n    type Item: Same\n    fn area<U: Same>(self, x: U) -> Self\n    fn done(self)\n}\nclass Box<T: Same> {}\nextend<T: Same> Stack<T> {\n    fn first(self, x: S.Item) {}\n}\ninterface Bad: {}\nextend C: {}\n";
+    let src = "interface Shape<T: Same>: Named {\n    type Item: Same\n    fn area<U: Same>(self, x: U) -> Self\n    fn done(self)\n}\nstruct Box<T: Same> {}\nextend<T: Same> Stack<T> {\n    fn first(self, x: S.Item) {}\n}\ninterface Bad: {}\nextend C: {}\n";
     let parsed = parser::parse(lexer::lex(src).expect("the source should lex"), false);
     let mut walk = Walk::default();
     walk.ast(&parsed.program);
     for key in [
         "ast::Item::Interface",
         "ast::Item::Extend",
-        "ast::Item::Class",
         "ast::TypeKind::SelfType",
         "ast::TypeKind::Member",
         "ast::BrokenKind::Interface",
@@ -5149,7 +5516,7 @@ fn the_ast_walk_should_mark_what_interfaces_and_extend_blocks_hold() {
     // A conformance is a key of its own in a list and in a block.
     for (src, key) in [
         (
-            "class C: Named {}\n",
+            "struct C: Named {}\n",
             "reach: a conformance is in a declaration list",
         ),
         (
@@ -5172,12 +5539,12 @@ fn the_ast_walk_should_mark_what_interfaces_and_extend_blocks_hold() {
     // `Self` in a method is a key of its own for a class and for an enum.
     for (src, key) in [
         (
-            "class C {\n    fn f(self, x: Self) {}\n}\n",
-            "reach: a class method names `Self`",
+            "struct C {\n    fn f(self, x: Self) {}\n}\n",
+            "reach: a struct method names `Self`",
         ),
         (
-            "class C {\n    fn f(self) -> [Self] {}\n}\n",
-            "reach: a class method names `Self`",
+            "struct C {\n    fn f(self) -> [Self] {}\n}\n",
+            "reach: a struct method names `Self`",
         ),
         (
             "enum E {\n    A\n    fn f(self, x: Self) {}\n}\n",
@@ -5209,16 +5576,16 @@ fn the_ast_walk_should_mark_what_interfaces_and_extend_blocks_hold() {
     // A bound is a type of its own: the only `?` in each source is on a bound, so the key shows
     // that the walk read it there.
     for src in [
-        "class Box<T: Same?> {}\n",
+        "struct Box<T: Same?> {}\n",
         "enum E<T: Same?> {\n    A\n}\n",
         "interface I<T: Same?> {}\n",
         "interface I {\n    type Item: Same?\n}\n",
         "interface I {\n    fn f<U: Same?>(self)\n}\n",
         "interface I: Same? {}\n",
-        "class C: Same? {}\n",
+        "struct C: Same? {}\n",
         "enum E: Same? {\n    A\n}\n",
         "extend C: Same? {}\n",
-        "class C: Source {\n    type Item = i64?\n}\n",
+        "struct C: Source {\n    type Item = i64?\n}\n",
         "enum E: Source {\n    A\n    type Item = i64?\n}\n",
         "extend C: Source {\n    type Item = i64?\n}\n",
         "extend<T: Same?> Stack<T> {}\n",
@@ -5235,8 +5602,8 @@ fn the_ast_walk_should_mark_what_interfaces_and_extend_blocks_hold() {
 }
 
 /// A program may declare as many interfaces as `MAX_INTERFACES` and give one as many requirements
-/// as `MAX_REQUIREMENTS`. `Pinned`, `Nest`, `Seen` and `Heard`, which `shapes` declares at a fixed
-/// place, are not among them.
+/// as `MAX_REQUIREMENTS`. `Pinned`, `Nest`, `AnyStep`, `Seen` and `Heard`, which `shapes` declares
+/// at a fixed place, are not among them.
 #[test]
 fn generated_interfaces_should_reach_their_maxima() {
     let (mut most, mut requirements) = (0, 0);
@@ -5247,7 +5614,7 @@ fn generated_interfaces_should_reach_their_maxima() {
             .iter()
             .filter_map(|item| match item {
                 ast::Item::Interface(interface)
-                    if !["Pinned", "Nest", "Seen", "Heard"]
+                    if !["Pinned", "Nest", "AnyStep", "Seen", "Heard", "MvSeen"]
                         .contains(&interface.name.name.as_str()) =>
                 {
                     Some(interface)
@@ -5368,7 +5735,6 @@ fn main_should_hold_several_statements() {
                         Some(f.body.stmts.len())
                     }
                     ast::Item::Function(_)
-                    | ast::Item::Class(_)
                     | ast::Item::Struct(_)
                     | ast::Item::Enum(_)
                     | ast::Item::Const(_)
@@ -5968,8 +6334,8 @@ fn longest_values() -> Vec<Longest> {
     let link =
         |inner: &str| format!("E3.Link(first_field: {MIN}, second_field: {MIN}, next: {inner})");
     let long = link(&link(&link(&link(&link("E3.Zero")))));
-    // An instance of `G0<T, U>`: a class counts its fields, and its text is its name.
-    let instance = Ty::Class {
+    // An instance of `G0<T, U>`: a struct counts its fields and its text comes from `nodes`.
+    let instance = Ty::Struct {
         id: 1,
         size: 5,
         applied: Some(Rc::new(Applied {
@@ -6102,21 +6468,26 @@ fn longest_values() -> Vec<Longest> {
             loose: [120, 170],
         },
         Longest {
-            name: "class",
-            ty: Ty::class(0, 3),
-            value: "K0(a: 1)".to_string(),
-            size: 3,
-            nodes: Nodes::default(),
-            loose: [100, 100],
+            name: "struct",
+            ty: Ty::structure(0, 3),
+            value: "S0(a: 1)".to_string(),
+            size: 1,
+            nodes: nodes_of(vec![variant("S0", vec![Ty::Int(IntType::I64)], &["a"])]),
+            loose: [0, 0],
         },
-        // Each object counts 6 units, and writes its 19 chars of name and type arguments.
+        // Each struct value counts 6 units and uses `nodes` like any other struct. The sample
+        // string is 1 char rather than 8-char escapes, so the bound is looser than a flat name.
         Longest {
-            name: "array of instances of a generic class",
+            name: "array of instances of a generic struct",
             ty: array(instance),
             value: format!("[{}]", many("G0(a: [\"x\"], b: None)", 2)),
             size: 12,
-            nodes: Nodes::default(),
-            loose: [610, 0],
+            nodes: nodes_of(vec![variant(
+                "G0",
+                vec![array(Ty::String), optional(Ty::Int(IntType::I64))],
+                &["a", "b"],
+            )]),
+            loose: [900, 0],
         },
         // Each unit is as many chars as the longest variant, `V2`, and the chain's chars count
         // as units too. The groups nest as deep as the size, which is 9.
@@ -6148,7 +6519,7 @@ fn longest_values() -> Vec<Longest> {
 fn printed_should_bound_the_text_of_the_longest_values() {
     let cases = longest_values();
     let mut source = String::from(
-        "class K0 {\n    a: i64\n}\nclass G0<T, U> {\n    a: T\n    b: U\n}\nenum E0 {\n    V1\n    V2(g1: i64, g2: string, g3: E0)\n}\nenum E1 {\n    Zero\n    Wide(first: i64, second: string, third: i64)\n}\nenum E2 {\n    Z\n    S(string)\n}\nenum E3 {\n    Zero\n    Link(first_field: i64, second_field: i64, next: E3)\n}\nfn main() {\n",
+        "struct S0 {\n    a: i64\n}\nstruct G0<T, U> {\n    a: T\n    b: U\n}\nenum E0 {\n    V1\n    V2(g1: i64, g2: string, g3: E0)\n}\nenum E1 {\n    Zero\n    Wide(first: i64, second: string, third: i64)\n}\nenum E2 {\n    Z\n    S(string)\n}\nenum E3 {\n    Zero\n    Link(first_field: i64, second_field: i64, next: E3)\n}\nfn main() {\n",
     );
     for (i, case) in cases.iter().enumerate() {
         let (ty, value) = (&case.ty, &case.value);
@@ -6223,20 +6594,22 @@ fn interpolated(declare: fn(&mut Gen<'_>), data: &[u8], room: u64) -> (String, u
 
 fn declare_nothing(_: &mut Gen<'_>) {}
 
-/// `class K0 { a: i64 }`.
+/// `struct S0 { a: i64 }`.
 fn declare_class(g: &mut Gen<'_>) {
-    g.scope.classes.push(Class {
-        fields: vec![Field {
-            name: "a".to_string(),
-            ty: Ty::Int(IntType::I64),
-            mutable: false,
-            cap: 0,
-        }],
+    let fields = vec![Field {
+        name: "a".to_string(),
+        ty: Ty::Int(IntType::I64),
+        cap: 0,
+    }];
+    g.scope.note_struct("S0", &fields);
+    g.scope.structs.push(Struct {
+        fields,
         size: 1,
         applied: None,
         inferable: false,
+        cycle: None,
     });
-    g.scope.types.push(Ty::class(0, 1));
+    g.scope.types.push(Ty::structure(0, 1));
 }
 
 /// `enum E0 { V0, V1(bool) }`, with its variants noted as `Gen::enumeration` notes them.
@@ -6255,7 +6628,6 @@ fn declare_enum(g: &mut Gen<'_>) {
     g.scope.enums.push(Enum {
         variants,
         least: 1,
-        has_class: false,
         applied: None,
     });
     g.scope.types.push(E0);
@@ -6311,19 +6683,19 @@ fn compound_parts() -> [CompoundPart; 6] {
             pretty: true,
         },
         CompoundPart {
-            name: "class, no spec",
+            name: "struct, no spec",
             declare: declare_class,
             data: [0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            text: "\"aa{K0(a: 0)}\"",
-            ty: Ty::class(0, 1),
+            text: "\"aa{S0(a: 0)}\"",
+            ty: Ty::structure(0, 1),
             pretty: false,
         },
         CompoundPart {
-            name: "class, #",
+            name: "struct, #",
             declare: declare_class,
             data: [0, 2, 0, 0, 2, 0, 0, 0, 0, 1, 1, 1, 1, 1],
-            text: "\"aa{K0(a: 1):#}\"",
-            ty: Ty::class(0, 1),
+            text: "\"aa{S0(a: 1):#}\"",
+            ty: Ty::structure(0, 1),
             pretty: true,
         },
     ]
@@ -6331,8 +6703,8 @@ fn compound_parts() -> [CompoundPart; 6] {
 
 #[test]
 fn interpolate_should_count_a_compound_part_by_the_bound_of_its_text() {
-    // Each value is of size 1. For an array and an enum, `{x:#}` can write more than `{x}`: the
-    // size must be the bound of the text that the spec asks for.
+    // Each value is of size 1. For an array, a struct, and an enum, `{x:#}` can write more than
+    // `{x}`: the size must be the bound of the text that the spec asks for.
     for CompoundPart {
         name,
         declare,
@@ -6345,10 +6717,9 @@ fn interpolate_should_count_a_compound_part_by_the_bound_of_its_text() {
         let (program, size, nodes) = interpolated(declare, &data, 60);
         assert_eq!(program, text, "{name}");
         let (plain, laid_out) = (ty.printed(1, None, nodes), ty.printed_pretty(1, nodes));
-        assert_eq!(
+        assert!(
             laid_out > plain,
-            !matches!(ty, Ty::Class { .. }),
-            "{name}: `#` should change the bound of an array and an enum only"
+            "{name}: `#` should raise the bound of every compound type"
         );
         // The 2 chars of `aa` and the part.
         assert_eq!(size, 2 + if pretty { laid_out } else { plain }, "{name}");
@@ -6536,8 +6907,8 @@ fn main() {{
 fn the_walker_should_mark_an_inferred_class_and_variant_apart_from_a_written_one() {
     let program = |class: &str, variant: &str| {
         format!(
-            "class B<T> {{
-    v: T
+            "struct B<T> {{
+    _v: T
 }}
 enum E<T> {{
     Z
@@ -6557,8 +6928,8 @@ fn main() {{
     ];
     let marks =
         |class: &str, variant: &str| keys.map(|k| marked(&program(class, variant)).contains(k));
-    assert_eq!(marks("B(v: 1)", "E.C(1)"), [false, true, true]);
-    assert_eq!(marks("B<i64>(v: 1)", "E<i64>.C(1)"), [true, false, false]);
+    assert_eq!(marks("B(_v: 1)", "E.C(1)"), [false, true, true]);
+    assert_eq!(marks("B<i64>(_v: 1)", "E<i64>.C(1)"), [true, false, false]);
 }
 
 #[test]
@@ -6616,8 +6987,8 @@ fn the_walker_should_mark_a_type_argument_that_is_itself_applied() {
     let key = "reach: a generic type is a type argument";
     let program = |ty: &str| {
         format!(
-            "class B<T> {{
-    v: T
+            "struct B<T> {{
+    _v: T
 }}
 fn take(b: {ty}) {{}}
 fn main() {{}}
@@ -6645,7 +7016,7 @@ enum Tree<T> {
 interface I {
     type Item
 }
-class W: I {
+struct W: I {
     type Item = i64
 }
 enum Holder<T: I> {
@@ -6684,31 +7055,6 @@ fn the_walker_should_see_a_type_parameter_before_mono_makes_copies() {
     let seen = marked("fn id<T>(x: T) -> T {\n    x\n}\nfn main() {}\n");
     assert!(seen.contains("types::TypeKind::Param"));
     assert!(!marked("fn main() {}\n").contains("types::TypeKind::Param"));
-}
-
-#[test]
-fn the_walker_should_read_the_arguments_of_a_generic_enum_for_a_class() {
-    // `W<i64>` holds none, though `W`'s payload names a parameter, and `W<K>` holds one.
-    let stores = |arg: &str, value: &str| {
-        let mut walk = Walk::default();
-        walk.program(&format!(
-            "class K {{
-    x: i64
-}}
-enum W<T> {{
-    A(T)
-    B
-}}
-fn main() {{
-    let mut a: [W<{arg}>] = [W.B]
-    a[0] = {value}
-}}
-"
-        ));
-        walk.heap_classes.len()
-    };
-    assert_eq!(stores("i64", "W<i64>.A(1)"), 0);
-    assert_eq!(stores("K", "W<K>.A(K(x: 1))"), 1);
 }
 
 #[test]
@@ -7057,12 +7403,11 @@ fn an_element_appends_another_only_within_the_room() {
 }
 
 #[test]
-fn an_expression_should_stay_within_its_most() {
-    // Every type, written where it has an expected type and where it has none, within a most
-    // from its least value's to a few elements' worth, holds no more than that most: a `K0`
-    // optional below the 9 of a `K0` among them.
+fn expression_should_stay_within_its_most() {
+    // Every type is checked with and without an expected type. Each bound ranges from the least
+    // value up to a few elements. An `S0` optional below the 9 of an `S0` is included.
     let string = || Box::new(Ty::String);
-    let class = || Ty::class(0, 9);
+    let structure = || Ty::structure(0, 9);
     let types = [
         Ty::Int(IntType::I64),
         Ty::Char,
@@ -7073,9 +7418,9 @@ fn an_expression_should_stay_within_its_most() {
         Ty::Array(Box::new(Ty::Int(IntType::U8))),
         Ty::Optional(string()),
         Ty::Optional(Box::new(Ty::Array(string()))),
-        class(),
+        structure(),
         E0,
-        Ty::Optional(Box::new(class())),
+        Ty::Optional(Box::new(structure())),
         Ty::Optional(Box::new(E0)),
         Ty::Array(Box::new(E0)),
     ];
@@ -7116,43 +7461,7 @@ fn a_program_should_spend_no_more_than_its_fuel() {
 }
 
 #[test]
-fn an_array_of_class_objects_is_never_a_fill() {
-    // `[k; n]` would share one object among the elements (E0067); a `string` fill is fine.
-    let mut fills = FxHashSet::default();
-    let class = Ty::class(0, 9);
-    let elements = [
-        ("K0", class.clone()),
-        ("K0?", Ty::Optional(Box::new(class))),
-        ("string", Ty::String),
-    ];
-    for mut state in 0..512 {
-        let data: Vec<u8> = (0..8)
-            .flat_map(|_| splitmix64(&mut state).to_le_bytes())
-            .collect();
-        for (name, element) in &elements {
-            let mut g = Gen::new(&data);
-            declare(&mut g);
-            let ty = Ty::Array(Box::new(element.clone()));
-            g.array_let("v0".to_string(), ty, element);
-            let program = &g.w.out.program;
-            let fill = program.trim_end().strip_suffix(']').and_then(|p| {
-                let (_, len) = p.rsplit_once("; ")?;
-                len.parse::<u64>().ok()
-            });
-            if fill.is_some() {
-                fills.insert(*name);
-            }
-        }
-    }
-    assert!(fills.contains("string"), "no `string` array is a fill");
-    assert!(
-        !fills.contains("K0") && !fills.contains("K0?"),
-        "an array of class objects is a fill: {fills:?}"
-    );
-}
-
-#[test]
-fn a_mutable_array_should_count_its_slots_bases_and_room() {
+fn mutable_array_should_count_its_slots_bases_and_room() {
     // Each `let mut` array's most size covers a slot and a base per element and the room left
     // for `+=` on them, within `MAX_SIZE`: 8 strings of 64 chars, 520 in all, leave room for at
     // most 480 more, so 16 or 64 but not the 500 a `string` local may have. Only `string`
@@ -7397,7 +7706,7 @@ fn a_loop_key_should_mark_what_the_checker_did() {
     let value_inside = "outer: loop {\n if c == 0 { break None }\n c -= 1\n let mut d = 1\n loop {\n if d == 0 { break }\n d -= 1\n break outer 1\n }\n}";
     let none_first = "outer: loop {\n let mut d = 1\n loop {\n if d == 0 { break }\n d -= 1\n if c == 2 { c = 1; break }\n break outer None\n }\n if c == 1 { c = 0; break 1 }\n break None\n}";
     let inner_loop = "loop {\n let mut d = 1\n loop {\n if d == 0 { break }\n d -= 1\n break\n }\n if c == 0 { break 1 }\n c -= 1\n break None\n}";
-    let joined_to_any = "interface I {}\nclass A {}\nextend A: I {}\n";
+    let joined_to_any = "interface I {}\nstruct A {}\nextend A: I {}\n";
     let any_program = format!(
         "{joined_to_any}fn main() {{\n let a: any I = A()\n let y = ({{\n let mut c = 1\n{}\n }})\n print(1)\n}}",
         flat(&["A()", "a"])
@@ -7491,7 +7800,7 @@ fn a_loop_key_should_mark_what_the_checker_did() {
 fn a_push_key_should_mark_what_the_checker_did() {
     let program = |statement: &str| {
         format!(
-            "class T {{\n mut n: i64\n fn push(self, x: i64) -> i64 {{\n self.n += x\n self.n\n }}\n}}\nclass H {{\n mut held: T?\n kept: T\n}}\nenum E {{\n A\n fn push(self, x: i64) -> i64 {{ x }}\n}}\nfn mk() -> T {{ T(n: 0) }}\nfn main() {{\n let t = T(n: 0)\n let ts = [t]\n let maybe: T? = t\n let h = H(held: t, kept: t)\n let mut xs = [1]\n let mut ys: [i64]? = [1]\n {statement}\n}}"
+            "struct T {{\n _n: i64\n fn push(self, x: i64) -> i64 {{\n self._n + x\n }}\n}}\nstruct H {{\n held: T?\n kept: T\n}}\nenum E {{\n A\n fn push(self, x: i64) -> i64 {{ x }}\n}}\nfn mk() -> T {{ T(_n: 0) }}\nfn main() {{\n let t = T(_n: 0)\n let ts = [t]\n let maybe: T? = t\n let h = H(held: t, kept: t)\n let _ = h.held\n let _ = h.kept\n let mut xs = [1]\n let mut ys: [i64]? = [1]\n {statement}\n}}"
         )
     };
     let rows = [
@@ -7559,9 +7868,9 @@ fn gap_point_keys_should_mark_what_the_checker_did() {
             r"interface Source { type Item; fn next(self) -> Item }
 interface Convert<T> { fn convert(self) -> T }
 interface Holds<Y> { type Item; fn held(self) -> Item }
-class Count: Source { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
-class Twice: Convert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
-class Pair: Holds<i64> { type Item = i64; k: i64; fn held(self) -> Item { self.k } }
+struct Count: Source { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
+struct Twice: Convert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
+struct Pair: Holds<i64> { type Item = i64; k: i64; fn held(self) -> Item { self.k } }
 fn chain<S: Holds<T.Item>, U: Convert<S.Item>, T: Source>(s: S, _t: T, u: U) -> [S.Item] { [s.held(), u.convert()] }
 fn main() { print(chain(Pair(k: 5), Count(n: 6), Twice(k: 7))) }",
             &["Waits::lower", "written_interface"],
@@ -7570,8 +7879,8 @@ fn main() { print(chain(Pair(k: 5), Count(n: 6), Twice(k: 7))) }",
             "a bound names an earlier parameter",
             r"interface Source { type Item; fn next(self) -> Item }
 interface Convert<T> { fn convert(self) -> T }
-class Count: Source { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
-class Twice: Convert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
+struct Count: Source { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
+struct Twice: Convert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
 fn after<S: Source, T: Convert<S.Item>>(s: S, t: T) -> [S.Item] { [s.next(), t.convert()] }
 fn main() { print(after(Count(n: 1), Twice(k: 2))) }",
             &[],
@@ -7580,7 +7889,7 @@ fn main() { print(after(Count(n: 1), Twice(k: 2))) }",
             "a bound names the parameter itself",
             r"interface Source { type Item; fn next(self) -> Item }
 interface Convert<T> { fn convert(self) -> T }
-class Both: Source, Convert<i64> { type Item = i64; n: i64; fn next(self) -> Item { self.n }; fn convert(self) -> i64 { self.n + 1 } }
+struct Both: Source, Convert<i64> { type Item = i64; n: i64; fn next(self) -> Item { self.n }; fn convert(self) -> i64 { self.n + 1 } }
 fn own<S: Source & Convert<S.Item>>(s: S) -> S.Item { s.convert() }
 fn main() { print(own(Both(n: 8))) }",
             &["written_interface"],
@@ -7588,11 +7897,11 @@ fn main() { print(own(Both(n: 8))) }",
         (
             "written type arguments on a local, two conformances",
             r"interface Pick<T> { fn pick<U>(self, x: U) -> T }
-class K { d: i64 }
-class L { d: i64 }
-class C {}
+struct K { d: i64 }
+struct L { _d: i64 }
+struct C {}
 extend C: Pick<K> { fn pick<U>(self, x: U) -> K { K(d: [x].len()) } }
-extend C: Pick<L> { fn pick<U>(self, x: U) -> L { L(d: [x].len()) } }
+extend C: Pick<L> { fn pick<U>(self, x: U) -> L { L(_d: [x].len()) } }
 fn take<T>(a: T, b: T) -> [T] { [a, b] }
 fn main() { let c = C(); print(take(c.pick<i64>(1), K(d: 2))[0].d) }",
             &["path_method", "answered_by_several"],
@@ -7600,8 +7909,8 @@ fn main() { let c = C(); print(take(c.pick<i64>(1), K(d: 2))[0].d) }",
         (
             "the same, one conformance",
             r"interface Pick<T> { fn pick<U>(self, x: U) -> T }
-class K { d: i64 }
-class C {}
+struct K { d: i64 }
+struct C {}
 extend C: Pick<K> { fn pick<U>(self, x: U) -> K { K(d: [x].len()) } }
 fn take<T>(a: T, b: T) -> [T] { [a, b] }
 fn main() { let c = C(); print(take(c.pick<i64>(1), K(d: 2))[0].d) }",
@@ -7610,8 +7919,8 @@ fn main() { let c = C(); print(take(c.pick<i64>(1), K(d: 2))[0].d) }",
         (
             "one conformance, no written type arguments",
             r"interface Pick<T> { fn pick<U>(self, x: U) -> T }
-class K { d: i64 }
-class C {}
+struct K { d: i64 }
+struct C {}
 extend C: Pick<K> { fn pick<U>(self, x: U) -> K { K(d: [x].len()) } }
 fn take<T>(a: T, b: T) -> [T] { [a, b] }
 fn main() { let c = C(); print(take(c.pick(1), K(d: 2))[0].d) }",
@@ -7620,11 +7929,11 @@ fn main() { let c = C(); print(take(c.pick(1), K(d: 2))[0].d) }",
         (
             "two conformances, no method type parameters",
             r"interface Pick<T> { fn pick(self, x: i64) -> T }
-class K { d: i64 }
-class L { d: i64 }
-class C {}
+struct K { d: i64 }
+struct L { _d: i64 }
+struct C {}
 extend C: Pick<K> { fn pick(self, x: i64) -> K { K(d: x) } }
-extend C: Pick<L> { fn pick(self, x: i64) -> L { L(d: x) } }
+extend C: Pick<L> { fn pick(self, x: i64) -> L { L(_d: x) } }
 fn take<T>(a: T, b: T) -> [T] { [a, b] }
 fn main() { let c = C(); print(take(c.pick(1), K(d: 2))[0].d) }",
             &[],
@@ -7632,9 +7941,9 @@ fn main() { let c = C(); print(take(c.pick(1), K(d: 2))[0].d) }",
         (
             "two bounds answer one method",
             r"interface Conv<T> { fn conv(self) -> T }
-class K { d: i64 }
-class L { d: i64 }
-class P {}
+struct K { d: i64 }
+struct L { d: i64 }
+struct P {}
 extend P: Conv<K> { fn conv(self) -> K { K(d: 3) } }
 extend P: Conv<L> { fn conv(self) -> L { L(d: 4) } }
 fn two<T: Conv<K> & Conv<L>>(x: T) -> i64 { let k: K = x.conv(); let l: L = x.conv(); k.d + l.d }
@@ -7644,8 +7953,8 @@ fn main() { print(two(P())) }",
         (
             "one bound answers it",
             r"interface Conv<T> { fn conv(self) -> T }
-class K { d: i64 }
-class P {}
+struct K { d: i64 }
+struct P {}
 extend P: Conv<K> { fn conv(self) -> K { K(d: 3) } }
 fn one<T: Conv<K>>(x: T) -> i64 { let k: K = x.conv(); k.d }
 fn main() { print(one(P())) }",
@@ -7654,7 +7963,7 @@ fn main() { print(one(P())) }",
         (
             "overlap test resolves a parameter",
             r"interface Convert<T> { fn convert(self) -> T }
-class Cell<T> { value: T }
+struct Cell<T> { value: T }
 extend<T> Cell<T>: Convert<T> { fn convert(self) -> T { self.value } }
 extend<U> Cell<U>: Convert<[U]> { fn convert(self) -> [U] { [self.value] } }
 fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }",
@@ -7663,7 +7972,7 @@ fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }",
         (
             "overlap test with no such parameter",
             r#"interface Convert<T> { fn convert(self) -> T }
-class Cell<T> { value: T }
+struct Cell<T> { value: T }
 extend<T> Cell<T>: Convert<T> { fn convert(self) -> T { self.value } }
 extend Cell<i64>: Convert<string> { fn convert(self) -> string { "c" } }
 fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }"#,
@@ -7697,17 +8006,17 @@ fn main() { print(f(Some([4]))) }",
         (
             "an associated type bound in a recursive class",
             r"interface Step { type Next: Step; type Item }
-class End: Step { type Next = End; type Item = i64 }
-class On<T: Step>: Step { type Next = On<T.Next>; type Item = i64 }
-class At<T: Step> { v: T.Item }
+struct End: Step { type Next = End; type Item = i64 }
+struct On<T: Step>: Step { type Next = On<T.Next>; type Item = i64 }
+struct At<T: Step> { v: T.Item }
 fn main() { print(At<On<End>>(v: 1).v) }",
             &["assoc_conforms"],
         ),
         (
             "the same with no such class",
             r"interface Step { type Next: Step; type Item }
-class End: Step { type Next = End; type Item = i64 }
-class At<T: Step> { v: T.Item }
+struct End: Step { type Next = End; type Item = i64 }
+struct At<T: Step> { v: T.Item }
 fn main() { print(At<End>(v: 1).v) }",
             &[],
         ),
@@ -7715,9 +8024,9 @@ fn main() { print(At<End>(v: 1).v) }",
             "a generic class's list inherits through an `extend` block",
             r"interface Same { fn same(self, o: Self) -> bool }
 interface Less: Same { fn less(self, o: Self) -> bool }
-class Rack<T: Less>: Less { v: T; fn less(self, o: Self) -> bool { self.v.less(o.v) } }
+struct Rack<T: Less>: Less { v: T; fn less(self, o: Self) -> bool { self.v.less(o.v) } }
 extend<T: Less> Rack<T>: Same { fn same(self, o: Self) -> bool { self.v.same(o.v) } }
-class Num: Less { n: i64; fn same(self, o: Num) -> bool { self.n == o.n }; fn less(self, o: Num) -> bool { self.n < o.n } }
+struct Num: Less { n: i64; fn same(self, o: Num) -> bool { self.n == o.n }; fn less(self, o: Num) -> bool { self.n < o.n } }
 fn same<T: Same>(a: T) -> bool { a.same(a) }
 fn main() { print(same(Rack(v: Num(n: 1)))) }",
             &["listed_inheritance"],
@@ -7726,26 +8035,26 @@ fn main() { print(same(Rack(v: Num(n: 1)))) }",
             "the generic class gives both itself",
             r"interface Same { fn same(self, o: Self) -> bool }
 interface Less: Same { fn less(self, o: Self) -> bool }
-class Rack<T: Less>: Less { v: T; fn same(self, o: Self) -> bool { self.v.same(o.v) }; fn less(self, o: Self) -> bool { self.v.less(o.v) } }
-class Num: Less { n: i64; fn same(self, o: Num) -> bool { self.n == o.n }; fn less(self, o: Num) -> bool { self.n < o.n } }
+struct Rack<T: Less>: Less { v: T; fn same(self, o: Self) -> bool { self.v.same(o.v) }; fn less(self, o: Self) -> bool { self.v.less(o.v) } }
+struct Num: Less { n: i64; fn same(self, o: Num) -> bool { self.n == o.n }; fn less(self, o: Num) -> bool { self.n < o.n } }
 fn same<T: Same>(a: T) -> bool { a.same(a) }
 fn main() { print(same(Rack(v: Num(n: 1)))) }",
             &[],
         ),
         (
             "a parameter waits on an unbound callee type",
-            r"class Two<A, B> { a: [A]; b: B }
+            r"struct Two<A, B> { _a: [A]; _b: B }
 fn res<E>() -> Result<i64, E> { Ok(7) }
-fn empty<X>() -> Two<X, bool> { Two(a: [], b: true) }
+fn empty<X>() -> Two<X, bool> { Two(_a: [], _b: true) }
 fn wait<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn main() { print(wait(empty(), res())) }",
             &[],
         ),
         (
             "the same with a callee that is not generic",
-            r"class Two<A, B> { a: [A]; b: B }
+            r"struct Two<A, B> { _a: [A]; _b: B }
 fn res<E>() -> Result<i64, E> { Ok(7) }
-fn empty() -> Two<i64, bool> { Two(a: [], b: true) }
+fn empty() -> Two<i64, bool> { Two(_a: [], _b: true) }
 fn wait<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn main() { print(wait(empty(), res())) }",
             &[],
@@ -7765,8 +8074,8 @@ fn main() { let w: u8? = wide(1, Some(2)); print(w ?? 0) }",
         (
             "alias over a bounded class",
             r"interface Shown { fn shown(self) -> i64 }
-class Made: Shown { fn shown(self) -> i64 { 1 } }
-class Bound<T: Shown> { value: T }
+struct Made: Shown { fn shown(self) -> i64 { 1 } }
+struct Bound<T: Shown> { value: T }
 type A<T> = Bound<T>
 fn main() { let b: A<Made> = Bound(value: Made()); print(b.value.shown()) }",
             &["make_check keeps an applied type"],
@@ -7774,7 +8083,7 @@ fn main() { let b: A<Made> = Bound(value: Made()); print(b.value.shown()) }",
         (
             "alias over `any Of<T>`",
             r"interface Of<T> { fn of(self) -> T }
-class One: Of<i64> { fn of(self) -> i64 { 1 } }
+struct One: Of<i64> { fn of(self) -> i64 { 1 } }
 type A<T> = any Of<T>
 fn main() { let a: A<i64> = One(); print(a.of()) }",
             &["make_check keeps an any"],
@@ -7782,14 +8091,14 @@ fn main() { let a: A<i64> = One(); print(a.of()) }",
         (
             "alias over `S.Name`",
             r"interface Named { type Name }
-class Has: Named { type Name = i64 }
+struct Has: Named { type Name = i64 }
 type A<S> = [S.Name]
 fn main() { let xs: A<Has> = [1]; print(xs) }",
             &["make_check keeps a conformance"],
         ),
         (
             "aliases with a parameter and no check to keep",
-            r"class Box<T> { value: T }
+            r"struct Box<T> { value: T }
 type A<T> = Box<T>
 type L<T> = [T]
 fn main() { let b: A<i64> = Box(value: 1); let xs: L<i64> = [2]; print(b.value); print(xs) }",
@@ -7798,8 +8107,8 @@ fn main() { let b: A<i64> = Box(value: 1); let xs: L<i64> = [2]; print(b.value);
         (
             "alias over a bounded class, no parameter",
             r"interface Shown { fn shown(self) -> i64 }
-class Made: Shown { fn shown(self) -> i64 { 1 } }
-class Bound<T: Shown> { value: T }
+struct Made: Shown { fn shown(self) -> i64 { 1 } }
+struct Bound<T: Shown> { value: T }
 type A = Bound<Made>
 fn main() { let b: A = Bound(value: Made()); print(b.value.shown()) }",
             &[],
@@ -7807,53 +8116,32 @@ fn main() { let b: A = Bound(value: Made()); print(b.value.shown()) }",
         (
             "alias over `any`, no parameter",
             r"interface Of<T> { fn of(self) -> T }
-class One: Of<i64> { fn of(self) -> i64 { 1 } }
+struct One: Of<i64> { fn of(self) -> i64 { 1 } }
 type A = any Of<i64>
 fn main() { let a: A = One(); print(a.of()) }",
             &[],
         ),
         (
-            "an object on the right of `is` beside an `any`",
-            r"interface Heard: AnyObject { fn heard(self) -> i64 }
-class Ear: Heard { fn heard(self) -> i64 { 2 } }
-fn main() { let e = Ear(); let a: any Heard = e; print(a is e) }",
-            &["make_any on the right"],
-        ),
-        (
-            "an object on the left of `is` beside an `any`",
-            r"interface Heard: AnyObject { fn heard(self) -> i64 }
-class Ear: Heard { fn heard(self) -> i64 { 2 } }
-fn main() { let e = Ear(); let a: any Heard = e; print(e is a) }",
-            &["make_any on the left"],
-        ),
-        (
-            "two `any` values beside `is`",
-            r"interface Heard: AnyObject { fn heard(self) -> i64 }
-class Ear: Heard { fn heard(self) -> i64 { 2 } }
-fn main() { let a: any Heard = Ear(); print(a is a) }",
-            &[],
-        ),
-        (
             "a `Some` of an object before an `any` branch",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { Some(Eye(v: 2)) } else { a }; print((j ?? a).seen()) }",
             &[],
         ),
         (
             "a `Some` of an object after an `any` branch",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { a } else { Some(Eye(v: 2)) }; print((j ?? a).seen()) }",
             &[],
         ),
         (
             "a `None` between a `Some` of an object and an `any` branch",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() {
     let a: any Seen = Eye(v: 1)
     let j = match [1].len() {
@@ -7868,48 +8156,48 @@ fn main() {
         (
             "a `None` after an `any` branch",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { a } else { None }; print((j ?? a).seen()) }",
             &[],
         ),
         (
             "an object joins an `any` branch",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { a } else { Eye(v: 2) }; print(j.seen()) }",
             &[],
         ),
         (
             "a hinted `Some` of another object beside an `any`",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { Some(Eye(v: 2)) } else { if c { Some(Lid(v: 3)) } else { a } }; print((j ?? a).seen()) }",
             &[],
         ),
         (
             "branches of two objects beside an `any` branch",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { a } else { if c { Eye(v: 2) } else { Lid(v: 3) } }; print(j.seen()) }",
             &[],
         ),
         (
             "branches of one object beside an `any` branch",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { a } else { if c { Eye(v: 2) } else { Eye(v: 3) } }; print(j.seen()) }",
             &[],
         ),
         (
             "breaks of two objects beside an `any` branch",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() {
 let a: any Seen = Eye(v: 1); let c = [1].len() == 2;
 let j = if c { a } else {
@@ -7927,8 +8215,8 @@ print(j.seen())
         (
             "an array of objects beside an array of `any`",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { [a] } else { [Eye(v: 2), Lid(v: 3)] }; print(j[0].seen()) }",
             &[],
         ),
@@ -7940,16 +8228,16 @@ fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = if c { 
         (
             "an object after an `any` element",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = [a, Eye(v: 2)]; print(j[0].seen()) }",
             &[],
         ),
         (
             "an object before an `any` element",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn main() { let a: any Seen = Eye(v: 1); let c = [1].len() == 2; let j = [Eye(v: 2), a]; print(j[0].seen()) }",
             &[],
         ),
@@ -7977,8 +8265,8 @@ fn main() { s(1) }",
         (
             "an `any` conversion in a generic function",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn b<T: Seen>(x: T) -> any Seen { x }
 fn main() { print(b(Eye(v: 1)).seen()) }",
             &["an any conversion in a generic function"],
@@ -8001,8 +8289,8 @@ fn main() { print(b(Eye(v: 1)).seen()) }",
         (
             "an `any` conversion in a function that is not generic",
             r"interface Seen { fn seen(self) -> i64 }
-class Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
-class Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Eye: Seen { v: i64; fn seen(self) -> i64 { self.v } }
+struct Lid: Seen { v: i64; fn seen(self) -> i64 { self.v } }
 fn b(x: Eye) -> any Seen { x }
 fn main() { print(b(Eye(v: 1)).seen()) }",
             &[],
@@ -8301,7 +8589,6 @@ const LOWERING_POINTS: &[&str] = &[
     "box reuse",
     "layered box compare",
     "main args",
-    "class ring drain",
     "words count",
     "string chain",
     "tail argument",
@@ -8322,7 +8609,6 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
     TAIL_ARGUMENTS.set(0);
     COPIED_UNDER.set(0);
     LEN_WORDS.set(0);
-    CLASS_DRAINS.set(0);
     let (program, diagnostics) = crate::front_end::checked(source);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}\n{source}"));
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
@@ -8356,7 +8642,6 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
         ("box reuse", defines("sisu_rc.reuse.")),
         ("layered box compare", label("layer.flags")),
         ("main args", calls_args_len),
-        ("class ring drain", CLASS_DRAINS.get() > 0),
         ("words count", LEN_WORDS.get() > 0),
         ("string chain", STRING_CHAIN_LINKS.get() > 0),
         ("tail argument", TAIL_ARGUMENTS.get() > 0),
@@ -8451,7 +8736,7 @@ fn main() { print(GapLayered.Next(Some(GapLayered.End)) == GapLayered.Next(None)
         ),
         (
             "a chain of three values with a written less",
-            "class Gn: Ord {
+            "struct Gn: Ord {
     n: i64
     fn eq(self, o: Gn) -> bool { self.n == o.n }
     fn less(self, o: Gn) -> bool { self.n < o.n }
@@ -8507,11 +8792,11 @@ fn main() {
             &[],
         ),
         (
-            "two classes hold each other",
-            "class GapHen {
+            "two structs hold each other optionally",
+            "struct GapHen {
     egg: GapEgg?
 }
-class GapEgg {
+struct GapEgg {
     _hen: GapHen?
 }
 fn main() {
@@ -8519,11 +8804,11 @@ fn main() {
     print(gap_hen.egg == None)
 }"
             .to_string(),
-            &["class ring drain"],
+            &[],
         ),
         (
             "a class holds itself",
-            "class GapHen {
+            "struct GapHen {
     egg: GapHen?
 }
 fn main() {
@@ -8879,7 +9164,6 @@ fn plain_text_should_leave_out_the_gap_forms() {
 /// size it may reach leaves room for it within `MAX_SIZE`. No other local gets it.
 #[test]
 fn an_optional_array_should_get_growth_only_where_it_fits() {
-    let g = Gen::new(&[0; 8]);
     let optional = |element: Ty| Ty::Optional(Box::new(Ty::Array(Box::new(element))));
     let growth = super::stmt::GROW;
     for (row, ty, mutable, size, expected) in [
@@ -8911,7 +9195,6 @@ fn an_optional_array_should_get_growth_only_where_it_fits() {
             0,
             0,
         ),
-        ("holds class objects", optional(Ty::class(0, 9)), true, 0, 0),
         (
             "is no optional",
             Ty::Array(Box::new(Ty::Int(IntType::I64))),
@@ -8928,59 +9211,27 @@ fn an_optional_array_should_get_growth_only_where_it_fits() {
         ),
     ] {
         assert_eq!(
-            g.optional_growth(&ty, mutable, size),
+            Gen::optional_growth(&ty, mutable, size),
             expected,
             "row `{row}`"
         );
     }
 }
 
-/// A push through `?.` onto an optional array local runs for an array and for `None`, and one
-/// onto a field of an optional object runs for an object and for `None`. The guard of the field
-/// reads an absent object as holding no element, so the push runs and does nothing.
+/// A push through `?.` onto an optional array local runs for an array and for `None`.
 #[test]
 fn a_push_through_an_optional_should_take_the_place_of_its_local() {
-    let object = Ty::class(0, 9);
-    let (mut local, mut field) = (false, false);
+    let mut local = false;
     for mut state in 0..64 {
         let data: Vec<u8> = (0..32)
             .flat_map(|_| splitmix64(&mut state).to_le_bytes())
             .collect();
         let mut g = with_growth(&data, 64, None);
         g.scope.vars[0].ty = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
-        g.scope.classes.push(Class {
-            fields: vec![Field {
-                name: "g0".to_string(),
-                ty: Ty::Array(Box::new(Ty::Int(IntType::I64))),
-                mutable: true,
-                cap: 8,
-            }],
-            size: 9,
-            applied: None,
-            inferable: false,
-        });
-        let var = Var::new(
-            "v1".to_string(),
-            Ty::Optional(Box::new(object.clone())),
-            false,
-            0,
-            0,
-            0,
-        );
-        g.scope.vars.push(var);
         g.push_stmt();
-        let program = &g.w.out.program;
-        local |= program.starts_with("v0?.push(");
-        if program.starts_with("if ") {
-            assert!(
-                program.starts_with("if (v1?.g0?.len() ?? 0) < 8 ")
-                    && program.contains("v1?.g0?.push("),
-                "{program}"
-            );
-            field = true;
-        }
+        local |= g.w.out.program.starts_with("v0?.push(");
     }
-    assert!(local && field, "{local} {field}: a local and a field");
+    assert!(local, "no optional array push");
 }
 
 /// Only a `let mut` local gets the type `[[T]?]`, and an element of it takes `?.push`; `any_type`
@@ -9041,101 +9292,6 @@ fn a_mutable_array_local_should_rarely_hold_optional_arrays() {
     );
 }
 
-/// A `Gen` over `data` that holds the class `K0`. `K0` has one `mut` field `g0` of type `field`,
-/// with a cap of 8. The local `v0` has type `local`: the object, or an optional of it.
-fn with_field(data: &[u8], field: Ty, local: Ty) -> Gen<'_> {
-    let mut g = Gen::new(data);
-    g.scope.classes.push(Class {
-        fields: vec![Field {
-            name: "g0".to_string(),
-            ty: field,
-            mutable: true,
-            cap: 8,
-        }],
-        size: 9,
-        applied: None,
-        inferable: false,
-    });
-    g.scope
-        .vars
-        .push(Var::new("v0".to_string(), local, false, 0, 0, 0));
-    g
-}
-
-/// The programs of the first 64 inputs that `write` makes on a `Gen` of `with_field`.
-fn field_programs(field: &Ty, local: &Ty, write: impl Fn(&mut Gen<'_>)) -> Vec<String> {
-    (0..64)
-        .map(|mut state| {
-            let data: Vec<u8> = (0..32)
-                .flat_map(|_| splitmix64(&mut state).to_le_bytes())
-                .collect();
-            let mut g = with_field(&data, field.clone(), local.clone());
-            write(&mut g);
-            g.w.out.program
-        })
-        .collect()
-}
-
-/// How many of the first 256 inputs make a rewritten copy that starts with a `let` of a rewrite.
-/// The statement is the one that `write` writes on a `Gen` of `with_field`. The `let` of a nested
-/// statement goes inside it, so it does not count. The inputs choose the rewrites by their own
-/// bytes.
-fn lets_before(field: &Ty, local: &Ty, write: impl Fn(&mut Gen<'_>)) -> usize {
-    (0..256)
-        .filter(|&seed| {
-            let mut state = seed;
-            let data: Vec<u8> = (0..32)
-                .flat_map(|_| splitmix64(&mut state).to_le_bytes())
-                .collect();
-            let mut g = with_field(&data, field.clone(), local.clone());
-            g.ru = Unstructured::new(&data);
-            let start = g.w.begin();
-            write(&mut g);
-            g.w.end(start, false);
-            g.w.out.rewritten.starts_with("let r")
-        })
-        .count()
-}
-
-/// An optional array field of the object that a local holds takes a push through `?.` after the
-/// field, guarded by its length. A `None` field has no length: the guard reads it as 0.
-#[test]
-fn a_push_onto_an_optional_array_field_should_be_guarded_by_its_length() {
-    let object = Ty::class(0, 9);
-    let field = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
-    let programs = field_programs(&field, &object, |g: &mut Gen<'_>| g.push_stmt());
-    for program in &programs {
-        assert!(
-            program.starts_with("if (v0.g0?.len() ?? 0) < 8 ") && program.contains("v0.g0?.push("),
-            "{program}"
-        );
-    }
-}
-
-/// The same field of the object that a local holds an optional of takes the push through both
-/// `?.` steps, and the guard reads an absent object as holding no element.
-#[test]
-fn a_push_through_an_optional_object_onto_an_optional_array_field_should_be_guarded() {
-    let object = Ty::Optional(Box::new(Ty::class(0, 9)));
-    let field = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
-    let programs = field_programs(&field, &object, |g: &mut Gen<'_>| g.push_stmt());
-    for program in &programs {
-        assert!(
-            program.starts_with("if (v0?.g0?.len() ?? 0) < 8 ")
-                && program.contains("v0?.g0?.push("),
-            "{program}"
-        );
-    }
-}
-
-/// A field that is an optional array of class objects takes no push (decision 4).
-#[test]
-fn an_optional_array_field_of_class_objects_should_take_no_push() {
-    let field = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::class(0, 9)))));
-    let g = with_field(&[0; 8], field, Ty::class(0, 9));
-    assert!(g.push_targets().is_empty());
-}
-
 /// A push onto an element of an array of optional arrays is written `v0[i]?.push(`, with `i`
 /// below the length the array holds at least.
 #[test]
@@ -9169,71 +9325,6 @@ fn a_push_onto_an_optional_element_should_stay_below_the_length() {
     }
     assert_eq!(seen, [true; 3]);
     assert!(pushed > 100, "{pushed} pushes");
-}
-
-/// An element of an array of optional arrays of class objects takes no push (decision 4).
-#[test]
-fn an_optional_element_of_class_objects_should_take_no_push() {
-    let mut g = with_growth(&[0; 8], 64, None);
-    let object = Ty::Array(Box::new(Ty::class(0, 9)));
-    g.scope.vars[0].ty = Ty::Array(Box::new(Ty::Optional(Box::new(object))));
-    g.scope.vars[0].len = 3;
-    assert!(g.push_targets().is_empty());
-}
-
-/// An assignment through `?.` writes a field of the object that a local holds an optional of,
-/// as `=` or as a compound assignment of a number.
-#[test]
-fn an_assignment_through_an_optional_object_should_write_its_field() {
-    let object = Ty::Optional(Box::new(Ty::class(0, 9)));
-    let programs = field_programs(&Ty::Int(IntType::I64), &object, |g: &mut Gen<'_>| {
-        g.set_field();
-    });
-    let (mut plain, mut compound) = (false, false);
-    for program in &programs {
-        assert!(program.starts_with("v0?.g0 "), "{program}");
-        plain |= program.starts_with("v0?.g0 = ");
-        compound |= program.starts_with("v0?.g0 += ");
-    }
-    assert!(plain && compound, "{plain} {compound}");
-}
-
-/// The right side of an assignment through `?.` runs only when the local holds an object. No `let`
-/// before it in the rewritten copy may take it (ADR 0037). For an object that is there, one may.
-#[test]
-fn the_right_side_of_an_assignment_through_an_optional_should_stay_where_it_is() {
-    let object = Ty::class(0, 9);
-    let optional = Ty::Optional(Box::new(object.clone()));
-    let set = |g: &mut Gen<'_>| g.set_field();
-    assert!(
-        lets_before(&Ty::F64, &object, set) > 0,
-        "no `let` goes before `v0.g0 = e`"
-    );
-    assert_eq!(lets_before(&Ty::F64, &optional, set), 0);
-}
-
-/// A `string` field takes only `=` through `?.`, as it does without it.
-#[test]
-fn a_string_field_through_an_optional_object_should_take_only_assignment() {
-    let object = Ty::Optional(Box::new(Ty::class(0, 9)));
-    for program in field_programs(&Ty::String, &object, |g: &mut Gen<'_>| g.set_field()) {
-        assert!(program.starts_with("v0?.g0 = "), "{program}");
-    }
-}
-
-/// A field that holds a class object takes no assignment through `?.` (decision 4), and an
-/// optional of anything but a class object has no field.
-#[test]
-fn an_assignment_through_an_optional_should_skip_a_class_field_and_a_non_object() {
-    let object = Ty::Optional(Box::new(Ty::class(0, 9)));
-    let g = with_field(&[0; 8], Ty::class(0, 9), object);
-    assert!(g.field_targets().is_empty(), "a class field");
-    let g = with_field(
-        &[0; 8],
-        Ty::Int(IntType::I64),
-        Ty::Optional(Box::new(Ty::Int(IntType::I64))),
-    );
-    assert!(g.field_targets().is_empty(), "an optional of a number");
 }
 
 #[test]
@@ -9280,7 +9371,6 @@ fn a_type_should_nest_at_most_twice() {
             | Ty::Char
             | Ty::String
             | Ty::Unit
-            | Ty::Class { .. }
             | Ty::Struct { .. }
             | Ty::Enum { .. } => 0,
         }
@@ -9340,7 +9430,7 @@ fn the_walker_bounds_a_while_let_only_on_a_chain_it_steps_down() {
     B
 }
 
-class O {
+struct O {
     c: E
 }
 
@@ -9433,75 +9523,43 @@ fn main() {
     );
 }
 
-#[test]
-fn the_walker_lists_each_class_object_stored_in_a_field_or_an_element() {
-    // Decision 4's test reads this list: it finds an object put in a field and one put in an
-    // element, but not one bound to a local or a number put in a field.
-    let program = "class P {
-    mut q: P?
-    mut r: [P]
-    mut n: i64
-}
-
-fn main() {
-    let a = P(q: None, r: [], n: 0)
-    let b = P(q: None, r: [], n: 0)
-    a.q = b
-    a.r[0] = b
-    a.n = 1
-    let mut c = a
-    c = b
-    print(c.n)
-}
-";
-    let mut walk = Walk::default();
-    walk.program(program);
-    let stored: Vec<&str> = walk
-        .heap_classes
-        .iter()
-        .filter_map(|store| {
-            let at: usize = store.strip_prefix("an assignment at byte ")?.parse().ok()?;
-            Some(program[..at].lines().last()?.trim())
-        })
-        .collect();
-    assert_eq!(stored, ["a.q =", "a.r[0] ="], "{:?}", walk.heap_classes);
-}
-
 /// What `declare` puts in a scope, as a program declares it.
-const DECLARED: &str = "class K0 {
-    mut g0: string
+const DECLARED: &str = "struct S0 {
+    g0: string
     g1: i64
 }
 
 enum E0 {
     V0
-    V1(E0, string, K0)
+    V1(E0, string, S0)
     V2(u8, char, bool)
-    V3(string, K0)
+    V3(string, S0)
 }
 ";
 
 /// `E0`, as `declare` declares it.
 const E0: Ty = Ty::enumeration(0, 1);
 
-/// `K0`, a class of 9, and `E0`, which holds it, in each variant but the first two, and in
+/// `S0`, a struct of 9, and `E0`, which holds it, in each variant but the first two, and in
 /// `V1` itself.
 fn declare(g: &mut Gen<'_>) {
-    let class = Ty::class(0, 9);
-    let field = |name: &str, ty, mutable, cap| Field {
+    let structure = Ty::structure(0, 9);
+    let field = |name: &str, ty, cap| Field {
         name: name.to_string(),
         ty,
-        mutable,
         cap,
     };
-    g.scope.classes.push(Class {
-        fields: vec![
-            field("g0", Ty::String, true, 8),
-            field("g1", Ty::Int(IntType::I64), false, 0),
-        ],
+    let fields = vec![
+        field("g0", Ty::String, 8),
+        field("g1", Ty::Int(IntType::I64), 0),
+    ];
+    g.scope.note_struct("S0", &fields);
+    g.scope.structs.push(Struct {
+        fields,
         size: 9,
         applied: None,
         inferable: false,
+        cycle: None,
     });
     let variant = |name: &str, fields: Vec<Ty>| Variant {
         name: name.to_string(),
@@ -9513,15 +9571,14 @@ fn declare(g: &mut Gen<'_>) {
     g.scope.enums.push(Enum {
         variants: vec![
             variant("V0", Vec::new()),
-            variant("V1", vec![E0, Ty::String, class.clone()]),
+            variant("V1", vec![E0, Ty::String, structure.clone()]),
             variant("V2", vec![Ty::Int(IntType::U8), Ty::Char, Ty::Bool]),
-            variant("V3", vec![Ty::String, class.clone()]),
+            variant("V3", vec![Ty::String, structure.clone()]),
         ],
         least: 1,
-        has_class: true,
         applied: None,
     });
-    g.scope.types.extend([class, E0]);
+    g.scope.types.extend([structure, E0]);
 }
 
 /// The expression `let v = ...` or `let mut v = ...` starts `text` with.
@@ -9550,7 +9607,7 @@ fn held(e: &ast::Expr) -> Option<u64> {
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_) => Some(0),
         ast::ExprKind::Str(text) => u64::try_from(text.chars().count()).ok(),
-        ast::ExprKind::Call { callee, .. } if callee.name.as_str() == "K0" => Some(9),
+        ast::ExprKind::Call { callee, .. } if callee.name.as_str() == "S0" => Some(9),
         ast::ExprKind::Field { base, .. } if name(base) == Some("E0") => Some(1),
         ast::ExprKind::MethodCall { receiver, args, .. } if name(receiver) == Some("E0") => {
             Some(1 + all(&mut args.iter().map(|arg| &arg.value))?)
@@ -9667,7 +9724,7 @@ fn a_chain_counts_each_node_within_its_room() {
 }
 
 #[test]
-fn a_chain_should_end_in_a_variant_within_its_room() {
+fn chain_should_end_in_a_variant_within_its_room() {
     // `E0.V2(K0())` holds 112, past the ninth of `MAX_SIZE` each node of a chain has, so a
     // chain of `E0.V1` ends in `E0.V0`.
     for mut state in 0..64 {
@@ -9675,12 +9732,13 @@ fn a_chain_should_end_in_a_variant_within_its_room() {
             .flat_map(|_| splitmix64(&mut state).to_le_bytes())
             .collect();
         let mut g = Gen::new(&data);
-        let class = Ty::class(0, 111);
-        g.scope.classes.push(Class {
+        let structure = Ty::structure(0, 111);
+        g.scope.structs.push(Struct {
             fields: Vec::new(),
             size: 111,
             applied: None,
             inferable: false,
+            cycle: None,
         });
         let variant = |name: &str, fields: Vec<Ty>| Variant {
             name: name.to_string(),
@@ -9693,13 +9751,12 @@ fn a_chain_should_end_in_a_variant_within_its_room() {
             variants: vec![
                 variant("V0", Vec::new()),
                 variant("V1", vec![E0, Ty::Int(IntType::I64)]),
-                variant("V2", vec![class.clone()]),
+                variant("V2", vec![structure.clone()]),
             ],
             least: 1,
-            has_class: true,
             applied: None,
         });
-        g.scope.types.extend([class, E0]);
+        g.scope.types.extend([structure, E0]);
         g.while_chain(0, 1);
         let text = &g.w.out.program;
         let init = first_init(text);
@@ -9793,7 +9850,7 @@ fn matches_check_clean(header: &str, declare: fn(&mut Gen<'_>)) -> String {
 }
 
 #[test]
-fn an_enum_match_ends_in_a_catch_all_only_where_its_arms_leave_a_value() {
+fn enum_match_should_end_in_a_catch_all_only_where_arms_leave_a_value() {
     // Of an enum small enough that its arms often cover it, alone or two together, with or
     // without a guard: some matches end in a variant's arm and others in `_` or a name.
     const SMALL: &str = "enum E0 {\n    V0\n    V1(bool)\n    V2\n}\n";
@@ -9812,7 +9869,6 @@ fn an_enum_match_ends_in_a_catch_all_only_where_its_arms_leave_a_value() {
                 variant("V2", Vec::new()),
             ],
             least: 1,
-            has_class: false,
             applied: None,
         });
         g.scope.types.push(E0);
@@ -9860,49 +9916,8 @@ fn depth(pattern: &str) -> usize {
 }
 
 #[test]
-fn an_element_should_take_an_assignment_only_where_it_holds_no_class() {
-    // Decision 4: `ks[i] = e` would store a `K0` in the heap, and `es[i] = e` an `E0`, which
-    // may hold one; `ss[i] = e` stores a `string`.
-    let mut assigned = FxHashSet::default();
-    for mut state in 0..4_096 {
-        let data: Vec<u8> = (0..2)
-            .flat_map(|_| splitmix64(&mut state).to_le_bytes())
-            .collect();
-        let mut g = Gen::new(&data);
-        declare(&mut g);
-        for (name, element, base) in [
-            ("ks", Ty::class(0, 9), 9),
-            ("es", E0, 10),
-            ("ss", Ty::String, 8),
-        ] {
-            let ty = Ty::Array(Box::new(element));
-            let mut var = Var::new(name.to_string(), ty, true, base, 0, 0);
-            (var.len, var.elem, var.size) = (2, base, 2 + 2 * base);
-            g.scope.vars.push(var);
-        }
-        g.stmt();
-        for line in g.w.out.program.lines() {
-            let line = line.trim_start();
-            for name in ["ks", "es", "ss"] {
-                if line.starts_with(&format!("{name}[")) && line.contains("] = ") {
-                    assigned.insert(name);
-                }
-            }
-        }
-    }
-    assert!(
-        assigned.contains("ss"),
-        "no `string` element takes an assignment"
-    );
-    assert!(
-        !assigned.contains("ks") && !assigned.contains("es"),
-        "an element that holds a class takes an assignment: {assigned:?}"
-    );
-}
-
-#[test]
-fn a_declared_type_leaves_arrays_among_the_types() {
-    // With `K0` and `E0` declared, they share one choice with the values, and arrays still
+fn declared_type_should_leave_arrays_among_the_types() {
+    // With `S0` and `E0` declared, they share one choice with the values, and arrays still
     // come, of them as well.
     let (mut arrays, mut of_declared) = (0, 0);
     for mut state in 0..1_024 {
@@ -9911,11 +9926,11 @@ fn a_declared_type_leaves_arrays_among_the_types() {
         declare(&mut g);
         if let Ty::Array(element) = g.any_type() {
             arrays += 1;
-            of_declared += usize::from(matches!(*element, Ty::Class { .. } | Ty::Enum { .. }));
+            of_declared += usize::from(matches!(*element, Ty::Struct { .. } | Ty::Enum { .. }));
         }
     }
-    assert!(arrays > 0, "no array with `K0` and `E0` declared");
-    assert!(of_declared > 0, "no array of `K0` or `E0`");
+    assert!(arrays > 0, "no array with `S0` and `E0` declared");
+    assert!(of_declared > 0, "no array of `S0` or `E0`");
 }
 
 #[test]
@@ -9945,7 +9960,7 @@ fn a_variant_should_be_recursive_when_it_holds_its_enum() {
 }
 
 #[test]
-fn each_count_reaches_its_most_and_stays_within_it() {
+fn each_count_should_reach_its_most_and_stay_within_it() {
     // 3 fields of a class or a variant, 2 methods, 2 to 4 variants.
     let (mut fields, mut methods, mut variants, mut payload) = (0, 0, (usize::MAX, 0), 0);
     for mut state in 0..1_024 {
@@ -9957,7 +9972,7 @@ fn each_count_reaches_its_most_and_stays_within_it() {
         // The class alone: an enum has one method of its own.
         let class = g.w.out.program.clone();
         g.enumeration();
-        fields = fields.max(g.scope.classes[0].fields.len());
+        fields = fields.max(g.scope.structs[0].fields.len());
         methods = methods.max(class.lines().filter(|l| l.starts_with("    fn ")).count());
         let count = g.scope.enums[0].variants.len();
         variants = (variants.0.min(count), variants.1.max(count));
@@ -9972,16 +9987,16 @@ fn each_count_reaches_its_most_and_stays_within_it() {
 }
 
 #[test]
-fn a_cap_should_hold_the_least_value_of_its_field() {
+fn cap_should_hold_the_least_value_of_its_field() {
     // A `K0` of 50, or a `K0` optional, takes its 50 and more; a number, or a number optional,
     // takes none.
-    let class = Ty::class(0, 50);
+    let structure = Ty::structure(0, 50);
     for byte in 0..3 {
         let data = [byte];
         let mut g = Gen::new(&data);
-        assert_eq!(g.size_for(&class, &[0, 8, 32]), 50);
+        assert_eq!(g.size_for(&structure, &[0, 8, 32]), 50);
         let mut g = Gen::new(&data);
-        assert!(g.size_for(&Ty::Optional(Box::new(class.clone())), &[0, 8, 32]) >= 50);
+        assert!(g.size_for(&Ty::Optional(Box::new(structure.clone())), &[0, 8, 32]) >= 50);
         let mut g = Gen::new(&data);
         assert_eq!(g.size_for(&Ty::Int(IntType::I64), &[0, 8, 32]), 0);
         let mut g = Gen::new(&data);
@@ -9993,76 +10008,94 @@ fn a_cap_should_hold_the_least_value_of_its_field() {
 }
 
 #[test]
-fn a_part_holds_at_most_its_whole_or_a_class_its_own() {
-    // A class object counts its size wherever it is, so its own is the tighter of the two.
+fn part_should_hold_at_most_its_whole_or_a_struct_its_own() {
     assert_eq!(Ty::String.within(40), 40);
     assert_eq!(Ty::Optional(Box::new(Ty::String)).within(40), 40);
-    assert_eq!(Ty::class(0, 9).within(40), 9);
+    assert_eq!(Ty::structure(0, 9).within(40), 9);
 }
 
 #[test]
-fn a_field_type_past_most_should_be_an_i64() {
-    // A field of a class of 50 fits a holder of 50 within `MOST`, but not one of 51.
+fn field_type_past_most_should_be_an_i64() {
     for (size, fits) in [(50, true), (51, false)] {
         let mut g = Gen::new(&[6]);
-        let class = Ty::class(0, 50);
-        g.scope.types.push(class.clone());
+        let structure = Ty::structure(0, 50);
+        g.scope.types.push(structure.clone());
         let ty = g.field_type(size);
         assert_eq!(
             ty,
-            if fits { class } else { Ty::Int(IntType::I64) },
+            if fits {
+                structure
+            } else {
+                Ty::Int(IntType::I64)
+            },
             "within {size}"
         );
     }
 }
 
 #[test]
+fn generated_k_struct_printed_bound_should_cover_its_fields() {
+    // GIVEN a generated `S0` struct declaration with one `string` field
+    let mut g = Gen::new(&[1, 5, 2]);
+    g.class();
+    let ty = g
+        .scope
+        .types
+        .last()
+        .expect("g.class() should push its struct type")
+        .clone();
+    // WHEN we compute its flat printed bound
+    let bound = ty.printed(1 + 32, None, g.scope.nodes);
+    let min_printed = "S0(g1: \"\")".chars().count() as u64;
+    // THEN the bound covers the struct name, field label, parens, and quotes
+    assert!(
+        bound >= min_printed,
+        "bound {bound} < {min_printed} for `{}`",
+        g.w.out.program
+    );
+}
+
+#[test]
 fn a_field_cap_past_most_should_be_an_i64() {
-    // `class K1 { g: K0, g: string }`, the string's cap 32: after a `K0` of 67 it reaches
-    // `MOST`, after one of 68 it is past it, and an `i64` takes its place.
     for (held, fits) in [(67, true), (68, false)] {
-        let mut g = Gen::new(&[2, 6, 0, 5, 2]);
-        g.scope.classes.push(Class {
+        let mut g = Gen::new(&[2, 6, 5, 2]);
+        g.scope.structs.push(Struct {
             fields: Vec::new(),
             size: held,
             applied: None,
             inferable: false,
+            cycle: None,
         });
-        g.scope.types.push(Ty::class(0, held));
+        g.scope.types.push(Ty::structure(0, held));
         g.class();
-        let class = &g.scope.classes[1];
-        let last = &class.fields[1];
+        let structure = &g.scope.structs[1];
+        let last = &structure.fields[1];
         let (ty, cap) = if fits {
             (Ty::String, 32)
         } else {
             (Ty::Int(IntType::I64), 0)
         };
         assert_eq!((&last.ty, last.cap), (&ty, cap), "{}", g.w.out.program);
-        assert_eq!(class.size, 1 + held + cap, "{}", g.w.out.program);
+        assert_eq!(structure.size, 1 + held + cap, "{}", g.w.out.program);
     }
 }
 
-/// Checks seed `n`'s declared types as `declared_types_keep_their_sizes` says, and gives how
-/// many class fields hold a class optional and how many enums hold a class.
-fn check_declared_types(n: u64) -> (usize, usize) {
-    let (mut optional_classes, mut enum_classes) = (0, 0);
+/// Checks seed `n`'s declared types as `declared_types_keep_their_sizes` says.
+fn check_declared_types(n: u64) {
     let data = seed(n);
     let mut g = Gen::new(&data);
     g.program(false);
     let text = &g.w.out.program;
-    for class in &g.scope.classes {
-        let caps: u64 = class.fields.iter().map(|field| field.cap).sum();
-        assert_eq!(class.size, 1 + caps, "{text}");
-        assert!(class.size <= MOST, "{text}");
-        for field in &class.fields {
+    for structure in &g.scope.structs {
+        let caps: u64 = structure.fields.iter().map(|field| field.cap).sum();
+        assert_eq!(structure.size, 1 + caps, "{text}");
+        assert!(structure.size <= MOST, "{text}");
+        for field in &structure.fields {
             let least = match &field.ty {
                 Ty::Optional(payload) => payload.floor(),
                 ty => ty.floor(),
             };
             assert!(field.cap >= least, "{}: {text}", field.name);
-            optional_classes += usize::from(
-                matches!(&field.ty, Ty::Optional(payload) if matches!(**payload, Ty::Class { .. })),
-            );
         }
     }
     for (id, e) in g.scope.enums.iter().enumerate() {
@@ -10074,26 +10107,13 @@ fn check_declared_types(n: u64) -> (usize, usize) {
             1 + first.iter().map(Ty::floor).sum::<u64>(),
             "{text}"
         );
-        let holds = e
-            .variants
-            .iter()
-            .flat_map(|variant| &variant.fields)
-            .any(|field| !own(field) && g.scope.contains_class(field));
-        assert_eq!(e.has_class, holds, "{text}");
-        enum_classes += usize::from(holds);
     }
-    (optional_classes, enum_classes)
 }
 
-/// Checks the declared types of the `seeds` (`check_declared_types`), of which some enum should
-/// hold a class.
 fn declared_types_keep_their_sizes(seeds: std::ops::Range<u64>) {
-    // A class's size is a node and its fields' caps, within `MOST`, and each cap holds its
-    // field's least value, or the least value of the type an optional field holds. An enum's
-    // least is its first variant's, which holds no value of the enum, and it holds a class
-    // where a field of a variant may.
-    let enum_classes: usize = seeds.map(|n| check_declared_types(n).1).sum();
-    assert!(enum_classes > 0, "no enum should fail to hold a class");
+    for n in seeds {
+        check_declared_types(n);
+    }
 }
 
 // Two batches of 256 seeds, so nextest runs them in parallel within the time budget.
@@ -10108,33 +10128,24 @@ fn declared_types_keep_their_sizes_256() {
 }
 
 #[test]
-fn a_class_optional_field_should_keep_its_size() {
-    // A class field that holds a class optional is rare: search early seeds until one has it.
-    let found = (0..512).any(|n| check_declared_types(n).0 > 0);
-    assert!(found, "no class should fail to hold a class optional");
-}
-
-#[test]
-fn a_mutable_array_of_large_elements_holds_fewer_of_them() {
-    // `E0`'s least value is 100, a node and a `K0` of 99: with a base of 116 or 164, fewer than
-    // `MAX_BOUND` elements fit `MAX_SIZE`.
+fn mutable_array_of_large_elements_should_hold_fewer_of_them() {
     let mut fewer = 0;
     for mut state in 0..1_024 {
         let data: Vec<u8> = (0..8)
             .flat_map(|_| splitmix64(&mut state).to_le_bytes())
             .collect();
         let mut g = Gen::new(&data);
-        let class = Ty::class(0, 99);
-        g.scope.classes.push(Class {
+        let structure = Ty::structure(0, 99);
+        g.scope.structs.push(Struct {
             fields: vec![Field {
                 name: "g0".to_string(),
                 ty: Ty::String,
-                mutable: true,
                 cap: 98,
             }],
             size: 99,
             applied: None,
             inferable: false,
+            cycle: None,
         });
         let variant = |name: &str, fields: Vec<Ty>| Variant {
             name: name.to_string(),
@@ -10145,15 +10156,14 @@ fn a_mutable_array_of_large_elements_holds_fewer_of_them() {
         };
         g.scope.enums.push(Enum {
             variants: vec![
-                variant("V0", vec![class.clone()]),
+                variant("V0", vec![structure.clone()]),
                 variant("V1", Vec::new()),
             ],
             least: 100,
-            has_class: true,
             applied: None,
         });
         let element = Ty::enumeration(0, 100);
-        g.scope.types.extend([class, element.clone()]);
+        g.scope.types.extend([structure, element.clone()]);
         g.array_let(
             "v0".to_string(),
             Ty::Array(Box::new(element.clone())),
@@ -10403,7 +10413,7 @@ fn pure_prelude_names(items: &[ast::Item]) -> FxHashSet<String> {
             if method.type_params.is_empty()
                 && method.self_param.is_some()
                 && method.mut_self.is_none()
-                && method.params.iter().all(|p| !p.mutable)
+                && method.params.iter().all(|p| !p.mode.is_mut())
             {
                 let key = format!("{target}.{}", method.name.name);
                 if method
@@ -10628,14 +10638,13 @@ impl<'f> Lets<'f> {
     fn stmt(&mut self, stmt: &tir::Stmt) {
         match stmt {
             tir::Stmt::Let { init, .. } | tir::Stmt::Expr(init) => self.expr(init),
-            tir::Stmt::Assign { place, value }
-            | tir::Stmt::Append { place, value }
-            | tir::Stmt::Push { place, value, .. } => {
+            tir::Stmt::Assign { place, value, .. }
+            | tir::Stmt::Append { place, value, .. }
+            | tir::Stmt::Push { place, value, .. }
+            | tir::Stmt::Compound { place, value, .. } => {
                 self.place(place);
-                // Through `?.`, the value runs only when the optional holds one. `Some` is the
-                // outermost of a place: `v?[0].push(e)` does not parse, and `v[0]?.push(e)` is a
-                // `Some` of an `Index`.
-                if matches!(place, tir::Place::Some(_)) {
+                // Through `?.`, the value runs only when the optional holds one.
+                if Self::place_has_some(place) {
                     self.conditionally(|walk| walk.expr(value));
                 } else {
                     self.expr(value);
@@ -10649,13 +10658,16 @@ impl<'f> Lets<'f> {
                 self.expr(scrutinee);
                 self.conditionally(|walk| walk.block(else_block));
             }
+            tir::Stmt::ForArray { iterable, body, .. } => {
+                self.expr(iterable);
+                self.conditionally(|walk| walk.block(body));
+            }
         }
     }
 
     fn place(&mut self, place: &tir::Place) {
         match place {
             tir::Place::Local(_) => {}
-            tir::Place::Field { base, .. } => self.expr(base),
             tir::Place::Index { base, index } => {
                 self.place(base);
                 self.expr(index);
@@ -10668,6 +10680,18 @@ impl<'f> Lets<'f> {
         self.conditional += 1;
         walk(self);
         self.conditional -= 1;
+    }
+
+    fn place_has_some(mut place: &tir::Place) -> bool {
+        loop {
+            match place {
+                tir::Place::Some(_) => return true,
+                tir::Place::Index { base, .. } | tir::Place::StructField { base, .. } => {
+                    place = base;
+                }
+                tir::Place::Local(_) => return false,
+            }
+        }
     }
 
     /// Walks `e` in the order it runs.
@@ -10695,7 +10719,6 @@ impl<'f> Lets<'f> {
             tir::ExprKind::Call { args, .. }
             | tir::ExprKind::InterfaceCall { args, .. }
             | tir::ExprKind::DynCall { args, .. }
-            | tir::ExprKind::New { args, .. }
             | tir::ExprKind::Struct { args, .. }
             | tir::ExprKind::Variant { args, .. }
             | tir::ExprKind::ArrayLit(args)
@@ -10705,8 +10728,7 @@ impl<'f> Lets<'f> {
                     self.expr(arg);
                 }
             }
-            tir::ExprKind::Field { base: x, .. }
-            | tir::ExprKind::StructField { base: x, .. }
+            tir::ExprKind::StructField { base: x, .. }
             | tir::ExprKind::Wrap(x)
             | tir::ExprKind::ToAny(x)
             | tir::ExprKind::Convert { operand: x, .. }
@@ -10718,7 +10740,9 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Bytes(x)
             | tir::ExprKind::Words(x)
             | tir::ExprKind::FromChars(x)
-            | tir::ExprKind::Unary { operand: x, .. } => self.expr(x),
+            | tir::ExprKind::Unary { operand: x, .. }
+            | tir::ExprKind::Move { operand: x } => self.expr(x),
+            tir::ExprKind::Pop { place, .. } => self.place(place),
             tir::ExprKind::Assert { kind, message, .. } => {
                 match kind {
                     tir::AssertKind::Bool(cond) => self.expr(cond),
@@ -10734,8 +10758,7 @@ impl<'f> Lets<'f> {
             tir::ExprKind::ArrayFill { value: a, len: b }
             | tir::ExprKind::Index { base: a, index: b }
             | tir::ExprKind::Concat { lhs: a, rhs: b }
-            | tir::ExprKind::Equal { lhs: a, rhs: b, .. }
-            | tir::ExprKind::Is { lhs: a, rhs: b } => {
+            | tir::ExprKind::Equal { lhs: a, rhs: b, .. } => {
                 self.expr(a);
                 self.expr(b);
             }
@@ -10808,12 +10831,28 @@ impl<'f> Lets<'f> {
                 }
             }
             tir::ExprKind::Block(block) => self.block(block),
-            tir::ExprKind::MutCall { call, muts, back } => {
+            tir::ExprKind::MutCall {
+                call,
+                muts,
+                back,
+                apart,
+                safe,
+            } => {
+                if let Some(safe) = safe {
+                    self.place(&safe.place);
+                    self.block(&safe.lets);
+                }
                 for m in muts {
-                    for (_, object) in &m.keep {
-                        self.expr(object);
+                    for stmt in &m.setup {
+                        self.stmt(stmt);
                     }
                     self.expr(&m.read);
+                }
+                for test in apart {
+                    for (lhs, rhs) in &test.pairs {
+                        self.expr(lhs);
+                        self.expr(rhs);
+                    }
                 }
                 self.expr(call);
                 self.block(back);
@@ -10838,9 +10877,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit => true,
             tir::ExprKind::Local(local) => reads || !self.locals[local.0].mutable,
-            tir::ExprKind::Field { base, .. } | tir::ExprKind::StructField { base, .. } => {
-                reads && self.pure(base, reads)
-            }
+            tir::ExprKind::StructField { base, .. } => reads && self.pure(base, reads),
             tir::ExprKind::Call { func, args, .. } => self.pure_calls[func.0] && all(args),
             tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::DynCall { .. }
@@ -10855,7 +10892,9 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
-            | tir::ExprKind::MutCall { .. } => false,
+            | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Move { .. }
+            | tir::ExprKind::Pop { .. } => false,
             // An `i64` negation or arithmetic whose value is not known may overflow.
             tir::ExprKind::Unary { op, operand } => {
                 (!int || *op == tir::UnaryOp::Not || self.value(e).is_some())
@@ -10874,8 +10913,7 @@ impl<'f> Lets<'f> {
             tir::ExprKind::ArrayFill { value, len } => {
                 self.value(len).is_some_and(|n| n >= 0) && self.pure(value, reads)
             }
-            tir::ExprKind::New { args, .. }
-            | tir::ExprKind::Struct { args, .. }
+            tir::ExprKind::Struct { args, .. }
             | tir::ExprKind::Variant { args, .. }
             | tir::ExprKind::ArrayLit(args)
             | tir::ExprKind::Interpolate { parts: args, .. }
@@ -10889,8 +10927,9 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Words(x)
             | tir::ExprKind::FromChars(x) => self.pure(x, reads),
             tir::ExprKind::Concat { lhs: a, rhs: b }
-            | tir::ExprKind::Equal { lhs: a, rhs: b, .. }
-            | tir::ExprKind::Is { lhs: a, rhs: b } => self.pure(a, reads) && self.pure(b, reads),
+            | tir::ExprKind::Equal { lhs: a, rhs: b, .. } => {
+                self.pure(a, reads) && self.pure(b, reads)
+            }
             tir::ExprKind::If {
                 cond: scrutinee,
                 then_block,
@@ -11306,7 +11345,9 @@ fn known_answers_should_be_integer() {
             | tir::Stmt::Assign { .. }
             | tir::Stmt::Append { .. }
             | tir::Stmt::Push { .. }
-            | tir::Stmt::LetElse { .. } => None,
+            | tir::Stmt::Compound { .. }
+            | tir::Stmt::LetElse { .. }
+            | tir::Stmt::ForArray { .. } => None,
         });
         let mut sites = 0;
         for e in printed.chain(main.body.value.as_deref()) {
@@ -11347,21 +11388,28 @@ fn generated_conformances_should_reach_every_form() {
     let mut forms = FxHashSet::default();
     search_seeds(SEEDS, |n| {
         let program = parsed(&generate(&seed(n)).plain);
-        let classes: FxHashSet<String> = (program.items.iter())
+        let enums: FxHashSet<&str> = program
+            .items
+            .iter()
             .filter_map(|item| match item {
-                ast::Item::Class(c) => Some(c.name.name.to_string()),
+                ast::Item::Enum(e) => Some(e.name.name.as_str()),
                 _ => None,
             })
             .collect();
         for item in &program.items {
             let form = match item {
-                ast::Item::Class(c) if !c.conforms.is_empty() => "a class lists an interface",
+                ast::Item::Struct(s) if !s.conforms.is_empty() => "a struct lists an interface",
                 ast::Item::Enum(e) if !e.conforms.is_empty() => "an enum lists an interface",
                 ast::Item::Extend(x) if x.interface.is_some() => {
-                    if classes.contains(&x.target.to_string()) {
-                        "a block gives a class an interface"
-                    } else {
+                    let target = match &x.target.kind {
+                        ast::TypeKind::Name(name) => Some(name.as_str()),
+                        ast::TypeKind::Applied(app) => Some(app.name.as_str()),
+                        _ => None,
+                    };
+                    if target.is_some_and(|name| enums.contains(name)) {
                         "a block gives an enum an interface"
+                    } else {
+                        "a block gives a struct an interface"
                     }
                 }
                 _ => continue,
@@ -11377,11 +11425,10 @@ fn generated_conformances_should_reach_every_form() {
 /// through an inherited bound, and only those.
 #[test]
 fn the_walk_should_mark_what_bounds_hold() {
-    let interfaces = "interface Named {\n    fn name(self) -> string\n}\ninterface Shape: Named {\n    fn area(self) -> f64\n}\nclass C: Shape {\n    fn name(self) -> string { \"c\" }\n    fn area(self) -> f64 { 1.0 }\n}\n";
+    let interfaces = "interface Named {\n    fn name(self) -> string\n}\ninterface Shape: Named {\n    fn area(self) -> f64\n}\nstruct C: Shape {\n    fn name(self) -> string { \"c\" }\n    fn area(self) -> f64 { 1.0 }\n}\n";
     let keys = [
         "reach: a bound lists two interfaces with `&`",
         "reach: a call goes through an inherited bound",
-        "reach: a generic class has a bound",
     ];
     let marked = |rest: &str| {
         let mut walk = Walk::default();
@@ -11391,27 +11438,23 @@ fn the_walk_should_mark_what_bounds_hold() {
     // One bound, named by the call: none.
     assert_eq!(
         marked("fn f<T: Named>(x: T) -> string {\n    x.name()\n}\n"),
-        [false, false, false]
+        [false, false]
     );
     // The call names `Named`, and the bound `Shape`, which inherits it.
     assert_eq!(
         marked("fn f<T: Shape>(x: T) -> string {\n    x.name()\n}\n"),
-        [false, true, false]
+        [false, true]
     );
     assert_eq!(
         marked("fn f<T: Shape & Named>(x: T) -> f64 {\n    x.area()\n}\n"),
-        [true, false, false]
-    );
-    assert_eq!(
-        marked("class H<T: Shape> {\n    v: T\n}\n"),
-        [false, false, true]
+        [true, false]
     );
     // A method of the name of a function, after it, does not take its bounds.
     assert_eq!(
         marked(
-            "fn f<T: Named>(x: T) -> string {\n    x.name()\n}\nclass H {\n    fn f(self) -> i64 { 1 }\n}\n"
+            "fn f<T: Named>(x: T) -> string {\n    x.name()\n}\nstruct H {\n    fn f(self) -> i64 { 1 }\n}\n"
         ),
-        [false, false, false]
+        [false, false]
     );
 }
 
@@ -11440,11 +11483,11 @@ fn the_walk_should_mark_a_bounded_type_parameter_named_bare_then_inside_other_ty
         ("fn f<T: Eq>() {}", false),
         // `Self` is no mention of `T`.
         (
-            "class Own {\n    fn m<T: Eq>(self, a: T, b: Self) {}\n}",
+            "struct Own {\n    fn m<T: Eq>(self, a: T, b: Self) {}\n}",
             false,
         ),
     ] {
-        let program = format!("class Box<T> {{ v: T }}\n{function}\nfn main() {{}}\n");
+        let program = format!("struct Box<T> {{ v: T }}\n{function}\nfn main() {{}}\n");
         assert_eq!(marked(&program).contains(key), expected, "{function}");
     }
 }
@@ -11453,7 +11496,7 @@ fn the_walk_should_mark_a_bounded_type_parameter_named_bare_then_inside_other_ty
 /// and one through the bound of a sub-interface that writes them is.
 #[test]
 fn the_walk_should_mark_an_inherited_bound_by_the_interface_it_names() {
-    let decls = "interface Conv<T> {\n    fn convert(self) -> T\n}\ninterface Sub: Conv<i64> {}\nclass B: Sub {\n    fn convert(self) -> i64 { 1 }\n}\n";
+    let decls = "interface Conv<T> {\n    fn convert(self) -> T\n}\ninterface Sub: Conv<i64> {}\nstruct B: Sub {\n    fn convert(self) -> i64 { 1 }\n}\n";
     let key = "reach: a call goes through an inherited bound";
     let marked = |rest: &str| {
         let mut walk = Walk::default();
@@ -11473,18 +11516,18 @@ fn the_walk_should_mark_an_inherited_bound_by_the_interface_it_names() {
     ));
     // A generic method, a method of a generic class and a block, each with its own bounds.
     assert!(marked(
-        "class H {\n    fn m<T: Sub>(self, x: T) -> i64 { x.convert() }\n}\n"
+        "struct H {\n    fn m<T: Sub>(self, x: T) -> i64 { x.convert() }\n}\n"
     ));
     assert!(!marked(
-        "class H {\n    fn m<T: Conv<i64>>(self, x: T) -> i64 { x.convert() }\n}\n"
+        "struct H {\n    fn m<T: Conv<i64>>(self, x: T) -> i64 { x.convert() }\n}\n"
     ));
     assert!(marked(
-        "class H<T: Sub> {\n    v: T\n    fn m(self) -> i64 { self.v.convert() }\n}\n"
+        "struct H<T: Sub> {\n    v: T\n    fn m(self) -> i64 { self.v.convert() }\n}\n"
     ));
     assert!(marked(
-        "class R<T> {\n    v: T\n}\nextend<T: Sub> R<T> {\n    fn m(self) -> i64 { self.v.convert() }\n}\n"
+        "struct R<T> {\n    v: T\n}\nextend<T: Sub> R<T> {\n    fn m(self) -> i64 { self.v.convert() }\n}\n"
     ));
-    let pair = "class P<T, U> {\n    v: T\n    w: U\n}\nextend<T: Sub, U: Conv<i64>> P<T, U> {\n";
+    let pair = "struct P<T, U> {\n    v: T\n    w: U\n}\nextend<T: Sub, U: Conv<i64>> P<T, U> {\n";
     assert!(!marked(&format!(
         "{pair}    fn m(self) -> i64 {{ self.w.convert() }}\n}}\n"
     )));
@@ -11497,7 +11540,7 @@ fn the_walk_should_mark_an_inherited_bound_by_the_interface_it_names() {
 /// conformance and a block over one instantiation, and only those.
 #[test]
 fn the_walk_should_mark_what_extension_holds() {
-    let decls = "interface Named {\n    fn name(self) -> string\n}\nclass C: Named {\n    fn name(self) -> string { \"c\" }\n}\nclass R<T> {\n    v: T\n}\n";
+    let decls = "interface Named {\n    fn name(self) -> string\n}\nstruct C: Named {\n    fn name(self) -> string { \"c\" }\n}\nstruct R<T> {\n    v: T\n}\n";
     let keys = [
         "reach: a generic `extend` block is called",
         "reach: a conditional conformance holds through a bound",
@@ -11515,7 +11558,7 @@ fn the_walk_should_mark_what_extension_holds() {
     );
     assert_eq!(
         marked(
-            "class P<T> {\n    v: T\n    fn top(self) -> T { self.v }\n}\nfn main() {\n    print(P(v: 1).top())\n}\n"
+            "struct P<T> {\n    v: T\n    fn top(self) -> T { self.v }\n}\nfn main() {\n    print(P(v: 1).top())\n}\n"
         ),
         [false, false, false]
     );
@@ -11591,20 +11634,44 @@ fn generated_interfaces_should_be_used() {
 /// GIVEN the generated programs, and the methods among them that take `mut self`
 /// WHEN the checker reads each program
 /// THEN no `mut self` warns W0002: each method writes `self`, or calls a method that does
+/// AND at least one random item outside `AnyStep`, `StepBox` and `StepEnum` takes `mut self`
 #[test]
 fn a_generated_mut_self_method_should_write_self() {
     let mut methods = 0;
     search_seeds(SEEDS, |n| {
-        let source = generate(&seed(n)).program;
-        let (_, diagnostics) = crate::front_end::checked(&source);
-        methods += source.matches("(mut self").count();
+        let generated = generate(&seed(n));
+        let source = &generated.program;
+        let (_, diagnostics) = crate::front_end::checked(source);
+        let program = parsed(&generated.plain);
+        for item in &program.items {
+            match item {
+                ast::Item::Interface(i) if i.name.name.as_str() != "AnyStep" => {
+                    methods += i.methods.iter().filter(|m| m.mut_self.is_some()).count();
+                }
+                ast::Item::Struct(s) if s.name.name.as_str() != "StepBox" => {
+                    methods += member_methods(&s.members)
+                        .filter(|m| m.mut_self.is_some())
+                        .count();
+                }
+                ast::Item::Enum(e) if e.name.name.as_str() != "StepEnum" => {
+                    methods += e.methods.iter().filter(|m| m.mut_self.is_some()).count();
+                }
+                ast::Item::Extend(x) => {
+                    methods += x.methods.iter().filter(|m| m.mut_self.is_some()).count();
+                }
+                _ => {}
+            }
+        }
         for d in &diagnostics {
             let unwritten = d.code().as_str() == "W0002" && &source[d.span().range()] == "self";
             assert!(!unwritten, "a `mut self` is never reassigned in\n{source}");
         }
         methods > 0
     });
-    assert!(methods > 0, "no seed writes a method that takes `mut self`");
+    assert!(
+        methods > 0,
+        "no seed writes a random method that takes `mut self`"
+    );
 }
 
 /// The methods among the members of a class or a struct.
@@ -11640,7 +11707,6 @@ fn without_unused(source: &str) -> (String, usize) {
     let mut dead_methods: Vec<&ast::Function> = Vec::new();
     let dead_types: FxHashSet<&str> = (program.items.iter())
         .filter_map(|item| match item {
-            ast::Item::Class(c) => Some(&c.name),
             ast::Item::Struct(st) => Some(&st.name),
             ast::Item::Enum(e) => Some(&e.name),
             _ => None,
@@ -11651,13 +11717,6 @@ fn without_unused(source: &str) -> (String, usize) {
     for item in &program.items {
         match item {
             ast::Item::Function(f) => methods.push(f),
-            ast::Item::Class(c) => {
-                let held = member_methods(&c.members);
-                if unused.contains(&c.name.span.start()) {
-                    dead_methods.extend(held.clone());
-                }
-                methods.extend(held);
-            }
             ast::Item::Struct(st) => {
                 let held = member_methods(&st.members);
                 if unused.contains(&st.name.span.start()) {
@@ -11789,8 +11848,7 @@ fn generated_shapes_should_call_every_requirement_of_a_conformed_interface() {
             return calls > 0;
         };
         let conformed = program.items.iter().flat_map(|item| match item {
-            ast::Item::Class(c) => c.conforms.iter().collect::<Vec<_>>(),
-            ast::Item::Enum(e) => e.conforms.iter().collect(),
+            ast::Item::Enum(e) => e.conforms.iter().collect::<Vec<_>>(),
             ast::Item::Extend(x) => x.interface.iter().collect(),
             _ => Vec::new(),
         });
@@ -11799,7 +11857,7 @@ fn generated_shapes_should_call_every_requirement_of_a_conformed_interface() {
             let written = interface.to_string();
             let name = written.split('<').next().unwrap_or_default();
             // The language interfaces are the prelude's, and the program declares none.
-            if ["Display", "Eq", "Ord", "AnyObject"].contains(&name) {
+            if ["Display", "Eq", "Ord"].contains(&name) {
                 continue;
             }
             let requirements = program.items.iter().find_map(|item| match item {
@@ -12053,7 +12111,7 @@ fn a_mut_requirement_should_be_called_with_a_place_and_printed() {
 fn any_values_should_call_a_mut_requirement_through_any_and_generic_functions() {
     let g = (0..SEARCH_SEEDS)
         .map(|n| generate(&seed(n)))
-        .find(|g| g.program.contains("    shapes()\n}"))
+        .find(|g| g.program.contains("    shapes()\n"))
         .expect("some seed's `main` should call `shapes`");
     for declaration in [
         "    fn put(self, mut n: i64)\n",
@@ -12145,7 +12203,7 @@ fn generated_associated_types_should_reach_every_kind() {
 /// expected type picks and a bound with interface arguments, and only those.
 #[test]
 fn the_walk_should_mark_what_generic_interfaces_hold() {
-    let decls = "interface Conv<T> {\n    fn convert(self) -> T\n}\ninterface Other<T> {\n    fn other(self) -> T\n}\nclass A {}\nclass B: Conv<i64> {\n    fn convert(self) -> i64 { 1 }\n}\n";
+    let decls = "interface Conv<T> {\n    fn convert(self) -> T\n}\ninterface Other<T> {\n    fn other(self) -> T\n}\nstruct A {}\nstruct B: Conv<i64> {\n    fn convert(self) -> i64 { 1 }\n}\n";
     let keys = [
         "reach: a generic interface has two conformances on one type",
         "reach: an expected type picks a conformance",
@@ -12198,10 +12256,10 @@ fn the_walk_should_mark_what_generic_interfaces_hold() {
     );
     // Two conformances with bounds, of which only one holds for the receiver: the expected type
     // picks nothing, however the conformances are counted.
-    let conditional = "interface Flag {}\ninterface Rare {}\nclass Box<T> {\n    value: T\n}\nclass Node: Flag {}\nextend<T: Flag> Box<T>: Conv<i64> {\n    fn convert(self) -> i64 { 1 }\n}\nextend<T: Rare> Box<T>: Conv<string> {\n    fn convert(self) -> string { \"s\" }\n}\n";
+    let conditional = "interface Flag {}\ninterface Rare {}\nstruct Box<T> {\n    _value: T\n}\nstruct Node: Flag {}\nextend<T: Flag> Box<T>: Conv<i64> {\n    fn convert(self) -> i64 { 1 }\n}\nextend<T: Rare> Box<T>: Conv<string> {\n    fn convert(self) -> string { \"s\" }\n}\n";
     assert_eq!(
         marked(&format!(
-            "{conditional}fn main() {{\n    let n = Box(value: Node()).convert()\n}}\n"
+            "{conditional}fn main() {{\n    let n = Box(_value: Node()).convert()\n}}\n"
         )),
         [true, false, false]
     );
@@ -12242,7 +12300,7 @@ fn generated_interfaces_should_inherit_each_interface_once() {
 /// array, and only those.
 #[test]
 fn the_walk_should_mark_what_associated_types_hold() {
-    let decls = "interface Plain {\n    type Item\n}\ninterface Bounded {\n    type Item: Plain\n}\nclass K0 {}\nclass R2<T> {\n    v: T\n}\nenum N1 {\n    A\n}\n";
+    let decls = "interface Plain {\n    type Item\n}\ninterface Bounded {\n    type Item: Plain\n}\nstruct K0 {}\nstruct R2<T> {\n    v: T\n}\nenum N1 {\n    A\n}\n";
     let keys = [
         "reach: an associated type has a bound",
         "reach: an associated type's choice is counted",
@@ -12261,19 +12319,19 @@ fn the_walk_should_mark_what_associated_types_hold() {
     assert!(!walk.seen.contains(keys[0]));
     for (choice, counted) in [
         ("string", true),
-        ("K0", true),
-        ("R2<i64>", true),
+        ("K0", false),
+        ("R2<i64>", false),
         ("[i64]", true),
         ("[string]", true),
         ("i64", false),
         ("N1", false),
         ("string?", false),
     ] {
-        let rest = format!("class C: Plain {{\n    type Item = {choice}\n}}\nfn main() {{}}\n");
+        let rest = format!("struct C: Plain {{\n    type Item = {choice}\n}}\nfn main() {{}}\n");
         assert_eq!(marked(&rest)[1], counted, "{choice}");
         // The same choice in a block.
         let rest = format!(
-            "class D {{}}\nextend D: Plain {{\n    type Item = {choice}\n}}\nfn main() {{}}\n"
+            "struct D {{}}\nextend D: Plain {{\n    type Item = {choice}\n}}\nfn main() {{}}\n"
         );
         assert_eq!(marked(&rest)[1], counted, "{choice} in a block");
     }
@@ -12340,7 +12398,6 @@ fn generated_programs_should_name_each_language_interface() {
         ("fn lang_eq<T: Eq>", false),
         ("fn lang_ord<T: Ord>", false),
         ("fn lang_display<T: Display>", false),
-        ("fn lang_same<T: AnyObject>", false),
         ("fn lang_pinned<T: Pinned>", false),
         ("lang_eq(N0.A)", false),
         ("fn to_string(self) -> string", false),
@@ -12352,7 +12409,7 @@ fn generated_programs_should_name_each_language_interface() {
             *seen |= text.contains(form);
         }
         let lines = || text.lines();
-        class |= lines().any(|l| l.starts_with("class K") && l.contains(": Display {"));
+        class |= lines().any(|l| l.starts_with("struct S") && l.contains(": Display {"));
         enumeration |= lines().any(|l| {
             l.starts_with("enum E") && (l.contains(": Eq {") || l.contains(": Display {"))
         });
@@ -12423,7 +12480,7 @@ fn generated_programs_should_write_an_enum_with_an_associated_type_payload() {
         direct |= text.contains("    A(T.Item)\n");
         optional |= text.contains("    A(T.Item?)\n");
         for part in [
-            "class NestW<T>: Nest { type Item = NestE<NestW<T>> }",
+            "struct NestW<T>: Nest { type Item = NestE<NestW<T>> }",
             "print(nest())",
         ] {
             assert!(text.contains(part), "a program with NestE lacks {part}");
@@ -12459,25 +12516,29 @@ fn generated_programs_should_write_an_enum_with_an_associated_type_payload() {
 #[test]
 fn the_ast_walk_should_mark_the_language_interfaces() {
     let generated = "reach: a declaration names a generated conformance";
-    let to_string = "reach: a class gets `Display` through a `to_string` method";
+    let to_string = "reach: a struct gets `Display` through a `to_string` method";
     let bound = "reach: a bound names a language interface";
     for (src, key, marked) in [
-        ("class C: Display {}\n", generated, true),
+        ("struct C: Display {}\n", generated, true),
         ("enum E: Eq {\n    A\n}\n", generated, true),
-        ("class C: Eq {}\n", generated, false),
+        ("struct C: Eq {}\n", generated, true),
         (
             "enum E: Eq {\n    A\n    fn eq(self, other: E) -> bool {}\n}\n",
             generated,
             false,
         ),
         (
-            "class C: Display {\n    fn to_string(self) {}\n}\n",
+            "struct C: Display {\n    fn to_string(self) {}\n}\n",
             generated,
             false,
         ),
-        ("class C: Named {}\n", generated, false),
-        ("class C {\n    fn to_string(self) {}\n}\n", to_string, true),
-        ("class C {\n    fn other(self) {}\n}\n", to_string, false),
+        ("struct C: Named {}\n", generated, false),
+        (
+            "struct C {\n    fn to_string(self) {}\n}\n",
+            to_string,
+            true,
+        ),
+        ("struct C {\n    fn other(self) {}\n}\n", to_string, false),
         ("fn f<T: Ord>(x: T) {}\n", bound, true),
         ("fn f<T: Display>(x: T) {}\n", bound, true),
         ("fn f<T: Named>(x: T) {}\n", bound, false),
@@ -12508,11 +12569,11 @@ fn declarations_should_name_the_conformances_the_compiler_writes() {
     assert_eq!(
         headers,
         [
-            "class K0: Display {",
-            "class K1 {",
-            "class K2 {",
-            "class K3: Display {",
-            "class K4 {"
+            "struct S0: Display {",
+            "struct S1 {",
+            "struct S2 {",
+            "struct S3: Display {",
+            "struct S4 {"
         ]
     );
     let to_string: Vec<bool> = (classes.iter())
@@ -12538,23 +12599,6 @@ fn declarations_should_name_the_conformances_the_compiler_writes() {
             "enum E5 {"
         ]
     );
-}
-
-/// `eq_type` gives a type with no class in it: a draw that holds one is dropped and drawn again.
-/// The one byte of data first draws the class, then runs out and draws `i64`.
-#[test]
-fn eq_type_should_pick_no_type_with_a_class() {
-    let mut g = Gen::new(&[6]);
-    g.scope.types.push(Ty::class(0, 1));
-    let drawn = g.bare_type();
-    assert!(
-        g.scope.contains_class(&drawn),
-        "the first draw should hold a class: {drawn}"
-    );
-    let mut g = Gen::new(&[6]);
-    g.scope.types.push(Ty::class(0, 1));
-    let ty = g.eq_type();
-    assert!(!g.scope.contains_class(&ty), "{ty}");
 }
 
 /// A function that prints and compares one type parameter marks its key; one that does only one
@@ -12590,7 +12634,7 @@ fn the_walk_should_mark_a_function_that_prints_and_compares_one_parameter() {
 /// an `==` on a compound value that may run a written method and one that cannot.
 #[test]
 fn the_walk_should_mark_the_operator_keys() {
-    const RANKED: &str = "class Ranked: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\n";
+    const RANKED: &str = "struct Ranked: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\n";
     let bounded = "reach: an operator runs on a bounded type parameter";
     let written = "reach: an operator calls a written `eq` or `less`";
     let inside = "reach: an `==` or `print` runs a written method inside a value";
@@ -12655,25 +12699,24 @@ fn the_walk_should_mark_the_operator_keys() {
 /// through `?.`, and no other push or assignment.
 #[test]
 fn the_walk_should_mark_the_keys_of_a_chain_through_an_optional() {
-    let field = "reach: `?.push` follows a field";
     let index = "reach: `?.push` follows an index";
     let assign = "reach: an assignment goes through `?.`";
     for (body, expected) in [
         (
-            "class K { mut o: [i64]? }
+            "struct K { _o: [i64]? }
 fn main() {
-    let c = K(o: [1])
-    c.o?.push(2)
+    let mut c = K(_o: [1])
+    c._o?.push(2)
 }",
-            vec![field],
+            vec![],
         ),
         (
-            "class K { mut o: [i64]? }
+            "struct K { _o: [i64]? }
 fn main() {
-    let c: K? = K(o: [1])
-    c?.o?.push(2)
+    let mut c: K? = K(_o: [1])
+    c?._o?.push(2)
 }",
-            vec![field],
+            vec![],
         ),
         (
             "fn main() {
@@ -12683,27 +12726,27 @@ fn main() {
             vec![index],
         ),
         (
-            "class K { mut g: i64 }
+            "struct K { _g: i64 }
 fn main() {
-    let c: K? = K(g: 1)
-    c?.g = 2
+    let mut c: K? = K(_g: 1)
+    c?._g = 2
 }",
             vec![assign],
         ),
         (
-            "class K { mut g: i64 }
+            "struct K { _g: i64 }
 fn main() {
-    let c: K? = K(g: 1)
-    c?.g += 2
+    let mut c: K? = K(_g: 1)
+    c?._g += 2
 }",
             vec![assign],
         ),
         (
-            "class K { mut g: [i64] }
+            "struct K { _g: [i64] }
 fn main() {
-    let c = K(g: [1])
-    c.g.push(2)
-    c.g = [3]
+    let mut c = K(_g: [1])
+    c._g.push(2)
+    c._g = [3]
 }",
             vec![],
         ),
@@ -12717,7 +12760,7 @@ fn main() {
     ] {
         let mut walk = Walk::default();
         walk.program(body);
-        for key in [field, index, assign] {
+        for key in [index, assign] {
             assert_eq!(
                 walk.seen.contains(key),
                 expected.contains(&key),
@@ -12793,7 +12836,7 @@ fn a_mut_method_should_be_declared_in_an_extension_and_called_with_a_place() {
     let seen = search_seeds(SEEDS, |n| {
         let source = generate(&seed(n)).program;
         (source.lines())
-            .filter(|l| l.starts_with("extend K") && l.ends_with(" {") && !l.contains(['<', ':']))
+            .filter(|l| l.starts_with("extend S") && l.ends_with(" {") && !l.contains(['<', ':']))
             .any(|header| {
                 let Some(block) = item_text(&source, header) else {
                     return false;
@@ -13064,14 +13107,10 @@ fn generic_param_fields(program: &ast::Program) -> FxHashMap<String, Vec<(usize,
     let mut map = FxHashMap::default();
     for item in &program.items {
         let (name, type_params, members) = match item {
-            ast::Item::Class(c) if !c.type_params.is_empty() => {
-                (c.name.name.as_str(), &c.type_params, &c.members)
-            }
             ast::Item::Struct(s) if !s.type_params.is_empty() => {
                 (s.name.name.as_str(), &s.type_params, &s.members)
             }
             ast::Item::Function(_)
-            | ast::Item::Class(_)
             | ast::Item::Struct(_)
             | ast::Item::Enum(_)
             | ast::Item::Const(_)
@@ -13169,6 +13208,67 @@ fn open_let_coverage_keys_should_reject_non_matching_shapes() {
         ),
         "len before settling should mark OPEN_RECEIVER_LEN"
     );
+}
+
+#[test]
+fn any_mut_self_coverage_keys_should_reject_bound_and_unshared_cases() {
+    const ANY_CALL: &str = "reach: a `mut self` call through `any`";
+    const SHARED_CALL: &str = "reach: a shared `any` value takes a `mut self` call";
+    const BOUND_CALL: &str = "reach: a `mut self` call through a bound";
+    let header = "interface K {\n    fn step(mut self)\n    fn value(self) -> i64\n}\n\
+                  struct S: K {\n    n: i64\n    fn step(mut self) { self.n += 1 }\n\
+                  fn value(self) -> i64 { self.n }\n}\n";
+    let cases = [
+        (
+            "unshared",
+            "fn main() {\n    let mut a: any K = S(n: 0)\n    a.step()\n    print(a.value())\n}\n",
+            false,
+        ),
+        (
+            "dead original",
+            "fn main() {\n    let a: any K = S(n: 0)\n    let mut b = a\n    b.step()\n    print(b.value())\n}\n",
+            false,
+        ),
+        (
+            "reassigned copy",
+            "fn main() {\n    let a: any K = S(n: 0)\n    let mut b = a\n    b = S(n: 5)\n    b.step()\n    print(a.value() + b.value())\n}\n",
+            false,
+        ),
+        (
+            "reassigned original",
+            "fn main() {\n    let mut a: any K = S(n: 0)\n    let mut b = a\n    a = S(n: 5)\n    b.step()\n    print(a.value() + b.value())\n}\n",
+            false,
+        ),
+        (
+            "assigned before copy",
+            "fn main() {\n    let mut a: any K = S(n: 0)\n    a = S(n: 1)\n    let mut b = a\n    b.step()\n    print(a.value() + b.value())\n}\n",
+            true,
+        ),
+        (
+            "assigned after call",
+            "fn main() {\n    let a: any K = S(n: 0)\n    let mut b = a\n    b.step()\n    b = S(n: 5)\n    print(a.value() + b.value())\n}\n",
+            true,
+        ),
+        (
+            "shared copy",
+            "fn main() {\n    let a: any K = S(n: 0)\n    let mut b = a\n    b.step()\n    print(a.value() + b.value())\n}\n",
+            true,
+        ),
+    ];
+    for (name, body, want_shared) in cases {
+        let mut walk = Walk::default();
+        walk.program(&format!("{header}{body}"));
+        assert!(walk.seen.contains(ANY_CALL), "{name}: should mark ANY_CALL");
+        assert!(
+            !walk.seen.contains(BOUND_CALL),
+            "{name}: should not mark BOUND_CALL for an `any` call"
+        );
+        assert_eq!(
+            walk.seen.contains(SHARED_CALL),
+            want_shared,
+            "{name}: SHARED_CALL mismatch"
+        );
+    }
 }
 
 #[test]

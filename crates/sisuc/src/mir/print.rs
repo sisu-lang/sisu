@@ -116,9 +116,6 @@ impl Printer<'_> {
                     let name = self.tir.struct_field(base, *index);
                     write!(text, ".{name}").expect("writing to a `String` should not fail");
                 }
-                Projection::Field { index, .. } => {
-                    write!(text, ".{index}").expect("writing to a `String` should not fail");
-                }
                 Projection::Payload { variant, field } => {
                     write!(text, " as {variant}).{field}")
                         .expect("writing to a `String` should not fail");
@@ -167,10 +164,6 @@ impl Printer<'_> {
             Rvalue::Call { func, args, .. } => {
                 let name = &self.tir.functions[func.0].name;
                 format!("call {name}({})", self.list(args))
-            }
-            Rvalue::New { class, args } => {
-                let name = &self.tir.classes[class.0].name;
-                format!("new {name}({})", self.list(args))
             }
             Rvalue::Struct { id, args } => {
                 let name = &self.tir.structs[id.0].name;
@@ -293,9 +286,6 @@ impl Printer<'_> {
                     *calls,
                 )
             }
-            Rvalue::Is { lhs, rhs } => {
-                format!("{} is {}", self.operand(lhs), self.operand(rhs))
-            }
             Rvalue::Print {
                 stream,
                 operand,
@@ -326,11 +316,17 @@ impl Printer<'_> {
             Statement::Take { dest, place } => {
                 format!("{} = take {}", self.local(*dest), self.place(place))
             }
+            Statement::MoveOut { dest, place } => {
+                format!("{} = move_out {}", self.local(*dest), self.place(place))
+            }
             Statement::Store { place, value } => {
                 format!("{} = {}", self.place(place), self.operand(value))
             }
             Statement::Push { place, value, .. } => {
                 format!("push {}, {}", self.place(place), self.operand(value))
+            }
+            Statement::Pop { dest, place } => {
+                format!("{} = pop {}", self.local(*dest), self.place(place))
             }
             Statement::Release(local) => format!("release {}", self.local(*local)),
             Statement::ScopeRelease(local) => format!("release? {}", self.local(*local)),
@@ -388,6 +384,12 @@ impl Printer<'_> {
             ),
             Terminator::TestPresent { place, some, none } => format!(
                 "test_present {} bb{} bb{}",
+                self.place(place),
+                some.0,
+                none.0
+            ),
+            Terminator::TestPresentChain { place, some, none } => format!(
+                "test_present_chain {} bb{} bb{}",
                 self.place(place),
                 some.0,
                 none.0

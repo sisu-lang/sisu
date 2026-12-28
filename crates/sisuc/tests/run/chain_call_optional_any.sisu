@@ -1,0 +1,52 @@
+// GIVEN an interface with a `mut self` requirement and a conforming struct
+// WHEN `main` calls `o?.add()` and `o?.n()` on a present `(any K)?` and on `None`
+// THEN it prints "1" for the present value and "9" for `None`, and exits 0
+// o2-indirect-calls: bump 1
+interface K {
+    fn add(mut self)
+    fn n(self) -> i64
+}
+
+struct Counter: K {
+    count: i64
+
+    fn add(mut self) {
+        self.count += 1
+    }
+
+    fn n(self) -> i64 {
+        self.count
+    }
+}
+
+struct StepCounter: K {
+    count: i64
+
+    fn add(mut self) {
+        self.count += 2
+    }
+
+    fn n(self) -> i64 {
+        self.count
+    }
+}
+
+fn bump(mut o: (any K)?, depth: i64) {
+    if depth > 0 {
+        bump(mut o, depth - 1)
+    }
+    o?.add()
+}
+
+fn main() {
+    let line = read_line() ?? ""
+    let depth = line.len()
+    let pick = line != "two"
+    let mut o: (any K)? = if pick { Counter(count: 0) } else { StepCounter(count: 0) }
+    bump(mut o, depth)
+    print(o?.n() ?? 9)                  // 1
+
+    let mut absent: (any K)? = None
+    bump(mut absent, depth)
+    print(absent?.n() ?? 9)             // 9
+}

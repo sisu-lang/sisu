@@ -1,0 +1,79 @@
+// GIVEN an interface with a `mut self` requirement, a plain-`self` conforming struct, and an array of optional structs
+// WHEN a generic function calls `o?.add()` and `main` calls `xs[i]?.swap(mut xs[j])` for equal and distinct indexes
+// THEN plain `self` leaves the receiver unchanged while preserving two-test order, and both overlap cases stay sound
+interface K {
+    fn add(mut self) -> i64
+    fn put(mut self, s: string)
+}
+
+struct Plain: K {
+    n: i64
+
+    fn add(self) -> i64 {
+        self.n + 5
+    }
+
+    fn put(self, s: string) {
+        print(s)
+    }
+}
+
+struct Cell {
+    n: i64
+    _s: string
+
+    fn swap(mut self, mut other: Cell?) {
+        let old = self.n
+        if let Some(inner) = other {
+            let mut next = inner
+            self.n = next.n
+            next.n = old
+            other = next
+        }
+    }
+
+    fn set_both(mut self, mut other: Cell?, a: i64, b: i64) {
+        self.n = a
+        if let Some(inner) = other {
+            let mut next = inner
+            next.n = b
+            other = next
+        }
+    }
+}
+
+fn call_add<T: K>(mut o: T?) -> i64? {
+    o?.add()
+}
+
+fn clear_plain<T: K>(mut o: T?) -> string {
+    o = None
+    "discard{1}"
+}
+
+fn call_put_cleared<T: K>(mut o: T?) {
+    o?.put(clear_plain(mut o))
+}
+
+fn main() {
+    let mut p: Plain? = Plain(n: 10)
+    print(call_add(mut p) ?? -1)        // 15
+    print(p?.n ?? -1)                   // 10
+    call_put_cleared(mut p)
+    print(p == None)                    // true
+
+    let line = read_line() ?? ""
+    let i = if line == "same" { 0 } else { line.len() }
+    let j = if line == "same" { 0 } else { i + 1 }
+
+    let mut xs: [Cell?] = [
+        Cell(n: 1, _s: "a{1}"),
+        Cell(n: 2, _s: "b{1}"),
+    ]
+    xs[i]?.swap(mut xs[j])
+    print(xs[0]?.n ?? -1)               // 2
+    print(xs[1]?.n ?? -1)               // 1
+
+    xs[i]?.set_both(mut xs[i + 0], 11, 22)
+    print(xs[0]?.n ?? -1)               // 22
+}

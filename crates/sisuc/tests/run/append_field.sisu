@@ -1,13 +1,13 @@
 fn iterations() -> i64 { 1000 }
 
-class P {
-    mut name: string
+struct P {
+    name: string
 }
 
 // `p.name` holds its string once, so each `p.name += "x"` appends in place: one copy of the
 // literal into a block of capacity 2, then a reallocation at each doubling to 1024.
 fn main() {
-    let p = P(name: "a")
+    let mut p = P(name: "a")
     for _ in 0..iterations() {
         p.name += "x"
     }

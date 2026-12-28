@@ -1,0 +1,10 @@
+error[E0185]: `o?.f` cannot give up its value
+  --> E0185-safe-access-move-self-chain.sisu:14:13
+   |
+14 |     let _ = o?.f?.close()
+   |             ^^^^ `o?.f` may be `None`
+   |
+   = help: write `if let Some(f) = move o?.f { f.close() }`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0185

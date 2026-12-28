@@ -1,4 +1,4 @@
-class Meters {
+struct Meters {
     value: i64
 }
 

@@ -1,8 +1,11 @@
-class Pair<A, B> {
+// GIVEN a generic type whose `Display` instantiation grows without bound
+// WHEN `sisu check` runs on it
+// THEN it reports `E0140`
+struct Pair<A, B> {
     a: A
     b: B
 }
-class W<T> {
+struct W<T> {
     x: T
     fn to_string(self) -> string {
         print(Pair(a: W(x: self.x), b: W(x: [self.x])))

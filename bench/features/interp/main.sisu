@@ -37,27 +37,27 @@ enum Stmt {
     Seq(Stmt, Stmt)
 }
 
-class Parser {
+struct Parser {
     src: [u8]
-    mut pos: i64
+    pos: i64
 
     // The byte at `i`, or 0 past the end.
     fn at(self, i: i64) -> u8 {
         if i < self.src.len() { self.src[i] } else { 0 }
     }
 
-    fn skip(self) {
+    fn skip(mut self) {
         while self.at(self.pos) == SPACE {
             self.pos += 1
         }
     }
 
-    fn peek(self) -> u8 {
+    fn peek(mut self) -> u8 {
         self.skip()
         self.at(self.pos)
     }
 
-    fn program(self) -> Stmt {
+    fn program(mut self) -> Stmt {
         let mut s = Stmt.Nop
         while self.peek() != 0 {
             s = Stmt.Seq(s, self.stmt())
@@ -65,7 +65,7 @@ class Parser {
         s
     }
 
-    fn block(self) -> Stmt {
+    fn block(mut self) -> Stmt {
         self.skip()
         self.pos += 1
         let mut s = Stmt.Nop
@@ -79,7 +79,7 @@ class Parser {
     // `x = expr`, `while expr block` or `if expr block else block`. `w` starts
     // a `while`, so no variable is `w`. Another letter that no `=` follows
     // starts an `if`.
-    fn stmt(self) -> Stmt {
+    fn stmt(mut self) -> Stmt {
         let c = self.peek()
         if c == LOWER_W {
             self.pos += 5
@@ -101,7 +101,7 @@ class Parser {
         }
     }
 
-    fn expr(self) -> Expr {
+    fn expr(mut self) -> Expr {
         let l = self.sum()
         let c = self.peek()
         if c == LESS {
@@ -115,7 +115,7 @@ class Parser {
         }
     }
 
-    fn sum(self) -> Expr {
+    fn sum(mut self) -> Expr {
         let mut l = self.term()
         let mut c = self.peek()
         while c == PLUS || c == MINUS {
@@ -127,7 +127,7 @@ class Parser {
         l
     }
 
-    fn term(self) -> Expr {
+    fn term(mut self) -> Expr {
         let mut l = self.atom()
         while self.peek() == STAR {
             self.pos += 1
@@ -136,7 +136,7 @@ class Parser {
         l
     }
 
-    fn atom(self) -> Expr {
+    fn atom(mut self) -> Expr {
         let c = self.peek()
         if ZERO <= c <= NINE {
             let mut n = 0
@@ -256,7 +256,8 @@ fn main() {
     let mut sum = 0
     let mut nodes = 0
     for r in 0..ROUNDS {
-        let s = simplify_stmt(Parser(src: text.bytes(), pos: 0).program())
+        let mut parser = Parser(src: text.bytes(), pos: 0)
+        let s = simplify_stmt(parser.program())
         let mut vars = [0; 26]
         vars[25] = r % 10
         let out = run(s, vars)

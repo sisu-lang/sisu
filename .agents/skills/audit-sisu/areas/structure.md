@@ -54,9 +54,8 @@ row in `probes.md`.
   last audit, and read the reason of each new entry.
 - **The other rows.** For each other debt row, check that its Rust items
   still exist and that the problem it states is still there. For the ADR
-  0029 row, each call of `function_type` in `codegen` puts a function's
-  parameters in order. The function that holds each call must be in the
-  Where cell of that row. A caller that the row does not name is new debt:
+  0029 row, `abi::call_fn_type` is the one allowed caller of
+  `function_type` in `codegen`. Any other caller is new debt:
 
   ```console
   $ grep -rn --include=*.rs 'function_type(' crates/sisuc/src/codegen | grep -v 'fn function_type'

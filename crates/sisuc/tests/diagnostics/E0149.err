@@ -1,4 +1,4 @@
-error[E0149]: `Self` is valid only inside a class, enum, interface or `extend` block
+error[E0149]: `Self` is valid only inside a struct, enum, interface or `extend` block
  --> E0149.sisu:1:21
   |
 1 | fn first(x: i64) -> Self {

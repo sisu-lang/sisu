@@ -74,6 +74,8 @@ enum Mode {
         timings: bool,
         /// The number of codegen units for `ir` and `ir-raw`; one without it.
         units: Option<usize>,
+        /// Whether marked `mut` arguments are taken or copied.
+        takes: mir::Takes,
     },
     Check {
         source: Source,
@@ -122,6 +124,8 @@ struct Backend {
     /// The most codegen units to split the program into; `None` lets the size of the program
     /// decide.
     units: Option<usize>,
+    /// Whether marked `mut` arguments are taken or copied.
+    takes: mir::Takes,
 }
 
 /// The allocator a compiled program allocates with: the runtime archive it links.
@@ -243,6 +247,7 @@ fn execute(mut reporter: Report, format: &Format, mode: Mode) -> ExitCode {
             level,
             rc_checks,
             units,
+            takes,
             ..
         } => emit(
             &mut reporter,
@@ -251,6 +256,7 @@ fn execute(mut reporter: Report, format: &Format, mode: Mode) -> ExitCode {
             level,
             rc_checks,
             units,
+            takes,
             &mut timings,
         ),
         Mode::Check { source, .. } => run_check(&mut reporter, &source, &mut timings),
@@ -376,6 +382,10 @@ fn read_source<W: Write>(reporter: &mut Reporter<W>, input: &Source) -> Option<(
 
 /// Prints one stage's output for `input` to stdout; the IR stages build in count checks with
 /// `rc_checks`, and in `units` codegen units, one without it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the options of one emit call; a struct would only rename them"
+)]
 fn emit(
     reporter: &mut Report,
     stage: &Stage,
@@ -383,6 +393,7 @@ fn emit(
     level: OptLevel,
     rc_checks: bool,
     units: Option<usize>,
+    takes: mir::Takes,
     timings: &mut Timings,
 ) -> ExitCode {
     let Some((path, source)) = read_source(reporter, input) else {
@@ -428,13 +439,15 @@ fn emit(
         },
         Stage::Mir => match front_end(reporter, &path, &source, timings) {
             Some(program) => {
-                let mir = timings.time(timings::Stage::Mir, || mir::build(&program));
+                let mir = timings.time(timings::Stage::Mir, || mir::build_with(&program, takes));
                 print_stdout(reporter, &mir::print(&mir, &program))
             }
             None => ExitCode::FAILURE,
         },
-        Stage::Ir => emit_ir(reporter, &path, &source, level, rc_checks, units, timings),
-        Stage::IrRaw => emit_ir_raw(reporter, &path, &source, rc_checks, units, timings),
+        Stage::Ir => emit_ir(
+            reporter, &path, &source, level, rc_checks, units, takes, timings,
+        ),
+        Stage::IrRaw => emit_ir_raw(reporter, &path, &source, rc_checks, units, takes, timings),
     }
 }
 
@@ -564,6 +577,10 @@ fn discard_value_names(context: &Context) {
 
 /// Prints the module for `source` before and after the pipeline, once it passes the checker. With
 /// `units`, each codegen unit prints in turn (`join_units`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the options of one IR emit call; a struct would only rename them"
+)]
 fn emit_ir(
     reporter: &mut Report,
     path: &str,
@@ -571,12 +588,13 @@ fn emit_ir(
     level: OptLevel,
     rc_checks: bool,
     units: Option<usize>,
+    takes: mir::Takes,
     timings: &mut Timings,
 ) -> ExitCode {
     let Some(program) = front_end(reporter, path, source, timings) else {
         return ExitCode::FAILURE;
     };
-    let mir = timings.time(timings::Stage::Mir, || mir::build(&program));
+    let mir = timings.time(timings::Stage::Mir, || mir::build_with(&program, takes));
     let pipeline = codegen::pipeline(level);
     let printed = each_ir_unit(
         &UnitInput {
@@ -665,12 +683,13 @@ fn emit_ir_raw(
     source: &str,
     rc_checks: bool,
     units: Option<usize>,
+    takes: mir::Takes,
     timings: &mut Timings,
 ) -> ExitCode {
     let Some(program) = front_end(reporter, path, source, timings) else {
         return ExitCode::FAILURE;
     };
-    let mir = timings.time(timings::Stage::Mir, || mir::build(&program));
+    let mir = timings.time(timings::Stage::Mir, || mir::build_with(&program, takes));
     let printed = each_ir_unit(
         &UnitInput {
             program: &program,
@@ -2086,8 +2105,11 @@ fn compile_for_mode(
         allocator: _,
         sanitize,
         units: wanted,
+        takes,
     } = *backend;
-    let mir = timings.time(timings::Stage::Mir, || mir::build_for_mode(program, mode));
+    let mir = timings.time(timings::Stage::Mir, || {
+        mir::build_for_mode_with(program, mode, takes)
+    });
     let units = codegen::units::split(&mir, program, wanted, level);
     let results = each_unit(
         &UnitInput {

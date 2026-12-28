@@ -1,13 +1,10 @@
-error[E0185]: cannot call `@test` function `t`
- --> E0185.sisu:6:13
+error[E0185]: `f` cannot give up its value
+ --> E0185.sisu:8:5
   |
-4 | @test
-  | ----- defined as a test here
-5 | fn t() {}
-6 | fn main() { t() }
-  |             ^ test function
+8 |     f
+  |     ^ `f` is a plain parameter, so it only reads
   |
-  = help: move the shared logic into a normal helper function
+  = help: take it as `move f: File`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0185

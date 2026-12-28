@@ -85,7 +85,7 @@ fn function_should_not_warn_when_a_path_avoids_the_self_call() {
         (
             "call only in a safe call",
             with_main(
-                "class Node {\n    n: i64\n    fn size(self, o: Node?) -> i64 {\n        o?.size(None) ?? 0\n    }\n}",
+                "struct Node {\n    n: i64\n    fn size(self, o: Node?) -> i64 {\n        o?.size(None) ?? 0\n    }\n}",
             ),
         ),
     ] {
@@ -205,7 +205,7 @@ fn main_should_not_warn_when_its_signature_has_an_error() {
 fn method_should_warn_when_it_calls_itself_on_a_field() {
     warns(
         &with_main(
-            "class Node {\n    kids: [Node]\n    fn size(self) -> i64 { self.kids[0].size() }\n}",
+            "struct Node {\n    kids: [Node]\n    fn size(self) -> i64 { self.kids[0].size() }\n}",
         ),
         (3, 8, "size"),
         &[(3, 28)],
@@ -267,7 +267,7 @@ fn function_should_not_warn_when_its_error_follows_a_warning() {
 #[test]
 fn method_should_not_warn_when_it_calls_the_same_name_on_another_class() {
     clean(&with_main(
-        "class Leaf {\n    n: i64\n    fn size(self) -> i64 { self.n }\n}\nclass Node {\n    child: Leaf\n    fn size(self) -> i64 { self.child.size() }\n}",
+        "struct Leaf {\n    n: i64\n    fn size(self) -> i64 { self.n }\n}\nstruct Node {\n    child: Leaf\n    fn size(self) -> i64 { self.child.size() }\n}",
     ));
 }
 
@@ -505,4 +505,16 @@ fn function_should_name_the_first_self_call_before_a_mut_call() {
         (1, 4, "f"),
         &[(3, 13)],
     );
+}
+
+/// GIVEN a recursive call inside a post-move-only `mut` argument index expression
+/// WHEN the function is checked
+/// THEN the warning names the recursive call inside `MutArg.setup`
+#[test]
+fn mut_arg_setup_should_report_unconditional_recursion() {
+    let src = "struct File: NoCopy { name: string }\n\
+               fn two(f: File, mut x: i64) -> i64 { x += f.name.len(); x }\n\
+               fn boom(f: File, mut xs: [i64]) -> i64 {\n    two(f, mut xs[boom(f, mut xs)])\n}\n\
+               fn main() {}";
+    warns(src, (3, 4, "boom"), &[(4, 19)]);
 }

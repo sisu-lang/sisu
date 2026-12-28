@@ -1,8 +1,8 @@
 // The `==` is a call of a written `eq`, which the typed tree lowered.
-class W<T> {
+struct W<T> {
     x: T
 }
-class P<T> {
+struct P<T> {
     w: T
 }
 extend<T: Eq> W<T>: Eq {

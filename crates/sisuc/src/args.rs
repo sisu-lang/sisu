@@ -216,6 +216,9 @@ struct BuildFlags {
     /// whole-program optimization and the fastest program
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=64))]
     codegen_units: Option<u8>,
+    /// Lower marked `mut` arguments with a copy instead of a take
+    #[arg(long, hide = true)]
+    no_take: bool,
     /// How to print diagnostics: as text, or as JSON Lines.
     #[arg(long, value_enum, default_value = "text")]
     format: Format,
@@ -249,6 +252,11 @@ impl BuildFlags {
             allocator,
             sanitize: self.sanitize,
             units: self.codegen_units.map(usize::from),
+            takes: if self.no_take {
+                crate::mir::Takes::Off
+            } else {
+                crate::mir::Takes::On
+            },
         };
         Ok((self.format, backend))
     }
@@ -442,6 +450,7 @@ fn verify_mode(
         allocator: use_asan.then_some(Allocator::System),
         sanitize: use_asan.then_some(Sanitizer::Address),
         units: codegen_units.map(usize::from),
+        takes: crate::mir::Takes::On,
     };
     (
         format,
@@ -562,6 +571,7 @@ fn build_mode(
         rc_checks: backend.rc_checks,
         timings,
         units: backend.units,
+        takes: backend.takes,
     })
 }
 

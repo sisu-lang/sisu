@@ -1,5 +1,5 @@
-class Bag {
-    mut items: [string]
+struct Bag {
+    items: [string]
 }
 
 fn total(xs: [i64]) -> i64 {
@@ -32,7 +32,7 @@ fn doubled(xs: [i64]) -> i64 {
 }
 
 // `items` is a `mut` field, so the loop reads a copy of it.
-fn drain(b: Bag) -> i64 {
+fn drain(mut b: Bag) -> i64 {
     let mut n = 0
     for w in b.items {
         b.items = []
@@ -46,5 +46,6 @@ fn main() {
     print(total(xs) + total2(xs)) // 12
     print(lengths(["ab", "cde"])) // 5
     print(doubled([1, 2, 3])) // 10
-    print(drain(Bag(items: ["a", "bc"]))) // 3
+    let mut b = Bag(items: ["a", "bc"])
+    print(drain(mut b)) // 3
 }

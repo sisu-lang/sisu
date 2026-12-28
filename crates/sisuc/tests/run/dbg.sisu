@@ -1,11 +1,9 @@
-// GIVEN classes with and without a written `to_string`, a recursive enum, and a `Box` whose
-//       written `to_string` stores into a `mut` field
+// GIVEN structs with and without a written `to_string`, and a recursive enum
 // WHEN `main` passes values through `dbg`
 // THEN each call writes `dbg.sisu:<line>:<col>: <source text> = <value>` to standard error
 //      (first: `dbg.sisu:12:13: f(x) = 42`); standard output holds only `print` lines, in order
-// AND a class shows its fields one level deep, and a class cycle ends after one level
 // AND a value is laid out from column 0 after the prefix, and breaks as `{x:#}` does
-// AND an enum with a written `to_string` shows that text, not the fields of a class in its payload
+// AND an enum with a written `to_string` shows that text, not the fields of a struct in its payload
 // AND `dbg` returns its argument, evaluated once, and a counted value is released once
 fn main() {
     let x = 7
@@ -22,7 +20,7 @@ let y = dbg(f(x)) + 1
     let k = dbg(noisy())
     print(k) // stdout: 5
 
-    // An enum with no class is `{x:#}`'s layout: it fits, or it breaks one child to a line.
+    // An enum with no struct is `{x:#}`'s layout: it fits, or it breaks one child to a line.
     let small = Expr.Add(Expr.Num(1), Expr.Num(2))
     dbg(small)
     let big = Expr.Add(
@@ -31,7 +29,7 @@ let y = dbg(f(x)) + 1
     )
     dbg(big)
 
-    // A class shows its fields, and a class in a field shows its name.
+    // A struct shows its fields, including nested structs.
     let tail = Node(value: 1, next: None)
     let head = Node(value: 3, next: tail)
     let _ = dbg(head)
@@ -42,14 +40,7 @@ let y = dbg(f(x)) + 1
     let _ = dbg(shell)
     print(shell.inner.leaf.v) // stdout: 1
 
-    // A cycle ends after one level. The loop is broken after, so the program frees it.
-    let ring = Ring(name: "a", next: None)
-    ring.next = ring
-    let _ = dbg(ring)
-    print(ring.next?.name ?? "none") // stdout: a
-    ring.next = None
-
-    // A class in an array, or in the payload of a recursive enum, is shown one level deep too.
+    // A struct in an array, or in the payload of a recursive enum, shows its fields too.
     let nodes = [tail, tail]
     dbg(nodes)
     let tree = Tree.Join(Tree.Leaf(tail), Tree.Join(Tree.Leaf(head), Tree.Leaf(tail)))
@@ -57,7 +48,7 @@ let y = dbg(f(x)) + 1
     let single = Tree.Leaf(tail)
     dbg(single)
 
-    // A generic class and a class with no fields.
+    // A generic struct and a struct with no fields.
     let stack = Stack(top: Cell(value: 1), size: 2)
     let _ = dbg(stack)
     print(stack.top.value + stack.size) // stdout: 3
@@ -94,24 +85,8 @@ let y = dbg(f(x)) + 1
     print(words.len()) // stdout: 2
     print(seen[1]) // stdout: cd
 
-    // A written `to_string` that stores into a `mut` field frees the old value. `old` is a copy
-    // of the field, so it stays live memory across the `dbg`.
-    let bx = Box(item: B(s: "heap {1}"))
-    let old = bx.item.s
-    let _ = dbg(bx)
-    print(old) // stdout: heap 1
-    print(bx.item.s) // stdout: new
-
-    // The same with the object itself: here a copy that `dbg` did not keep would be a borrow,
-    // and Valgrind would see the read of the string that the `to_string` freed.
-    let b = B(s: "heap {1}")
-    let direct = b.s
-    let _ = dbg(b)
-    print(direct) // stdout: heap 1
-    print(b.s) // stdout: new
-
-    // An enum with a written `to_string` shows that text. It shows no field of the class in its
-    // payload, as it would for an enum with none, also in an array and in an optional.
+    // An enum with a written `to_string` shows that text. It shows no field of the struct in its
+    // payload. This also holds in an array and in an optional.
     let slot = Slot.Full(Leaf(v: 1))
     dbg(slot)
     dbg([slot])
@@ -138,26 +113,21 @@ enum Expr {
     Mul(Expr, Expr)
 }
 
-class Node {
+struct Node {
     value: i64
     next: Node?
 }
 
-class Leaf {
+struct Leaf {
     v: i64
 }
 
-class Core {
+struct Core {
     leaf: Leaf
 }
 
-class Shell {
+struct Shell {
     inner: Core
-}
-
-class Ring {
-    name: string
-    mut next: Ring?
 }
 
 enum Tree {
@@ -165,18 +135,18 @@ enum Tree {
     Join(Tree, Tree)
 }
 
-class Cell<T> {
+struct Cell<T> {
     value: T
 }
 
-class Stack<T> {
+struct Stack<T> {
     top: Cell<T>
     size: i64
 }
 
-class Empty {}
+struct Empty {}
 
-class Tag {
+struct Tag {
     id: i64
 }
 
@@ -186,7 +156,7 @@ extend Tag: Display {
     }
 }
 
-class Inner<T> {
+struct Inner<T> {
     v: T
 }
 
@@ -197,26 +167,11 @@ extend<T> Inner<T>: Display {
     }
 }
 
-class Outer<T> {
+struct Outer<T> {
     inner: Inner<T>
 }
 
-class B {
-    mut s: string
-}
-
-extend B: Display {
-    fn to_string(self) -> string {
-        self.s = "new"
-        "bee"
-    }
-}
-
-class Box {
-    item: B
-}
-
-class Shown<T> {
+struct Shown<T> {
     v: T
 }
 
@@ -230,7 +185,7 @@ interface Mark {
     fn mark(self) -> string
 }
 
-class Count {
+struct Count {
     n: i64
 }
 
@@ -240,7 +195,7 @@ extend Count: Mark {
     }
 }
 
-class Gate<T> {
+struct Gate<T> {
     v: T
 }
 

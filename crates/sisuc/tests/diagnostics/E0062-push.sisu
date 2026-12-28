@@ -1,11 +1,12 @@
-class Bag {
-    mut items: [i64]
+struct Bag {
+    items: [i64]
 }
 
-fn add(bag: Bag?) {
+fn add(mut bag: Bag?) {
     bag?.items.push(4)
 }
 
 fn main() {
-    add(Bag(items: [1, 2, 3]))
+    let mut bag: Bag? = Bag(items: [1, 2, 3])
+    add(mut bag)
 }

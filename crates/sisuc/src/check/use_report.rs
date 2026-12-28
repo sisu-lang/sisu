@@ -42,8 +42,6 @@ pub(super) struct PendingOpenUse {
 thread_local! {
     /// Work done checking and emitting `UsesDisagree` conflict records.
     pub(super) static CONFLICT_APPEND_WORK: Cell<usize> = const { Cell::new(0) };
-    /// Steps taken locating shifted diagnostics in `flush_use_conflicts`.
-    pub(super) static CONFLICT_FLUSH_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// State of one `UsesDisagree` diagnostic so further disagreeing uses append labels to it.
@@ -183,7 +181,7 @@ impl Checker<'_> {
     /// when it reads or projects an open local.
     pub(super) fn raw_expr_type(&self, e: &tir::Expr) -> Option<Type> {
         let ty = match &e.kind {
-            ExprKind::Local(id) => self.body.locals.get(id.0).map(|local| local.ty),
+            ExprKind::Local(id) => self.body.state.locals.get(id.0).map(|local| local.ty),
             ExprKind::Index { base, .. } => self
                 .raw_expr_type(base)
                 .and_then(|ty| self.table.peel_array_raw(ty)),
@@ -196,15 +194,6 @@ impl Checker<'_> {
                 .value
                 .as_deref()
                 .and_then(|value| self.raw_expr_type(value)),
-            ExprKind::Field { base, index } => self.raw_expr_type(base).and_then(|ty| {
-                if let TypeKind::Class(id, args) = self.table.shallow(ty).kind() {
-                    self.classes[id.0].fields[*index]
-                        .ty
-                        .map(|field_ty| field_ty.subst(args.get()))
-                } else {
-                    None
-                }
-            }),
             ExprKind::StructField { base, index } => self.raw_expr_type(base).and_then(|ty| {
                 if let TypeKind::Struct(id, args) = self.table.shallow(ty).kind() {
                     self.structs[id.0].fields[*index]
@@ -223,7 +212,6 @@ impl Checker<'_> {
             | ExprKind::Unit
             | ExprKind::Call { .. }
             | ExprKind::InterfaceCall { .. }
-            | ExprKind::New { .. }
             | ExprKind::Variant { .. }
             | ExprKind::Struct { .. }
             | ExprKind::ToAny(_)
@@ -244,12 +232,13 @@ impl Checker<'_> {
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
+            | ExprKind::Move { .. }
+            | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Interpolate { .. }
             | ExprKind::Concat { .. }
             | ExprKind::Compare { .. }
             | ExprKind::Equal { .. }
-            | ExprKind::Is { .. }
             | ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
@@ -430,7 +419,6 @@ impl Checker<'_> {
                 record.diag_idx,
                 record.at,
                 &mut by_span,
-                || {},
             );
             if let Some(idx) = idx {
                 self.diagnostics.rewrite(
@@ -519,10 +507,6 @@ impl Checker<'_> {
                 record.diag_idx,
                 record.at,
                 &mut by_span,
-                || {
-                    #[cfg(test)]
-                    CONFLICT_FLUSH_STEPS.set(CONFLICT_FLUSH_STEPS.get() + 1);
-                },
             );
             if let Some(idx) = idx {
                 self.diagnostics.rewrite(idx, record.into_diagnostic());
@@ -538,7 +522,6 @@ impl Checker<'_> {
         diag_idx: usize,
         at: Span,
         by_span: &mut Option<FxHashMap<Span, usize>>,
-        on_step: impl Fn(),
     ) -> Option<usize> {
         if self
             .diagnostics
@@ -550,14 +533,12 @@ impl Checker<'_> {
         let map = by_span.get_or_insert_with(|| {
             let mut map = FxHashMap::default();
             for (i, d) in self.diagnostics.iter().enumerate() {
-                on_step();
                 if d.code() == code {
                     map.insert(d.span(), i);
                 }
             }
             map
         });
-        on_step();
         map.get(&at).copied()
     }
 
@@ -668,9 +649,7 @@ impl Checker<'_> {
             | ExprKind::Local(_)
             | ExprKind::Call { .. }
             | ExprKind::InterfaceCall { .. }
-            | ExprKind::New { .. }
             | ExprKind::Variant { .. }
-            | ExprKind::Field { .. }
             | ExprKind::Struct { .. }
             | ExprKind::StructField { .. }
             | ExprKind::ToAny(_)
@@ -690,12 +669,13 @@ impl Checker<'_> {
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
+            | ExprKind::Move { .. }
+            | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Interpolate { .. }
             | ExprKind::Concat { .. }
             | ExprKind::Compare { .. }
             | ExprKind::Equal { .. }
-            | ExprKind::Is { .. }
             | ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }

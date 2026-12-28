@@ -1,7 +1,9 @@
 # The prelude holds only what almost every program uses
 
 Status: accepted, 2026-10-13. It settles which names milestone 5 makes
-visible in every file.
+visible in every file. Changed in part by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): `AnyObject` is
+removed, and `NoCopy` is added ([ADR 0057](0057-move-only-structs.md)).
 
 The prelude is the set of names visible in every file without an import. A
 name belongs in it only if almost every program uses it, or the language
@@ -71,6 +73,6 @@ same reason.
 - A function that does not meet the rule goes in a module, such as `os` and
   `io` in milestone 11.
 
-Note (2026-11-14, ADR 0051): `Error`, `Convert` and `AnyError` will be in `lang.sisu`, not in the prelude.
+Note (2026-11-14, ADR 0051; updated 2026-12-28): `Error`, `Convert` and `AnyError` will be in `lang.sisu`, not in the prelude. `ContextError` lives in `prelude.sisu` beside `Result.context`.
 `read_file`, `write_file` and `IoError` will be a temporary exception to
 "almost every program" until milestone 11 moves them into `io`.

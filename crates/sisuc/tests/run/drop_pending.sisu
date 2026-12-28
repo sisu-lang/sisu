@@ -1,14 +1,14 @@
 // A class's drop frees each object it reaches through a field of its own class from a pending
 // list, in one frame. Valgrind and the RC checks find a leak, a double free or a read of a
 // freed object.
-class T {
+struct T {
     l: T?
     r: T?
     v: i64
 }
 
 // `next` holds the same class, and `name` is a string that the drop releases with each object.
-class Named {
+struct Named {
     next: Named?
     name: string
 }

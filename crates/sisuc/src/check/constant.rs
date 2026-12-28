@@ -10,7 +10,7 @@ use rustc_hash::FxHashMap;
 use super::attribute::Deprecation;
 use super::names::ConstantId;
 use super::unused_names::{Owner, Used};
-use super::{Body, Checked, Checker, Declared, Expectation, Origin, Poisoned, type_of};
+use super::{Body, BodyState, Checked, Checker, Declared, Expectation, Origin, Poisoned, type_of};
 use crate::ast::{self, ExprKind};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Panic, RangePlace, TypedLiteral};
 use crate::number::{FloatType, IntType};
@@ -204,7 +204,6 @@ impl Checker<'_> {
         let constants = items.iter().filter_map(|item| match item {
             ast::Item::Const(c) => Some(c),
             ast::Item::Function(_)
-            | ast::Item::Class(_)
             | ast::Item::Struct(_)
             | ast::Item::Enum(_)
             | ast::Item::Alias(_)
@@ -257,8 +256,11 @@ impl Checker<'_> {
         let errors_before = self.diagnostics.errors();
         let (checked, _) = self.with_body_table(
             Body {
-                owner: Some(Owner::Const(order)),
-                in_constant: Some(site),
+                state: BodyState {
+                    owner: Some(Owner::Const(order)),
+                    in_constant: Some(site),
+                    ..BodyState::default()
+                },
                 ..Body::default()
             },
             |this| match c.ty.as_ref().zip(declared) {

@@ -1,4 +1,4 @@
-class Pair<T> {
+struct Pair<T> {
     first: T
 }
 

@@ -1,0 +1,15 @@
+// GIVEN a function `make` that returns a struct with a nested array field `xs`
+// WHEN `main` calls `push` through a range index on `make().xs`
+// THEN E0021 tells the user to store `make().xs` in a `let mut` variable first
+
+struct S {
+    xs: [[i64]]
+}
+
+fn make() -> S {
+    S(xs: [[1]])
+}
+
+fn main() {
+    make().xs[0..1][0].push(2)
+}

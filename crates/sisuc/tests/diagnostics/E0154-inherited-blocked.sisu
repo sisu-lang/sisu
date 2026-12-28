@@ -1,8 +1,11 @@
-class Node {
-    v: i64
+// GIVEN a type holding `struct NoEq { d: any Display }` where `Eq` is required
+// WHEN `sisu check` runs on it
+// THEN it reports `E0154`
+struct Node {
+    d: any Display
 }
 
-class Plain<A> {
+struct Plain<A> {
     a: A
 }
 
@@ -18,7 +21,7 @@ extend<A> Plain<A>: Ord {
     }
 }
 
-class Listed<A>: Ord {
+struct Listed<A>: Ord {
     a: A
 
     fn less(self, other: Listed<A>) -> bool {
@@ -32,7 +35,7 @@ extend<A: Eq> Listed<A>: Eq {
     }
 }
 
-class Fixed<A> {
+struct Fixed<A> {
     a: A
 }
 
@@ -48,7 +51,7 @@ extend Fixed<Node>: Ord {
     }
 }
 
-class Shown<A> {
+struct Shown<A> {
     a: A
 }
 
@@ -64,7 +67,7 @@ extend<A: Display> Shown<A>: Ord {
     }
 }
 
-class Cross<B> {
+struct Cross<B> {
     b: B
 }
 
@@ -80,7 +83,7 @@ extend<B: Eq> Cross<B>: Ord {
     }
 }
 
-class Stuck<A> {
+struct Stuck<A> {
     a: A
 }
 

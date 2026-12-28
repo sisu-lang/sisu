@@ -2,7 +2,7 @@
 // `Ord` methods, and counted comparison operands beside conditional early exits
 // WHEN the program runs
 // THEN it exits 0 without panicking and prints `ok`
-class Tag: Eq, Ord {
+struct Tag: Eq, Ord {
     text: string
     fn eq(self, other: Tag) -> bool {
         let pair = [self, other]

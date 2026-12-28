@@ -19,8 +19,6 @@ mod structs;
 pub(crate) mod units;
 
 #[cfg(test)]
-pub(crate) use rc::CLASS_DRAINS;
-#[cfg(test)]
 pub(crate) use string::LEN_WORDS;
 
 use rustc_hash::FxHashMap;
@@ -32,36 +30,35 @@ use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
-use inkwell::intrinsics::Intrinsic;
 use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetData, TargetMachine,
 };
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType};
+use inkwell::types::{BasicType, BasicTypeEnum, IntType};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
     InstructionOpcode, IntValue, MetadataValue, PointerValue,
 };
 use inkwell::{AddressSpace, GlobalVisibility, IntPredicate, OptimizationLevel};
 
+use self::abi::{CallSig, CallTarget, OutArgs};
 use self::array::element_of;
 use self::enums::{Component, EnumLayout, boxed_type};
-use self::layout::{ClassLayout, HeapBlock, Niche, tbaa_tag};
+use self::layout::{Niche, tbaa_tag};
 use self::rc::Helper;
 use self::structs::StructLayout;
 use self::units::{Placement, Unit};
 use crate::Sanitizer;
-use crate::conformance::Written;
 use crate::mir::{
     self, BlockId, Const, Operand, Place, Projection, Rvalue, Side, Statement, Terminator,
 };
 use crate::number;
 use crate::source::{LineIndex, Span};
 use crate::tir::{
-    ClassId, CompileMode, EnumId, FuncId, Inline, Inlining, InterfaceId, LocalId, Program, Stream,
-    StructId, Type, TypeArgs, TypeKind, UnaryOp,
+    CompileMode, EnumId, FuncId, Inline, Inlining, InterfaceId, LocalId, Program, Stream, StructId,
+    Type, TypeArgs, TypeKind, UnaryOp,
 };
 
 /// An unsigned integer constant of `ty` for `index`.
@@ -169,7 +166,6 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             tbaa_kind: context.get_kind_id("tbaa"),
             header_tag: tbaa_tag(context, tbaa_root, "array header"),
             element_tag: tbaa_tag(context, tbaa_root, "array element"),
-            tbaa_root,
             program,
             mir,
             analyses,
@@ -179,15 +175,12 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             string_globals: RefCell::new(FxHashMap::default()),
             helpers: RefCell::new(FxHashMap::default()),
             pending: RefCell::new(Vec::new()),
-            written: RefCell::new(Written::default()),
-            class_held: RefCell::new(FxHashMap::default()),
             niches: RefCell::new(FxHashMap::default()),
             optional_types: RefCell::new(FxHashMap::default()),
             deep: RefCell::default(),
             target_data,
             path,
             source,
-            classes: Vec::new(),
             enums: Vec::new(),
             structs: Vec::new(),
             functions: Vec::new(),
@@ -245,11 +238,9 @@ pub(crate) fn compile<'ctx>(
 /// `any` tables. It also gives the line starts of its source. A unit reads them and never changes
 /// them.
 pub(crate) struct Analyses {
-    /// Whether each class, then each enum, reaches an `f64` or a written `eq` through its fields;
-    /// see `rc::reaching_unreflexive`.
+    /// Whether each enum, then each struct, reaches an `f64` or a written `eq` through its
+    /// fields; see `rc::reaching_unreflexive`.
     unreflexive: Vec<bool>,
-    /// The classes that hold each other in a loop; see `rc::class_cycles`.
-    class_cycles: rc::ClassCycles,
     /// For each enum and then each struct, indexed by `Inline::node`, its component when the
     /// component has boxes; see `enums::components`.
     components: Vec<Option<Component>>,
@@ -285,7 +276,6 @@ impl Analyses {
     pub(crate) fn new(program: &Program, mir: &mir::Program, source: &str) -> Analyses {
         Analyses {
             unreflexive: rc::reaching_unreflexive(program),
-            class_cycles: rc::class_cycles(program),
             components: enums::components(&program.enums, &program.structs),
             any_layouts: (program.any_layouts.iter())
                 .map(|layout| (layout.any, layout.interfaces.clone()))
@@ -338,13 +328,6 @@ pub(crate) fn compile_unit<'ctx>(
         codegen.declare_drop_globals();
     } else {
         codegen.declare_any_tables();
-        // Every class gets its release helper, used or not; an `eq` helper is made on first use.
-        for id in 0..program.classes.len() {
-            codegen.helper(
-                Helper::Release,
-                Type::intern(TypeKind::Class(ClassId(id), TypeArgs::NONE)),
-            );
-        }
     }
     let cov_len = if mode == CompileMode::Verify {
         cov_len
@@ -408,14 +391,6 @@ fn declare_printers<'ctx>(module: &Module<'ctx>, prefix: &str) -> Printers<'ctx>
     }
 }
 
-/// The class of a field access's base, whose type is `ty`.
-fn class_of(ty: Type) -> ClassId {
-    let TypeKind::Class(id, _) = ty.kind() else {
-        unreachable!("the checker should only allow field access on a class-typed value")
-    };
-    id
-}
-
 /// The enum of a payload projection's base, whose type is `ty`.
 fn enum_of(ty: Type) -> EnumId {
     let TypeKind::Enum(id, _) = ty.kind() else {
@@ -469,7 +444,6 @@ struct Codegen<'ctx, 'src> {
     /// they were. That holds because nothing touches a field's bytes with another tag: other
     /// accesses to a field, such as a new object's stores, a drop's loads or an element write
     /// through a field, carry no tag.
-    tbaa_root: MetadataValue<'ctx>,
     program: &'src Program,
     /// The mir, whose functions' `borrowed` flags say how a helper passes a part to a written
     /// method.
@@ -491,10 +465,6 @@ struct Codegen<'ctx, 'src> {
     helpers: RefCell<FxHashMap<(Helper, Type), FunctionValue<'ctx>>>,
     /// The helpers declared but not yet defined; `define_helpers` empties it.
     pending: RefCell<Vec<(Helper, Type)>>,
-    /// The types whose `Display` helper reaches a written `to_string`, settled so far.
-    written: RefCell<Written>,
-    /// The types that hold a class, settled so far; see `show::holds_class`.
-    class_held: RefCell<FxHashMap<Type, bool>>,
     /// The niche of an optional of each payload type, settled so far; see `niche`.
     niches: RefCell<FxHashMap<Type, Option<Niche>>>,
     /// The LLVM type of each optional type, settled so far; see `llvm_type`.
@@ -506,8 +476,6 @@ struct Codegen<'ctx, 'src> {
     /// The input path as given, and its text: panic messages name a position in it.
     path: &'src str,
     source: &'src str,
-    /// `%sisu.<Class>` and its field elements, indexed by `ClassId`.
-    classes: Vec<ClassLayout<'ctx>>,
     /// The LLVM types of each enum, indexed by `EnumId`.
     enums: Vec<EnumLayout<'ctx>>,
     /// The LLVM types of each struct, indexed by `StructId`.
@@ -543,31 +511,6 @@ struct Codegen<'ctx, 'src> {
 }
 
 impl<'ctx> Codegen<'ctx, '_> {
-    /// A pointer to field `index` of `object`, an object of class `id`.
-    fn field_ptr(
-        &self,
-        id: ClassId,
-        object: PointerValue<'ctx>,
-        index: usize,
-    ) -> PointerValue<'ctx> {
-        let layout = &self.classes[id.0];
-        self.builder
-            .build_struct_gep(layout.ty, object, layout.element[index], "field")
-            .expect("the checker should only emit a field index that the class has")
-    }
-
-    /// The TBAA tag of field `index` of class `id`.
-    fn field_tag(&self, id: ClassId, index: usize) -> MetadataValue<'ctx> {
-        self.classes[id.0].field_tag[index]
-    }
-
-    /// `a is b`: whether two class or class-optional values are the same pointer.
-    fn same_object(&self, a: PointerValue<'ctx>, b: PointerValue<'ctx>) -> IntValue<'ctx> {
-        self.builder
-            .build_int_compare(IntPredicate::EQ, a, b, "same")
-            .expect(POSITIONED)
-    }
-
     /// The runtime function `name`: the module's declaration if it has one, and otherwise the
     /// declaration `abi::row(name)` describes, added now. `compile` still declares some
     /// functions up front, whether or not the program calls them.
@@ -669,114 +612,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .is_some_and(|a| a <= FAST_ALLOC_MAX_ALIGN)
     }
 
-    /// A new object of `class` with count 1, whose fields are the evaluated `args`.
-    fn new_object(&self, class: ClassId, args: &[BasicValueEnum<'ctx>]) -> PointerValue<'ctx> {
-        let (size, align) = self.heap_size(&HeapBlock::Class(class));
-        let object = self.emit_alloc(size, align, "object");
-        self.init_count(object);
-        for (index, &arg) in args.iter().enumerate() {
-            let field = self.field_ptr(class, object, index);
-            self.store(field, arg);
-        }
-        object
-    }
-
-    /// The out pointers of `function`, indexed by parameter: the parameters after its first
-    /// `values` ones (`out_param_types`) go to the `mut` parameters of `muts`.
-    fn out_pointers(
-        function: FunctionValue<'ctx>,
-        values: usize,
-        muts: &[bool],
-    ) -> Vec<Option<PointerValue<'ctx>>> {
-        let mut pointers = function.get_param_iter().skip(values);
-        (muts.iter())
-            .map(|&m| {
-                m.then(|| {
-                    pointers
-                        .next()
-                        .expect("a `mut` parameter should have an out pointer")
-                        .into_pointer_value()
-                })
-            })
-            .collect()
-    }
-
-    /// The out slots of a call whose parameters `muts` flags: one `alloca` in the entry block for
-    /// each `mut` parameter, indexed by parameter, of the type `ty` gives. Their pointers go onto
-    /// `args` after the value arguments and before the location of a prelude callee
-    /// (`out_param_types`).
-    fn push_out_slots(
-        &self,
-        muts: &[bool],
-        ty: impl Fn(usize) -> Type,
-        args: &mut Vec<BasicMetadataValueEnum<'ctx>>,
-    ) -> Vec<Option<PointerValue<'ctx>>> {
-        let slots: Vec<_> = (muts.iter().enumerate())
-            .map(|(index, &m)| {
-                m.then(|| {
-                    let ty = (self.llvm_type(ty(index)))
-                        .expect("a `mut` parameter should have a value type");
-                    self.entry_alloca(ty, "out")
-                })
-            })
-            .collect();
-        args.extend(
-            slots
-                .iter()
-                .flatten()
-                .map(|&slot| BasicMetadataValueEnum::from(slot)),
-        );
-        slots
-    }
-
-    /// `Call`: `func` applied to the evaluated `args`; `None` for a `unit` result. The caller
-    /// adds the two location arguments of a prelude function. The helpers of `to_string` and `eq`
-    /// call `call_written` instead. A result that stays in memory goes to a scratch slot, whose
-    /// pointer this adds as the last argument. The count of `args` is checked.
-    fn call_value(
-        &self,
-        func: FuncId,
-        args: &[BasicMetadataValueEnum<'ctx>],
-    ) -> Option<BasicValueEnum<'ctx>> {
-        let ret = self.mir.functions[func.0].ret;
-        let result_slot = self.result_slot(ret);
-        let with_slot;
-        let args = if let Some((slot, _)) = result_slot {
-            with_slot = [args, &[slot.into()]].concat();
-            &with_slot
-        } else {
-            args
-        };
-        debug_assert_eq!(
-            args.len(),
-            self.functions[func.0].count_params() as usize,
-            "a call should pass every parameter; a prelude function takes its caller's location too"
-        );
-        debug_assert!(
-            self.refers_only_to_exported(func),
-            "`{}` is not defined in unit {} and is not exported, so the link would fail",
-            self.mir.functions[func.0].name,
-            self.unit.index
-        );
-        let call = self
-            .builder
-            .build_call(self.functions[func.0], args, "call")
-            .expect(POSITIONED);
-        if let Some((slot, ty)) = result_slot {
-            return Some(self.in_memory(slot, ty));
-        }
-        let result = call.try_as_basic_value().basic()?;
-        self.assume_len(ret, result);
-        Some(result)
-    }
-
-    /// A scratch slot for the result of a call that returns a `ret`, and its LLVM type, when the
-    /// result stays in memory.
-    fn result_slot(&self, ret: Type) -> Option<(PointerValue<'ctx>, BasicTypeEnum<'ctx>)> {
-        let ty = self.llvm_type(ret).filter(|&ty| self.by_memory(ty))?;
-        Some((self.entry_alloca(ty, "result"), ty))
-    }
-
     /// Returns `value` from the current function: a value that stays in memory goes to the place
     /// that the last parameter points to.
     fn return_value(&self, value: Option<BasicValueEnum<'ctx>>) {
@@ -806,39 +641,32 @@ impl<'ctx> Codegen<'ctx, '_> {
             || self.unit.exported[func.0]
     }
 
-    /// States to LLVM that the length of `value`, a value returned by a call, is not negative:
-    /// a callee's `range` attribute holds for a parameter and not for a returned struct, so the
-    /// caller asserts it. Does nothing unless `ty` is an array, a string, or the optional of one.
-    fn assume_len(&self, ty: Type, value: BasicValueEnum<'ctx>) {
-        if !layout::three_words(ty) {
-            return;
-        }
-        let len = self.value_len(value);
-        let not_negative =
-            self.int_compare(IntPredicate::SGE, len, self.context.i64_type().const_zero());
-        let assume = Intrinsic::find("llvm.assume")
-            .and_then(|assume| assume.get_declaration(&self.module, &[]))
-            .expect("LLVM should provide `llvm.assume`, which takes no type parameters");
-        self.call(assume, &[not_negative.into()]);
-    }
-
-    /// `call_value` for a helper of `to_string` or `eq`, which calls a written method with its
-    /// own parameters. A prelude method also takes the two location arguments, and a helper has
-    /// no caller to name, so it passes `<prelude>`.
+    /// Calls a written `to_string` or `eq` method for a helper, using its own parameters.
+    /// A prelude method also takes two location arguments. A helper has no caller to name,
+    /// so it passes `<prelude>`.
     // shortcut: a panic in a prelude `to_string` or `eq` names `<prelude>`, not the caller; give
     // the helpers a location parameter when the prelude writes such a method that can panic.
     fn call_written(
         &self,
         func: FuncId,
-        args: &[BasicMetadataValueEnum<'ctx>],
+        args: &[(BasicValueEnum<'ctx>, Type)],
     ) -> Option<BasicValueEnum<'ctx>> {
-        let mut args = args.to_vec();
-        if self.mir.functions[func.0].prelude {
-            let (at, at_len) = self.text("<prelude>");
-            args.push(at.into());
-            args.push(at_len.into());
-        }
-        self.call_value(func, &args)
+        let callee = &self.mir.functions[func.0];
+        let param_tys: Vec<Type> = callee.locals[..callee.params]
+            .iter()
+            .map(|p| p.ty)
+            .collect();
+        let sig = CallSig::for_function(callee, &param_tys);
+        let site = callee.prelude.then(|| self.text("<prelude>"));
+        self.emit_call(
+            CallTarget::Direct(func),
+            &sig,
+            None,
+            args,
+            OutArgs::None,
+            site,
+        )
+        .value
     }
 
     /// `-x` or `!x` on an evaluated operand of type `ty`; negating an `i64` panics at `span` on
@@ -876,18 +704,8 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// Declares function `index`, `f`; a `Copy` of the unit gets an `internal` body when
     /// `f` is `@inline`, or an `available_externally` body for the optimizer otherwise.
     fn declare(&self, index: usize, f: &mir::Function) -> FunctionValue<'ctx> {
-        let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let mut params: Vec<BasicMetadataTypeEnum<'_>> = f.locals[..f.params]
-            .iter()
-            .flat_map(|p| self.param_types(p.ty))
-            .collect();
-        params.extend(self.out_param_types(&f.muts));
-        // A prelude function takes its caller's location: a pointer and a length.
-        if f.prelude {
-            params.push(ptr_type.into());
-            params.push(self.context.i64_type().into());
-        }
-        let fn_type = self.function_type(Some(f.ret), params);
+        let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
+        let sig = CallSig::for_function(f, &tys);
         // `mono` names a method of a conformance block with its interface (`C.Label.name`), so
         // two blocks that each hold `name` get two symbols.
         let placement = self.unit.placement[index];
@@ -904,9 +722,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Placement::Copy => Linkage::AvailableExternally,
             Placement::Own | Placement::Other => Linkage::External,
         };
-        let function =
-            self.module
-                .add_function(&format!("sisu.{}", f.name), fn_type, Some(linkage));
+        let function = self.declare_fn(&format!("sisu.{}", f.name), &sig, linkage);
         // A hidden declaration is a symbol that the object file lists as undefined, even when
         // nothing uses it, so only an exported function gets one: its owner defines it.
         if self.unit.is_split()
@@ -936,8 +752,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 function.add_attribute(AttributeLoc::Function, enum_attr);
             }
         }
-        let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
-        self.mark_len_params(function, 0, &tys);
         function
     }
 
@@ -991,29 +805,13 @@ impl<'ctx> Codegen<'ctx, '_> {
             })
             .collect();
         let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
-        for (local, param) in (0..f.params)
-            .map(LocalId)
-            .zip(self.joined_params(function, 0, &tys))
-        {
+        let sig = CallSig::for_function(f, &tys);
+        let entry = self.unpack_entry(function, &sig);
+        for (local, param) in (0..f.params).map(LocalId).zip(entry.values) {
             self.store(self.slot(local).0, param);
         }
-        let values: usize = tys.iter().map(|&ty| self.param_types(ty).len()).sum();
-        self.outs = Self::out_pointers(function, values, &f.muts);
-        self.caller.set(f.prelude.then(|| {
-            // The location follows the Sisu parameters, so it is the last two before a pointer
-            // to the result, when the result stays in memory.
-            let after = u32::from(self.llvm_type(f.ret).is_some_and(|ty| self.by_memory(ty)));
-            let hidden =
-                |from_end| function.get_nth_param(function.count_params() - after - from_end);
-            (
-                hidden(2)
-                    .expect("a prelude function should have its location pointer")
-                    .into_pointer_value(),
-                hidden(1)
-                    .expect("a prelude function should have its location length")
-                    .into_int_value(),
-            )
-        }));
+        self.outs = entry.out_ptrs;
+        self.caller.set(entry.prelude_site);
         let ends = empty_goto_ends(f);
         for (&block, data) in self.blocks.iter().zip(&f.blocks) {
             // The blocks an emitter adds go to the end of the function: moving each mir block
@@ -1071,7 +869,21 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let value = if boxed {
                     self.take_boxed(address, ty)
                 } else {
-                    self.load_live_place(ty, address, "load", tag)
+                    // A `take` before an overwrite can read a slot zeroed by `MoveOut`.
+                    self.load_place(ty, address, "load", tag)
+                };
+                self.store(self.slot(*dest).0, value);
+            }
+            Statement::MoveOut { dest, place } => {
+                let (address, ty, tag, boxed) = self.located(place.local, &place.projections, true);
+                let value = if boxed {
+                    self.take_boxed(address, ty)
+                } else {
+                    let loaded = self.load_place(ty, address, "moved", tag);
+                    if let Some(llvm_ty) = self.llvm_type(ty) {
+                        self.store_zero(address, llvm_ty);
+                    }
+                    loaded
                 };
                 self.store(self.slot(*dest).0, value);
             }
@@ -1095,6 +907,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let (value, _) = self.operand(value);
                 let (slot, ty, _) = self.address(place.local, &place.projections, false);
                 self.array_push(slot, ty, value, *at);
+            }
+            Statement::Pop { dest, place } => {
+                let (slot, ty, _) = self.address(place.local, &place.projections, false);
+                self.array_pop(slot, ty, self.slot(*dest).0, self.types[dest.0]);
             }
             Statement::Release(local) => {
                 self.check_not_moved(*local);
@@ -1164,6 +980,29 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let present = self.present_at(address, ty, boxed);
                 self.branch_on(present, self.block(*some), self.block(*none));
             }
+            Terminator::TestPresentChain { place, some, none } => {
+                self.check_not_moved(place.local);
+                let (address, _) = self.slot(place.local);
+                let mut cursor = PlaceCursor {
+                    address,
+                    ty: self.types[place.local.0],
+                    tag: None,
+                    boxed: false,
+                };
+                let function = self.current_function();
+                let none = self.block(*none);
+                for projection in &place.projections {
+                    if *projection == Projection::Some {
+                        let next = self.context.append_basic_block(function, "present");
+                        let present = self.present_at(cursor.address, cursor.ty, cursor.boxed);
+                        self.branch_on(present, next, none);
+                        self.builder.position_at_end(next);
+                    }
+                    cursor = self.step_located(cursor, projection, true);
+                }
+                let present = self.present_at(cursor.address, cursor.ty, cursor.boxed);
+                self.branch_on(present, self.block(*some), none);
+            }
             Terminator::SwitchValue {
                 operand,
                 arms,
@@ -1218,27 +1057,29 @@ impl<'ctx> Codegen<'ctx, '_> {
             Rvalue::Call {
                 func, args, span, ..
             } => {
-                let mut args: Vec<BasicMetadataValueEnum<'_>> = (args.iter())
-                    .flat_map(|arg| {
-                        let (value, ty) = self.operand(arg);
-                        self.split(ty, value)
-                    })
-                    .collect();
+                let eval_args: Vec<_> = args.iter().map(|arg| self.operand(arg)).collect();
                 let callee = &self.mir.functions[func.0];
-                if callee.muts.contains(&true) {
-                    *self.last_outs.borrow_mut() =
-                        self.push_out_slots(&callee.muts, |i| callee.locals[i].ty, &mut args);
+                let param_tys: Vec<Type> = callee.locals[..callee.params]
+                    .iter()
+                    .map(|p| p.ty)
+                    .collect();
+                let sig = CallSig::for_function(callee, &param_tys);
+                // The caller's own location when the caller is the prelude's too, and the
+                // call's when it is the user's.
+                let site = callee.prelude.then(|| self.report_site(*span));
+                let res = self.emit_call(
+                    CallTarget::Direct(*func),
+                    &sig,
+                    None,
+                    &eval_args,
+                    OutArgs::AllocSlots,
+                    site,
+                );
+                if !res.out_slots.is_empty() {
+                    *self.last_outs.borrow_mut() = res.out_slots;
                 }
-                if callee.prelude {
-                    // The caller's own location when the caller is the prelude's too, and the
-                    // call's when it is the user's.
-                    let (at, at_len) = self.report_site(*span);
-                    args.push(at.into());
-                    args.push(at_len.into());
-                }
-                return self.call_value(*func, &args);
+                return res.value;
             }
-            Rvalue::New { class, args } => self.new_object(*class, &self.values(args)).into(),
             Rvalue::Struct { id, args } => self.struct_value(*id, &self.values(args)),
             Rvalue::Variant {
                 id,
@@ -1281,7 +1122,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 iargs,
                 method,
                 args,
-                muts,
+                modes,
             } => {
                 let (receiver, any) = self.operand(&args[0]);
                 let owned: Vec<_> = args[1..].iter().map(|arg| self.operand(arg)).collect();
@@ -1290,7 +1131,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     any,
                     (*interface, rest, *method),
                     receiver,
-                    (&owned, muts),
+                    (&owned, modes),
                     dest_ty,
                 );
             }
@@ -1387,10 +1228,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
                 self.equal_value(*negated, ty, lhs, rhs).into()
             }
-            Rvalue::Is { lhs, rhs } => {
-                let lhs = self.object(lhs);
-                self.same_object(lhs, self.object(rhs)).into()
-            }
             Rvalue::Print {
                 stream, operand, ..
             } => {
@@ -1417,19 +1254,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.operand(op).0
             })
             .collect()
-    }
-
-    /// The object that an operand of `is` holds: an object, or the data of an `any` value, which
-    /// is `null` for a `None`.
-    fn object(&self, op: &Operand) -> PointerValue<'ctx> {
-        let (value, ty) = self.operand(op);
-        match ty.kind() {
-            TypeKind::Any(..) => self.any_data(value),
-            TypeKind::Optional(payload) if matches!(payload.kind(), TypeKind::Any(..)) => {
-                self.any_data(value)
-            }
-            _ => value.into_pointer_value(),
-        }
     }
 
     /// The value of `op` and its type. A read takes no reference; a move leaves its local
@@ -1528,8 +1352,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                 };
                 (self.optional_value(ty, optional, "some"), payload)
             }
-            // A field or an element has a TBAA tag, and the value in a box has none.
-            Some((Projection::Field { .. } | Projection::Index { .. } | Projection::Box, _)) => {
+            // An element has a TBAA tag, and the value in a box has none.
+            Some((Projection::Index { .. } | Projection::Box, _)) => {
                 let (address, ty, tag) = self.address(local, projections, checked);
                 (self.load_live_place(ty, address, "load", tag), ty)
             }
@@ -1585,15 +1409,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         checked: bool,
     ) -> PlaceCursor<'ctx> {
         let (address, ty, tag) = match projection {
-            Projection::Field { index, .. } => {
-                let class = class_of(cursor.ty);
-                let object = self.load_pointer(cursor.address);
-                (
-                    self.field_ptr(class, object, *index),
-                    self.program.classes[class.0].fields[*index].ty,
-                    Some(self.field_tag(class, *index)),
-                )
-            }
             Projection::Payload { variant, field } => {
                 let id = enum_of(cursor.ty);
                 let place;
@@ -1683,8 +1498,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                     self.unique(cursor.address, cursor.ty);
                 }
                 Projection::Box => self.box_unique(cursor.address, cursor.ty),
+                Projection::Some if cursor.boxed && enums::nested(cursor.ty).is_none() => {
+                    self.box_unique(cursor.address, enums::type_of(boxed_type(cursor.ty)));
+                }
                 Projection::Index { .. }
-                | Projection::Field { .. }
                 | Projection::Payload { .. }
                 | Projection::Some
                 | Projection::StructField { .. } => {}
@@ -1758,22 +1575,32 @@ impl<'ctx> Codegen<'ctx, '_> {
             param
         });
         let args_type = Type::intern(TypeKind::Array(Type::STRING));
-        let mut passed = if sisu_main.count_params() == 0 {
+        let main_id = self
+            .functions
+            .iter()
+            .position(|&f| f == sisu_main)
+            .map(FuncId)
+            .expect("`sisu.main` should be one of the program's functions");
+        let entry = &self.mir.functions[main_id.0];
+        let param_tys: Vec<Type> = entry.locals[..entry.params].iter().map(|p| p.ty).collect();
+        let sig = CallSig::for_function(entry, &param_tys);
+        let passed = if param_tys.is_empty() {
             Vec::new()
         } else {
             let args = self.args(count.into_int_value(), strings.into_pointer_value());
-            self.split(args_type, args)
+            vec![(args, args_type)]
         };
         // A `mut` parameter of `main` has an out slot too. Nothing reads the final value, so it
         // is released after the call.
-        let entry = (self.functions.iter().position(|&f| f == sisu_main))
-            .map(|id| &self.mir.functions[id])
-            .expect("`sisu.main` should be one of the program's functions");
-        let slots = self.push_out_slots(&entry.muts, |i| entry.locals[i].ty, &mut passed);
-        self.builder
-            .build_call(sisu_main, &passed, "")
-            .expect(POSITIONED);
-        for slot in slots.into_iter().flatten() {
+        let res = self.emit_call(
+            CallTarget::Direct(main_id),
+            &sig,
+            None,
+            &passed,
+            OutArgs::AllocSlots,
+            None,
+        );
+        for slot in res.out_slots.into_iter().flatten() {
             let ty = (self.llvm_type(args_type))
                 .expect("the arguments of `main` should have a value type");
             self.release(self.load(ty, slot), args_type);
@@ -2057,7 +1884,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             TypeKind::Unit
             | TypeKind::Never
-            | TypeKind::Class(..)
             | TypeKind::Struct(..)
             | TypeKind::Array(_)
             | TypeKind::Enum(..)

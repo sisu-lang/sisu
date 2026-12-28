@@ -1,15 +1,239 @@
 <p align="center">
-  <img src="docs/images/sisu-logo.png" alt="Sisu logo: a letter S folded from a ribbon that shades from blue to orange, with the word sisu on its lower curve" width="160">
+  <img src="docs/images/sisu-logo-readme.jpeg" alt="Sisu hero: a brushed metallic S folded from blue to orange rising from dark basalt stone" width="640">
 </p>
 
-# Sisu
+<h1 align="center">Sisu</h1>
 
-[![CI](https://github.com/sisu-lang/sisu/actions/workflows/ci.yml/badge.svg)](https://github.com/sisu-lang/sisu/actions/workflows/ci.yml)
+<p align="center">
+  A small, statically typed language that compiles to native code. Simple to write, easy to verify.
+</p>
 
-Sisu is a small, statically typed programming language that compiles to native
-x86-64 and ARM64 Linux code and ARM64 macOS code. Sisu is Finnish for grit.
+<p align="center">
+  <a href="https://github.com/sisu-lang/sisu/actions/workflows/ci.yml"><img src="https://github.com/sisu-lang/sisu/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
+> [!NOTE]
+> Sisu is an early, experimental one-person project built largely with coding
+> agents ([CONTRIBUTING.md](CONTRIBUTING.md)). Syntax, semantics, and
+> diagnostics can change without notice. See
+> [selfhost/lexer.sisu](selfhost/lexer.sisu) for Sisu's lexer written in Sisu,
+> and [Status](#status) for what works today.
 
 <!-- GitHub has no Sisu grammar; Rust's is the closest, so the examples use it. -->
+
+```rust
+interface Stage {
+    fn mass_ratio(self) -> f64?
+    fn isp(self) -> f64
+}
+
+struct Booster: Stage {
+    wet_kg: f64
+    dry_kg: f64
+    isp_s: f64
+
+    fn mass_ratio(self) -> f64? {
+        if 0.0 < self.dry_kg <= self.wet_kg { self.wet_kg / self.dry_kg } else { None }
+    }
+    fn isp(self) -> f64 { self.isp_s }
+}
+
+fn mission_dv<T: Stage>(stages: [T], min_isp: f64) -> f64 | string {
+    let mut total = 0.0
+    for s in stages.filter(s => s.isp() >= min_isp) {
+        let ratio = s.mass_ratio() ?? fail "invalid stage mass"
+        total += s.isp() * 9.80665 * ratio.ln()
+    }
+    total
+}
+
+fn main() -> unit | string {
+    let rocket = [
+        Booster(wet_kg: 549_000.0, dry_kg: 138_000.0, isp_s: 282.0),
+        Booster(wet_kg: 111_500.0, dry_kg: 19_000.0, isp_s: 348.0)
+    ]
+    let dv = mission_dv(rocket, 250.0)?
+    print("delta-v: {dv:.0} m/s")    // delta-v: 9858 m/s
+}
+```
+
+*Preview: closures, iterators, and `T | E` with `?` are on the
+[roadmap](docs/roadmap.md). Every example in [A Quick Tour](#a-quick-tour)
+compiles and runs today.*
+
+## Why Sisu?
+
+People and coding agents now write software together. Reading and verifying
+code matters more than typing fewer words. Sisu takes Python's readable syntax,
+Rust's strict checks, and Swift's value semantics and reference counting
+([ADR 0004](docs/adr/0004-python-syntax-rust-semantics-swift-memory-model.md)).
+
+Sisu's long-term target is fast, small, reliable native software above the OS
+kernel. Version 1.0 targets command-line tools, scripts, and small services
+([ADR 0027](docs/adr/0027-what-sisu-is-for.md)). *Sisu* is Finnish for grit.
+
+## Values and core features
+
+Sisu's goal is reliable native software that is simple to write, pleasant to
+use, and easy to verify for people and agents. Four values serve that goal, in
+priority order ([ADR 0006](docs/adr/0006-values-correctness-simplicity-readability-performance.md)):
+
+1. **Correctness.** A program never gives a silent wrong answer. There is no
+   null (`T?`, `?.`, `??`) and no implicit numeric conversion. Every `match` is
+   exhaustive, and integer overflow panics with the source line.
+2. **Verifiability.** A reader can judge a line from that line and the
+   signatures it uses. Value semantics prevent hidden aliasing, and `mut` and
+   `move` arguments show at the call site. Diagnostics carry stable codes,
+   plain-word explanations, and structured JSON fixes.
+3. **Simplicity.** Few concepts, rules without special cases, and one obvious
+   way to do a thing. Code reads top to bottom with compiler-managed reference
+   counting and copy-on-write. Sisu leaves out a borrow checker, classes,
+   macros, and a garbage collector.
+4. **Performance.** Fast native LLVM 23 binaries on x86-64/ARM64 Linux and
+   ARM64 macOS, fast compile-and-check loops, and predictable memory without
+   lifetime ceremony. Optimizations never change what a program means.
+
+Sisu also leaves out inheritance and function overloading. The
+[roadmap](docs/roadmap.md#deliberately-avoided) explains why.
+
+## Getting Started
+
+Sisu runs on x86-64 and ARM64 Linux (glibc 2.35 or newer) and ARM64 macOS 15 or
+newer. It links compiled programs with `cc`, so a C compiler must be on `PATH`.
+
+Install the newest nightly build and run a program:
+
+```console
+$ curl -fsSL https://github.com/sisu-lang/sisu/releases/latest/download/install.sh | sh
+$ export PATH="$HOME/.sisu/bin:$PATH"
+$ sisu run -e 'fn main() { print(2 * 21) }'
+42
+```
+
+Try the welcome program, or build and check your own file:
+
+```console
+$ curl -fsSLO https://github.com/sisu-lang/sisu/releases/latest/download/welcome.sisu
+$ sisu run welcome.sisu
+$ sisu build hello.sisu && ./hello
+$ sisu check hello.sisu
+$ sisu explain E0166
+```
+
+<details>
+<summary>Updates, checksums, PATH, and building from source</summary>
+
+- Run the install command again to update Sisu.
+- The installer verifies the tarball against the release `SHA256SUMS`. This
+  checks file integrity within the release, not the publisher's identity.
+- Add `export PATH="$HOME/.sisu/bin:$PATH"` to your shell start-up file to keep
+  `sisu` on `PATH`.
+- Include `sisu --version --verbose` in bug reports.
+- To build Sisu from a clone, see [Developing Sisu](docs/development.md).
+
+</details>
+
+## A Quick Tour
+
+> [!NOTE]
+> This tour highlights core features, not the whole language. For every rule
+> with compiler-tested examples, see the
+> [Language reference](docs/reference/README.md).
+
+### Bindings, loops, and checked arithmetic
+
+`let` is immutable, `let mut` marks a variable, statements end at line breaks,
+and comparisons chain naturally:
+
+```rust
+fn main() {
+    let limit: u64 = 100
+    let mut count = 0
+    for c in "Hello, Sisu!".chars() {
+        if 'a' <= c <= 'z' { count += 1 }
+    }
+    print("lowercase: {count} / {limit}")    // lowercase: 7 / 100
+}
+```
+
+Integer arithmetic never wraps silently. Overflow and division by zero stop the
+program and name the exact source line:
+
+```rust
+fn main() {
+    let mut b: u8 = 250
+    b += 10
+    print(b)
+}
+```
+
+```console
+$ sisu run overflow.sisu
+sisu: panic at overflow.sisu:3:5: integer overflow
+```
+
+### Value structs and explicit mutation
+
+Every struct and array is a value, shared by copy-on-write until modified.
+Changing a copy never changes the original. Callers mark `mut` arguments, while
+`mut self` methods declare mutation in their signature:
+
+```rust
+struct Task {
+    title: string
+    done: bool
+
+    fn finish(mut self) {
+        self.done = true
+    }
+}
+
+fn add_task(mut list: [Task], title: string) {
+    list.push(Task(title: title, done: false))
+}
+
+fn main() {
+    let original = [Task(title: "Write docs", done: false)]
+    let mut draft = original
+    draft[0].finish()
+    add_task(mut draft, "Ship release")
+
+    print("{original[0].title}: {original[0].done}")    // Write docs: false
+    print("{draft[0].title}: {draft[0].done}")          // Write docs: true
+    print(original.len())                               // 1
+    print(draft.len())                                  // 2
+}
+```
+
+### Optionals, with no null
+
+A value that may be missing has type `T?`. `?.` reads through it, `??` provides
+a fallback or early exit, and conversions that can fail return an optional:
+
+```rust
+struct User {
+    name: string
+    manager: User?
+}
+
+fn as_port(n: i64) -> u16 {
+    u16(n) ?? return 8080
+}
+
+fn main() {
+    let ada = User(name: "Ada", manager: None)
+    let bob = User(name: "Bob", manager: ada)
+    print(bob.manager?.name ?? "none")    // Ada
+    print(ada.manager?.name ?? "none")    // none
+    print(as_port(3000))                  // 3000
+    print(as_port(99999))                 // 8080
+}
+```
+
+### Enums and exhaustive `match`
+
+Enums carry typed payloads, support recursion without manual boxing, and have
+methods. `match` checks every case at compile time:
 
 ```rust
 enum Expr {
@@ -43,260 +267,163 @@ fn main() {
 }
 ```
 
-An enum holds data, and `match` takes the data apart with nested patterns and
-alternatives. To keep the example short, `simplify` rewrites only the outer
-expression. The checker makes sure that each `match` covers every value.
-Remove the `other` arm, and `sisu check` shows a value that no arm takes:
+### Move-only structs (`NoCopy`)
+
+A struct that conforms to `NoCopy` cannot be copied. Ownership transfers use
+`move`, and the checker rejects uses after move without lifetimes or a borrow
+checker. Today, drop frees only memory; user drop blocks are not built yet, so
+callers still call `close()` explicitly:
+
+```rust
+struct Handle: NoCopy {
+    path: string
+
+    fn name(self) -> string {
+        self.path
+    }
+
+    fn close(move self) {
+        print("closed {self.path}")
+    }
+}
+
+fn finish(move h: Handle) {
+    h.close()
+}
+
+fn main() {
+    let h = Handle(path: "report.csv")
+    print("reading {h.name()}")    // reading report.csv
+    finish(move h)                 // closed report.csv
+    // Using `h` again is a compile error (E0184).
+}
+```
+
+### Generics and interfaces
+
+Interfaces bound generic parameters for monomorphized dispatch, and `any I`
+holds heterogeneous conforming values with dynamic dispatch:
+
+```rust
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { f64.pi * self.r * self.r }
+}
+
+struct Rect: Shape {
+    w: f64
+    h: f64
+    fn area(self) -> f64 { self.w * self.h }
+}
+
+fn total_area<T: Shape>(xs: [T]) -> f64 {
+    let mut sum = 0.0
+    for x in xs { sum += x.area() }
+    sum
+}
+
+fn main() {
+    let circles = [Circle(r: 1.0), Circle(r: 2.0)]
+    let mixed: [any Shape] = [Circle(r: 1.0), Rect(w: 2.0, h: 3.0)]
+    print("{total_area(circles):.2}")    // 15.71
+    print("{total_area(mixed):.2}")      // 9.14
+}
+```
+
+### Diagnostics that show the fix
+
+Every diagnostic carries a stable code, points at the cause, and offers a fix
+when it can:
+
+```rust
+fn invite(mut guests: [string], name: string) {
+    guests.push(name)
+}
+
+fn main() {
+    let mut guests = ["Aino"]
+    invite(guests, "Eino")
+    print(guests)
+}
+```
 
 ```console
-$ sisu check simplify.sisu
-error[E0130]: `match` does not cover `Num(_)`
-  --> simplify.sisu:18:5
-   |
-18 |     match e {
-   |     ^^^^^
-   |
-help: add a `_ =>` arm
-   |
-22 +         _ => todo
-   |
+$ sisu check invite.sisu
+error[E0166]: the parameter `guests` of `invite` is `mut`, so its argument needs `mut`
+ --> invite.sisu:7:12
+  |
+7 |     invite(guests, "Eino")
+  |            ^^^^^^ needs `mut`
+  |
+ ::: invite.sisu:1:15
+  |
+1 | fn invite(mut guests: [string], name: string) {
+  |               ------ declared `mut` here
+  |
+help: add `mut`
+  |
+7 |     invite(mut guests, "Eino")
+  |            +++
 
 sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0130
+sisu: for more on a code, run `sisu explain <code>`: E0166
 ```
 
-Sisu takes its readable syntax from Python, its strict checks from Rust, and
-reference counting and optionals from Swift. Programs read top to
-bottom, the compiler catches mistakes before a program runs, and memory is
-freed without a garbage collector.
-
-Sisu's long-term target is fast, small, reliable native software above the OS
-kernel. Version 1.0 targets command-line tools, scripts and small services.
-Databases, apps, games and WebAssembly come later. Sisu is also for code that
-agents write and people must verify.
-[ADR 0027](docs/adr/0027-what-sisu-is-for.md) (proposed) records what Sisu is
-for and proposes what 1.0 means.
-
-Types are checked at compile time and inferred for local variables. There is
-no null: a value that may be missing has an optional type such as `User?`, and
-the checker makes the program handle `None`.
-
-Sisu is a passion project at an early stage. Any change may break programs
-that compiled before it. See [Status](#status).
-
-## Install
-
-Sisu runs on x86-64 and ARM64 Linux with glibc 2.35 or newer, and on ARM64
-macOS 15 or newer. It links each program with `cc`, so you need a C compiler on
-`PATH`. These lines install the newest nightly build and run a program:
-
-```console
-$ curl -fsSL https://github.com/sisu-lang/sisu/releases/latest/download/install.sh | sh
-$ export PATH="$HOME/.sisu/bin:$PATH"
-$ curl -fsSLO https://github.com/sisu-lang/sisu/releases/latest/download/welcome.sisu
-$ sisu run welcome.sisu
-```
-
-The first line, run again, updates Sisu. It checks the tarball against the
-release's `SHA256SUMS`, which shows that the file is whole and comes from the
-same release. It does not show who made the release. A bug report gives the
-output of `sisu --version --verbose`. To keep `sisu` on `PATH` in a new shell,
-add the `export` line to your shell's start-up file.
-
-To work on Sisu itself, build it from a clone:
-[Developing Sisu](docs/development.md).
-
-## What Sisu values
-
-The goal is that people are productive in Sisu. Four values serve that goal, in
-order of priority:
-
-1. **Correctness.** A program never gives a silent wrong answer. Failures are
-   loud and name the source line. Nothing changes where the reader cannot see
-   it, and no value converts implicitly.
-2. **Simplicity.** Few concepts, rules without special cases, one obvious way
-   to do a thing, and every effect visible where it happens.
-3. **Readability.** Little punctuation, code that reads top to bottom, and
-   errors in plain words.
-4. **Performance.** Sisu compiles directly to native code, and reference
-   counting keeps memory management predictable. Optimizations never change
-   what a program means.
-
-Simplicity ranks above readability because agents now write and read much of
-the code. Their mistakes come from special cases and effects that happen
-elsewhere, and a strict checker with plain-word errors lets them fix their own
-code.
-
-Sisu leaves out lifetimes and a borrow checker, inheritance and macros; the
-[roadmap](docs/roadmap.md#deliberately-avoided) says why.
-
-## A taste of Sisu
-
-A `User?` is either a user or `None`. `?.` reads through it, and `??` gives a
-fallback. Reference counting frees an object when its last reference goes away.
-
-```rust
-class User {
-    name: string
-    manager: User?
-}
-
-fn main() {
-    let ada = User(name: "Ada", manager: None)
-    let bob = User(name: "Bob", manager: ada)
-    print(bob.manager?.name ?? "nobody")    // Ada
-    print(ada.manager?.name ?? "nobody")    // nobody
-    // print(ada.manager.name) gives error[E0062]: `ada.manager` may be `None`
-}
-```
-
-Arrays are values. Assigning one shares it until one side is written, so
-writing a copy never changes the original; class objects inside an array stay
-shared, as objects always are. `mut` marks everything that can change, and
-comparisons chain as in mathematics.
-
-```rust
-fn main() {
-    let primes = [2, 3, 5, 7]
-    let mut copy = primes    // shared until one of them is written
-    copy[0] = 11
-    print(primes[0])         // 2
-    print(copy[0])           // 11
-
-    let mut lower = 0
-    for c in "Hello, World".chars() {
-        if 'a' <= c <= 'z' { lower += 1 }
-    }
-    print(lower)             // 8
-}
-```
-
-Arithmetic never wraps silently. Overflow and division by zero stop the program
-and name the line. An `i64` holds 20!, but not 21!:
-
-```rust
-fn main() {
-    let mut f = 1
-    for n in 1..=25 {
-        f *= n
-        print("{n}! = {f}")
-    }
-}
-```
-
-```console
-$ sisu build factorial.sisu && ./factorial
-1! = 1
-2! = 2
-...
-20! = 2432902008176640000
-sisu: panic at factorial.sisu:4:9: integer overflow
-```
-
-## Errors that help
-
-The checker reports independent errors in one run. Each diagnostic has a stable
-code, points at the code, and offers a fix when it can:
-
-```rust
-class Counter {
-    count: i64
-}
-
-fn main() {
-    let total = 0
-    total = 5
-    let c = Countre(count: total)
-    print(c.count)
-}
-```
-
-```console
-$ sisu check counter.sisu
-error[E0001]: cannot assign to `total`
- --> counter.sisu:7:5
-  |
-6 |     let total = 0
-  |         ----- declared with `let` here
-7 |     total = 5
-  |     ^^^^^^^^^ cannot assign twice
-  |
-help: declare it with `let mut`
-  |
-6 |     let mut total = 0
-  |         +++
-
-error[E0052]: cannot find function `Countre`
- --> counter.sisu:8:13
-  |
-8 |     let c = Countre(count: total)
-  |             ^^^^^^^
-  |
-help: a class with a similar name exists: `Counter`
-  |
-8 -     let c = Countre(count: total)
-8 +     let c = Counter(count: total)
-  |
-
-sisu: 2 errors
-sisu: for more on a code, run `sisu explain <code>`: E0001, E0052
-```
-
-`sisu run` compiles a program and runs it in one step. Everything after the
-file goes to the program, and `sisu` exits with the program's exit code.
-`-e` takes the program as text, and `;` separates two statements on one line:
-
-```console
-$ sisu run wc.sisu words.txt
-$ sisu run -e 'fn main() { let x = 2; print(x * 21) }'
-42
-$ sisu run -e 'class P { x: i64; y: i64 } fn main() { let p = P(x: 1, y: 2); print(p.x + p.y) }'
-3
-```
-
-`sisu explain E0001` prints why the rule exists, with a broken and a fixed
-program. `sisu check --format json` writes the same diagnostics as JSON Lines for
-editors and agents, and marks each fix as safe or unsafe.
-[Diagnostic codes](docs/diagnostics/README.md) lists every code.
+Run `sisu explain E0166` for a broken and fixed program. Pass `--format json`
+for JSON Lines with fixes marked safe or unsafe for editors and coding agents.
 
 ## Status
 
-Sisu has only nightly builds. It runs only on x86-64 and ARM64 Linux and ARM64
-macOS.
-Today it compiles:
+Sisu is written in Rust and uses LLVM 23 for native code generation. Nightly
+builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
 
-- functions, and the types `i64`, `f64`, `u8`, `bool` and `char`
-- classes and structs with methods, optionals, and enums with payloads and methods
-- generic functions, classes, structs and enums, and interfaces: bounds such as
-  `T: Shape & Named`, conformance in a declaration or an `extend` block, and
-  associated types; `Display`, `Eq` and `Ord` give `print`, `==` and `<`
-- interface values, such as `[any Shape]` that holds a class and an enum, and
-  type aliases such as `type Grid = [[char?]]`
-- `match` with nested, alternative, guarded and range patterns
-- arrays, and strings with `+`, `+=`, `chars()` and interpolation, with width
-  and precision specs
-- `main(args)`, `read_line()` from standard input, `eprint` to standard error,
-  and `panic`
-- `@test` functions, `assert` with comparison diagnostics, `sisu test` and
-  `sisu verify` with diff-scoped coverage
+**Works today:**
 
-A conversion that can fail returns an optional. An expression statement whose
-value nothing uses gives warning `W0004`; `let _ = e` drops a value on purpose.
+- Eight integer types (`i8`..`i64`, `u8`..`u64`), `f64`, `bool`, `char`, UTF-8
+  `string`, and `unit`
+- Value structs with methods, `mut` parameters, move-only `NoCopy` structs with
+  `move`, optionals (`T?`), and recursive enums with payloads
+- Arrays, copy-on-write slices (`xs[a..b]`), comparison chains, string
+  interpolation, and format specs
+- Generics, interfaces, `extend` blocks, associated types, `any I` interface
+  values, and type aliases
+- Exhaustive `match` with nested, alternative, guarded, and range patterns
+- `main(args)`, `read_line()`, `print`, `eprint`, `dbg`, `panic`, `assert`,
+  `@test` functions, and the CLI commands `run`, `build`, `check`, `explain`,
+  `test`, and `verify` (with diff-scoped coverage)
 
-The [roadmap](docs/roadmap.md) proposes closures, records, modules with a
-standard library, and `Result` with `?`.
+**Proof points:**
 
-The compiler, `sisu`, is written in Rust and uses LLVM for code generation.
+- [selfhost/lexer.sisu](selfhost/lexer.sisu) implements Sisu's lexer for valid
+  source in Sisu and matches `sisu build --emit tokens` byte-for-byte in CI.
+- Small single-threaded benchmarks ([Benchmarks](docs/benchmarks.md), commit
+  `8d96d34` on 2026-11-05, before classes became structs): Sisu matched C on
+  `nbody` (0.13 s vs 0.13 s) and `sieve` (0.18 s vs 0.19 s). It ran
+  `binary_trees` in 0.49 s (C 0.62 s, Rust 0.72 s) and trailed Rust on `fib`
+  (0.27 s vs 0.16 s). Small programs built in about 50 to 60 ms.
+
+**Coming next:** closures, modules and a standard library, `Result` with `?`,
+`f32`, and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
 
 ## Start here
 
 | You want to | Read |
 | --- | --- |
-| Install Sisu and run a program | [Install](#install) |
+| Install Sisu and run a program | [Getting Started](#getting-started) |
+| Look up a language construct or rule | [Language reference](docs/reference/README.md) |
+| Browse every compiler error and warning | [Diagnostic codes](docs/diagnostics/README.md) |
 | Build Sisu from a clone | [Developing Sisu](docs/development.md) |
 | See how the compiler is put together | [Architecture](docs/architecture.md) |
 | See what is planned | [Roadmap](docs/roadmap.md) |
-| Compare Sisu's speed, memory and binary size with other languages | [Benchmarks](docs/benchmarks.md) |
+| Compare Sisu's speed, memory, and binary size | [Benchmarks](docs/benchmarks.md) |
 | Change the code | [Contributing](CONTRIBUTING.md) |
 | Look up a term | [Glossary](GLOSSARY.md) |
 | Read why a design choice was made | [Decisions](docs/adr) |
+
+## License
+
+Sisu is licensed under the [MIT License](LICENSE).

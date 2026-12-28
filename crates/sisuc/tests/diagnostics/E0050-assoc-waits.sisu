@@ -7,7 +7,7 @@ enum Wrap<T> {
     X(T)
 }
 
-class W6<T>: I {
+struct W6<T>: I {
     type Item = E6<W6<T>>
 }
 

@@ -1,8 +1,11 @@
-class W<T> {
+// GIVEN a generic type whose `Display` instantiation grows without bound
+// WHEN `sisu check` runs on it
+// THEN it reports `E0140`
+struct W<T> {
     x: T
 }
 
-class Hold<T> {
+struct Hold<T> {
     v: W<[T]>
 }
 

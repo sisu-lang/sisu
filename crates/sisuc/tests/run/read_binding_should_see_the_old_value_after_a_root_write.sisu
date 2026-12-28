@@ -1,0 +1,33 @@
+// GIVEN `struct P { name: string }` and `let mut o: P? = P(name: "a{1}")`
+// WHEN `main` runs `if let Some(s) = o`, `let Some(s) = o else` and `while let Some(s) = o` before `o = None`
+// THEN each prints "a1"
+struct P { name: string }
+
+fn with_if_let() {
+    let mut o: P? = P(name: "a{1}")
+    if let Some(s) = o {
+        o = None
+        print(s.name) // a1
+    }
+}
+
+fn with_let_else() {
+    let mut o: P? = P(name: "a{1}")
+    let Some(s) = o else { return }
+    o = None
+    print(s.name) // a1
+}
+
+fn with_while_let() {
+    let mut o: P? = P(name: "a{1}")
+    while let Some(s) = o {
+        o = None
+        print(s.name) // a1
+    }
+}
+
+fn main() {
+    with_if_let()
+    with_let_else()
+    with_while_let()
+}

@@ -1,0 +1,15 @@
+// GIVEN an array of optional structs with one element
+// WHEN a `?.` write clears the array on its right side
+// THEN the second test panics with index 0 out of bounds
+struct Item {
+    _v: i64
+}
+
+fn main() {
+    let mut xs: [Item?] = [Item(_v: 1)]
+    xs[0]?._v = {
+        xs = []
+        1
+    }
+    print(xs.len())
+}

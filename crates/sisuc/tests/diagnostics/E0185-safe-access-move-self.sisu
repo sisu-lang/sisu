@@ -1,0 +1,13 @@
+// GIVEN a `move self` method called through `?.`
+// WHEN `sisu check` runs on it
+// THEN it reports E0185 naming `o`, not the synthetic temporary
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+fn main() {
+    let o: File? = Some(File(name: "a"))
+    let _ = o?.close()
+}

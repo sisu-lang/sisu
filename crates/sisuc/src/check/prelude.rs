@@ -60,8 +60,10 @@ impl Checker<'_> {
             Ok(shown) => shown,
             Err(failed) => return failed,
         };
-        self.warn_if_optional(&arg.value, &checked);
         if let Some(ty) = type_of(&checked) {
+            if self.check_display(ty, arg.value.span) {
+                self.warn_if_optional(&arg.value, &checked);
+            }
             self.record_shown(ty, self.lang.display);
         }
         let kind = unlabeled(checked, labeled).map(|operand| tir::ExprKind::Print {
@@ -103,8 +105,33 @@ impl Checker<'_> {
                 return Err(Poisoned::untyped(failed.reported()));
             }
         };
-        self.dbg_shown
-            .push((self.body.owner, ty, span, crate::diagnostic::ShownBy::Dbg));
+        let ty = self.table.resolve(ty);
+        if ty.holds_infer() {
+            if self.may_have_move_only() {
+                self.record_copy_obligation(
+                    super::generic::CopyObligation {
+                        at: arg.value.span,
+                        on: ty,
+                        kind: super::generic::CopyObligationKind::Dbg,
+                        call: None,
+                    },
+                    ty,
+                );
+            }
+        } else if self.is_move_only(ty) {
+            let reported = self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                ty: self.type_name(ty),
+                at: arg.value.span,
+                reason: crate::diagnostic::MoveOnlyReason::Dbg,
+            });
+            return Err(Poisoned::new(Some(ty), reported));
+        }
+        self.dbg_shown.push((
+            self.body.state.owner,
+            ty,
+            span,
+            crate::diagnostic::ShownBy::Dbg,
+        ));
         // `dbg<T>(x: T) -> T` has the type of its argument.
         let kind = unlabeled(checked, labeled).map(|operand| tir::ExprKind::Dbg {
             at: arg.value.span,
@@ -209,7 +236,7 @@ impl Checker<'_> {
     /// `None`. Only the type of `value` itself counts, not a type that it holds.
     pub(super) fn warn_if_optional(&mut self, value: &ast::Expr, checked: &Checked) {
         // `Some(x)` is never `None`, also when it gave an error.
-        if self.body.failed_some_spans.contains(&value.span)
+        if self.body.memos.failed_some_spans.contains(&value.span)
             || matches!(
                 checked,
                 Ok(tir::Expr {
@@ -301,7 +328,7 @@ impl Checker<'_> {
 
     /// `panic(message)`, which never finishes.
     fn panic(&mut self, span: Span, args: &[ast::Arg]) -> Checked {
-        self.body.exits += 1;
+        self.body.state.exits += 1;
         let labeled = self.labels(args);
         let [arg] = args else {
             return self.argument_count("panic", 1, span, args, Type::NEVER);
@@ -315,8 +342,8 @@ impl Checker<'_> {
     /// does, with Rust's `todo!` messages, and always gets the warning that it is left in the
     /// program.
     pub(super) fn todo(&mut self, span: Span, keyword: Span, args: &[ast::Arg]) -> Checked {
-        self.body.exits += 1;
-        self.body.todo = true;
+        self.body.state.exits += 1;
+        self.body.state.todo = true;
         self.warn(DiagnosticKind::TodoLeft { at: keyword });
         let labeled = self.labels(args);
         let text =

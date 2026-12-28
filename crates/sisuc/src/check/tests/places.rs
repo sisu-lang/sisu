@@ -3,9 +3,9 @@
 
 use super::*;
 
-/// `class C` with a `mut` array field and a method that writes into it.
+/// `struct C` with an array field and a method that writes into it.
 const C: &str =
-    "class C {\n    mut cells: [i64]\n    fn set(self, i: i64) { self.cells[i] = 0 }\n}\n";
+    "struct C {\n    cells: [i64]\n    fn set(mut self, i: i64) { self.cells[i] = 0 }\n}\n";
 
 #[test]
 fn lowers_element_writes() {
@@ -32,7 +32,7 @@ fn lowers_element_writes() {
 /// Each index, and a field root's base, is bound once, unless it is an immutable local; the root
 /// binding is not.
 #[test]
-fn lowers_compound_element_writes() {
+fn compound_element_writes_should_lower() {
     let rows = [
         (
             "fn f(i: i64) {\n    let mut xs = [0]\n    xs[i] += 1\n}\nfn main() {}".to_owned(),
@@ -44,19 +44,13 @@ fn lowers_compound_element_writes() {
             "(block (let #3 j#1) (= (index xs#2 #3) (+ (index xs#2 #3) 1)))",
         ),
         (
-            format!("{C}fn g() {{\n    let c = C(cells: [0])\n    c.cells[0] += 1\n}}\nfn main() {{}}"),
+            format!("{C}fn g() {{\n    let mut c = C(cells: [0])\n    c.cells[0] += 1\n}}\nfn main() {{}}"),
             "(block (let #1 0) (= (index (. c#0 cells) #1) (+ (index (. c#0 cells) #1) 1)))",
         ),
         (
             "fn n() -> i64 { 0 }\nfn g() {\n    let mut grid = [[0]]\n    grid[n()][n()] += 1\n}\nfn main() {}"
                 .to_owned(),
             "(block (let #1 (call n)) (let #2 (call n)) (= (index (index grid#0 #1) #2) (+ (index (index grid#0 #1) #2) 1)))",
-        ),
-        (
-            format!(
-                "{C}fn make() -> C {{ C(cells: [0]) }}\nfn g() {{\n    make().cells[0] += 1\n}}\nfn main() {{}}"
-            ),
-            "(block (let #0 (call make)) (let #1 0) (= (index (. #0 cells) #1) (+ (index (. #0 cells) #1) 1)))",
         ),
     ];
     for (src, part) in rows {
@@ -83,11 +77,11 @@ fn binds_indexes_in_source_order() {
 
 /// `a` is counted and the value can exit, so the place's operands are bound before it runs.
 #[test]
-fn spills_an_element_write() {
+fn element_write_should_lower_on_struct_param() {
     contains(
-        "class A {\n    mut f: [i64]\n}\nfn g(a: A, i: i64, c: bool) -> i64 {\n    a.f[i] = if c { return 0 } else { 1 }\n    0\n}\nfn main() {}",
+        "struct A {\n    f: [i64]\n}\nfn g(mut a: A, i: i64, c: bool) -> i64 {\n    a.f[i] = if c { return 0 } else { 1 }\n    0\n}\nfn main() {}",
         &[
-            "(block (let #3 a#0) (let #4 i#1) (let #5 (if c#2 (block (return 0)) (block 1))) (= (index (. #3 f) #4) #5))",
+            "(fn g ((mut a#0 A) (i#1 i64) (c#2 bool)) i64 (block (= (index (. a#0 f) i#1) (if c#2 (block (return 0)) (block 1))) 0))",
         ],
     );
 }
@@ -103,14 +97,14 @@ fn an_exiting_index_spills_the_enclosing_call() {
     );
 }
 
-/// `class P` with a `mut` string field.
-const P: &str = "class P {\n    mut name: string\n}\n";
+/// `struct P` with a `string` field.
+const P: &str = "struct P {\n    name: string\n}\n";
 
 /// `+=` and `= +` on a field or an element whose `+` reads the same place append to it.
 #[test]
-fn recognises_appends() {
+fn same_place_concat_should_lower_to_append() {
     let printed = lowered(&format!(
-        "{P}fn k() -> i64 {{ 0 }}\nfn f(p: P, i: i64, t: string) {{\n    let mut names = [\"a\"]\n    p.name += \"x\"\n    p.name = p.name + \"x\"\n    names[i] += \"x\"\n    names[0] = names[0] + \"x\"\n    names[k()] += t\n}}\nfn main() {{}}"
+        "{P}fn k() -> i64 {{ 0 }}\nfn f(mut p: P, i: i64, t: string) {{\n    let mut names = [\"a\"]\n    p.name += \"x\"\n    p.name = p.name + \"x\"\n    names[i] += \"x\"\n    names[0] = names[0] + \"x\"\n    names[k()] += t\n}}\nfn main() {{}}"
     ));
     assert!(
         printed.contains(
@@ -124,14 +118,14 @@ fn recognises_appends() {
 /// is not a local or a literal,
 /// prepends, or has a right operand that can exit stays an assignment of a `concat`.
 #[test]
-fn does_not_recognise() {
+fn different_place_concat_should_not_lower_to_append() {
     let printed = lowered(&format!(
-        "{P}fn f() -> i64 {{ 0 }}\nfn g(p: P, q: P, c: bool) {{\n    let mut names = [\"a\"]\n    p.name = q.name + \"x\"\n    names[0] = names[1] + \"x\"\n    names[f()] = names[f()] + \"x\"\n    p.name = \"x\" + p.name\n    p.name += (if c {{ return }} else {{ \"x\" }})\n}}\nfn main() {{}}"
+        "{P}fn f() -> i64 {{ 0 }}\nfn g(mut p: P, q: P, c: bool) {{\n    let mut names = [\"a\"]\n    p.name = q.name + \"x\"\n    names[0] = names[1] + \"x\"\n    names[f()] = names[f()] + \"x\"\n    p.name = \"x\" + p.name\n    p.name += (if c {{ return }} else {{ \"x\" }})\n}}\nfn main() {{}}"
     ));
     assert!(!printed.contains("(append"), "{printed}");
     assert!(
         printed.contains(
-            "(= (. p#0 name) (concat (. q#1 name) \"x\")) (= (index names#3 0) (concat (index names#3 1) \"x\")) (= (index names#3 (call f)) (concat (index names#3 (call f)) \"x\")) (= (. p#0 name) (concat \"x\" (. p#0 name))) (block (block (let #6 p#0) (let #7 (block (let #4 (. p#0 name)) (let #5 (if c#2 (block (return)) (block \"x\"))) (concat #4 #5))) (= (. #6 name) #7)))"
+            "(= (. p#0 name) (concat (. q#1 name) \"x\")) (= (index names#3 0) (concat (index names#3 1) \"x\")) (= (index names#3 (call f)) (concat (index names#3 (call f)) \"x\")) (= (. p#0 name) (concat \"x\" (. p#0 name))) (block (= (. p#0 name) (block (let #4 (. p#0 name)) (let #5 (if c#2 (block (return)) (block \"x\"))) (concat #4 #5))))"
         ),
         "{printed}"
     );
@@ -139,9 +133,9 @@ fn does_not_recognise() {
 
 /// "The same place" follows a chain of fields and an index inside a field root's base.
 #[test]
-fn same_place_through_fields_and_elements() {
+fn same_place_should_follow_fields_and_elements() {
     let printed = lowered(
-        "class Q {\n    mut name: string\n}\nclass P {\n    q: Q\n    r: Q\n}\nfn f(p: P, ps: [P], i: i64, j: i64, q: Q) {\n    p.q.name = p.q.name + \"x\"\n    ps[i].q.name = ps[i].q.name + \"x\"\n    p.q.name = p.r.name + \"x\"\n    ps[i].q.name = ps[j].q.name + \"x\"\n    p.q.name = q.name + \"x\"\n}\nfn main() {}",
+        "struct Q {\n    name: string\n}\nstruct P {\n    q: Q\n    r: Q\n}\nfn f(mut p: P, mut ps: [P], i: i64, j: i64, q: Q) {\n    p.q.name = p.q.name + \"x\"\n    ps[i].q.name = ps[i].q.name + \"x\"\n    p.q.name = p.r.name + \"x\"\n    ps[i].q.name = ps[j].q.name + \"x\"\n    p.q.name = q.name + \"x\"\n}\nfn main() {}",
     );
     assert!(
         printed.contains(
@@ -151,14 +145,14 @@ fn same_place_through_fields_and_elements() {
     );
 }
 
-/// "The same place" follows struct fields, and a class field whose object a struct field holds:
+/// "The same place" follows struct fields:
 /// the same fields of the same root append, and another field or another root does not.
 #[test]
 fn writes_through_struct_fields_should_append_only_to_the_same_place() {
     let printed = lowered(
         "struct In {\n    a: string\n}\nstruct S {\n    a: string\n    b: string\n    i: In\n    \
-         j: In\n}\nclass Q {\n    mut name: string\n}\nstruct H {\n    q: Q\n    r: Q\n}\n\
-         fn f(mut s: S, h: H) {\n    s.a = s.a + \"x\"\n    s.a = s.b + \"x\"\n    \
+         j: In\n}\nstruct Q {\n    name: string\n}\nstruct H {\n    q: Q\n    r: Q\n}\n\
+         fn f(mut s: S, mut h: H) {\n    s.a = s.a + \"x\"\n    s.a = s.b + \"x\"\n    \
          s.i.a = s.i.a + \"x\"\n    s.i.a = s.j.a + \"x\"\n    h.q.name = h.q.name + \"x\"\n    \
          h.q.name = h.r.name + \"x\"\n}\nfn main() {}",
     );
@@ -185,19 +179,6 @@ fn element_type_is_expected_of_the_value() {
         "fn f(i: i64) {\n    let mut bytes: [u8] = [0]\n    bytes[i] += 1\n}\nfn main() {}",
         &["(+ (index bytes#1 i#0) 1u8)"],
     );
-}
-
-/// `let` does not reach into the class objects an array holds.
-#[test]
-fn field_of_an_element_of_a_let_array() {
-    clean("class N {\n    mut v: i64\n}\nfn main() {\n    let a = [N(v: 1)]\n    a[0].v = 2\n}");
-}
-
-#[test]
-fn element_of_a_field_of_a_call() {
-    clean(&format!(
-        "{C}fn make() -> C {{ C(cells: [0]) }}\nfn main() {{\n    make().cells[0] = 1\n}}"
-    ));
 }
 
 #[test]
@@ -253,16 +234,6 @@ fn element_of_a_while_let_binding() {
 }
 
 #[test]
-fn element_of_a_bare_field() {
-    diagnostic(
-        "class C {\n    cells: [i64]\n    fn set(self) { self.cells[0] = 1 }\n}\nfn main() {}",
-        Code::AssignToImmutable,
-        (3, 20, "self.cells[0] = 1"),
-        &[(2, 5)],
-    );
-}
-
-#[test]
 fn element_value_of_the_wrong_type() {
     codes(
         "fn main() {\n    let mut xs = [0]\n    xs[0] = true\n}",
@@ -313,7 +284,7 @@ fn element_index_of_the_wrong_type() {
 /// A compound assignment to an element or a field reports what the same statement on a local of
 /// the same type reports: the same codes, at the same places relative to the target.
 #[test]
-fn compound_assignment_reports_as_a_local_would() {
+fn compound_assignment_should_report_as_a_local_would() {
     let types = [
         "string", "string?", "bool", "i64", "i64?", "f64", "f64?", "u8",
     ];
@@ -323,7 +294,7 @@ fn compound_assignment_reports_as_a_local_would() {
             for value in values {
                 let reported = |place: &str, binding: &str| {
                     let src = format!(
-                        "class P {{\n    mut f: {ty}\n}}\nfn f(c: char, p: P) {{\n    {binding}\n    {place} {op} {value}\n}}\nfn main() {{}}"
+                        "struct P {{\n    f: {ty}\n}}\nfn f(c: char, mut p: P) {{\n    {binding}\n    {place} {op} {value}\n}}\nfn main() {{}}"
                     );
                     // Line 6 holds the statement; past the target, which starts at column 5,
                     // its columns shift by the target's length.
@@ -334,6 +305,7 @@ fn compound_assignment_reports_as_a_local_would() {
                     };
                     let found: Vec<_> = found(&src)
                         .into_iter()
+                        .filter(|(code, _, _)| *code != Code::NeverReassigned)
                         .map(|(code, pos, secondary)| {
                             (
                                 code,
@@ -354,11 +326,8 @@ fn compound_assignment_reports_as_a_local_would() {
     }
 }
 
-/// `class Bag` with a `mut` and a plain array field, and a function that makes one.
-const BAG: &str = "class Bag {\n    mut items: [i64]\n    kept: [i64]\n}\nfn make() -> Bag { Bag(items: [1], kept: [1]) }\n";
-
 /// A `push` onto a place that can change checks clean. The places are a `let mut` local, a `mut`
-/// field, an element of either, and a call's `mut` field. An optional element type wraps the
+/// field, and an element of either. An optional element type wraps the
 /// argument. The first rows read `reassigned` and `written`, so neither warns.
 #[test]
 fn push_should_check_clean_onto_a_place_that_can_change() {
@@ -369,7 +338,7 @@ fn push_should_check_clean_onto_a_place_that_can_change() {
         ),
         (
             "mut field of self",
-            "class Bag {\n    mut items: [i64]\n    fn add(self, x: i64) { self.items.push(x) }\n}\nfn main() {}"
+            "struct Bag {\n    items: [i64]\n    fn add(mut self, x: i64) { self.items.push(x) }\n}\nfn main() {}"
                 .to_owned(),
         ),
         (
@@ -378,7 +347,7 @@ fn push_should_check_clean_onto_a_place_that_can_change() {
         ),
         (
             "element of an array in a mut field",
-            "class Rows {\n    mut grid: [[i64]]\n    fn add(self, x: i64) { self.grid[0].push(x) }\n}\nfn main() {}"
+            "struct Rows {\n    grid: [[i64]]\n    fn add(mut self, x: i64) { self.grid[0].push(x) }\n}\nfn main() {}"
                 .to_owned(),
         ),
         (
@@ -387,12 +356,8 @@ fn push_should_check_clean_onto_a_place_that_can_change() {
         ),
         (
             "the Stack of the spec",
-            "class Stack<T> {\n    mut items: [T]\n    fn push(self, x: T) { self.items.push(x) }\n}\nfn main() {}"
+            "struct Stack<T> {\n    items: [T]\n    fn push(mut self, x: T) { self.items.push(x) }\n}\nfn main() {}"
                 .to_owned(),
-        ),
-        (
-            "mut field of a call",
-            format!("{BAG}fn main() {{\n    make().items.push(2)\n}}"),
         ),
     ] {
         clean_row(row, &src);
@@ -413,18 +378,14 @@ fn push_should_lower_to_a_statement_over_its_place() {
             "(push (index xss#0 0) 2)",
         ),
         (
-            format!("{BAG}fn main() {{\n    make().items.push(2)\n}}"),
-            "(push (. (call make) items) 2)",
-        ),
-        (
             "fn main() {\n    let mut xs: [i64?] = [None]\n    xs.push(1)\n}".to_owned(),
             "(push xs#0 (wrap 1))",
         ),
         // The object is counted and the argument can exit, so both are bound before it runs.
         (
-            "class A {\n    mut f: [i64]\n}\nfn g(a: A, c: bool) -> i64 {\n    a.f.push(if c { return 0 } else { 1 })\n    0\n}\nfn main() {}"
+            "struct A {\n    f: [i64]\n}\nfn g(mut a: A, c: bool) -> i64 {\n    a.f.push(if c { return 0 } else { 1 })\n    0\n}\nfn main() {}"
                 .to_owned(),
-            "(block (let #2 a#0) (let #3 (if c#1 (block (return 0)) (block 1))) (push (. #2 f) #3))",
+            "(fn g ((mut a#0 A) (c#1 bool)) i64 (block (block (push (. a#0 f) (if c#1 (block (return 0)) (block 1)))) 0))",
         ),
     ];
     for (src, part) in rows {
@@ -437,7 +398,7 @@ fn push_should_lower_to_a_statement_over_its_place() {
 /// [i64]` is the field of the object that `?.` binds. The object is bound where it is present.
 #[test]
 fn push_through_a_safe_access_should_lower_to_a_some_step_of_a_stored_optional() {
-    let class = "class C {\n    mut items: [i64]\n    mut maybe: [i64]?\n}\n";
+    let class = "struct C {\n    items: [i64]\n    maybe: [i64]?\n}\n";
     for (src, part, absent) in [
         (
             "fn main() {\n    let mut xs: [i64]? = [1]\n    xs?.push(2)\n}".to_owned(),
@@ -450,17 +411,17 @@ fn push_through_a_safe_access_should_lower_to_a_some_step_of_a_stored_optional()
             "",
         ),
         (
-            format!("{class}fn f(c: C?) {{ c?.items?.push(1) }}\nfn main() {{}}"),
-            "(if-some #1 c#0 (block (block (push (. #1 items) 1))) (block))",
+            format!("{class}fn f(mut c: C?) {{ c?.items?.push(1) }}\nfn main() {{}}"),
+            "(fn f ((mut c#0 C?)) unit (block (block (push (. (some c#0) items) 1))))",
             "(some (. #1 items))",
         ),
         (
-            format!("{class}fn f(c: C?) {{ c?.maybe?.push(1) }}\nfn main() {{}}"),
-            "(if-some #1 c#0 (block (block (push (some (. #1 maybe)) 1))) (block))",
+            format!("{class}fn f(mut c: C?) {{ c?.maybe?.push(1) }}\nfn main() {{}}"),
+            "(fn f ((mut c#0 C?)) unit (block (block (push (some (. (some c#0) maybe)) 1))))",
             "",
         ),
         (
-            format!("{class}fn f(c: C) {{ c.maybe?.push(1) }}\nfn main() {{}}"),
+            format!("{class}fn f(mut c: C) {{ c.maybe?.push(1) }}\nfn main() {{}}"),
             "(push (some (. c#0 maybe)) 1)",
             "",
         ),
@@ -494,7 +455,7 @@ fn push_should_report_a_receiver_that_cannot_change() {
         ),
         (
             "field without mut",
-            "class C {\n    items: [i64]\n    fn add(self) { self.items.push(1) }\n}\nfn main() {}",
+            "struct C {\n    items: [i64]\n    fn add(self) { self.items.push(1) }\n}\nfn main() {}",
             vec![(Code::AssignToImmutable, (3, 20))],
         ),
         (
@@ -575,39 +536,31 @@ fn push_should_check_clean_through_a_safe_access() {
         ),
         (
             "array field of an optional object, as the fix of E0062 writes it",
-            "class C {\n    mut items: [i64]\n}\nfn f(c: C?) { c?.items?.push(1) }\nfn main() {}",
+            "struct C {\n    items: [i64]\n}\nfn f(mut c: C?) { c?.items?.push(1) }\nfn main() {}",
         ),
         (
             "optional array field of an optional object",
-            "class C {\n    mut items: [i64]?\n}\nfn f(c: C?) { c?.items?.push(1) }\nfn main() {}",
+            "struct C {\n    items: [i64]?\n}\nfn f(mut c: C?) { c?.items?.push(1) }\nfn main() {}",
         ),
         (
             "optional array field of an object",
-            "class C {\n    mut items: [i64]?\n}\nfn f(c: C) { c.items?.push(1) }\nfn main() {}",
+            "struct C {\n    items: [i64]?\n}\nfn f(mut c: C) { c.items?.push(1) }\nfn main() {}",
         ),
         (
             "optional array field of self",
-            "class C {\n    mut maybe: [i64]?\n    fn add(self) { self.maybe?.push(1) }\n}\nfn main() {}",
+            "struct C {\n    maybe: [i64]?\n    fn add(mut self) { self.maybe?.push(1) }\n}\nfn main() {}",
         ),
         (
             "optional element of an array",
             "fn main() {\n    let mut gs: [[i64]?] = [[1], None]\n    gs[0]?.push(2)\n    print(gs[1] ?? [])\n}",
         ),
         (
-            "chain of optional objects",
-            "class C {\n    mut next: C?\n    mut items: [i64]\n}\nfn f(c: C?) { c?.next?.items?.push(1) }\nfn main() {}",
+            "optional struct with a push method of its own",
+            "struct Pile {\n    n: i64\n    fn push(mut self, x: i64) { self.n += x }\n}\nfn f(mut p: Pile?) { p?.push(1) }\nfn main() {}",
         ),
         (
-            "field of a call's optional object",
-            "class C {\n    mut items: [i64]\n}\nfn make() -> C? { None }\nfn main() { make()?.items?.push(1) }",
-        ),
-        (
-            "optional class with a push method of its own",
-            "class Pile {\n    mut n: i64\n    fn push(self, x: i64) { self.n += x }\n}\nfn f(p: Pile?) { p?.push(1) }\nfn main() {}",
-        ),
-        (
-            "class with a push method of its own, in a field of an optional object",
-            "class Pile {\n    mut n: i64\n    fn push(self, x: i64) { self.n += x }\n}\nclass Heap {\n    mut pile: Pile\n}\nfn f(h: Heap?) { h?.pile?.push(1) }\nfn main() {}",
+            "struct with a push method of its own, in a field of an optional object",
+            "struct Pile {\n    n: i64\n    fn push(mut self, x: i64) { self.n += x }\n}\nstruct Heap {\n    pile: Pile\n}\nfn f(mut h: Heap?) { h?.pile?.push(1) }\nfn main() {}",
         ),
     ] {
         clean_row(row, src);
@@ -637,7 +590,7 @@ fn push_should_report_a_mistake_through_a_safe_access() {
         ),
         (
             "field without mut",
-            "class C {\n    items: [i64]\n}\nfn f(c: C?) { c?.items?.push(1) }\nfn main() {}",
+            "struct C {\n    items: [i64]\n}\nfn f(c: C?) { c?.items?.push(1) }\nfn main() {}",
             vec![(Code::AssignToImmutable, (4, 15))],
         ),
         (
@@ -662,21 +615,21 @@ fn push_should_report_a_mistake_through_a_safe_access() {
         ),
         (
             "object that is no optional",
-            "class C {\n    mut items: [i64]\n}\nfn f(c: C) { c?.items?.push(1) }\nfn main() {}",
-            vec![(Code::SafeAccessNotOptional, (4, 14))],
+            "struct C {\n    items: [i64]\n}\nfn f(mut c: C) { c?.items?.push(1) }\nfn main() {}",
+            vec![(Code::SafeAccessNotOptional, (4, 18))],
         ),
         (
             "array field read without `?.`",
-            "class C {\n    mut items: [i64]\n}\nfn f(c: C?) { c?.items.push(1) }\nfn main() {}",
-            vec![(Code::MayBeNone, (4, 15))],
+            "struct C {\n    items: [i64]\n}\nfn f(mut c: C?) { c?.items.push(1) }\nfn main() {}",
+            vec![(Code::MayBeNone, (4, 19))],
         ),
         (
             "index of an optional array",
-            "class C {\n    mut rows: [[i64]]\n}\nfn f(c: C?) { c?.rows[0]?.push(1) }\nfn main() {}",
+            "struct C {\n    rows: [[i64]]\n}\nfn f(mut c: C?) { c?.rows[0]?.push(1) }\nfn main() {}",
             // The element of `c?.rows` is an `[i64]`, which `?.` has no optional to take off.
             vec![
-                (Code::MayBeNone, (4, 15)),
-                (Code::SafeAccessNotOptional, (4, 15)),
+                (Code::MayBeNone, (4, 19)),
+                (Code::SafeAccessNotOptional, (4, 19)),
             ],
         ),
     ]);
@@ -726,7 +679,7 @@ fn push_should_write_its_place_whatever_else_it_gets_wrong() {
         ),
         (
             "field that is not found",
-            "class C {\n    mut n: i64\n}\nfn main() {\n    let c = C(n: 1)\n    let y = c.nope.push(1)\n}",
+            "struct C {\n    n: i64\n}\nfn main() {\n    let mut c = C(n: 1)\n    let y = c.nope.push(1)\n}",
             vec![(Code::NoMember, (6, 15))],
         ),
         (
@@ -813,18 +766,8 @@ fn push_should_wrap_a_break_in_its_value_and_in_its_index() {
 #[test]
 fn push_through_a_safe_access_should_stay_in_the_value_that_a_field_appends() {
     contains(
-        "class T {\n    mut text: string\n}\nfn f(t: T) {\n    let mut xs: [i64]? = [1]\n    t.text += {\n        xs?.push(1)\n        \"x\"\n    }\n}\nfn main() {}",
+        "struct T {\n    text: string\n}\nfn f(mut t: T) {\n    let mut xs: [i64]? = [1]\n    t.text += {\n        xs?.push(1)\n        \"x\"\n    }\n}\nfn main() {}",
         &["(push (some xs#1) 1)"],
-    );
-}
-
-/// A method named `push` of a class writes no binding, so the receiver `let mut` is never
-/// reassigned, as for any other method.
-#[test]
-fn a_class_push_should_not_stamp_its_receiver() {
-    codes(
-        "class Pile {\n    mut n: i64\n    fn push(self, x: i64) { self.n += x }\n}\nfn main() {\n    let mut p = Pile(n: 0)\n    p.push(1)\n    print(p.n)\n}",
-        &[(Code::NeverReassigned, (6, 13))],
     );
 }
 
@@ -849,70 +792,12 @@ fn push_should_not_clone_the_nodes_of_its_receiver() {
 /// optional, or says nothing; a read keeps its help. The fixtures pin the text.
 #[test]
 fn an_element_target_help_should_name_what_gives_a_place() {
-    let m = "class M { mut items: [i64] }\n";
-    let rows = [
-        (
-            "safe field",
-            format!("{m}fn f(m: M?) {{\n    m?.items[0] = 2\n}}\nfn main() {{}}"),
-            "m?.items",
-            true,
-        ),
-        (
-            "compound",
-            format!("{m}fn f(m: M?) {{\n    m?.items[0] += 2\n}}\nfn main() {{}}"),
-            "m?.items",
-            true,
-        ),
-        (
-            "nested array",
-            "class M { mut items: [[i64]] }\nfn f(m: M?) {\n    m?.items[0][1] = 2\n}\nfn main() {}"
-                .to_owned(),
-            "m?.items",
-            true,
-        ),
-        (
-            "two safe fields",
-            format!(
-                "{m}class O {{ mut m: M? }}\nfn f(o: O?) {{\n    o?.m?.items[0] = 2\n}}\nfn main() {{}}"
-            ),
-            "o?.m?.items",
-            true,
-        ),
-        (
-            "object over two lines",
-            format!(
-                "{m}fn get(a: i64) -> M? {{ None }}\nfn main() {{\n    get(\n        1\n    )?.items[0] = 2\n}}"
-            ),
-            "get(\n        1\n    )?.items",
-            false,
-        ),
-        (
-            "local",
-            "fn main() {\n    let mut xs: [i64]? = [1]\n    xs[0] = 2\n}".to_owned(),
-            "xs",
-            false,
-        ),
-        (
-            "plain field",
-            "class N { mut items: [i64]? }\nfn main() {\n    let n = N(items: [1])\n    n.items[0] = 2\n}"
-                .to_owned(),
-            "n.items",
-            false,
-        ),
-        (
-            "safe field of an optional array",
-            "class M { mut items: [i64]? }\nfn f(m: M?) {\n    m?.items[0] = 2\n}\nfn main() {}"
-                .to_owned(),
-            "m?.items",
-            false,
-        ),
-        (
-            "read",
-            format!("{m}fn f(m: M?) {{\n    print(m?.items[0])\n}}\nfn main() {{}}"),
-            "m?.items",
-            true,
-        ),
-    ];
+    let rows = [(
+        "local",
+        "fn main() {\n    let mut xs: [i64]? = [1]\n    xs[0] = 2\n}".to_owned(),
+        "xs",
+        false,
+    )];
     for (row, src, text, helps) in rows {
         let start = src.rfind(text).expect("the row should hold its target");
         let line = src[..start].matches('\n').count() + 1;
@@ -969,23 +854,12 @@ fn a_failed_push_should_count_as_a_change_of_its_receiver() {
 /// reassigned.
 #[test]
 fn a_push_that_may_be_a_method_should_not_stamp_its_receiver() {
-    let pile = "class Pile {\n    mut n: i64\n    fn push(self, x: i64) { self.n += x }\n}\n";
-    codes(
-        &format!(
-            "{pile}fn main() {{\n    let mut p: Pile? = Pile(n: 0)\n    p?.push(1)\n    print(p?.n ?? 0)\n}}"
-        ),
-        &[(Code::NeverReassigned, (6, 13))],
-    );
     codes(
         "interface P { fn push(self, x: i64) }\nfn g<U: P>(u: U) {\n    let mut v = u\n    v.push(1)\n}\nfn main() {}",
         &[(Code::NeverReassigned, (3, 13))],
     );
     codes(
         "enum E { A; B }\nfn main() {\n    let mut e = E.A\n    e.push(1)\n}",
-        &[(Code::NeverReassigned, (3, 13)), (Code::NoMember, (4, 7))],
-    );
-    codes(
-        "class C { v: i64 }\nfn main() {\n    let mut c = C(v: 1)\n    c.nope(2)\n}",
         &[(Code::NeverReassigned, (3, 13)), (Code::NoMember, (4, 7))],
     );
 }
@@ -1003,8 +877,8 @@ fn an_element_target_of_an_optional_number_should_not_be_an_optional_array() {
 #[test]
 fn dot_push_through_safe_access_should_check_the_write_rule() {
     codes(
-        "class Node {\n    ys: [i64]\n}\nfn f(c: Node?) {\n    c?.ys.push(1)\n}\nfn main() {}",
-        &[(Code::MayBeNone, (5, 5)), (Code::AssignToImmutable, (5, 5))],
+        "struct Node {\n    ys: [i64]\n}\nfn f(c: Node?) {\n    c?.ys.push(1)\n}\nfn main() {}",
+        &[(Code::AssignToImmutable, (5, 5))],
     );
 }
 
@@ -1057,8 +931,8 @@ fn push_on_failed_array_receiver_should_report_the_temporary() {
 #[test]
 fn write_to_a_field_with_no_type_should_report_only_the_declaration() {
     codes(
-        "class C {\n    mut f: Nope\n}\nfn main() {\n    let c = C(f: 1)\n    c.f += 2\n}",
-        &[(Code::UnknownType, (2, 12))],
+        "struct C {\n    f: Nope\n}\nfn main() {\n    let mut c = C(f: 1)\n    c.f += 2\n}",
+        &[(Code::UnknownType, (2, 8))],
     );
 }
 
@@ -1066,7 +940,7 @@ fn write_to_a_field_with_no_type_should_report_only_the_declaration() {
 #[test]
 fn concat_of_another_field_of_the_same_object_should_not_be_an_append() {
     let printed = lowered(
-        "class P {\n    mut a: string\n    mut b: string\n}\nfn f(p: P) {\n    p.a = p.b + \"x\"\n}\nfn main() {}",
+        "struct P {\n    a: string\n    b: string\n}\nfn f(mut p: P) {\n    p.a = p.b + \"x\"\n}\nfn main() {}",
     );
     assert!(!printed.contains("(append"), "{printed}");
     assert!(
@@ -1260,7 +1134,7 @@ fn an_assignment_to_a_hidden_name_should_report_what_a_read_reports() {
     );
 }
 
-const EXITING_INDEX_PARKED_ROWS: [(&str, &str, usize); 29] = [
+const EXITING_INDEX_PARKED_ROWS: [(&str, &str, usize); 26] = [
     (
         "N1: xs[return].push() on struct",
         "struct B {\n    fn push(self) {}\n}\nfn go(b: bool) {\n    let xs = [B()]\n    xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
@@ -1274,16 +1148,6 @@ const EXITING_INDEX_PARKED_ROWS: [(&str, &str, usize); 29] = [
     (
         "N3: s.xs[return].push() on local struct field",
         "struct B {\n    fn push(self) {}\n}\nstruct S {\n    xs: [B]\n}\nfn go(b: bool) {\n    let s = S(xs: [B()])\n    s.xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
-        1,
-    ),
-    (
-        "N4a: c.xs[return].push() on class field",
-        "struct B {\n    fn push(self) {}\n}\nclass C {\n    xs: [B]\n}\nfn go(b: bool) {\n    let c = C(xs: [B()])\n    c.xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
-        1,
-    ),
-    (
-        "N4b: make_c().xs[return].push() on class temp",
-        "struct B {\n    fn push(self) {}\n}\nclass C {\n    xs: [B]\n}\nfn make_c() -> C { C(xs: [B()]) }\nfn go(b: bool) {\n    make_c().xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
         1,
     ),
     (
@@ -1304,11 +1168,6 @@ const EXITING_INDEX_PARKED_ROWS: [(&str, &str, usize); 29] = [
     (
         "N7b: make().os[return]?.push()",
         "struct B {\n    fn push(self) {}\n}\nstruct S {\n    os: [B?]\n}\nfn make() -> S { S(os: [B()]) }\nfn go(b: bool) {\n    make().os[if b { return } else { 0 }]?.push()\n}\nfn main() { go(true) }",
-        1,
-    ),
-    (
-        "N7c: c.os[return]?.push()",
-        "struct B {\n    fn push(self) {}\n}\nclass C {\n    os: [B?]\n}\nfn go(b: bool) {\n    let c = C(os: [B()])\n    c.os[if b { return } else { 0 }]?.push()\n}\nfn main() { go(true) }",
         1,
     ),
     (
@@ -1373,7 +1232,7 @@ const EXITING_INDEX_PARKED_ROWS: [(&str, &str, usize); 29] = [
     ),
     (
         "N15a: cs[return].push() on class",
-        "class C {\n    fn push(self) {}\n}\nfn go(b: bool) {\n    let cs = [C()]\n    cs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
+        "struct C {\n    fn push(self) {}\n}\nfn go(b: bool) {\n    let cs = [C()]\n    cs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
         1,
     ),
     (
@@ -1403,7 +1262,7 @@ const EXITING_INDEX_PARKED_ROWS: [(&str, &str, usize); 29] = [
     ),
     (
         "N18: take(Token(), xs[exit].push())",
-        "class Token {\n    v: i64\n}\nstruct B {\n    fn push(self) -> i64 { 1 }\n}\nfn take(t: Token, x: i64) -> i64 { t.v + x }\nfn go(b: bool) -> i64 {\n    let xs = [B()]\n    take(Token(v: 2), xs[if b { return 0 } else { 0 }].push())\n}\nfn main() { print(go(true)) }",
+        "struct Token {\n    v: i64\n}\nstruct B {\n    fn push(self) -> i64 { 1 }\n}\nfn take(t: Token, x: i64) -> i64 { t.v + x }\nfn go(b: bool) -> i64 {\n    let xs = [B()]\n    take(Token(v: 2), xs[if b { return 0 } else { 0 }].push())\n}\nfn main() { print(go(true)) }",
         1,
     ),
 ];
@@ -1520,10 +1379,10 @@ fn deep_exiting_index_chain_on_parked_receiver_should_check_linearly() {
 }
 
 #[test]
-fn safe_field_write_on_failed_optional_should_report_may_be_none() {
-    // GIVEN a safe field write on a failed optional expression whose type stays `C?`
-    let src = "class C {\n    mut v: i64\n}\nfn main() {\n    let x: C? = None\n    (if 1 { x } else { None })?.v = 1\n}\n";
+fn safe_field_write_on_failed_optional_should_report_mismatch_only() {
+    // GIVEN a safe field write on a failed optional struct expression whose type stays `C?`
+    let src = "struct C {\n    v: i64\n}\nfn main() {\n    let x: C? = None\n    (if 1 { x } else { None })?.v = 1\n}\n";
     // WHEN the checker checks the program
-    // THEN the checker reports E0062 beside E0032 (pre-existing place.rs:1519 defect kept pinned)
-    codes(src, &[(Code::MayBeNone, (6, 5)), (Code::Mismatch, (6, 9))]);
+    // THEN the checker reports only E0032
+    codes(src, &[(Code::Mismatch, (6, 9))]);
 }

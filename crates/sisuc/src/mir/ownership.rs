@@ -108,6 +108,8 @@ impl Placer<'_> {
         match stmt {
             Statement::Assign { value, .. } => self.rvalue(value),
             Statement::Take { place, .. }
+            | Statement::MoveOut { place, .. }
+            | Statement::Pop { place, .. }
             | Statement::MakeUnique { place, .. }
             | Statement::Check(place) => self.place(place),
             Statement::Store { place, value } | Statement::Push { place, value, .. } => {
@@ -157,7 +159,6 @@ impl Placer<'_> {
             Rvalue::CopyStr(_) | Rvalue::ReadLine | Rvalue::Out { .. } => {}
             Rvalue::Call { args, .. }
             | Rvalue::DynCall { args, .. }
-            | Rvalue::New { args, .. }
             | Rvalue::Struct { args, .. }
             | Rvalue::Variant { args, .. }
             | Rvalue::ArrayLit(args)
@@ -183,8 +184,7 @@ impl Placer<'_> {
             | Rvalue::Concat { lhs, rhs }
             | Rvalue::Binary { lhs, rhs, .. }
             | Rvalue::Compare { lhs, rhs, .. }
-            | Rvalue::Equal { lhs, rhs, .. }
-            | Rvalue::Is { lhs, rhs } => {
+            | Rvalue::Equal { lhs, rhs, .. } => {
                 self.operand(lhs);
                 self.operand(rhs);
             }
@@ -206,7 +206,9 @@ impl Placer<'_> {
                     self.operand(rhs);
                 }
             }
-            Terminator::SwitchTag { place, .. } | Terminator::TestPresent { place, .. } => {
+            Terminator::SwitchTag { place, .. }
+            | Terminator::TestPresent { place, .. }
+            | Terminator::TestPresentChain { place, .. } => {
                 self.place(place);
             }
             Terminator::Goto(_)
@@ -288,6 +290,7 @@ impl Placer<'_> {
             name: None,
             ty,
             counted: true,
+            move_only: self.locals[local.0].move_only,
             scope: self.at.0,
             token: false,
         });

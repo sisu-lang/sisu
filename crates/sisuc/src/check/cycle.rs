@@ -328,11 +328,10 @@ impl Assocs {
 }
 
 struct Graph {
-    /// By declaration, its first node: the functions', then the classes', then the enums' and
+    /// By declaration, its first node: the functions', then the enums' and
     /// the structs'; then the number of parameter nodes.
     first: Vec<usize>,
     functions: usize,
-    classes: usize,
     /// The number of inline declarations: the enums, then the structs (`inline_of`).
     enums: usize,
     /// Where the structs start among the inline declarations: the number of enums.
@@ -347,8 +346,6 @@ struct Graph {
     /// The declaration of the generated `dbg` node of the first inline declaration; the others
     /// follow.
     dbg_first: usize,
-    /// The declaration of the generated `dbg` node of the first class; the others follow.
-    dbg_class_first: usize,
     /// The interface whose operators go to the generated `Display` nodes.
     display: tir::InterfaceId,
     /// By interface and inline declaration, whether a written conformance has it as its target,
@@ -380,7 +377,7 @@ impl Graph {
 
     /// Whether a parameter of the declaration `decl` has a second node: all but a hub's.
     fn has_second(&self, decl: usize) -> bool {
-        decl < self.functions + self.classes + self.enums || decl >= self.eq_first
+        decl < self.functions + self.enums || decl >= self.eq_first
     }
 
     /// The second node of parameter `i` of the declaration `decl`.
@@ -601,10 +598,9 @@ impl Graph {
     fn parts(&self, ty: Type) -> Vec<(Type, i64)> {
         let (inner, args, weight) = match ty.kind() {
             TypeKind::Array(inner) | TypeKind::Optional(inner) => (Some(inner), &[][..], 1),
-            TypeKind::Class(_, args)
-            | TypeKind::Struct(_, args)
-            | TypeKind::Enum(_, args)
-            | TypeKind::Any(_, args) => (None, args.get(), 1),
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
+                (None, args.get(), 1)
+            }
             TypeKind::Assoc(base, interface, args, k) => {
                 let place = self.assocs.first[interface.0] + k as usize;
                 let Some(growth) = self.assocs.growth_of(place, args) else {
@@ -835,11 +831,10 @@ impl Graph {
                     stack.push(inner);
                     continue;
                 }
-                TypeKind::Class(id, args) => (self.functions + id.0, args),
                 TypeKind::Enum(..) | TypeKind::Struct(..) => {
                     let (v, args) = inline_of(ty, self.structs_at)
                         .expect("an enum or a struct should be an inline declaration");
-                    (self.functions + self.classes + v, args)
+                    (self.functions + v, args)
                 }
                 TypeKind::Assoc(base, interface, args, k) => {
                     let place = self.assocs.first[interface.0] + k as usize;
@@ -953,12 +948,12 @@ impl Strands {
 fn named(
     stack: &mut Vec<Type>,
     seen: &mut FxHashSet<Type>,
-    (classes, enums, structs_at): (usize, usize, usize),
+    (enums, structs_at): (usize, usize),
     assocs: &Assocs,
     fields: impl Iterator<Item = Type>,
 ) -> (Vec<usize>, Vec<usize>) {
     let (mut names, mut changed) = (Vec::new(), Vec::new());
-    let declarations = classes + enums;
+    let declarations = enums;
     seen.clear();
     stack.extend(fields);
     while let Some(ty) = stack.pop() {
@@ -972,11 +967,10 @@ fn named(
                 stack.push(inner);
                 continue;
             }
-            TypeKind::Class(id, args) => (id.0, args),
             TypeKind::Enum(..) | TypeKind::Struct(..) => {
                 let (v, args) = inline_of(ty, structs_at)
                     .expect("an enum or a struct should be an inline declaration");
-                (classes + v, args)
+                (v, args)
             }
             TypeKind::Assoc(base, interface, args, k) => {
                 let place = assocs.first[interface.0] + k as usize;
@@ -1257,7 +1251,7 @@ impl Checker<'_> {
             #[cfg(test)]
             GROWTH_VISITS.set(GROWTH_VISITS.get() + 1);
             match ty.kind() {
-                TypeKind::Class(_, args) | TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => {
+                TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => {
                     let grows =
                         |a: &Type| a.has_param() && !matches!(a.kind(), TypeKind::Param(..));
                     if head.is_some_and(|head| holder_of(ty) == Some(head))
@@ -1334,15 +1328,11 @@ impl Checker<'_> {
     /// spellings of a generated call name the declaration that holds it.
     fn node_owner_name(&self, graph: &Graph, holder: usize) -> String {
         match holder.checked_sub(graph.functions) {
-            _ if holder >= graph.dbg_class_first => {
-                &self.classes[holder - graph.dbg_class_first].name
-            }
             _ if holder >= graph.dbg_first => self.inline_decl(holder - graph.dbg_first).0,
             _ if holder >= graph.display_first => self.inline_decl(holder - graph.display_first).0,
             _ if holder >= graph.eq_first => self.inline_decl(holder - graph.eq_first).0,
             None => return self.signatures[holder].name.clone(),
-            Some(c) if c < self.classes.len() => &self.classes[c].name,
-            Some(c) => self.inline_decl(c - self.classes.len()).0,
+            Some(c) => self.inline_decl(c).0,
         }
         .name
         .to_string()
@@ -1360,7 +1350,7 @@ impl Checker<'_> {
         let assocs = self.assocs(self.holds_assoc);
         let mut hubs = FxHashMap::default();
         let inline = self.inline_count();
-        let mut declarations = self.signatures.len() + self.classes.len() + inline;
+        let mut declarations = self.signatures.len() + inline;
         for (i, info) in self.interfaces.iter().enumerate() {
             for (m, requirement) in info.requirements.iter().enumerate() {
                 for j in 0..requirement.own.len() {
@@ -1376,16 +1366,13 @@ impl Checker<'_> {
         let eq_first = interface_hubs + self.interfaces.len();
         let display_first = eq_first + inline;
         let dbg_first = display_first + inline;
-        let dbg_class_first = dbg_first + inline;
         let inline_params = || (0..inline).map(|v| self.inline_decl(v).1.len());
         let counts = self.signatures.iter().map(|s| s.type_params.len());
-        let counts = counts.chain(self.classes.iter().map(|c| c.type_params.len()));
         let counts = counts.chain(inline_params());
         let counts = counts.chain(std::iter::repeat_n(1, hubs.len() + self.interfaces.len()));
         let counts = counts.chain(inline_params());
         let counts = counts.chain(inline_params());
         let counts = counts.chain(inline_params());
-        let counts = counts.chain(self.classes.iter().map(|c| c.type_params.len()));
         let counts = counts.chain(assocs.choices.iter().map(|c| c.depths.len()));
         let counts = counts.chain(assocs.hubs.iter().map(|_| 1));
         let counts = counts.chain(assocs.choices.iter().map(|_| 1));
@@ -1397,14 +1384,12 @@ impl Checker<'_> {
         let graph = Graph {
             first,
             functions: declared,
-            classes: self.classes.len(),
             enums: inline,
             structs_at: self.enums.len(),
             interface_hubs,
             eq_first,
             display_first,
             dbg_first,
-            dbg_class_first,
             display: self.lang.display,
             records: FxHashMap::default(),
             edges: Vec::new(),
@@ -1413,7 +1398,7 @@ impl Checker<'_> {
             walked: FxHashSet::default(),
             dbg_edges: FxHashSet::default(),
             assocs,
-            choices_first: dbg_class_first + self.classes.len(),
+            choices_first: dbg_first + inline,
         };
         (graph, hubs, interface_hubs)
     }
@@ -1423,8 +1408,8 @@ impl Checker<'_> {
     /// `declaration_edges` reads.
     fn declaration_frame(&self, assocs: Assocs) -> Graph {
         let inline = self.inline_count();
-        let counts = (self.classes.iter().map(|c| c.type_params.len()))
-            .chain((0..inline).map(|v| self.inline_decl(v).1.len()))
+        let counts = (0..inline)
+            .map(|v| self.inline_decl(v).1.len())
             .chain(assocs.choices.iter().map(|c| c.depths.len()))
             .chain(assocs.hubs.iter().map(|_| 1))
             .chain(assocs.choices.iter().map(|_| 1));
@@ -1432,18 +1417,16 @@ impl Checker<'_> {
         for n in counts {
             first.push(first[first.len() - 1] + n);
         }
-        let end = self.classes.len() + inline;
+        let end = inline;
         Graph {
             first,
             functions: 0,
-            classes: self.classes.len(),
             enums: inline,
             structs_at: self.enums.len(),
             interface_hubs: end,
             eq_first: end,
             display_first: end,
             dbg_first: end,
-            dbg_class_first: end,
             display: self.lang.display,
             records: FxHashMap::default(),
             edges: Vec::new(),
@@ -1876,42 +1859,15 @@ impl Checker<'_> {
                             .map(|(&a, _)| a),
                     );
                 }
-                TypeKind::Class(id, args) => {
-                    let target = graph.dbg_class_first + id.0;
-                    graph.args(
-                        holder,
-                        args.get(),
-                        target,
-                        site,
-                        site,
-                        Instance::Type(ty, None),
-                    );
-                }
                 _ => {}
             }
         }
     }
 
-    /// The edges of the generated `dbg` node of each class and each enum: what `dbg` shows of each
-    /// field or payload type, in terms of the parameters. A class shows each field as `print` does
-    /// (`Graph::operator`), at the field's type. An enum shows each payload type as `dbg_show`
-    /// reads it. An enum that grows gets its growth at the site of its own error, which a cycle
-    /// reports once.
+    /// The edges of the generated `dbg` node of each enum and struct: what `dbg` shows of each
+    /// payload or field type, in terms of the parameters. An enum that grows gets its growth at
+    /// the site of its own error, which a cycle reports once.
     fn dbg_edges(&self, graph: &mut Graph, shown: &[Vec<bool>]) {
-        for (c, info) in self.classes.iter().enumerate() {
-            let holder = graph.dbg_class_first + c;
-            for field in &info.fields {
-                if let Some(ty) = field.ty {
-                    graph.operator(
-                        holder,
-                        ty,
-                        self.lang.display,
-                        (field.ty_span, field.ty_span),
-                        None,
-                    );
-                }
-            }
-        }
         for v in 0..self.inline_count() {
             let holder = graph.dbg_first + v;
             for (ty, span, _) in self.inline_parts(v) {
@@ -1978,8 +1934,8 @@ impl Checker<'_> {
             Assocs::default()
         };
         let growable = self.growable_declarations(&assocs);
-        let counts: Vec<usize> = (self.classes.iter().map(|c| c.type_params.len()))
-            .chain((0..self.inline_count()).map(|v| self.inline_decl(v).1.len()))
+        let counts: Vec<usize> = (0..self.inline_count())
+            .map(|v| self.inline_decl(v).1.len())
             .collect();
         if !(counts.iter().zip(&growable)).any(|(&n, &on)| on && n > 0) {
             return vec![false; counts.len()];
@@ -2012,24 +1968,14 @@ impl Checker<'_> {
     /// read once, with its arguments.
     fn growable_declarations(&self, assocs: &Assocs) -> Vec<bool> {
         let (mut stack, mut seen) = (Vec::new(), FxHashSet::default());
-        let declared = (self.classes.len(), self.inline_count(), self.enums.len());
-        let nodes =
-            self.classes.len() + self.inline_count() + assocs.choices.len() + assocs.hubs.len();
+        let declared = (self.inline_count(), self.enums.len());
+        let nodes = self.inline_count() + assocs.choices.len() + assocs.hubs.len();
         let mut names: Vec<Vec<usize>> = Vec::with_capacity(nodes);
         let mut changed: Vec<Vec<usize>> = Vec::with_capacity(nodes);
         let mut read = |(named, passed): (Vec<usize>, Vec<usize>)| {
             names.push(named);
             changed.push(passed);
         };
-        for class in &self.classes {
-            read(named(
-                &mut stack,
-                &mut seen,
-                declared,
-                assocs,
-                class.fields.iter().filter_map(|f| f.ty),
-            ));
-        }
         for v in 0..self.inline_count() {
             let parts = self.inline_parts(v).filter_map(|(ty, ..)| ty);
             read(named(&mut stack, &mut seen, declared, assocs, parts));
@@ -2043,10 +1989,10 @@ impl Checker<'_> {
                 std::iter::once(choice.ty),
             ));
         }
-        let after = declared.0 + declared.1 + assocs.choices.len();
+        let after = declared.0 + assocs.choices.len();
         for hub in &assocs.hubs {
             let fed = (hub.choices.iter())
-                .map(|&c| declared.0 + declared.1 + c)
+                .map(|&c| declared.0 + c)
                 .chain(hub.hubs.iter().map(|&h| after + h));
             read((fed.collect(), Vec::new()));
         }
@@ -2060,7 +2006,7 @@ impl Checker<'_> {
                 growable[component[to]] = true;
             }
         }
-        (component.iter().take(declared.0 + declared.1))
+        (component.iter().take(declared.0))
             .map(|&k| growable[k])
             .collect()
     }
@@ -2072,23 +2018,13 @@ impl Checker<'_> {
     /// the declarations alone, so the marks of growing declarations use them with no function.
     fn declaration_edges(&self, graph: &mut Graph, unbuilt: &[bool]) {
         let declared = graph.functions;
-        for (c, class) in self.classes.iter().enumerate() {
-            if unbuilt[c] {
-                continue;
-            }
-            for field in &class.fields {
-                if let Some(ty) = field.ty {
-                    graph.types(declared + c, ty, field.ty_span, &field.inner);
-                }
-            }
-        }
-        for v in 0..self.inline_count() {
-            if unbuilt[self.classes.len() + v] {
+        for (v, &skip) in unbuilt.iter().enumerate().take(self.inline_count()) {
+            if skip {
                 continue;
             }
             for (ty, span, inner) in self.inline_parts(v) {
                 if let Some(ty) = ty {
-                    graph.types(declared + self.classes.len() + v, ty, span, inner);
+                    graph.types(declared + v, ty, span, inner);
                 }
             }
         }
@@ -2138,10 +2074,9 @@ impl Checker<'_> {
     /// Whether the type of a field of a class or a struct, or a payload of an enum, holds an
     /// associated type.
     pub(super) fn field_assoc(&self) -> bool {
-        let fields = (self.classes.iter()).flat_map(|c| c.fields.iter().filter_map(|f| f.ty));
-        let parts =
-            (0..self.inline_count()).flat_map(|v| self.inline_parts(v).filter_map(|(ty, ..)| ty));
-        fields.chain(parts).any(Type::has_assoc)
+        (0..self.inline_count())
+            .flat_map(|v| self.inline_parts(v).filter_map(|(ty, ..)| ty))
+            .any(Type::has_assoc)
     }
 
     /// The associated types of the interfaces: their growths and, with `choices`, the choices that
@@ -2415,10 +2350,7 @@ fn depths_and_assoc(ty: Type, count: usize) -> (Vec<Option<i64>>, Vec<AssocUse>)
                 *slot = (*slot).max(Some(depth));
             }
             TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push((inner, depth + 1)),
-            TypeKind::Class(_, args)
-            | TypeKind::Struct(_, args)
-            | TypeKind::Enum(_, args)
-            | TypeKind::Any(_, args) => {
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                 stack.extend(args.get().iter().map(|&a| (a, depth + 1)));
             }
             TypeKind::Assoc(..) => {
@@ -2631,14 +2563,14 @@ fn way_back(
 mod tests {
     use super::*;
     use crate::symbol::Symbol;
-    use crate::tir::ClassId;
+    use crate::tir::StructId;
 
     fn param(i: u32) -> Type {
         Type::intern(TypeKind::Param(Symbol::intern("T"), i))
     }
 
     fn pair(a: Type, b: Type) -> Type {
-        Type::intern(TypeKind::Class(ClassId(0), TypeArgs::intern(&[a, b])))
+        Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&[a, b])))
     }
 
     /// A function with `params` type parameters and a class `Pair<A, B>`.
@@ -2646,14 +2578,12 @@ mod tests {
         Graph {
             first: vec![0, params, params + 2],
             functions: 1,
-            classes: 1,
-            enums: 0,
+            enums: 1,
             structs_at: 0,
             interface_hubs: 2,
             eq_first: 2,
             display_first: 2,
             dbg_first: 2,
-            dbg_class_first: 2,
             display: tir::InterfaceId(usize::MAX),
             records: FxHashMap::default(),
             edges: Vec::new(),
@@ -2817,14 +2747,12 @@ mod tests {
         Graph {
             first: vec![0, 1, 2, 3, 4, 5, 6],
             functions: 1,
-            classes: 0,
             enums: 2,
             structs_at: 2,
             interface_hubs: 3,
             eq_first: 4,
             display_first: 6,
             dbg_first: 6,
-            dbg_class_first: 6,
             display: tir::InterfaceId(usize::MAX),
             records: FxHashMap::default(),
             edges: Vec::new(),

@@ -1,0 +1,59 @@
+// GIVEN `interface K { fn add(mut self); fn n(self) -> i64 }`, a struct `S` with a counted field, `let a: any K = S(count: 0, items: [1, 2])` and `let mut b = a`
+// WHEN `main` runs `b.add()`, and prints `a.n()` and `b.n()`
+// THEN it prints "0", "1", "2" and "3"
+// o2-indirect-calls: step 9
+interface K {
+    fn add(mut self)
+    fn n(self) -> i64
+    fn len(self) -> i64
+}
+
+struct S: K {
+    count: i64
+    items: [i64]
+    fn add(mut self) {
+        self.count += 1
+        self.items.push(self.count)
+    }
+    fn n(self) -> i64 {
+        self.count
+    }
+    fn len(self) -> i64 {
+        self.items.len()
+    }
+}
+
+struct Other: K {
+    count: i64
+    fn add(mut self) {
+        self.count += 10
+    }
+    fn n(self) -> i64 {
+        self.count
+    }
+    fn len(self) -> i64 {
+        0
+    }
+}
+
+fn step(a: any K, depth: i64) {
+    if depth > 0 {
+        step(a, depth - 1)
+    }
+    let mut b = a
+    b.add()
+    print(a.n()) // 0
+    print(b.n()) // 1
+    print(a.len()) // 2
+    print(b.len()) // 3
+}
+
+fn main() {
+    let line = read_line() ?? ""
+    let a: any K = if line != "no" {
+        S(count: 0, items: [1, 2])
+    } else {
+        Other(count: 0)
+    }
+    step(a, line.len())
+}

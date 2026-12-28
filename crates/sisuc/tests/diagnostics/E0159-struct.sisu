@@ -1,5 +1,8 @@
-class Q {
-    value: i64
+// GIVEN an equality or order operation on a type without `Eq`
+// WHEN `sisu check` runs on it
+// THEN it reports `E0159`
+struct Q {
+    d: any Display
 }
 
 struct W {

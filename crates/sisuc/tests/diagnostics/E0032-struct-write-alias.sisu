@@ -1,7 +1,6 @@
 // GIVEN `type Id = i64` and struct fields `n: Id`
 // WHEN a string goes into such a field through a failed base, a temporary and `?.`
 // THEN each E0032 names `Id`, next to the true error of the place
-// AND a place that spans two lines (31:11) gets no help that holds its text
 type Id = i64
 
 struct In {

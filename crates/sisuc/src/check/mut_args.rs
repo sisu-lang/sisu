@@ -9,7 +9,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use super::expr::{fits, local};
 use super::generic::mark;
-use super::place::{Chain, Change, CheckedPlace, Path, PathStep, Root, build, place_root};
+use super::place::{Chain, Change, CheckedPlace, Path, PathStep, build, place_root};
 use super::reports::Reported;
 use super::{Checked, Checker, Expectation, Poisoned, SelfType, block_expr, type_of};
 use crate::ast;
@@ -47,16 +47,20 @@ pub(super) fn marked(arg: &ast::Arg) -> bool {
 /// `MutSite`. Only a callee with a `mut` parameter, or a call with a `mut` argument, pays for
 /// a site: the others get nothing.
 pub(super) fn site_of(
-    muts: &[bool],
+    modes: &[ast::ParamMode],
     names: &[ast::Ident],
     args: &[ast::Arg],
 ) -> (Vec<bool>, Vec<ast::Ident>) {
-    let has_mut = muts.contains(&true);
+    let has_mut = modes.iter().any(|m| m.is_mut());
     if !has_mut && !args.iter().any(|arg| arg.mut_keyword.is_some()) {
         return (Vec::new(), Vec::new());
     }
     (
-        if has_mut { muts.to_vec() } else { Vec::new() },
+        if has_mut {
+            modes.iter().map(|m| m.is_mut()).collect()
+        } else {
+            Vec::new()
+        },
         names.to_vec(),
     )
 }
@@ -80,8 +84,12 @@ pub(super) struct MutPart {
     ty: Type,
     /// The place as written.
     span: Span,
+    /// Span of the argument including its `mut` keyword when written.
+    arg_span: Span,
     /// The name at the root of the place as written, when it is a name.
     root: Option<Symbol>,
+    /// True when this part is the receiver of a `?.` `mut self` call.
+    safe: bool,
 }
 
 /// The types of the place of a `mut` argument, for E0170.
@@ -188,16 +196,14 @@ pub(super) enum Callee<'a> {
     /// arguments carry a label when `labeled`.
     Construct {
         shown: &'a dyn fmt::Display,
-        class: bool,
         labeled: bool,
     },
 }
 
-/// The root of a `mut` place. `Temp` is a root that is no binding: a call's result.
+/// The root of a `mut` place.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum RootKey {
     Local(LocalId),
-    Temp,
 }
 
 /// One step of a `mut` place's path: a field, or an index. `Unknown` is an index that a call can
@@ -208,29 +214,25 @@ pub(super) enum Step {
     Literal(i128),
     /// A `let` local or a plain parameter, which no argument can change.
     Local(LocalId),
+    Some,
     Unknown,
 }
 
-// `twice` gives a `Temp` root and an `Unknown` step a fresh id and never looks them up, so these
-// stay reflexive. Each hash and each compare is one counted step.
+// `twice` gives an `Unknown` step a fresh id and never looks it up, so these stay reflexive. Each
+// hash and each compare is one counted step.
 impl Hash for RootKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
         tick();
-        match self {
-            RootKey::Local(id) => id.hash(state),
-            RootKey::Temp => state.write_u8(0),
-        }
+        let RootKey::Local(id) = self;
+        id.hash(state);
     }
 }
 
 impl PartialEq for RootKey {
     fn eq(&self, other: &Self) -> bool {
         tick();
-        match (self, other) {
-            (RootKey::Local(a), RootKey::Local(b)) => a == b,
-            (RootKey::Temp, RootKey::Temp) => true,
-            _ => false,
-        }
+        let (RootKey::Local(a), RootKey::Local(b)) = (self, other);
+        a == b
     }
 }
 
@@ -244,7 +246,7 @@ impl Hash for Step {
             Step::Field(index) => index.hash(state),
             Step::Literal(n) => n.hash(state),
             Step::Local(id) => id.hash(state),
-            Step::Unknown => {}
+            Step::Some | Step::Unknown => {}
         }
     }
 }
@@ -256,7 +258,7 @@ impl PartialEq for Step {
             (Step::Field(a), Step::Field(b)) => a == b,
             (Step::Literal(a), Step::Literal(b)) => a == b,
             (Step::Local(a), Step::Local(b)) => a == b,
-            (Step::Unknown, Step::Unknown) => true,
+            (Step::Some, Step::Some) | (Step::Unknown, Step::Unknown) => true,
             _ => false,
         }
     }
@@ -269,11 +271,6 @@ impl Eq for Step {}
 pub(super) struct MutPlaceKey {
     root: RootKey,
     steps: Vec<Step>,
-    /// The length of the longest proper prefix whose value is a class object: the root is
-    /// length 0, and -1 when no proper prefix is one. A place that holds another stops at a
-    /// class reference, so the key `a` holds the key `b` only when `a` is a proper prefix of `b`
-    /// and `a`'s length is greater than `b`'s `class`.
-    class: isize,
 }
 
 /// How two `mut` places relate.
@@ -308,10 +305,7 @@ pub(super) fn twice<K: Borrow<MutPlaceKey>>(keys: &[K]) -> Vec<(usize, usize, Ov
     let mut found = Vec::new();
     for (later, key) in keys.iter().enumerate() {
         let key = key.borrow();
-        let mut id = match key.root {
-            RootKey::Temp => fresh(),
-            root @ RootKey::Local(_) => *roots.entry(root).or_insert_with(&mut fresh),
-        };
+        let mut id = *roots.entry(key.root).or_insert_with(&mut fresh);
         let mut prefixes = vec![id];
         for &step in &key.steps {
             id = match step {
@@ -321,9 +315,7 @@ pub(super) fn twice<K: Borrow<MutPlaceKey>>(keys: &[K]) -> Vec<(usize, usize, Ov
             prefixes.push(id);
         }
         let length = key.steps.len();
-        // The prefixes that this key holds, and that a class reference does not cut off.
-        let holds = usize::try_from(key.class + 1).expect("a class boundary should be at least -1");
-        let inside = prefixes.get(holds..length).unwrap_or_default();
+        let inside = &prefixes[..length];
         let earlier = [
             whole.get(&id).map(|&i| (i, Overlap::Same)),
             held.get(&id).map(|&i| (i, Overlap::Inside)),
@@ -378,7 +370,7 @@ impl Checker<'_> {
     /// local as the cascade of the call's error.
     pub(super) fn stamp_marked(&mut self, args: &[ast::Arg]) {
         for arg in args.iter().filter(|arg| arg.mut_keyword.is_some()) {
-            self.body.mut_values.insert(arg.value.span);
+            self.body.memos.mut_values.insert(arg.value.span);
             self.stamp_push(&arg.value);
             self.copy_written(&arg.value, arg.value.span, false);
         }
@@ -388,9 +380,13 @@ impl Checker<'_> {
     /// is known. A value at a `mut` parameter gets the help of a place. A call that fails early
     /// checks its arguments as values, so this runs before the call tests the count and the types.
     /// `muts` can be shorter than `args`, when the count is wrong.
-    pub(super) fn stamp_mut_params(&mut self, args: &[ast::Arg], muts: &[bool]) {
-        for (arg, _) in args.iter().zip(muts).filter(|&(_, &mutable)| mutable) {
-            self.body.mut_values.insert(arg.value.span);
+    pub(super) fn stamp_mut_params(
+        args: &[ast::Arg],
+        modes: &[ast::ParamMode],
+        mut_values: &mut FxHashSet<Span>,
+    ) {
+        for (arg, _) in args.iter().zip(modes).filter(|&(_, m)| m.is_mut()) {
+            mut_values.insert(arg.value.span);
         }
     }
 
@@ -421,19 +417,24 @@ impl Checker<'_> {
         }
         if matches!(arg.kind, ast::ExprKind::SelfValue) {
             // Outside a method there is no `self` to pass: E0041 says so.
-            if self.body.self_type == SelfType::Absent {
+            if self.body.types.self_type == SelfType::Absent {
                 let (_, failed) = self.checked_alone(arg);
                 return Ok(CheckedPlace::failed(failed));
             }
             // A `mut self` is a place: its write goes back through slot 0.
-            if self.body.self_mut {
+            if self.body.state.self_mode.is_mut() {
                 return Ok(self.place(arg.span, arg, Change::MutArg));
             }
-            let class = matches!(
-                self.body.self_type.known().map(Type::kind),
-                Some(TypeKind::Class(..))
-            );
-            let take = (!class).then(|| self.self_take());
+            if self.body.state.self_mode.is_move() {
+                let declared = match self.body.state.owner {
+                    Some(super::unused_names::Owner::Func(func)) => self.signatures[func.0]
+                        .self_span
+                        .unwrap_or(self.signatures[func.0].span),
+                    _ => arg.span,
+                };
+                return Err((NotPlace::Immutable(Immutable::MoveSelf { declared }), None));
+            }
+            let take = self.self_take();
             return Err((NotPlace::SelfValue(take), None));
         }
         let root = place_root(arg);
@@ -470,7 +471,6 @@ impl Checker<'_> {
         if place.guard.is_some() {
             place.chain = Some(Chain {
                 name: self.chain_head(arg),
-                class_object: self.guards_class(&place),
             });
         }
         Ok(place)
@@ -524,30 +524,12 @@ impl Checker<'_> {
         }
     }
 
-    /// How many `?.` the place `e` goes through.
-    /// An index above a `?.` is E0062 before this runs, so the walk stops at the first index.
-    fn chain_steps(mut e: &ast::Expr) -> usize {
-        let mut steps = 0;
-        loop {
-            match &e.kind {
-                ast::ExprKind::Field { base, safe, .. } => {
-                    steps += usize::from(*safe);
-                    e = base;
-                }
-                _ => return steps,
-            }
-        }
-    }
-
-    /// The root binding, or the field, whose declaration E0169 names for the argument `e`.
-    fn refused_name(&self, mut e: &ast::Expr) -> String {
-        while let ast::ExprKind::Index { base, .. } = &e.kind {
-            e = base;
-        }
-        match &e.kind {
+    /// The root binding whose declaration E0166 or E0169 names for the argument `e`.
+    fn refused_name(&self, e: &ast::Expr) -> String {
+        let root = place_root(e);
+        match &root.kind {
             ast::ExprKind::Name(name) => name.to_string(),
-            ast::ExprKind::Field { name, .. } => name.name.to_string(),
-            _ => self.source.text(e.span).to_string(),
+            _ => self.source.text(root.span).to_string(),
         }
     }
 
@@ -666,17 +648,7 @@ impl Checker<'_> {
             let shown = self
                 .one_line(arg.span)
                 .then(|| self.source.text(arg.span).to_string());
-            // An unwrap of a struct gives a copy: only a class object makes its field a place.
-            let help = chain.name.as_ref().filter(|_| {
-                chain.class_object
-                    && shown.is_some()
-                    && Self::chain_steps(arg) == 1
-                    && matches!(label, ChainLabel::WriteType | ChainLabel::NoPlace { .. })
-            });
-            let help = help.map(|head| {
-                format!("unwrap `{head}` with `if let`, and pass the field of the unwrapped object")
-            });
-            ChainForm { shown, label, help }
+            ChainForm { shown, label }
         });
         self.mut_argument_type_diag(
             arg.span,
@@ -700,25 +672,30 @@ impl Checker<'_> {
         let path = place
             .path
             .expect("a place that a `mut` argument takes should have a path");
-        self.slot(&arg.value, (path, ty), parts)
+        let arg_span = arg
+            .mut_keyword
+            .map_or(arg.value.span, |kw| kw.to(arg.value.span));
+        self.slot(&arg.value, arg_span, (path, ty), parts)
     }
 
     /// The temp that stands for the receiver `receiver` of a call of the `mut self` method
     /// `method`, and the call's parts. `func` is the method when the call names one. The
-    /// receiver's place is `path` of type `ty`, and its part comes first.
+    /// receiver's place is `path` of type `ty`, and its part comes first. `safe` marks a `?.`
+    /// receiver.
     pub(super) fn receiver_slot(
         &mut self,
         receiver: &ast::Expr,
         (method, func): (Symbol, Option<tir::FuncId>),
         path: Path,
         ty: Type,
+        safe: bool,
     ) -> (tir::Expr, MutParts) {
         let mut parts = MutParts {
             receiver: Some(method),
             func,
             ..MutParts::default()
         };
-        let temp = self.slot(receiver, (path, ty), &mut parts);
+        let temp = self.slot_inner(receiver, receiver.span, (path, ty), &mut parts, safe);
         (temp, parts)
     }
 
@@ -727,8 +704,20 @@ impl Checker<'_> {
     fn slot(
         &mut self,
         value: &ast::Expr,
+        arg_span: Span,
         (path, ty): (Path, Type),
         parts: &mut MutParts,
+    ) -> tir::Expr {
+        self.slot_inner(value, arg_span, (path, ty), parts, false)
+    }
+
+    fn slot_inner(
+        &mut self,
+        value: &ast::Expr,
+        arg_span: Span,
+        (path, ty): (Path, Type),
+        parts: &mut MutParts,
+        safe: bool,
     ) -> tir::Expr {
         let key = self.mut_key(&path);
         let temp = self.fresh(ty);
@@ -743,7 +732,9 @@ impl Checker<'_> {
                 temp,
                 ty,
                 span,
+                arg_span,
                 root,
+                safe,
             },
             key,
         ));
@@ -780,6 +771,8 @@ impl Checker<'_> {
                 ),
                 Some(
                     super::generic::DeferredCheck::Bound(_)
+                    | super::generic::DeferredCheck::Copy(_)
+                    | super::generic::DeferredCheck::Display(_)
                     | super::generic::DeferredCheck::TiedArg(_)
                     | super::generic::DeferredCheck::BinaryOp(_),
                 )
@@ -841,6 +834,8 @@ impl Checker<'_> {
                 ),
                 Some(
                     super::generic::DeferredCheck::Bound(_)
+                    | super::generic::DeferredCheck::Copy(_)
+                    | super::generic::DeferredCheck::Display(_)
                     | super::generic::DeferredCheck::TiedArg(_)
                     | super::generic::DeferredCheck::BinaryOp(_),
                 )
@@ -1156,16 +1151,7 @@ impl Checker<'_> {
                     position: i + 1,
                     callee: name.to_string(),
                 },
-                Callee::Construct {
-                    shown, class: true, ..
-                } => NotMutForm::Class {
-                    shown: shown.to_string(),
-                },
-                Callee::Construct {
-                    shown,
-                    class: false,
-                    ..
-                } => NotMutForm::Variant {
+                Callee::Construct { shown, .. } => NotMutForm::Variant {
                     shown: shown.to_string(),
                 },
             };
@@ -1316,7 +1302,7 @@ impl Checker<'_> {
                     .as_ref()
                     .is_some_and(|kept| self.kept_fits(kept, related, want));
                 match cause {
-                    Immutable::Let { .. } | Immutable::Field { .. } if !fits => MissingFix::NoFix,
+                    Immutable::Let { .. } if !fits => MissingFix::NoFix,
                     Immutable::Let { .. } => {
                         let name = self.refused_name(&arg.value);
                         let shown = arg.value.span;
@@ -1327,9 +1313,6 @@ impl Checker<'_> {
                         };
                         MissingFix::Let { name, arg }
                     }
-                    Immutable::Field { .. } => MissingFix::Field {
-                        name: self.refused_name(&arg.value),
-                    },
                     _ => MissingFix::Copy,
                 }
             }
@@ -1403,62 +1386,24 @@ impl Checker<'_> {
 
     /// The key of the place `path`.
     fn mut_key(&self, path: &Path) -> MutPlaceKey {
-        let (root, mut steps, class) = match path.root {
-            Root::Local(id) => (RootKey::Local(id), Vec::new(), None),
-            Root::Field(index) => {
-                let base = (path.base.as_ref()).expect("a field root's base should be in its path");
-                let (root, mut steps, _) = self.read_key(base);
-                // The prefix before the field of a class object is that object.
-                let class = steps.len();
-                steps.push(Step::Field(index));
-                (root, steps, Some(class))
-            }
-        };
-        steps.extend(path.steps.iter().map(|step| match step {
-            PathStep::Field(index) => Step::Field(*index),
-            PathStep::Index(index) => self.index_step(index),
-        }));
-        let class = class.map_or(-1, |at| {
-            isize::try_from(at).expect("a path should fit in `isize`")
-        });
-        MutPlaceKey { root, steps, class }
-    }
-
-    /// The root and the steps of the read `e`, a chain of fields and indexes. Also the place of
-    /// its last step that is the field of a class object.
-    fn read_key(&self, mut e: &tir::Expr) -> (RootKey, Vec<Step>, Option<usize>) {
-        let mut steps = Vec::new();
-        // Counted from the end, as the steps are found.
-        let mut class = None;
-        let root = loop {
-            match &e.kind {
-                ExprKind::Field { base, index } => {
-                    class = class.or(Some(steps.len()));
-                    steps.push(Step::Field(*index));
-                    e = base;
-                }
-                ExprKind::StructField { base, index } => {
-                    steps.push(Step::Field(*index));
-                    e = base;
-                }
-                ExprKind::Index { base, index } => {
-                    steps.push(self.index_step(index));
-                    e = base;
-                }
-                ExprKind::Local(id) => break RootKey::Local(*id),
-                _ => break RootKey::Temp,
-            }
-        };
-        steps.reverse();
-        let class = class.map(|from_end| steps.len() - 1 - from_end);
-        (root, steps, class)
+        let root = RootKey::Local(path.root);
+        let steps = path
+            .steps
+            .iter()
+            .map(|step| match step {
+                PathStep::Field(index) => Step::Field(*index),
+                PathStep::Index(index) => self.index_step(index),
+                PathStep::Some => Step::Some,
+            })
+            .collect();
+        MutPlaceKey { root, steps }
     }
 
     /// The step of the index `e`: a literal, or a local that no argument can change.
     fn index_step(&self, e: &tir::Expr) -> Step {
         match &e.kind {
             ExprKind::Int(n) => Step::Literal(*n),
-            ExprKind::Local(id) if !self.body.locals[id.0].mutable => Step::Local(*id),
+            ExprKind::Local(id) if !self.body.state.locals[id.0].mutable => Step::Local(*id),
             _ => Step::Unknown,
         }
     }
@@ -1474,7 +1419,7 @@ impl Checker<'_> {
             | ExprKind::Char(_)
             | ExprKind::Str(_)
             | ExprKind::None => true,
-            ExprKind::Local(id) => !self.body.locals[id.0].mutable,
+            ExprKind::Local(id) => !self.body.state.locals[id.0].mutable,
             _ => false,
         };
         if fixed {
@@ -1489,54 +1434,24 @@ impl Checker<'_> {
         local(temp, ty, span)
     }
 
-    /// The base of a place, a chain of fields and indexes, from the root outwards. A root that is
-    /// no binding is hidden in a `let`, and so is each index. Each class object along the chain
-    /// that is no binding goes to `keep`. It is a fresh local with the read of the object. That
-    /// read starts at the local of the object before it. No object and no element is read yet.
-    /// The result is the base as the place reads it: the local of the last object, or the
-    /// binding.
-    ///
-    /// A binding in `rebound` is kept as well, when it holds a class object. `rebound` holds the
-    /// root of each `mut` argument of the call that starts at a binding. The store-back of such an
-    /// argument can rebind the binding, and the store-back of this place must still write to the
-    /// object that the copy-in read. Only a `mut` argument of the call itself can rebind a
-    /// binding of the caller while the call runs. A call with no such argument pays for no keep.
-    /// For `f(mut b.x, mut b)` the keep is not needed, because the store-back of `b.x` comes
-    /// first. It costs one retain and one release, and the output is the same.
-    fn bind_base(
+    /// Like `hide`, but also binds an immutable local when `hide_locals` is true.
+    /// A later `move` in the same call then cannot empty it before this index runs.
+    fn hide_index(
         &mut self,
         e: tir::Expr,
-        rebound: &FxHashSet<LocalId>,
         lets: &mut Vec<tir::Stmt>,
-        keep: &mut Vec<(LocalId, tir::Expr)>,
+        hide_locals: bool,
     ) -> tir::Expr {
-        if matches!(e.kind, ExprKind::Local(id) if !rebound.contains(&id)) {
-            return e;
+        if hide_locals && matches!(e.kind, ExprKind::Local(_)) {
+            let (ty, span) = (e.ty, e.span);
+            let temp = self.fresh(ty);
+            lets.push(tir::Stmt::Let {
+                local: temp,
+                init: e,
+            });
+            return local(temp, ty, span);
         }
-        let (ty, span) = (e.ty, e.span);
-        let e = match e.kind {
-            ExprKind::Field { base, index } => {
-                let base = Box::new(self.bind_base(*base, rebound, lets, keep));
-                tir::Expr::new(ExprKind::Field { base, index }, ty, span)
-            }
-            ExprKind::StructField { base, index } => {
-                let base = Box::new(self.bind_base(*base, rebound, lets, keep));
-                tir::Expr::new(ExprKind::StructField { base, index }, ty, span)
-            }
-            ExprKind::Index { base, index } => {
-                let base = Box::new(self.bind_base(*base, rebound, lets, keep));
-                let index = Box::new(self.hide(*index, lets));
-                tir::Expr::new(ExprKind::Index { base, index }, ty, span)
-            }
-            kind @ ExprKind::Local(_) => tir::Expr::new(kind, ty, span),
-            kind => return self.hide(tir::Expr::new(kind, ty, span), lets),
-        };
-        if !matches!(ty.kind(), TypeKind::Class(..)) {
-            return e;
-        }
-        let object = self.fresh(ty);
-        keep.push((object, e));
-        local(object, ty, span)
+        self.hide(e, lets)
     }
 
     /// The test that every index of `place` is in range now, or `None` for a place with no index.
@@ -1635,40 +1550,79 @@ impl Checker<'_> {
     /// The copy-in of a part keeps the class objects along its place, then reads the place from
     /// the last one. The store-back is `place = temp` on those objects, and only when every index
     /// of the place is in range then: a write to an element that is gone is lost.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one loop keeps argument order across lets, copy-ins, take marks, and store-backs"
+    )]
     pub(super) fn mut_call(&mut self, mut call: tir::Expr, parts: Vec<MutPart>) -> tir::Expr {
-        let (ty, span) = (call.ty, call.span);
+        let (call_ty, span) = (call.ty, call.span);
+        let safe_receiver = parts.first().is_some_and(|part| part.safe);
+        let result_ty = if safe_receiver {
+            super::as_optional(call_ty)
+        } else {
+            call_ty
+        };
         // The copy-in reads the place, and a result can carry that value out: `exchange` returns
         // it. So the call reads the root local. A call with no result keeps the rule that a
         // `mut` argument is a write (`stamp_marked`).
-        if ty != Type::UNIT {
+        let unit_dropped =
+            safe_receiver && call_ty == Type::UNIT && self.body.hints.flags.dropped == Some(span);
+        if result_ty != Type::UNIT && !unit_dropped {
             for name in parts.iter().filter_map(|part| part.root) {
                 if let Some(binding) = self.lookup(name) {
                     binding.read = true;
                 }
             }
         }
+        let is_move_self_call = matches!(&call.kind, ExprKind::Call { func, .. }
+            if self.signatures.get(func.0).is_some_and(|sig| sig.self_mode.is_move()));
         let (ExprKind::Call { args, .. } | ExprKind::InterfaceCall { args, .. }) = &mut call.kind
         else {
             unreachable!("a call with `mut` arguments should be a call of a function or a method")
         };
+        let mut pre_lets = Vec::new();
         let mut lets = Vec::new();
-        // The bindings that a store-back of this call can rebind: the roots of the `mut`
-        // arguments that start at a binding. A part with operands starts at an array local, which
-        // is no class object, so `bind_base` keeps nothing for it.
-        let rebound_roots: FxHashSet<LocalId> = parts
-            .iter()
-            .filter_map(|part| match part.path.root {
-                Root::Local(id) => Some(id),
-                Root::Field(_) => None,
-            })
-            .collect();
+        let mut safe_place: Option<tir::Place> = None;
+        let mut root_parts: FxHashMap<LocalId, Vec<usize>> = FxHashMap::default();
+        let mut root_order: Vec<LocalId> = Vec::new();
+        let mut root_ok: FxHashMap<LocalId, bool> = FxHashMap::default();
+        let mut root_has_some: FxHashSet<LocalId> = FxHashSet::default();
+        let mut move_only_parts: Vec<bool> = Vec::with_capacity(parts.len());
+        let last_move = {
+            let mut look = parts.iter().peekable();
+            let mut last = None;
+            for (i, arg) in args.iter().enumerate() {
+                let own = matches!(arg.kind, ExprKind::Local(id) if look.peek().is_some_and(|p| p.temp == id));
+                if let Some(part) = look.next_if(|_| own) {
+                    if part.path.has_move() {
+                        last = Some(i);
+                    }
+                } else if arg.has_move() {
+                    last = Some(i);
+                }
+            }
+            last
+        };
         let mut parts = parts.into_iter().peekable();
         let (mut muts, mut back) = (Vec::new(), Vec::new());
         let mut rebound = Vec::with_capacity(args.len());
-        for arg in std::mem::take(args) {
+        let mut saw_unhidden_move_only = false;
+        for (i, arg) in std::mem::take(args).into_iter().enumerate() {
             let own = matches!(arg.kind, ExprKind::Local(id) if parts.peek().is_some_and(|p| p.temp == id));
             let Some(part) = parts.next_if(|_| own) else {
-                rebound.push(self.hide(arg, &mut lets));
+                if super::stmt::is_move_only_place_read(self, &arg)
+                    || (is_move_self_call && i == 0 && super::stmt::is_place_read(self, &arg))
+                    || (last_move.is_some_and(|lm| i < lm)
+                        && super::stmt::is_place_read(self, &arg))
+                {
+                    saw_unhidden_move_only = true;
+                    rebound.push(arg);
+                } else if saw_unhidden_move_only {
+                    // Keep later non-mut args inline so they cannot run ahead of unhidden reads.
+                    rebound.push(arg);
+                } else {
+                    rebound.push(self.hide(arg, &mut lets));
+                }
                 continue;
             };
             let MutPart {
@@ -1676,20 +1630,69 @@ impl Checker<'_> {
                 temp,
                 ty: part_ty,
                 span: at,
+                arg_span,
+                safe,
                 ..
             } = part;
-            let field_root = matches!(path.root, Root::Field(_));
+            let local_root = Some(path.root);
+            let has_some = path.has_some();
+            let has_steps = !path.steps.is_empty();
             let (shape, operands) = path.split();
-            let mut operands = operands.into_iter();
-            let (mut bound, mut keep) = (Vec::new(), Vec::new());
-            if field_root {
-                let base = operands
-                    .next()
-                    .expect("a field root's base should be the first operand of its path");
-                bound.push(self.bind_base(base, &rebound_roots, &mut lets, &mut keep));
+            let mut bound = Vec::new();
+            let hide_locals = last_move.is_some_and(|lm| i <= lm);
+            if safe {
+                // Step 1 binds the receiver's own indexes before the first `?.` test.
+                for index in operands {
+                    bound.push(self.hide_index(index, &mut pre_lets, hide_locals));
+                }
+                let place = build(shape.path(bound));
+                let read = local(temp, part_ty, at);
+                safe_place = Some(place);
+                back.push(tir::Stmt::Expr(tir::Expr::new(
+                    ExprKind::Unit,
+                    Type::UNIT,
+                    at,
+                )));
+                let resolved_ty = self.table.resolve(part_ty);
+                let move_only = self.is_move_only(resolved_ty);
+                let candidate = has_steps
+                    && (move_only
+                        || resolved_ty.may_be_counted(&self.lowered_enums, &self.lowered_structs));
+                let idx = muts.len();
+                move_only_parts.push(move_only && has_steps);
+                if let Some(id) = local_root {
+                    let list = root_parts.entry(id).or_insert_with(|| {
+                        root_order.push(id);
+                        Vec::new()
+                    });
+                    list.push(idx);
+                    if has_some {
+                        root_has_some.insert(id);
+                    }
+                    let ok = root_ok.entry(id).or_insert(true);
+                    *ok &= candidate;
+                }
+                muts.push(tir::MutArg {
+                    setup: Vec::new(),
+                    temp,
+                    read,
+                    take: false,
+                    span: arg_span,
+                });
+                rebound.push(arg);
+                continue;
             }
+            if has_steps && last_move.is_some_and(|lm| i < lm) {
+                saw_unhidden_move_only = true;
+            }
+            let mut setup = Vec::new();
             for index in operands {
-                bound.push(self.hide(index, &mut lets));
+                let dst = if saw_unhidden_move_only {
+                    &mut setup
+                } else {
+                    &mut lets
+                };
+                bound.push(self.hide_index(index, dst, hide_locals));
             }
             let place = build(shape.path(bound));
             let read = self.read(place.clone(), at);
@@ -1697,6 +1700,8 @@ impl Checker<'_> {
             let store = tir::Stmt::Assign {
                 place,
                 value: local(temp, part_ty, at),
+                span: at,
+                cover: None,
             };
             back.push(match in_range {
                 None => store,
@@ -1715,32 +1720,199 @@ impl Checker<'_> {
                     tir::Stmt::Expr(tir::Expr::new(guarded, Type::UNIT, at))
                 }
             });
-            muts.push(tir::MutArg { keep, temp, read });
+            let resolved_ty = self.table.resolve(part_ty);
+            let move_only = self.is_move_only(resolved_ty);
+            let candidate = has_steps
+                && (move_only
+                    || resolved_ty.may_be_counted(&self.lowered_enums, &self.lowered_structs));
+            let idx = muts.len();
+            move_only_parts.push(move_only && has_steps);
+            if let Some(id) = local_root {
+                let list = root_parts.entry(id).or_insert_with(|| {
+                    root_order.push(id);
+                    Vec::new()
+                });
+                list.push(idx);
+                let ok = root_ok.entry(id).or_insert(true);
+                *ok &= candidate;
+            }
+            muts.push(tir::MutArg {
+                setup,
+                temp,
+                read,
+                take: false,
+                span: arg_span,
+            });
             rebound.push(arg);
         }
+        // Keep `apart_pairs` free of `Some` steps when a safe receiver shares a root with another
+        // `mut` argument.
+        for id in &root_has_some {
+            if root_parts[id].len() > 1 {
+                root_ok.insert(*id, false);
+            }
+        }
+        let apart = mark_taken_parts(
+            &mut muts,
+            &root_order,
+            &root_parts,
+            &root_ok,
+            &move_only_parts,
+        );
         *args = rebound;
         // An argument that can leave is in a hidden `let` now, so the call itself cannot leave.
+        let is_move_self = matches!(
+            call.kind,
+            ExprKind::Call { func, .. }
+                if self.signatures.get(func.0).is_some_and(|sig| sig.self_mode.is_move())
+        );
         call.refresh_exits();
+        if is_move_self {
+            call.mark_has_move();
+        }
         let back = tir::Block {
             stmts: back,
             value: None,
             ty: Type::UNIT,
         };
+        let (outer_lets, safe) = if let Some(place) = safe_place {
+            (
+                pre_lets,
+                Some(Box::new(tir::SafeReceiver {
+                    place,
+                    lets: tir::Block {
+                        stmts: lets,
+                        value: None,
+                        ty: Type::UNIT,
+                    },
+                    plain: None,
+                })),
+            )
+        } else {
+            (lets, None)
+        };
         let call = tir::Expr::new(
             ExprKind::MutCall {
                 call: Box::new(call),
                 muts,
-                back,
+                back: Box::new(back),
+                apart,
+                safe,
             },
-            ty,
+            result_ty,
             span,
         );
-        if lets.is_empty() {
+        if outer_lets.is_empty() {
             call
         } else {
-            block_expr(lets, Some(call), ty, span)
+            block_expr(outer_lets, Some(call), result_ty, span)
         }
     }
+}
+
+/// One bound step of a candidate `mut` place path, from the root outwards.
+enum BoundStep<'a> {
+    Field(usize),
+    Index(&'a tir::Expr),
+}
+
+/// Extracts the bound steps of `read` from a local root outwards.
+fn bound_steps(mut read: &tir::Expr) -> Vec<BoundStep<'_>> {
+    let mut steps = Vec::new();
+    loop {
+        if let ExprKind::StructField { base, index } = &read.kind {
+            steps.push(BoundStep::Field(*index));
+            read = base;
+        } else if let ExprKind::Index { base, index } = &read.kind {
+            steps.push(BoundStep::Index(index));
+            read = base;
+        } else {
+            break;
+        }
+    }
+    steps.reverse();
+    steps
+}
+
+/// Returns the index operand pairs needed to separate two bound paths on one root.
+/// Returns `None` when a field or differing integer literal keeps them apart.
+fn apart_pairs(lhs: &tir::Expr, rhs: &tir::Expr) -> Option<Vec<(tir::Expr, tir::Expr)>> {
+    tick();
+    let a_steps = bound_steps(lhs);
+    let b_steps = bound_steps(rhs);
+    let mut pairs = Vec::new();
+    for (sa, sb) in a_steps.iter().zip(&b_steps) {
+        match (sa, sb) {
+            (BoundStep::Field(fa), BoundStep::Field(fb)) => {
+                if fa != fb {
+                    return None;
+                }
+            }
+            (BoundStep::Index(ea), BoundStep::Index(eb)) => {
+                if let (ExprKind::Int(na), ExprKind::Int(nb)) = (&ea.kind, &eb.kind) {
+                    if na != nb {
+                        return None;
+                    }
+                } else if !matches!(
+                    (&ea.kind, &eb.kind),
+                    (ExprKind::Local(la), ExprKind::Local(lb)) if la == lb
+                ) {
+                    pairs.push(((*ea).clone(), (*eb).clone()));
+                }
+            }
+            _ => {
+                unreachable!("two paths from one root with equal prefixes should match step kinds")
+            }
+        }
+    }
+    (!pairs.is_empty()).then_some(pairs)
+}
+
+/// Marks every candidate root with 1 to 6 `mut` parts as taken.
+/// Returns the index-test entries for marked pairs on one root that no step keeps apart.
+fn mark_taken_parts(
+    muts: &mut [tir::MutArg],
+    root_order: &[LocalId],
+    root_parts: &FxHashMap<LocalId, Vec<usize>>,
+    root_ok: &FxHashMap<LocalId, bool>,
+    move_only_parts: &[bool],
+) -> Vec<tir::ApartTest> {
+    let mut apart = Vec::new();
+    for root in root_order {
+        let indices = &root_parts[root];
+        let ok = root_ok.get(root).copied().unwrap_or(false);
+        // shortcut: more than 6 mut arguments on one root let copyable ones copy in to cap the
+        // pair compare at 15 pairs; raise the limit when such calls are common.
+        let copyable_take = ok && indices.len() <= 6;
+        for &idx in indices {
+            if copyable_take || move_only_parts[idx] {
+                muts[idx].take = true;
+            }
+        }
+        if !copyable_take {
+            continue;
+        }
+        for (pos, &first) in indices.iter().enumerate() {
+            for &second in &indices[pos + 1..] {
+                if move_only_parts[first] || move_only_parts[second] {
+                    continue;
+                }
+                if let Some(pairs) = apart_pairs(&muts[first].read, &muts[second].read) {
+                    apart.push(tir::ApartTest {
+                        first,
+                        second,
+                        pairs,
+                    });
+                }
+            }
+        }
+    }
+    for (idx, m) in muts.iter_mut().enumerate() {
+        if move_only_parts[idx] {
+            m.take = true;
+        }
+    }
+    apart
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ interface Filler {
     fn fill(self, mut xs: [i64])
 }
 
-class Nines: Filler {
+struct Nines: Filler {
     fn fill(self, mut xs: [i64]) {
         xs[0] = 9
     }

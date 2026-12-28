@@ -27,7 +27,7 @@ interface Source {
     fn next(self) -> Item?
 }
 
-class Wrap<S> {
+struct Wrap<S> {
     value: S
 }
 

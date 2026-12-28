@@ -1,4 +1,4 @@
-class Node {
+struct Node {
     n: i64
     fn size(self) -> i64 { self.size() }
 }

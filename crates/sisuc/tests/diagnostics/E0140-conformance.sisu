@@ -2,7 +2,7 @@ interface Run {
     fn run(self)
 }
 
-class Box<T> {
+struct Box<T> {
     value: T
 }
 

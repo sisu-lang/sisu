@@ -3,13 +3,13 @@ interface Source {
     fn next(self) -> Item?
 }
 
-class Item {
+struct Item {
     id: i64
 }
 
-class Names: Source {
+struct Names: Source {
     type Item = Item
-    mut n: i64
+    n: i64
 
     fn next(self) -> Item? {
         None

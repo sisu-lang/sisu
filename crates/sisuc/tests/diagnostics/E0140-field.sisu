@@ -1,4 +1,4 @@
-class Link<T> {
+struct Link<T> {
     next: Link<Link<[T]>>?
 }
 

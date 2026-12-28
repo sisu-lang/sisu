@@ -17,5 +17,5 @@ interface Ord: Eq {
     fn less(self, other: Self) -> bool
 }
 
-// What only a class has: an identity that `is` compares.
-interface AnyObject {}
+// What marks a struct as move-only, and lets a generic parameter accept move-only types.
+interface NoCopy {}

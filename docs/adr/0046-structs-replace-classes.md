@@ -1,7 +1,7 @@
 # Structs replace classes, and the variable decides what can change
 
-Status: accepted, 2026-11-06. Not built. Until the removal merges, the ADRs
-that this one changes describe the compiler.
+Status: built, 2026-12-27. Classes, `is`, `weak`, and `AnyObject` are deleted.
+Structs replace classes across the compiler, tests, benchmarks, and docs.
 
 Sisu removes classes. A struct is the one kind of named data with fields, and
 one rule decides what can change: the variable.
@@ -162,7 +162,9 @@ programs were rejected.
 
 - **A write to a copy goes nowhere.** `let mut a = bank.accounts[i]` and then
   `a.balance += 100` does not change the bank. It compiles, and a warning can
-  catch only a copy that nothing reads.
+  catch only a copy that nothing reads. Part 7 migration found 6 writes to a
+  copy across `selfhost/`, `bench/`, `site/`, and the tests. `W0016` caught 1
+  and missed 5. The same migration found 4 index-only mutation loops.
 - **An old id can reach the wrong item.** The compiler cannot catch this. A
   checked `Arena<T>` can catch a stale id and an id from an unrelated arena at
   run time. It cannot catch an id from a copy of the same arena that has changed
@@ -186,9 +188,9 @@ programs were rejected.
   table. A `match` arm cannot write a payload in place, so an insert takes
   apart and builds each level of its path. A tree that needs the speed can be
   an array of nodes with indexes, but a wrong index reads the wrong node.
-- **The migration is large.** 634 tracked `.sisu` programs declare a class
-  (`git grep -lE '^\s*(pub\s+)?class\s+\w' -- '*.sisu'`). Some test sharing on
-  purpose and go. The compiler gets smaller only at the last step.
+- **The migration is complete.** Part 7 migrated the tracked `.sisu` programs
+  to structs. Part 8 deleted classes, `is`, `weak`, and `AnyObject` (no
+  `.sisu` file declares a class outside `E0083`'s test).
 
 The total saving of work is not established. In the second review, one model
 found less total work if this is decided before milestone 9, and the other
@@ -245,36 +247,35 @@ classes.
 
 ## Still open
 
-- A warning for a write to a copy that nothing reads, and how far it can
-  reach.
+- A warning for a write to a copy that nothing reads: built as
+  [W0016](../diagnostics/W0016.md).
 - The final form of the move-only mark, and how a generic function opts in to
-  a move-only type.
-- The form of a hand-over: a mark on the parameter, at the call or at both,
-  and whether a binding or a store moves the value. A worker must be able to
-  read a socket that it got by a move, so a binding that moves or a `mut` form
-  of a moved-in parameter must exist.
-- A `mut` argument of a move-only type where the places can overlap at run
-  time, through a map entry or a user `Indexable` type, and beside a place that
-  copies. The spike rejects the overlap. Also what a holder's drop block sees
-  when a call panics while its field is taken.
-- When a call copies or retains an argument that it borrows. ADR 0029 copies an
-  array element, and a move-only element has no copy. If that copy only goes, a
-  `set` in a later argument can free the borrowed value:
-  `f(s.rows[0], h(mut s[0]))`, and the same with `s.rows`. A binding has the
-  same case: `for x in s.rows { h(mut s[0]) }`. The first spec answers this
-  before the take is built. Until it does, the copy stays, and a move-only value
-  in this position is rejected.
-- How a closure or a `spawn` takes a move-only value. The milestone 9 design
-  has no closure that runs only once.
-- A move-only value in an `any`, in a `for` and in a slice, a field moved out
-  of its struct, and a generated `==` or `print`. The spike rejects each of
-  the first four.
+  a move-only type: built in [ADR 0057](0057-move-only-structs.md) (`NoCopy`).
+- The form of a hand-over: built in [ADR 0057](0057-move-only-structs.md)
+  (`move` on both sides, `move self` without a call-site mark, bare local in
+  tail or `return`).
+- A `mut` argument of a move-only type can overlap through a map entry or a
+  user `Indexable` type. That case is deferred until those places exist. Also
+  deferred: what a holder's drop block sees when a call panics while its field
+  is taken (drop blocks are not built yet).
+- When a call copies or retains an argument that it borrows. Read bindings
+  and held-read overlap checks answer the move-only case
+  ([ADR 0057](0057-move-only-structs.md)).
+- How a closure or a `spawn` takes a move-only value: deferred until closures
+  and tasks are built. The milestone 9 design has no closure that runs only
+  once.
+- A move-only value in a `for` and a field moved out of its struct are built
+  in [ADR 0057](0057-move-only-structs.md). Move-only types get no generated
+  `==` or `print`. Move-only values in `any` and slices stay rejected.
 - Whether a `?.` write and a `mut self` call through `?.` work in place on a
-  value (ADR 0037). ADR 0043 says that a `?.` path is not a `mut` place.
-- Whether an enum takes `mut self`. Today it cannot (E0018).
-- `Arena<T>`, if it comes: a write through its methods that cannot lose the
-  item, what a stale id gives under ADR 0040, and whether it is in the prelude
-  (ADR 0015) or a module of the standard library.
+  value (ADR 0037): built in part 5. `?.` writes and `mut self` calls work in
+  place on local roots; a `?.` path is still not a `mut` argument
+  ([E0170](../diagnostics/E0170.md)).
+- Whether an enum takes `mut self`: built in part 2 (`mut self` works on
+  structs and enums; [E0018](../diagnostics/E0018.md) is retired).
+- `Arena<T>`, if it comes: deferred until a program needs it. Open items for
+  that future spec are non-losing writes, stale ids under ADR 0040, and prelude
+  (ADR 0015) versus standard library placement.
 
 ## Considered options
 

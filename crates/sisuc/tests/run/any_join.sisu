@@ -12,19 +12,19 @@ interface J: I {
     fn w(self) -> i64
 }
 
-class C: I {
+struct C: I {
     fn v(self) -> i64 {
         42
     }
 }
 
-class D: I {
+struct D: I {
     fn v(self) -> i64 {
         7
     }
 }
 
-class K: J {
+struct K: J {
     fn v(self) -> i64 {
         5
     }

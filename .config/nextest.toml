@@ -191,10 +191,9 @@ setup = "build-runtime"
 # `support::run`, which builds twice and runs no ASan or Valgrind. The `memory_case_should_` and
 # `output_and_memory_tests_should_` tests call `support::memory`, which runs ASan three times and
 # Valgrind once. The two tests on invalid UTF-8 and on print buffers run Valgrind only, not ASan.
-# The `asan_runs_should_` test starts the test binary again with `ASAN_OPTIONS` set. The four
-# `selfhost_valgrind_` tests run the lexer in Sisu under Valgrind on two large inputs.
+# The four `selfhost_valgrind_` tests run the lexer in Sisu under Valgrind on two large inputs.
 [[profile.default.overrides]]
-filter = "binary(programs) & (test(allocation_counts) | test(_allocations_should_match_the_reference) | test(valgrind_run_should_report_a_leaked_cycle) | test(valgrind_runs_should_refuse_a_mimalloc_build_and_a_stripped_build) | test(read_line_should_return_long_lines_whole_across_buffer_refills) | test(bless_) | test(same_named_cases_should_not_share_an_executable_when_run_at_once) | test(invalid_utf8_should_become_the_replacement_character_in_input_and_arguments) | test(print_should_allocate_one_buffer_however_much_it_prints) | test(o2_calls_marker_) | test(o2_indirect_calls_marker_) | test(selfhost_valgrind_) | test(run_case_should_) | test(memory_case_should_) | test(output_and_memory_tests_should_) | test(asan_runs_should_))"
+filter = "binary(programs) & (test(allocation_counts) | test(_allocations_should_match_the_reference) | test(valgrind_runs_should_refuse_a_mimalloc_build_and_a_stripped_build) | test(read_line_should_return_long_lines_whole_across_buffer_refills) | test(bless_) | test(same_named_cases_should_not_share_an_executable_when_run_at_once) | test(invalid_utf8_should_become_the_replacement_character_in_input_and_arguments) | test(print_should_allocate_one_buffer_however_much_it_prints) | test(o2_calls_marker_) | test(o2_indirect_calls_marker_) | test(selfhost_valgrind_) | test(run_case_should_) | test(memory_case_should_) | test(output_and_memory_tests_should_))"
 priority = 100
 
 # A `memory::` case builds four times on Linux, and runs under ASan and under Valgrind, so these

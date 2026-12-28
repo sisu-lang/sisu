@@ -5,7 +5,7 @@ struct Box<U> {
     v: U
 }
 
-class CBox<U> {
+struct CBox<U> {
     v: U
 }
 

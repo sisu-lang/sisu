@@ -1,15 +1,10 @@
-error[E0185]: cannot call `@test` function `check_value`
- --> E0185.sisu:5:5
+error[E0185]: `f` cannot give up its value
+ --> E0185.sisu:4:5
   |
-5 |     check_value()
-  |     ^^^^^^^^^^^ test function
+4 |     f
+  |     ^ `f` is a plain parameter, so it only reads
   |
- ::: E0185.sisu:1:1
-  |
-1 | @test
-  | ----- defined as a test here
-  |
-  = help: move the shared logic into a normal helper function
+  = help: take it as `move f: File`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0185

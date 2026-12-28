@@ -1,6 +1,6 @@
 // Two chains of 300 000 objects through `[A]`. The assignment to the only local drops the first
 // chain. The program then ends with the second one, so both drops must free all their objects.
-class A {
+struct A {
     _next: [A]
 }
 

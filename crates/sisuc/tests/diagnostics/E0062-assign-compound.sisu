@@ -1,12 +1,13 @@
-class Node {
-    mut value: i64
+struct Node {
+    value: i64
     next: Node?
 }
 
-fn bump(n: Node) {
+fn bump(mut n: Node) {
     n.next.value += 1
 }
 
 fn main() {
-    bump(Node(value: 1, next: None))
+    let mut n = Node(value: 1, next: None)
+    bump(mut n)
 }

@@ -3,7 +3,7 @@
 // WHEN the program runs
 // THEN each loop gives the value of the `break` that ran, at the written type
 // AND Valgrind and `--rc-checks` find every object freed exactly once
-class Box<T> {
+struct Box<T> {
     item: T
 
     fn own<U>(self, a: U) -> U {
@@ -15,15 +15,15 @@ interface Nm {
     fn nm(self) -> string
 }
 
-class Cat: Nm {
+struct Cat: Nm {
     fn nm(self) -> string { "cat" }
 }
 
-class Dog: Nm {
+struct Dog: Nm {
     fn nm(self) -> string { "dog" }
 }
 
-class Holder {
+struct Holder {
     r: Result<u8, i64>
 }
 

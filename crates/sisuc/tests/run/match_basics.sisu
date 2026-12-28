@@ -1,6 +1,6 @@
-// `match`, `if let` and `while let` on enums and scalars: each arm's pattern is tested in place
-// against the owned scrutinee, the first that matches runs, and the arms' values join. Strings
-// are built at run time, so Valgrind and `--rc-checks` see each binding released once.
+// GIVEN enums, structs, and scalars with nested and guarded patterns
+// WHEN `match`, `if let`, and `while let` test each scrutinee in place
+// THEN the first matching arm runs and values join. Valgrind sees each binding freed once.
 
 // The tail is a boxed `L?`: `None` is a null box pointer, which a binding takes whole.
 enum L {
@@ -14,8 +14,8 @@ enum Expr {
     Mul(Expr, Expr)
 }
 
-class Counter {
-    mut count: i64
+struct Counter {
+    count: i64
 }
 
 enum State {
@@ -80,11 +80,17 @@ fn describe(s: State) -> string {
 }
 
 // `match` as a statement.
-fn bump(s: State) {
+fn bump(s: State) -> i64 {
     match s {
-        Idle => print("nothing to bump")
-        Running(c) => c.count += 1
-        Done(why) => print("done: {why}")
+        Idle => {
+            print("nothing to bump")
+            0
+        }
+        Running(c) => c.count + 1
+        Done(why) => {
+            print("done: {why}")
+            0
+        }
     }
 }
 
@@ -136,11 +142,10 @@ fn main() {
     print(describe(State.Idle))                                // idle
     print(describe(running))                                   // running 1
     print(describe(State.Done("fin" + "ished")))               // finished
-    bump(State.Idle)                                           // nothing to bump
-    bump(running)
-    print(c.count)                                             // 2
-    bump(State.Done("a" + "b"))                                // done: ab
-    print(count(running) ?? -1)                                // 2
+    let _ = bump(State.Idle)                                   // nothing to bump
+    print(bump(running))                                       // 2
+    let _ = bump(State.Done("a" + "b"))                        // done: ab
+    print(count(running) ?? -1)                                // 1
     print(count(State.Idle) ?? -1)                             // -1
     let list = List.Cons(1, List.Cons(2, List.Cons(3, List.Nil)))
     print(sum(list))                                           // 6

@@ -1,0 +1,36 @@
+// GIVEN a recursive move-only `Tree` struct built to depth 100000
+// WHEN `main` walks one tree by moving `n.left` out and drops another deep tree directly
+// THEN both finish iteratively with no stack overflow, leak, or memory error
+
+struct Tree: NoCopy {
+    v: i64
+    left: Tree?
+    right: Tree?
+}
+
+fn build(depth: i64) -> Tree {
+    let mut cur = Tree(v: 0, left: None, right: None)
+    for i in 1..depth {
+        cur = Tree(v: i, left: move cur, right: None)
+    }
+    cur
+}
+
+fn walk_sum(move root: Tree) -> i64 {
+    let mut cur: Tree? = move root
+    let mut count = 0
+    while let Some(n) = move cur {
+        if n.v >= 0 && n.right == None {
+            count += 1
+        }
+        cur = move n.left
+    }
+    count
+}
+
+fn main() {
+    let t1 = build(100000)
+    print(walk_sum(move t1)) // 100000
+    let _ = build(100000)
+    print(1) // 1
+}

@@ -46,9 +46,9 @@ fn main() {}
 - `timeout` is an optional integer in seconds, from `1` to `4294967295`. [E0178](../diagnostics/E0178.md)
 - `panic` is an optional non-empty, single-line printable string. The test passes when it panics (exit code 101) and the runtime panic message contains that text. [E0178](../diagnostics/E0178.md)
 - `skip` is an optional non-empty, single-line printable string that explains why the test does not run. [E0178](../diagnostics/E0178.md)
-- `main` cannot carry `@test`. [E0183](../diagnostics/E0183.md)
-- Type parameters, value parameters, and non-`unit` return types on `@test` are errors. [E0184](../diagnostics/E0184.md)
-- Calling a `@test` function directly is an error. [E0185](../diagnostics/E0185.md)
+- `main` cannot carry `@test`. [E0192](../diagnostics/E0192.md)
+- Type parameters, value parameters, and non-`unit` return types on `@test` are errors. [E0193](../diagnostics/E0193.md)
+- Calling a `@test` function directly is an error. [E0194](../diagnostics/E0194.md)
 - Only top-level functions take `@test`. Methods, types, constants, interfaces and `extend` blocks reject it. [E0180](../diagnostics/E0180.md)
 - `@test` functions and the helpers that they call stay live in `sisu check`, `sisu build` and `sisu verify`. [W0012](../diagnostics/W0012.md)
 - In `sisu check`, `sisu test` and `sisu verify`, a file with at least one `@test` needs no `main`. In `sisu build` and `sisu run`, `main` is still required. [E0028](../diagnostics/E0028.md)
@@ -82,8 +82,8 @@ sisu: panic at example.sisu:3:5: assertion failed: total == 42
 - `condition` has type `bool`. A `never` expression is an error. [E0043](../diagnostics/E0043.md)
 - The optional `message` has type `string`. It runs only when `condition` is `false`.
 - `assert` takes one or two positional arguments, with no label and no `mut`. [E0053](../diagnostics/E0053.md)
-- A 2-operand comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) evaluates each side once and prints `left:` and `right:` on failure. Strings and characters are quoted. Classes without a written `to_string` show their fields one level deep.
-- Non-comparison conditions, comparison chains (`a < b < c`) and `is` print only `assertion failed: ...`.
+- A 2-operand comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) on a copyable type evaluates each side once and prints `left:` and `right:` on failure. Strings and characters are quoted. Structs and enums show through `Display`.
+- Non-comparison conditions, comparison chains (`a < b < c`), and move-only comparisons print only `assertion failed: ...`.
 - `assert` cannot be shadowed at top level. Locals, parameters, fields and methods may use the name. [E0034](../diagnostics/E0034.md)
 - `assert` cannot run in a `const` initializer.
 - `assert` on an optional comparison, such as `assert(opt == None)`, emits no optional-print warning ([W0015](../diagnostics/W0015.md)).

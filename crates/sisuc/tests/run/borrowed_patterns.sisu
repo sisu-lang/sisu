@@ -1,13 +1,12 @@
-// A `match` or an `if let` on a borrowed place borrows its scrutinee and counts nothing.
-// One whose binding is returned, or that reads through a `mut` field or an element, copies.
+// GIVEN `match` and `if let` on borrowed and copied places
+// WHEN recursive checks, returns, and mutations run across arms
+// THEN borrowed forms stay zero-copy and copied forms keep their values alive.
 // `-O2` inlines every non-recursive callee into `main`; the markers check that the recursive
-// borrowed forms, `Node.check`'s `if let`s and `eval`'s `match`, still take values across calls,
-// and that `replaced`'s arm still calls `reset`, which frees the `o.e` the arm matched on.
+// borrowed forms, `Node.check`'s `if let`s and `eval`'s `match`, still take values across calls.
 // The plain build calls every function.
 // o2-calls: main Node.check 1
 // o2-calls: main eval 6
-// o2-calls: main reset 1
-class Node {
+struct Node {
     left: Node?
     right: Node?
 
@@ -71,23 +70,23 @@ fn first(e: Expr) -> Expr {
     }
 }
 
-class O {
-    mut e: Expr
+struct O {
+    e: Expr
 }
 
 // Recursive, with work after the call, so `-O2` keeps the call.
-fn reset(o: O, depth: i64) {
+fn reset(mut o: O, depth: i64) {
     if depth > 0 {
-        reset(o, depth - 1)
+        reset(mut o, depth - 1)
     }
     o.e = Expr.Num(depth)
 }
 
-// `reset` frees the old `o.e` while the arm still reads `a`: only the copy keeps `a` alive.
-fn replaced(o: O) -> i64 {
+// `reset` replaces `o.e` while the arm still reads `a`: only the copy keeps `a` alive.
+fn replaced(mut o: O) -> i64 {
     match o.e {
         Add(a, _b) => {
-            reset(o, 2)
+            reset(mut o, 2)
             eval(a)
         }
         _ => 0
@@ -116,7 +115,7 @@ fn f(e: Expr, c: bool) -> i64 {
     k
 }
 
-class T {
+struct T {
     l: T?
     v: i64
 }
@@ -139,7 +138,7 @@ fn g(t: T, c: bool) -> i64 {
     k
 }
 
-class W {
+struct W {
     s: string?
 }
 
@@ -181,7 +180,8 @@ fn main() {
     print(pick([1, 2])[1]) // 2
     print(pick(None).len()) // 0
     print(eval(first(tree(4, 0)))) // 28
-    print(replaced(O(e: tree(2, 0)))) // 4
+    let mut o = O(e: tree(2, 0))
+    print(replaced(mut o)) // 4
     print(f(tree(2, 0), true)) // 4
     print(f(tree(2, 0), false)) // 1
     let t = T(l: T(l: None, v: 5), v: 1)

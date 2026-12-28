@@ -1,12 +1,12 @@
-class C {
-    mut xs: [[i64]]
+struct C {
+    xs: [[i64]]
 }
 
 fn main() {
     let mut xs = [[1], [2], [3]]
     let mut s = "abcdef"
     let mut bs = [[true], [false]]
-    let c = C(xs: [[1], [2]])
+    let mut c = C(xs: [[1], [2]])
     xs[1..][0 // first
         + 1].push(4)
     xs[1..][0] = 1 + // value

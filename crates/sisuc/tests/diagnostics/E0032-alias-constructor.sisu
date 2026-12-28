@@ -1,8 +1,8 @@
-class Box<T> {
+struct Box<T> {
     value: T
 }
 
-class Bag<T> {
+struct Bag<T> {
     items: [T]
 }
 

@@ -65,15 +65,15 @@ struct Outer {
     xs: [Inner]
 }
 
-class C {
+struct C {
     xs: [B]
 }
 
-class OptC {
+struct OptC {
     os: [B?]
 }
 
-class CItem: Pusher {
+struct CItem: Pusher {
     v: i64
     fn push(self) -> i64 { self.v }
 }
@@ -87,8 +87,13 @@ enum EItem {
     }
 }
 
-class Token {
+struct Token {
     v: i64
+    _xs: [i64]
+}
+
+fn make_token(v: i64) -> Token {
+    Token(v: v, _xs: [v])
 }
 
 fn make_s(v: i64) -> S {
@@ -250,7 +255,7 @@ fn n17(b1: bool, b2: bool) -> i64 {
 
 fn n18(b: bool) -> i64 {
     let xs = [B(v: 25)]
-    take_token(Token(v: 10), xs[if b { return -128 } else { 0 }].push())
+    take_token(make_token(10), xs[if b { return -128 } else { 0 }].push())
 }
 
 fn u1_array_push(b: bool) -> i64 {

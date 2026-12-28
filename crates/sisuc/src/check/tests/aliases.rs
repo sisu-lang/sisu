@@ -8,7 +8,7 @@ use crate::check::alias;
 use crate::types;
 
 /// A class of two fields over two type parameters, before the aliases a row tests.
-const PAIR: &str = "class Pair<A, B> {\n    first: A\n    second: B\n}\n";
+const PAIR: &str = "struct Pair<A, B> {\n    first: A\n    second: B\n}\n";
 
 /// The chain `type D1<T> = Pair<T, T>` to `type Dn<U> = Pair<D(n-1)<U>, D(n-1)<U>>`: each alias
 /// names a parameter of its own, and its tree has 2^n leaves, though it has n distinct types.
@@ -52,11 +52,11 @@ fn aliases_should_check_clean_where_they_name_a_type() {
     for (row, src) in [
         (
             "an alias passed where its type is wanted, and back",
-            "type Grid = [[char?]]\nclass Board {\n    cells: Grid\n}\nfn width(g: Grid) -> i64 { g.len() }\nfn same(g: [[char?]]) -> Grid { g }\nfn pass(g: [[char?]]) -> i64 { width(g) }\nfn elements(gs: [Grid]) -> [[char?]] { gs[0] }\nfn make(rows: [[char?]]) -> Board { Board(cells: rows) }\nfn main() {}",
+            "type Grid = [[char?]]\nstruct Board {\n    cells: Grid\n}\nfn width(g: Grid) -> i64 { g.len() }\nfn same(g: [[char?]]) -> Grid { g }\nfn pass(g: [[char?]]) -> i64 { width(g) }\nfn elements(gs: [Grid]) -> [[char?]] { gs[0] }\nfn make(rows: [[char?]]) -> Board { Board(cells: rows) }\nfn main() {}",
         ),
         (
             "an alias inside a type argument",
-            "type Grid = [[char?]]\nclass Stack<T> {\n    items: [T]\n}\nfn take(s: Stack<[[char?]]>) -> i64 { s.items.len() }\nfn give(s: Stack<Grid>) -> i64 { take(s) }\nfn back(s: Stack<[[char?]]>) -> Stack<Grid> { s }\nfn main() {}",
+            "type Grid = [[char?]]\nstruct Stack<T> {\n    items: [T]\n}\nfn take(s: Stack<[[char?]]>) -> i64 { s.items.len() }\nfn give(s: Stack<Grid>) -> i64 { take(s) }\nfn back(s: Stack<[[char?]]>) -> Stack<Grid> { s }\nfn main() {}",
         ),
         (
             "an alias with a parameter",
@@ -68,11 +68,11 @@ fn aliases_should_check_clean_where_they_name_a_type() {
         ),
         (
             "an alias of a class, whose methods the alias extends",
-            "class Point {\n    x: f64\n    y: f64\n}\ntype P = Point\nextend P {\n    fn norm(self) -> f64 { self.x + self.y }\n}\nfn main() {\n    let p = Point(x: 1.0, y: 2.0)\n    print(p.norm())\n}",
+            "struct Point {\n    x: f64\n    y: f64\n}\ntype P = Point\nextend P {\n    fn norm(self) -> f64 { self.x + self.y }\n}\nfn main() {\n    let p = Point(x: 1.0, y: 2.0)\n    print(p.norm())\n}",
         ),
         (
             "a class that holds the alias that names it in an array",
-            "type Grid = [Node]\nclass Node {\n    next: Grid?\n}\nfn main() {}",
+            "type Grid = [Node]\nstruct Node {\n    next: Grid?\n}\nfn main() {}",
         ),
         (
             "a parameter that the body does not use",
@@ -104,7 +104,7 @@ fn aliases_should_check_clean_where_they_name_a_type() {
         ),
         (
             "a generic call whose argument constructs through an alias that leaves a parameter open",
-            "class Box<T> {\n    v: i64\n}\ntype BB<T> = Box<T>\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let a: Box<string> = id(BB(v: 1))\n    print(a.v)\n}",
+            "struct Box<T> {\n    v: i64\n}\ntype BB<T> = Box<T>\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let a: Box<string> = id(BB(v: 1))\n    print(a.v)\n}",
         ),
         (
             "Some of an alias that is an optional over its parameter, where an optional of an optional is expected",
@@ -173,7 +173,7 @@ fn a_cycle_of_seven_aliases_should_show_every_label() {
 /// is `A0` and `A1`. With `own`, `A0` also writes itself, as `Pair<A1, A0>`.
 fn overlapping(n: usize, own: bool) -> String {
     let mut src = format!(
-        "class Pair<X, Y> {{}}\ntype A0 = Pair<A1, {}>\n",
+        "struct Pair<X, Y> {{}}\ntype A0 = Pair<A1, {}>\n",
         if own { "A0" } else { "A1" }
     );
     for k in 1..n {
@@ -186,7 +186,7 @@ fn overlapping(n: usize, own: bool) -> String {
 /// `type A0 = Pair<A1, A2>`, `type A1 = A0` and a long ring `A2` to `An` back to `A0`: the first
 /// cycle that a walk finds by going deep is the long one, and the shortest is `A0` and `A1`.
 fn long_first(n: usize) -> String {
-    let mut src = "class Pair<X, Y> {}\ntype A0 = Pair<A1, A2>\ntype A1 = A0\n".to_string();
+    let mut src = "struct Pair<X, Y> {}\ntype A0 = Pair<A1, A2>\ntype A1 = A0\n".to_string();
     for k in 2..n {
         writeln!(src, "type A{k} = Pair<A{}, A{}>", k + 1, k + 1)
             .expect("writing to a string should not fail");
@@ -344,7 +344,7 @@ fn an_alias_qualifier_that_is_error_should_add_no_error_in_a_pattern() {
 #[test]
 fn an_alias_qualifier_that_is_error_should_add_no_error_at_a_class_position() {
     codes(
-        "class C {\n    x: i64\n}\ntype OA<T> = Missing<T>\nfn h(o: C?) {\n    match o {\n        \
+        "struct C {\n    x: i64\n}\ntype OA<T> = Missing<T>\nfn h(o: C?) {\n    match o {\n        \
          OA.Some(n) => {}\n        _ => {}\n    }\n}\nfn main() {}",
         &[(Code::UnknownType, (4, 14))],
     );
@@ -410,7 +410,7 @@ fn an_alias_cycle_should_be_reported_once_at_the_first_alias() {
         ),
         (
             "twice in one body, which closes the same cycle again",
-            "class Pair<A, B> {\n    a: A\n    b: B\n}\ntype A = Pair<A, A>\nfn main() {}",
+            "struct Pair<A, B> {\n    a: A\n    b: B\n}\ntype A = Pair<A, A>\nfn main() {}",
             (5, 6),
             vec![(5, 15)],
         ),
@@ -434,7 +434,7 @@ fn a_cyclic_alias_should_report_nothing_for_its_uses() {
     for (row, src) in [
         (
             "uses in three signatures",
-            "type A = [A]\nfn f(x: A) {}\nfn g(x: A) -> A { x }\nclass C {\n    a: A\n}\nfn main() {}",
+            "type A = [A]\nfn f(x: A) {}\nfn g(x: A) -> A { x }\nstruct C {\n    a: A\n}\nfn main() {}",
         ),
         (
             "an alias that uses the cycle",
@@ -478,12 +478,12 @@ fn an_alias_should_report_what_a_signature_names_wrongly() {
     for (row, src, expected) in [
         (
             "a class and an alias of one name, alias first",
-            "type Grid = [i64]\nclass Grid {}\nfn main() {}",
-            vec![(Code::DefinedTwice, (2, 7))],
+            "type Grid = [i64]\nstruct Grid {}\nfn main() {}",
+            vec![(Code::DefinedTwice, (2, 8))],
         ),
         (
             "a class and an alias of one name, class first",
-            "class Grid {}\ntype Grid = [i64]\nfn main() {}",
+            "struct Grid {}\ntype Grid = [i64]\nfn main() {}",
             vec![(Code::DefinedTwice, (2, 6))],
         ),
         (
@@ -574,7 +574,7 @@ fn an_alias_that_builds_too_many_types_should_report_the_written_type() {
 /// A bound that names a parameter of an alias is checked at each use, on the type the use names.
 #[test]
 fn a_bound_in_an_alias_body_should_be_checked_at_each_use() {
-    const HEAP: &str = "class Heap<T: Ord> {\n    items: [T]\n}\n";
+    const HEAP: &str = "struct Heap<T: Ord> {\n    items: [T]\n}\n";
     let pair = format!("{PAIR}{HEAP}");
     for (row, src, expected) in [
         (
@@ -613,22 +613,22 @@ fn a_bound_in_an_alias_body_should_be_checked_at_each_use() {
         ),
         (
             "a constructor of an alias that fails its bound, whose value is Error",
-            "class Box<T: Ord> {\n    v: T\n}\ntype BX<T> = Box<T>\nfn main() {\n    let c: i64 = BX(v: true)\n}".to_string(),
+            "struct Box<T: Ord> {\n    v: T\n}\ntype BX<T> = Box<T>\nfn main() {\n    let c: i64 = BX(v: true)\n}".to_string(),
             vec![(Code::NotConform, (6, 18))],
         ),
         (
             "a constructor of an alias whose body takes an associated type of an argument that does not conform",
-            "interface Has {\n    type Item\n}\nclass Bad {}\nclass Box<A, B> {\n    a: A\n}\ntype Alias<T> = Box<T, T.Item>\nfn main() {\n    let _v = Alias(a: Bad())\n}".to_string(),
+            "interface Has {\n    type Item\n}\nstruct Bad {}\nstruct Box<A, B> {\n    a: A\n}\ntype Alias<T> = Box<T, T.Item>\nfn main() {\n    let _v = Alias(a: Bad())\n}".to_string(),
             vec![(Code::NotConform, (10, 14))],
         ),
         (
             "a variant of an alias whose body takes an associated type of an argument that does not conform",
-            "interface Has {\n    type Item\n}\nclass Bad {}\nenum Two<A, B> {\n    V(A)\n    W(B)\n}\ntype Alias<T> = Two<T, T.Item>\nfn main() {\n    let _v = Alias.V(Bad())\n}".to_string(),
+            "interface Has {\n    type Item\n}\nstruct Bad {}\nenum Two<A, B> {\n    V(A)\n    W(B)\n}\ntype Alias<T> = Two<T, T.Item>\nfn main() {\n    let _v = Alias.V(Bad())\n}".to_string(),
             vec![(Code::NotConform, (11, 14))],
         ),
         (
             "a class of two parameters, whose second one is bounded",
-            "class Two<A, B: Ord> {\n    a: A\n    b: B\n}\ntype T2<X> = Two<i64, X>\nfn f(x: T2<bool>) {}\nfn main() {}".to_string(),
+            "struct Two<A, B: Ord> {\n    a: A\n    b: B\n}\ntype T2<X> = Two<i64, X>\nfn f(x: T2<bool>) {}\nfn main() {}".to_string(),
             vec![(Code::NotConform, (6, 9))],
         ),
         (
@@ -645,7 +645,7 @@ fn a_bound_in_an_alias_body_should_be_checked_at_each_use() {
 /// that its argument conforms to it, then gives the type that the conformance chose.
 #[test]
 fn an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it() {
-    const ITER: &str = "interface Iter {\n    type Item\n    fn first(self) -> Item\n}\nclass Ints: Iter {\n    type Item = i64\n    n: i64\n    fn first(self) -> Item { self.n }\n}\n";
+    const ITER: &str = "interface Iter {\n    type Item\n    fn first(self) -> Item\n}\nstruct Ints: Iter {\n    type Item = i64\n    n: i64\n    fn first(self) -> Item { self.n }\n}\n";
     const OTHER: &str = "interface Keyed {\n    type Item\n}\n";
     for (row, src, expected) in [
         (
@@ -709,10 +709,10 @@ fn an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_d
 /// as the type it names does.
 #[test]
 fn an_alias_should_stand_for_its_type_in_every_value_position() {
-    const POINT: &str = "class Point {\n    x: f64\n    y: f64\n}\n";
+    const POINT: &str = "struct Point {\n    x: f64\n    y: f64\n}\n";
     const EXPR: &str = "enum Expr {\n    Num(i64)\n    Neg(Expr)\n    Nil\n}\n";
-    const BOX: &str = "class Box<T> {\n    value: T\n}\n";
-    const HEAP: &str = "class Heap<T: Ord> {\n    item: T\n}\n";
+    const BOX: &str = "struct Box<T> {\n    value: T\n}\n";
+    const HEAP: &str = "struct Heap<T: Ord> {\n    item: T\n}\n";
     with_prelude();
     for (row, src) in [
         (
@@ -741,7 +741,7 @@ fn an_alias_should_stand_for_its_type_in_every_value_position() {
         ),
         (
             "an alias of a generic class, whose constructor waits for the context of a call",
-            "class Holder<T> {\n    items: [T]\n}\ntype HA<T> = Holder<T>\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let h: Holder<i64> = id(HA(items: []))\n    print(h.items.len())\n}".to_string(),
+            "struct Holder<T> {\n    items: [T]\n}\ntype HA<T> = Holder<T>\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let h: Holder<i64> = id(HA(items: []))\n    print(h.items.len())\n}".to_string(),
         ),
         (
             "an alias of a generic class with a fixed argument",
@@ -749,7 +749,7 @@ fn an_alias_should_stand_for_its_type_in_every_value_position() {
         ),
         (
             "an alias that changes the order of the arguments",
-            "class Pair<A, B> {\n    a: A\n    b: B\n}\ntype Swap<A, B> = Pair<B, A>\nfn main() {\n    let p: Pair<string, i64> = Swap<i64, string>(a: \"x\", b: 1)\n    let q: Pair<string, i64> = Swap(a: \"y\", b: 2)\n    print(p.a + q.a)\n}".to_string(),
+            "struct Pair<A, B> {\n    a: A\n    b: B\n}\ntype Swap<A, B> = Pair<B, A>\nfn main() {\n    let p: Pair<string, i64> = Swap<i64, string>(a: \"x\", b: 1)\n    let q: Pair<string, i64> = Swap(a: \"y\", b: 2)\n    print(p.a + q.a)\n}".to_string(),
         ),
         (
             "variants of an alias of a generic enum",
@@ -801,7 +801,7 @@ fn a_chain_of_aliases_should_share_the_work_of_its_substitutions() {
 /// arguments that the alias fixes.
 #[test]
 fn an_alias_should_report_what_a_value_position_names_wrongly() {
-    const BOX: &str = "class Box<T> {\n    value: T\n}\n";
+    const BOX: &str = "struct Box<T> {\n    value: T\n}\n";
     with_prelude();
     for (row, src, expected) in [
         (
@@ -831,12 +831,12 @@ fn an_alias_should_report_what_a_value_position_names_wrongly() {
         ),
         (
             "a field that the alias names by the class's parameter",
-            "class Box<T> {\n    value: [T]\n}\ntype B2<T> = Box<T>\nfn main() {\n    let b = B2(value: \"x\")\n}".to_string(),
+            "struct Box<T> {\n    value: [T]\n}\ntype B2<T> = Box<T>\nfn main() {\n    let b = B2(value: \"x\")\n}".to_string(),
             vec![(Code::Mismatch, (6, 23))],
         ),
         (
             "a bound that the type an alias builds fails",
-            "class Heap<T: Ord> {\n    item: T\n}\ntype H<T> = Heap<T>\nfn main() {\n    let h = H(item: true)\n}".to_string(),
+            "struct Heap<T: Ord> {\n    item: T\n}\ntype H<T> = Heap<T>\nfn main() {\n    let h = H(item: true)\n}".to_string(),
             vec![(Code::NotConform, (6, 13))],
         ),
     ] {
@@ -928,11 +928,6 @@ fn a_value_position_should_check_the_type_that_its_alias_names() {
             vec![(Code::CannotInfer, (4, 13)), (Code::CannotInfer, (5, 13))],
         ),
         (
-            "an empty optional through an alias is no object for `is`",
-            fixture!("E0045-alias-none"),
-            vec![(Code::IsTestsNone, (9, 11)), (Code::IsTestsNone, (10, 11))],
-        ),
-        (
             "a constant that reads a member of a value is not known",
             "const X: f64 = (1.0).pi\nfn main() {}",
             vec![(Code::ConstantNotKnown, (1, 16))],
@@ -1018,7 +1013,7 @@ fn a_value_position_should_report_each_mistake_of_its_alias_once() {
 /// constant.
 #[test]
 fn an_alias_should_stand_for_its_type_where_a_comparison_or_a_constant_reads_it() {
-    const BOX: &str = "class Box<U> {\n    value: U?\n}\n";
+    const BOX: &str = "struct Box<U> {\n    value: U?\n}\n";
     with_prelude();
     for (row, src) in [
         (
@@ -1027,7 +1022,7 @@ fn an_alias_should_stand_for_its_type_where_a_comparison_or_a_constant_reads_it(
         ),
         (
             "an optional alias and a generic one as the argument of a generic call",
-            "class Pair<A, B> {\n    first: A\n    second: B\n}\nenum Tree<T> {\n    Leaf\n    Node(T)\n}\ntype M<T> = [T]?\ntype TG<T> = Tree<T>\ntype PG<T> = Pair<T, T>\nfn id<T>(x: T) -> T {\n    x\n}\nfn main() {\n    let a = id(M.Some([1]))\n    let b = id(TG.Node(1))\n    let c = id(PG(first: 1, second: 2))\n    let d: Tree<i64> = id(TG.Leaf)\n    let e: [i64]? = id(M.None)\n    print(a == None)\n    print(c.first)\n    print(e == None)\n    print(b == d)\n}".to_string(),
+            "struct Pair<A, B> {\n    first: A\n    second: B\n}\nenum Tree<T> {\n    Leaf\n    Node(T)\n}\ntype M<T> = [T]?\ntype TG<T> = Tree<T>\ntype PG<T> = Pair<T, T>\nfn id<T>(x: T) -> T {\n    x\n}\nfn main() {\n    let a = id(M.Some([1]))\n    let b = id(TG.Node(1))\n    let c = id(PG(first: 1, second: 2))\n    let d: Tree<i64> = id(TG.Leaf)\n    let e: [i64]? = id(M.None)\n    print(a == None)\n    print(c.first)\n    print(e == None)\n    print(b == d)\n}".to_string(),
         ),
         (
             "constants and qualifiers through an alias with a parameter",
@@ -1044,7 +1039,7 @@ fn an_alias_should_stand_for_its_type_where_a_comparison_or_a_constant_reads_it(
 fn an_alias_that_fails_its_bound_should_be_error_where_a_body_uses_it() {
     codes_row(
         "an annotation of the failed alias that holds another type",
-        "class Heap<T: Ord> {\n    items: [T]\n}\ntype H0 = Heap<bool>\nfn main() {\n    let x: H0 = 1\n}",
+        "struct Heap<T: Ord> {\n    items: [T]\n}\ntype H0 = Heap<bool>\nfn main() {\n    let x: H0 = 1\n}",
         &[(Code::NotConform, (4, 16))],
     );
 }
@@ -1171,7 +1166,7 @@ fn a_path_of_an_optional_alias_should_have_its_type_and_name_option() {
 #[test]
 fn a_construction_through_an_alias_should_report_the_outer_call_that_cannot_infer() {
     diagnostic(
-        "class Box<T> {\n    v: i64\n}\ntype BB<T> = Box<T>\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let a = id(BB(v: 1))\n}",
+        "struct Box<T> {\n    v: i64\n}\ntype BB<T> = Box<T>\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let a = id(BB(v: 1))\n}",
         Code::CannotInfer,
         (7, 13, "id"),
         &[],
@@ -1195,7 +1190,7 @@ fn an_alias_body_should_not_suggest_an_alias_that_makes_a_cycle() {
         ("type Aa = Bb\ntype Bb = Cc\ntype Cc = Ab", (3, 11, "Ab")),
         // Two aliases name `Base`, and `Top` names both: the walk meets `Top` twice.
         (
-            "class Pair<A, B> {}\ntype Top = Pair<Mid1, Mid2>\ntype Mid1 = Base\ntype Mid2 = Base\ntype Base = Basx",
+            "struct Pair<A, B> {}\ntype Top = Pair<Mid1, Mid2>\ntype Mid1 = Base\ntype Mid2 = Base\ntype Base = Basx",
             (5, 13, "Basx"),
         ),
     ] {
@@ -1217,7 +1212,7 @@ fn an_alias_body_should_not_suggest_an_alias_that_makes_a_cycle() {
 /// THEN the walk ends, and the checker reports the cycle and the unknown name
 #[test]
 fn the_walk_of_an_alias_cycle_should_end() {
-    let src = "class Foo<A, B> {}\ntype Aa = Foo<Bb, Ac>\ntype Bb = Aa\nfn main() {}";
+    let src = "struct Foo<A, B> {}\ntype Aa = Foo<Bb, Ac>\ntype Bb = Aa\nfn main() {}";
     let codes: Vec<Code> = diags(src).iter().map(Diagnostic::code).collect();
     assert_eq!(codes, [Code::AliasCycle, Code::UnknownType]);
 }
@@ -1232,17 +1227,17 @@ fn an_unknown_type_should_keep_each_suggestion_that_makes_no_cycle() {
         ("type Box = Bax\ntype Bax2 = i64", (1, 12, "Bax"), "Bax2"),
         ("type Box = i64\ntype Aa = Bax", (2, 11, "Bax"), "Box"),
         (
-            "class Foo<A, B> {}\ntype Box = i64\ntype Aa = Foo<Box, Bax>",
+            "struct Foo<A, B> {}\ntype Box = i64\ntype Aa = Foo<Box, Bax>",
             (3, 20, "Bax"),
             "Box",
         ),
         ("type Box = i64\nfn f(x: Bax) {}", (2, 9, "Bax"), "Box"),
         (
-            "type Box = i64\nclass C {\n    x: Bax\n}",
+            "type Box = i64\nstruct C {\n    x: Bax\n}",
             (3, 8, "Bax"),
             "Box",
         ),
-        ("class Box {\n    x: Bax\n}", (2, 8, "Bax"), "Box"),
+        ("struct Box {\n    x: Bax\n}", (2, 8, "Bax"), "Box"),
         (
             "interface Bax2 {}\ntype Box = any Bax",
             (2, 16, "Bax"),
@@ -1282,7 +1277,7 @@ fn an_alias_with_n_failed_bounds_and_n_users_should_cost_linear_work() {
             writeln!(users, "type N{i} = M").expect("writing to a string should succeed");
         }
         let src = format!(
-            "interface I {{}}\nclass C<T: I> {{}}\nclass Pack<{params}> {{}}\ntype M = Pack<{args}>\n{users}fn main() {{}}"
+            "interface I {{}}\nstruct C<T: I> {{}}\nstruct Pack<{params}> {{}}\ntype M = Pack<{args}>\n{users}fn main() {{}}"
         );
         ALIAS_USER_STEPS.set(0);
         let ds = diags(&src);
@@ -1694,7 +1689,7 @@ fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformance
         ),
         (
             "generated Eq with non-Eq Item",
-            "interface Seq {\n    type Item\n}\nclass Plain {}\nstruct Ints: Seq {\n    type Item = Plain\n}\ntype Elem<T> = T.Item\nstruct Holder: Eq {\n    x: Elem<Ints>\n}\nfn main() {\n    let a = Holder(x: Plain())\n    let b = Holder(x: Plain())\n    print(a == b)\n}"
+            "interface Seq {\n    type Item\n}\nstruct Plain { d: any Display }\nstruct Ints: Seq {\n    type Item = Plain\n}\ntype Elem<T> = T.Item\nstruct Holder: Eq {\n    x: Elem<Ints>\n}\nfn main() {\n    let a = Holder(x: Plain(d: 1))\n    let b = Holder(x: Plain(d: 1))\n    print(a == b)\n}"
                 .to_string(),
             vec![(Code::ConformanceBody, (9, 16)), (Code::NoOperator, (15, 11))],
         ),
@@ -2533,26 +2528,10 @@ fn main() {
 }
 
 #[test]
-fn assoc_type_parameter_fill_and_operators_should_reject_invalid_uses() {
+fn assoc_type_parameter_operators_should_reject_invalid_uses() {
     // GIVEN a generic function taking a type parameter's associated type `x: T.Item`
-    // WHEN used in an array fill, unary negation, or binary addition
+    // WHEN used in unary negation or binary addition
     // THEN each invalid use reports its expected error instead of staying deferred
-    let fill_src = "\
-interface Has {
-    type Item
-}
-fn bad_fill<T: Has>(x: T.Item) -> [T.Item] {
-    [x; 3]
-}
-fn main() {}
-";
-    let (_, fill_ds) = checked(fill_src);
-    assert_eq!(
-        fill_ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
-        [Code::SameObject],
-        "array fill of T.Item should report E0067, got {fill_ds:?}"
-    );
-
     let neg_src = "\
 interface Has {
     type Item
@@ -2829,7 +2808,7 @@ fn open_local_assoc_argument_mismatch_should_report_e0032_without_panicking() {
     // GIVEN an open local `x` holding a `TwoItem` argument `y` that later settles to a conflicting
     //       type
     // WHEN the function finishes checking and settles held arguments
-    // THEN `settle_held` reports E0032 cleanly without panicking on `self.body.locals`
+    // THEN `settle_held` reports E0032 cleanly without panicking on `self.body.state.locals`
     for (row, body) in [
         (
             "Some(y) mismatches settled i64?",
@@ -3012,12 +2991,6 @@ struct Two<A, B> {
 type TwoItem<T> = Two<T, T.Item>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
-class CPair<A, B> {
-    b: B
-}
-type CAlias<A, B> = CPair<A, B>
-fn cfst<A, B>(_p: CPair<A, B>, _q: B) -> A? { None }
-
 enum EPair<A, B> {
     P(b: B)
 }
@@ -3039,11 +3012,6 @@ type SConc = SBox
             .expect("the program should hold the extra argument"),
     );
     let unchanged: Vec<ErrorRow<'_>> = vec![
-        (
-            "generic class alias with open parameter, unchanged",
-            program("let _c: i64? = cfst(CAlias(b: o.get(1)), 1)"),
-            Vec::new(),
-        ),
         (
             "direct generic struct constructor with open parameter, unchanged",
             program("let _s: i64? = sfst(SPair(b: o.get(1)), 1)"),
@@ -3290,9 +3258,9 @@ fn put_b<T: Base>(_v: T.B) -> T? {
             vec![Code::UnknownType],
         ),
         (
-            "unknown assoc choice on class constructor",
+            "unknown assoc choice on struct constructor",
             format!(
-                "{base}{named}class CBox<S: Source> {{\n    v: S.Item?\n}}\nfn f(b: CBox<Named>) {{ let _a = [CBox(v: Some(1)), b] }}\nfn main() {{}}\n"
+                "{base}{named}struct CBox<S: Source> {{\n    v: S.Item?\n}}\nfn f(b: CBox<Named>) {{ let _a = [CBox(v: Some(1)), b] }}\nfn main() {{}}\n"
             ),
             vec![Code::UnknownType],
         ),
@@ -7491,9 +7459,9 @@ fn generic_alias_pattern_with_fewer_optional_layers_should_report_mismatch() {
             vec![(Code::Mismatch, (7, 9))],
         ),
         (
-            "class_opt_alias_on_plain",
+            "struct_opt_alias_on_plain",
             concat!(
-                "class Box<T> { v: T }\n",
+                "struct Box<T> { v: T }\n",
                 "enum E<T> { A(T) }\n",
                 "type EBoxOpt<T> = E<Box<T?>>\n",
                 "fn main() {\n",
@@ -7509,7 +7477,7 @@ fn generic_alias_pattern_with_fewer_optional_layers_should_report_mismatch() {
             "any_opt_alias_on_plain",
             concat!(
                 "interface I<T> { fn get(self) -> T }\n",
-                "class C: I<i64> { fn get(self) -> i64 { 1 } }\n",
+                "struct C: I<i64> { fn get(self) -> i64 { 1 } }\n",
                 "enum E<T> { A(T) }\n",
                 "type EAnyOpt<T> = E<any I<T?>>\n",
                 "fn main() {\n",
