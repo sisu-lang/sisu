@@ -1338,7 +1338,7 @@ fn settled_demand_chains_should_cost_linear_value_walk_steps() {
     // Depths [16, 32, 48] give an 8x to 24x margin for 1-level-per-step chains.
     // Depths [8, 16, 24] give a 4x to 12x margin for alternating chains while staying below the
     // parser nesting cap.
-    let rows: [(&str, [usize; 3], bool, DepthSource); 10] = [
+    let rows: [(&str, [usize; 3], bool, DepthSource); 11] = [
         ("else-if chain of unit", [16, 32, 48], false, |n| {
             let mut expr = "if c { g() }".to_string();
             for _ in 1..n {
@@ -1450,6 +1450,15 @@ fn settled_demand_chains_should_cost_linear_value_walk_steps() {
                 )
             },
         ),
+        ("nested if-else in no-else if", [16, 32, 48], false, |n| {
+            let mut expr = "g()".to_string();
+            for _ in 0..n {
+                expr = format!("if c {{ {expr} }} else {{ g() }}");
+            }
+            format!(
+                "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = if c {{ {expr} }}\n}}\n"
+            )
+        }),
     ];
     let mut red = Vec::new();
     let mut check = |label: String, counts: [usize; 3]| {
