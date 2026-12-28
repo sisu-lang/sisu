@@ -1,0 +1,16 @@
+// GIVEN a class with written `Eq` and an unread field compared inside `assert`
+// WHEN `sisu check` runs on the file
+// THEN it reports W0013 saying `assert` can show the field on failure
+class Pair: Eq {
+    key: i64
+    secret: i64
+    fn eq(self, other: Pair) -> bool {
+        self.key == other.key
+    }
+}
+
+fn main() {
+    let a = Pair(key: 1, secret: 2)
+    let b = Pair(key: 1, secret: 3)
+    assert(a == b)
+}

@@ -2647,3 +2647,97 @@ fn assert_name_should_reject_top_level_shadowing_and_allow_locals() {
         codes_row(row, src, expected);
     }
 }
+
+#[test]
+fn assert_compare_should_report_cycle_and_allow_none_check() {
+    let eq_cycle = "\
+struct Wrap<T>: Eq {
+    v: T
+    fn eq(self, other: Self) -> bool {
+        assert(Wrap(v: [self.v]) == Wrap(v: [other.v]))
+        true
+    }
+}
+fn main() {
+    let a = Wrap(v: 1)
+    let b = Wrap(v: 1)
+    assert(a == b)
+}
+";
+    let ord_cycle = "\
+struct Wrap<T>: Ord {
+    v: T
+    fn less(self, other: Self) -> bool {
+        assert(Wrap(v: [self.v]) < Wrap(v: [other.v]))
+        false
+    }
+}
+fn main() {
+    let a = Wrap(v: 1)
+    let b = Wrap(v: 2)
+    assert(a < b)
+}
+";
+    let display_cycle = "\
+struct Wrap<T>: Eq, Display {
+    v: T
+    fn eq(self, other: Self) -> bool {
+        true
+    }
+    fn to_string(self) -> string {
+        assert(Wrap(v: [self.v]) == Wrap(v: [self.v]))
+        \"w\"
+    }
+}
+fn main() {
+    let a = Wrap(v: 1)
+    assert(a == a)
+}
+";
+    let none_ok = "\
+struct Holder<T>: Eq {
+    v: T
+    fn eq(self, other: Self) -> bool {
+        let opt: T? = None
+        assert(opt == None)
+        self.v == other.v
+    }
+}
+fn main() {
+    let a = Holder(v: 1)
+    assert(a == a)
+}
+";
+    for (row, src) in [
+        ("eq cycle", eq_cycle),
+        ("ord cycle", ord_cycle),
+        ("display cycle", display_cycle),
+    ] {
+        let ds = diags(src);
+        assert!(
+            ds.iter().any(|d| d.code() == Code::InstantiationCycle),
+            "row `{row}` should report E0140, got: {ds:?}"
+        );
+    }
+    clean(none_ok);
+}
+
+#[test]
+fn assert_compare_should_warn_unread_field_on_written_eq() {
+    judge_unused();
+    let src = "\
+class Pair: Eq {
+    key: i64
+    secret: i64
+    fn eq(self, other: Pair) -> bool {
+        self.key == other.key
+    }
+}
+fn main() {
+    let a = Pair(key: 1, secret: 2)
+    let b = Pair(key: 1, secret: 3)
+    assert(a == b)
+}
+";
+    codes(src, &[(Code::UnusedMember, (3, 5))]);
+}
