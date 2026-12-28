@@ -122,6 +122,7 @@ KNOWN: list[tuple[str, str, int | str]] = [
     ("struct paths", "object", 686),
     # The same cost in a struct nested in itself: `StructLayout` and `StructType::checkBody`. The
     # build before the open `let` gives the same ratio (2.92 at 8n).
+    ("type depth", "codegen", 686),
     ("open pair nest", "codegen", 686),
     # The cost is LLVM's: `getUnderlyingObjects` and a pointer set, in a function of hundreds of
     # calls of the helpers that make an array or a box unique.
@@ -416,27 +417,27 @@ def else_if_chain(k: int) -> str:
 
 
 def fields(k: int) -> str:
-    """Return a program with a class of `k + 1` fields."""
+    """Return a program with a struct of `k + 1` fields."""
     declared = "".join(f"    f{tag(i)}: i64\n" for i in range(k))
     given = "".join(f", f{tag(i)}: 1" for i in range(k))
     shown = "".join(f'    print("{{r.f{tag(i)}}}")\n' for i in range(k))
     return (
-        f"class Row {{\n    id: i64\n{declared}}}\n\n"
+        f"struct Row {{\n    id: i64\n{declared}}}\n\n"
         f'fn main() {{\n    let r = Row(id: 0{given})\n    print("{{r.id}}")\n{shown}}}\n'
     )
 
 
 def conformers(k: int) -> str:
-    """Return a program with `k + 1` classes that conform to one interface."""
-    classes = "".join(
-        f"class C{tag(i)}: Speak {{\n    fn say(self) -> i64 {{\n        1\n    }}\n}}\n\n"
+    """Return a program with `k + 1` structs that conform to one interface."""
+    structs = "".join(
+        f"struct C{tag(i)}: Speak {{\n    fn say(self) -> i64 {{\n        1\n    }}\n}}\n\n"
         for i in range(k)
     )
     calls = "".join(f"    total += ask(C{tag(i)}())\n" for i in range(k))
     return (
         "interface Speak {\n    fn say(self) -> i64\n}\n\n"
-        "class Base: Speak {\n    fn say(self) -> i64 {\n        0\n    }\n}\n\n"
-        + classes
+        "struct Base: Speak {\n    fn say(self) -> i64 {\n        0\n    }\n}\n\n"
+        + structs
         + "fn ask<T: Speak>(x: T) -> i64 {\n    x.say()\n}\n\n"
         f"fn main() {{\n    let mut total = 0\n    total += ask(Base())\n{calls}"
         '    print("{total}")\n}\n'
@@ -444,10 +445,10 @@ def conformers(k: int) -> str:
 
 
 def type_depth(k: int) -> str:
-    """Return a program with a generic class nested in itself `k + 1` times."""
+    """Return a program with a generic struct nested in itself `k + 1` times."""
     pair = nest(k + 1, lambda s: f"Pair(a: {s}, b: 1)", "1")
     return (
-        "class Pair<A, B> {\n    a: A\n    b: B\n}\n\n"
+        "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\n"
         f'fn main() {{\n    let v = {pair}\n    let _first = v.a\n    print("{{v.b}}")\n}}\n'
     )
 
@@ -495,7 +496,7 @@ def method_chain(k: int) -> str:
     """Return a program with a chain of `k + 1` method calls."""
     chain = "c" + ".next()" * (k + 1)
     return (
-        "class Chain {\n    n: i64\n\n    fn next(self) -> Chain {\n        self\n    }\n}\n\n"
+        "struct Chain {\n    n: i64\n\n    fn next(self) -> Chain {\n        self\n    }\n}\n\n"
         f'fn main() {{\n    let c = Chain(n: 1)\n    let d = {chain}\n    print("{{d.n}}")\n}}\n'
     )
 
@@ -546,19 +547,22 @@ def mut_returns(k: int) -> str:
 
 def mut_call_width(k: int) -> str:
     """Return a program with a call that passes `2k` `mut` arguments."""
-    # `many` has k `mut` parameters of a class and k of `i64`. `main` calls it with the k `mut`
-    # roots `mut v`, and then with a field of each: `mut v.x`. A search of all the arguments for
-    # each `mut` argument, or of all the roots for each field, is quadratic in k. `main` adds to
-    # `total` once, and reads a `Cell` once, so that size 0 has no W0002 or W0012.
+    # `many` has k `mut` struct parameters and k `mut` `i64` parameters. `main` passes k `mut`
+    # roots `mut v` and k distinct field places `mut w.x`. A search of all arguments for each
+    # `mut` argument, or of all roots for each field, is quadratic in k. `main` adds to `total`
+    # once and reads a `Cell` once, so size 0 has no W0002 or W0012.
     params = ", ".join(
         [f"mut a{tag(i)}: Cell" for i in range(k)] + [f"mut c{tag(i)}: i64" for i in range(k)]
     )
     bumps = "".join(f"    a{tag(i)} = Cell(x: 0)\n    c{tag(i)} += 1\n" for i in range(k))
-    locals_ = "".join(f"    let mut v{tag(i)} = Cell(x: 0)\n" for i in range(k))
-    given = ", ".join([f"mut v{tag(i)}" for i in range(k)] + [f"mut v{tag(i)}.x" for i in range(k)])
-    shown = "".join(f"    total += v{tag(i)}.x\n" for i in range(k))
+    locals_ = "".join(
+        f"    let mut v{tag(i)} = Cell(x: 0)\n    let mut w{tag(i)} = Cell(x: 0)\n"
+        for i in range(k)
+    )
+    given = ", ".join([f"mut v{tag(i)}" for i in range(k)] + [f"mut w{tag(i)}.x" for i in range(k)])
+    shown = "".join(f"    total += v{tag(i)}.x + w{tag(i)}.x\n" for i in range(k))
     return (
-        "class Cell {\n    mut x: i64\n}\n\n"
+        "struct Cell {\n    x: i64\n}\n\n"
         f"fn many({params}) {{\n{bumps}}}\n\n"
         "fn main() {\n    let mut total = 0\n    let base = Cell(x: 1)\n    total += base.x\n"
         + locals_
@@ -632,17 +636,16 @@ def mut_self_calls(k: int) -> str:
 
 
 def mut_self_chain(k: int) -> str:
-    """Return a program with a chain of `k + 1` calls of a `mut self` method."""
-    # `a.f.m().f.m()...`: `m` takes `mut self` and gives a `Box`, a class object whose `mut` field
-    # `f` holds the struct again. Each step has a receiver that goes through the result of the step
-    # before, so the checker parks one more place at each step. Size 0 is one call.
-    chain = "a.f" + ".m().f" * k + ".m()"
+    """Return a program with a chain of `k + 1` nested `mut self` calls."""
+    # `xs[xs[...].m()].m()`: each `m` takes `mut self` and returns index 0 for the next `xs[...]`.
+    # Each receiver nests the previous `mut self` call inside its index expression.
+    # Size 0 is one call.
+    chain = nest(k + 1, lambda s: f"xs[{s}].m()", "0")
     return (
-        "class Box {\n    mut f: Item\n}\n\n"
-        "struct Item {\n    n: i64\n\n    fn m(mut self) -> Box {\n        self.n += 1\n"
-        "        Box(f: self)\n    }\n}\n\n"
-        f"fn main() {{\n    let a = Box(f: Item(n: 0))\n    let d = {chain}\n"
-        '    print("{d.f.n}")\n}\n'
+        "struct Item {\n    n: i64\n\n    fn m(mut self) -> i64 {\n        self.n += 1\n"
+        "        0\n    }\n}\n\n"
+        f"fn main() {{\n    let mut xs = [Item(n: 0)]\n    let d = {chain}\n"
+        '    print("{d} {xs[0].n}")\n}\n'
     )
 
 
@@ -861,14 +864,14 @@ def owned_exits(k: int) -> str:
 
 def optional_depth(k: int) -> str:
     """Return a program with an optional type of `k + 1` layers."""
-    # An optional of k + 1 layers, in the field of a class and in a parameter. An array has a niche
-    # for one layer only, so each layer past the first is a `{ flag, value }` pair, which codegen
+    # An optional of k + 1 layers in a struct field and in a parameter. An array has a niche
+    # for one layer only. Each layer past the first is a `{ flag, value }` pair, which codegen
     # lays out and counts one layer at a time (#461).
     q = "?" * (k + 1)
     return (
-        f"class Holder {{\n    mut xs: [i64]{q}\n}}\n\n"
-        f"fn store(h: Holder, xs: [i64]{q}) {{\n    h.xs = xs\n}}\n\n"
-        "fn main() {\n    let h = Holder(xs: None)\n    store(h, None)\n"
+        f"struct Holder {{\n    xs: [i64]{q}\n}}\n\n"
+        f"fn store(mut h: Holder, xs: [i64]{q}) {{\n    h.xs = xs\n}}\n\n"
+        "fn main() {\n    let mut h = Holder(xs: None)\n    store(mut h, None)\n"
         "    print(h.xs == None)\n}\n"
     )
 
@@ -877,7 +880,7 @@ def alias_chain(k: int) -> str:
     """Return a program with a chain of `k + 1` aliases that each name the one before twice."""
     # A chain of k + 1 aliases, each of which names the one before it twice. Types are interned, so
     # the chain has k + 1 distinct types, but it has 2^k paths. The checker walks that read a field
-    # type must visit each distinct type once. The chain `Ak` is in the field of a class and in
+    # type must visit each distinct type once. The chain `Ak` is in the field of a struct and in
     # the payloads of an enum, as a value, an optional and an array. The chain `Bk<T>` is the
     # payload of the generic enum `G<T>`, which `lower_enums` reads. Main builds each variant of `P`
     # and each type, and reads them, so that size 0 has no W0011, W0012, W0013 or W0014.
@@ -897,7 +900,7 @@ def alias_chain(k: int) -> str:
     last, top = f"A{t(k)}", f"a{t(k)}"
     return (
         "enum P<A, B> {\n    X(A)\n    Y(B)\n}\n\n" + "\n".join(a) + "\n" + "\n".join(b) + "\n\n"
-        f"class C {{\n    v: {last}\n    o: {last}?\n}}\n\n"
+        f"struct C {{\n    v: {last}\n    o: {last}?\n}}\n\n"
         f"enum E {{\n    V({last})\n    W([{last}])\n}}\n\n"
         f"enum G<T> {{\n    V(B{t(k)}<T>)\n    W\n}}\n\n"
         "fn main() {\n" + "\n".join(lets) + "\n"
@@ -1072,8 +1075,8 @@ def failed_bounds(k: int) -> str:
     arguments = ", ".join(["i64", *("C<i64>" for _ in range(k))])
     users = "".join(f"type U{tag(i)} = M\n" for i in range(k))
     return (
-        "interface I {}\nclass C<T: I> {}\n"
-        f"class Pack<{params}> {{}}\ntype M = Pack<{arguments}>\n{users}fn main() {{}}\n"
+        "interface I {}\nstruct C<T: I> {}\n"
+        f"struct Pack<{params}> {{}}\ntype M = Pack<{arguments}>\n{users}fn main() {{}}\n"
     )
 
 
@@ -1142,9 +1145,8 @@ SHAPES = {
     "mut take width": (250, mut_take_width),
     "mut take pairs": (50, mut_take_pairs),
     "mut self calls": (250, mut_self_calls),
-    # n = 15: 8n steps of two levels each stay under the nesting limit of 256 (E0071). At n = 10 and
-    # n = 12, the few lexer instructions of the base give a step of the token array a ratio of 2.37.
-    "mut self chain": (15, mut_self_chain),
+    # n = 10: 8n steps of three levels each stay under the nesting limit of 256 (E0071).
+    "mut self chain": (10, mut_self_chain),
     "mut exits": (25, mut_exits),
     "owned exits": (25, owned_exits),
     "alias chain": (12, alias_chain),

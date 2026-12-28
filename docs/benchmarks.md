@@ -646,7 +646,7 @@ prints each known case on stdout. It exits with code 1 when:
 
 The pull request that fixes a known case removes its row. The gaps between
 the numbers keep a row from changing between known and fixed when a change
-moves a ratio a little. `KNOWN` has 23 rows. Six are for mut take width,
+moves a ratio a little. `KNOWN` has 24 rows. Six are for mut take width,
 mut take pairs and safe chain writes (#502, #612, #687). One is for nested
 loop moves (`-O0` `optimize` under #612). Seven are for the shapes mut
 exits and owned exits (#502), in `mir`, `codegen` and the LLVM stages. Each
@@ -673,10 +673,11 @@ fields is linear. The shape struct `==` at `-O2` passes the rule only because it
 ratios fall, from 3.1 to 2.7. Its `optimize` stage takes 1.2 billion instructions
 at 400 fields, and 48 million at 50.
 
-One row is for body inference: open pair nest (#686) nests generic `Pair`
-structs, so its `codegen` grows for the same `StructType::checkBody` reason as
-struct paths while `check` stays linear. The two stage 2 body inference shapes,
-local array chain and open lets then closes, stay linear in every stage.
+Two rows are for nested generic `Pair` structs (`type depth` and `open pair
+nest`, #686). Their `codegen` grows for the same `StructType::checkBody`
+reason as struct paths while `check` stays linear. The two stage 2 body
+inference shapes, local array chain and open lets then closes, stay linear in
+every stage.
 
 Each interned `Type` entry stores its type with leading `?` removed. So optional
 wrap chain (#835) is linear in `check` and `mir`, and `mono` stays linear
