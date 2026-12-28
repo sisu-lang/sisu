@@ -11,17 +11,18 @@ amounts, overflow, and operator meanings so code stays clear and unambiguous.
 
 1. **Bitwise operators sit above comparisons.** `x & 1 == 0` parses as
    `(x & 1) == 0`. `a | b < c` parses as `(a | b) < c`.
-2. **Ambiguous mixes require parentheses.** Parentheses are required beside
-   `*`, `/`, `%`, `+`, `-`, and `??`. They are also required between two
-   different bitwise operators and between two shifts. A bitwise operator
-   between two comparisons requires parentheses too. A chain of one of `&`,
-   `|`, or `^` needs no parentheses.
+2. **Ambiguous mixes require parentheses.** Binary bitwise operators require
+   parentheses beside `*`, `/`, `%`, `+`, `-`, and `??`. Two different binary
+   bitwise operators, two shifts, or a binary bitwise operator between two
+   comparisons require parentheses too. Unary `~` binds before binary
+   operators, and a chain of one of `&`, `|`, or `^` needs no parentheses.
 3. **Shift and rotate amounts are `i64`.** Every integer width takes an `i64`
    amount for `<<`, `>>`, `shift_right_zero`, `rotate_left`, and
-   `rotate_right`. This matches the `i64` rule for indices and lengths in
+   `rotate_right`. Valid shift amounts run from `0` to bit width minus 1.
+   This matches the `i64` rule for indices and lengths in
    [ADR 0056](0056-number-types-convert-only-when-written.md).
 4. **`<<` drops bits above the bit width.** Left shift never fails with an
-   overflow panic. Bits shifted past the top of the type are discarded.
+   overflow panic.
 5. **`>>` depends on signedness.** On signed types, `>>` copies the sign bit.
    On unsigned types, `>>` fills zeros from the top. Signed types also provide
    `shift_right_zero(n)` for zero-fill shifts.
@@ -41,8 +42,9 @@ amounts, overflow, and operator meanings so code stays clear and unambiguous.
   `bool` and bitwise NOT on integers.
 - **Panicking `<<` on lost bits:** rejected. Masks, flags, and hashes shift
   bits out of range during normal work.
-- **Clamping or masking out-of-range shifts silently:** rejected. Swift-style
-  clamping hides negative or oversized shift amounts that are usually bugs.
+- **Clamping or masking out-of-range shifts silently:** rejected. Clamping,
+  masking, or Swift smart shifts hide negative or oversized shift amounts
+  that are usually bugs.
 - **A `>>>` token:** rejected. It adds another token that collides with closing
   generic angle brackets.
 - **Bit-pattern literals:** rejected. [ADR 0056](0056-number-types-convert-only-when-written.md)
