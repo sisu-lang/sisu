@@ -1,0 +1,11 @@
+// GIVEN negative `i8`, large `u64`, and large `u32` values
+// WHEN interpolated into strings
+// THEN each prints in decimal
+fn main() {
+    let a: i8 = -5
+    print("<{a}>")
+    let b: u64 = 18446744073709551615
+    print("<{b}>")
+    let c: u32 = 4294967295
+    print("<{c}>")
+}

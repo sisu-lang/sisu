@@ -10,7 +10,8 @@ use super::names::{self, ItemId, Position, Resolved};
 use super::reports::Reported;
 use super::{Checked, Checker, Expectation, Origin, Poisoned};
 use crate::ast;
-use crate::diagnostic::{Definition, DiagnosticKind, MathFix, NanFix, ReceiverArgument};
+use crate::diagnostic::{Definition, DiagnosticKind, MathFix, NanFix};
+use crate::number::NumberType;
 use crate::source::Span;
 use crate::tir::{self, MathOp, Type, TypeKind};
 
@@ -197,7 +198,7 @@ impl Checker<'_> {
         let declared = self.names.alias(name).is_some();
         if matches!(name.as_str(), "math" | "Math") && !declared {
             if let Some((args, _)) = call {
-                return self.math_call(written, member, args);
+                return self.math_call(written, member, args, None);
             }
             // A bare method has no value to write; a constant's name maps to `f64`'s.
             let fix = match method_name(member.name.as_str()) {
@@ -210,10 +211,10 @@ impl Checker<'_> {
         }
         let ty = self.built_in_of(name)?;
         if let Some((args, _)) = call {
-            if ty != Type::F64 {
+            if !ty.is_number() || self.built_in_arity(ty, member.name.as_str()).is_none() {
                 return None;
             }
-            let checked = self.math_call(written, member, args)?;
+            let checked = self.math_call(written, member, args, Some(ty))?;
             if let Some(id) = alias {
                 self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
             }
@@ -222,16 +223,37 @@ impl Checker<'_> {
         if let Some(id) = alias {
             self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
         }
-        let constants: &[(&str, f64)] = if ty == Type::F64 { CONSTANTS } else { &[] };
-        let Some(&(_, x)) = constants
-            .iter()
-            .find(|(constant, _)| *constant == member.name.as_str())
-        else {
-            let names = constants.iter().map(|(constant, _)| *constant);
-            let d = no_member(Definition::Constant, ty.to_string(), member, names);
-            return Some(Err(Poisoned::untyped(self.diagnostics.error(d))));
+        let expr = match ty.number_type() {
+            Some(NumberType::Int(int)) => {
+                let value = match member.name.as_str() {
+                    "min" => int.min(),
+                    "max" => int.max(),
+                    _ => {
+                        let d =
+                            no_member(Definition::Constant, ty.to_string(), member, ["min", "max"]);
+                        return Some(Err(Poisoned::untyped(self.diagnostics.error(d))));
+                    }
+                };
+                tir::Expr::new(tir::ExprKind::Int(value), int.ty(), span)
+            }
+            Some(NumberType::Float(_)) => {
+                let constants: &[(&str, f64)] = if ty == Type::F64 { CONSTANTS } else { &[] };
+                let Some(&(_, x)) = constants
+                    .iter()
+                    .find(|(constant, _)| *constant == member.name.as_str())
+                else {
+                    let names = constants.iter().map(|(constant, _)| *constant);
+                    let d = no_member(Definition::Constant, ty.to_string(), member, names);
+                    return Some(Err(Poisoned::untyped(self.diagnostics.error(d))));
+                };
+                tir::Expr::new(tir::ExprKind::Float(x), ty, span)
+            }
+            None => {
+                let d = no_member(Definition::Constant, ty.to_string(), member, []);
+                return Some(Err(Poisoned::untyped(self.diagnostics.error(d))));
+            }
         };
-        // An alias of `f64` with a parameter that its constant does not bind (E0050).
+        // An alias of a number type with a parameter that its constant does not bind (E0050).
         if angles.is_none()
             && let Via::To(through) = self.through(name)
             && !through.params.is_empty()
@@ -239,7 +261,7 @@ impl Checker<'_> {
             let reported = self.report_unbound_alias(site, &through, Some((member, false)));
             return Some(Err(Poisoned::untyped(reported)));
         }
-        Some(Ok(tir::Expr::new(tir::ExprKind::Float(x), Type::F64, span)))
+        Some(Ok(expr))
     }
 
     /// Reports the math idiom written at `written`, with `fix` if it has one.
@@ -247,28 +269,29 @@ impl Checker<'_> {
         self.error(DiagnosticKind::MathIdiom { written, fix })
     }
 
-    /// `written(args)`, where `written` is `math.member`, `Math.member` or `f64.member`: the
-    /// idiom when `member` is a method of `f64`, else `None`. The fix is `receiver.member(rest)`,
-    /// offered only where that surely checks: the first argument checks and has the method, and
-    /// the others fit its parameters. The fix keeps each comment. Each argument is checked once.
+    /// `written(args)`, where `written` is `math.member`, `Math.member` or `<T>.member`. Reports
+    /// the math idiom when `member` is a method of the number type, else returns `None`.
+    /// Shows `receiver.member(rest)` when the first argument has `target` and the method, and the
+    /// other arguments fit its parameters.
     fn math_call(
         &mut self,
         written: Span,
         member: &ast::Ident,
         args: &[ast::Arg],
+        target: Option<Type>,
     ) -> Option<Checked> {
         let name = method_name(member.name.as_str())?;
-        let fix = self.method_fix(written, name, args);
+        let fix = self.method_fix(name, args, target);
         Some(Err(Poisoned::untyped(self.report_math(written, fix))))
     }
 
-    /// The fix of `written(args)`, the call of the method `name`, or `None` where it is no
-    /// sure rewrite. Checks each argument once.
+    /// The help of a call to `name` with `args`, or `None` where it is no sure rewrite.
+    /// Checks each argument once.
     fn method_fix(
         &mut self,
-        written: Span,
         name: &'static str,
         args: &[ast::Arg],
+        target: Option<Type>,
     ) -> Option<MathFix> {
         let labeled = args.iter().any(|arg| arg.label.is_some());
         let Some((first, rest)) = args.split_first().filter(|_| !labeled) else {
@@ -276,39 +299,30 @@ impl Checker<'_> {
             return None;
         };
         let receiver = self.expr(&first.value, Expectation::Poisoned);
-        let Some((ty, params)) = receiver
-            .ok()
-            .and_then(|r| Some((r.ty, self.built_in_arity(r.ty, name)?)))
-        else {
+        let Some((ty, params)) = receiver.ok().and_then(|r| {
+            if target.is_some_and(|want| r.ty != want) {
+                return None;
+            }
+            Some((r.ty, self.built_in_arity(r.ty, name)?))
+        }) else {
             self.stray(rest);
             return None;
         };
         let receiver = first.value.span;
-        let head = Span::new(written.start(), receiver.start());
-        let gap = Span::new(
-            receiver.end(),
-            rest.first()
-                .map_or_else(|| receiver.end(), |arg| arg.value.span.start()),
-        );
         if !self.number_arguments(ty, params, rest) {
             return None;
         }
-        // A comment before the receiver keeps its line break, which must stay in brackets.
-        let wrap = !postfix(&first.value) || self.comment_in(&[head.range()]);
+        let wrap = !postfix(&first.value);
         let (open, close) = if wrap { ("(", ")") } else { ("", "") };
-        let text = self.source.slice(receiver.range());
-        let tail = rest.last().map_or("", |last| {
-            self.source
-                .slice(rest[0].value.span.start()..last.value.span.end())
-        });
+        let text = self.source.quote(receiver)?;
+        let tail = match rest.last() {
+            Some(last) => self
+                .source
+                .quote(Span::new(rest[0].value.span.start(), last.value.span.end()))?,
+            None => String::new(),
+        };
         Some(MathFix::Method {
-            name,
             form: format!("{open}{text}{close}.{name}({tail})"),
-            receiver: ReceiverArgument {
-                head: self.source.removal_parts(head),
-                gap: self.source.removal_parts(gap),
-                wrap,
-            },
         })
     }
 

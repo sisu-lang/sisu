@@ -501,11 +501,23 @@ impl Checker<'_> {
     /// when `b` is an integer literal.
     fn end_text(&self, range: &ast::Range, end: &ast::Expr) -> String {
         let text = self.source.line_text(end.span);
-        match end.kind {
-            _ if !range.inclusive => text,
-            ExprKind::Int { value, .. } if value < i64::MAX => (value + 1).to_string(),
-            _ if single_term(end) => format!("{text} + 1"),
-            _ => format!("({text}) + 1"),
+        if !range.inclusive {
+            return text;
+        }
+        if let ExprKind::Int {
+            magnitude,
+            negative,
+            ..
+        } = end.kind
+            && let Some(value) = ast::signed_int(magnitude, negative)
+            && value < i128::from(i64::MAX)
+        {
+            return (value + 1).to_string();
+        }
+        if single_term(end) {
+            format!("{text} + 1")
+        } else {
+            format!("({text}) + 1")
         }
     }
 }

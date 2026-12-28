@@ -1,0 +1,10 @@
+error[E0042]: `u16` cannot be negative
+ --> E0042-signed-expected.sisu:6:18
+  |
+6 |     let x: i32 = -y
+  |                  ^^
+  |
+  = help: convert it to a signed type first, such as `-i32(y)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0042

@@ -1,0 +1,11 @@
+// GIVEN a constant holding an exact conversion of another constant
+// WHEN it is folded at compile time and printed
+// THEN it prints the converted value
+const A: i32 = 5
+const C: i64 = i64(A)
+const D: f64 = f64(A)
+
+fn main() {
+    print(C)
+    print(D)
+}

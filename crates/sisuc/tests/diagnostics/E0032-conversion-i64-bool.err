@@ -1,0 +1,8 @@
+error[E0032]: a conversion to `i64` takes a number or a `char`, found `bool`
+ --> E0032-conversion-i64-bool.sisu:6:17
+  |
+6 |     let x = i64(true)
+  |                 ^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -26,10 +26,7 @@ error[E0032]: the branches of this `if` have different types
 37 |     let x = if c == 1 { q } else { id(v) }
    |             ^^          - `i64`    ----- `u8`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-37 |     let x = if c == 1 { q } else { i64(id(v)) }
-   |                                    ++++     +
+   = help: if the types are right, convert it with `if c == 1 { q } else { i64(id(v)) }`
 
 error[E0032]: the branches of this `if` have different types
   --> E0032-hint-names-siblings.sisu:45:13
@@ -59,10 +56,7 @@ error[E0032]: the operands of this comparison have different types
    |             |
    |             `i64`
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-74 |     let x = q == i64(id(v))
-   |                  ++++     +
+   = help: if the types are right, convert it with `q == i64(id(v))`
 
 error[E0032]: the branches of this `if` have different types
   --> E0032-hint-names-siblings.sisu:82:13
@@ -76,10 +70,7 @@ error[E0032]: expected `i64`, found `u8`
 88 |     let x: i64? = id(v)
    |                      ^
    |
-help: if the types are right, convert it with `i64(...)`
-   |
-88 |     let x: i64? = id(i64(v))
-   |                      ++++ +
+   = help: if the types are right, convert it with `i64(v)`
 
 warning[W0015]: `x` can be `None`, and then this writes the word "None"
   --> E0032-hint-names-siblings.sisu:89:11
@@ -96,11 +87,6 @@ error[E0032]: expected `i64?`, found `u8`
    |            ----   ^
    |            |
    |            declared as `i64?` here
-   |
-help: if the types are right, convert it with `i64(...)`
-   |
-94 |     let x: i64? = i64(v)
-   |                   ++++ +
 
 warning[W0015]: `x` can be `None`, and then this writes the word "None"
   --> E0032-hint-names-siblings.sisu:95:11

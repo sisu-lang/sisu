@@ -25,10 +25,14 @@ fn show_char(c: char?) {
 }
 
 fn main(args: [string]) {
-    show_u8(u8(0))            // 0
-    show_u8(u8(255))          // 255
-    show_u8(u8(256))          // none
-    show_u8(u8(-1))           // none
+    let lo: i64 = 0
+    let max_u8: i64 = 255
+    let over_u8: i64 = 256
+    let neg: i64 = -1
+    show_u8(u8(lo))           // 0
+    show_u8(u8(max_u8))       // 255
+    show_u8(u8(over_u8))      // none
+    show_u8(u8(neg))          // none
     show_char(char(0xD7FF))   // U+D7FF, the last scalar value below the surrogates
     show_char(char(0xD800))   // none: the first surrogate
     show_char(char(0xDFFF))   // none: the last surrogate

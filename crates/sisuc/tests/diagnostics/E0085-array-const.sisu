@@ -1,0 +1,8 @@
+const P: [i32] = [1]
+fn main() {
+    print(P)
+}
+
+// GIVEN a program with `const P: [i32] = [1]`
+// WHEN `sisu check` runs on it
+// THEN it reports E0085 with message "a constant is a number type, `bool`, `char` or `string`"

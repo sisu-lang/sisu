@@ -276,7 +276,7 @@ error[E0055]: this call takes no labels on its arguments
 90 |     print(c.get(a: 1))
    |                 ^
    |
-   = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+   = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
   --> E0062-member-on-payload.sisu:94:5
@@ -723,7 +723,7 @@ error[E0030]: cannot find type `Nope`
 217 | fn recv_unknown_type(c: Nope?) {
     |                         ^^^^
     |
-    = help: the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+    = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
 help: a class with a similar name exists: `Node`
     |
 217 - fn recv_unknown_type(c: Nope?) {

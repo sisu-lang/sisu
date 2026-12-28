@@ -6,10 +6,7 @@ error[E0032]: the elements of this array have different types
   |              |
   |              `u8`
   |
-help: if the types are right, convert it with `i64(...)`
-  |
-4 |     let x = [i64(a), b]
-  |              ++++ +
+  = help: if the types are right, convert it with `[i64(a), b]`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

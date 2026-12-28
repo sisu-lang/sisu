@@ -2096,3 +2096,17 @@ fn forty_alternatives() {
         "enum F {{ V({fields}) }}\nfn f(x: F) -> i64 {{\n    match x {{\n        V({pattern}) => 1\n    }}\n}}\nfn main() {{}}"
     ));
 }
+
+#[test]
+fn match_exhaustiveness_should_cover_each_integer_width() {
+    // GIVEN match expressions over `i8`, `u16`, and `u64`
+    let i8_src = "fn f(b: i8) -> string {\n    match b { -128..=-1 => \"neg\"; 0..=127 => \"non-neg\" }\n}\nfn main() { print(f(0)) }";
+    let u16_src = "fn f(b: u16) -> string {\n    match b { 0..=65534 => \"low\" }\n}\nfn main() { print(f(0)) }";
+    let u64_src = "fn f(b: u64) -> string {\n    match b { 0..=18446744073709551615 => \"all\" }\n}\nfn main() { print(f(0)) }";
+
+    // WHEN `sisu check` runs on each
+    // THEN full ranges pass and the `u16` gap reports E0130
+    clean(i8_src);
+    codes(u16_src, &[(Code::NonExhaustive, (2, 5))]);
+    clean(u64_src);
+}

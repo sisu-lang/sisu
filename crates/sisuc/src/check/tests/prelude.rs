@@ -452,8 +452,8 @@ fn a_generic_call_of_a_poisoned_name_should_give_no_second_error() {
         "enum i64 { A }\n\nfn main() {\n    i64<i64>(1)\n}",
         &[
             (Code::BuiltInName, (1, 6)),
+            (Code::UnusedValue, (4, 5)),
             (Code::TypeArguments, (4, 8)),
-            (Code::AlreadyConverted, (4, 14)),
         ],
     );
     front_end_row(
@@ -2295,11 +2295,17 @@ fn a_method_written_as_a_function_should_report_the_array_that_lacks_it() {
             "an array of u8",
             "xs: [u8]",
             "sum(xs)",
-            Code::SumNeedsNumbers,
+            Code::MethodAsFunction,
         ),
         (
             "an optional array",
             "xs: [u8]?",
+            "sum(xs)",
+            Code::MethodAsFunction,
+        ),
+        (
+            "an array of bool",
+            "xs: [bool]",
             "sum(xs)",
             Code::SumNeedsNumbers,
         ),
@@ -2322,7 +2328,7 @@ fn a_method_written_as_a_function_should_report_the_array_that_lacks_it() {
     }
     // The other arguments are still checked, once.
     codes(
-        &body("xs: [u8]", "let _ = sum(xs, missing)"),
+        &body("xs: [bool]", "let _ = sum(xs, missing)"),
         &[
             (Code::SumNeedsNumbers, (2, 13)),
             (Code::BindingNotFound, (2, 21)),
@@ -2497,4 +2503,42 @@ fn a_print_of_several_values_should_offer_one_string() {
             join("print((1), (2))", "(1), (2)", "\"{(1)} {(2)}\""),
         ),
     ]);
+}
+
+#[test]
+fn unsigned_abs_should_report_e0063() {
+    with_prelude();
+    for ty in ["u8", "u16", "u32", "u64"] {
+        let src = format!("fn main() {{\n    let u: {ty} = 5\n    print(u.abs())\n}}\n");
+        codes_row(ty, &src, &[(Code::NoMember, (3, 13))]);
+        // Confirm the prelude is loaded for each unsigned width.
+        clean(&format!(
+            "fn main() {{\n    let u: {ty} = 5\n    print(u.min(1))\n}}\n"
+        ));
+    }
+    clean("fn main() {\n    let s: i32 = -5\n    print(s.abs())\n}\n");
+}
+
+#[test]
+fn user_type_with_integer_width_name_should_report_e0026() {
+    for (name, src, col) in [
+        ("i32", "struct i32 { x: i64 }\nfn main() {}\n", 8),
+        ("u64", "enum u64 { A }\nfn main() {}\n", 6),
+    ] {
+        codes_row(name, src, &[(Code::BuiltInName, (1, col))]);
+    }
+}
+
+#[test]
+fn const_int_abs_should_report_e0086() {
+    with_prelude();
+    let src = "const C: i8 = (-5).abs()\nfn main() {\n    print(C)\n}\n";
+    codes(src, &[(Code::ConstantNotKnown, (1, 15))]);
+}
+
+#[test]
+fn integer_constant_before_less_than_should_report_e0137() {
+    let src =
+        "fn h(_b: bool) {}\nfn main() {\n    let x: i32 = 1\n    h(i32.max < x, x > (1))\n}\n";
+    codes(src, &[(Code::TypeArguments, (4, 7))]);
 }

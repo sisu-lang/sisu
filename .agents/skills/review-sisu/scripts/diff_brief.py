@@ -398,34 +398,22 @@ def removed_tests(repo: Path | str, base: str, head: str) -> list[str]:
     )
     # A removed line is named by its base path and line, so a renamed file reads as the base has
     # it.
-    removed: list[tuple[str | None, str, int, str]] = []
+    removed: list[tuple[str | None, str | None, int, str]] = []
     added: set[str] = set()
-    old: str | None = None
-    new: str | None = None
-    number = 0
-    for line in diff.splitlines():
-        if line.startswith("diff --git"):
-            new = None
-        elif new is None:
-            if line.startswith("--- a/"):
-                old = line[6:].removesuffix("\t")
-            elif line.startswith("+++ b/"):
-                new = line[6:].removesuffix("\t")
-        elif line.startswith("@@"):
-            # pyrefly: ignore[unsupported-operation]  every hunk header starts with "@@ -N"
-            number = int(re.match(r"@@ -(\d+)", line)[1])
-        elif line.startswith("-"):
-            removed.append((old, new, number, line[1:].strip()))
-            number += 1
-        elif line.startswith("+"):
-            added.add(line[1:].strip())
+    for (old_path, _, _, new_path, _, _), events in _iter_diff_hunks(diff):
+        for sign, lineno, raw in events:
+            text = raw.strip()
+            if sign == "-":
+                removed.append((old_path, new_path, lineno, text))
+            elif sign == "+":
+                added.add(text)
     lines = [
         f"{o}:{n}: {text[:100]}"
         for o, p, n, text in removed
         if re.search(r"\w", text)
         and text not in added
         and not text.startswith("//")
-        and not (p.endswith(".py") and text.startswith("#"))
+        and not (p is not None and p.endswith(".py") and text.startswith("#"))
     ]
     return lines + [f"{p}: deleted" for p in deleted]
 

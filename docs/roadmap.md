@@ -27,8 +27,10 @@ before milestone 9.
 
 `sisu` compiles:
 
-- `i64` and `bool`, with `let` for immutable bindings, `let mut` for
-  variables, and inferred types
+- `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` and `bool`, with `let` for
+  immutable bindings, `let mut` for variables, and inferred types. `f32`
+  follows in Part 3 of number types
+  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - functions and recursion
 - statements, fields, variants and arms that end at a line break, or at a `;`
   before the next one on the same line; an unnecessary `;` warns (`W0007`)
@@ -171,14 +173,13 @@ before milestone 9.
 - `selfhost/lexer.sisu`, Sisu's lexer written in Sisu, which uses generics and
   interfaces. The tests check that it prints the same tokens as
   `sisu build --emit tokens` for every test program that lexes without errors
-- `match` on an enum, `i64`, `u8`, `bool`, `char` or `string`, as an
-  expression or a statement, with one arm per line or a `;` between arms; a
-  pattern is a variant, bare or through its enum (`Num(n)`, `Expr.Num(n)`),
-  whose sub-patterns nest, or a name that binds, or `_`; a pattern is also a
-  literal (`0`, `'a'`,
-  `"x"`, `true`) on `i64`, `u8`, `char`, `bool` and `string`,
-  or a range (`'A'..='Z'`, `0..10`) on `i64`, `u8` and `char`, while at a
-  class or array position it is only a name or `_`; at an optional position,
+- `match` on an enum, any of the eight integer types, `bool`, `char` or `string`.
+  It works as an expression or a statement, with one arm per line or a `;` between arms.
+  A pattern is a variant, bare or through its enum (`Num(n)`, `Expr.Num(n)`),
+  whose sub-patterns nest, or a name that binds, or `_`.
+  A pattern is also a literal (`0`, `'a'`, `"x"`, `true`) on any integer type, `char`, `bool` or `string`.
+  It can be a range (`'A'..='Z'`, `0..10`) on any integer type or `char`.
+  At a class or array position, it is only a name or `_`. At an optional position,
   `Some(p)` and `None` match the optional, and a variant, a literal or a
   range matches the value inside; patterns may
   be alternatives
@@ -190,18 +191,22 @@ before milestone 9.
   comparisons (`nan` is not equal to itself, and `-0.0` equals `0.0`);
   `i64(x)`, an `i64?` that is `None` unless `x` is a whole number in range,
   and `f64(n)`; `[f64]` with `sum`, `==` and `contains`; `f64` in constants
-  and interpolation; methods such as `sqrt`, `pow`, `sin`, `is_nan` and
-  `hypot` on `f64`, `min`, `max` and `clamp` on `f64` and `i64`, and the
+  and interpolation. `f64` has methods such as `sqrt`, `pow`, `sin`, `is_nan`,
+  `hypot`, `min`, `max` and `clamp`. All eight integer widths have `min`, `max`
+  and `clamp` too (below). `f64` also has the
   constants `f64.pi`, `f64.tau`, `f64.e`, `f64.infinity`, `f64.nan`,
-  `f64.max`, `f64.min_positive` and `f64.epsilon`; `print` and
+  `f64.max`, `f64.min_positive` and `f64.epsilon`. `print` and
   interpolation show an `f64` as the shortest text that reads back the same
   (`1.0`, `1e16`, `inf`, `nan`)
 - format specs in interpolation, `{x:>8.2}`: an alignment (`<`, `>`, `^`), a
   width in code points, and a precision of decimals on an `f64`; a spec is
   `[align][width][.precision]`, and the interpolation still allocates once
-- `u8`, a byte whose arithmetic panics on overflow like `i64`'s, and the
-  conversions `i64(...)` and `u8(n)`, which is a `u8?` that is `None` when
-  `n` does not fit, with no panic
+- all eight integer widths (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`,
+  `u64`). Their arithmetic panics on overflow like `i64`'s. They have
+  `min`/`max` constants, `min`/`max`/`clamp` methods and signed `abs`. They
+  also have direct conversions, wrapping conversions (`T(wrapping: x)`), and
+  typed literal arguments (`u32(5)`). `f32` follows in Part 3
+  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - arrays such as `[i64]` and `[[bool]]`, built with `[1, 2, 3]` or `[0; n]`,
   read and written by index, compared with `==`, and walked with `for x in xs`
   or `for i in 0..n` (`..=` includes the end); `len`, `sum`, `contains`, `push`,
@@ -507,11 +512,12 @@ how to avoid it. Each milestone keeps the table current.
 
 | Operation | Panics when | Without the panic |
 | --- | --- | --- |
-| `+ - *`, unary `-` on `i64` or `u8` | the result overflows | check the range first; checked arithmetic is a gap |
-| `/` and `%` on `i64` or `u8` | the divisor is zero, or `i64` minimum divided by `-1` | check the divisor first |
+| `+ - *`, unary `-` on any integer type | the result overflows | check the range first; checked arithmetic is a gap |
+| `/` and `%` on any integer type | the divisor is zero, or a signed minimum divided by `-1` | check the divisor first |
+| `x.abs()` on a signed integer type | `x` is the type's minimum | check `x != T.min` first |
 | `xs[i]`, `xs[i] = v` | `i` is outside the array | check `0 <= i < xs.len()`, or call `xs.get(i)`, which gives `None` |
 | `[v; n]` | `n` is negative, or the array would be too large to allocate (`[0; 9223372036854775807]`) | check `n` first, and keep it to a size the program can use |
-| `xs.sum()` on `[i64]` | the sum overflows | gap |
+| `xs.sum()` on an integer array | the sum overflows | gap |
 | `panic(msg)`, `todo` | always | they are the deliberate panics |
 | `print`, `eprint`, `read_line` | the write or read fails | none for these; file functions return results (milestone 12) |
 | Conversions | never | they return an optional |
@@ -1603,10 +1609,10 @@ stretch goals" with no date. Each gap gets a milestone once a definition of
     FFI.
   - Before libraries ship: re-exports, project-level visibility, and enums
     that may gain variants without breaking users. Workspaces are open.
-- **Number types.** Sisu has `i64` and `u8`, and milestone 6 added `f64`.
-  The C FFI, binary file formats and hashing need `i32`, `u32`, `u64` and
-  `f32`. "Integer widths and wrapping" in "Open decisions" covers only part of
-  this.
+- **Number types.** Done for all eight integer widths (`i8`, `i16`, `i32`,
+  `i64`, `u8`, `u16`, `u32`, `u64`) and `f64`
+  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md)). `f32`
+  follows in Part 3. A size type moves to the C FFI design.
 - **Distributing `sisu`.** One line installs the newest nightly build on x86-64
   and ARM64 Linux and ARM64 macOS ([The nightly
   build](development.md#the-nightly-build)). The tarball holds `sisu`, the two
@@ -1947,10 +1953,12 @@ accepted.
     `interface Hash: Eq { fn hash(self, h: mut Hasher) }`.
   - Function values: whether they have `==` and `print`, and so what a
     record or class that holds one gets.
-- **Integer widths and wrapping.** `Hash` no longer needs a width or wrapping
-  arithmetic in the language, since the runtime's `Hasher` holds it. `u64` and
-  wrapping operators wait for the first Sisu code that needs them (ADR 0003),
-  and other widths, such as `i32`, for the FFI.
+- **Integer widths and wrapping.** Closed by
+  [ADR 0056](adr/0056-number-types-convert-only-when-written.md). All eight
+  integer widths are implemented, with explicit direct conversions and
+  `T(wrapping: x)` wrapping conversions. `f32` follows in Part 3.
+  `wrapping_add`, `wrapping_sub` and `wrapping_mul` wait for the bitwise
+  operators spec.
 - **Comprehensions.** Open again (the user's decision, 2026-10-27);
   milestone 3 had ruled them out. A form that fits the map literal is
   `[w: w.len() for w in words if w.len() > 3]`, sugar for an iterator chain

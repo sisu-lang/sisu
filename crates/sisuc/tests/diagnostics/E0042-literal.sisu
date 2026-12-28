@@ -1,0 +1,6 @@
+// GIVEN a negative literal where `u32` is expected
+// WHEN `sisu check` runs on it
+// THEN it reports E0042 with range help and no autofix
+fn main() {
+    let x: u32 = -1
+}

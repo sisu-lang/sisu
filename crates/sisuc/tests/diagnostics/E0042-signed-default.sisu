@@ -1,0 +1,7 @@
+// GIVEN unary `-` on a `u16` with no expected type
+// WHEN `sisu check` runs on it
+// THEN it reports E0042 with `-i64(y)` help and no autofix
+fn main() {
+    let y: u16 = 5
+    print(-y)
+}

@@ -554,7 +554,8 @@ in `codspeed.yml`:
   `bench/features/`;
 - the lexer in Sisu: `selfhost_lexer` runs the `-O2` build of
   `selfhost/lexer.sisu` on `bench/features/selfhost_lexer/input.sisu`, and
-  `build_selfhost_lexer` is an `-O2` build of `selfhost/lexer.sisu`;
+  `build_selfhost_lexer` is an `-O2` build of `selfhost/lexer.sisu`.
+  The compiled binary reads standard input (`< <file>`), not a file path argument;
 - the compiler on `bench/hello` (an `-O2` build), on `bench/binary_trees`
   (`check` and an `-O2` build) and on a generated 200-section input that uses
   most of the language.
@@ -1166,7 +1167,7 @@ nightly, a new gap fails the step and so the run, and a check that did not
 finish does too. The step appends its section to the job summary and uploads
 `fuzz/artifacts/summary.md` as `fuzz-program-failure`, so the issue holds the
 gap list or the reason. In any other run the step cannot fail the job. A run
-by hand with `workflow_dispatch` takes the seconds to fuzz, 60 to 14,400, and
+by hand with `workflow_dispatch` takes the seconds to fuzz, 60 to 13,200, and
 whether to run `--coverage` and `--gaps`. GitHub offers that only for a
 workflow already on `main`.
 

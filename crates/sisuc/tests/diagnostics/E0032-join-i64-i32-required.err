@@ -1,0 +1,10 @@
+error[E0032]: expected `i32`, found `i64`
+ --> E0032-join-i64-i32-required.sisu:4:18
+  |
+4 |     let c: i32 = a + b; print(c)
+  |            ---   ^
+  |            |
+  |            declared as `i32` here
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

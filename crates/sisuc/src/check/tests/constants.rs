@@ -367,20 +367,19 @@ fn const_diagnostics() {
     );
 }
 
-/// E0032's unsafe fix wraps the constant in the conversion, as it does a local.
+/// E0032 on a constant reports without an autofix under ADR 0054.
 #[test]
-fn mismatch_unsafe_fix_wraps_the_constant() {
-    for (src, wrapped) in [
-        ("const A: u8 = 1\nfn main() { let b: i64 = A }", "i64(A)"),
-        ("const A = 1\nfn main() { let b: u8? = A }", "u8(A)"),
+fn mismatch_on_constant_should_report_without_autofix() {
+    for src in [
+        "const A: u8 = 1\nfn main() { let b: i64 = A }",
+        "const A = 1\nfn main() { let b: u8? = A }",
     ] {
         let ds = diags(src);
         let [d] = ds.as_slice() else {
             panic!("{src}: {ds:?}");
         };
         assert_eq!(d.code(), Code::Mismatch);
-        assert!(applied(src, d).contains(wrapped), "{src}");
-        assert!(d.fixes().iter().all(|f| !f.safe()), "{src}");
+        assert!(d.fixes().is_empty(), "{src}");
     }
 }
 
@@ -392,25 +391,26 @@ fn conversion_in_constant_should_report_and_offer_safe_literal_fixes() {
     // The source, the codes it reports, and the program the fix gives, if there is one.
     type Case<'a> = (&'a str, &'a [(Code, (usize, usize))], Option<&'a str>);
     let error = |col| (Code::ConversionInConstant, (1, col));
-    let rows: [Case<'_>; 20] = [
-        ("const B = u8(200)", &[error(11)], Some("const B: u8 = 200")),
+    let rows: [Case<'_>; 22] = [
+        // SE-0213 literal arguments return the plain type and are valid in constants.
+        ("const B = u8(200)", &[], None),
         (
             "const C = char(65)",
             &[error(11)],
             Some("const C: char = 'A'"),
         ),
-        (
-            "const B: u8 = u8(200)",
-            &[error(15)],
-            Some("const B: u8 = 200"),
-        ),
+        ("const B: u8 = u8(200)", &[], None),
         // `'` and `\` need an escape, and a value that is not ASCII graphic is not offered.
         ("const C = char(39)", &[error(11)], None),
         ("const C = char(92)", &[error(11)], None),
         ("const C = char(32)", &[error(11)], None),
         ("const C = char(0xD7FF)", &[error(11)], None),
-        // A value that does not convert.
-        ("const B = u8(300)", &[error(11)], None),
+        // A literal argument that does not fit reports E0040 instead of E0100.
+        (
+            "const B = u8(300)",
+            &[(Code::IntegerDoesNotFit, (1, 14))],
+            None,
+        ),
         // An argument that does not fold, or has its own error, gives no fix.
         ("const B = u8(1 / 0)", &[error(11)], None),
         (
@@ -418,7 +418,7 @@ fn conversion_in_constant_should_report_and_offer_safe_literal_fixes() {
             &[error(11), (Code::Mismatch, (1, 18))],
             None,
         ),
-        ("const B = u8(-1)", &[error(11)], None),
+        ("const B = u8(-1)", &[(Code::NegatedU8, (1, 14))], None),
         (
             "const B = u8(-(-9223372036854775808 % -1))",
             &[error(11)],
@@ -426,31 +426,34 @@ fn conversion_in_constant_should_report_and_offer_safe_literal_fixes() {
         ),
         ("const C = char(0xD800)", &[error(11)], None),
         ("const C = char(0x110000)", &[error(11)], None),
-        // A declared type other than the target, or a call that is not the whole value.
+        // A declared type other than the target: `u8(200)` is plain `u8`, so only E0032 fires.
         (
             "const C: char = u8(200)",
+            &[(Code::Mismatch, (1, 17))],
+            None,
+        ),
+        ("const B = u8(200) + 1", &[], None),
+        // Non-literal fallible conversions still enforce E0100 guards on target, whole value,
+        // and short-circuited `&&` operands.
+        (
+            "const C: char = u8(1 + 0)",
             &[error(17), (Code::Mismatch, (1, 17))],
             None,
         ),
-        ("const B = u8(200) + 1", &[error(11)], None),
-        // Each call is reported, even where run time would not reach it.
+        ("const B = u8(1 + 0) + 1", &[error(11)], None),
         (
-            "const B = false && u8(1) == u8(2)",
-            &[error(20), error(29)],
+            "const B = false && u8(1 + 0) == u8(2 + 0)",
+            &[error(20), error(33)],
             None,
         ),
-        // A use of the constant says nothing more.
+        // A fallible conversion of another constant reports E0100 even when the value fits.
         (
-            "const B = u8(200)\nfn main() { let x: u8 = B }",
-            &[error(11)],
-            Some("const B: u8 = 200\nfn main() { let x: u8 = B }"),
+            "const A: i64 = 5\nconst B = u8(A)\nfn main() { let x: u8 = B }",
+            &[(Code::ConversionInConstant, (2, 11))],
+            Some("const A: i64 = 5\nconst B: u8 = 5\nfn main() { let x: u8 = B }"),
         ),
-        // A conversion that cannot fail is allowed, and its own errors stay.
-        (
-            "const N = i64(2)",
-            &[(Code::AlreadyConverted, (1, 15))],
-            None,
-        ),
+        // A literal argument is no longer E0054; non-literal errors inside still fire.
+        ("const N = i64(2)", &[], None),
         (
             "const M: u8 = 200\nconst N = i64(M + M)",
             &[(Code::ConstantPanics, (2, 15))],
@@ -493,4 +496,18 @@ fn main_beside_a_constant_named_main_is_not_missing() {
         (2, 7, "main"),
         &[(1, 4)],
     );
+}
+
+#[test]
+fn integer_width_constant_overflow_should_be_e0088() {
+    rows(&[
+        (
+            "const C: i8 = 100 + 100\nfn main() { print(C) }",
+            &[(Code::ConstantPanics, (1, 15))],
+        ),
+        (
+            "const C: u32 = 0 - 1\nfn main() { print(C) }",
+            &[(Code::ConstantPanics, (1, 16))],
+        ),
+    ]);
 }

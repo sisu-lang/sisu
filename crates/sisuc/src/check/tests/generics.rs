@@ -10070,8 +10070,8 @@ fn a_method_call_and_a_block_should_be_members_of_the_join_of_a_call() {
     );
     let (_, diagnostics) = checked(&src);
     assert!(
-        !diagnostics[0].fixes().is_empty(),
-        "the report should give the conversion `i64(...)`"
+        diagnostics[0].fixes().is_empty(),
+        "the report should have no autofix under ADR 0054"
     );
     let src = format!("{decls}print(max(n, s.len()))\n}}");
     let ds = found(&src);

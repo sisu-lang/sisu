@@ -1,0 +1,10 @@
+fn main() {
+    let a: i32 = 1
+    let b: i32 = 2
+    print(i32.abs(a))
+}
+
+// GIVEN a `main` that runs `let a: i32 = 1` on line 2, `let b: i32 = 2` on line 3 and `print(i32.abs(a))` on line 4
+// WHEN `sisu check` runs on it
+// THEN it reports E0106 at 4:11 with the message "math in Sisu is methods and constants on the number types"
+// AND the help shows `a.abs()` and no autofix

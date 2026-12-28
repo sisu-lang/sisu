@@ -2153,7 +2153,7 @@ impl Mono {
             | K::StructField { base: operand, .. }
             | K::ToAny(operand)
             | K::Wrap(operand)
-            | K::Convert(operand)
+            | K::Convert { operand, .. }
             | K::Print { operand, .. }
             | K::Dbg { operand, .. }
             | K::Panic(operand)

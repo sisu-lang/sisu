@@ -1,0 +1,6 @@
+// GIVEN an underscored decimal integer literal above `u64` maximum where `f64` is expected
+// WHEN `sisu check` runs on it
+// THEN it reports E0009 with float-literal help keeping the underscores
+fn main() {
+    let x: f64 = 18_446_744_073_709_551_616
+}

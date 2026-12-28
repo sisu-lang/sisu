@@ -37,11 +37,6 @@ error[E0032]: expected `i64?`, found `u8`
    |                       ----                ^
    |                       |
    |                       `coalesce` returns `i64?`
-   |
-help: if the types are right, convert it with `i64(...)`
-   |
-20 | fn coalesce(u: u8) -> i64? { first([]) ?? i64(u) }
-   |                                           ++++ +
 
 error[E0050]: cannot infer `S` for `put`
   --> E0050-open-call.sisu:21:28

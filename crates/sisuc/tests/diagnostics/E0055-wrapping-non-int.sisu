@@ -1,0 +1,9 @@
+// GIVEN wrapping labels on conversions involving a float
+// WHEN `sisu check` runs on it
+// THEN it reports E0055 on each `wrapping:` label with no help
+fn main() {
+    let x = f64(wrapping: 5)
+    let y = i32(wrapping: 2.5)
+    print(x)
+    print(y)
+}

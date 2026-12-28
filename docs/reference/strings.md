@@ -166,7 +166,7 @@ Interpolation and `print` write a value as text in the same way. They take a val
 
 | Type | Text |
 | --- | --- |
-| `i64`, `u8` | The decimal digits, with a `-` for a negative number |
+| `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` | The decimal digits, with a `-` for a negative number |
 | `f64` | The shortest decimal text that reads back as the same number |
 | `bool` | `true` or `false` |
 | `char` | The character |
@@ -273,7 +273,7 @@ A spec is `#`, or `[align][width][.precision]`. The next section explains `#`. A
 **Width and align**
 
 - {#strings.spec.pad} A part that is shorter than its width gets spaces. A part that is longer is not cut.
-- {#strings.spec.number-right} Without an align, a number (`i64`, `u8` or `f64`) is on the right, with the spaces on its left.
+- {#strings.spec.number-right} Without an align, a number (any integer type or `f64`) is on the right, with the spaces on its left.
 - {#strings.spec.other-left} Without an align, every other type is on the left, with the spaces on its right.
 - {#strings.spec.characters} The width counts characters, not bytes. `ä` and `😀` are each one column.
 - {#strings.spec.centre} `^` puts half of the spaces on each side. When the number of spaces is odd, the extra space is on the right.
@@ -287,7 +287,7 @@ A spec is `#`, or `[align][width][.precision]`. The next section explains `#`. A
 
 **Errors**
 
-- {#strings.spec.precision-type} A precision on a value that is not an `f64` is an error. [E0111](../diagnostics/E0111.md)
+- {#strings.spec.precision-type} A precision on a value that is not a float (`f64`) is an error. [E0111](../diagnostics/E0111.md)
 - {#strings.spec.limits} A width above 1000, or a precision above 30, is an error. [E0110](../diagnostics/E0110.md)
 - {#strings.spec.empty} A spec that is not `#` must hold a width or a precision, and a `.` needs digits. If not, it is an error. [E0108](../diagnostics/E0108.md)
 - {#strings.spec.other-parts} Other parts, such as zero padding, a sign, a fill character, a type letter, or a width from a variable, are errors. [E0109](../diagnostics/E0109.md)
@@ -359,4 +359,4 @@ Add(
 **Limits**
 
 - {#strings.flag.alone} `#` does not combine with a width, an alignment or a precision. `{x:#>8}` is an error. [E0109](../diagnostics/E0109.md)
-- {#strings.flag.scalars} `#` on an `i64`, a `u8`, an `f64`, a `bool`, a `char` or a `string` changes nothing.
+- {#strings.flag.scalars} `#` on any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), an `f64`, a `bool`, a `char` or a `string` changes nothing.

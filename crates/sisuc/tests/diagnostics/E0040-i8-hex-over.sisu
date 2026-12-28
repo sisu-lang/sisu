@@ -1,0 +1,7 @@
+// GIVEN a positive hex literal wider than 8 bits for `i8`
+// WHEN `sisu check` runs on it
+// THEN it reports E0040 with range help and no wrapping conversion help
+fn main() {
+    let x: i8 = 0x1FF
+    print(x)
+}

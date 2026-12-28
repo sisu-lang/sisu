@@ -4,7 +4,6 @@ use super::branch::whole_members;
 use super::expr::{fits, if_some, local, open_any, operator, path, takes_unit, typed};
 use super::generic::{PickWait, mismatched};
 use super::infer::Kind;
-use super::infer::LiteralCheck;
 use super::interface::Operation;
 use super::join::{Heading, JoinForm, JoinMember, Place};
 use super::reports::Reported;
@@ -13,9 +12,11 @@ use super::{
     block_expr, known_type, payload, type_of,
 };
 use crate::ast::{self, CompareOp, ExprKind};
-use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, JoinFormName, PeelIs, PeelLayers};
+use crate::diagnostic::{
+    Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp, PeelIs, PeelLayers,
+};
 use crate::lang::{self, Dispatch};
-use crate::number::{FloatType, IntType, NumberType};
+use crate::number::{IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
@@ -40,21 +41,6 @@ impl Checker<'_> {
         operand: &ast::Expr,
         expected: Expectation,
     ) -> Result<(Type, (Checked, bool)), Poisoned> {
-        // A member's `-` of a literal is a literal of an `Int` variable, as `integer` makes.
-        if (matches!(expected, Expectation::Member)
-            || (expected == Expectation::None && self.open_let_value(span))
-            || expected.ty().is_some_and(|want| self.bare_variable(want)))
-            && let ExprKind::Int { value, literal } = &operand.kind
-        {
-            let ty = self.int_variable(LiteralCheck {
-                span: operand.span,
-                literal: *literal,
-                value: value.unsigned_abs(),
-                negated: Some(span),
-            });
-            let literal = tir::Expr::new(tir::ExprKind::Int(i128::from(*value)), ty, operand.span);
-            return Ok((ty, (Ok(literal), false)));
-        }
         // The operand is a member: `-` converts at its top. A `None` expects an `i64`, as in
         // `None + 1`.
         let given = if self.none_written(operand) {
@@ -155,22 +141,54 @@ impl Checker<'_> {
         if let Some(ty) = type_of(&checked).filter(|ty| ty.has_param()) {
             return Err(Poisoned::untyped(self.param_lacks(operand.span, ty, "-")));
         }
-        if type_of(&checked) == Some(Type::U8) {
+        if let Some(int) = type_of(&checked).and_then(Type::int_type)
+            && !int.is_signed()
+        {
             // A literal's "does not fit" is moot once its negation is an error. That literal is
-            // a `u8` only because the context wants one, which the negation rejects.
+            // unsigned only because the context wants one, which the negation rejects.
             let literal = matches!(operand.kind, ExprKind::Int { .. });
             if literal {
                 // The operator gives a new poisoned value, so no value outlives the cut reports.
                 self.diagnostics.drop_since(before);
             }
-            // `i64(` and `)` give an `i64`, so the context must expect one or nothing.
-            let convert = (!literal
-                && expected != Expectation::Member
-                && matches!(expected.ty(), None | Some(Type::I64)))
-            .then_some(operand.span);
+            let help = if literal {
+                NegatedHelp::Range
+            } else if expected == Expectation::Member {
+                NegatedHelp::None
+            } else if int == IntType::U64 {
+                if matches!(expected.ty(), None | Some(Type::I64)) {
+                    self.source
+                        .quote(operand.span)
+                        .map_or(NegatedHelp::None, |operand| NegatedHelp::ConvertU64 {
+                            operand,
+                        })
+                } else {
+                    NegatedHelp::None
+                }
+            } else {
+                let signed = match expected.ty() {
+                    None => Some(IntType::I64),
+                    Some(ty) => ty
+                        .int_type()
+                        .filter(|t| t.is_signed() && t.min() <= int.min() && t.max() >= int.max()),
+                };
+                match signed {
+                    Some(signed) => {
+                        self.source
+                            .quote(operand.span)
+                            .map_or(NegatedHelp::None, |operand| NegatedHelp::ConvertSigned {
+                                operand,
+                                signed: signed.name(),
+                            })
+                    }
+                    None => NegatedHelp::None,
+                }
+            };
             let reported = self.diagnostics.error(DiagnosticKind::NegatedU8 {
+                ty: int.name(),
+                max: int.max(),
                 at: span,
-                convert,
+                help,
                 use_at: None,
             });
             return Err(Poisoned {
@@ -178,11 +196,10 @@ impl Checker<'_> {
                 ..Poisoned::untyped(reported)
             });
         }
-        let want = if type_of(&checked).map(payload) == Some(Type::F64) {
-            Type::F64
-        } else {
-            Type::I64
-        };
+        let want = type_of(&checked)
+            .map(payload)
+            .filter(|ty| NEGATABLE.contains(ty))
+            .unwrap_or(Type::I64);
         if expected.ty().map(|ty| self.table.default_open(payload(ty))) != Some(Type::I64)
             && let Some(got) = type_of(&checked)
                 .map(|got| self.normalize_concrete(self.table.default_open(got)))
@@ -2382,11 +2399,15 @@ impl Checker<'_> {
                     {
                         continue;
                     }
-                    if resolved == Type::U8 {
+                    if let Some(int) = resolved.int_type()
+                        && !int.is_signed()
+                    {
                         let use_at = table.first_use_of(ty);
                         self.error(DiagnosticKind::NegatedU8 {
+                            ty: int.name(),
+                            max: int.max(),
                             at: op_span,
-                            convert: None,
+                            help: NegatedHelp::None,
                             use_at,
                         });
                     } else if !NEGATABLE.contains(&resolved) {
@@ -2461,30 +2482,71 @@ impl Operator {
 
     /// The types the operator takes, in the order a mismatch lists them.
     pub(super) fn takes(self) -> &'static [Type] {
-        const COMPARE: &[Type] = &[
-            IntType::I64.ty(),
-            IntType::U8.ty(),
-            FloatType::F64.ty(),
-            Type::CHAR,
-            Type::STRING,
-        ];
-        const PLUS: &[Type] = &[
-            IntType::I64.ty(),
-            IntType::U8.ty(),
-            FloatType::F64.ty(),
-            Type::STRING,
-        ];
-        const ARITHMETIC: &[Type] = &[IntType::I64.ty(), IntType::U8.ty(), FloatType::F64.ty()];
+        const COMPARE_TYPES: [Type; NumberType::ACTIVE.len() + 2] =
+            active_with(&[Type::CHAR, Type::STRING]);
+        const PLUS_TYPES: [Type; NumberType::ACTIVE.len() + 1] = active_with(&[Type::STRING]);
+        const ARITHMETIC_TYPES: [Type; NumberType::ACTIVE.len()] = active_with(&[]);
         match self {
-            Operator::Compare => COMPARE,
-            Operator::Plus { .. } => PLUS,
-            Operator::Arithmetic { .. } => ARITHMETIC,
+            Operator::Compare => &COMPARE_TYPES,
+            Operator::Plus { .. } => &PLUS_TYPES,
+            Operator::Arithmetic { .. } => &ARITHMETIC_TYPES,
         }
     }
 }
 
-/// The types unary `-` takes. A `u8` is its own error: it cannot be negative.
-pub(super) const NEGATABLE: &[Type] = &[IntType::I64.ty(), FloatType::F64.ty()];
+/// Collects `NumberType::ACTIVE` followed by `extras`.
+const fn active_with<const N: usize>(extras: &[Type]) -> [Type; N] {
+    let mut out = [Type::UNIT; N];
+    let mut i = 0;
+    while i < NumberType::ACTIVE.len() {
+        out[i] = NumberType::ACTIVE[i].ty();
+        i += 1;
+    }
+    let mut j = 0;
+    while j < extras.len() {
+        out[i + j] = extras[j];
+        j += 1;
+    }
+    assert!(i + j == N, "operator type table length mismatch");
+    out
+}
+
+const fn is_negatable(number: NumberType) -> bool {
+    match number {
+        NumberType::Int(int) => int.is_signed(),
+        NumberType::Float(_) => true,
+    }
+}
+
+const NEGATABLE_COUNT: usize = {
+    let mut count = 0;
+    let mut i = 0;
+    while i < NumberType::ACTIVE.len() {
+        if is_negatable(NumberType::ACTIVE[i]) {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+};
+
+const NEGATABLE_TYPES: [Type; NEGATABLE_COUNT] = {
+    let mut out = [Type::UNIT; NEGATABLE_COUNT];
+    let mut i = 0;
+    let mut w = 0;
+    while i < NumberType::ACTIVE.len() {
+        if is_negatable(NumberType::ACTIVE[i]) {
+            out[w] = NumberType::ACTIVE[i].ty();
+            w += 1;
+        }
+        i += 1;
+    }
+    assert!(w == NEGATABLE_COUNT, "negatable type table length mismatch");
+    out
+};
+
+/// The types unary `-` takes. Unsigned integers are their own error: they cannot be negative.
+pub(super) const NEGATABLE: &[Type] = &NEGATABLE_TYPES;
 
 /// The span of the operator token `text` between the operands at `left` and `right`: the head of
 /// their join. The gap holds no other token, but it can hold a comment after the token.

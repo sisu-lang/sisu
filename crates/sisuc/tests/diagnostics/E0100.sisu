@@ -1,5 +1,8 @@
-const B = u8(200)
+// GIVEN a fallible `i32` conversion of a non-literal expression in a constant
+// WHEN `sisu check` runs on it
+// THEN it reports E0100 with `an i32?` and no fixed literal help
+const C: i32 = i32(5 + 0)
 
 fn main() {
-    print(B)
+    print(C)
 }

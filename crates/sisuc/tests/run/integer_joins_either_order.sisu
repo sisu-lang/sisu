@@ -1,0 +1,15 @@
+// GIVEN a `u16` local and integer literals before it in each join form
+// WHEN the program runs
+// THEN each join infers `u16` and prints the expected value
+fn pick<T>(_a: T, b: T) -> T { b }
+fn main() {
+    let x: u16 = 5
+    print([1, x])
+    print(if x > 0 { 1 } else { x })
+    print(if let _ = Some(x) { 1 } else { x })
+    print(match x { 0 => 1; _ => x })
+    print({ let o: u16? = None; o ?? 1 })
+    print(loop { if x == 0 { break 1 }; break x })
+    print({ let mut t = 0; t += x; t })
+    print(pick(1, x))
+}

@@ -4,13 +4,21 @@
 use std::borrow::Cow;
 use std::io::Write;
 
-/// The longest text of an `i64`: `-9223372036854775808`.
+/// The longest text of an `i64` or a `u64`: `-9223372036854775808` or `18446744073709551615`.
 const INT_BYTES: usize = 20;
 
 /// `value` in decimal, in `buffer`.
 pub(crate) fn int_text(value: i64, buffer: &mut [u8; INT_BYTES]) -> &[u8] {
     let mut rest = &mut buffer[..];
     write!(rest, "{value}").expect("20 bytes should hold every `i64`");
+    let len = INT_BYTES - rest.len();
+    &buffer[..len]
+}
+
+/// `value` in decimal, in `buffer`.
+pub(crate) fn u64_text(value: u64, buffer: &mut [u8; INT_BYTES]) -> &[u8] {
+    let mut rest = &mut buffer[..];
+    write!(rest, "{value}").expect("20 bytes should hold every `u64`");
     let len = INT_BYTES - rest.len();
     &buffer[..len]
 }
@@ -89,6 +97,23 @@ pub(crate) unsafe fn write(text: &[u8], out: *mut u8) -> *mut u8 {
 pub unsafe extern "C" fn sisu_write_int(value: i64, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises room for the text, at most the 20 bytes `int_text` gives.
     unsafe { write(int_text(value, &mut [0; INT_BYTES]), out) }
+}
+
+/// Writes `value` in decimal, as `print` does, to `out`, and returns the end of the text: `out`
+/// plus the bytes it wrote, at most 20. Interpolation calls this for a `u64` or a widened `u16`
+/// or `u32`.
+///
+/// # Safety
+///
+/// `out` has room for the decimal text of `value`, at most 20 bytes.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_write_u64(value: u64, out: *mut u8) -> *mut u8 {
+    // SAFETY: the caller promises room for the text, at most the 20 bytes `u64_text` gives.
+    unsafe { write(u64_text(value, &mut [0; INT_BYTES]), out) }
 }
 
 /// Writes `true` or `false`, as `print` does, to `out`, and returns the end of the text: `out`
@@ -558,9 +583,9 @@ mod tests {
     use std::borrow::Cow;
 
     use super::{
-        repair, sisu_pad, sisu_str_compare, sisu_utf8_count, sisu_utf8_decode, sisu_utf8_encode,
-        sisu_utf8_len, sisu_word_next, sisu_words_count, sisu_words_scan, sisu_write_bool,
-        sisu_write_char, sisu_write_int, sisu_write_str,
+        INT_BYTES, repair, sisu_pad, sisu_str_compare, sisu_utf8_count, sisu_utf8_decode,
+        sisu_utf8_encode, sisu_utf8_len, sisu_word_next, sisu_words_count, sisu_words_scan,
+        sisu_write_bool, sisu_write_char, sisu_write_int, sisu_write_str, sisu_write_u64, u64_text,
     };
 
     /// The number of bytes of `buffer` before `end`, which a writer returned for `buffer`.
@@ -627,6 +652,27 @@ mod tests {
             let end = unsafe { sisu_write_int(value, out.as_mut_ptr()) };
             let len = written(&out, end);
             assert_eq!(&out[..len], want.as_bytes());
+        }
+    }
+
+    /// `u64::MAX` fills the 20 bytes that a `u64` may take; smaller values take fewer.
+    #[test]
+    fn u64_text_and_write_u64_should_format_boundaries_within_twenty_bytes() {
+        for (value, want) in [
+            (0_u64, "0"),
+            (1, "1"),
+            (i64::MAX as u64, "9223372036854775807"),
+            ((i64::MAX as u64) + 1, "9223372036854775808"),
+            (u64::MAX, "18446744073709551615"),
+        ] {
+            let mut text_buf = [0; INT_BYTES];
+            assert_eq!(u64_text(value, &mut text_buf), want.as_bytes());
+            let mut out = vec![0; want.len()];
+            // SAFETY: `out` holds `want.len()` bytes, which is the formatted length of `value`.
+            #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+            let end = unsafe { sisu_write_u64(value, out.as_mut_ptr()) };
+            assert_eq!(written(&out, end), want.len(), "{value}");
+            assert_eq!(out, want.as_bytes(), "{value}");
         }
     }
 

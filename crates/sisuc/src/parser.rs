@@ -21,7 +21,7 @@ use crate::diagnostic::{
     Diagnostic, DiagnosticKind, ElseOf, ForeignPattern, ForeignRange, InterfaceBodyForm, Join,
     LetField, MatchIdiomForm, NestingForm, PowerFix, SpecForm, SpecLimit,
 };
-use crate::lexer::{Lexed, MIN_MAGNITUDE, Token, TokenKind, literal_too_large};
+use crate::lexer::{Lexed, Token, TokenKind};
 use crate::source::{Source, Span, removal_end};
 use crate::symbol::Symbol;
 
@@ -383,7 +383,10 @@ fn power_operand(e: &Expr, tokens: &[Token], right: bool) -> bool {
         | ExprKind::Field { .. }
         | ExprKind::MethodCall { .. }
         | ExprKind::Index { .. } => true,
-        ExprKind::Int { .. } | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) => right,
+        ExprKind::Int { negative: None, .. }
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => right,
         _ => parenthesised(tokens),
     }
 }
@@ -430,7 +433,7 @@ fn nested(kind: &TokenKind, depth: usize) -> Option<usize> {
     }
 }
 
-/// Whether `kind` begins a postfix link (`.`, `?.` or `[`); `postfix` and `at_min_literal`
+/// Whether `kind` begins a postfix link (`.`, `?.` or `[`); `postfix` and `at_int_literal`
 /// share it.
 fn starts_postfix(kind: &TokenKind) -> bool {
     matches!(
@@ -442,7 +445,7 @@ fn starts_postfix(kind: &TokenKind) -> bool {
 /// Whether an end follows the `..` or `..=` that was just read, when the next token is `kind`:
 /// an operand does. So does a `{`, a block expression, except in the head of a `for`, `if`,
 /// `while` or `match`, where `header` holds and the `{` opens the body. An integer literal does
-/// too, so that one too large for an `i64` gets its own error, not a range with no end.
+/// too, so that one too large for any integer type gets its own error, not a range with no end.
 fn range_end_starts(kind: &TokenKind, header: bool) -> bool {
     starts_operand(kind)
         || (*kind == TokenKind::LBrace && !header)
@@ -514,7 +517,7 @@ fn ends_in_open_if(e: &Expr) -> bool {
 /// another.
 fn starts_operand(kind: &TokenKind) -> bool {
     match kind {
-        TokenKind::Int(magnitude) => i64::try_from(*magnitude).is_ok(),
+        TokenKind::Int(magnitude) => magnitude.is_some(),
         _ => matches!(
             kind,
             TokenKind::Float(_)
@@ -1152,11 +1155,18 @@ impl<'a> Parser<'a> {
                     let magnitude = *magnitude;
                     let span = self.bump().span;
                     last_end = span.end();
-                    if let Ok(n) = i64::try_from(magnitude) {
+                    if let Some(n) = magnitude {
                         AttrValue::Int(n)
                     } else {
                         let skip_end = self.skip_attr_args(last_end);
-                        self.record_attr_error(at_start, skip_end, literal_too_large(span));
+                        let d = DiagnosticKind::IntegerTooLarge {
+                            text: self.source.text(span).to_string(),
+                            at: span,
+                            negative: false,
+                            float_help: false,
+                        }
+                        .into();
+                        self.record_attr_error(at_start, skip_end, d);
                         self.skip_newlines();
                         return None;
                     }
@@ -4144,21 +4154,11 @@ impl<'a> Parser<'a> {
         let minus = (token.kind == TokenKind::Minus).then(|| self.bump().span);
         let token = self.peek();
         let literal = match (&token.kind, minus) {
-            (&TokenKind::Int(magnitude), _) => {
-                // Only a `-` takes `i64::MIN`'s magnitude, as in an expression.
-                let value = if minus.is_some() && magnitude == MIN_MAGNITUDE {
-                    i64::MIN
-                } else {
-                    let value =
-                        i64::try_from(magnitude).map_err(|_| literal_too_large(token.span))?;
-                    if minus.is_some() { -value } else { value }
-                };
-                Literal::Int {
-                    value,
-                    text: token.span,
-                    negative: minus,
-                }
-            }
+            (&TokenKind::Int(magnitude), _) => Literal::Int {
+                magnitude,
+                text: token.span,
+                negative: minus,
+            },
             (_, Some(_)) => return Err(self.expected("an integer literal")),
             (&TokenKind::Char(c), None) => Literal::Char(c),
             (TokenKind::Str(s), None) => Literal::Str(s.clone()),
@@ -5312,14 +5312,19 @@ impl<'a> Parser<'a> {
         // Each prefix operator is a link of a chain.
         self.reach(self.depth.link())?;
         let start = self.bump().span;
-        if matches!(op, UnaryOp::Neg) && self.at_min_literal() {
-            // `i64::MIN` has no positive twin, so `-9223372036854775808` is one literal.
-            let literal = self.bump().span;
+        if matches!(op, UnaryOp::Neg) && self.at_int_literal() {
+            // A unary `-` before an integer literal with no postfix link forms one negative
+            // literal. The checker tests it against signed widths and rejects unsigned widths.
+            let literal = self.peek().span;
+            let TokenKind::Int(magnitude) = self.bump().kind else {
+                unreachable!("at_int_literal checked TokenKind::Int");
+            };
             return Ok(Expr {
                 span: start.to(literal),
                 kind: ExprKind::Int {
-                    value: i64::MIN,
+                    magnitude,
                     literal,
+                    negative: Some(start),
                 },
             });
         }
@@ -5333,11 +5338,11 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// Whether the next token is the magnitude of `i64::MIN` that nothing postfix follows. A `.`,
-    /// `?.` or `[` would apply to the literal before the `-` does, so that literal is too large.
-    fn at_min_literal(&self) -> bool {
+    /// Whether the next token is an integer literal that nothing postfix follows. A `.`, `?.` or
+    /// `[` binds before `-`, splitting the literal from the unary operator.
+    fn at_int_literal(&self) -> bool {
         // `Int` is never `Eof`, so the token after it exists.
-        matches!(self.peek().kind, TokenKind::Int(MIN_MAGNITUDE))
+        matches!(self.peek().kind, TokenKind::Int(_))
             && !starts_postfix(&self.tokens[self.pos + 1].kind)
     }
 
@@ -5471,13 +5476,12 @@ impl<'a> Parser<'a> {
     fn primary(&mut self) -> Result<Expr, Diagnostic> {
         let token = self.peek().clone();
         let kind = match token.kind {
-            TokenKind::Int(value) => {
-                // `MIN_MAGNITUDE` fits only as the operand of a `-`, which `unary` takes first.
-                let value = i64::try_from(value).map_err(|_| literal_too_large(token.span))?;
+            TokenKind::Int(magnitude) => {
                 self.bump();
                 ExprKind::Int {
-                    value,
+                    magnitude,
                     literal: token.span,
+                    negative: None,
                 }
             }
             TokenKind::Float(x) => {
@@ -5913,7 +5917,7 @@ fn starts_negative(e: &Expr) -> bool {
         ExprKind::Unary {
             op: UnaryOp::Neg, ..
         } => true,
-        ExprKind::Int { value, .. } => *value < 0,
+        ExprKind::Int { negative, .. } => negative.is_some(),
         ExprKind::Binary { lhs, .. }
         | ExprKind::Coalesce { lhs, .. }
         | ExprKind::Is { lhs, .. } => starts_negative(lhs),
@@ -6142,30 +6146,48 @@ mod tests {
 
     /// The magnitude of `i64::MIN` is `i64::MIN` after a `-` in any base, and too large without.
     #[test]
-    fn min_magnitude_in_hex() {
+    fn min_magnitude_in_hex_should_parse_with_and_without_minus() {
         assert_eq!(
             body("fn main() { -0x8000_0000_0000_0000 }"),
             "(block -9223372036854775808)"
         );
         assert_eq!(
-            parse_err("fn main() { 0x8000_0000_0000_0000 }"),
-            (Code::IntegerTooLarge, 1, 13)
+            body("fn main() { 0x8000_0000_0000_0000 }"),
+            "(block 9223372036854775808)"
         );
     }
 
-    /// Anywhere else 2^63 is the one "too large" error, at the literal. The lexer rejects larger.
+    /// Magnitudes up to `u64::MAX` parse anywhere; postfix links split `-` from the literal.
     #[test]
-    fn min_magnitude_elsewhere_is_too_large() {
-        for (src, col) in [
-            ("fn main() { 9223372036854775808 }", 13),
-            ("fn main() { -(9223372036854775808) }", 15),
-            ("fn main() { 1 - 9223372036854775808 }", 17),
+    fn min_magnitude_elsewhere_should_parse_and_respect_postfix() {
+        for (src, printed) in [
+            (
+                "fn main() { 9223372036854775808 }",
+                "(block 9223372036854775808)",
+            ),
+            (
+                "fn main() { -(9223372036854775808) }",
+                "(block (- 9223372036854775808))",
+            ),
+            (
+                "fn main() { 1 - 9223372036854775808 }",
+                "(block (- 1 9223372036854775808))",
+            ),
             // The `.` and `[` bind tighter than the `-`, so they apply to the literal.
-            ("fn main() { -9223372036854775808.x }", 14),
-            ("fn main() { -9223372036854775808?.x }", 14),
-            ("fn main() { -9223372036854775808[0] }", 14),
+            (
+                "fn main() { -9223372036854775808.x }",
+                "(block (- (. 9223372036854775808 x)))",
+            ),
+            (
+                "fn main() { -9223372036854775808?.x }",
+                "(block (- (?. 9223372036854775808 x)))",
+            ),
+            (
+                "fn main() { -9223372036854775808[0] }",
+                "(block (- (index 9223372036854775808 0)))",
+            ),
         ] {
-            assert_eq!(parse_err(src), (Code::IntegerTooLarge, 1, col), "{src}");
+            assert_eq!(body(src), printed, "{src}");
         }
     }
 
@@ -6388,10 +6410,10 @@ mod tests {
 
     /// `break` takes a value only when the next token can start one.
     #[test]
-    fn break_value_ends_where_a_jump_ends() {
+    fn break_value_should_end_where_a_jump_ends() {
         for (src, printed) in [
             ("break 1", "(break 1)"),
-            ("break -1", "(break (- 1))"),
+            ("break -1", "(break -1)"),
             ("break\n f()", "(break)"),
             ("break; f()", "(break)"),
             ("break", "(break)"),
@@ -6488,11 +6510,11 @@ mod tests {
     /// After `break`, a name is the loop label only while a loop with that label is open around
     /// the jump, its own header included; after `continue`, any name is.
     #[test]
-    fn jump_labels() {
+    fn jump_labels_should_parse_each_labeled_form() {
         for (src, printed) in [
             (
                 "outer: for x in xs { break outer -1 }",
-                "(for :outer x xs (block (break :outer (- 1))))",
+                "(for :outer x xs (block (break :outer -1)))",
             ),
             (
                 "for x in xs { break outer -1 }",
@@ -6508,7 +6530,7 @@ mod tests {
             ),
             (
                 "outer: while ok(loop { break outer - 1 }) { }",
-                "(while :outer (call ok (loop (block (break :outer (- 1))))) (block))",
+                "(while :outer (call ok (loop (block (break :outer -1)))) (block))",
             ),
         ] {
             assert_eq!(expr(src), printed, "{src}");
@@ -6575,7 +6597,7 @@ mod tests {
             matches!(
                 &rhs.kind,
                 ExprKind::Break { label: Some(label), value: Some(value), .. }
-                    if label.name.as_str() == "outer" && matches!(value.kind, ExprKind::Int { value: 2, .. })
+                    if label.name.as_str() == "outer" && matches!(value.kind, ExprKind::Int { magnitude: Some(2), negative: None, .. })
             ),
             "{rhs:?}"
         );
@@ -7904,7 +7926,7 @@ mod tests {
             ("fn main() {\n    print(1 & _)\n}", (2, 13)),
             // A literal that `&&` would not take either.
             (
-                "fn main() {\n    print(1 & 9223372036854775808)\n}",
+                "fn main() {\n    print(1 & 18446744073709551616)\n}",
                 (2, 13),
             ),
         ] {
@@ -8960,7 +8982,6 @@ mod tests {
                 Code::Expected,
                 22,
             ),
-            ("let 99999999999999999999 = 1", Code::IntegerTooLarge, 17),
         ] {
             assert_eq!(expr_err(src), (code, 1, col), "{src}");
         }
@@ -10654,7 +10675,7 @@ mod tests {
     /// A negative literal holds its signed value, the `-`'s span and the digits' span; the
     /// printer shows only the magnitude and the sign, so it cannot tell them apart.
     #[test]
-    fn literal_values() {
+    fn literal_values_should_record_sign_and_digits() {
         let (src, patterns) = arm_patterns(
             "        5 => 1\n        -5 => 1\n        -0 => 1\n        -9223372036854775808 => 1",
         );
@@ -10662,7 +10683,7 @@ mod tests {
             .iter()
             .map(|p| {
                 let PatternKind::Literal(Literal::Int {
-                    value,
+                    magnitude,
                     text,
                     negative,
                 }) = &p.kind
@@ -10670,7 +10691,7 @@ mod tests {
                     panic!("expected an integer literal");
                 };
                 (
-                    *value,
+                    crate::ast::signed_int(*magnitude, *negative),
                     &src[text.range()],
                     negative.map(|minus| &src[minus.range()]),
                 )
@@ -10679,10 +10700,10 @@ mod tests {
         assert_eq!(
             ints,
             [
-                (5, "5", None),
-                (-5, "5", Some("-")),
-                (0, "0", Some("-")),
-                (i64::MIN, "9223372036854775808", Some("-")),
+                (Some(5), "5", None),
+                (Some(-5), "5", Some("-")),
+                (Some(0), "0", Some("-")),
+                (Some(i128::from(i64::MIN)), "9223372036854775808", Some("-")),
             ]
         );
     }
@@ -10755,12 +10776,6 @@ mod tests {
             (arm("A if * => 1"), Code::Expected, (3, 14), None),
             (main("let r = 1..."), Code::ForeignRange, (2, 14), None),
             (arm("1.5 => 1"), Code::Expected, (3, 9), None),
-            (
-                arm("9223372036854775808 => 1"),
-                Code::IntegerTooLarge,
-                (3, 9),
-                None,
-            ),
             (
                 main("let y = a | b"),
                 Code::UnexpectedCharacter,
@@ -11237,8 +11252,8 @@ mod tests {
     #[test]
     fn range_end_should_keep_the_literal_error() {
         assert_eq!(
-            expr_err("f(0..9223372036854775808)"),
-            (Code::IntegerTooLarge, 1, 18)
+            expr("f(0..18446744073709551616)"),
+            "(call f (.. 0 <overflow>))"
         );
     }
 
@@ -12659,8 +12674,8 @@ mod tests {
         );
         // On a tie, the lexer's error wins: it may have caused the parse error.
         assert_eq!(
-            parse_err("fn main() {\n    let 99999999999999999999 = 1\n}\n"),
-            (Code::IntegerTooLarge, 2, 9)
+            parse_err("fn main() {\n    let 0x = 1\n}\n"),
+            (Code::BasePrefixWithoutDigits, 2, 9)
         );
         // The parser no longer reports a pattern with no `else`, so the lexer's error, at the
         // first `_`, stands alone.
@@ -13981,7 +13996,7 @@ mod tests {
         let rows = [
             (
                 "integer too large",
-                "@x(n: 9223372036854775808)\nfn _f() {}",
+                "@x(n: 18446744073709551616)\nfn _f() {}",
                 vec![(Code::IntegerTooLarge, (1, 7))],
             ),
             (
@@ -14366,9 +14381,11 @@ mod tests {
     }
 
     #[test]
-    fn integer_above_i64_should_be_e0009() {
-        let src = "@x(n: 9223372036854775808)\nfn _f() {}\nfn main() {}";
+    fn integer_above_u64_should_be_e0009() {
+        let src = "@x(n: 18446744073709551616)\nfn _f() {}\nfn main() {}";
         assert_eq!(parse_err(src), (Code::IntegerTooLarge, 1, 7));
+        let ok_src = "@x(n: 18446744073709551615)\nfn _f() {}\nfn main() {}";
+        assert_eq!(parsed(ok_src).diagnostics, []);
     }
 
     #[test]

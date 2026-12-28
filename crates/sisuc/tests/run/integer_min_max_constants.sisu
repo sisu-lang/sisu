@@ -1,0 +1,9 @@
+// GIVEN a `main` that prints `min` and `max` constants on integer types
+// WHEN it runs
+// THEN it prints each constant's decimal value
+fn main() {
+    print(i8.min) // -128
+    print(u64.max) // 18446744073709551615
+    print(i64.max) // 9223372036854775807
+    print(u8.min) // 0
+}

@@ -14,10 +14,7 @@ error[E0032]: the two sides of `+=` have different types
   |     |
   |     `i64`
   |
-help: if the types are right, convert it with `i64(...)`
-  |
-8 |     t += i64(a)
-  |          ++++ +
+  = help: if the types are right, convert it with `t += i64(a)`
 
 sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

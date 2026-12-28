@@ -1,0 +1,29 @@
+// GIVEN unpadded interpolation of minimum and maximum values for all eight integer widths
+// WHEN the program runs
+// THEN each prints its exact decimal text without buffer overflow
+fn main() {
+    let i8_lo: i8 = -128
+    let i8_hi: i8 = 127
+    let i16_lo: i16 = -32768
+    let i16_hi: i16 = 32767
+    let i32_lo: i32 = -2147483648
+    let i32_hi: i32 = 2147483647
+    let i64_lo: i64 = -9223372036854775808
+    let i64_hi: i64 = 9223372036854775807
+    let u8_lo: u8 = 0
+    let u8_hi: u8 = 255
+    let u16_lo: u16 = 0
+    let u16_hi: u16 = 65535
+    let u32_lo: u32 = 0
+    let u32_hi: u32 = 4294967295
+    let u64_lo: u64 = 0
+    let u64_hi: u64 = 18446744073709551615
+    print("{i8_lo} {i8_hi}")
+    print("{i16_lo} {i16_hi}")
+    print("{i32_lo} {i32_hi}")
+    print("{i64_lo} {i64_hi}")
+    print("{u8_lo} {u8_hi}")
+    print("{u16_lo} {u16_hi}")
+    print("{u32_lo} {u32_hi}")
+    print("{u64_lo} {u64_hi}")
+}

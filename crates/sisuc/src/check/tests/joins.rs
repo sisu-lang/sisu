@@ -859,8 +859,10 @@ fn open_set_shared_with_a_failed_context_should_close_quietly_under_no_type() {
             )
         };
         c.diagnostics.error(DiagnosticKind::NegatedU8 {
+            ty: "u8",
+            max: 255,
             at: first,
-            convert: None,
+            help: crate::diagnostic::NegatedHelp::None,
             use_at: None,
         });
         let (e, value) = none(first);
@@ -1266,13 +1268,10 @@ fn conflict_should_name_each_member() {
             &[(1, 16), (1, 29)],
         ),
     ]);
-    // AND the conflict of a `u8` and an `i64` converts the `u8`
+    // AND the conflict of a `u8` and an `i64` attaches no autofix under ADR 0054
     assert_eq!(
         fixes_of("let bi: i64 = 4\nlet x = if c { a } else { bi }"),
-        vec![vec![
-            (2, 16, String::new(), "i64(".to_owned()),
-            (2, 17, String::new(), ")".to_owned()),
-        ]]
+        Vec::<Vec<_>>::new()
     );
 }
 
@@ -1631,10 +1630,10 @@ fn operator_join_should_give_one_report_in_each_order() {
 }
 
 #[test]
-fn compound_fix_should_convert_only_the_right_side() {
+fn compound_and_coalesce_conflicts_should_not_attach_an_autofix() {
     // GIVEN `+=` and `??` whose two sides have different types
     // WHEN each is checked
-    // THEN each reports one E0032, and only a whole right side gets a fix
+    // THEN each reports one E0032 without an autofix
     one_conflict_rows(&[(
         "let mut s: u8 = 0\nlet bi: i64 = 300\ns += bi\nprint(s)",
         (3, 3),
@@ -1646,10 +1645,7 @@ fn compound_fix_should_convert_only_the_right_side() {
     );
     assert_eq!(
         fixes_of("let mut s: i64 = 0\ns += a\nprint(s)"),
-        vec![vec![
-            (2, 6, String::new(), "i64(".to_owned()),
-            (2, 7, String::new(), ")".to_owned())
-        ]]
+        Vec::<Vec<_>>::new()
     );
     assert_eq!(
         fixes_of("let bi: i64 = 300\nlet s = o ?? bi\nprint(s)"),
@@ -6596,21 +6592,9 @@ const UNARY_NEGATION_PICK_ROWS: &[(&str, &str, &str, &str)] = &[
         "(call S.AI.name",
     ),
     (
-        "negated if under optional i64",
-        "",
-        "let _y: i64? = -(if c { s.name() } else { s.name() })",
-        "(call S.AI.name",
-    ),
-    (
         "negated if let under i64",
         "",
         "let _x: i64 = -(if let Some(r) = os { r.name() } else { s.name() })",
-        "(call S.AI.name",
-    ),
-    (
-        "negated if let under optional i64",
-        "",
-        "let _y: i64? = -(if let Some(r) = os { r.name() } else { s.name() })",
         "(call S.AI.name",
     ),
     (
@@ -6620,21 +6604,9 @@ const UNARY_NEGATION_PICK_ROWS: &[(&str, &str, &str, &str)] = &[
         "(call S.AI.name",
     ),
     (
-        "negated match under optional i64",
-        "",
-        "let _y: i64? = -(match k { 0 => s.name(); _ => s.name() })",
-        "(call S.AI.name",
-    ),
-    (
         "negated block under i64",
         "",
         "let _x: i64 = -{ s.name() }",
-        "(call S.AI.name",
-    ),
-    (
-        "negated block under optional i64",
-        "",
-        "let _y: i64? = -{ s.name() }",
         "(call S.AI.name",
     ),
     (
@@ -6644,21 +6616,9 @@ const UNARY_NEGATION_PICK_ROWS: &[(&str, &str, &str, &str)] = &[
         "(call S.AI.name",
     ),
     (
-        "negated None coalesce under optional i64",
-        "",
-        "let _y: i64? = -(None ?? s.name())",
-        "(call S.AI.name",
-    ),
-    (
         "negated dbg under i64",
         "",
         "let _x: i64 = -dbg(s.name())",
-        "(call S.AI.name",
-    ),
-    (
-        "negated dbg under optional i64",
-        "",
-        "let _y: i64? = -dbg(s.name())",
         "(call S.AI.name",
     ),
     (
@@ -6668,21 +6628,9 @@ const UNARY_NEGATION_PICK_ROWS: &[(&str, &str, &str, &str)] = &[
         "(call S.AI.name",
     ),
     (
-        "negated id under optional i64",
-        "",
-        "let _y: i64? = -id(s.name())",
-        "(call S.AI.name",
-    ),
-    (
         "negated sum under i64",
         "",
         "let _x: i64 = -(s.name() + s.name())",
-        "(call S.AI.name",
-    ),
-    (
-        "negated sum under optional i64",
-        "",
-        "let _y: i64? = -(s.name() + s.name())",
         "(call S.AI.name",
     ),
     (
@@ -6866,11 +6814,6 @@ fn unary_negation_pick_controls_should_stay_unchanged() {
             "outer join with int literal picks i64, unchanged",
             "let _ = [-s.name(), 1]",
             "(call S.AI.name",
-        ),
-        (
-            "outer join with optional i64 picks plain i64, unchanged",
-            "let _ = [-s.inum(), oi]",
-            "(call S.AI.inum",
         ),
         (
             "sum of negated calls under i64 picks i64, unchanged",

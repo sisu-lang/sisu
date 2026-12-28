@@ -182,6 +182,8 @@ pub(super) enum Callee<'a> {
     Written(&'a MutSite<'a>),
     /// A built-in, by the name that the call writes: `print`, `xs.push`.
     Unnamed(&'a dyn fmt::Display),
+    /// An accepted `wrapping:` integer conversion, which refuses `mut` even though it is labeled.
+    Wrapping(&'a dyn fmt::Display),
     /// A constructor, written `shown`: a class's, or a variant's when `class` is false. Its
     /// arguments carry a label when `labeled`.
     Construct {
@@ -1129,7 +1131,12 @@ impl Checker<'_> {
     pub(super) fn refuse_mut(&mut self, args: &[ast::Arg], callee: Callee<'_>) {
         for (i, arg) in args.iter().enumerate() {
             let Some(at) = arg.mut_keyword else { continue };
-            if arg.label.is_some() && !matches!(callee, Callee::Construct { labeled: true, .. }) {
+            if arg.label.is_some()
+                && !matches!(
+                    callee,
+                    Callee::Construct { labeled: true, .. } | Callee::Wrapping(_)
+                )
+            {
                 continue;
             }
             let form = match &callee {
@@ -1145,7 +1152,7 @@ impl Checker<'_> {
                         callee: site.callee.to_string(),
                     },
                 },
-                Callee::Unnamed(name) => NotMutForm::Unnamed {
+                Callee::Unnamed(name) | Callee::Wrapping(name) => NotMutForm::Unnamed {
                     position: i + 1,
                     callee: name.to_string(),
                 },

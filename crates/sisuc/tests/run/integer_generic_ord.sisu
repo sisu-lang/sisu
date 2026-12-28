@@ -1,0 +1,12 @@
+// GIVEN a generic function bounded by `Ord` and two `u32` values
+// WHEN `larger` runs on them
+// THEN it prints the larger `u32` value in decimal
+fn larger<T: Ord>(a: T, b: T) -> T {
+    if a > b { a } else { b }
+}
+
+fn main() {
+    let a: u32 = 3000000000
+    let b: u32 = 7
+    print(larger(a, b))
+}

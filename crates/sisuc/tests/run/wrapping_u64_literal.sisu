@@ -1,0 +1,6 @@
+// GIVEN a program that wraps a `u64(...)` literal above `i64.max` into `i64`
+// WHEN it runs
+// THEN it prints "-1"
+fn main() {
+    print(i64(wrapping: u64(0xFFFF_FFFF_FFFF_FFFF))) // -1
+}

@@ -171,7 +171,7 @@ An array has these methods:
 | Method | Result | Meaning |
 | --- | --- | --- |
 | `xs.len()` | `i64` | The number of elements |
-| `xs.sum()` | The element type | The sum of the elements of an `[i64]` or an `[f64]` |
+| `xs.sum()` | The element type | The sum of the elements of a number array |
 | `xs.contains(x)` | `bool` | `true` when an element is equal to `x`, as `==` tells |
 | `xs.first()` | The element type, optional | The first element, or `None` when `xs` is empty |
 | `xs.last()` | The element type, optional | The last element, or `None` when `xs` is empty |
@@ -203,15 +203,27 @@ fn main() {
 
 **Where the methods come from**
 
-- The prelude writes `sum` in Sisu, in an `extend [i64]` block and an `extend [f64]` block. It writes `contains` in an `extend<T: Eq> [T]` block, and `first`, `last` and `get` in an `extend<T> [T]` block.
+- The prelude writes `sum` in Sisu for every integer array type and for `[f64]`. It writes `contains` in an `extend<T: Eq> [T]` block, and `first`, `last` and `get` in an `extend<T> [T]` block.
 - The compiler writes `len`.
 - A program cannot write an `extend` block for an array. Only the prelude can.
 
 **sum**
 
-- `sum` takes only an `[i64]` or an `[f64]`. [E0069](../diagnostics/E0069.md)
+- `sum` takes any array of integers (`[i8]` through `[u64]`) or `[f64]`. [E0069](../diagnostics/E0069.md)
 - It adds the elements in order. The sum of an empty array is zero.
-- On an `[i64]`, a sum outside the range of `i64` stops the program with a panic ([Overflow](operators.md#overflow)).
+- On an integer array, a sum outside the range of its element type stops the program with a panic ([Overflow](operators.md#overflow)).
+- So `s.bytes().sum()` panics above 255. To sum bytes into an `i64`, loop over them:
+
+```sisu
+fn main() {
+    let mut total = 0
+    for b in "sauna".bytes() {
+        total += i64(b)
+    }
+    print(total)                 // 536
+}
+```
+
 - The panic names the line of the `.sum()` call, not a line of the prelude.
 
 **contains**

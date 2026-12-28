@@ -1,0 +1,14 @@
+error[E0100]: a constant cannot use a conversion that can fail
+ --> E0100-const-arg.sisu:5:16
+  |
+5 | const C: i32 = i32(A)
+  |                ^^^^^^ `i32(...)` gives an `i32?`
+  |
+help: write the literal with its type
+  |
+5 - const C: i32 = i32(A)
+5 + const C: i32 = 5
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0100

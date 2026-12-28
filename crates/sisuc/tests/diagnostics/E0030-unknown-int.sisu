@@ -1,0 +1,8 @@
+fn main() {
+    let x: i33 = 1
+    print(x)
+}
+
+// GIVEN a program with `let x: i33 = 1`
+// WHEN `sisu check` runs on it
+// THEN it reports E0030 with help naming "number types"

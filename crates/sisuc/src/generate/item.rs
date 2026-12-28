@@ -14,6 +14,7 @@ use super::writer::Piece;
 use super::{
     Answer, BoundSite, Cost, DEPTHS, Gen, Known, MAX_NESTING, MAX_SIZE, NO_BOUND, NOT_A_CLASS,
 };
+use crate::number::{IntType, NumberType};
 
 /// The most items before `main`.
 const MAX_ITEMS: usize = 8;
@@ -87,14 +88,13 @@ thread_local! {
     pub(super) static DEFAULT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A known site (decision 3): a function `k<n>` of straight-line `i64` or `u8` arithmetic
-/// over its two parameters, a call of it on literals, and what the call gives, worked out
-/// here.
+/// A known site (decision 3): a function `k<n>` of straight-line integer arithmetic over its two
+/// parameters, a call of it on literals, and what the call gives, worked out here.
 struct KnownSite {
     marker: String,
     function: String,
     call: String,
-    answer: Result<i64, &'static str>,
+    answer: Result<i128, &'static str>,
 }
 
 /// The statements of `shapes`, and the bound sites in them.
@@ -649,7 +649,7 @@ fn take(next: &mut usize) -> usize {
 /// `string`'s length.
 #[derive(Clone, Copy)]
 pub(crate) struct Folded {
-    value: i64,
+    value: i128,
     size: u64,
 }
 
@@ -1016,12 +1016,16 @@ impl Gen<'_> {
     /// The known site `k<n>`: its function, of `let`s each an operator over two of the
     /// parameters and the `let`s before, a call of it, and its result.
     fn known_site(&mut self, n: usize) -> KnownSite {
-        let ty = if self.rewrite_pick(2) == 0 {
-            Ty::I64
-        } else {
-            Ty::U8
-        };
-        let (first, second) = (self.known_arg(&ty), self.known_arg(&ty));
+        let ints: Vec<IntType> = NumberType::ACTIVE
+            .iter()
+            .filter_map(|num| match num {
+                NumberType::Int(int) => Some(*int),
+                NumberType::Float(_) => None,
+            })
+            .collect();
+        let int = ints[self.rewrite_pick(ints.len())];
+        let ty = Ty::Int(int);
+        let (first, second) = (self.known_arg(int), self.known_arg(int));
         let marker = format!("k{n}");
         let mut function = format!("fn {marker}(a: {ty}, b: {ty}) -> {ty} {{");
         let mut names = vec!["a".to_string(), "b".to_string()];
@@ -1056,15 +1060,18 @@ impl Gen<'_> {
         }
     }
 
-    /// An argument of a known site: a literal of `ty`, `i64` or `u8`, often at an end of its
-    /// range, and its value.
-    fn known_arg(&mut self, ty: &Ty) -> (String, i64) {
-        let n = if *ty == Ty::U8 {
-            let any = self.ru.int_in_range(0..=255).unwrap_or(0);
-            [0, 1, 2, 255, any][self.rewrite_pick(5)]
+    /// An argument of a known site: a literal of `int`, often at an end of its range, and its
+    /// value.
+    fn known_arg(&mut self, int: IntType) -> (String, i128) {
+        let n = if int.is_signed() {
+            let any = self
+                .ru
+                .int_in_range(int.min().max(-1_000)..=int.max().min(1_000))
+                .unwrap_or(0);
+            [0, 1, -1, 7, int.max(), int.min(), any][self.rewrite_pick(7)]
         } else {
-            let any = self.ru.int_in_range(-1_000..=1_000).unwrap_or(0);
-            [0, 1, -1, 7, i64::MAX, i64::MIN, any][self.rewrite_pick(7)]
+            let any = self.ru.int_in_range(0..=int.max()).unwrap_or(0);
+            [0, 1, 2, int.max(), any][self.rewrite_pick(5)]
         };
         let text = if n < 0 {
             format!("(-{})", n.unsigned_abs())
@@ -1192,7 +1199,9 @@ impl Gen<'_> {
                 None => param(name, class.clone(), class.floor()),
             });
         }
-        self.scope.vars.push(param("depth".to_string(), Ty::I64, 0));
+        self.scope
+            .vars
+            .push(param("depth".to_string(), Ty::Int(IntType::I64), 0));
         for (name, ty, size, adds) in params {
             let var = match adds {
                 Some(adds) => mut_param(name, ty, size, adds),
@@ -2592,7 +2601,7 @@ impl Gen<'_> {
         #[cfg(test)]
         DEFAULT_CALLS.set(DEFAULT_CALLS.get() + 1);
         match ty {
-            Ty::I64 | Ty::U8 => "0".to_string(),
+            Ty::Int(_) => "0".to_string(),
             Ty::F64 => "0.0".to_string(),
             Ty::Bool => "false".to_string(),
             Ty::Char => "'a'".to_string(),
@@ -2629,7 +2638,7 @@ impl Gen<'_> {
     pub(crate) fn field_type(&mut self, size: u64) -> Ty {
         let ty = self.any_type();
         if size + ty.floor() > MOST {
-            Ty::I64
+            Ty::Int(IntType::I64)
         } else {
             ty
         }
@@ -2647,7 +2656,7 @@ impl Gen<'_> {
                 .filter(|owner| f.mut_self.is_some() && matches!(owner, Ty::Struct { .. }))
         });
         match (self.pick(6), held) {
-            (0, _) => Ty::Array(Box::new(Ty::I64)),
+            (0, _) => Ty::Array(Box::new(Ty::Int(IntType::I64))),
             (1, Some(owner)) => Ty::Array(Box::new(owner)),
             _ => self.field_type(size),
         }
@@ -2672,7 +2681,7 @@ impl Gen<'_> {
             let mut ty = self.field_type(size);
             let mut cap = self.size_for(&ty, &CAPS);
             if size + cap > MOST {
-                (ty, cap) = (Ty::I64, 0);
+                (ty, cap) = (Ty::Int(IntType::I64), 0);
             }
             size += cap;
             let mutable = self.pick(2) == 1;
@@ -2747,7 +2756,7 @@ impl Gen<'_> {
             let mut ty = self.struct_field_type(size);
             let mut cap = self.size_for(&ty, &CAPS);
             if size + cap > MOST {
-                (ty, cap) = (Ty::I64, 0);
+                (ty, cap) = (Ty::Int(IntType::I64), 0);
             }
             size += cap;
             let name = self.scope.fresh("g");
@@ -2826,7 +2835,7 @@ impl Gen<'_> {
                 let mut ty = g.field_type(*size);
                 let mut cap = g.size_for(&ty, &CAPS);
                 if *size + cap > MOST {
-                    (ty, cap) = (Ty::I64, 0);
+                    (ty, cap) = (Ty::Int(IntType::I64), 0);
                 }
                 *size += cap;
                 let name = g.scope.fresh("g");
@@ -3001,7 +3010,7 @@ impl Gen<'_> {
         let ty = self.value_type();
         let name = self.scope.fresh("c");
         self.w.text(&format!("const {name}"));
-        if ty == Ty::U8 || self.pick(2) == 1 {
+        if matches!(ty, Ty::Int(int) if int != IntType::I64) || self.pick(2) == 1 {
             self.w.text(&format!(": {ty}"));
         }
         self.w.text(" = ");
@@ -3046,17 +3055,13 @@ impl Gen<'_> {
 
     fn const_literal(&mut self, ty: &Ty, max: u64) -> Folded {
         let (text, value, size) = match ty {
-            Ty::I64 => {
-                let (text, value) = self.int_literal();
-                (text, value, 0)
-            }
-            Ty::U8 => {
-                let (text, value) = self.u8_literal();
+            Ty::Int(int) => {
+                let (text, value) = self.int_literal_for(*int, false);
                 (text, value, 0)
             }
             Ty::Char => {
                 let (text, c) = CHARS[self.pick(CHARS.len())];
-                (text.to_string(), i64::from(u32::from(c)), 0)
+                (text.to_string(), i128::from(u32::from(c)), 0)
             }
             Ty::String => {
                 let len = self.upto(max.min(8));
@@ -3085,11 +3090,11 @@ impl Gen<'_> {
     )]
     fn const_compound(&mut self, ty: &Ty, max: u64, form: usize) -> Folded {
         match (ty, form) {
-            (Ty::I64 | Ty::U8, 0) => self.const_arithmetic(ty),
-            (Ty::I64, 1) => {
-                // `-(e)`, which overflows only on the smallest `i64`.
+            (Ty::Int(_), 0) => self.const_arithmetic(ty),
+            (Ty::Int(int), 1) if int.is_signed() => {
+                // `-(e)`, which overflows only on the smallest value of a signed integer.
                 let (piece, operand) = self.capture(|g| g.const_expr(ty, 0));
-                if let Some(value) = operand.value.checked_neg() {
+                if let Some(value) = operand.value.checked_neg().filter(|&n| int.contains(n)) {
                     self.w.text("(-(");
                     self.w.paste(&piece);
                     self.w.text("))");
@@ -3099,12 +3104,13 @@ impl Gen<'_> {
                     operand
                 }
             }
-            (Ty::I64, _) => {
-                let u8_names = self.scope.consts.iter().any(|c| c.ty == Ty::U8);
+            (Ty::Int(IntType::I64), _) => {
+                let u8_ty = Ty::Int(IntType::U8);
+                let u8_names = self.scope.consts.iter().any(|c| c.ty == u8_ty);
                 self.w.text("i64(");
                 let operand = if u8_names && self.pick(2) == 1 {
                     let names: Vec<usize> = (0..self.scope.consts.len())
-                        .filter(|&c| self.scope.consts[c].ty == Ty::U8)
+                        .filter(|&c| self.scope.consts[c].ty == u8_ty)
                         .collect();
                     let pick = self.pick(names.len());
                     let c = &self.scope.consts[names[pick]];
@@ -3137,8 +3143,9 @@ impl Gen<'_> {
                 Folded { value: 0, size: 0 }
             }
             (Ty::F64, _) => {
-                self.w.text("f64(");
-                self.const_expr(&Ty::I64, 0);
+                // Keep the argument non-literal so SE-0213 does not reject inexact `i64` literals.
+                self.w.text("f64(0 + ");
+                self.const_expr(&Ty::Int(IntType::I64), 0);
                 self.w.text(")");
                 Folded { value: 0, size: 0 }
             }
@@ -3159,14 +3166,34 @@ impl Gen<'_> {
             (Ty::Bool, 1) => {
                 let operand = self.value_type();
                 self.w.text("(");
-                self.const_expr(&operand, MAX_SIZE);
+                if let Ty::Int(int) = operand
+                    && int != IntType::I64
+                {
+                    self.w.text(&format!("({}(0) + ", int.name()));
+                    self.const_expr(&operand, MAX_SIZE);
+                    self.w.text(")");
+                } else {
+                    self.const_expr(&operand, MAX_SIZE);
+                }
                 self.one_of(&[" == ", " != "]);
                 self.const_expr(&operand, MAX_SIZE);
                 self.w.text(")");
                 Folded { value: 0, size: 0 }
             }
             (Ty::Bool, _) => {
-                const ORDERED: &[Ty] = &[Ty::I64, Ty::U8, Ty::F64, Ty::Char, Ty::String];
+                const ORDERED: &[Ty] = &[
+                    Ty::Int(IntType::I8),
+                    Ty::Int(IntType::I16),
+                    Ty::Int(IntType::I32),
+                    Ty::Int(IntType::I64),
+                    Ty::Int(IntType::U8),
+                    Ty::Int(IntType::U16),
+                    Ty::Int(IntType::U32),
+                    Ty::Int(IntType::U64),
+                    Ty::F64,
+                    Ty::Char,
+                    Ty::String,
+                ];
                 let operand = ORDERED[self.pick(ORDERED.len())].clone();
                 let ops = if self.pick(2) == 0 {
                     [" < ", " <= "]
@@ -3174,7 +3201,15 @@ impl Gen<'_> {
                     [" > ", " >= "]
                 };
                 self.w.text("(");
-                self.const_expr(&operand, MAX_SIZE);
+                if let Ty::Int(int) = operand
+                    && int != IntType::I64
+                {
+                    self.w.text(&format!("({}(0) + ", int.name()));
+                    self.const_expr(&operand, MAX_SIZE);
+                    self.w.text(")");
+                } else {
+                    self.const_expr(&operand, MAX_SIZE);
+                }
                 for _ in 0..=self.pick(2) {
                     self.one_of(&ops);
                     self.const_expr(&operand, MAX_SIZE);
@@ -3195,7 +3230,7 @@ impl Gen<'_> {
             }
             // A `char` constant has no compound form.
             (
-                Ty::U8
+                Ty::Int(_)
                 | Ty::Char
                 | Ty::Unit
                 | Ty::Array(_)
@@ -3211,20 +3246,23 @@ impl Gen<'_> {
     /// `(a op b)` of integers, with an operator under which it neither overflows its type nor
     /// divides by zero; `+` or `/` always holds one.
     fn const_arithmetic(&mut self, ty: &Ty) -> Folded {
+        let Ty::Int(int) = *ty else {
+            unreachable!("const_arithmetic expects an integer type");
+        };
         let (lhs_piece, lhs) = self.capture(|g| g.const_expr(ty, 0));
         let (rhs_piece, rhs) = self.capture(|g| g.const_expr(ty, 0));
         let (l, r) = (lhs.value, rhs.value);
+        let div_overflow = l == int.min() && r == -1;
         let results = [
             (" + ", l.checked_add(r)),
             (" - ", l.checked_sub(r)),
             (" * ", l.checked_mul(r)),
-            (" / ", l.checked_div(r)),
-            (" % ", l.checked_rem(r)),
+            (" / ", if div_overflow { None } else { l.checked_div(r) }),
+            (" % ", if div_overflow { None } else { l.checked_rem(r) }),
         ];
-        let fits = |n: &i64| *ty == Ty::I64 || (0..=255).contains(n);
-        let valid: Vec<(&str, i64)> = results
+        let valid: Vec<(&str, i128)> = results
             .iter()
-            .filter_map(|(op, n)| n.filter(fits).map(|n| (*op, n)))
+            .filter_map(|(op, n)| n.filter(|&v| int.contains(v)).map(|n| (*op, n)))
             .collect();
         let (op, value) = valid[self.pick(valid.len())];
         self.w.text("(");
@@ -3304,7 +3342,7 @@ mod tests {
     /// THEN an element of it can reach that size, as an element of a plain parameter can
     #[test]
     fn a_mut_array_parameter_should_hold_elements_of_the_size_it_takes() {
-        let ty = Ty::Array(Box::new(Ty::I64));
+        let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         let var = mut_param("v1".to_string(), ty.clone(), 100, Adds::default());
         let plain = param("v1".to_string(), ty, 100);
         assert_eq!((var.size, var.elem), (100, plain.elem));
@@ -3349,8 +3387,8 @@ mod tests {
             (Ty::Array(Box::new(class.clone())), 0),
             (optional(&Ty::String), 0),
             (optional(&optional(&class)), 0),
-            (Ty::I64, 0),
-            (optional(&Ty::I64), 0),
+            (Ty::Int(IntType::I64), 0),
+            (optional(&Ty::Int(IntType::I64)), 0),
         ];
         for (ty, size) in rows {
             assert_eq!(least_size(&ty), size, "{ty}");

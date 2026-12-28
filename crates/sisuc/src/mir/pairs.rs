@@ -370,7 +370,7 @@ fn borrowed(stmt: Statement) -> Statement {
                 | Rvalue::FromChars(_)
                 | Rvalue::Len(_)
                 | Rvalue::LenWords(_)
-                | Rvalue::Convert(_)
+                | Rvalue::Convert { .. }
                 | Rvalue::Math { .. }
                 | Rvalue::Unary { .. }
                 | Rvalue::Binary { .. }

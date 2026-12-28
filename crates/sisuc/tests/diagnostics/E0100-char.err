@@ -4,7 +4,6 @@ error[E0100]: a constant cannot use a conversion that can fail
 1 | const C = char(65)
   |           ^^^^^^^^ `char(...)` gives a `char?`
   |
-  = help: write the literal with its type: `const B: u8 = 200`
 help: write the literal with its type
   |
 1 - const C = char(65)

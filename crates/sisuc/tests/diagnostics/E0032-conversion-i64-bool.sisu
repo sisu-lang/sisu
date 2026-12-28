@@ -1,0 +1,9 @@
+// GIVEN a `bool` argument to `i64(...)`
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 stating that a conversion to `i64` takes a number or a `char`
+fn main() {
+    let c = 'a'
+    let x = i64(true)
+    print(c)
+    print(x)
+}

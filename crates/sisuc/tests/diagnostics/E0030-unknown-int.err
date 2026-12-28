@@ -1,0 +1,10 @@
+error[E0030]: cannot find type `i33`
+ --> E0030-unknown-int.sisu:2:12
+  |
+2 |     let x: i33 = 1
+  |            ^^^
+  |
+  = help: the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0030

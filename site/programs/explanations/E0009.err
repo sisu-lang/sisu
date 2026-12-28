@@ -1,8 +1,8 @@
-error[E0009]: integer literal is too large for `i64`
+error[E0009]: `18446744073709551616` is too large for any integer type
  --> E0009.sisu:2:13
   |
-2 |     let n = 9223372036854775808
-  |             ^^^^^^^^^^^^^^^^^^^
+2 |     let n = 18446744073709551616
+  |             ^^^^^^^^^^^^^^^^^^^^
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0009

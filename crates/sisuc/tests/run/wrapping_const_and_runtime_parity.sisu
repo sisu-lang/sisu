@@ -1,0 +1,33 @@
+// GIVEN wrapping conversions across signed and unsigned widths
+// WHEN the same conversions run as constants and at runtime
+// THEN constant folding matches runtime results on every case
+const C1: u8 = u8(wrapping: 300)
+const C2: u64 = u64(wrapping: -1)
+const C3: i8 = i8(wrapping: 200)
+const C4: u16 = u16(wrapping: i8(-1))
+const C5: i32 = i32(wrapping: u8(255))
+const C6: i32 = i32(wrapping: u32(4294967295))
+const C7: i64 = i64(wrapping: u64(0xFFFF_FFFF_FFFF_FFFF))
+const C8: i8 = i8(wrapping: 0xFF)
+const C9: i16 = i16(wrapping: 0x8000)
+
+fn main() {
+    let v1: i64 = 300
+    let v2: i64 = -1
+    let v3: i64 = 200
+    let v4: i8 = -1
+    let v5: u8 = 255
+    let v6: u32 = 4294967295
+    let v7: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    let v8: i64 = 0xFF
+    let v9: i64 = 0x8000
+    print(C1 == u8(wrapping: v1))
+    print(C2 == u64(wrapping: v2))
+    print(C3 == i8(wrapping: v3))
+    print(C4 == u16(wrapping: v4))
+    print(C5 == i32(wrapping: v5))
+    print(C6 == i32(wrapping: v6))
+    print(C7 == i64(wrapping: v7))
+    print(C8 == i8(wrapping: v8))
+    print(C9 == i16(wrapping: v9))
+}

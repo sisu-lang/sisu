@@ -272,7 +272,7 @@ fn main() {
 
 **What a `match` takes**
 
-- `match` takes an enum, an optional, an `i64`, a `u8`, a `bool`, a `char` or a `string`.
+- `match` takes an enum, an optional, any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), a `bool`, a `char` or a `string`.
 - `match` does not take a class, an array or an `f64`. [E0124](../diagnostics/E0124.md)
 - [Patterns on an optional](#patterns-on-an-optional) tells how a pattern matches an optional.
 
@@ -395,7 +395,7 @@ A name that starts with an upper-case letter is a variant. The type of the value
 
 ### Literals and ranges
 
-A literal pattern accepts the values that are equal to it. The literal has the type of the value that the `match` tests ([Literals](literals.md#the-type-of-an-integer-literal)). A literal that does not fit its type is an error, as `300` for a `u8` ([E0040](../diagnostics/E0040.md)). A negative literal for a `u8` is an error too ([E0042](../diagnostics/E0042.md)). A literal of another type is an error ([E0032](../diagnostics/E0032.md)).
+A literal pattern accepts the values that are equal to it. The literal has the type of the value that the `match` tests ([Literals](literals.md#the-type-of-an-integer-literal)). A literal that does not fit its type is an error, as `300` for a `u8` ([E0040](../diagnostics/E0040.md)). A negative literal for an unsigned integer is an error too ([E0042](../diagnostics/E0042.md)). A literal of another type is an error ([E0032](../diagnostics/E0032.md)).
 
 A range `a..b` accepts the values from `a` up to, but not including, `b`. A range `a..=b` includes `b`. Both bounds are literals. The type of a range is an integer or a `char`.
 
@@ -618,7 +618,7 @@ fn main() {
 
 - An enum is covered when its arms accept every variant, and for each variant, every value of its payload.
 - A `bool` is covered by `true` and `false`.
-- Literals and ranges cover an integer or a `char` when together they hold every value of the type. For example, `0..=127` and `128..=255` cover a `u8`.
+- Literals and ranges cover an integer or a `char` when together they hold every value of the type. For example, `-128..=-1` and `0..=127` cover an `i8`, and `0..=127` and `128..=255` cover a `u8`.
 - Only `_` or a name covers a `string`.
 - `_` and a name cover every value.
 - A guarded arm covers nothing.

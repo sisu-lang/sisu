@@ -1,13 +1,10 @@
-error[E0111]: precision needs an `f64`
+error[E0111]: needs a float
  --> E0111.sisu:3:14
   |
 3 |     print("{n:.2}")
   |              ^^^ the value is `i64`
   |
-help: convert it with `f64(...)`
-  |
-3 |     print("{f64(n):.2}")
-  |             ++++ +
+  = help: convert it with `f64(n)`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0111

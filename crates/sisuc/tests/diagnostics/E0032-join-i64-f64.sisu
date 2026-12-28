@@ -1,0 +1,10 @@
+fn main() {
+    let a: i64 = 5
+    let b: f64 = 10
+    print(a + b)
+}
+
+// GIVEN a `main` that runs `let a: i64 = 5` on line 2, `let b: f64 = 10` on line 3, and `print(a + b)` on line 4
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 at 4:13
+// AND it has no conversion help and no autofix

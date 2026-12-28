@@ -1,0 +1,10 @@
+error[E0042]: `u64` cannot be negative
+ --> E0042-u64.sisu:6:11
+  |
+6 |     print(-y)
+  |           ^^
+  |
+  = help: `i64(y)` gives an `i64?`: convert it, then negate the value
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0042

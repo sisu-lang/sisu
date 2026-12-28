@@ -149,7 +149,6 @@ types.rs	<sisuc::types::Type>::assoc_wild
 check/generic.rs	<sisuc::check::Checker>::holds_open_or_wrap
 check/generic.rs	<sisuc::check::Checker>::is_explicit_some
 check/generic.rs	sisuc::check::generic::ends_in_optional
-check/generic.rs	sisuc::check::generic::holds_param
 ## Only a deferred bound obligation attached to an openable call reaches `Table::settled`. The generator does not emit deferred bound obligations on openable calls. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/infer.rs	<sisuc::check::infer::Table>::settled
 ## Only a program with ambiguous interface methods in joins or generic calls reaches these helpers. The generator does not emit two interfaces sharing a method name on one type. `context_pick_joins.sisu` reaches them.

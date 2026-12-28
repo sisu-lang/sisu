@@ -327,7 +327,7 @@ error[E0055]: this call takes no labels on its arguments
 177 |     bump(x: mut c.m.v)
     |          ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:177:17
@@ -343,7 +343,7 @@ error[E0055]: this call takes no labels on its arguments
 181 |     t.bumpm(x: mut c.m.v)
     |             ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:181:20
@@ -380,7 +380,7 @@ error[E0055]: this call takes no labels on its arguments
 189 |     bump(x: c.m.v)
     |          ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:189:13
@@ -519,7 +519,7 @@ error[E0055]: this call takes no labels on its arguments
 225 |     read(x: c.m.v)
     |          ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:225:13
@@ -543,7 +543,7 @@ error[E0055]: this call takes no labels on its arguments
 248 |     bump(x: mut c.v)
     |          ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:248:17
@@ -559,7 +559,7 @@ error[E0055]: this call takes no labels on its arguments
 252 |     bump(x: mut c.m.v)
     |          ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:252:17
@@ -575,7 +575,7 @@ error[E0055]: this call takes no labels on its arguments
 256 |     u.bp(x: mut c.m.v)
     |          ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:256:17
@@ -612,7 +612,7 @@ error[E0055]: this call takes no labels on its arguments
 264 |     t?.bumpm(x: mut c.m.v)
     |              ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:264:21
@@ -628,7 +628,7 @@ error[E0055]: this call takes no labels on its arguments
 268 |     b.put(x: mut c.m.v)
     |           ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:268:18
@@ -739,7 +739,7 @@ error[E0055]: this call takes no labels on its arguments
 317 |     take(x: c.m.v)
     |          ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:317:13
@@ -842,7 +842,7 @@ error[E0055]: this call takes no labels on its arguments
 341 |     bump(y: c.m.v, 1)
     |          ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:341:13

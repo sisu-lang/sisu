@@ -1,0 +1,8 @@
+// GIVEN unary `-` on a multiline `u16` operand
+// WHEN `sisu check` runs on it
+// THEN it reports E0042 with single-line help and no autofix
+fn main() {
+    let y: u16 = 5
+    print(-(y +
+        y))
+}

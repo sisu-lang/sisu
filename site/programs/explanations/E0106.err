@@ -1,14 +1,10 @@
-error[E0106]: math in Sisu is methods and constants on `f64`
+error[E0106]: math in Sisu is methods and constants on the number types
  --> E0106.sisu:3:11
   |
 3 |     print(math.sqrt(x))
   |           ^^^^^^^^^
   |
-help: write `x.sqrt()`
-  |
-3 -     print(math.sqrt(x))
-3 +     print(x.sqrt())
-  |
+  = help: write `x.sqrt()`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0106

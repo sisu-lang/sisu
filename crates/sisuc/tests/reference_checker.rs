@@ -330,7 +330,7 @@ fn unmarked_diagnostic_should_fail() {
     let page = "\
 ```sisu
 fn big() {
-    print(9223372036854775808)
+    print(18446744073709551616)
 }
 
 fn main() {

@@ -3171,7 +3171,7 @@ impl Checker<'_> {
             | ExprKind::StructField { .. }
             | ExprKind::ToAny(_)
             | ExprKind::DynCall { .. }
-            | ExprKind::Convert(_)
+            | ExprKind::Convert { .. }
             | ExprKind::Print { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
@@ -3503,7 +3503,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::StructField { .. }
         | ExprKind::ToAny(_)
         | ExprKind::DynCall { .. }
-        | ExprKind::Convert(_)
+        | ExprKind::Convert { .. }
         | ExprKind::Print { .. }
         | ExprKind::Panic(_)
         | ExprKind::ReadLine
@@ -3901,14 +3901,14 @@ mod tests {
     /// The integer literal `value`, whose type is open.
     pub(super) fn int(c: &mut Checker<'_>, value: u64, n: usize) -> tir::Expr {
         let ty = c.table.fresh(Kind::Int, at(n));
+        let value = i128::from(value);
         let check = LiteralCheck {
             span: at(n),
             literal: at(n),
             value,
-            negated: None,
+            negative: None,
         };
         c.table.literal(ty, check);
-        let value = i128::from(value);
         tir::Expr::new(ExprKind::Int(value), ty, at(n))
     }
 

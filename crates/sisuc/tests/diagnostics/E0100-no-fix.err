@@ -1,10 +1,8 @@
 error[E0100]: a constant cannot use a conversion that can fail
- --> E0100-no-fix.sisu:1:11
+ --> E0100-no-fix.sisu:4:16
   |
-1 | const B = u8(300)
-  |           ^^^^^^^ `u8(...)` gives a `u8?`
-  |
-  = help: write the literal with its type: `const B: u8 = 200`
+4 | const C: i64 = i64(2.5)
+  |                ^^^^^^^^ `i64(...)` gives an `i64?`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0100

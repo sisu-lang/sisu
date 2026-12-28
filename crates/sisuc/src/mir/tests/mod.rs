@@ -676,7 +676,17 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             assign(plain, Rvalue::LenWords(read(counted))),
             false,
         ),
-        ("convert", assign(plain, Rvalue::Convert(one())), false),
+        (
+            "convert",
+            assign(
+                plain,
+                Rvalue::Convert {
+                    operand: one(),
+                    wrapping: false,
+                },
+            ),
+            false,
+        ),
         (
             "math",
             assign(

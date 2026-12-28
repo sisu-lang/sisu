@@ -1,5 +1,7 @@
 //! The registry: every diagnostic code, and the message, labels, help and fixes of each.
 
+use std::fmt::Write as _;
+
 use rustc_hash::FxHashSet;
 
 use super::{Diagnostic, Edit, Fix, Severity, Suggestion};
@@ -88,7 +90,7 @@ codes! {
     MainSignature = "E0029",
     UnknownType = "E0030",
     BodyHasNoValue = "E0031",
-    Mismatch | PatternMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree | TypeContainsItself = "E0032",
+    Mismatch | PatternMismatch | ConvertMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree | TypeContainsItself = "E0032",
     BindingNotFound = "E0033",
     DefinedTwice | InheritedRequirement = "E0034",
     ForNeedsArray = "E0035",
@@ -111,7 +113,7 @@ codes! {
     FunctionNotFound | NotAFunction = "E0052",
     ArgumentCount = "E0053",
     AlreadyConverted = "E0054",
-    LabeledArgument = "E0055",
+    LabeledArgument | ConversionLabel = "E0055",
     MissingField = "E0056",
     MethodNotField = "E0057",
     FieldNotMethod = "E0058",
@@ -390,8 +392,15 @@ pub(crate) enum DiagnosticKind {
     },
     /// A `_` at `at` that is not between digits.
     DigitSeparator { at: Span },
-    /// An integer literal at `at` that does not fit `i64`.
-    IntegerTooLarge { at: Span },
+    /// An integer literal whose text as written, `text`, at `at` (starting at `-` when negative),
+    /// no integer type holds. `float_help` is true when a decimal literal is finite in an expected
+    /// float type.
+    IntegerTooLarge {
+        text: String,
+        at: Span,
+        negative: bool,
+        float_help: bool,
+    },
     /// The `.` at `at` of a float with no digit on one side of it: `1.` or `.5`. `fix` is where
     /// the missing `0` goes, after the `.` in the first form and before it in the second.
     FloatNeedsDigits { at: Span, fix: Span },
@@ -897,12 +906,18 @@ pub(crate) enum DiagnosticKind {
     JumpOutsideLoop { keyword: &'static str, at: Span },
     /// The parameter `name`, at `at`, which an earlier parameter at `first` already has.
     AlreadyDeclared { name: String, at: Span, first: Span },
-    /// The integer literal `text` as written, at `at`, which does not fit the `u8` its position
-    /// expects. `use_at` is the later use that gave an open local the type `u8`, if any.
+    /// The integer literal `text` as written, at `at` (starting at `-` when negative), which does
+    /// not fit the integer type `ty` (`min` to `max`). `use_at` is the later use that gave an open
+    /// local the type `ty`, if any. `extra_help` adds a second help sentence when appropriate.
     IntegerDoesNotFit {
         text: String,
+        ty: &'static str,
+        min: i128,
+        max: i128,
+        signed: bool,
         at: Span,
         use_at: Option<Span>,
+        extra_help: Option<IntegerFitHelp>,
     },
     /// The integer literal `text` as written, at `at`, which the `f64` its position expects
     /// does not hold exactly; `nearest` is the text of the `f64` it rounds to.
@@ -913,12 +928,14 @@ pub(crate) enum DiagnosticKind {
     },
     /// A `self` at `at`, outside a method.
     SelfOutsideMethod { at: Span },
-    /// A unary `-` at `at` on a `u8`. `convert` is the operand, when `i64(` and `)` around it make
-    /// an `i64` that the context accepts. `use_at` is the later use that gave an open local the
-    /// type `u8`, if any.
+    /// A unary `-` at `at` on an unsigned integer of type `ty` (up to `max`). `help` names the
+    /// guidance matching the operand and expected type, with no autofix (ADR 0054). `use_at` is the
+    /// later use that gave an open local the type `ty`, if any.
     NegatedU8 {
+        ty: &'static str,
+        max: i128,
         at: Span,
-        convert: Option<Span>,
+        help: NegatedHelp,
         use_at: Option<Span>,
     },
     /// An expression at `at` that has no value, for the reason `cause`.
@@ -1052,12 +1069,23 @@ pub(crate) enum DiagnosticKind {
         labeled: bool,
         head: Vec<Span>,
     },
+    /// A non-number (or unsupported `char`) argument passed to a number conversion.
+    ConvertMismatch {
+        to: String,
+        got: String,
+        takes_char: bool,
+        at: Span,
+        /// Plain help showing `<to>(i64(<expr>))` for a `char` argument, with no autofix.
+        char_through_i64: Option<String>,
+    },
     /// A label at `at` on an argument of a call that is not a constructor. A call of a variant
     /// that declares no labels is reported once, at its first label: `variant` holds them all.
     LabeledArgument {
         at: Span,
         variant: Option<VariantLabels>,
     },
+    /// A label at `at` on a conversion call (`T(label: x)`).
+    ConversionLabel { at: Span, kind: ConversionLabelKind },
     /// A constructor at `at` without the field `field`; `fields` are its class's, in order.
     MissingField {
         field: String,
@@ -1959,18 +1987,12 @@ pub(crate) struct NanFix {
     pub(crate) wrap: bool,
 }
 
-/// What replaces a `math` idiom written at `written`.
+/// What replaces or explains a `math` idiom written at `written`.
 pub(crate) enum MathFix {
     /// The constant `f64.<name>`.
     Constant { name: &'static str },
-    /// The method call `receiver.<name>(next...)` for `written(receiver, next...)`. `receiver`
-    /// holds the text that the fix deletes, and whether the receiver needs parentheses to take
-    /// the call. `form` is the call as it reads.
-    Method {
-        name: &'static str,
-        form: String,
-        receiver: ReceiverArgument,
-    },
+    /// The method call `receiver.<name>(next...)`, shown as plain help text.
+    Method { form: String },
 }
 
 /// The operands of a `**`, which `left.pow(right)` replaces.
@@ -2075,31 +2097,6 @@ fn join_items(items: &[String], last: &str) -> String {
 fn listed(names: &[String], last: &str) -> String {
     let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
     join_items(&quoted, last)
-}
-
-/// The message of a fix that converts a value to the type `to`.
-fn convert_message(to: &str) -> String {
-    format!("if the types are right, convert it with `{to}(...)`")
-}
-
-/// The edits that wrap the operand of `conversion` in its call.
-fn convert_edits(conversion: Conversion) -> Vec<Edit> {
-    let Conversion {
-        to,
-        through,
-        operand,
-    } = conversion;
-    vec![
-        Edit {
-            span: Span::new(operand.start(), operand.start()),
-            replacement: through
-                .map_or_else(|| format!("{to}("), |through| format!("{to}({through}(")),
-        },
-        Edit {
-            span: Span::new(operand.end(), operand.end()),
-            replacement: ")".repeat(1 + usize::from(through.is_some())),
-        },
-    ]
 }
 
 /// The most entries of a cycle that a diagnostic shows. A cycle of one more entry shows all, as
@@ -2412,15 +2409,6 @@ pub(crate) enum Earlier {
     BuiltIn,
 }
 
-/// Converting the expression at `operand` to the type `to`: `u8`, `i64` or `char`. `u8` and
-/// `char` convert into each other `through` `i64`.
-#[derive(Clone, Copy)]
-pub(crate) struct Conversion {
-    pub(crate) to: &'static str,
-    pub(crate) through: Option<&'static str>,
-    pub(crate) operand: Span,
-}
-
 /// What a mismatch expected.
 pub(crate) enum Expected {
     /// One of these types.
@@ -2538,13 +2526,51 @@ pub(crate) enum SpecLimit {
     Both,
 }
 
-/// What helps a precision on a part that is not an `f64`.
+/// Extra help attached to E0040 (`IntegerDoesNotFit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IntegerFitHelp {
+    /// A literal above `i64::MAX` that fits in `u64`.
+    U64Holds,
+    /// A prefixed literal in a pattern whose low bits fit a narrow signed type.
+    PatternValue(i128),
+    /// A prefixed literal in an expression whose low bits fit a narrow signed type.
+    Wrapping,
+}
+
+/// Which label mistake a conversion call made (E0055).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ConversionLabelKind {
+    /// `wrapping:` on a conversion where the target or source is not an integer type.
+    WrappingNonInt,
+    /// Another label on a conversion between integer types.
+    IntOther { to: String, label: String },
+    /// A non-`wrapping:` label on any other conversion.
+    NonIntOther,
+}
+
+/// Help text attached to E0042 (`NegatedU8`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NegatedHelp {
+    /// A negative literal where an unsigned integer type is expected.
+    Range,
+    /// Unary `-` on `u8`/`u16`/`u32` where none or a holding signed type is expected.
+    ConvertSigned {
+        operand: String,
+        signed: &'static str,
+    },
+    /// Unary `-` on `u64` where none or `i64` is expected.
+    ConvertU64 { operand: String },
+    /// No conversion help fits the expected type or deferred context.
+    None,
+}
+
+/// What helps a precision on a part that is not a float.
 #[derive(Clone)]
 pub(crate) enum PrecisionHelp {
-    /// An `i64` part, which `f64(...)` converts: the part.
-    Convert(Span),
-    /// An `f64?` part, which `??` can give a default: the part and the spec, with its `:`, as
-    /// written; the part has parentheses when `??` needs them.
+    /// An integer part, shown as `f64(<part>)` in plain help text.
+    Convert(String),
+    /// A float optional part, which `??` can give a default: the part and the spec, with its `:`,
+    /// as written; the part has parentheses when `??` needs them.
     Default { part: String, spec: String },
 }
 
@@ -2583,20 +2609,20 @@ impl JoinFormName {
     }
 }
 
-/// A rewrite that would join the members of a join.
+/// A rewrite or help that would join the members of a join.
 pub(crate) enum JoinFix {
-    /// Convert each of these values to one type of the other values.
-    Convert(Vec<Conversion>),
+    /// Convert expression shown as plain help text.
+    Convert(String),
     /// Write the type `ty` after the name of a `let` that is at `name`.
     Declare { name: Span, ty: String },
     /// Write the integer literal at `at` as the float literal `text`.
     FloatLiteral { at: Span, text: String },
 }
 
-/// A rewrite that would give a mismatched value the type expected.
-#[derive(Clone, Copy)]
+/// A rewrite or help that would give a mismatched value the type expected.
+#[derive(Clone)]
 pub(crate) enum MismatchFix {
-    Convert(Conversion),
+    Convert(String),
     /// A `string` `+` a value that is not one, as one interpolated literal of both operands.
     Interpolate {
         lhs: Operand,
@@ -3891,8 +3917,23 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::DigitSeparator { at } => {
                 Diagnostic::coded(code, at, "`_` must sit between digits")
             }
-            DiagnosticKind::IntegerTooLarge { at } => {
-                Diagnostic::coded(code, at, "integer literal is too large for `i64`")
+            DiagnosticKind::IntegerTooLarge {
+                text,
+                at,
+                negative,
+                float_help,
+            } => {
+                let word = if negative { "small" } else { "large" };
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{text}` is too {word} for any integer type"),
+                );
+                if float_help {
+                    d.with_help(format!("write it as a float literal: `{text}.0`"))
+                } else {
+                    d
+                }
             }
             DiagnosticKind::FloatNeedsDigits { at, fix } => {
                 let side = if fix.start() > at.start() { "after" } else { "before" };
@@ -5385,7 +5426,7 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::UnknownType { name, at, form } => match form {
                 UnknownForm::Name { suggestion } => similar(
                     Diagnostic::coded(code, at, format!("cannot find type `{name}`")).with_help(
-                        "the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`",
+                        "the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`",
                     ),
                     at,
                     suggestion,
@@ -5506,11 +5547,9 @@ impl From<DiagnosticKind> for Diagnostic {
                     );
                 }
                 match fix {
-                    Some(MismatchFix::Convert(conversion)) => d.with_fix(Fix {
-                        message: convert_message(conversion.to),
-                        safe: false,
-                        edits: convert_edits(conversion),
-                    }),
+                    Some(MismatchFix::Convert(text)) => {
+                        d.with_help(format!("if the types are right, convert it with `{text}`"))
+                    }
                     Some(MismatchFix::Interpolate { lhs, rhs }) => {
                         // The text between the operands goes, with a literal's quote beside it;
                         // any other operand is wrapped in braces, and the outer ones get quotes.
@@ -5632,13 +5671,8 @@ impl From<DiagnosticKind> for Diagnostic {
                     });
                 }
                 match fix {
-                    Some(JoinFix::Convert(conversions)) => {
-                        let to = conversions.first().map_or("the type", |c| c.to);
-                        d.with_fix(Fix {
-                            message: convert_message(to),
-                            safe: false,
-                            edits: conversions.into_iter().flat_map(convert_edits).collect(),
-                        })
+                    Some(JoinFix::Convert(text)) => {
+                        d.with_help(format!("if the types are right, convert it with `{text}`"))
                     }
                     Some(JoinFix::Declare { name, ty }) => d.with_fix(Fix {
                         message: format!("if the values should share the type `{ty}`, write it"),
@@ -5793,12 +5827,36 @@ impl From<DiagnosticKind> for Diagnostic {
                 format!("`{name}` is already declared in this scope"),
             )
             .with_secondary(first, "first declared here"),
-            DiagnosticKind::IntegerDoesNotFit { text, at, use_at } => {
-                let d = Diagnostic::coded(code, at, format!("`{text}` does not fit in `u8`"));
-                match use_at {
-                    Some(use_at) => d.with_secondary(use_at, "this use makes it a `u8`"),
-                    None => d,
+            DiagnosticKind::IntegerDoesNotFit {
+                text,
+                ty,
+                min,
+                max,
+                signed,
+                at,
+                use_at,
+                extra_help,
+            } => {
+                let mut d = Diagnostic::coded(code, at, format!("`{text}` does not fit in `{ty}`"));
+                if let Some(use_at) = use_at {
+                    let article = if signed { "an" } else { "a" };
+                    d = d.with_secondary(use_at, format!("this use makes it {article} `{ty}`"));
                 }
+                let mut help = format!("`{ty}` holds {min} to {max}");
+                match extra_help {
+                    Some(IntegerFitHelp::U64Holds) => help.push_str("; a `u64` holds it"),
+                    Some(IntegerFitHelp::PatternValue(signed_val)) => {
+                        let _ = write!(help, "; `{text}` as an `{ty}` is `{signed_val}`");
+                    }
+                    Some(IntegerFitHelp::Wrapping) => {
+                        let _ = write!(
+                            help,
+                            "; `{ty}(wrapping: {text})` gives the `{ty}` with these bits"
+                        );
+                    }
+                    None => {}
+                }
+                d.with_help(help)
             }
             DiagnosticKind::NotExactlyF64 { text, nearest, at } => {
                 Diagnostic::coded(code, at, format!("`{text}` is not exactly an `f64`")).with_fix(
@@ -5816,30 +5874,25 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, "`self` is only available in a method")
             }
             DiagnosticKind::NegatedU8 {
+                ty,
+                max,
                 at,
-                convert,
+                help,
                 use_at,
             } => {
-                let mut d = Diagnostic::coded(code, at, "`u8` cannot be negative");
+                let mut d = Diagnostic::coded(code, at, format!("`{ty}` cannot be negative"));
                 if let Some(use_at) = use_at {
-                    d = d.with_secondary(use_at, "this use makes it a `u8`");
+                    d = d.with_secondary(use_at, format!("this use makes it a `{ty}`"));
                 }
-                match convert {
-                    Some(operand) => d.with_fix(Fix {
-                        message: "convert the value to `i64` first".to_owned(),
-                        safe: false,
-                        edits: vec![
-                            Edit {
-                                span: Span::new(operand.start(), operand.start()),
-                                replacement: "i64(".to_owned(),
-                            },
-                            Edit {
-                                span: Span::new(operand.end(), operand.end()),
-                                replacement: ")".to_owned(),
-                            },
-                        ],
-                    }),
-                    None => d,
+                match help {
+                    NegatedHelp::Range => d.with_help(format!("`{ty}` holds 0 to {max}")),
+                    NegatedHelp::ConvertSigned { operand, signed } => d.with_help(format!(
+                        "convert it to a signed type first, such as `-{signed}({operand})`"
+                    )),
+                    NegatedHelp::ConvertU64 { operand } => d.with_help(format!(
+                        "`i64({operand})` gives an `i64?`: convert it, then negate the value"
+                    )),
+                    NegatedHelp::None => d,
                 }
             }
             DiagnosticKind::NoValue { at, cause } => {
@@ -6122,11 +6175,50 @@ impl From<DiagnosticKind> for Diagnostic {
                     edits,
                 })
             }
+            DiagnosticKind::ConvertMismatch {
+                to,
+                got,
+                takes_char,
+                at,
+                char_through_i64,
+            } => {
+                let accepted = if takes_char {
+                    "a number or a `char`"
+                } else {
+                    "a number"
+                };
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("a conversion to `{to}` takes {accepted}, found `{got}`"),
+                );
+                match char_through_i64 {
+                    Some(expr) => {
+                        d.with_help(format!("convert it through `i64`: `{to}(i64({expr}))`"))
+                    }
+                    None => d,
+                }
+            }
             DiagnosticKind::LabeledArgument { at, variant: None } => {
                 Diagnostic::coded(code, at, "this call takes no labels on its arguments").with_help(
-                    "remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments",
+                    "remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments",
                 )
             }
+            DiagnosticKind::ConversionLabel { at, kind } => match kind {
+                ConversionLabelKind::WrappingNonInt => Diagnostic::coded(
+                    code,
+                    at,
+                    "only a conversion between integer types takes `wrapping:`",
+                ),
+                ConversionLabelKind::IntOther { to, label } => {
+                    Diagnostic::coded(code, at, format!("`{to}(...)` takes no label `{label}:`"))
+                        .with_help("a conversion between integer types takes `wrapping:`")
+                }
+                ConversionLabelKind::NonIntOther => {
+                    Diagnostic::coded(code, at, "this call takes no labels on its arguments")
+                        .with_help("a conversion takes no labels")
+                }
+            },
             DiagnosticKind::LabeledArgument {
                 at,
                 variant: Some(VariantLabels { path, labels }),
@@ -6624,9 +6716,11 @@ impl From<DiagnosticKind> for Diagnostic {
                     }],
                 })
             }
-            DiagnosticKind::ConstantType { at } => {
-                Diagnostic::coded(code, at, "a constant is `i64`, `u8`, `f64`, `bool`, `char` or `string`")
-            }
+            DiagnosticKind::ConstantType { at } => Diagnostic::coded(
+                code,
+                at,
+                "a constant is a number type, `bool`, `char` or `string`",
+            ),
             DiagnosticKind::ConstantNotKnown { at, interpolation } => if interpolation {
                 Diagnostic::coded(code, at, "a constant's value cannot use interpolation")
                     .with_help("join `string` constants with `+`, or use a `let` in a function")
@@ -6785,12 +6879,10 @@ impl From<DiagnosticKind> for Diagnostic {
                 }],
             }),
             DiagnosticKind::ConversionInConstant { to, at, fix } => {
-                let d = Diagnostic::coded(code, at, "a constant cannot use a conversion that can fail")
-                    .with_label(format!(
-                        "`{to}(...)` gives {} `{to}?`",
-                        if to == "i64" { "an" } else { "a" }
-                    ))
-                    .with_help("write the literal with its type: `const B: u8 = 200`");
+                let article = if to.starts_with('i') { "an" } else { "a" };
+                let d =
+                    Diagnostic::coded(code, at, "a constant cannot use a conversion that can fail")
+                        .with_label(format!("`{to}(...)` gives {article} `{to}?`"));
                 match fix {
                     Some(TypedLiteral {
                         call,
@@ -6890,28 +6982,23 @@ impl From<DiagnosticKind> for Diagnostic {
                 let d = Diagnostic::coded(
                     code,
                     written,
-                    "math in Sisu is methods and constants on `f64`",
+                    "math in Sisu is methods and constants on the number types",
                 );
                 let Some(fix) = fix else { return d };
-                let (form, edits) = match fix {
-                    MathFix::Constant { name } => (
-                        format!("f64.{name}"),
-                        vec![Edit {
-                            span: written,
-                            replacement: format!("f64.{name}"),
-                        }],
-                    ),
-                    MathFix::Method {
-                        name,
-                        form,
-                        receiver,
-                    } => (form, receiver.edits(&format!(".{name}("))),
-                };
-                d.with_fix(Fix {
-                    message: format!("write `{form}`"),
-                    safe: true,
-                    edits,
-                })
+                match fix {
+                    MathFix::Constant { name } => {
+                        let form = format!("f64.{name}");
+                        d.with_fix(Fix {
+                            message: format!("write `{form}`"),
+                            safe: true,
+                            edits: vec![Edit {
+                                span: written,
+                                replacement: form,
+                            }],
+                        })
+                    }
+                    MathFix::Method { form } => d.with_help(format!("write `{form}`")),
+                }
             }
             DiagnosticKind::PowerOperator { at, fix } => {
                 let d = Diagnostic::coded(code, at, "Sisu has no `**`").with_help("use `x.pow(y)`");
@@ -6991,26 +7078,15 @@ impl From<DiagnosticKind> for Diagnostic {
                 },
             ),
             DiagnosticKind::PrecisionNeedsF64 { ty, at, help } => {
-                let d = Diagnostic::coded(code, at, "precision needs an `f64`")
+                let d = Diagnostic::coded(code, at, "needs a float")
                     .with_label(format!("the value is `{ty}`"));
                 match help {
                     Some(PrecisionHelp::Default { part, spec }) => d.with_help(format!(
                         "give a default with `??` first, for example `{{{part} ?? 0.0{spec}}}`"
                     )),
-                    Some(PrecisionHelp::Convert(operand)) => d.with_fix(Fix {
-                        message: "convert it with `f64(...)`".to_string(),
-                        safe: true,
-                        edits: vec![
-                            Edit {
-                                span: Span::new(operand.start(), operand.start()),
-                                replacement: "f64(".to_string(),
-                            },
-                            Edit {
-                                span: Span::new(operand.end(), operand.end()),
-                                replacement: ")".to_string(),
-                            },
-                        ],
-                    }),
+                    Some(PrecisionHelp::Convert(part)) => {
+                        d.with_help(format!("convert it with `f64({part})`"))
+                    }
                     None => d,
                 }
             }
@@ -7485,7 +7561,7 @@ impl From<DiagnosticKind> for Diagnostic {
             }
             DiagnosticKind::BadRange { form, at } => match form {
                 BadRange::Type => {
-                    Diagnostic::coded(code, at, "a range pattern takes `i64`, `u8` or `char`")
+                    Diagnostic::coded(code, at, "a range pattern takes an integer type or `char`")
                 }
                 BadRange::Empty => Diagnostic::coded(code, at, "this range matches no value"),
             },

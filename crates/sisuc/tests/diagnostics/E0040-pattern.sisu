@@ -1,0 +1,7 @@
+// GIVEN a prefixed literal in a pattern that exceeds `i8` max but fits 8 bits
+// WHEN `sisu check` runs on it
+// THEN it reports E0040 with range help and the signed `i8` value
+fn main() {
+    let b: i8 = 1
+    match b { 0xFF => print(1); _ => print(2) }
+}

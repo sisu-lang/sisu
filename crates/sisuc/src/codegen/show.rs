@@ -117,7 +117,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     self.show_call("sisu_show_f64_fixed", &args);
                 }
                 (TypeKind::Float(crate::number::FloatType::F32), Some(_)) => {
-                    unreachable!("inactive width show lands in part 2 and part 3");
+                    unreachable!("f32 show lands in part 3");
                 }
                 _ if format.is_some_and(|format| format.pretty) => {
                     // The layout starts at column 0, wherever the text of the parts before it
@@ -356,36 +356,21 @@ impl<'ctx> Codegen<'ctx, '_> {
     ) {
         let args = |value: BasicValueEnum<'ctx>| [sink.into(), value.into()];
         match ty.kind() {
-            TypeKind::Int(int) => match int {
-                crate::number::IntType::I64 => {
-                    self.show_call("sisu_show_int", &args(value));
-                }
-                crate::number::IntType::U8 => {
-                    let widened = self
-                        .builder
-                        .build_int_z_extend(
-                            value.into_int_value(),
-                            self.context.i64_type(),
-                            "widened",
-                        )
-                        .expect(POSITIONED);
-                    self.show_call("sisu_show_int", &args(widened.into()));
-                }
-                crate::number::IntType::I8
-                | crate::number::IntType::I16
-                | crate::number::IntType::I32
-                | crate::number::IntType::U16
-                | crate::number::IntType::U32
-                | crate::number::IntType::U64 => {
-                    unreachable!("inactive width show lands in part 2 and part 3");
-                }
-            },
+            TypeKind::Int(int) => {
+                let (unsigned, arg) = self.int_print_arg(int, value.into_int_value());
+                let name = if unsigned {
+                    "sisu_show_u64"
+                } else {
+                    "sisu_show_int"
+                };
+                self.show_call(name, &args(arg.into()));
+            }
             TypeKind::Float(float) => match float {
                 crate::number::FloatType::F64 => {
                     self.show_call("sisu_show_f64", &args(value));
                 }
                 crate::number::FloatType::F32 => {
-                    unreachable!("inactive width show lands in part 2 and part 3");
+                    unreachable!("f32 show lands in part 3");
                 }
             },
             TypeKind::Bool => {

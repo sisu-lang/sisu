@@ -1,0 +1,14 @@
+// GIVEN `-0` settling to `f64`, `-0.0`, and `-(-0)`
+// WHEN dividing `1.0` by each result
+// THEN integer `-0` produces `+0.0` (`inf`), while `-0.0` and `-(-0)` produce `-0.0` (`-inf`)
+fn main() {
+    let x: f64 = -0
+    let a = [-0, 0.0]
+    let b = [0.0, -0]
+    let y: f64 = -0.0
+    print(1.0 / x)
+    print(1.0 / a[0])
+    print(1.0 / b[1])
+    print(1.0 / y)
+    print(1.0 / -(-0))
+}
