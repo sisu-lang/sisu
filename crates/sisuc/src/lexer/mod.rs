@@ -5534,4 +5534,25 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn bitwise_token_names_should_match_source_text() {
+        // GIVEN every bitwise and shift TokenKind variant
+        let cases = [
+            (TokenKind::Shl, "<<"),
+            (TokenKind::Shr, ">>"),
+            (TokenKind::Caret, "^"),
+            (TokenKind::Tilde, "~"),
+            (TokenKind::AmpEq, "&="),
+            (TokenKind::PipeEq, "|="),
+            (TokenKind::CaretEq, "^="),
+            (TokenKind::ShlEq, "<<="),
+            (TokenKind::ShrEq, ">>="),
+        ];
+        // WHEN TokenKind::describe is called
+        // THEN each returns its exact backticked operator spelling
+        for (kind, expected) in cases {
+            assert_eq!(kind.describe(), format!("`{expected}`"));
+        }
+    }
 }

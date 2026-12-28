@@ -876,4 +876,61 @@ mod tests {
             Ok(Constant::Int(9_223_372_036_854_775_808, IntType::U64))
         ));
     }
+
+    #[test]
+    fn fold_int_binary_and_shift_out_of_range_should_handle_edge_cases() {
+        use super::fold_int_binary;
+
+        // GIVEN an out-of-range shift expression for i64
+        let rhs_span = Span::new(5, 7);
+        let expr = tir::Expr::new(
+            tir::ExprKind::Binary {
+                op: BinaryOp::Shl,
+                lhs: Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(1),
+                    IntType::I64.ty(),
+                    Span::new(0, 1),
+                )),
+                rhs: Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(64),
+                    IntType::I64.ty(),
+                    rhs_span,
+                )),
+                cover: None,
+            },
+            IntType::I64.ty(),
+            Span::new(0, 7),
+        );
+
+        // WHEN evaluate runs on the shift
+        let Err(err) = evaluate(&expr, &mut FxHashMap::default()) else {
+            panic!("shift by 64 should fail");
+        };
+        // THEN it reports ShiftOutOfRange at the amount span
+        assert_eq!(err.code(), Code::ShiftOutOfRange);
+        assert_eq!(err.span(), rhs_span);
+
+        // WHEN fold_int_binary receives division, remainder, shift, or logical guards
+        // THEN each invalid case returns None and valid shifts fold
+        assert_eq!(fold_int_binary(BinaryOp::Div, 1, 0, IntType::I8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Div, -128, -1, IntType::I8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Rem, 1, 0, IntType::I8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Rem, -128, -1, IntType::I8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Shl, 1, -1, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Shl, 1, 8, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Shr, 1, -1, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Shr, 1, 8, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::ShrZero, 1, -1, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::ShrZero, 1, 8, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::And, 1, 1, IntType::I64), None);
+        assert_eq!(fold_int_binary(BinaryOp::Or, 1, 1, IntType::I64), None);
+        assert_eq!(
+            fold_int_binary(BinaryOp::Shr, -16, 2, IntType::I8),
+            Some(-4)
+        );
+        assert_eq!(
+            fold_int_binary(BinaryOp::ShrZero, -1, 4, IntType::I8),
+            Some(15)
+        );
+    }
 }

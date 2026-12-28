@@ -14328,4 +14328,20 @@ mod tests {
         );
         assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
     }
+
+    #[test]
+    fn scan_list_should_split_shr_eq_and_catch_chained_bitwise_between_comparisons() {
+        // GIVEN an expression-position generic list terminated by `>>=`
+        let src = "fn main() {\n    let _x = f<Box<i64>>= 1\n}\n";
+        // WHEN parsed, type_args_follow splits `>>=` twice before rejecting `=`
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::Expected, "{src}");
+
+        // GIVEN a comparison bracket whose inner operand chains bitwise ops on either side
+        for expr in ["a > 0 & b & c > 0", "a > 0 | b & c > 0"] {
+            let src = format!("fn main() {{\n    let _x = {expr}\n}}\n");
+            let d = parse_diagnostic(&src);
+            assert_eq!(d.code(), Code::NeedsParentheses, "{expr}");
+        }
+    }
 }

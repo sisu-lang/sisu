@@ -589,3 +589,228 @@ fn parenthesized_roots_should_report_one_e0195_and_catch_rhs_compare_bracket() {
         assert_eq!(errs[0].code(), Code::NeedsParentheses, "{expr}: {errs:?}");
     }
 }
+
+#[test]
+fn deferred_bitwise_and_shift_errors_should_report_expected_codes() {
+    // GIVEN open inference locals used with bitwise, compound, and shift operators
+    with_prelude();
+    let mk = "fn mk<T>() -> T { panic(\"x\") }\n";
+    let cases = [
+        (
+            "let x = mk()\n    let _ = ~x\n    let _b: bool = x",
+            Code::NoOperator,
+        ),
+        (
+            "let x = mk()\n    let _ = ~x\n    let _f: f64 = x",
+            Code::NoOperator,
+        ),
+        (
+            "let mut x = mk()\n    let y = mk()\n    x |= y\n    let _b: bool = x\n    let _c: bool = y",
+            Code::NoOperator,
+        ),
+        (
+            "let mut x = mk()\n    let y = mk()\n    x ^= y\n    let _b: bool = x\n    let _c: bool = y",
+            Code::NoOperator,
+        ),
+        (
+            "let mut x = mk()\n    x <<= 1\n    let _b: bool = x",
+            Code::NoOperator,
+        ),
+        (
+            "let x = mk()\n    let y = mk()\n    let _ = x | y\n    let _b: bool = x\n    let _c: bool = y",
+            Code::NoOperator,
+        ),
+    ];
+    // WHEN later annotations settle each local to a non-integer type
+    // THEN each reports NoOperator (E0159)
+    for (body, code) in cases {
+        let src = format!("{mk}fn main() {{\n    {body}\n}}\n");
+        let (program, ds) = checked(&src);
+        assert!(program.is_none(), "{body}");
+        assert!(ds.iter().any(|d| d.code() == code), "{body}: {ds:?}");
+    }
+
+    // GIVEN an open local with a conflicting annotation after `~` or `|=`
+    let conflict_cases = [
+        "let x = mk()\n    let _ = ~x\n    let _a: u8 = x\n    let _b: bool = x",
+        "let mut x = mk()\n    let y = mk()\n    x |= y\n    let _a: u8 = x\n    let _b: bool = x\n    let _c: bool = y",
+    ];
+    // WHEN `finish_deferred_ops` runs
+    // THEN it skips the deferred error because the conflict is already reported
+    for body in conflict_cases {
+        let src = format!("{mk}fn main() {{\n    {body}\n}}\n");
+        let (program, ds) = checked(&src);
+        assert!(program.is_none(), "{body}");
+        assert!(
+            ds.iter().all(|d| d.code() != Code::NoOperator),
+            "{body}: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn deferred_compound_shift_and_mask_paths_should_check() {
+    // GIVEN open integer locals and associated types shifted by exact or masked amounts
+    let ok = [
+        "fn main() {\n    let mut x = 1\n    x <<= 2\n    let _b: u8 = x\n}\n",
+        "struct Box { v: i64 }\nfn main() {\n    let mut o: Box? = Some(Box(v: 1))\n    o?.v <<= 2\n}\n",
+        "struct OptBox<T> { v: T }\nfn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let mut o = Some(OptBox(v: mk()))\n    o?.v <<= 2\n    let _b: u8? = o?.v\n}\n",
+        "fn main() {\n    let n = 0\n    let mut x = 1\n    x <<= (n & 7)\n    let _b: u8 = x\n}\n",
+        "fn main() {\n    let n = 0\n    let _ = u8(1) << (n & 15)\n}\n",
+        "interface Boxed {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct Wrap<T> {\n    v: T\n}\nextend<T> Wrap<T>: Boxed {\n    type Item = T\n    fn item(self) -> T { self.v }\n}\nfn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let n = 0\n    let b = Wrap(v: mk())\n    let _ = b.item() << (n & 3)\n    let _u: u8 = b.v\n}\n",
+    ];
+    // WHEN checked
+    // THEN every valid shift and mask compiles with zero diagnostics
+    with_prelude();
+    for src in ok {
+        let (program, ds) = checked(src);
+        assert!(program.is_some(), "{src}: {ds:?}");
+        assert!(ds.is_empty(), "{src}: {ds:?}");
+    }
+}
+
+#[test]
+fn bitwise_error_recovery_and_param_paths_should_report_expected_codes() {
+    // GIVEN generic parameters and invalid closed compound or bitwise forms
+    with_prelude();
+    let param_cases = [
+        ("fn g<T>(x: T) { let _ = ~x }\nfn main() {}\n", (1, 26)),
+        ("fn g<T>(mut x: T) { x &= x }\nfn main() {}\n", (1, 21)),
+        (
+            "fn g<T>(x: T) { let mut b = true\n    b &= x }\nfn main() {}\n",
+            (2, 10),
+        ),
+        (
+            "fn g<T>(x: T) { let mut n: i64 = 1\n    n &= x }\nfn main() {}\n",
+            (2, 10),
+        ),
+        ("fn g<T>(x: T) { let _ = x << 1 }\nfn main() {}\n", (1, 25)),
+    ];
+    // WHEN checked
+    // THEN each reports ParamLacks at the parameter operand
+    for (src, pos) in param_cases {
+        expect_one_code_no_fix(src, src, Code::ParamLacks, pos);
+    }
+
+    // GIVEN closed bool compound ops, multiline place, int-expected `~true`, and open/non-int mixes
+    let error_cases = [
+        (
+            "fn main() {\n    let mut b = true\n    b |= true\n}\n",
+            Code::NoOperator,
+        ),
+        (
+            "fn main() {\n    let mut b = true\n    b ^= true\n}\n",
+            Code::NoOperator,
+        ),
+        (
+            "fn main() {\n    let mut bs: [bool] = [true]\n    bs[\n        0\n    ] |= true\n}\n",
+            Code::NoOperator,
+        ),
+        (
+            "fn main() {\n    let _x: i64 = ~true\n}\n",
+            Code::NoOperator,
+        ),
+        (
+            "fn main() {\n    let x = 1\n    let _ = x & \"a\"\n}\n",
+            Code::NoOperator,
+        ),
+        (
+            "fn main() {\n    let x = 1\n    let _ = \"a\" & x\n}\n",
+            Code::NoOperator,
+        ),
+        (
+            "fn main() {\n    let mut b = true\n    b &= (1 + \"a\")\n}\n",
+            Code::Mismatch,
+        ),
+        (
+            "fn main() {\n    let _ = (1 + \"a\") << 1\n}\n",
+            Code::Mismatch,
+        ),
+        (
+            "fn main() {\n    let _ = true << (1 + \"a\")\n}\n",
+            Code::Mismatch,
+        ),
+        (
+            "fn main() {\n    let _ = 1 + (\"a\" << 1)\n}\n",
+            Code::NoOperator,
+        ),
+    ];
+    // WHEN checked
+    // THEN each fails with its expected error code
+    for (src, code) in error_cases {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "{src}");
+        assert!(ds.iter().any(|d| d.code() == code), "{src}: {ds:?}");
+    }
+}
+
+#[test]
+fn multiline_logical_not_on_integer_should_report_e0032() {
+    // GIVEN multiline integer expressions under unary `!` in bool and value positions
+    let cases = [
+        "fn main() {\n    let n = 1\n    if !{\n        n\n    } {\n    }\n}\n",
+        "fn main() {\n    let n = 1\n    let _ = !{\n        n\n    }\n}\n",
+    ];
+    // WHEN checked
+    // THEN each reports Mismatch (E0032) without autofix
+    for src in cases {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "{src}");
+        assert!(
+            ds.iter()
+                .any(|d| d.code() == Code::Mismatch && d.fixes().is_empty()),
+            "{src}: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn shift_right_zero_wrong_arity_and_type_call_should_report_expected_codes() {
+    // GIVEN invalid `shift_right_zero` calls and unknown type-method calls
+    let cases = [
+        (
+            "fn main() {\n    let n = 1\n    let _ = n.shift_right_zero()\n}\n",
+            Code::ArgumentCount,
+        ),
+        (
+            "fn main() {\n    let n = 1\n    let _ = n.shift_right_zero(1, 2)\n}\n",
+            Code::ArgumentCount,
+        ),
+        (
+            "fn main() {\n    let n = 1\n    let _ = i64.shift_right_zero(n, 1)\n}\n",
+            Code::MathIdiom,
+        ),
+        (
+            "fn main() {\n    let n = 1\n    let _ = i64.missing_method(n)\n}\n",
+            Code::TypeAsValue,
+        ),
+    ];
+    // WHEN checked
+    // THEN each reports its expected error code
+    for (src, code) in cases {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "{src}");
+        assert!(ds.iter().any(|d| d.code() == code), "{src}: {ds:?}");
+    }
+}
+
+#[test]
+fn known_int_log_should_clear_on_table_state_restore() {
+    use super::joins::with_checker;
+    use crate::number::IntType;
+
+    // GIVEN a Checker with a memoized known_int span recorded after a save
+    with_checker("fn main() {}\n", |c| {
+        let mark = c.table_state.save();
+        let span = Span::new(10, 11);
+        let expr = tir::Expr::new(tir::ExprKind::Int(3), IntType::I64.ty(), span);
+        assert_eq!(c.known_int(&expr), Some((3, IntType::I64)));
+        assert!(c.table_state.known_ints.contains_key(&span));
+
+        // WHEN restore rolls back to the mark
+        c.table_state.restore(mark);
+
+        // THEN the memoized entry is removed
+        assert!(!c.table_state.known_ints.contains_key(&span));
+    });
+}
