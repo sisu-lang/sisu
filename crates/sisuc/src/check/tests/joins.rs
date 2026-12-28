@@ -8695,6 +8695,11 @@ const INNER_GENERIC_SETTLE_ROWS: &[(&str, &str, &str)] = &[
         "(wrap (call fst<i64, string> ",
     ),
     (
+        "fst opens returned array parameter while keeping unreturned parameter closed",
+        "let _r: [i64?] = [fst(Some(if c { Pair(x: [take_i64(s.val()), 1], y: \"a\") } else { Pair(x: [2], y: \"b\") })), Some([Some(3)])][0] ?? []",
+        "(call fst<[i64?], string> ",
+    ),
+    (
         "pair builder opens late second parameter when first is already open",
         "let _r: Pair<i64, [i64?]?> = [f_pair2(1, Some([s.val(), 1])), Pair(x: 1, y: Some([Some(2)]))][0]",
         "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
