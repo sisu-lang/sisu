@@ -3470,6 +3470,7 @@ impl Checker<'_> {
         order.sort_unstable();
         let outer_waits = self.outer_waits(&call, sig, expected);
         let mut held_ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut late_joins: Vec<(usize, Type)> = Vec::new();
         for (waits, i) in order {
             let arg = &args[i];
             let param =
@@ -3525,6 +3526,9 @@ impl Checker<'_> {
                 continue;
             }
             if joins(i) {
+                if self.nested_join(&arg.value) {
+                    late_joins.push((i, param));
+                }
                 let checked = self.with_pick_guide(guided_arg, |c| {
                     c.late_argument(
                         &call,
@@ -3799,6 +3803,29 @@ impl Checker<'_> {
             keep
         });
         openable.retain(|(_, _, of)| !of.iter().any(|&i| exact_dep[i]));
+        for (i, param) in late_joins {
+            if params_named(param, Reach::Everywhere)
+                .into_iter()
+                .any(|t| openable.iter().any(|&(k, _, _)| k == t))
+            {
+                continue;
+            }
+            let target = self.table.resolve(param.subst(list.get()));
+            let target = self.normalize_open(target).unwrap_or(target);
+            if !target.holds_infer() {
+                let Some(Ok(expr)) = call.slots[i].as_mut() else {
+                    unreachable!("a late-join argument of a non-failed call should be checked");
+                };
+                if let Err(reported) = self.settle_nested_open_assoc(
+                    expr,
+                    target,
+                    call.declarer.origin(i),
+                    args[i].value.span,
+                ) {
+                    return Err(Poisoned::untyped(reported));
+                }
+            }
+        }
         if !openable.is_empty()
             && let Some(ret) = sig.ret
             && !call.has_failed_slot()
@@ -4418,12 +4445,10 @@ impl Checker<'_> {
         // context to pick one. An informed place keeps its check.
         let value = block_value(e);
         let open_let = expected == Expectation::None && self.open_let_value(call.at);
-        let guided = self.pick_guide(e.span).is_some();
         let member = (expected == Expectation::Member || open_let)
             && !informed
             && !filled.has_assoc()
-            && (guided
-                || shaped(value)
+            && (shaped(value)
                 || matches!(value.kind, ast::ExprKind::MethodCall { .. })
                     && !self.block_picks_by_context(e));
         if (informed || method) && !member && !filled.has_assoc() {
@@ -6032,10 +6057,18 @@ impl Checker<'_> {
                 lhs,
                 rhs,
                 ..
-            }
-            | K::Coalesce { lhs, rhs } => (self.takes_member_mode(lhs, carried_only).is_some()
+            } => (self.takes_member_mode(lhs, carried_only).is_some()
                 && self.takes_member_mode(rhs, carried_only).is_some())
             .then_some(Expectation::Member),
+            K::Coalesce { lhs, rhs } => {
+                let lhs_ok = if carried_only {
+                    self.takes_member_mode(lhs, true).is_some()
+                } else {
+                    self.pick_wait(lhs) != PickWait::PureWaiting
+                };
+                (lhs_ok && self.takes_member_mode(rhs, carried_only).is_some())
+                    .then_some(Expectation::Member)
+            }
             K::Int { .. }
             | K::Float(_)
             | K::Bool(_)

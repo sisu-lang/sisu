@@ -51,8 +51,27 @@ pub(super) fn expr_to_block(expr: Checked) -> CheckedBlock {
     })
 }
 
+/// Counts leading `Optional` layers on `ty`.
+fn optional_depth(mut ty: Type) -> usize {
+    let mut depth = 0;
+    while let TypeKind::Optional(inner) = ty.kind() {
+        depth += 1;
+        ty = inner;
+    }
+    depth
+}
+
+/// Wraps `ty` in `Optional` layers until its depth matches `raw`.
+fn match_optional_depth(mut ty: Type, raw: Type) -> Type {
+    for _ in 0..optional_depth(raw).saturating_sub(optional_depth(ty)) {
+        ty = Type::optional(ty);
+    }
+    ty
+}
+
 /// Chooses the effective `(guide_type, mode)` from an early member pick and an outer guide.
-/// Falls back to `outer_guide` when `early` is absent, open, or unpickable.
+/// When `early` is open with a closed fallback, matches its optional depth and downgrades
+/// `PreferOptional`.
 pub(super) fn effective_pick_guide(
     early: Option<(Type, Option<Type>)>,
     outer_guide: Option<(Type, super::PickMode)>,
@@ -61,10 +80,10 @@ pub(super) fn effective_pick_guide(
         Some((raw, closed)) if !raw.holds_infer() => closed
             .map(|ty| (ty, super::PickMode::AllowOptional))
             .or(outer_guide),
-        Some((_, closed)) => {
-            outer_guide.or_else(|| closed.map(|ty| (ty, super::PickMode::AllowOptional)))
-        }
-        None => outer_guide,
+        Some((raw, Some(closed))) => outer_guide
+            .map(|(ty, mode)| (match_optional_depth(ty, raw), mode.inside_container()))
+            .or(Some((closed, super::PickMode::AllowOptional))),
+        Some((_, None)) | None => outer_guide,
     }
 }
 

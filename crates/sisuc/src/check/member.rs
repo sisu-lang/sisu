@@ -1100,13 +1100,14 @@ impl Checker<'_> {
     }
 
     /// Finds the candidate of `site` at `span`, on a receiver of type `ty`, whose result in `rets`
-    /// matches the context. It picks the only candidate with the expected type, or, if none has it,
-    /// the only one with an expected optional's payload. A result that is `None` cannot be told
-    /// from the others. Otherwise the call is ambiguous, and `interfaces` names the candidates for
-    /// the report. When every result is known and distinct after optional wrapping for `?.`,
-    /// `AmbiguousHelp::Each` names each answer. It also offers unsafe `: <T>` fixes for non-cut
-    /// types when `site` initializes an untyped `let`. Otherwise `AmbiguousHelp::One` suggests a
-    /// `let` for the first unique result when one exists.
+    /// matches the context. It checks the expected type first. With `PreferOptional` on a non-safe
+    /// call, it next checks one extra optional layer, then an expected optional's payload.
+    /// Otherwise it checks the payload first, then one extra optional layer when allowed. A result
+    /// that is `None` cannot be told from the others. Otherwise the call is ambiguous, and
+    /// `interfaces` names the candidates for the report. When every result is known and distinct
+    /// after optional wrapping for `?.`, `AmbiguousHelp::Each` names each answer. It also offers
+    /// unsafe `: <T>` fixes for non-cut types when `site` initializes an untyped `let`. Otherwise
+    /// `AmbiguousHelp::One` suggests a `let` for the first unique result when one exists.
     pub(super) fn pick_among(
         &mut self,
         ty: Type,

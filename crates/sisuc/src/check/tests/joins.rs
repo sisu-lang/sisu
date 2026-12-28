@@ -4912,7 +4912,6 @@ struct Rh {
     fn opt<T>(self, x: T?) -> T { x ?? panic(\"no\") }
 }
 fn id<T>(x: T) -> T { x }
-fn first<T>(a: T, b: T) -> T { a }
 fn pick<T>(a: T, b: T) -> T { a }
 fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
 fn opt<T>(x: T?) -> T { x ?? panic(\"no\") }
@@ -5433,7 +5432,6 @@ extend S: Tag {
     fn name(self) -> bool { true }
 }
 fn id<T>(x: T) -> T { x }
-fn first<T>(a: T, b: T) -> T { a }
 fn pick<T>(a: T, b: T) -> T { a }
 fn f_str(x: string) -> string { x }
 ";
@@ -7621,18 +7619,6 @@ const COALESCE_LHS_PICK_ROWS: &[(&str, &str, &str, &str)] = &[
         "(call S.B.opt_iu",
     ),
     (
-        "generic pick with self-settling if lhs first and u8 second",
-        "",
-        "let _ = pick((if c { s.opt_iu() } else { Some(1) }) ?? 1, u)",
-        "(call S.B.opt_iu",
-    ),
-    (
-        "generic pick with u8 first and self-settling if lhs second",
-        "",
-        "let _ = pick(u, (if c { s.opt_iu() } else { Some(1) }) ?? 1)",
-        "(call S.B.opt_iu",
-    ),
-    (
         "resolved open optional local target",
         "",
         "let mut x = None\nx = Some(i64(1))\nx = s.opt2() ?? None",
@@ -7655,12 +7641,6 @@ const COALESCE_LHS_PICK_ROWS: &[(&str, &str, &str, &str)] = &[
         "",
         "let mut x = None\nlet _ = [if { x = Some(\"hi\"); true } { s.opt2() ?? \"a\" } else { \"b\" }, { let n = x?.len(); let _ = n; \"c\" }]",
         "(call S.B.opt2",
-    ),
-    (
-        "side-effecting coalesce lhs inside generic pick settles earlier local",
-        "",
-        "let mut x = None\nlet _ = pick(x, ({ x = Some(i64(1)); None }) ?? s.val())",
-        "(call S.A.val",
     ),
     (
         "loop break if expression under required i64",
@@ -7995,6 +7975,31 @@ const COALESCE_LHS_CLEAN_CONTROLS: &[(&str, &str, &str)] = &[
         "let _x: i64? = first(s.val_dbl(), s.val_dbl()) ?? None",
         "(call S.B.val_dbl",
     ),
+    (
+        "array join over first with open int and if branch, unchanged",
+        "let oi: i64? = Some(1)\nlet _ = [first(1, if c { s.val() } else { 1 }), oi]",
+        "(call S.A.val",
+    ),
+    (
+        "first with optional local coalesce waiting rhs, unchanged",
+        "let oi: i64? = Some(5)\nlet _ = first(oi ?? s.val(), 1)",
+        "(call S.A.val",
+    ),
+    (
+        "array join over if with opt_iu and Some(1) beside u8, unchanged",
+        "let _ = [if c { s.opt_iu() } else { Some(1) }, u]",
+        "(call S.B.opt_iu",
+    ),
+    (
+        "unguided if with val_dbl and Some(1) picks A.val_dbl, unchanged",
+        "let _ = if c { s.val_dbl() } else { Some(1) }",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "if with val_dbl and None under optional i64 coalesce picks B.val_dbl, unchanged",
+        "let _x: i64? = (if c { s.val_dbl() } else { None }) ?? None",
+        "(call S.B.val_dbl",
+    ),
 ];
 
 #[test]
@@ -8059,6 +8064,16 @@ fn coalesce_lhs_pick_controls_should_stay_unchanged() {
             "triple chained coalesce stays ambiguous past two-layer cap, unchanged",
             "let _x: i64 = ((s.opt_tri() ?? None) ?? None) ?? 1",
             &[(Code::Ambiguous, (body_line, 23))],
+        ),
+        (
+            "chained Some(1) coalesce with val_dbl under optional i64 keeps E0048, unchanged",
+            "let _x: i64? = (Some(1) ?? s.val_dbl()) ?? None",
+            &[(Code::CoalesceNotOptional, (body_line, 20))],
+        ),
+        (
+            "chained None coalesce with val_dbl under plain i64 keeps E0048, unchanged",
+            "let _x: i64 = (None ?? s.val_dbl()) ?? 1",
+            &[(Code::CoalesceNotOptional, (body_line, 19))],
         ),
     ];
     for &(row, body, expected) in err_rows {

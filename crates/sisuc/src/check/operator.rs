@@ -1844,8 +1844,8 @@ impl Checker<'_> {
         (lhs, rhs): (&ast::Expr, &ast::Expr),
         expected: Expectation,
     ) -> Checked {
-        // shortcut: chained `??` forwards at most two optional layers; track optional depth if
-        // deeper chains need picking.
+        // shortcut: chained `??` adds at most two optional layers to a plain target (one to an
+        // optional target); track optional depth if deeper chains need picking.
         let lhs_guide = (!self.ambiguous_methods.is_empty())
             .then(|| self.coalesce_outer_guide(span, expected))
             .flatten()
@@ -1952,22 +1952,31 @@ impl Checker<'_> {
                 let guide = if agreed {
                     if payload.holds_infer() {
                         c.coalesce_outer_guide(span, expected)
-                            .map(|(ty, _)| ty)
+                            .map(|(ty, mode)| {
+                                let mode = if c.table.is_open_any(payload)
+                                    && mode == super::PickMode::PreferOptional
+                                {
+                                    super::PickMode::PreferOptional
+                                } else {
+                                    super::PickMode::AllowOptional
+                                };
+                                (ty, mode)
+                            })
                             .or_else(|| {
                                 let closed = c.table.default_open(payload);
-                                (!closed.holds_infer()).then_some(closed)
+                                (!closed.holds_infer())
+                                    .then_some((closed, super::PickMode::AllowOptional))
                             })
                     } else {
                         let closed = c.table.default_open(payload);
-                        (!closed.holds_infer()).then_some(closed)
+                        (!closed.holds_infer()).then_some((closed, super::PickMode::AllowOptional))
                     }
                 } else {
                     None
                 };
-                c.with_pick_guide(
-                    guide.map(|ty| (rhs.span, ty, super::PickMode::AllowOptional)),
-                    |c| c.fallback(rhs, Expectation::Member),
-                )
+                c.with_pick_guide(guide.map(|(ty, mode)| (rhs.span, ty, mode)), |c| {
+                    c.fallback(rhs, Expectation::Member)
+                })
             } else {
                 let inner = if expected
                     .ty()
