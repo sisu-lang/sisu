@@ -6845,3 +6845,1135 @@ fn unary_negation_pick_controls_should_stay_unchanged() {
         .collect();
     assert_pick_clean_rows(&built);
 }
+
+const COALESCE_LHS_PICK_DECLS: &str = "\
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some(\"x\") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { \"a\" }
+    fn opt2(self) -> string? { Some(\"a\") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { \"a\" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { \"a\" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some(\"a\")) }
+    fn opt_arr(self) -> [string]? { Some([\"a\"]) }
+    fn opt_u(self) -> string { \"a\" }
+    fn tri(self) -> string? { Some(\"a\") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some(\"a\") }
+    fn mk_any(self) -> string { \"a\" }
+    fn mk_conc(self) -> string { \"a\" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some(\"a\") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { \"a\" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { \"a\" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+";
+
+fn coalesce_lhs_pick_program(extra: &str, body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{COALESCE_LHS_PICK_DECLS}{extra}fn main() {{\n    let s = S()\n    let os: S? = Some(s)\n    let u: u8 = 1\n    let k: i64 = 7\n    let xs: [i64] = [1, 2]\n    let c = [1].len() == 1\n    {body}\n}}\n"
+    )
+}
+
+const COALESCE_LHS_PICK_ROWS: &[(&str, &str, &str, &str)] = &[
+    (
+        "required i64 picks optional i64 over string",
+        "",
+        "let _x: i64 = s.opt() ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "required i64 picks optional i64 over optional string",
+        "",
+        "let _x: i64 = s.opt2() ?? 1",
+        "(call S.A.opt2",
+    ),
+    (
+        "required i64 picks optional i64 over plain i64",
+        "",
+        "let _x: i64 = s.val_opt() ?? 1",
+        "(call S.B.val_opt",
+    ),
+    (
+        "required i64 picks single optional i64 over double optional",
+        "",
+        "let _x: i64 = s.opt_nest() ?? 1",
+        "(call S.A.opt_nest",
+    ),
+    (
+        "required u8 picks optional u8 over optional i64",
+        "",
+        "let _x: u8 = s.opt_iu() ?? 1",
+        "(call S.B.opt_iu",
+    ),
+    (
+        "required f64 picks optional f64 over string",
+        "",
+        "let _: f64 = s.fopt() ?? 1.0",
+        "(call S.A.fopt",
+    ),
+    (
+        "f64 array join with coalesce first picks optional f64",
+        "",
+        "let _ = [s.fopt() ?? 1.0, 2.0]",
+        "(call S.A.fopt",
+    ),
+    (
+        "f64 array join with coalesce second picks optional f64",
+        "",
+        "let _ = [2.0, s.fopt() ?? 1.0]",
+        "(call S.A.fopt",
+    ),
+    (
+        "required optional string picks optional string over i64",
+        "",
+        "let _: string? = s.sopt() ?? None",
+        "(call S.A.sopt",
+    ),
+    (
+        "string concat with coalesce first picks optional string",
+        "",
+        "let _ = (s.sopt() ?? \"y\") + \"z\"",
+        "(call S.A.sopt",
+    ),
+    (
+        "string concat with coalesce second picks optional string",
+        "",
+        "let _ = \"z\" + (s.sopt() ?? \"y\")",
+        "(call S.A.sopt",
+    ),
+    (
+        "required optional i64 with literal rhs picks optional i64",
+        "",
+        "let _x: i64? = s.opt2() ?? 1",
+        "(call S.A.opt2",
+    ),
+    (
+        "required optional i64 with Some rhs picks optional i64",
+        "",
+        "let _x: i64? = s.opt2() ?? Some(1)",
+        "(call S.A.opt2",
+    ),
+    (
+        "required optional i64 with None rhs picks optional i64",
+        "",
+        "let _x: i64? = s.opt2() ?? None",
+        "(call S.A.opt2",
+    ),
+    (
+        "required optional i64 picks single optional over double optional",
+        "",
+        "let _x: i64? = s.opt_nest() ?? None",
+        "(call S.A.opt_nest",
+    ),
+    (
+        "required optional i64 with None picks double optional i64",
+        "",
+        "let _x: i64? = s.opt_dbl() ?? None",
+        "(call S.A.opt_dbl",
+    ),
+    (
+        "required optional i64 with literal picks double optional i64",
+        "",
+        "let _x: i64? = s.opt_dbl() ?? 1",
+        "(call S.A.opt_dbl",
+    ),
+    (
+        "required double optional i64 picks double optional over single optional",
+        "",
+        "let _x: i64?? = s.opt_nest() ?? None",
+        "(call S.B.opt_nest",
+    ),
+    (
+        "required double optional i64 picks double optional i64 over string",
+        "",
+        "let _x: i64?? = s.opt_dbl() ?? None",
+        "(call S.A.opt_dbl",
+    ),
+    (
+        "required double optional i64 with outer Some picks double optional i64",
+        "",
+        "let _x: i64?? = Some(s.opt_dbl() ?? None)",
+        "(call S.A.opt_dbl",
+    ),
+    (
+        "safe call non-optional method under required i64",
+        "",
+        "let _x: i64 = os?.val() ?? 1",
+        "(call S.A.val",
+    ),
+    (
+        "safe call non-optional method under required optional i64",
+        "",
+        "let _x: i64? = os?.val() ?? None",
+        "(call S.A.val",
+    ),
+    (
+        "safe call optional method under required i64",
+        "",
+        "let _x: i64 = os?.opt() ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "diverging return rhs under required i64",
+        "",
+        "let _x: i64 = s.opt() ?? return",
+        "(call S.A.opt",
+    ),
+    (
+        "diverging panic rhs inside array join",
+        "",
+        "let _ = [s.opt() ?? panic(\"x\"), 1]",
+        "(call S.A.opt",
+    ),
+    (
+        "diverging infinite loop rhs inside array join",
+        "",
+        "let _ = [s.opt() ?? (loop {}), 1]",
+        "(call S.A.opt",
+    ),
+    (
+        "array join with open_none sibling before coalesce",
+        "",
+        "let _ = [open_none(), s.opt() ?? 1, 2]",
+        "(call S.A.opt",
+    ),
+    (
+        "array join with None sibling before coalesce",
+        "",
+        "let _ = [None, s.opt() ?? 1, 2]",
+        "(call S.A.opt",
+    ),
+    (
+        "nested array join with None and Some siblings",
+        "",
+        "let _ = [[None], [s.opt() ?? 1], [Some(2)]]",
+        "(call S.A.opt",
+    ),
+    (
+        "unit required outer type picks optional unit",
+        "",
+        "let _u: unit = s.opt_u() ?? g()",
+        "(call S.A.opt_u",
+    ),
+    (
+        "unit return pick guide picks optional unit",
+        "fn ret_unit(s: S) { return s.opt_u() ?? g() }\n",
+        "ret_unit(s)",
+        "(call S.A.opt_u",
+    ),
+    (
+        "three-way ambiguity under required i64",
+        "",
+        "let _x: i64 = s.tri() ?? 1",
+        "(call S.A.tri",
+    ),
+    (
+        "generic interface method under required i64",
+        "",
+        "let _x: i64 = s.conv() ?? 1",
+        "(call S.Conv<i64>.conv",
+    ),
+    (
+        "bounded type parameter return picks optional i64",
+        "fn gen_bound<T: A & B>(t: T) -> i64 { t.opt() ?? 1 }\n",
+        "let _ = gen_bound(s)",
+        "(call A.opt",
+    ),
+    (
+        "rigid caller type parameter array join picks Conv<T>",
+        "fn gen_param<T, U: Conv<T> & OtherConv>(u: U, d: T) { let _ = [u.conv() ?? d, d] }\n",
+        "gen_param(UConv(), 1)",
+        "(call Conv<T>.conv",
+    ),
+    (
+        "rigid caller associated type array join picks HasItem",
+        "fn gen_assoc<T: HasItem & OtherItem>(t: T, d: T.Item) { let _ = [t.item_opt() ?? d, d] }\n",
+        "gen_assoc(s, 1)",
+        "(call HasItem.item_opt",
+    ),
+    (
+        "concrete associated type nested array join picks HasItem",
+        "",
+        "let _ = [[s.item_opt() ?? 1], [2]]",
+        "(call S.HasItem.item_opt",
+    ),
+    (
+        "open associated type nested array join picks HasItem",
+        "fn gen_assoc_nested<T: HasItem & OtherItem>(t: T, d: T.Item) { let _ = [[t.item_opt() ?? d], [d]] }\n",
+        "gen_assoc_nested(s, 1)",
+        "(call HasItem.item_opt",
+    ),
+    (
+        "any Show required outer type picks MkAny",
+        "",
+        "let _: any Show = s.mk_any() ?? BoxS()",
+        "(call S.MkAny.mk_any",
+    ),
+    (
+        "optional any Show required outer type picks MkAny",
+        "",
+        "let _: (any Show)? = s.mk_any() ?? None",
+        "(call S.MkAny.mk_any",
+    ),
+    (
+        "function argument consumer expects i64",
+        "",
+        "let _ = take_i64(s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "struct field consumer expects i64",
+        "",
+        "let _ = BoxI(v: s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "enum payload consumer expects i64",
+        "",
+        "let _ = OptE.One(s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "function return consumer expects i64",
+        "fn ret_i64(s: S) -> i64 { s.opt() ?? 1 }\n",
+        "let _ = ret_i64(s)",
+        "(call S.A.opt",
+    ),
+    (
+        "array index consumer expects i64",
+        "",
+        "let _ = xs[s.opt() ?? 0]",
+        "(call S.A.opt",
+    ),
+    (
+        "for range bound consumer expects i64",
+        "",
+        "for _i in 0..(s.opt() ?? 1) {}",
+        "(call S.A.opt",
+    ),
+    (
+        "array fill count consumer expects i64",
+        "",
+        "let _ = [0; s.opt() ?? 1]",
+        "(call S.A.opt",
+    ),
+    (
+        "nested array fill element inside array join",
+        "",
+        "let _ = [[s.opt() ?? 1; 2], [2]]",
+        "(call S.A.opt",
+    ),
+    (
+        "assignment to i64 local",
+        "",
+        "let mut x: i64 = 0\nx = s.opt() ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "compound add assignment to i64 local",
+        "",
+        "let mut x: i64 = 0\nx += s.opt() ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "less-than comparison with coalesce on left",
+        "",
+        "let _ = (s.opt() ?? 1) < 2",
+        "(call S.A.opt",
+    ),
+    (
+        "less-than comparison with coalesce on right",
+        "",
+        "let _ = 2 < (s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "subtraction with coalesce on left",
+        "",
+        "let _ = (s.opt() ?? 1) - 2",
+        "(call S.A.opt",
+    ),
+    (
+        "subtraction with coalesce on right",
+        "",
+        "let _ = 2 - (s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "Some wrapper under required optional i64",
+        "",
+        "let _: i64? = Some(s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "Some wrapper inside array join",
+        "",
+        "let _ = [Some(s.opt() ?? 1), Some(2)]",
+        "(call S.A.opt",
+    ),
+    (
+        "dbg wrapper under required i64",
+        "",
+        "let _: i64 = dbg(s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "dbg wrapper inside array join",
+        "",
+        "let _ = [dbg(s.opt() ?? 1), 2]",
+        "(call S.A.opt",
+    ),
+    (
+        "id wrapper under required i64",
+        "",
+        "let _: i64 = id(s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "id wrapper inside array join",
+        "",
+        "let _ = [id(s.opt() ?? 1), 2]",
+        "(call S.A.opt",
+    ),
+    (
+        "unary negation wrapper under required optional i64",
+        "",
+        "let _: i64? = -(s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "both sides ambiguous under required i64",
+        "",
+        "let _x: i64 = s.opt() ?? s.val()",
+        "(call S.A.opt",
+    ),
+    (
+        "both sides ambiguous optional under required optional i64",
+        "",
+        "let _x: i64? = s.opt2() ?? s.opt2()",
+        "(call S.A.opt2",
+    ),
+    (
+        "both sides ambiguous inside array join",
+        "",
+        "let _ = [s.opt() ?? s.val(), 1]",
+        "(call S.A.opt",
+    ),
+    (
+        "left-nested coalesce chain under required i64",
+        "",
+        "let _x: i64 = (s.opt2() ?? None) ?? 1",
+        "(call S.A.opt2",
+    ),
+    (
+        "double left-nested coalesce chain under required i64",
+        "",
+        "let _x: i64 = ((s.opt2() ?? None) ?? None) ?? 1",
+        "(call S.A.opt2",
+    ),
+    (
+        "right-associative coalesce chain with None first",
+        "",
+        "let _x: i64 = None ?? s.opt() ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "right-associative coalesce chain with two ambiguous calls",
+        "",
+        "let _x: i64 = s.opt2() ?? s.opt2() ?? 1",
+        "(call S.A.opt2",
+    ),
+    (
+        "outer Some(1) coalesce with parenthesized inner coalesce on rhs",
+        "",
+        "let _x: i64 = Some(1) ?? (s.opt() ?? 2)",
+        "(call S.A.opt",
+    ),
+    (
+        "block wrapper on coalesce lhs",
+        "",
+        "let _x: i64 = { s.opt() } ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "dbg wrapper on coalesce lhs",
+        "",
+        "let _x: i64 = dbg(s.opt()) ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "id wrapper on coalesce lhs",
+        "",
+        "let _x: i64 = id(s.opt()) ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "if with None else branch on coalesce lhs",
+        "",
+        "let _x: i64 = (if c { s.opt() } else { None }) ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "if with ambiguous branches on coalesce lhs",
+        "",
+        "let _x: i64 = (if c { s.opt() } else { s.opt() }) ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "match with None fallback arm on coalesce lhs",
+        "",
+        "let _x: i64 = (match k { 0 => s.opt(); _ => None }) ?? 1",
+        "(call S.A.opt",
+    ),
+    (
+        "Some wrapper on coalesce lhs under required i64",
+        "",
+        "let _x: i64 = Some(s.val()) ?? 1",
+        "(call S.A.val",
+    ),
+    (
+        "Some wrapper on coalesce lhs under required optional i64",
+        "",
+        "let _x: i64? = Some(s.opt()) ?? None",
+        "(call S.A.opt",
+    ),
+    (
+        "array join with coalesce first",
+        "",
+        "let _ = [s.opt() ?? 1, 2]",
+        "(call S.A.opt",
+    ),
+    (
+        "array join with coalesce second",
+        "",
+        "let _ = [2, s.opt() ?? 1]",
+        "(call S.A.opt",
+    ),
+    (
+        "array join with double optional coalesce and int literal",
+        "",
+        "let _ = [s.opt_dbl() ?? None, 2]",
+        "(call S.A.opt_dbl",
+    ),
+    (
+        "array fill element expecting i64",
+        "",
+        "let _: [i64] = [s.opt() ?? 1; 2]",
+        "(call S.A.opt",
+    ),
+    (
+        "if join with coalesce in then branch",
+        "",
+        "let _ = if c { s.opt() ?? 1 } else { 2 }",
+        "(call S.A.opt",
+    ),
+    (
+        "if join with coalesce in else branch",
+        "",
+        "let _ = if c { 2 } else { s.opt() ?? 1 }",
+        "(call S.A.opt",
+    ),
+    (
+        "three-branch else-if join with coalesce branches",
+        "",
+        "let _ = if c { s.opt() ?? 1 } else if k == 0 { s.opt() ?? 2 } else { 3 }",
+        "(call S.A.opt",
+    ),
+    (
+        "if-let join with coalesce in then branch",
+        "",
+        "let _ = if let Some(_) = os { s.opt() ?? 1 } else { 2 }",
+        "(call S.A.opt",
+    ),
+    (
+        "if-let join with coalesce in else branch",
+        "",
+        "let _ = if let Some(_) = os { 2 } else { s.opt() ?? 1 }",
+        "(call S.A.opt",
+    ),
+    (
+        "match join with coalesce arm",
+        "",
+        "let _ = match k { 0 => s.opt() ?? 1; _ => 2 }",
+        "(call S.A.opt",
+    ),
+    (
+        "guarded match join with coalesce in guarded arm",
+        "",
+        "let _ = match os { Some(r) if c => r.opt() ?? 1; _ => 2 }",
+        "(call S.A.opt",
+    ),
+    (
+        "guarded match join with coalesce in fallback arm",
+        "",
+        "let _ = match os { Some(_) if c => 2; _ => s.opt() ?? 1 }",
+        "(call S.A.opt",
+    ),
+    (
+        "equality join with coalesce on left",
+        "",
+        "let _ = (s.opt() ?? 1) == 2",
+        "(call S.A.opt",
+    ),
+    (
+        "equality join with coalesce on right",
+        "",
+        "let _ = 2 == (s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "addition join with coalesce on left",
+        "",
+        "let _ = (s.opt() ?? 1) + 2",
+        "(call S.A.opt",
+    ),
+    (
+        "addition join with coalesce on right",
+        "",
+        "let _ = 2 + (s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "unary negation under required i64",
+        "",
+        "let _: i64 = -(s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "unary negation of coalesce inside array join",
+        "",
+        "let _ = [-(s.opt() ?? 1), 2]",
+        "(call S.A.opt",
+    ),
+    (
+        "generic pick call with coalesce first",
+        "",
+        "let _ = pick(s.opt() ?? 1, 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "generic pick call with coalesce second",
+        "",
+        "let _ = pick(1, s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "generic pick call with nested array coalesce",
+        "",
+        "let _ = pick([[1]], [s.opt_arr() ?? []])",
+        "(call S.A.opt_arr",
+    ),
+    (
+        "array join over generic pick call with u8 sibling",
+        "",
+        "let _ = [pick(1, s.opt_iu() ?? 1), u]",
+        "(call S.B.opt_iu",
+    ),
+    (
+        "generic mut argument call with coalesce second",
+        "",
+        "let mut n: i64 = 1\nlet _ = bump(mut n, s.opt() ?? 1)",
+        "(call S.A.opt",
+    ),
+    (
+        "two-parameter generic call with distinct coalesce arguments",
+        "",
+        "let _ = pair_pick(s.opt() ?? 1, s.opt2() ?? \"a\", 2, \"b\")",
+        "(call S.B.opt2",
+    ),
+    (
+        "self-settling if lhs beside u8 sibling with coalesce first",
+        "",
+        "let _ = [(if c { s.opt_iu() } else { Some(1) }) ?? 1, u]",
+        "(call S.B.opt_iu",
+    ),
+    (
+        "self-settling if lhs beside u8 sibling with coalesce second",
+        "",
+        "let _ = [u, (if c { s.opt_iu() } else { Some(1) }) ?? 1]",
+        "(call S.B.opt_iu",
+    ),
+    (
+        "generic pick with self-settling if lhs first and u8 second",
+        "",
+        "let _ = pick((if c { s.opt_iu() } else { Some(1) }) ?? 1, u)",
+        "(call S.B.opt_iu",
+    ),
+    (
+        "generic pick with u8 first and self-settling if lhs second",
+        "",
+        "let _ = pick(u, (if c { s.opt_iu() } else { Some(1) }) ?? 1)",
+        "(call S.B.opt_iu",
+    ),
+    (
+        "resolved open optional local target",
+        "",
+        "let mut x = None\nx = Some(i64(1))\nx = s.opt2() ?? None",
+        "(call S.A.opt2",
+    ),
+    (
+        "open array local settled before join with coalesce",
+        "",
+        "let mut a = []\na = [2]\nlet _ = [a, [s.opt() ?? 1]]",
+        "(call S.A.opt",
+    ),
+    (
+        "side-effecting lhs argument settles local before rhs reads it",
+        "",
+        "let mut y = None\nlet _: string = s.opt_n({ y = Some(\"hi\"); 1 }) ?? { let _ = y?.len(); \"a\" }",
+        "(call S.B.opt_n",
+    ),
+    (
+        "side-effecting if condition settles local before sibling reads it",
+        "",
+        "let mut x = None\nlet _ = [if { x = Some(\"hi\"); true } { s.opt2() ?? \"a\" } else { \"b\" }, { let n = x?.len(); let _ = n; \"c\" }]",
+        "(call S.B.opt2",
+    ),
+    (
+        "side-effecting coalesce lhs inside generic pick settles earlier local",
+        "",
+        "let mut x = None\nlet _ = pick(x, ({ x = Some(i64(1)); None }) ?? s.val())",
+        "(call S.A.val",
+    ),
+    (
+        "loop break if expression under required i64",
+        "",
+        "let _: i64 = loop { break if c { s.opt() ?? 1 } else { 2 } }",
+        "(call S.A.opt",
+    ),
+    (
+        "loop break if expression inside array join",
+        "",
+        "let _ = [loop { break if c { s.opt() ?? 1 } else { 2 } }, 3]",
+        "(call S.A.opt",
+    ),
+];
+
+#[test]
+fn coalesce_lhs_should_forward_required_outer_type_and_pick_guide() {
+    with_prelude();
+    let built: Vec<(&str, String, &str)> = COALESCE_LHS_PICK_ROWS
+        .iter()
+        .map(|&(row, extra, body, call)| (row, coalesce_lhs_pick_program(extra, body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+
+    let todo_row = "diverging todo rhs inside array join";
+    let todo_src = coalesce_lhs_pick_program("", "let _ = [s.opt() ?? todo(\"x\"), 1]");
+    let (program, ds) = checked(&todo_src);
+    let codes: Vec<Code> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(codes, vec![Code::TodoLeft], "row `{todo_row}`: {ds:?}");
+    let printed = program
+        .expect("todo coalesce row should lower without errors")
+        .to_string();
+    assert!(
+        printed.contains("(call S.A.opt"),
+        "row `{todo_row}`: expected `(call S.A.opt` in {printed}"
+    );
+}
+
+#[test]
+fn coalesce_lhs_non_optional_and_mismatch_should_pick_before_reporting() {
+    with_prelude();
+    let body_line = coalesce_lhs_pick_program("", "").lines().count() - 1;
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "non-optional candidate under required i64 picks i64 and reports E0048",
+            "let _x: i64 = s.val() ?? 1",
+            &[(Code::CoalesceNotOptional, (body_line, 19))],
+        ),
+        (
+            "non-optional candidate inside array join picks i64 and reports E0048",
+            "let _ = [s.val() ?? 1, 2]",
+            &[(Code::CoalesceNotOptional, (body_line, 14))],
+        ),
+        (
+            "non-optional candidate with None rhs under optional i64 reports E0048",
+            "let _x: i64? = s.val() ?? None",
+            &[(Code::CoalesceNotOptional, (body_line, 20))],
+        ),
+        (
+            "optional lhs under required i64 picks i64 and reports mismatch on string rhs",
+            "let _x: i64 = s.opt2() ?? \"a\"",
+            &[(Code::Mismatch, (body_line, 31))],
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        codes_row(row, &coalesce_lhs_pick_program("", body), expected);
+    }
+
+    fix_rows(&[
+        FixRow {
+            id: "non-optional lhs under required i64 safe fix leaves clean code",
+            src: coalesce_lhs_pick_program("", "let _x: i64 = s.val() ?? 1"),
+            reports: vec![
+                Report::new(Code::CoalesceNotOptional, ("let _x: i64 = ", "s.val()"))
+                    .fix(true, 1, ("s.val() ?? 1", "s.val()"))
+                    .after(After::Clean),
+            ],
+        },
+        FixRow {
+            id: "non-optional lhs in array join safe fix leaves clean code",
+            src: coalesce_lhs_pick_program("", "let _ = [s.val() ?? 1, 2]"),
+            reports: vec![
+                Report::new(Code::CoalesceNotOptional, ("let _ = [", "s.val()"))
+                    .fix(true, 1, ("s.val() ?? 1", "s.val()"))
+                    .after(After::Clean),
+            ],
+        },
+        FixRow {
+            id: "non-optional lhs with None rhs under optional i64 carries no fix",
+            src: coalesce_lhs_pick_program("", "let _x: i64? = s.val() ?? None"),
+            reports: vec![Report::new(
+                Code::CoalesceNotOptional,
+                ("let _x: i64? = ", "s.val()"),
+            )],
+        },
+    ]);
+}
+
+const COALESCE_LHS_CLEAN_CONTROLS: &[(&str, &str, &str)] = &[
+    (
+        "Some(1) coalesce rhs beside ambiguous sibling, unchanged",
+        "let _ = [Some(1) ?? s.val(), s.val()]",
+        "(call S.A.val",
+    ),
+    (
+        "None coalesce with self-settling if rhs beside ambiguous sibling, unchanged",
+        "let _ = [None ?? (if c { s.val() } else { 1 }), s.val()]",
+        "(call S.A.val",
+    ),
+    (
+        "None coalesce with ambiguous rhs first in array join, unchanged",
+        "let _ = [None ?? s.val(), 2]",
+        "(call S.A.val",
+    ),
+    (
+        "None coalesce with ambiguous rhs second in array join, unchanged",
+        "let _ = [2, None ?? s.val()]",
+        "(call S.A.val",
+    ),
+    (
+        "generic pick with None coalesce first, unchanged",
+        "let _ = pick(None ?? s.val(), 1)",
+        "(call S.A.val",
+    ),
+    (
+        "generic pick with None coalesce second, unchanged",
+        "let _ = pick(1, None ?? s.val())",
+        "(call S.A.val",
+    ),
+    (
+        "self-settling if lhs with literal rhs beside ambiguous sibling, unchanged",
+        "let _ = [(if c { s.opt() } else { Some(1) }) ?? 1, s.val()]",
+        "(call S.A.opt",
+    ),
+    (
+        "self-settling if lhs with ambiguous rhs beside ambiguous sibling, unchanged",
+        "let _ = [(if c { s.opt() } else { Some(1) }) ?? s.val(), s.val()]",
+        "(call S.A.opt",
+    ),
+    (
+        "assignment to open local settled by lhs side effect, unchanged",
+        "let mut x = None\nx = ({ x = Some(i64(1)); None }) ?? s.val()",
+        "(call S.A.val",
+    ),
+    (
+        "None coalesce with ambiguous rhs under required i64, unchanged",
+        "let _x: i64 = None ?? s.val()",
+        "(call S.A.val",
+    ),
+];
+
+#[test]
+fn coalesce_lhs_pick_controls_should_stay_unchanged() {
+    with_prelude();
+    let body_line = coalesce_lhs_pick_program("", "").lines().count() - 1;
+    let err_rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "double optional candidate under plain i64 stays ambiguous, unchanged",
+            "let _x: i64 = s.opt_dbl() ?? 1",
+            &[(Code::Ambiguous, (body_line, 21))],
+        ),
+        (
+            "plain candidate under double optional i64 stays ambiguous, unchanged",
+            "let _x: i64?? = s.val() ?? None",
+            &[(Code::Ambiguous, (body_line, 23))],
+        ),
+        (
+            "unrelated bool required type stays ambiguous, unchanged",
+            "let _x: bool = s.opt2() ?? 1",
+            &[(Code::Ambiguous, (body_line, 22))],
+        ),
+        (
+            "untyped discard binding stays ambiguous, unchanged",
+            "let _ = s.opt() ?? 1",
+            &[(Code::Ambiguous, (body_line, 15))],
+        ),
+        (
+            "non-optional outer lhs keeps E0048 and inner E0156, unchanged",
+            "let _ = 1 ?? (s.opt() ?? 2)",
+            &[
+                (Code::CoalesceNotOptional, (body_line, 13)),
+                (Code::Ambiguous, (body_line, 21)),
+            ],
+        ),
+        (
+            "downstream call after untyped let stays ambiguous, unchanged",
+            "let x = s.opt() ?? 1\nlet _ = take_i64(x)",
+            &[(Code::Ambiguous, (body_line, 15))],
+        ),
+        (
+            "concrete struct candidate under any Show stays ambiguous, unchanged",
+            "let _: any Show = s.mk_conc() ?? BoxS()",
+            &[(Code::Ambiguous, (body_line, 25))],
+        ),
+        (
+            "loop with separate break statements stays ambiguous, unchanged",
+            "let _ = loop { if c { break s.opt() ?? 1 } else { break 2 } }",
+            &[(Code::Ambiguous, (body_line, 35))],
+        ),
+    ];
+    for &(row, body, expected) in err_rows {
+        codes_row(row, &coalesce_lhs_pick_program("", body), expected);
+    }
+
+    let built: Vec<(&str, String, &str)> = COALESCE_LHS_CLEAN_CONTROLS
+        .iter()
+        .map(|&(row, body, call)| (row, coalesce_lhs_pick_program("", body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+
+    clean_row(
+        "plain optional local coalesce in array join, unchanged",
+        &coalesce_lhs_pick_program("", "let oi: i64? = Some(1)\nlet _ = [oi ?? 2, 3]"),
+    );
+}
+
+fn left_nested_coalesce_expr(base_lhs: &str, depth: usize) -> String {
+    let mut expr = base_lhs.to_string();
+    for _ in 0..depth {
+        expr = format!("({expr} ?? None)");
+    }
+    format!("{expr} ?? 1")
+}
+
+fn right_nested_coalesce_expr(depth: usize) -> String {
+    format!("{}(s.opt() ?? 1)", "None ?? ".repeat(depth))
+}
+
+#[test]
+fn coalesce_lhs_pick_wait_should_scale_near_linearly() {
+    with_prelude();
+    // Base 4 (4..64) stays under the 256 parser cap for two-level `(e ?? None)` wrappers.
+    assert_near_linear_for_at("left-nested pure-waiting coalesce MEMBER_WALKS: ", 4, |n| {
+        let expr = left_nested_coalesce_expr("s.opt()", n);
+        measure_member_walks(&coalesce_lhs_pick_program(
+            "",
+            &format!("let _ = [{expr}, 2]"),
+        ))
+    });
+    assert_near_linear_for_at(
+        "left-nested self-settling coalesce MEMBER_WALKS: ",
+        4,
+        |n| {
+            let expr = left_nested_coalesce_expr("(if c { s.opt_iu() } else { Some(1) })", n);
+            measure_member_walks(&coalesce_lhs_pick_program(
+                "",
+                &format!("let _ = [{expr}, u]"),
+            ))
+        },
+    );
+    // Base 8 (8..128) stays under the 256 parser cap for paren-free right-associative chains.
+    assert_near_linear_for_at("right-associative coalesce MEMBER_WALKS: ", 8, |n| {
+        let expr = right_nested_coalesce_expr(n);
+        measure_member_walks(&coalesce_lhs_pick_program(
+            "",
+            &format!("let _ = [{expr}, 2]"),
+        ))
+    });
+}
+
+#[test]
+fn coalesce_lhs_pick_wait_should_survive_small_stack() {
+    let run_on_small_stack = |expr: &str| {
+        let src = coalesce_lhs_pick_program("", expr);
+        // Parse on the main thread because the parser uses more than 64 KiB at depth 120.
+        let program = parse_ok(&src);
+        let handle = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let prelude = prelude_program("");
+                let mut checker = Checker::new(&program, &src, &prelude.text);
+                let items: Vec<&ast::Item> =
+                    program.items.iter().chain(&prelude.program.items).collect();
+                checker.declare_items(&items, program.items.len(), &program.broken);
+                let main_fn = program
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        ast::Item::Function(f) if f.name.name.as_str() == "main" => Some(f),
+                        _ => None,
+                    })
+                    .expect("test program should define main");
+                let ast::StmtKind::Expr(value) = &main_fn
+                    .body
+                    .stmts
+                    .last()
+                    .expect("main should hold the nested expression")
+                    .kind
+                else {
+                    panic!("last statement in main should be an expression");
+                };
+                checker
+                    .with_body_table(Body::default(), |c| {
+                        c.body.scopes.push(FxHashMap::default());
+                        let mut so_far = stmt::BlockSoFar::default();
+                        let end = main_fn.body.stmts.len() - 1;
+                        c.block_statements(&main_fn.body, Expectation::None, &mut so_far, end);
+                        let wait = c.ranked(|c| c.pick_wait(value));
+                        c.body.scopes.pop();
+                        Nothing(wait)
+                    })
+                    .0
+                    .0
+            })
+            .expect("a 64 KiB test thread should spawn");
+        handle
+            .join()
+            .expect("coalesce pick walk should not overflow a 64 KiB stack")
+    };
+
+    // Depth 120 stays under the 256 parser cap and overflows a 64 KiB stack without ensure_stack.
+    let pure_left = left_nested_coalesce_expr("s.opt()", 120);
+    assert_eq!(
+        run_on_small_stack(&pure_left),
+        PickWait::PureWaiting,
+        "deep left-nested coalesce should stay PureWaiting"
+    );
+
+    let settling_left = left_nested_coalesce_expr("(if c { s.opt() } else { Some(1) })", 120);
+    assert_eq!(
+        run_on_small_stack(&settling_left),
+        PickWait::SelfSettling,
+        "deep left-nested self-settling coalesce should stay SelfSettling"
+    );
+
+    // Depth 200 stays under the 256 parser cap for paren-free right-associative chains.
+    let pure_right = right_nested_coalesce_expr(200);
+    assert_eq!(
+        run_on_small_stack(&pure_right),
+        PickWait::PureWaiting,
+        "deep right-nested coalesce should stay PureWaiting"
+    );
+}
