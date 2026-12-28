@@ -969,9 +969,6 @@ impl Statements {
                 // A `>=` after a type annotation closes it and starts its value. So does a loop
                 // keyword: it follows a loop label's `:`, which is no annotation.
                 Eq | Ge | ShrEq | TokenKind::While | TokenKind::For | Loop => {
-                    if t.kind == ShrEq && s.params {
-                        s.nested = s.nested.saturating_sub(2);
-                    }
                     // The first `=` of `type Item = ...` or `type P<T> = ...` starts the type of
                     // an associated type's choice or of an alias, as a `:` starts a type
                     // annotation. Without it, `type P<T> = Box<T>` would not end its line at `>`.
@@ -4686,7 +4683,7 @@ mod tests {
     /// `&` is a valid operator token, so a bracket error is reported directly unless an earlier
     /// unknown character appears first.
     #[test]
-    fn a_bracket_error_should_not_hide_an_earlier_lone_ampersand() {
+    fn a_bracket_error_should_report_at_the_bracket_after_ampersand() {
         let src = "&]";
         assert_eq!(at(src, &fatal(src)), (Code::UnexpectedClosingBracket, 1, 2));
         let src = "fn f() {\n    let a = 1 & 2\n    print(a]\n}";
@@ -4708,7 +4705,7 @@ mod tests {
 
     /// `&` is now a valid token, so a bracket error stops the lexer with the bracket diagnostic.
     #[test]
-    fn a_bracket_error_should_leave_a_lone_ampersand_with_no_fix() {
+    fn a_bracket_error_after_ampersand_should_offer_no_fix() {
         for (src, code) in [
             (
                 "fn f() {\n    let a = 1 & 2\n    print(a]\n}",
@@ -4732,7 +4729,7 @@ mod tests {
 
     /// `&` is a valid token everywhere, so bracket errors are reported at the bad bracket.
     #[test]
-    fn a_bracket_error_should_not_take_a_bound_separator_for_a_lone_ampersand() {
+    fn a_bracket_error_with_ampersand_in_header_should_report_at_the_bracket() {
         for (src, expected) in [
             // The bounds of an associated type.
             (
@@ -5508,6 +5505,13 @@ mod tests {
             .position(|k| *k == AmpEq)
             .expect("should lex `&=`");
         assert_eq!(amp_eq_break.get(amp_eq_at - 1), Some(&Newline));
+        // A line break before `>>=` inside a bound list is not treated as a bound continuation.
+        let shr_eq_break = all_kinds("fn g<T: I<Box<i64>>\n>>= J>(x: T) {}\n");
+        let shr_eq_at = shr_eq_break
+            .iter()
+            .position(|k| *k == ShrEq)
+            .expect("should lex `>>=`");
+        assert_eq!(shr_eq_break.get(shr_eq_at - 1), Some(&Newline));
         // Sanity check that `<<`, `>>`, `>=`, `>`, `<`, `=` remain distinct.
         assert_eq!(
             all_kinds("a = b < c > d >= e << f >> g\n"),

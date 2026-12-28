@@ -1,8 +1,8 @@
-error[E0159]: `integer` has no `&`
+error[E0010]: unexpected character `$`
  --> recovery-lexer-line.sisu:2:15
   |
-2 |     let a = 1 &
-  |               ^ this has type `integer`
+2 |     let a = 1 $
+  |               ^
 
 sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0159
+sisu: for more on a code, run `sisu explain <code>`: E0010

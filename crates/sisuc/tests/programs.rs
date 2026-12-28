@@ -4657,6 +4657,8 @@ fn selfhost_lexer_should_match_emit_tokens_on_bitwise_tokens_and_nested_generics
         "    b: Box<Box<i64>>\n",
         "    c: i64\n",
         "}\n",
+        "fn g<T: I<Box<i64>>\n",
+        ">>= J>(x: T) {}\n",
     );
     compare_text(
         "selfhost_lexer_should_match_emit_tokens_on_bitwise_tokens_and_nested_generics",

@@ -512,9 +512,6 @@ struct Tracker {
                 }
             }
             Eq | Ge | ShrEq | While | For | Loop => {
-                if kind == Kind.ShrEq && self.current.params {
-                    self.current.nested = if self.current.nested >= 2 { self.current.nested - 2 } else { 0 }
-                }
                 // The first `=` of `type Item = ...` or `type P<T> = ...` starts the type of an
                 // associated type's choice or of an alias.
                 let chooses = kind == Kind.Eq && self.current.annotation == None && self.current.first == Start.TypeWord

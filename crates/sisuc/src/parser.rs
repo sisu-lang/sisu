@@ -7799,7 +7799,7 @@ mod tests {
     /// `&` is a valid operator token: outside an operator position it reports E0011 (`Expected`)
     /// with no fix. Missing right operands after `&` also report E0011.
     #[test]
-    fn a_lone_amp_outside_an_operator_position_should_be_an_unexpected_character() {
+    fn prefix_and_incomplete_amp_should_report_expected_not_unexpected_character() {
         for (src, at) in [
             ("fn main() {\n    print(&a)\n}", (2, 11)),
             ("&\nfn main() {}", (1, 1)),
@@ -7872,7 +7872,7 @@ mod tests {
     /// `|` is a valid operator token: outside an operator position or without a right operand it
     /// reports E0011 (`Expected`) with no fix.
     #[test]
-    fn a_lone_pipe_outside_an_operator_position_should_be_an_unexpected_character() {
+    fn prefix_and_incomplete_pipe_should_report_expected_not_unexpected_character() {
         for (src, at) in [
             ("fn main() {\n    print(|a)\n}", (2, 11)),
             ("fn main() {\n    let a = |1\n}", (2, 13)),
@@ -7887,7 +7887,7 @@ mod tests {
 
     /// `&` and `|` between two operands now parse as bitwise binary operators.
     #[test]
-    fn a_lone_amp_or_pipe_between_operands_should_offer_the_logical_operator() {
+    fn infix_amp_and_pipe_should_parse_as_bitwise_operators() {
         for src in [
             "fn main() {\n    print(a & b)\n}",
             "fn main() {\n    print(a | b)\n}",
