@@ -963,3 +963,369 @@ fn uncounted_match_binding_should_not_block_loop_exit_releases() {
     let on_break = function(&printed, "on_break");
     assert!(on_break.contains("release _"), "{on_break}");
 }
+
+#[test]
+fn if_without_else_should_split_critical_edge_for_release() {
+    // GIVEN a copyable array consumed inside an `if` with no `else`.
+    let src = "fn consume(xs: [i64]) -> i64 {\n    let kept = xs\n    kept.len()\n}\n\
+         fn f(c: bool) -> i64 {\n    let xs = [1, 2, 3]\n    let mut n = 0\n    \
+         if c {\n        n = consume(xs)\n    }\n    n\n}";
+
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let f = mir
+        .functions
+        .iter()
+        .find(|func| func.name == "f")
+        .expect("f should exist");
+    let printed = print(&mir, &program);
+    let f_text = function(&printed, "f");
+
+    // THEN the false edge of `bb0` targets a split block that releases `xs` and jumps to the join.
+    assert_eq!(crate::mir::certify::certify(f), Ok(()), "{f_text}");
+    let xs = LocalId(
+        f.locals
+            .iter()
+            .position(|l| l.name.as_deref() == Some("xs"))
+            .expect("xs local should exist"),
+    );
+    let Terminator::Branch {
+        then: then_bb,
+        else_: else_bb,
+        ..
+    } = f.blocks[0].term
+    else {
+        panic!("bb0 should end in Branch:\n{f_text}");
+    };
+    let Terminator::Goto(then_next) = f.blocks[then_bb.0].term else {
+        panic!("then branch should jump to join:\n{f_text}");
+    };
+    assert_ne!(else_bb, then_next, "critical edge should split:\n{f_text}");
+    assert_eq!(release_locals(&f.blocks[else_bb.0]), vec![xs], "{f_text}");
+    assert_eq!(f.blocks[else_bb.0].stmts.len(), 1, "{f_text}");
+    assert!(
+        matches!(f.blocks[else_bb.0].term, Terminator::Goto(target) if target == then_next),
+        "{f_text}"
+    );
+    assert!(!f_text.contains("release?"), "{f_text}");
+}
+
+#[test]
+fn last_non_consuming_store_should_release_before_reassignment() {
+    // GIVEN a mutable copyable array written by element store and then reassigned.
+    let src = "fn f() {\n    let mut a = [1, 2]\n    a[0] = 9\n    a = [3, 4]\n    print(a[0])\n}";
+
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let f = mir
+        .functions
+        .iter()
+        .find(|func| func.name == "f")
+        .expect("f should exist");
+    let printed = function(&print(&mir, &program), "f");
+
+    // THEN `a` releases right after `a[0] = 9` and before `a = [3, 4]`, with no `ScopeRelease`.
+    assert_eq!(crate::mir::certify::certify(f), Ok(()), "{printed}");
+    let store_at = printed.find("a#0[0] = 9").expect("store should exist");
+    let release_at = printed
+        .find("release a#0")
+        .expect("release of a should exist");
+    let reassign_at = printed
+        .find("a#0 = move ")
+        .expect("reassignment of a should exist");
+    assert!(store_at < release_at, "{printed}");
+    assert!(release_at < reassign_at, "{printed}");
+    assert!(!printed.contains("release?"), "{printed}");
+}
+
+#[test]
+fn match_binding_borrowed_in_guard_should_not_release_on_fail() {
+    // GIVEN an owned `match` whose guard borrows `s` and whose body ignores `s`.
+    let src = "enum Msg {\n    Text(string)\n    Other(string)\n}\n\
+         fn f(move m: Msg) -> i64 {\n    match m {\n        \
+         Text(s) if s.len() > 2 => 99\n        Other(s) => s.len()\n        _ => 0\n    }\n}";
+
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let f = mir
+        .functions
+        .iter()
+        .find(|func| func.name == "f")
+        .expect("f should exist");
+    let printed = function(&print(&mir, &program), "f");
+
+    // THEN `s` ends (no release) on guard fail, and releases after commit on the arm.
+    assert_eq!(crate::mir::certify::certify(f), Ok(()), "{printed}");
+    assert!(printed.contains("end s#"), "{printed}");
+    assert!(printed.contains("release s#"), "{printed}");
+    let guard_branch = f
+        .blocks
+        .iter()
+        .find(|block| {
+            block.stmts.iter().any(|stmt| {
+                matches!(
+                    stmt,
+                    Statement::Assign {
+                        value: Rvalue::Borrow(_),
+                        ..
+                    }
+                )
+            })
+        })
+        .expect("guard borrow block should exist");
+    if let Terminator::Branch { else_, .. } = guard_branch.term {
+        let s_locals: Vec<LocalId> = f
+            .locals
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| (l.name.as_deref() == Some("s")).then_some(LocalId(i)))
+            .collect();
+        for rel in release_locals(&f.blocks[else_.0]) {
+            assert!(
+                !s_locals.contains(&rel),
+                "guard-fail block should not release `s`:\n{printed}"
+            );
+        }
+    }
+    for block in &f.blocks {
+        let end_at = block.stmts.iter().position(
+            |stmt| matches!(stmt, Statement::End(l) if f.locals[l.0].name.as_deref() == Some("s")),
+        );
+        if let Some(end_at) = end_at {
+            assert!(
+                !block.stmts[..end_at].iter().any(
+                    |stmt| matches!(stmt, Statement::Release(l) if f.locals[l.0].name.as_deref() == Some("s"))
+                ),
+                "block should not release `s` before ending its borrow:\n{printed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn moved_out_take_temp_should_keep_guarded_scope_release() {
+    // GIVEN a struct with a move-only field moved out on one branch and a copyable field written
+    // on another branch.
+    let src = "struct File: NoCopy {\n    name: string\n    fn close(move self) -> i64 { self.name.len() }\n}\n\
+         struct Holder {\n    file: File\n    tag: string\n}\n\
+         fn f(move h: Holder, drop_file: bool) -> i64 {\n    let mut h = move h\n    \
+         let mut n = 0\n    if drop_file {\n        let f = move h.file\n        n = f.close()\n    \
+         } else {\n        h.tag = \"updated\"\n        n = h.tag.len()\n    }\n    n\n}";
+
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let f = mir
+        .functions
+        .iter()
+        .find(|func| func.name == "f")
+        .expect("f should exist");
+    let printed = function(&print(&mir, &program), "f");
+
+    // THEN the `Take` temporary from `h.tag = ...` keeps its guarded `ScopeRelease`.
+    assert_eq!(crate::mir::certify::certify(f), Ok(()), "{printed}");
+    let move_out_roots: Vec<LocalId> = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .filter_map(|stmt| match stmt {
+            Statement::MoveOut { place, .. } => Some(place.local),
+            Statement::Assign { .. }
+            | Statement::Take { .. }
+            | Statement::Store { .. }
+            | Statement::Push { .. }
+            | Statement::Pop { .. }
+            | Statement::Release(_)
+            | Statement::ScopeRelease(_)
+            | Statement::MakeUnique { .. }
+            | Statement::Check(_)
+            | Statement::End(_)
+            | Statement::TakeApart { .. }
+            | Statement::Free(_) => None,
+        })
+        .collect();
+    let take_temps: Vec<LocalId> = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .filter_map(|stmt| match stmt {
+            Statement::Take { dest, place } if move_out_roots.contains(&place.local) => Some(*dest),
+            Statement::Assign { .. }
+            | Statement::Take { .. }
+            | Statement::MoveOut { .. }
+            | Statement::Store { .. }
+            | Statement::Push { .. }
+            | Statement::Pop { .. }
+            | Statement::Release(_)
+            | Statement::ScopeRelease(_)
+            | Statement::MakeUnique { .. }
+            | Statement::Check(_)
+            | Statement::End(_)
+            | Statement::TakeApart { .. }
+            | Statement::Free(_) => None,
+        })
+        .collect();
+    assert!(
+        !take_temps.is_empty(),
+        "expected Take on MoveOut root:\n{printed}"
+    );
+    let has_guarded =
+        f.blocks.iter().flat_map(|b| &b.stmts).any(
+            |stmt| matches!(stmt, Statement::ScopeRelease(local) if take_temps.contains(local)),
+        );
+    assert!(
+        has_guarded,
+        "Take temporary should keep ScopeRelease:\n{printed}"
+    );
+}
+
+#[test]
+fn mut_call_store_back_temp_should_keep_scope_release() {
+    // GIVEN a `mut` call on two indexed elements with runtime indexes.
+    let src = "fn push_two(mut a: [i64], mut b: [i64]) {\n    \
+         a.push(1)\n    b.push(2)\n}\n\
+         fn f(i: i64, j: i64) -> i64 {\n    let mut grid = [[1, 2], [3, 4]]\n    \
+         push_two(mut grid[i], mut grid[j])\n    grid[0].len()\n}";
+
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let f = mir
+        .functions
+        .iter()
+        .find(|func| func.name == "f")
+        .expect("f should exist");
+    let printed = function(&print(&mir, &program), "f");
+
+    // THEN the `mut` call store-back temporary keeps its `ScopeRelease`, and `f` certifies cleanly.
+    assert_eq!(crate::mir::certify::certify(f), Ok(()), "{printed}");
+    assert!(printed.contains("release? _"), "{printed}");
+}
+
+#[test]
+fn panicking_and_looping_guards_should_not_release_borrowed_scrutinee() {
+    // GIVEN owned `match`es whose guards borrow a binding and panic or loop forever.
+    let src = "enum Msg {\n    Text(string)\n    Empty\n}\n\
+         fn panicking_guard(move m: Msg) -> i64 {\n    match m {\n        \
+         Text(s) if ({ if s.len() > 0 { panic(\"boom\") }; true }) => s.len()\n        \
+         _ => 0\n    }\n}\n\
+         fn looping_guard(move m: Msg) -> i64 {\n    match m {\n        \
+         Text(s) if ({ if s.len() > 0 { loop {} }; true }) => s.len()\n        \
+         _ => 0\n    }\n}";
+
+    // WHEN `mir::build` runs on both functions.
+    let program = checked(src);
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+
+    // THEN neither function releases the scrutinee or borrowed binding while the guard is open.
+    for name in ["panicking_guard", "looping_guard"] {
+        let func = mir
+            .functions
+            .iter()
+            .find(|fun| fun.name == name)
+            .expect("function should exist");
+        let text = function(&printed, name);
+        assert_eq!(
+            crate::mir::certify::certify(func),
+            Ok(()),
+            "fn {name}:\n{text}"
+        );
+        let m_local = LocalId(0);
+        for (i, block) in func.blocks.iter().enumerate() {
+            if matches!(block.term, Terminator::Panic { .. }) {
+                assert!(
+                    !release_locals(block).contains(&m_local),
+                    "panic block bb{i} in {name} should not release scrutinee:\n{text}"
+                );
+            }
+            if matches!(block.term, Terminator::Goto(target) if target.0 == i) {
+                assert!(
+                    !release_locals(block).contains(&m_local),
+                    "loop block bb{i} in {name} should not release scrutinee:\n{text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn move_out_or_binding_should_release_on_dead_branch() {
+    // GIVEN a move-only enum holding an inline copyable `string` matched by an `Or` arm.
+    let src = "struct File: NoCopy {\n    name: string\n    fn close(move self) -> i64 { self.name.len() }\n}\n\
+         enum Entry {\n    A(string, File)\n    B(string, File)\n}\n\
+         fn f(move e: Entry, use_s: bool) -> i64 {\n    match move e {\n        \
+         Entry.A(s, f) | Entry.B(s, f) => {\n            let extra = if use_s { s.len() } else { 0 }\n            \
+         extra + f.close()\n        }\n    }\n}";
+
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let f = mir
+        .functions
+        .iter()
+        .find(|func| func.name == "f")
+        .expect("f should exist");
+    let printed = function(&print(&mir, &program), "f");
+
+    // THEN `s` is defined by `MoveOut` and released on the dead `else` branch.
+    assert_eq!(crate::mir::certify::certify(f), Ok(()), "{printed}");
+    let s_local = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .find_map(|stmt| match stmt {
+            Statement::MoveOut { dest, .. } if f.locals[dest.0].name.as_deref() == Some("s") => {
+                Some(*dest)
+            }
+            Statement::Assign { .. }
+            | Statement::Take { .. }
+            | Statement::MoveOut { .. }
+            | Statement::Store { .. }
+            | Statement::Push { .. }
+            | Statement::Pop { .. }
+            | Statement::Release(_)
+            | Statement::ScopeRelease(_)
+            | Statement::MakeUnique { .. }
+            | Statement::Check(_)
+            | Statement::End(_)
+            | Statement::TakeApart { .. }
+            | Statement::Free(_) => None,
+        })
+        .expect("`s` should be defined by MoveOut");
+    assert!(
+        f.blocks
+            .iter()
+            .any(|b| release_locals(b).contains(&s_local)),
+        "`s` should be released:\n{printed}"
+    );
+    let use_branch = f
+        .blocks
+        .iter()
+        .find(|b| matches!(b.term, Terminator::Branch { .. }))
+        .and_then(|b| match b.term {
+            Terminator::Branch { then, else_, .. }
+                if release_locals(&f.blocks[else_.0]).contains(&s_local)
+                    || release_locals(&f.blocks[then.0]).contains(&s_local) =>
+            {
+                Some((then, else_))
+            }
+            Terminator::Branch { .. }
+            | Terminator::Goto(_)
+            | Terminator::Return(_)
+            | Terminator::Panic { .. }
+            | Terminator::IfPresent { .. }
+            | Terminator::SwitchValue { .. }
+            | Terminator::SwitchTag { .. }
+            | Terminator::TestPresent { .. }
+            | Terminator::TestPresentChain { .. }
+            | Terminator::Unreachable => None,
+        });
+    assert!(
+        use_branch.is_some(),
+        "`s` should release on the dead branch of `if use_s`:\n{printed}"
+    );
+}

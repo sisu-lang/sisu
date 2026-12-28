@@ -1,0 +1,51 @@
+// GIVEN an owned `match` with a guard that borrows a copyable payload and a move-only `Or` arm
+// that moves out an inline copyable `string`
+// WHEN `main` runs passing, failing, ignoring, and using paths
+// THEN each prints the expected value with no leak or memory error
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+enum Msg {
+    Text(string)
+    Other(string)
+}
+
+enum Entry {
+    A(string, File)
+    B(string, File)
+}
+
+fn guard_borrow_and_ignore(move m: Msg, want_len: i64, use_body: bool) -> i64 {
+    match m {
+        Text(s) if s.len() == want_len => {
+            if use_body {
+                s.len()
+            } else {
+                99
+            }
+        }
+        Other(s) => s.len()
+        _ => 0
+    }
+}
+
+fn move_out_or_binding(move e: Entry, use_s: bool) -> i64 {
+    match move e {
+        Entry.A(s, f) | Entry.B(s, f) => {
+            let extra = if use_s { s.len() } else { 0 }
+            extra + f.close()
+        }
+    }
+}
+
+fn main() {
+    print(guard_borrow_and_ignore(Msg.Text("hello"), 5, true)) // 5
+    print(guard_borrow_and_ignore(Msg.Text("hello"), 5, false)) // 99
+    print(guard_borrow_and_ignore(Msg.Text("hello"), 2, true)) // 0
+    print(guard_borrow_and_ignore(Msg.Other("xyz"), 0, false)) // 3
+    print(move_out_or_binding(Entry.A("one{1}", File(name: "aa")), true)) // 6
+    print(move_out_or_binding(Entry.B("two{2}", File(name: "bbb")), false)) // 3
+}

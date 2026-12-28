@@ -83,6 +83,7 @@ const SMALL_STACK: &[&str] = &[
     "tailfresh",
     "tailpass",
     "tailreturns",
+    "tail_match_walk",
     "showright",
     "showleft",
     "showmutual",
@@ -1249,6 +1250,15 @@ fn tail_call_returning_an_aggregate_should_run_in_a_small_stack() {
     assert_small_stack_prints_at_o2("tailreturns", "2\n3\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n");
 }
 
+/// GIVEN the `tail_match_walk` program, which builds a 100 000-node owned enum tree iteratively
+/// AND walks it tail-recursively while returning a moved `string` from `Leaf(s)`
+/// WHEN it is built with `-O2` and runs under a 256 KiB stack
+/// THEN it exits 0 and prints `done`
+#[test]
+fn tail_match_walk_should_run_in_small_stack_at_o2() {
+    assert_small_stack_prints_at_o2("tail_match_walk", "done\n");
+}
+
 /// GIVEN the `tailpass` program with 100 000 nested calls
 /// WHEN it is built without `-O2` and runs under a 256 KiB stack
 /// THEN it dies by signal 11 and prints nothing
@@ -2335,6 +2345,51 @@ fn sanitized_panic_should_keep_its_exit_code_and_print_no_report() {
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&plain.stderr)
+    );
+}
+
+/// GIVEN an owned `match` whose guard reads a borrowed binding and panics
+/// WHEN it is built with `--sanitize address` and `--rc-checks` and runs
+/// THEN it exits 101 with no `ASan` or RC check error
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "ASan works only on Linux")]
+fn panicking_guard_should_not_use_after_free_under_asan_and_rc_checks() {
+    let source = "\
+enum Msg {
+    Text(string)
+    Empty
+}
+
+fn check_msg(move m: Msg) -> i64 {
+    match m {
+        Text(s) if ({ if s.len() > 0 { panic(\"guard boom\") }; true }) => s.len()
+        _ => 0
+    }
+}
+
+fn main() {
+    let prefix = read_line() ?? \"hello\"
+    print(check_msg(Msg.Text(\"{prefix}!\")))
+}
+";
+    let exe = sanitized_exe("panicking_guard", source, &["--rc-checks"]);
+    let out = sanitized_command(&exe)
+        .stdin(Stdio::null())
+        .output()
+        .expect("the program starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(101), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains("guard boom"),
+        "expected panic message in stderr:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("AddressSanitizer"),
+        "unexpected ASan report:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("sisu: rc check:"),
+        "unexpected RC check error:\n{stderr}"
     );
 }
 

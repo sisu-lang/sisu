@@ -4265,6 +4265,79 @@ fn tail_call_returning_an_array_should_be_a_loop_at_o2() {
     );
 }
 
+#[test]
+fn match_tail_recursion_with_unused_sibling_should_eliminate_self_call_at_o2() {
+    // GIVEN an owned recursive enum walk that moves `s` out of `Leaf(s)` and ignores siblings.
+    let src = "\
+enum Tree {
+    Leaf(string)
+    Node(Tree, string, Tree)
+}
+fn walk(t: Tree) -> string {
+    match t {
+        Leaf(s) => s
+        Node(l, s, r) => walk(l)
+    }
+}
+fn main() {
+    let seed = read_line() ?? \"ok\"
+    let t = Tree.Node(Tree.Leaf(seed), \"mid\", Tree.Leaf(\"sib\"))
+    print(walk(t))
+}
+";
+    let context = Context::create();
+
+    // WHEN the module is optimized at `-O2`.
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "walk");
+    });
+    let ir = module.print_to_string().to_string();
+    let walk = function_body(&ir, "@sisu.walk(");
+
+    // THEN the IR of `walk` contains no recursive call to `@sisu.walk(`.
+    assert!(
+        !walk.contains("@sisu.walk("),
+        "walk should loop, not call itself:\n{walk}"
+    );
+}
+
+#[test]
+fn unit_tail_recursion_with_dead_local_should_eliminate_self_call_at_o2() {
+    // GIVEN a `unit` recursive function with a copyable local dead on the tail-call branch.
+    let src = "\
+fn walk(n: i64, acc: i64, s: string) {
+    if n <= 0 {
+        print(acc)
+    } else {
+        let dead = \"{s}{n}\"
+        if acc >= 0 {
+            walk(n - 1, acc + 1, s)
+        } else {
+            print(dead)
+        }
+    }
+}
+fn main() {
+    let s = read_line() ?? \"x\"
+    walk(s.len() + 100, 0, s)
+}
+";
+    let context = Context::create();
+
+    // WHEN the module is optimized at `-O2`.
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "walk");
+    });
+    let ir = module.print_to_string().to_string();
+    let walk = function_body(&ir, "@sisu.walk(");
+
+    // THEN the IR of `walk` contains no recursive call to `@sisu.walk(`.
+    assert!(
+        !walk.contains("@sisu.walk("),
+        "walk should loop, not call itself:\n{walk}"
+    );
+}
+
 /// A function of `locals` move-only structs and `locals + 1` arms. Arm `j` passes value `j` to
 /// `g`, so the other locals stay live after the call. The last arm makes a text. All arms join in
 /// one return block that holds one `release?` for each move-only local.
