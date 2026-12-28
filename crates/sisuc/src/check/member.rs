@@ -2,13 +2,13 @@
 
 use rustc_hash::FxHashMap;
 
-use super::array::{innermost, must_unwrap};
+use super::array::innermost;
 use super::call::{Dot, takes_range};
 use super::expr::{if_some, local, no_member, no_member_suggested, path};
 use super::extend::{holder_of, method_holder};
 use super::generic::{Site, named_params};
 use super::infer::{Nominal, nominal};
-use super::place::{Change, first_safe, is_struct};
+use super::place::{Change, is_struct};
 use super::reports::Reported;
 use super::unused_names::Used;
 use super::{
@@ -42,15 +42,13 @@ pub(super) enum Access {
 /// The class or the struct that declares a field.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum FieldOwner {
-    Class(tir::ClassId),
     Struct(tir::StructId),
 }
 
 impl FieldOwner {
-    /// The field-bearing type (class or struct) and its type arguments, if `ty` is one.
+    /// The field-bearing type (struct) and its type arguments, if `ty` is one.
     pub(super) fn of(ty: Type) -> Option<(Self, TypeArgs)> {
         match nominal(ty) {
-            Some((Nominal::Class(id), args)) => Some((Self::Class(id), args)),
             Some((Nominal::Struct(id), args)) => Some((Self::Struct(id), args)),
             Some((Nominal::Enum(_) | Nominal::Any(_), _)) | None => None,
         }
@@ -59,7 +57,6 @@ impl FieldOwner {
     /// The use of its field `index`.
     pub(super) fn used(self, index: usize) -> Used {
         match self {
-            Self::Class(class) => Used::Field(class, index),
             Self::Struct(id) => Used::StructField(id, index),
         }
     }
@@ -78,11 +75,19 @@ pub(super) enum Found {
     GeneratedDisplay { listed: bool },
 }
 
+/// Outcome of checking a member under `?.` so `member_of` knows whether to wrap the result.
+pub(super) enum SafeMethod {
+    Pending,
+    Handled,
+    /// A parked `?.` place resolved to a non-`mut self` method; read it instead of `park`'s
+    /// placeholder local when wrapping the result in `IfSome`.
+    ReadParked(Box<super::place::CheckedPlace>),
+}
+
 impl Checker<'_> {
     /// The table entry of `owner`.
     pub(super) fn owner_info(&self, owner: FieldOwner) -> &ClassInfo {
         match owner {
-            FieldOwner::Class(class) => &self.classes[class.0],
             FieldOwner::Struct(id) => &self.structs[id.0],
         }
     }
@@ -101,10 +106,16 @@ impl Checker<'_> {
         member: impl FnOnce(&mut Self, Checked) -> Checked,
     ) -> Checked {
         let scrutinee = self.value_kept(receiver, self.chain_use());
-        self.member_of(span, safe, scrutinee, receiver, name, member)
+        self.member_of(span, safe, scrutinee, receiver, name, |c, checked, _, _| {
+            member(c, checked)
+        })
     }
 
     /// `member` of the checked `scrutinee`, the receiver `receiver`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles plain and safe-chain member checks including ReadParked flattening"
+    )]
     pub(super) fn member_of(
         &mut self,
         span: Span,
@@ -112,23 +123,114 @@ impl Checker<'_> {
         scrutinee: Checked,
         receiver: &ast::Expr,
         name: &ast::Ident,
-        member: impl FnOnce(&mut Self, Checked) -> Checked,
+        member: impl FnOnce(&mut Self, Checked, Option<&tir::Expr>, &mut SafeMethod) -> Checked,
     ) -> Checked {
+        let mut safe_method = SafeMethod::Pending;
         if !safe {
-            return member(self, scrutinee);
+            return member(self, scrutinee, None, &mut safe_method);
         }
         let payload = match self.safe_payload(&scrutinee, receiver, name) {
             Ok(payload) => payload,
             Err(failed) => {
                 let reported = failed.reported();
                 // Only its own diagnostics matter.
-                drop(member(self, Err(failed)));
+                drop(member(self, Err(failed), None, &mut safe_method));
                 return Err(Poisoned::untyped(reported));
             }
         };
         let bind = self.fresh(payload);
-        let member = member(self, Ok(local(bind, payload, receiver.span)));
-        safe_value(span, bind, scrutinee, member)
+        // Flatten chained `?.` accesses (`o?.f?.size()`, `o?.f?.name`) so intermediate move-only
+        // fields stay read in place instead of being wrapped into a temporary optional value.
+        let mut chain = Vec::new();
+        let scrutinee = if self.is_move_only(payload) {
+            match scrutinee {
+                Ok(expr) => Ok(unwrap_safe_chain(expr, &mut chain)),
+                Err(failed) => Err(failed),
+            }
+        } else {
+            scrutinee
+        };
+        let (member_scrutinee, member_bind, member_input) = if !chain.is_empty()
+            && let Ok(expr) = scrutinee
+        {
+            if let tir::ExprKind::Wrap(inner) = expr.kind {
+                (None, None, Ok(*inner))
+            } else {
+                (
+                    Some(Ok(expr)),
+                    Some(bind),
+                    Ok(local(bind, payload, receiver.span)),
+                )
+            }
+        } else {
+            (
+                Some(scrutinee),
+                Some(bind),
+                Ok(local(bind, payload, receiver.span)),
+            )
+        };
+        let raw_scrutinee = member_scrutinee.as_ref().and_then(|s| s.as_ref().ok());
+        let member = member(self, member_input, raw_scrutinee, &mut safe_method);
+        let wrapped = match safe_method {
+            SafeMethod::Handled => return member,
+            SafeMethod::Pending => match member_bind {
+                Some(b) => safe_value(
+                    span,
+                    b,
+                    member_scrutinee.expect("member_scrutinee should be Some when bind is Some"),
+                    member,
+                ),
+                None => member.map(|m| {
+                    let opt_ty = as_optional(m.ty);
+                    if m.ty == opt_ty { m } else { wrap(m, opt_ty) }
+                }),
+            },
+            SafeMethod::ReadParked(mut place) => {
+                #[cfg(test)]
+                if name.name.as_str() == "push" {
+                    super::PUSHED_VALUES.set(super::PUSHED_VALUES.get() + 1);
+                }
+                let scrutinee = if let Some(path) = place.path.take() {
+                    let expr = self.read_safe_path(path, receiver.span);
+                    Ok(Checker::guard_optional(
+                        receiver.span,
+                        place.guard.take(),
+                        expr,
+                    ))
+                } else if let Some(guard) = place.guard.take() {
+                    member_scrutinee
+                        .expect("member_scrutinee should be Some when ReadParked runs")
+                        .map(|expr| Checker::guard_optional(receiver.span, Some(guard), expr))
+                } else {
+                    member_scrutinee.expect("member_scrutinee should be Some when ReadParked runs")
+                };
+                match member_bind {
+                    Some(b) => {
+                        if self.is_move_only(payload)
+                            && let Ok(expr) = scrutinee
+                        {
+                            let inner = unwrap_safe_chain(expr, &mut chain);
+                            if let tir::ExprKind::Wrap(val) = inner.kind {
+                                let member = member.map(|mut m| {
+                                    replace_local_once(&mut m, b, &val);
+                                    let opt_ty = as_optional(m.ty);
+                                    if m.ty == opt_ty { m } else { wrap(m, opt_ty) }
+                                });
+                                return wrap_safe_chain(member, chain);
+                            }
+                            safe_value(span, b, Ok(inner), member)
+                        } else {
+                            safe_value(span, b, scrutinee, member)
+                        }
+                    }
+                    None => member.map(|m| {
+                        let opt_ty = as_optional(m.ty);
+                        if m.ty == opt_ty { m } else { wrap(m, opt_ty) }
+                    }),
+                }
+            }
+        };
+        wrap_safe_chain(wrapped, chain)
     }
 
     /// The type that `receiver?.name` takes out of the optional `scrutinee`. A receiver that is
@@ -195,15 +297,6 @@ impl Checker<'_> {
             {
                 return Err(Poisoned::untyped(failed.reported()));
             }
-            // Under the chain of a write, a `?.` that takes out a class object needs the object
-            // unwrapped: its struct field is a place.
-            if self.body.write_chain.is_some()
-                && is_struct(innermost(payload))
-                && let Some(unwrap) = self.class_unwrap(receiver, &base)
-            {
-                let reported = self.diagnostics.error(must_unwrap(receiver, unwrap));
-                return Err(Poisoned::untyped(reported));
-            }
             let (_, reported) = (self.field_of_payload(payload, receiver, name, Access::Read))
                 .map_err(Poisoned::untyped)?;
             // E0062 is reported. The member is untyped: the fix of the E0062 decides it.
@@ -216,7 +309,6 @@ impl Checker<'_> {
             (Ok(base), Some(ty)) => {
                 let base = Box::new(base);
                 let kind = match owner {
-                    FieldOwner::Class(_) => tir::ExprKind::Field { base, index },
                     FieldOwner::Struct(_) => tir::ExprKind::StructField { base, index },
                 };
                 Ok(tir::Expr::new(kind, ty, span))
@@ -407,40 +499,15 @@ impl Checker<'_> {
             };
             return (self.diagnostics).error(may_be_none(receiver, name, fix, write, unwrap));
         }
-        if let (Some(write), Some(object)) = (chain.filter(|_| write), first_safe(receiver)) {
-            let d = self.chain_write(write, receiver, object);
-            // The help would name a form that the rest of the path refuses too.
-            let d = match d {
-                DiagnosticKind::ChainWriteOnStruct { at, .. } => {
-                    DiagnosticKind::ChainWriteOnStruct { at, replace: None }
-                }
-                d => d,
-            };
-            return self.error(d);
-        }
+        let fix = !mutable && payload_fix(payload, self.body.indexed);
         let unwrap = if write {
             self.reassign_root(receiver);
-            // Only a place on one line can be replaced.
-            if matches!(payload.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
-                && self.one_line(receiver.span)
-                && self.replaceable(receiver).is_some_and(|(can, _)| can)
-            {
-                UnwrapHelp::Replace(self.source.text(receiver.span).to_string())
-            } else {
-                UnwrapHelp::Nothing
-            }
+            UnwrapHelp::Nothing
         } else {
             UnwrapHelp::Nothing
         };
-        let d = DiagnosticKind::MayBeNone {
-            value: path(receiver),
-            at: receiver.span,
-            access: None,
-            write,
-            peel: None,
-            unwrap,
-        };
-        self.error(d)
+        let d = may_be_none(receiver, name, fix, write, unwrap);
+        self.diagnostics.error(d)
     }
 
     /// Whether the call that `access` makes on the field `name` of `ty` writes the field: a
@@ -471,21 +538,22 @@ impl Checker<'_> {
         }
         match self.own_method(ty, name) {
             Some(Declared::Known(func)) if self.plain_block_holds(func, ty) => {
-                return self.signatures[func.0].self_mut;
+                return self.signatures[func.0].self_mode.is_mut();
             }
             Some(Declared::Poisoned(_)) => return false,
             Some(Declared::Known(_)) | None => {}
         }
         self.conforming_methods(ty, name);
         !self.candidates.is_empty()
-            && (self.candidates.iter()).all(|&(func, ..)| self.signatures[func.0].self_mut)
+            && (self.candidates.iter())
+                .all(|&(func, ..)| self.signatures[func.0].self_mode.is_mut())
     }
 
     /// Whether `method` on `ty` takes `mut self` or mutates an array (`push`). Also true for a
     /// broken struct or enum method that may take `mut self`.
     pub(super) fn method_may_mutate(&mut self, ty: Type, method: Symbol) -> bool {
         if matches!(ty.kind(), TypeKind::Array(_)) {
-            return method.as_str() == "push";
+            return matches!(method.as_str(), "push" | "pop");
         }
         if !matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)) {
             return false;
@@ -524,7 +592,6 @@ impl Checker<'_> {
     pub(super) fn own_method(&self, ty: Type, name: Symbol) -> Option<Declared<tir::FuncId>> {
         let holder = method_holder(ty)?;
         let body = match holder {
-            Holder::Class(c) => self.classes[c.0].methods.get(&name),
             Holder::Struct(s) => self.structs[s.0].methods.get(&name),
             Holder::Enum(e) => self.enums[e.0].methods.get(&name),
             Holder::Array | Holder::Number(_) => None,
@@ -622,6 +689,7 @@ impl Checker<'_> {
                     && ((nullary && !generic) || written.is_none())
                     && self.broken_block(ty).is_none()
                     && !self.names_to_string_field(ty)
+                    && !self.is_move_only(ty)
                 {
                     // A masked method with no type parameter took the list in `method_args`.
                     let listed = masked.is_some_and(|func| self.signatures[func.0].own == 0);
@@ -799,7 +867,17 @@ impl Checker<'_> {
         let dot = Dot::Payload {
             failed: value.is_err(),
         };
-        drop(self.method_call(span, dot, checked, receiver, site, args));
+        let mut safe_method = SafeMethod::Pending;
+        drop(self.method_call(
+            span,
+            dot,
+            checked,
+            receiver,
+            site,
+            args,
+            None,
+            &mut safe_method,
+        ));
         self.table_state.open_let_span = outer_open;
         let name = site.name;
         if self.body.failed_lookups.contains(&name.span) {
@@ -813,13 +891,14 @@ impl Checker<'_> {
         // A `push` onto an optional array writes: the `?.` fix makes it do nothing.
         let write = pushes_array(name, inner);
         let unwrap = if write {
-            self.pushed_array_unwrap(receiver, &value)
+            UnwrapHelp::Nothing
         } else if indexed {
             UnwrapHelp::It
         } else {
             self.peel_or(payload, (receiver, name), UnwrapHelp::It)
         };
-        let fix = payload_fix(payload, indexed);
+        let fix = payload_fix(payload, indexed)
+            && !(name.name.as_str() == "pop" && matches!(inner.kind(), TypeKind::Array(_)));
         let d = may_be_none(receiver, name, fix, write, unwrap);
         Err(Poisoned::untyped(self.diagnostics.error(d)))
     }
@@ -842,43 +921,7 @@ impl Checker<'_> {
         }
     }
 
-    /// The unwrap help for the optional array `receiver`, whose checked value is `value`, that a
-    /// `push` writes. An unwrap gives a copy of the array, which the `push` does not change. Only
-    /// the object of a `?.` helps, when its field stores the array: unwrapping the object makes
-    /// the field a place. Else no unwrap does.
-    /// `Checker::optional_array_target` states the same rule for an element place: change both.
-    fn pushed_array_unwrap(&self, receiver: &ast::Expr, value: &Checked) -> UnwrapHelp {
-        let (
-            ast::ExprKind::Field {
-                base: object,
-                name,
-                safe: true,
-                ..
-            },
-            Ok(tir::Expr {
-                kind: tir::ExprKind::IfSome { scrutinee, .. },
-                ..
-            }),
-        ) = (&receiver.kind, value)
-        else {
-            return UnwrapHelp::Nothing;
-        };
-        // The scrutinee is an optional of a class: only a class has a field.
-        if let TypeKind::Optional(owner) = scrutinee.ty.kind()
-            && let TypeKind::Class(class, _) = owner.kind()
-            && self.classes[class.0]
-                .field(name.name)
-                .and_then(|index| self.field_type(owner, index))
-                .is_some_and(|held| matches!(held.kind(), TypeKind::Array(_)))
-            && self.one_line(object.span)
-        {
-            UnwrapHelp::Object(self.source.text(object.span).to_string())
-        } else {
-            UnwrapHelp::Nothing
-        }
-    }
-
-    /// Whether `ty` is a class or struct with a field `to_string`, which a call of that name does
+    /// Whether `ty` is a struct with a field `to_string`, which a call of that name does
     /// not reach. The collection of the fields found the answer, so a call reads no field.
     fn names_to_string_field(&self, ty: Type) -> bool {
         FieldOwner::of(ty).is_some_and(|(owner, _)| self.owner_info(owner).names_to_string)
@@ -1188,9 +1231,9 @@ fn candidate_results(rets: &[Option<Type>]) -> impl Iterator<Item = (usize, Opti
     })
 }
 
-/// Whether `name` is a `push` onto the array `inner`, a call that writes.
+/// Whether `name` is a `push` or `pop` on the array `inner`, a call that writes.
 fn pushes_array(name: &ast::Ident, inner: Type) -> bool {
-    name.name.as_str() == "push" && matches!(inner.kind(), TypeKind::Array(_))
+    matches!(name.name.as_str(), "push" | "pop") && matches!(inner.kind(), TypeKind::Array(_))
 }
 
 /// The layers of optional that `ty` has.
@@ -1260,5 +1303,80 @@ pub(super) fn safe_value(
     } else {
         wrap(member, ty)
     };
-    Ok(if_some(bind, scrutinee, value, none, span))
+    let source = scrutinee.span;
+    Ok(if_some(
+        tir::IfSomeOrigin::SafeAccess { source },
+        bind,
+        scrutinee,
+        value,
+        none,
+        span,
+    ))
+}
+
+/// Peels nested `SafeAccess` `IfSome` nodes whose `then_block` is a single value and whose
+/// `else_block` is `None`, returning the innermost value and recording the outer guards.
+fn unwrap_safe_chain(
+    mut expr: tir::Expr,
+    chain: &mut Vec<(tir::IfSomeOrigin, tir::LocalId, tir::Expr, Span)>,
+) -> tir::Expr {
+    loop {
+        let is_plain_safe = matches!(
+            &expr.kind,
+            tir::ExprKind::IfSome {
+                origin,
+                then_block,
+                else_block: Some(else_block),
+                ..
+            } if matches!(**origin, tir::IfSomeOrigin::SafeAccess { .. })
+                && then_block.stmts.is_empty()
+                && then_block.value.is_some()
+                && else_block.stmts.is_empty()
+                && matches!(
+                    else_block.value.as_deref().map(|v| &v.kind),
+                    Some(tir::ExprKind::None)
+                )
+        );
+        if !is_plain_safe {
+            return expr;
+        }
+        let span = expr.span;
+        let tir::ExprKind::IfSome {
+            origin,
+            bind,
+            scrutinee,
+            then_block,
+            ..
+        } = expr.kind
+        else {
+            unreachable!("checked by `is_plain_safe` above");
+        };
+        chain.push((*origin, bind, *scrutinee, span));
+        expr = *then_block
+            .value
+            .expect("a plain safe-access node should carry a value");
+    }
+}
+
+/// Re-wraps `result` inside the `SafeAccess` guards popped by `unwrap_safe_chain`.
+fn wrap_safe_chain(
+    result: Checked,
+    chain: Vec<(tir::IfSomeOrigin, tir::LocalId, tir::Expr, Span)>,
+) -> Checked {
+    let mut expr = result?;
+    let ty = expr.ty;
+    for (origin, bind, scrutinee, span) in chain.into_iter().rev() {
+        let none = Some(tir::Expr::new(tir::ExprKind::None, ty, span));
+        expr = if_some(origin, bind, scrutinee, expr, none, span);
+    }
+    Ok(expr)
+}
+
+/// Replaces `Local(target)` with a clone of `replacement` inside `expr`.
+fn replace_local_once(expr: &mut tir::Expr, target: tir::LocalId, replacement: &tir::Expr) {
+    if matches!(expr.kind, tir::ExprKind::Local(id) if id == target) {
+        *expr = replacement.clone();
+        return;
+    }
+    expr.each_child_mut(&mut |child| replace_local_once(child, target, replacement));
 }

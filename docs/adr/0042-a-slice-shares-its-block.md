@@ -2,7 +2,9 @@
 
 Status: accepted, 2026-10-31. It answers the open question "Substring views"
 in the roadmap and the last Consequence of
-[ADR 0014](0014-strings-are-utf-8-values.md).
+[ADR 0014](0014-strings-are-utf-8-values.md). Changed in part by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): struct fields
+replace class fields.
 
 A range index, such as `xs[a..b]` or `s[a..b]`, gives a *slice*. A slice is an
 ordinary `[T]` or `string`. It shares its elements with the value it was taken

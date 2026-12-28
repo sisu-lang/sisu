@@ -1,7 +1,9 @@
 // GIVEN an open composite with an associated type and an optional closed sibling
 // WHEN a bounded generic function joins them in both optional wrap directions
 // THEN the compiled program settles both calls and prints the selected fields
-class NoEq {}
+struct NoEq {
+    _d: any Display
+}
 
 interface Source {
     type Item
@@ -19,7 +21,7 @@ struct Pair<X, Y> {
 
 extend Box<i64>: Source {
     type Item = NoEq
-    fn get(self) -> NoEq { NoEq() }
+    fn get(self) -> NoEq { NoEq(_d: 1) }
 }
 
 extend Box<u8>: Source {

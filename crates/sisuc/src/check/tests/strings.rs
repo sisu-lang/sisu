@@ -346,9 +346,9 @@ fn a_precision_on_an_optional_should_give_one_error_and_no_warning() {
     }
 }
 
-/// `src` with a class `P` and a function `g` after it, on lines that come after `body`'s.
+/// `src` with a struct `P` and a function `g` after it, on lines that come after `body`'s.
 fn with_items(src: &str) -> String {
-    format!("{src}\nclass P {{\n    mut name: string\n}}\nfn g(x: i64) -> i64 {{\n    x\n}}")
+    format!("{src}\nstruct P {{\n    name: string\n}}\nfn g(x: i64) -> i64 {{\n    x\n}}")
 }
 
 /// An array, a class, an enum and a type parameter interpolate as the types of `print` do, and
@@ -356,7 +356,7 @@ fn with_items(src: &str) -> String {
 #[test]
 fn interpolation_should_take_every_type() {
     contains(
-        "class P {\n    _name: string\n}\nenum E {\n    A\n}\nfn f<T>(xs: [i64], p: P, e: E, t: T) {\n    print(\"{xs}{p}{e:>30}{t}\")\n}\nfn main() {}",
+        "struct P {\n    _name: string\n}\nenum E {\n    A\n}\nfn f<T>(xs: [i64], p: P, e: E, t: T) {\n    print(\"{xs}{p}{e:>30}{t}\")\n}\nfn main() {}",
         &["(interp xs#0 p#1 (fmt e#2 \">30\") t#3)"],
     );
 }
@@ -542,7 +542,7 @@ fn join_literal_in_element_compound() {
 
 /// Literals, comments, line breaks and statements around the operands decide the unsafe fix.
 #[test]
-fn concat_mismatch_layout() {
+fn concat_mismatch_should_keep_its_layout() {
     concat_rows(&[
         // An interpolated literal joins as a plain one does.
         (
@@ -594,7 +594,12 @@ fn concat_mismatch_layout() {
         // A compound assignment is a statement, which a rewrite would break; its place, a local
         // or a field, is the `string`.
         ("let mut t = s\n    t += n", (3, 10, "n"), &[(3, 5)], None),
-        ("p.name += n", (2, 15, "n"), &[(2, 5)], None),
+        (
+            "let mut p2 = p\n    p2.name += n",
+            (3, 16, "n"),
+            &[(3, 5)],
+            None,
+        ),
         ("print(s - s)", (2, 11, "s"), &[], None),
     ]);
 }
@@ -676,7 +681,7 @@ fn a_join_with_a_failed_operand_should_be_typed_only_by_a_string() {
     );
     // A value appended to a field that already failed is not the join's mistake.
     codes(
-        &with_items(&body("p: P", "p.name += -true")),
+        &with_items(&body("mut p: P", "p.name += -true")),
         &[(Code::Mismatch, (2, 16))],
     );
 }
@@ -701,19 +706,11 @@ fn a_string_compared_with_another_type_should_report_at_the_operator() {
 /// `-=` on a string field is a mismatch: `-` takes numbers, so nothing here reaches the append
 /// recognition that `places::recognises_appends` covers for `+=`.
 #[test]
-fn minus_assign_on_string_field() {
+fn minus_assign_on_string_field_should_be_reported() {
     codes(
-        &with_main("class P {\n    mut name: string\n}\nfn f(p: P) {\n    p.name -= \"x\"\n}"),
+        &with_main("struct P {\n    name: string\n}\nfn f(mut p: P) {\n    p.name -= \"x\"\n}"),
         &[(Code::Mismatch, (5, 5))],
     );
-}
-
-#[test]
-fn string_is() {
-    let params = "s: string, m: string?, n: string?";
-    for statement in ["print(s is s)", "print(m is n)", "print(s is m)"] {
-        codes(&body(params, statement), &[(Code::IsNeedsObjects, (2, 11))]);
-    }
 }
 
 /// `len()`, `chars()`, `bytes()` and `words()` are the methods; a near miss offers one of them.
@@ -799,14 +796,14 @@ fn string_from_chars() {
 }
 
 #[test]
-fn string_built_in_names() {
+fn string_built_in_name_should_be_rejected() {
     codes(
         "fn string() {}\nfn main() {}",
         &[(Code::BuiltInName, (1, 4))],
     );
     codes(
-        "class string {}\nfn main() {}",
-        &[(Code::BuiltInName, (1, 7))],
+        "struct string {}\nfn main() {}",
+        &[(Code::BuiltInName, (1, 8))],
     );
 }
 

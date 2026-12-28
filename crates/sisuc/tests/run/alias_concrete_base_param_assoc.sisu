@@ -19,7 +19,7 @@ enum EBox<T: Has<U>, U> {
     One(T, U, T.Item)
 }
 
-class CBox<T: Has<U>, U> {
+struct CBox<T: Has<U>, U> {
     _a: T
     _b: U
     c: T.Item

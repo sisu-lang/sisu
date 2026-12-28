@@ -58,8 +58,8 @@ enum E {
     }
 }
 
-class D {
-    mut q: Point
+struct D {
+    q: Point
 }
 
 extend Point {
@@ -184,9 +184,9 @@ fn enum_element() {
     print(before[0])                  // A
 }
 
-// A class object is shared: the `mut` field of a `let` object can change.
+// A struct held inside another struct follows the outer `let mut` binding.
 fn class_field() {
-    let d = D(q: Point(x: 1, y: 2))
+    let mut d = D(q: Point(x: 1, y: 2))
     let before = d.q
     d.q.move_by(1, 1)
     print(d.q.x)                      // 2

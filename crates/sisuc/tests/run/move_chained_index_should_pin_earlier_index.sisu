@@ -1,0 +1,49 @@
+// GIVEN chained arrays of move-only structs and copyable `move self` structs
+// WHEN a later index expression mutates an earlier index local
+// THEN the earlier index is pinned before the later index runs
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+}
+
+struct S {
+    n: i64
+    fn done(move self, x: i64) -> i64 { self.n + x }
+}
+
+interface Sizer {
+    fn size_of(self, f: File) -> i64
+}
+
+struct Meter: Sizer {
+    fn size_of(self, f: File) -> i64 { f.size() }
+}
+
+fn open(s: string) -> File { File(name: "{s}!") }
+fn inspect(f: File) -> i64 { f.size() }
+
+fn main() {
+    let grid = [[open("aaaaa")], [open("bbbbbbbbbbbb")]]
+    let mut i0 = 0
+    print(grid[i0][{ i0 = 1; 0 }].name.len()) // 6
+
+    let mut i1 = 0
+    print(grid[i1][{ i1 = 1; 0 }].size()) // 6
+
+    let mut i2 = 0
+    print(inspect(grid[i2][{ i2 = 1; 0 }])) // 6
+
+    let m: any Sizer = Meter()
+    let mut i3 = 0
+    print(m.size_of(grid[i3][{ i3 = 1; 0 }])) // 6
+
+    let sgrid = [[S(n: 10)], [S(n: 90)]]
+    let mut i4 = 0
+    print(sgrid[i4][{ i4 = 1; 0 }].done(5)) // 15
+
+    let cube = [[[open("aa"), open("bbb")], [open("cccc")]], [[open("ddddddd")]]]
+    let mut r = 0
+    let mut c = 0
+    print(cube[r][{ r = 1; c }][{ c = 1; 1 }].size()) // 4
+}

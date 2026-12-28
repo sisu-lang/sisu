@@ -10,7 +10,7 @@ enum Second {
     Back(First)
 }
 
-class A {
+struct A {
     _items: [Second]
 }
 

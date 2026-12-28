@@ -2,7 +2,7 @@ interface Pair2<T, U> {
     fn first(self) -> T
 }
 
-class Tag {
+struct Tag {
     n: i64
 }
 

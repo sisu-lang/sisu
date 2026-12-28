@@ -357,7 +357,7 @@ fn main() {
 
 ### Method calls
 
-A method call `x.m(a)` runs the method `m` of the value `x`, with `x` as its receiver ([Classes](classes.md#methods)). The built-in types have methods too, such as the methods on numbers ([Types](types.md#methods-on-numbers)).
+A method call `x.m(a)` runs the method `m` of the value `x`, with `x` as its receiver ([Structs](structs.md#methods)). The built-in types have methods too, such as the methods on numbers ([Types](types.md#methods-on-numbers)).
 
 ```sisu
 fn main() {
@@ -369,14 +369,14 @@ fn main() {
 
 A name that is not a field or a method of the type is an error ([E0063](../diagnostics/E0063.md)). A field called as a method is an error too ([E0058](../diagnostics/E0058.md)).
 
-A method of a class, a struct or an enum read as a field is an error ([E0057](../diagnostics/E0057.md)), and so is `len` of an array. Another built-in method read as a field, such as `s.len` on a string, is E0063.
+A method of a struct or an enum read as a field is an error ([E0057](../diagnostics/E0057.md)), and so is `len` of an array. Another built-in method read as a field, such as `s.len` on a string, is E0063.
 
 ## Fields
 
-`x.name` reads the field `name` of the object `x` ([Classes](classes.md#fields)). For an optional object, use `?.` ([Operators](operators.md#optional-chaining)).
+`x.name` reads the field `name` of the struct `x` ([Structs](structs.md)). For an optional struct, use `?.` ([Operators](operators.md#optional-chaining)).
 
 ```sisu
-class Point {
+struct Point {
     x: i64
     y: i64
 }

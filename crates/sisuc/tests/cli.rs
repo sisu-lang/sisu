@@ -91,8 +91,8 @@ emit_tokens_cases! {
 
 /// GIVEN a source with `class`, `None`, `is`, `self`, `.`, `?`, `?.`, `??` and `_`
 /// WHEN it is built with `--emit tokens`
-/// THEN the first nine token names are `Class`, `NoneKw`, `Is`, `SelfKw`, `Dot`, `Question`,
-/// `QuestionDot`, `QuestionQuestion` and `Underscore`
+/// THEN the first nine token names are `Reserved`, `NoneKw`, `Ident`, `SelfKw`, `Dot`,
+/// `Question`, `QuestionDot`, `QuestionQuestion` and `Underscore`
 #[test]
 fn emit_tokens_should_name_the_class_none_and_optional_chaining_tokens() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -115,9 +115,9 @@ fn emit_tokens_should_name_the_class_none_and_optional_chaining_tokens() {
     assert_eq!(
         names[..9],
         [
-            "Class",
+            "Reserved",
             "NoneKw",
-            "Is",
+            "Ident",
             "SelfKw",
             "Dot",
             "Question",
@@ -698,16 +698,16 @@ fn emit_ast_should_keep_a_compound_assignment_as_one_node() {
     );
 }
 
-/// GIVEN a class with a `mut` field and a `main` with a `let mut` variable
+/// GIVEN a struct and a `main` with a `let mut` variable
 /// WHEN it is built with `--emit ast` and with `--emit tir`
-/// THEN both outputs print `mut` for the field and the variable, and the TIR numbers the variable
+/// THEN both outputs print `mut` for the variable, and the TIR numbers the variable
 /// as `x#0`
 #[test]
 fn emit_ast_and_tir_should_print_mut_for_mutable_variables_and_fields() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     fs::write(
         dir.join("emit_mut.sisu"),
-        "class _P {\n    name: i64\n    mut hp: i64\n}\nfn main() {\n    let mut x = 1\n    x = 2\n    print(x)\n}\n",
+        "struct _P {\n    name: i64\n    hp: i64\n}\nfn main() {\n    let mut x = 1\n    x = 2\n    print(x)\n}\n",
     )
     .expect("writes");
     let emit = |what: &str| {
@@ -721,11 +721,11 @@ fn emit_ast_and_tir_should_print_mut_for_mutable_variables_and_fields() {
     };
     assert_eq!(
         emit("ast"),
-        "(class _P (name i64) (mut hp i64))\n(fn main () unit (block (let mut x 1) (= x 2) (call print x)))\n"
+        "(struct _P (name i64) (hp i64))\n(fn main () unit (block (let mut x 1) (= x 2) (call print x)))\n"
     );
     assert_eq!(
         emit("tir"),
-        "// mono: fast path\n(class _P (name i64) (mut hp i64))\n(fn main () unit (block (let mut x#0 1) (= x#0 2) (print x#0)))\n"
+        "// mono: fast path\n(struct _P (name i64) (hp i64))\n(fn main () unit (block (let mut x#0 1) (= x#0 2) (print x#0)))\n"
     );
 }
 
@@ -808,14 +808,17 @@ fn check_should_name_only_the_root_of_a_copied_place_with_a_carriage_return() {
     assert!(!stderr.contains("`xs[\r"), "{stderr}");
 }
 
-/// GIVEN `tests/run/generics.sisu`, the generics demo
+/// GIVEN `tests/run/generic_bounded_listed_conformance.sisu`, a generic conformance demo
 /// WHEN `sisu check` runs on it
 /// THEN it exits 0 and stderr is empty
 ///
 /// A run case accepts warnings, so this test shows that the demo builds with none.
 #[test]
 fn check_should_print_nothing_for_the_generics_demo() {
-    let out = check("check_generics_demo", include_str!("run/generics.sisu"));
+    let out = check(
+        "check_generics_demo",
+        include_str!("run/generic_bounded_listed_conformance.sisu"),
+    );
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
@@ -1957,7 +1960,7 @@ fn build_should_exit_0_and_print_a_warning_summary_when_the_program_has_only_a_w
 fn long_choice_loop(levels: usize) -> String {
     let nested = format!("{}Leaf{}", "Outer<".repeat(levels), ">".repeat(levels));
     format!(
-        "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nclass Leaf {{}}\nextend Leaf: Base {{\n    type B = {nested}\n}}\nextend Leaf: Holder {{}}\nclass Outer<T> {{}}\nextend<T: Holder> Outer<T>: Base {{\n    type B = W<T>\n}}\nextend<T: Holder> Outer<T>: Holder {{}}\nclass W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B.B.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B.B.B] = []\n}}\nfn main() {{\n    get(Leaf())\n}}\n"
+        "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nstruct Leaf {{}}\nextend Leaf: Base {{\n    type B = {nested}\n}}\nextend Leaf: Holder {{}}\nstruct Outer<T> {{}}\nextend<T: Holder> Outer<T>: Base {{\n    type B = W<T>\n}}\nextend<T: Holder> Outer<T>: Holder {{}}\nstruct W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B.B.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B.B.B] = []\n}}\nfn main() {{\n    get(Leaf())\n}}\n"
     )
 }
 
@@ -2018,7 +2021,7 @@ fn check_should_end_the_name_of_a_long_associated_type_with_its_own_name() {
 fn build_should_name_the_start_of_a_chain_that_needs_more_than_128_steps() {
     let nested = format!("{}Done{}", "W<".repeat(129), ">".repeat(129));
     let source = format!(
-        "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nclass Done {{}}\nextend Done: Base {{\n    type B = Done\n}}\nextend Done: Holder {{}}\nclass W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B] = []\n}}\nfn main() {{\n    get({nested}())\n}}\n"
+        "interface Base {{\n    type B: Holder\n}}\ninterface Holder: Base {{}}\nstruct Done {{}}\nextend Done: Base {{\n    type B = Done\n}}\nextend Done: Holder {{}}\nstruct W<T> {{}}\nextend<T: Holder> W<T>: Base {{\n    type B = T.B\n}}\nextend<T: Holder> W<T>: Holder {{}}\nfn get<S: Holder>(_s: S) {{\n    let _x: [S.B] = []\n}}\nfn main() {{\n    get({nested}())\n}}\n"
     );
     let out = run_on("chain_of_129_steps", &source, &["build"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -3717,7 +3720,7 @@ fn build_should_report_e0160_and_not_panic_for_a_chain_of_32_enums_that_main_mat
 /// THEN it exits 1 with one E0160 at 13:6, and no other enum or type is reported
 #[test]
 fn build_should_report_one_e0160_when_a_class_an_array_an_optional_and_a_result_hold_the_enum() {
-    let main = "class C {\n    e: E0\n}\nfn main() {\n    let c = C(e: E0.End)\n    let xs = [E0.End]\n    let o: E0? = E0.End\n    let r: Result<E1, E1> = Result.Ok(E1.End)\n    print(c.e)\n    print(xs.len())\n    print(o ?? E0.End)\n    print(r)\n}\n";
+    let main = "struct C {\n    e: E0\n}\nfn main() {\n    let c = C(e: E0.End)\n    let xs = [E0.End]\n    let o: E0? = E0.End\n    let r: Result<E1, E1> = Result.Ok(E1.End)\n    print(c.e)\n    print(xs.len())\n    print(o ?? E0.End)\n    print(r)\n}\n";
     let source = format!("{}{main}", enum_chain(0));
     let out = run_on("payload_holders", &source, &["build", "--emit", "ir"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -4430,6 +4433,42 @@ fn cli_should_handle_help_missing_build_input_and_failed_raw_ir_emit() {
         .output()
         .expect("sisu starts");
     assert_eq!(missing.status.code(), Some(1));
+}
+
+/// GIVEN `add(mut s.xs, 1)` on a struct field
+/// WHEN it is built with `--emit mir` with and without `--no-take`
+/// THEN the build with the flag shows a `copy` of `s.xs` and no `take` before the call
+/// AND the build without the flag shows a `take` of `s.xs` and no `copy`
+#[test]
+fn no_take_flag_should_lower_the_copy() {
+    let source = "struct S { xs: [i64] }\n\
+                  fn add(mut xs: [i64], n: i64) { xs.push(n) }\n\
+                  fn main() {\n    let mut s = S(xs: [1])\n    add(mut s.xs, 1)\n    print(s.xs)\n}\n";
+    let with_take = run_on("no_take_default", source, &["build", "--emit", "mir"]);
+    assert!(
+        with_take.status.success(),
+        "{}",
+        String::from_utf8_lossy(&with_take.stderr)
+    );
+    let take_mir = String::from_utf8_lossy(&with_take.stdout);
+    let call_at = take_mir.find("call add(").expect("calls add");
+    assert!(take_mir[..call_at].contains("= take s#0.xs"), "{take_mir}");
+    assert!(!take_mir[..call_at].contains("= copy s#0.xs"), "{take_mir}");
+
+    let with_flag = run_on(
+        "no_take_off",
+        source,
+        &["build", "--emit", "mir", "--no-take"],
+    );
+    assert!(
+        with_flag.status.success(),
+        "{}",
+        String::from_utf8_lossy(&with_flag.stderr)
+    );
+    let copy_mir = String::from_utf8_lossy(&with_flag.stdout);
+    let call_at = copy_mir.find("call add(").expect("calls add");
+    assert!(copy_mir[..call_at].contains("= copy s#0.xs"), "{copy_mir}");
+    assert!(!copy_mir[..call_at].contains("= take s#0.xs"), "{copy_mir}");
 }
 
 /// GIVEN `@inline; fn f() -> i64 { 1 } fn main() { print(f()) }` and

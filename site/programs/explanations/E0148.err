@@ -1,4 +1,4 @@
-error[E0148]: `Circle` is a class, not an interface
+error[E0148]: `Circle` is a struct, not an interface
  --> E0148.sisu:5:13
   |
 5 | fn _area<T: Circle>(_shape: T) {

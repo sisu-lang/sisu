@@ -1,3 +1,6 @@
+// GIVEN `enum class Color`
+// WHEN the parser reads the declaration
+// THEN it reports E0122 and offers to remove `class`
 enum class Color {
     Red
     Green

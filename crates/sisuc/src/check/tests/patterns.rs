@@ -58,7 +58,7 @@ const DECLS: &str = "enum Expr {
     Num(i64)
     Add(i64, i64)
 }
-class C { mut count: i64 }
+struct C { count: i64 }
 enum State {
     Idle
     Running(C)
@@ -297,7 +297,7 @@ fn a_name_that_lowers_to_a_keyword_or_a_reserved_word_should_get_no_fix() {
     ];
     // The keywords, then the reserved words.
     for name in [
-        "Match", "Fn", "Let", "Todo", "Mut", "Pub", "Move", "Weak", "Test", "Extern", "As",
+        "Match", "Fn", "Let", "Todo", "Mut", "Pub", "Move", "Test", "Extern", "As",
     ] {
         rows.push((name.to_string(), on_match("1", name), false));
     }
@@ -1143,6 +1143,7 @@ fn enum_of(variants: Vec<Vec<Type>>) -> tir::Enum {
         counted: false,
         cycle: None,
         reaches: false,
+        move_only: false,
     }
 }
 

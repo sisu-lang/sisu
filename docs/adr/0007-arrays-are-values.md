@@ -2,7 +2,9 @@
 
 Superseded in part by [ADR 0043](0043-mut-parameters-copy-in-and-out.md): a
 `mut` parameter changes the caller's place, so the rule "No way to change the
-caller's array" no longer holds. The decisions below stay as written.
+caller's array" no longer holds. Changed in part by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): class elements
+are gone, and every element is a value. The decisions below stay as written.
 
 Binding an array, passing it or storing it behaves as a copy: no other holder
 can change your array. The copy is made lazily. An array is a

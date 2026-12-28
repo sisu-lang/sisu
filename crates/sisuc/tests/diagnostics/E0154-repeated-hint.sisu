@@ -3,12 +3,12 @@
 // calls `g(poly(none()), 1)`: `1` rejects `T`, and the parts of the context are in `g`'s
 // parameter. The memo of a walk keeps answers only after `MEMO_AFTER` (64) visits, and `A6` with
 // its root is exactly 64, so the rows use `A7` (the first row is the report of #408 on `A6`).
-class Two<A, B> {
+struct Two<A, B> {
     a: A
     b: B
 }
 
-class Three<A, B, C> {
+struct Three<A, B, C> {
     a: A
     b: B
     c: C

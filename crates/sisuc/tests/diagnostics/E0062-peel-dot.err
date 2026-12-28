@@ -19,8 +19,6 @@ error[E0062]: `c` may be `None`
    |
 25 |     c.ys.push(1)
    |     ^
-   |
-   = help: peel the extra layer first: `(c ?? None)?.ys`
 
 error[E0062]: `c?.` leaves a `Node?`, which may be `None`
   --> E0062-peel-dot.sisu:29:5
@@ -35,24 +33,6 @@ error[E0062]: `c` may be `None`
    |
 33 |     c.v = 2
    |     ^
-   |
-   = help: peel the extra layer first: `(c ?? None)?.v`
-
-error[E0001]: cannot assign to `v`
-  --> E0062-peel-dot.sisu:33:5
-   |
-33 |     c.v = 2
-   |     ^^^^^^^
-   |
-  ::: E0062-peel-dot.sisu:11:5
-   |
-11 |     v: i64
-   |     - declared without `mut` here
-   |
-help: mark the field `mut`
-   |
-11 |     mut v: i64
-   |     +++
 
 error[E0062]: `xs` may be `None`
   --> E0062-peel-dot.sisu:37:11
@@ -240,40 +220,30 @@ error[E0062]: `c` may be `None`
     |
 125 |     c.v = 1
     |     ^
-    |
-    = help: peel the extra layer first: `(c ?? None)?.v`
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:129:5
     |
 129 |     c.v += 1
     |     ^
-    |
-    = help: peel the extra layer first: `(c ?? None)?.v`
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:133:5
     |
 133 |     c.ys[0] = 1
     |     ^
-    |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:137:5
     |
 137 |     c.ys.push(1)
     |     ^
-    |
-    = help: peel the extra layer first: `(c ?? None)?.ys`
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:141:14
     |
 141 |     bump(mut c.v)
     |              ^
-    |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `xs` may be `None`
    --> E0062-peel-dot.sisu:145:5
@@ -286,16 +256,12 @@ error[E0062]: `c` may be `None`
     |
 149 |     c.n.v = 1
     |     ^
-    |
-    = help: peel the extra layer first: `(c ?? None)?.n`
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:153:14
     |
 153 |     bump(mut c.m.v)
     |              ^
-    |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:157:5
@@ -318,8 +284,6 @@ error[E0062]: `c` may be `None`
     |
 165 |     c.m.ys.push(1)
     |     ^
-    |
-    = help: peel the extra layer first: `(c ?? None)?.m`
 
 error[E0055]: this call takes no labels on its arguments
    --> E0062-peel-dot.sisu:177:10
@@ -359,7 +323,7 @@ error[E0167]: `Leaf(…)` takes no `mut` argument: it copies each value into its
 185 |     let l = Leaf(v: mut c.m.v, ys: [])
     |                     ^^^ no `mut` here
     |
-    = help: a `mut` field can change after the object is made
+    = help: a constructor takes plain values, never `mut` arguments
 help: remove `mut`
     |
 185 -     let l = Leaf(v: mut c.m.v, ys: [])
@@ -491,16 +455,12 @@ error[E0062]: `c` may be `None`
     |
 217 |     bump(mut c.m.v)
     |              ^
-    |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:221:10
     |
 221 |     bump(c.m.v)
     |          ^
-    |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0166]: the parameter `x` of `bump` is `mut`, so its argument needs `mut`
    --> E0062-peel-dot.sisu:221:10
@@ -591,7 +551,7 @@ error[E0167]: `Shape.Circle(…)` takes no `mut` argument: it copies each value 
 260 |     let s = Shape.Circle(r: mut c.m.v)
     |                             ^^^ no `mut` here
     |
-    = help: an enum value never changes after it is built
+    = help: a constructor takes plain values, never `mut` arguments
 help: remove `mut`
     |
 260 -     let s = Shape.Circle(r: mut c.m.v)
@@ -1019,11 +979,11 @@ error[E0062]: `c` may be `None`
     |
     = help: unwrap it with `if let`, `let ... else` or `?? return`
 
-error[E0105]: `Tree` is a type, not a value
-   --> E0062-peel-dot.sisu:387:5
+error[E0120]: `bumpm` is a method of `Tree`; call it on a value
+   --> E0062-peel-dot.sisu:387:10
     |
 387 |     Tree.bumpm(c.m.v)
-    |     ^^^^
+    |          ^^^^^
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:387:16
@@ -1031,7 +991,7 @@ error[E0062]: `c` may be `None`
 387 |     Tree.bumpm(c.m.v)
     |                ^
     |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
+    = help: peel the extra layer first: `(c ?? None)?.m`
 
 error[E0105]: `Bp` is an interface, not a value
    --> E0062-peel-dot.sisu:391:5
@@ -1067,11 +1027,11 @@ error[E0062]: `c` may be `None`
     |
     = help: peel the extra layer first: `(c ?? None)?.m`
 
-error[E0105]: `Tree` is a type, not a value
-   --> E0062-peel-dot.sisu:399:5
+error[E0120]: `readm` is a method of `Tree`; call it on a value
+   --> E0062-peel-dot.sisu:399:10
     |
 399 |     Tree.readm(c.m.v)
-    |     ^^^^
+    |          ^^^^^
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:399:16
@@ -1112,8 +1072,6 @@ warning[W0002]: `x` is never reassigned, so its `mut` changes nothing for the ca
     |
 414 |     fn bumpm(self, mut x: Tree, y: i64) {}
     |                        ^ never reassigned
-    |
-    = help: the fields of a class object change without `mut`
 
 error[E0070]: `bumpm` is a method, not a function
    --> E0062-peel-dot.sisu:416:9
@@ -1181,11 +1139,11 @@ error[E0062]: `c` may be `None`
     |
     = help: unwrap it with `if let`, `let ... else` or `?? return`
 
-error[E0105]: `Gc` is a type, not a value
-   --> E0062-peel-dot.sisu:437:5
+error[E0120]: `put` is a method of `Gc`; call it on a value
+   --> E0062-peel-dot.sisu:437:8
     |
 437 |     Gc.put(c.m.v)
-    |     ^^
+    |        ^^^
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:437:12
@@ -1193,7 +1151,7 @@ error[E0062]: `c` may be `None`
 437 |     Gc.put(c.m.v)
     |            ^
     |
-    = help: unwrap it with `if let`, `let ... else` or `?? return`
+    = help: peel the extra layer first: `(c ?? None)?.m`
 
 warning[W0002]: `x` is never reassigned, so its `mut` changes nothing for the caller
    --> E0062-peel-dot.sisu:442:21
@@ -1240,5 +1198,5 @@ error[E0062]: `c` may be `None`
     |
     = help: unwrap it with `if let`, `let ... else` or `?? return`
 
-sisu: 147 errors, 4 warnings
-sisu: for more on a code, run `sisu explain <code>`: E0001, E0052, E0053, E0055, E0062, E0063, E0070, E0105, E0120, E0137, E0156, E0166, E0167, W0002
+sisu: 146 errors, 4 warnings
+sisu: for more on a code, run `sisu explain <code>`: E0052, E0053, E0055, E0062, E0063, E0070, E0105, E0120, E0137, E0156, E0166, E0167, W0002

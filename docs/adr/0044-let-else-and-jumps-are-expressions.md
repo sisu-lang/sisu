@@ -1,6 +1,8 @@
 # `let ... else`, and `return`, `break` and `continue` are expressions
 
-Status: accepted, 2026-11-02.
+Status: accepted, 2026-11-02. Changed in part by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): class notes
+are removed.
 
 A program often gets the value out of an optional or an enum, and leaves
 when there is none. Before this decision, it nested the rest of the function

@@ -6,11 +6,11 @@ interface Feed<T: Same> {
     fn feed(self) -> T
 }
 
-class Node {
+struct Node {
     id: i64
 }
 
-class Feeder: Feed<Node> {
+struct Feeder: Feed<Node> {
     fn feed(self) -> Node {
         Node(id: 1)
     }

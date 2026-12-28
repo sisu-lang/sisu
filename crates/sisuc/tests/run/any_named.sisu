@@ -4,7 +4,7 @@
 // WHEN it is built and run
 // THEN it prints the text of each `None` and of the empty array: the compiler gives every written
 // `any` type its table layout, as it does when a conversion is made
-class Holder {
+struct Holder {
     item: (any Display)?
 }
 

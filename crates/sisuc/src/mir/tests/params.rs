@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use super::super::lower::{self, COUNTERS, DEDUPED, SEEDED};
 use super::super::params::{FOLLOWED, LOOKED, TAIL_ARGUMENTS, VISITED, quiet};
 use super::*;
-use crate::tir::{ClassId, FuncId, Program as TirProgram, TypeArgs, TypeKind};
+use crate::tir::{FuncId, TypeArgs};
 
 const KEEP: &str = "fn keep(p: [i64]) -> [i64] {\n    let q = p\n    q\n}";
 
@@ -91,8 +91,8 @@ fn stored_in_a_variant_parameter_is_owned() {
 }
 
 #[test]
-fn stored_parameter_is_owned() {
-    let printed = built("class B {\n    s: string\n}\nfn wrap(s: string) -> B { B(s: s) }");
+fn stored_parameter_should_be_owned() {
+    let printed = built("struct B {\n    s: string\n}\nfn wrap(s: string) -> B { B(s: s) }");
     signature(&printed, "wrap", "fn wrap(s#0: string)");
 }
 
@@ -125,9 +125,9 @@ fn parameter_passed_to_an_owned_parameter_is_owned() {
 /// assignment after `a`'s call keeps it out of tail position: only the call edge carries
 /// ownership from `b` to `a`. In the control group, nobody consumes `p`.
 #[test]
-fn ownership_flows_through_a_recursive_group() {
+fn ownership_should_flow_through_a_recursive_group() {
     let printed = built(
-        "class B {\n    s: string\n}\n\
+        "struct B {\n    s: string\n}\n\
          fn a(p: string, n: i64) -> B {\n    if n == 0 {\n        B(s: p)\n    } else {\n        let r = b(p, n - 1)\n        r\n    }\n}\n\
          fn b(p: string, n: i64) -> B {\n    a(p, n)\n}\n\
          fn c(p: string, n: i64) -> i64 {\n    if n == 0 {\n        p.len()\n    } else {\n        let r = d(p, n - 1)\n        r\n    }\n}\n\
@@ -280,31 +280,45 @@ fn for_over_a_parameter_should_borrow_it() {
     assert!(!main.contains("copy"), "{main}");
 }
 
-/// The iterable is a field without `mut` of a parameter, which no code can change.
-#[test]
-fn for_over_a_fixed_field_should_borrow_the_parameter() {
-    let printed = built(
-        "class Bag {\n    items: [string]\n}\n\
-         fn count(b: Bag) -> i64 {\n    let mut n = 0\n    for w in b.items { n += w.len() }\n    n\n}",
-    );
-    signature(&printed, "count", "fn count(b#0: borrow Bag)");
-    let count = function(&printed, "count");
-    assert!(!count.contains("copy b#0.0"), "{count}");
-}
-
-/// The body writes `ys`, so the loop must visit a copy of it. A `mut` field of a class
-/// parameter can change too, and a `for` over it reads a copy.
+/// The body writes `ys`, so the loop must visit a copy of it.
 #[test]
 fn for_over_a_place_that_can_change_should_read_a_copy() {
     let printed = built(
-        "class Bag {\n    mut items: [string]\n}\n\
-         fn doubled(xs: [i64]) -> i64 {\n    let mut ys = xs\n    let mut s = 0\n    for y in ys {\n        ys[0] = y + 1\n        s += y\n    }\n    s\n}\n\
-         fn drain(b: Bag) -> i64 {\n    let mut n = 0\n    for w in b.items {\n        b.items = []\n        n += w.len()\n    }\n    n\n}",
+        "fn doubled(xs: [i64]) -> i64 {\n    let mut ys = xs\n    let mut s = 0\n    for y in ys {\n        ys[0] = y + 1\n        s += y\n    }\n    s\n}",
     );
     signature(&printed, "doubled", "fn doubled(xs#0: [i64])");
     has(&printed, "doubled", &["_ = copy ys#"]);
-    signature(&printed, "drain", "fn drain(b#0: borrow Bag)");
-    has(&printed, "drain", &["= copy b#0.0"]);
+}
+
+/// An immutable struct field is read in place by `for`. A mutable struct field copies into a
+/// temp and releases that temp at loop exit before later writes in the same block.
+#[test]
+fn for_over_a_struct_field_should_release_copy_at_loop_exit() {
+    let printed = built(
+        "struct In { xs: [i64] }\n\
+         struct T { i: In }\n\
+         fn fixed() -> i64 {\n    let t = T(i: In(xs: [1, 2]))\n    let mut s = 0\n    for x in t.i.xs { s += x }\n    s\n}\n\
+         fn changed() -> i64 {\n    let mut t = T(i: In(xs: [1, 2]))\n    let mut s = 0\n    for x in t.i.xs { s += x }\n    t.i.xs.push(3)\n    s\n}",
+    );
+    let fixed = function(&printed, "fixed");
+    assert!(fixed.contains("borrow t#0.i.xs"), "{fixed}");
+    let changed = function(&printed, "changed");
+    assert!(changed.contains("copy t#0.i.xs"), "{changed}");
+    let exit_part = changed
+        .split("bb3:")
+        .nth(1)
+        .expect("changed should have exit block bb3");
+    let exit_release = exit_part
+        .find("end ")
+        .or_else(|| exit_part.find("release "))
+        .expect("bb3 should release array temp");
+    let exit_push = exit_part
+        .find("push ")
+        .expect("bb3 should run later push after loop exit");
+    assert!(
+        exit_release < exit_push,
+        "array temp should be released before later write:\n{changed}"
+    );
 }
 
 /// The inner `match` tests the binding `x` of the outer arm in place, so `e` is not taken apart.
@@ -359,34 +373,6 @@ fn last_use_passed_to_a_borrowed_parameter_is_released_after_the_call() {
         &printed,
         "f",
         &["_ = move xs#0", "\n    _ = call size(_)\n    release _"],
-    );
-}
-
-/// A field that is not `mut` is stable: the copy and its release pair, so `f` borrows it.
-#[test]
-fn fixed_field_passed_to_a_borrowed_parameter_is_borrowed() {
-    let printed = built(&format!(
-        "class W {{\n    s: string\n}}\n{SLEN}\nfn f(w: W) -> i64 {{ slen(w.s) }}"
-    ));
-    has(
-        &printed,
-        "f",
-        &["_ = borrow w#0.0", "call slen(_)", "\n    end _"],
-    );
-    let f = function(&printed, "f");
-    assert!(!f.contains("copy"), "{f}");
-}
-
-/// Review Focus 3: a call may replace a `mut` field, so its value is copied before the call.
-#[test]
-fn mut_field_passed_to_a_borrowed_parameter_is_copied() {
-    let printed = built(&format!(
-        "class W {{\n    mut s: string\n}}\n{SLEN}\nfn f(w: W) -> i64 {{ slen(w.s) }}"
-    ));
-    has(
-        &printed,
-        "f",
-        &["_ = copy w#0.0", "call slen(_)", "\n    release _"],
     );
 }
 
@@ -531,13 +517,12 @@ fn interp_evaluator_and_count_should_borrow_the_tree() {
 const REBUILT: &str = "match e {\n        Add(l, r) => Expr.Add(Expr.Num(1), Expr.Num(2))\n        _ => Expr.Num(0)\n    }";
 
 /// `rebuilt` matches its parameter, so the seed keeps it owned. `Holder.rebuilt` matches a field
-/// of `self`, not `self` itself: taking `self.e` apart would not free `self`, which stays
-/// borrowed.
+/// of `self`, not `self` itself, so `self` stays borrowed.
 #[test]
-fn match_on_a_field_is_not_seeded() {
+fn match_on_a_field_should_not_be_seeded() {
     let printed = built(&format!(
         "{EXPR}\nfn rebuilt(e: Expr) -> Expr {{\n    {REBUILT}\n}}\n\
-         class Holder {{\n    e: Expr\n\n    fn rebuilt(self) -> Expr {{\n        {}\n    }}\n}}",
+         struct Holder {{\n    e: Expr\n    tag: string\n\n    fn rebuilt(self) -> Expr {{\n        {}\n    }}\n}}",
         REBUILT.replace("match e", "match self.e")
     ));
     signature(&printed, "rebuilt", "fn rebuilt(e#0: Expr)");
@@ -600,8 +585,13 @@ fn seed_counts(src: &str) -> (usize, usize, usize, Vec<bool>) {
         let borrowed = vec![true; program.functions[id].params.len()];
         SEEDED.set(0);
         DEDUPED.set(0);
-        let (_, _, reuses) =
-            lower::function(&program, FuncId(id), &borrowed, &mut Written::default());
+        let (_, _, reuses) = lower::function(
+            &program,
+            FuncId(id),
+            &borrowed,
+            &mut Written::default(),
+            Takes::On,
+        );
         (SEEDED.get(), DEDUPED.get(), COUNTERS.get(), reuses)
     })
 }
@@ -671,18 +661,17 @@ fn instantiations_should_infer_their_own_modes() {
     signature(&printed, "keep<string>", "fn keep<string>(x#0: string)");
 }
 
-/// A conformance method is a function like any other once `mono` has resolved the interface call
-/// to it, so inference gives each its own mode: `Circle.area` only reads `self.r` and borrows
-/// `self`, and `Square.area` binds `self` to a local first, which makes it owned.
+/// Each conformance method infers its own mode once `mono` resolves the interface call.
+/// `Circle.area` borrows `self`; `Square.area` binds `self` to a local first, so it owns `self`.
 #[test]
 fn conformance_methods_should_infer_their_own_modes() {
     let printed = built(
         "interface Shape {\n    fn area(self) -> f64\n}\n\
-         class Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\n\
-         class Square {\n    side: f64\n}\n\
+         struct Circle: Shape {\n    r: f64\n    name: string\n    fn area(self) -> f64 { self.r }\n}\n\
+         struct Square {\n    side: f64\n    name: string\n}\n\
          extend Square: Shape {\n    fn area(self) -> f64 {\n        let s = self\n        s.side\n    }\n}\n\
          fn total<T: Shape>(x: T) -> f64 {\n    x.area()\n}\n\
-         fn main() {\n    print(total(Circle(r: 1.0)))\n    print(total(Square(side: 2.0)))\n}",
+         fn main() {\n    print(total(Circle(r: 1.0, name: \"c\")))\n    print(total(Square(side: 2.0, name: \"s\")))\n}",
     );
     has(&printed, "total<Circle>", &["call Circle.area("]);
     has(&printed, "total<Square>", &["call Square.Shape.area("]);
@@ -698,13 +687,13 @@ fn conformance_methods_should_infer_their_own_modes() {
     );
 }
 
-/// `c1 > c2` on a written `Ord` is the call `Circle.less(c2, c1)`: `less` keeps neither operand
-/// (ADR 0029), so both stay borrowed and neither is copied.
+/// `c1 > c2` on a written `Ord` calls `Circle.less(c2, c1)`.
+/// `less` keeps neither operand (ADR 0029), so both stay borrowed and neither is copied.
 #[test]
 fn written_less_should_borrow_both_operands() {
     let printed = built(
-        "class Circle: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\n\
-         fn main() {\n    let c1 = Circle(r: 1)\n    let c2 = Circle(r: 2)\n    let more = c1 > c2\n    print(more)\n    print(c1.r + c2.r)\n}",
+        "struct Circle: Eq, Ord {\n    r: i64\n    name: string\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\n\
+         fn main() {\n    let c1 = Circle(r: 1, name: \"a\")\n    let c2 = Circle(r: 2, name: \"b\")\n    let more = c1 > c2\n    print(more)\n    print(c1.r + c2.r)\n}",
     );
     signature(
         &printed,
@@ -766,10 +755,7 @@ fn quiet_candidate(
 /// The field of a local, as a place that a `take` or a store reads.
 fn slot() -> Place {
     Place {
-        projections: vec![Projection::Field {
-            index: 0,
-            mutable: true,
-        }],
+        projections: vec![Projection::StructField { index: 0 }],
         ..whole(LocalId(1))
     }
 }
@@ -952,7 +938,7 @@ fn quiet_should_judge_each_kind_of_statement() {
                         iargs: TypeArgs::NONE,
                         method: 0,
                         args: vec![Operand::Read(whole(LocalId(1)))],
-                        muts: vec![false],
+                        modes: vec![tir::DynArgMode::Owned],
                     },
                 }],
             )],
@@ -1052,62 +1038,16 @@ fn quiet_check_should_reject_a_quiet_function_with_a_clobber() {
     quiet_checked(&functions);
 }
 
-/// A function whose only clobber the ownership pass adds is not quiet. Lowering never makes
-/// one, for it pairs a counted store with a counted `take`, so the mir is by hand: `s` is stored
-/// into a `mut` field with a `use`, which is no counted store until `place` makes it a move, and
-/// the `take` before it reads into an `i64` local, which is no clobber. `finish` runs `place`
-/// before `quiet`; a `quiet` that ran first would mark `put`.
-#[test]
-fn quiet_should_see_a_clobber_that_the_ownership_pass_adds() {
-    let bag = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
-    let put = || {
-        let mut b = Builder::new("put");
-        b.prelude();
-        let this = b.param("bag", bag);
-        let s = b.param("s", Type::STRING);
-        b.borrowed(this);
-        let old = b.local("old", Type::I64);
-        let field = Place {
-            projections: vec![Projection::Field {
-                index: 0,
-                mutable: true,
-            }],
-            ..whole(this)
-        };
-        b.block(
-            vec![
-                Statement::Take {
-                    dest: old,
-                    place: field.clone(),
-                },
-                Statement::Store {
-                    place: field,
-                    value: Operand::Use(s),
-                },
-            ],
-            ret(),
-        );
-        b.finish()
-    };
-    let mut before = [put()];
-    quiet(&mut before);
-    assert!(before[0].quiet, "no clobber before the ownership pass");
-    let mut after = [put()];
-    finish(&mut after, &TirProgram::default());
-    assert!(!after[0].quiet, "the counted store is a clobber after it");
-}
+/// Counted structs with written `eq`: `Holder` reads `other`, and `Keeper` consumes `other`.
+const EQ_STRUCTS: &str = "struct Holder: Eq {\n    items: [string]\n    fn eq(self, other: Self) -> bool {\n        self.items.len() == other.items.len()\n    }\n}\n\
+    struct Keeper: Eq {\n    items: [string]\n    fn eq(self, other: Self) -> bool {\n        let kept = other\n        self.items.len() == kept.items.len()\n    }\n}\n";
 
-/// A class whose written `eq` replaces a `mut` field, and one whose `eq` stores its argument.
-const EQ_CLASSES: &str = "class Holder: Eq {\n    mut items: [string]\n    fn eq(self, other: Self) -> bool {\n        self.items = [\"y\"]\n        true\n    }\n}\n\
-    class Keeper: Eq {\n    mut last: Keeper?\n    name: string\n    fn eq(self, other: Self) -> bool {\n        self.last = other\n        true\n    }\n}\n";
-
-/// `contains` of the prelude loops over `self`, which a `for` reads in place, so `self` is
-/// borrowed. Its `x` is decided for each instance: a generated `Eq` reads it in place, so it is
-/// borrowed for a `string`; the written `eq` of `Keeper` stores `other`, so it is owned there.
+/// `contains` borrows `self` because `for` reads it in place.
+/// It borrows `x` for generated `Eq` on `string`, and owns `x` for `Keeper`.
 #[test]
 fn the_prelude_contains_should_borrow_its_array_and_decide_its_value_for_each_instance() {
     let printed = built(&format!(
-        "{EQ_CLASSES}fn main() {{\n    let ks = [Keeper(last: None, name: \"k{{1}}\")]\n    \
+        "{EQ_STRUCTS}fn main() {{\n    let ks = [Keeper(items: [\"k{{1}}\"])]\n    \
          print(ks.contains(ks[0]))\n    print([\"a\"].contains(\"b\"))\n    print([1].contains(1))\n}}"
     ));
     signature(
@@ -1141,13 +1081,12 @@ fn a_function_that_calls_contains_should_keep_its_parameters_borrowed() {
     );
 }
 
-/// The `==` in the body of `contains<T>` is an `Equal` whose `calls` flag follows the instance:
-/// it prints ` [calls]` for `[Holder]`, whose generated `Eq` reaches the written `eq` of `Holder`,
-/// and not for `string`. For `Holder` itself the `==` is a `Call` of its `eq`, which has no marker.
+/// `==` in `contains<T>` prints ` [calls]` for `[Holder]` and omits it for `string`.
+/// For `Holder` itself, `==` lowers to `call Holder.eq(` with no marker.
 #[test]
 fn the_equal_in_contains_should_carry_the_calls_flag_of_its_instance() {
     let printed = built(&format!(
-        "{EQ_CLASSES}fn main() {{\n    let h = Holder(items: [\"{{1}}\"])\n    print([[h]].contains([h]))\n    \
+        "{EQ_STRUCTS}fn main() {{\n    let h = Holder(items: [\"{{1}}\"])\n    print([[h]].contains([h]))\n    \
          print([h].contains(h))\n    print([\"a\"].contains(\"b\"))\n}}"
     ));
     let nested = function(&printed, "[[Holder]].contains");
@@ -1172,7 +1111,7 @@ fn the_equal_in_contains_should_carry_the_calls_flag_of_its_instance() {
 #[test]
 fn a_parameter_converted_to_any_should_be_owned() {
     let printed = built(&format!(
-        "{ANY_SHAPE}fn f(c: Circle) -> any Shape {{ c }}\nfn main() {{\n    let s = f(Circle(r: 1.0))\n    print(s.area())\n}}"
+        "{ANY_SHAPE}fn f(c: Circle) -> any Shape {{ c }}\nfn main() {{\n    let s = f(Circle(r: 1.0, n: \"\"))\n    print(s.area())\n}}"
     ));
     signature(&printed, "f", "fn f(c#0: Circle)");
 }
@@ -1181,7 +1120,7 @@ fn a_parameter_converted_to_any_should_be_owned() {
 #[test]
 fn a_dyn_call_receiver_should_stay_borrowed() {
     let printed = built(&format!(
-        "{ANY_SHAPE}fn area_of(s: any Shape) -> f64 {{ s.area() }}\nfn main() {{\n    print(area_of(Circle(r: 1.0)))\n}}"
+        "{ANY_SHAPE}fn area_of(s: any Shape) -> f64 {{ s.area() }}\nfn main() {{\n    print(area_of(Circle(r: 1.0, n: \"\")))\n}}"
     ));
     signature(&printed, "area_of", "fn area_of(s#0: borrow any Shape)");
 }
@@ -1286,37 +1225,4 @@ fn infer_should_keep_a_parameter_borrowed_when_a_tail_call_borrows_a_consumed_lo
     TAIL_ARGUMENTS.set(0);
     assert_eq!(modes_after_main(g), [false, true]);
     assert_eq!(TAIL_ARGUMENTS.get(), 1, "the call should be a tail call");
-}
-
-/// GIVEN a call of `g` with a fresh argument, then a `return` of a field of the call's result
-/// WHEN the modes are inferred
-/// THEN `s` stays borrowed: the call is not in tail position, since a field of the result is not
-/// the result. No lowering returns a place with a projection, so the mir is by hand
-#[test]
-fn infer_should_not_take_a_call_before_the_return_of_a_field_for_a_tail_call() {
-    let mut b = Builder::new("g");
-    b.param("s", Type::STRING);
-    let t = b.local("t", Type::STRING);
-    let class = Type::intern(TypeKind::Class(ClassId(0), TypeArgs::NONE));
-    let result = b.local("result", class);
-    let field = Place {
-        projections: vec![Projection::Field {
-            index: 0,
-            mutable: false,
-        }],
-        ..whole(result)
-    };
-    b.block(
-        vec![fresh(t), call_g(Some(result), vec![Operand::Use(t)])],
-        Terminator::Return(Some(Operand::Read(field))),
-    );
-    let mut g = b.finish();
-    g.ret = class;
-    TAIL_ARGUMENTS.set(0);
-    assert_eq!(modes_after_main(g), [true]);
-    assert_eq!(
-        TAIL_ARGUMENTS.get(),
-        0,
-        "the call should not be a tail call"
-    );
 }

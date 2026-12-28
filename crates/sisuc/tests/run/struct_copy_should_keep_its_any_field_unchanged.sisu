@@ -1,0 +1,52 @@
+// GIVEN `interface K { fn add(mut self); fn n(self) -> i64 }`, a struct `S`, `struct H { k: any K }`, `let a = H(k: S(count: 0))` and `let mut b = a`
+// WHEN `main` runs `b.k.add()`, and prints `a.k.n()` and `b.k.n()`
+// THEN it prints "0" and "1"
+// o2-indirect-calls: step 7
+interface K {
+    fn add(mut self)
+    fn n(self) -> i64
+}
+
+struct S: K {
+    count: i64
+    fn add(mut self) {
+        self.count += 1
+    }
+    fn n(self) -> i64 {
+        self.count
+    }
+}
+
+struct Other: K {
+    count: i64
+    fn add(mut self) {
+        self.count += 10
+    }
+    fn n(self) -> i64 {
+        self.count
+    }
+}
+
+struct H {
+    k: any K
+}
+
+fn step(a: H, depth: i64) {
+    if depth > 0 {
+        step(a, depth - 1)
+    }
+    let mut b = a
+    b.k.add()
+    print(a.k.n()) // 0
+    print(b.k.n()) // 1
+}
+
+fn main() {
+    let line = read_line() ?? ""
+    let k: any K = if line != "no" {
+        S(count: 0)
+    } else {
+        Other(count: 0)
+    }
+    step(H(k: k), line.len())
+}

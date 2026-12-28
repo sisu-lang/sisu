@@ -19,8 +19,6 @@ mod structs;
 pub(crate) mod units;
 
 #[cfg(test)]
-pub(crate) use rc::CLASS_DRAINS;
-#[cfg(test)]
 pub(crate) use string::LEN_WORDS;
 
 use rustc_hash::FxHashMap;
@@ -48,20 +46,19 @@ use inkwell::{AddressSpace, GlobalVisibility, IntPredicate, OptimizationLevel};
 
 use self::array::element_of;
 use self::enums::{Component, EnumLayout, boxed_type};
-use self::layout::{ClassLayout, HeapBlock, Niche, tbaa_tag};
+use self::layout::{Niche, tbaa_tag};
 use self::rc::Helper;
 use self::structs::StructLayout;
 use self::units::{Placement, Unit};
 use crate::Sanitizer;
-use crate::conformance::Written;
 use crate::mir::{
     self, BlockId, Const, Operand, Place, Projection, Rvalue, Side, Statement, Terminator,
 };
 use crate::number;
 use crate::source::{LineIndex, Span};
 use crate::tir::{
-    ClassId, EnumId, FuncId, Inline, Inlining, InterfaceId, LocalId, Program, Stream, StructId,
-    Type, TypeArgs, TypeKind, UnaryOp,
+    EnumId, FuncId, Inline, Inlining, InterfaceId, LocalId, Program, Stream, StructId, Type,
+    TypeArgs, TypeKind, UnaryOp,
 };
 
 /// An unsigned integer constant of `ty` for `index`.
@@ -169,7 +166,6 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             tbaa_kind: context.get_kind_id("tbaa"),
             header_tag: tbaa_tag(context, tbaa_root, "array header"),
             element_tag: tbaa_tag(context, tbaa_root, "array element"),
-            tbaa_root,
             program,
             mir,
             analyses,
@@ -179,15 +175,12 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             string_globals: RefCell::new(FxHashMap::default()),
             helpers: RefCell::new(FxHashMap::default()),
             pending: RefCell::new(Vec::new()),
-            written: RefCell::new(Written::default()),
-            class_held: RefCell::new(FxHashMap::default()),
             niches: RefCell::new(FxHashMap::default()),
             optional_types: RefCell::new(FxHashMap::default()),
             deep: RefCell::default(),
             target_data,
             path,
             source,
-            classes: Vec::new(),
             enums: Vec::new(),
             structs: Vec::new(),
             functions: Vec::new(),
@@ -245,11 +238,9 @@ pub(crate) fn compile<'ctx>(
 /// `any` tables. It also gives the line starts of its source. A unit reads them and never changes
 /// them.
 pub(crate) struct Analyses {
-    /// Whether each class, then each enum, reaches an `f64` or a written `eq` through its fields;
-    /// see `rc::reaching_unreflexive`.
+    /// Whether each enum, then each struct, reaches an `f64` or a written `eq` through its
+    /// fields; see `rc::reaching_unreflexive`.
     unreflexive: Vec<bool>,
-    /// The classes that hold each other in a loop; see `rc::class_cycles`.
-    class_cycles: rc::ClassCycles,
     /// For each enum and then each struct, indexed by `Inline::node`, its component when the
     /// component has boxes; see `enums::components`.
     components: Vec<Option<Component>>,
@@ -285,7 +276,6 @@ impl Analyses {
     pub(crate) fn new(program: &Program, mir: &mir::Program, source: &str) -> Analyses {
         Analyses {
             unreflexive: rc::reaching_unreflexive(program),
-            class_cycles: rc::class_cycles(program),
             components: enums::components(&program.enums, &program.structs),
             any_layouts: (program.any_layouts.iter())
                 .map(|layout| (layout.any, layout.interfaces.clone()))
@@ -335,13 +325,6 @@ pub(crate) fn compile_unit<'ctx>(
         codegen.declare_drop_globals();
     } else {
         codegen.declare_any_tables();
-        // Every class gets its release helper, used or not; an `eq` helper is made on first use.
-        for id in 0..program.classes.len() {
-            codegen.helper(
-                Helper::Release,
-                Type::intern(TypeKind::Class(ClassId(id), TypeArgs::NONE)),
-            );
-        }
     }
     // Declare every function first so that calls can refer to functions defined later.
     // `@inline` functions are declared callers first (`units::inline_order`).
@@ -394,14 +377,6 @@ fn declare_printers<'ctx>(module: &Module<'ctx>, prefix: &str) -> Printers<'ctx>
         u64: declare("u64"),
         f32: declare("f32"),
     }
-}
-
-/// The class of a field access's base, whose type is `ty`.
-fn class_of(ty: Type) -> ClassId {
-    let TypeKind::Class(id, _) = ty.kind() else {
-        unreachable!("the checker should only allow field access on a class-typed value")
-    };
-    id
 }
 
 /// The enum of a payload projection's base, whose type is `ty`.
@@ -457,7 +432,6 @@ struct Codegen<'ctx, 'src> {
     /// they were. That holds because nothing touches a field's bytes with another tag: other
     /// accesses to a field, such as a new object's stores, a drop's loads or an element write
     /// through a field, carry no tag.
-    tbaa_root: MetadataValue<'ctx>,
     program: &'src Program,
     /// The mir, whose functions' `borrowed` flags say how a helper passes a part to a written
     /// method.
@@ -479,10 +453,6 @@ struct Codegen<'ctx, 'src> {
     helpers: RefCell<FxHashMap<(Helper, Type), FunctionValue<'ctx>>>,
     /// The helpers declared but not yet defined; `define_helpers` empties it.
     pending: RefCell<Vec<(Helper, Type)>>,
-    /// The types whose `Display` helper reaches a written `to_string`, settled so far.
-    written: RefCell<Written>,
-    /// The types that hold a class, settled so far; see `show::holds_class`.
-    class_held: RefCell<FxHashMap<Type, bool>>,
     /// The niche of an optional of each payload type, settled so far; see `niche`.
     niches: RefCell<FxHashMap<Type, Option<Niche>>>,
     /// The LLVM type of each optional type, settled so far; see `llvm_type`.
@@ -494,8 +464,6 @@ struct Codegen<'ctx, 'src> {
     /// The input path as given, and its text: panic messages name a position in it.
     path: &'src str,
     source: &'src str,
-    /// `%sisu.<Class>` and its field elements, indexed by `ClassId`.
-    classes: Vec<ClassLayout<'ctx>>,
     /// The LLVM types of each enum, indexed by `EnumId`.
     enums: Vec<EnumLayout<'ctx>>,
     /// The LLVM types of each struct, indexed by `StructId`.
@@ -531,31 +499,6 @@ struct Codegen<'ctx, 'src> {
 }
 
 impl<'ctx> Codegen<'ctx, '_> {
-    /// A pointer to field `index` of `object`, an object of class `id`.
-    fn field_ptr(
-        &self,
-        id: ClassId,
-        object: PointerValue<'ctx>,
-        index: usize,
-    ) -> PointerValue<'ctx> {
-        let layout = &self.classes[id.0];
-        self.builder
-            .build_struct_gep(layout.ty, object, layout.element[index], "field")
-            .expect("the checker should only emit a field index that the class has")
-    }
-
-    /// The TBAA tag of field `index` of class `id`.
-    fn field_tag(&self, id: ClassId, index: usize) -> MetadataValue<'ctx> {
-        self.classes[id.0].field_tag[index]
-    }
-
-    /// `a is b`: whether two class or class-optional values are the same pointer.
-    fn same_object(&self, a: PointerValue<'ctx>, b: PointerValue<'ctx>) -> IntValue<'ctx> {
-        self.builder
-            .build_int_compare(IntPredicate::EQ, a, b, "same")
-            .expect(POSITIONED)
-    }
-
     /// The runtime function `name`: the module's declaration if it has one, and otherwise the
     /// declaration `abi::row(name)` describes, added now. `compile` still declares some
     /// functions up front, whether or not the program calls them.
@@ -655,18 +598,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             && align
                 .get_zero_extended_constant()
                 .is_some_and(|a| a <= FAST_ALLOC_MAX_ALIGN)
-    }
-
-    /// A new object of `class` with count 1, whose fields are the evaluated `args`.
-    fn new_object(&self, class: ClassId, args: &[BasicValueEnum<'ctx>]) -> PointerValue<'ctx> {
-        let (size, align) = self.heap_size(&HeapBlock::Class(class));
-        let object = self.emit_alloc(size, align, "object");
-        self.init_count(object);
-        for (index, &arg) in args.iter().enumerate() {
-            let field = self.field_ptr(class, object, index);
-            self.store(field, arg);
-        }
-        object
     }
 
     /// The out pointers of `function`, indexed by parameter: the parameters after its first
@@ -1059,7 +990,21 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let value = if boxed {
                     self.take_boxed(address, ty)
                 } else {
-                    self.load_live_place(ty, address, "load", tag)
+                    // A `take` before an overwrite can read a slot zeroed by `MoveOut`.
+                    self.load_place(ty, address, "load", tag)
+                };
+                self.store(self.slot(*dest).0, value);
+            }
+            Statement::MoveOut { dest, place } => {
+                let (address, ty, tag, boxed) = self.located(place.local, &place.projections, true);
+                let value = if boxed {
+                    self.take_boxed(address, ty)
+                } else {
+                    let loaded = self.load_place(ty, address, "moved", tag);
+                    if let Some(llvm_ty) = self.llvm_type(ty) {
+                        self.store_zero(address, llvm_ty);
+                    }
+                    loaded
                 };
                 self.store(self.slot(*dest).0, value);
             }
@@ -1083,6 +1028,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let (value, _) = self.operand(value);
                 let (slot, ty, _) = self.address(place.local, &place.projections, false);
                 self.array_push(slot, ty, value, *at);
+            }
+            Statement::Pop { dest, place } => {
+                let (slot, ty, _) = self.address(place.local, &place.projections, false);
+                self.array_pop(slot, ty, self.slot(*dest).0, self.types[dest.0]);
             }
             Statement::Release(local) => {
                 self.check_not_moved(*local);
@@ -1148,6 +1097,29 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let present = self.present_at(address, ty, boxed);
                 self.branch_on(present, self.block(*some), self.block(*none));
             }
+            Terminator::TestPresentChain { place, some, none } => {
+                self.check_not_moved(place.local);
+                let (address, _) = self.slot(place.local);
+                let mut cursor = PlaceCursor {
+                    address,
+                    ty: self.types[place.local.0],
+                    tag: None,
+                    boxed: false,
+                };
+                let function = self.current_function();
+                let none = self.block(*none);
+                for projection in &place.projections {
+                    if *projection == Projection::Some {
+                        let next = self.context.append_basic_block(function, "present");
+                        let present = self.present_at(cursor.address, cursor.ty, cursor.boxed);
+                        self.branch_on(present, next, none);
+                        self.builder.position_at_end(next);
+                    }
+                    cursor = self.step_located(cursor, projection, true);
+                }
+                let present = self.present_at(cursor.address, cursor.ty, cursor.boxed);
+                self.branch_on(present, self.block(*some), none);
+            }
             Terminator::SwitchValue {
                 operand,
                 arms,
@@ -1210,7 +1182,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
                 return self.call_value(*func, &args);
             }
-            Rvalue::New { class, args } => self.new_object(*class, &self.values(args)).into(),
             Rvalue::Struct { id, args } => self.struct_value(*id, &self.values(args)),
             Rvalue::Variant {
                 id,
@@ -1253,7 +1224,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 iargs,
                 method,
                 args,
-                muts,
+                modes,
             } => {
                 let (receiver, any) = self.operand(&args[0]);
                 let owned: Vec<_> = args[1..].iter().map(|arg| self.operand(arg)).collect();
@@ -1262,7 +1233,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     any,
                     (*interface, rest, *method),
                     receiver,
-                    (&owned, muts),
+                    (&owned, modes),
                     dest_ty,
                 );
             }
@@ -1359,10 +1330,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
                 self.equal_value(*negated, ty, lhs, rhs).into()
             }
-            Rvalue::Is { lhs, rhs } => {
-                let lhs = self.object(lhs);
-                self.same_object(lhs, self.object(rhs)).into()
-            }
             Rvalue::Print {
                 stream, operand, ..
             } => {
@@ -1389,19 +1356,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.operand(op).0
             })
             .collect()
-    }
-
-    /// The object that an operand of `is` holds: an object, or the data of an `any` value, which
-    /// is `null` for a `None`.
-    fn object(&self, op: &Operand) -> PointerValue<'ctx> {
-        let (value, ty) = self.operand(op);
-        match ty.kind() {
-            TypeKind::Any(..) => self.any_data(value),
-            TypeKind::Optional(payload) if matches!(payload.kind(), TypeKind::Any(..)) => {
-                self.any_data(value)
-            }
-            _ => value.into_pointer_value(),
-        }
     }
 
     /// The value of `op` and its type. A read takes no reference; a move leaves its local
@@ -1500,8 +1454,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                 };
                 (self.optional_value(ty, optional, "some"), payload)
             }
-            // A field or an element has a TBAA tag, and the value in a box has none.
-            Some((Projection::Field { .. } | Projection::Index { .. } | Projection::Box, _)) => {
+            // An element has a TBAA tag, and the value in a box has none.
+            Some((Projection::Index { .. } | Projection::Box, _)) => {
                 let (address, ty, tag) = self.address(local, projections, checked);
                 (self.load_live_place(ty, address, "load", tag), ty)
             }
@@ -1557,15 +1511,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         checked: bool,
     ) -> PlaceCursor<'ctx> {
         let (address, ty, tag) = match projection {
-            Projection::Field { index, .. } => {
-                let class = class_of(cursor.ty);
-                let object = self.load_pointer(cursor.address);
-                (
-                    self.field_ptr(class, object, *index),
-                    self.program.classes[class.0].fields[*index].ty,
-                    Some(self.field_tag(class, *index)),
-                )
-            }
             Projection::Payload { variant, field } => {
                 let id = enum_of(cursor.ty);
                 let place;
@@ -1655,8 +1600,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                     self.unique(cursor.address, cursor.ty);
                 }
                 Projection::Box => self.box_unique(cursor.address, cursor.ty),
+                Projection::Some if cursor.boxed && enums::nested(cursor.ty).is_none() => {
+                    self.box_unique(cursor.address, enums::type_of(boxed_type(cursor.ty)));
+                }
                 Projection::Index { .. }
-                | Projection::Field { .. }
                 | Projection::Payload { .. }
                 | Projection::Some
                 | Projection::StructField { .. } => {}
@@ -1877,7 +1824,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             TypeKind::Unit
             | TypeKind::Never
-            | TypeKind::Class(..)
             | TypeKind::Struct(..)
             | TypeKind::Array(_)
             | TypeKind::Enum(..)

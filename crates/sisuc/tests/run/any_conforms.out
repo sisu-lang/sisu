@@ -10,6 +10,4 @@ false
 named cube
 named cube
 sink 4
-object wrap true
-true
-Named_<any Shape>
+Named_(v: Circle(r: 1.0))

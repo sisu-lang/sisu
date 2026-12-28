@@ -1,8 +1,8 @@
 error[E0152]: `Holder` does not meet `Eq`
- --> E0152-generated-derive.sisu:5:14
+ --> E0152-generated-derive.sisu:8:14
   |
-5 | enum Holder: Eq {
-  |              ^^ `Holder` gets no generated `Eq`, since `Node` has none
+8 | enum Holder: Eq {
+  |              ^^ `Holder` gets no generated `Eq`, since `any Display` has none
   |
   = help: fn eq(self, other: Self) -> bool
 

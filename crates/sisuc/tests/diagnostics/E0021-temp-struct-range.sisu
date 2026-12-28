@@ -1,0 +1,15 @@
+// GIVEN a function `outer` that returns a struct with an array field `v`
+// WHEN `main` assigns through a range index on `outer().v`
+// THEN E0021 tells the user to store `outer().v` in a `let mut` variable first
+
+struct S {
+    v: [i64]
+}
+
+fn outer() -> S {
+    S(v: [1, 2, 3])
+}
+
+fn main() {
+    outer().v[0..2] = [4, 5]
+}

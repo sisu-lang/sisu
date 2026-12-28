@@ -47,7 +47,7 @@ STAGES = [
     ("parse", "sisuc::parser::parse"),
     ("check", "sisuc::check::check"),
     ("mono", "sisuc::mono::instantiate"),
-    ("mir", "sisuc::mir::build"),
+    ("mir", "sisuc::mir::build_with"),
     ("codegen", "sisuc::codegen::compile"),
     # The LLVM stages count the LLVM C functions that `codegen::optimize` and `codegen::object_code`
     # call: a release build can inline those two functions, and their own work is small.
@@ -62,6 +62,7 @@ LLVM_STAGES = ("optimize", "object")
 # `mut call width` is not in it (#621): under callgrind, its -O2 build at 8n ran over 25 minutes.
 # The cause is LLVM's `ConstraintEliminationPass`, which is cubic in the number of function
 # parameters. Clang does the same on C. #621 is closed.
+# `mut take width` is not in it for the same reason (#621): each callee has `n` parameters.
 O2_SHAPES = (
     "functions",
     "statements",
@@ -75,10 +76,17 @@ O2_SHAPES = (
     "string words",
     "struct writes",
     "struct ==",
+    "mut take pairs",
+    "any mut self",
+    "safe chain depth",
+    "safe chain writes",
+    "safe chain mut self",
+    "array pop",
+    "field move",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
 # is the error code that each of their programs above size 0 must give.
-CHECK_ONLY = {"failed bounds": "E0154"}
+CHECK_ONLY = {"failed bounds": "E0154", "mixed index overlap": "E0188"}
 # `sisu check` runs lex, parse and check, the first three stages of `STAGES`.
 CHECK_ONLY_STAGES = STAGES[:3]
 O2_SUFFIX = " -O2"
@@ -114,11 +122,30 @@ KNOWN: list[tuple[str, str, int | str]] = [
     ("struct paths", "object", 686),
     # The same cost in a struct nested in itself: `StructLayout` and `StructType::checkBody`. The
     # build before the open `let` gives the same ratio (2.92 at 8n).
+    ("type depth", "codegen", 686),
     ("open pair nest", "codegen", 686),
     # The cost is LLVM's: `getUnderlyingObjects` and a pointer set, in a function of hundreds of
     # calls of the helpers that make an array or a box unique.
     ("struct writes -O2", "optimize", 687),
     ("struct writes -O2", "object", 687),
+    # `elems` exceeds the 6-argument cap and falls back to `n` guarded `if` blocks in `back`.
+    # `certify::regions::<scope_release_states>` scales as blocks * locals, the same cause as #502.
+    ("mut take width", "mir", 502),
+    # `Codegen::mark_len_params` calls `LLVMAddAttributeAtIndex` twice per `[i64]` parameter.
+    # LLVM rebuilds its immutable `AttributeList` on each call, giving O(n^2) work in codegen.
+    ("mut take width", "codegen", 612),
+    # LLVM SelectionDAG list scheduler cost on n-parameter functions, the same as `mut call width`.
+    ("mut take width", "object", 612),
+    # LLVM `BasicAAResult::alias` grows superlinearly over side-by-side branchy uniqueness calls.
+    # This is the same LLVM alias-analysis cost as `struct writes -O2`.
+    ("mut take pairs -O2", "optimize", 687),
+    ("mut take pairs -O2", "object", 687),
+    # Side-by-side `?.` writes and compound writes on a boxed optional struct trigger the same
+    # LLVM alias-analysis cost at -O2 as `struct writes -O2` and `mut take pairs -O2`.
+    ("safe chain writes -O2", "optimize", 687),
+    # LLVM `-O0` `PromoteMemToReg` / `IDFCalculatorBase` scales superlinearly on 120 nested loops
+    # mutating loop locals, matching the LLVM `-O0` category of #612.
+    ("nested loop moves", "optimize", 612),
 ]
 ANNOTATE = ["callgrind_annotate", "--inclusive=yes", "--threshold=100", "--show=Ir", "--auto=no"]
 DIAGNOSTIC = re.compile(r"^(error|warning)\[([EW]\d{4})\]")
@@ -390,27 +417,27 @@ def else_if_chain(k: int) -> str:
 
 
 def fields(k: int) -> str:
-    """Return a program with a class of `k + 1` fields."""
+    """Return a program with a struct of `k + 1` fields."""
     declared = "".join(f"    f{tag(i)}: i64\n" for i in range(k))
     given = "".join(f", f{tag(i)}: 1" for i in range(k))
     shown = "".join(f'    print("{{r.f{tag(i)}}}")\n' for i in range(k))
     return (
-        f"class Row {{\n    id: i64\n{declared}}}\n\n"
+        f"struct Row {{\n    id: i64\n{declared}}}\n\n"
         f'fn main() {{\n    let r = Row(id: 0{given})\n    print("{{r.id}}")\n{shown}}}\n'
     )
 
 
 def conformers(k: int) -> str:
-    """Return a program with `k + 1` classes that conform to one interface."""
-    classes = "".join(
-        f"class C{tag(i)}: Speak {{\n    fn say(self) -> i64 {{\n        1\n    }}\n}}\n\n"
+    """Return a program with `k + 1` structs that conform to one interface."""
+    structs = "".join(
+        f"struct C{tag(i)}: Speak {{\n    fn say(self) -> i64 {{\n        1\n    }}\n}}\n\n"
         for i in range(k)
     )
     calls = "".join(f"    total += ask(C{tag(i)}())\n" for i in range(k))
     return (
         "interface Speak {\n    fn say(self) -> i64\n}\n\n"
-        "class Base: Speak {\n    fn say(self) -> i64 {\n        0\n    }\n}\n\n"
-        + classes
+        "struct Base: Speak {\n    fn say(self) -> i64 {\n        0\n    }\n}\n\n"
+        + structs
         + "fn ask<T: Speak>(x: T) -> i64 {\n    x.say()\n}\n\n"
         f"fn main() {{\n    let mut total = 0\n    total += ask(Base())\n{calls}"
         '    print("{total}")\n}\n'
@@ -418,10 +445,10 @@ def conformers(k: int) -> str:
 
 
 def type_depth(k: int) -> str:
-    """Return a program with a generic class nested in itself `k + 1` times."""
+    """Return a program with a generic struct nested in itself `k + 1` times."""
     pair = nest(k + 1, lambda s: f"Pair(a: {s}, b: 1)", "1")
     return (
-        "class Pair<A, B> {\n    a: A\n    b: B\n}\n\n"
+        "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\n"
         f'fn main() {{\n    let v = {pair}\n    let _first = v.a\n    print("{{v.b}}")\n}}\n'
     )
 
@@ -469,7 +496,7 @@ def method_chain(k: int) -> str:
     """Return a program with a chain of `k + 1` method calls."""
     chain = "c" + ".next()" * (k + 1)
     return (
-        "class Chain {\n    n: i64\n\n    fn next(self) -> Chain {\n        self\n    }\n}\n\n"
+        "struct Chain {\n    n: i64\n\n    fn next(self) -> Chain {\n        self\n    }\n}\n\n"
         f'fn main() {{\n    let c = Chain(n: 1)\n    let d = {chain}\n    print("{{d.n}}")\n}}\n'
     )
 
@@ -520,23 +547,72 @@ def mut_returns(k: int) -> str:
 
 def mut_call_width(k: int) -> str:
     """Return a program with a call that passes `2k` `mut` arguments."""
-    # `many` has k `mut` parameters of a class and k of `i64`. `main` calls it with the k `mut`
-    # roots `mut v`, and then with a field of each: `mut v.x`. A search of all the arguments for
-    # each `mut` argument, or of all the roots for each field, is quadratic in k. `main` adds to
-    # `total` once, and reads a `Cell` once, so that size 0 has no W0002 or W0012.
+    # `many` has k `mut` struct parameters and k `mut` `i64` parameters. `main` passes k `mut`
+    # roots `mut v` and k distinct field places `mut w.x`. A search of all arguments for each
+    # `mut` argument, or of all roots for each field, is quadratic in k. `main` adds to `total`
+    # once and reads a `Cell` once, so size 0 has no W0002 or W0012.
     params = ", ".join(
         [f"mut a{tag(i)}: Cell" for i in range(k)] + [f"mut c{tag(i)}: i64" for i in range(k)]
     )
     bumps = "".join(f"    a{tag(i)} = Cell(x: 0)\n    c{tag(i)} += 1\n" for i in range(k))
-    locals_ = "".join(f"    let mut v{tag(i)} = Cell(x: 0)\n" for i in range(k))
-    given = ", ".join([f"mut v{tag(i)}" for i in range(k)] + [f"mut v{tag(i)}.x" for i in range(k)])
-    shown = "".join(f"    total += v{tag(i)}.x\n" for i in range(k))
+    locals_ = "".join(
+        f"    let mut v{tag(i)} = Cell(x: 0)\n    let mut w{tag(i)} = Cell(x: 0)\n"
+        for i in range(k)
+    )
+    given = ", ".join([f"mut v{tag(i)}" for i in range(k)] + [f"mut w{tag(i)}.x" for i in range(k)])
+    shown = "".join(f"    total += v{tag(i)}.x + w{tag(i)}.x\n" for i in range(k))
     return (
-        "class Cell {\n    mut x: i64\n}\n\n"
+        "struct Cell {\n    x: i64\n}\n\n"
         f"fn many({params}) {{\n{bumps}}}\n\n"
         "fn main() {\n    let mut total = 0\n    let base = Cell(x: 1)\n    total += base.x\n"
         + locals_
         + f'    many({given})\n{shown}    print("{{total}}")\n}}\n'
+    )
+
+
+def mut_take_width(k: int) -> str:
+    """Return a program with a call of `k` `mut s_i.xs` args and one of `k` `mut xs[i]` args."""
+    # Size 0 keeps one `Holder` read so no size has W0002 or W0013.
+    if k == 0:
+        return (
+            "struct Holder {\n    xs: [i64]\n}\n\n"
+            "fn main() {\n    let mut total = 0\n    let h = Holder(xs: [1])\n"
+            '    total += h.xs[0]\n    print("{total}")\n}\n'
+        )
+    params = ", ".join(f"mut a{tag(i)}: [i64]" for i in range(k))
+    writes = "".join(f"    a{tag(i)}[0] += 1\n" for i in range(k))
+    locals_ = "".join(f"    let mut s{tag(i)} = Holder(xs: [0])\n" for i in range(k))
+    field_args = ", ".join(f"mut s{tag(i)}.xs" for i in range(k))
+    field_reads = "".join(f"    total += s{tag(i)}.xs[0]\n" for i in range(k))
+    elems = ", ".join("[0]" for _ in range(k))
+    elem_args = ", ".join(f"mut xs[{i}]" for i in range(k))
+    return (
+        "struct Holder {\n    xs: [i64]\n}\n\n"
+        f"fn fields({params}) {{\n{writes}}}\n\n"
+        f"fn elems({params}) {{\n{writes}}}\n\n"
+        "fn main() {\n    let mut total = 0\n    let h = Holder(xs: [1])\n"
+        f"    total += h.xs[0]\n{locals_}    let mut xs = [{elems}]\n"
+        f"    fields({field_args})\n    elems({elem_args})\n"
+        f"{field_reads}    for e in xs {{\n        total += e[0]\n    }}\n"
+        '    print("{total}")\n}\n'
+    )
+
+
+def mut_take_pairs(k: int) -> str:
+    """Return a program with `k` side-by-side `two(mut xs[i], mut xs[j])` calls."""
+    # Run-time indexes come from `args.len()` so neither check nor LLVM folds the pair test.
+    calls = "".join("    two(mut xs[i], mut xs[j])\n" for _ in range(k))
+    return (
+        "fn two(mut a: [i64], mut b: [i64]) {\n    a[0] += 1\n    b[0] += 2\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let mut xs = [[0], [0]]\n"
+        "    let i = args.len() % 2\n"
+        "    let j = (args.len() + 1) % 2\n"
+        "    xs[0][0] = i + j\n"
+        "    if args.len() < 0 {\n"
+        "        two(mut xs[0], mut xs[1])\n"
+        "    }\n"
+        f'{calls}    print("{{xs[0][0]}} {{xs[1][0]}}")\n}}\n'
     )
 
 
@@ -560,17 +636,195 @@ def mut_self_calls(k: int) -> str:
 
 
 def mut_self_chain(k: int) -> str:
-    """Return a program with a chain of `k + 1` calls of a `mut self` method."""
-    # `a.f.m().f.m()...`: `m` takes `mut self` and gives a `Box`, a class object whose `mut` field
-    # `f` holds the struct again. Each step has a receiver that goes through the result of the step
-    # before, so the checker parks one more place at each step. Size 0 is one call.
-    chain = "a.f" + ".m().f" * k + ".m()"
+    """Return a program with a chain of `k + 1` nested `mut self` calls."""
+    # `xs[xs[...].m()].m()`: each `m` takes `mut self` and returns index 0 for the next `xs[...]`.
+    # Each receiver nests the previous `mut self` call inside its index expression.
+    # Size 0 is one call.
+    chain = nest(k + 1, lambda s: f"xs[{s}].m()", "0")
     return (
-        "class Box {\n    mut f: Item\n}\n\n"
-        "struct Item {\n    n: i64\n\n    fn m(mut self) -> Box {\n        self.n += 1\n"
-        "        Box(f: self)\n    }\n}\n\n"
-        f"fn main() {{\n    let a = Box(f: Item(n: 0))\n    let d = {chain}\n"
-        '    print("{d.f.n}")\n}\n'
+        "struct Item {\n    n: i64\n\n    fn m(mut self) -> i64 {\n        self.n += 1\n"
+        "        0\n    }\n}\n\n"
+        f"fn main() {{\n    let mut xs = [Item(n: 0)]\n    let d = {chain}\n"
+        '    print("{d} {xs[0].n}")\n}\n'
+    )
+
+
+def any_mut_self(k: int) -> str:
+    """Return a program with a chain of `k + 1` sequential `mut self` calls on `any K`."""
+    # Each call replaces `a` with the result of `@sisu_any.unique` and invokes the table entry.
+    # Keeping `@sisu_any.unique` out of line stops a long phi chain from growing in LLVM.
+    # Size 0 runs one call so `a` has no unused `mut` warning (W0012).
+    calls = "".join("    a.add()\n" for _ in range(k + 1))
+    return (
+        "interface K {\n    fn add(mut self)\n    fn get(self) -> i64\n}\n\n"
+        "struct Count: K {\n    n: i64\n\n    fn add(mut self) {\n        self.n += 1\n    }\n\n"
+        "    fn get(self) -> i64 {\n        self.n\n    }\n}\n\n"
+        "fn main() {\n    let mut a: any K = Count(n: 0)\n"
+        f'{calls}    print("{{a.get()}}")\n}}\n'
+    )
+
+
+def safe_chain_depth(k: int) -> str:
+    """Return a program with a depth-`k + 1` optional chain write `head.next?...?.v = 1`."""
+    # `args.len()` keeps the chain depth runtime-unknown so -O2 retains the `present` blocks.
+    # Size 0 writes through one `?.` step so `head` has no unused `mut` warning (W0012).
+    chain = ".next?" * (k + 1)
+    return (
+        "struct Node {\n    v: i64\n    next: Node?\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let mut head = Node(v: 0, next: None)\n"
+        "    let mut i = 0\n"
+        f"    while i < args.len() + {k + 1} {{\n"
+        "        head = Node(v: 0, next: head)\n"
+        "        i += 1\n"
+        "    }\n"
+        f"    head{chain}.v = 1\n"
+        '    print("{head.v} {head.next?.v ?? 0}")\n'
+        "}\n"
+    )
+
+
+def safe_chain_writes(k: int) -> str:
+    """Return a program with `k + 1` side-by-side `?.` write and compound-write pairs."""
+    # `args.len()` keeps LLVM from folding every optional check at -O2.
+    # Size 0 keeps one pair so `a` has no unused `mut` warning (W0012).
+    writes = "".join("    a?.n = 1\n    a?.next?.n += 2\n" for _ in range(k + 1))
+    return (
+        "struct Boxed {\n    n: i64\n    next: Boxed?\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let mut a: Boxed? = if args.len() == 0 {\n"
+        "        Boxed(n: 0, next: Boxed(n: 1, next: None))\n"
+        "    } else {\n"
+        "        None\n"
+        "    }\n"
+        f"{writes}"
+        '    print("{a?.n ?? 0} {a?.next?.n ?? 0}")\n'
+        "}\n"
+    )
+
+
+def safe_chain_mut_self(k: int) -> str:
+    """Return a program with `k + 1` side-by-side `?.` `mut self` calls on struct and `any`."""
+    # `args.len()` keeps both optionals unknown at compile time so -O2 retains the branches.
+    # Size 0 keeps one pair so neither local has an unused `mut` warning (W0012).
+    calls = "".join("    s?.add()\n    k?.add()\n" for _ in range(k + 1))
+    return (
+        "interface K {\n    fn add(mut self)\n    fn get(self) -> i64\n}\n\n"
+        "struct Count: K {\n    n: i64\n\n    fn add(mut self) {\n        self.n += 1\n    }\n\n"
+        "    fn get(self) -> i64 {\n        self.n\n    }\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let mut s: Count? = if args.len() == 0 { Count(n: 0) } else { None }\n"
+        "    let mut k: (any K)? = if args.len() == 0 { Count(n: 0) } else { None }\n"
+        f"{calls}"
+        '    print("{s?.get() ?? 0} {k?.get() ?? 0}")\n'
+        "}\n"
+    )
+
+
+def many_moves(k: int) -> str:
+    """Return a program that creates and moves `k + 1` move-only structs side by side."""
+    # Size 0 keeps one move so `take` and `File` are used.
+    body = "".join(
+        f"    let f{tag(i)} = File(n: 1)\n    total += take(move f{tag(i)})\n" for i in range(k + 1)
+    )
+    return (
+        "struct File: NoCopy {\n    n: i64\n}\n\n"
+        "fn take(move f: File) -> i64 {\n    f.n\n}\n\n"
+        "fn main() {\n"
+        "    let mut total = 0\n"
+        f"{body}"
+        '    print("{total}")\n'
+        "}\n"
+    )
+
+
+def nested_loop_moves(k: int) -> str:
+    """Return a program with `k` nested loops that each move and reassign a move-only local."""
+    # No indentation: nested indentation would grow program text quadratically in `k`.
+    core = "total += take(move f)\nf = File(n: 1)\n"
+    for i in range(k):
+        c = f"i{tag(i)}"
+        core = (
+            f"let mut {c} = 0\n"
+            f"while {c} < 1 {{\n"
+            f"{core}"
+            f"total += take(move f)\n"
+            f"f = File(n: {i + 2})\n"
+            f"{c} += 1\n"
+            "}\n"
+        )
+    return (
+        "struct File: NoCopy {\n    n: i64\n}\n\n"
+        "fn take(move f: File) -> i64 {\n    f.n\n}\n\n"
+        "fn main() {\n"
+        "    let mut f = File(n: 0)\n"
+        "    let mut total = 0\n"
+        f"{core}"
+        "    total += take(move f)\n"
+        '    print("{total}")\n'
+        "}\n"
+    )
+
+
+def mixed_index_overlap(k: int) -> str:
+    """Return a program passing `k` literal indexes and one dynamic index as `mut` arguments."""
+    count = k + 1
+    params = ", ".join(f"mut x{tag(i)}: File" for i in range(count))
+    body = "".join(f"    total += x{tag(i)}.n\n" for i in range(count))
+    elems = ", ".join("File(n: 1)" for _ in range(count))
+    args = ", ".join([f"mut xs[{tag(i)}]" for i in range(k)] + ["mut xs[i]"])
+    return (
+        "struct File: NoCopy {\n    n: i64\n}\n\n"
+        f"fn touch({params}) -> i64 {{\n"
+        "    let mut total = 0\n"
+        f"{body}"
+        "    total\n"
+        "}\n\n"
+        "fn main(args: [string]) {\n"
+        f"    let mut xs: [File] = [{elems}]\n"
+        "    let i = args.len()\n"
+        f"    print(touch({args}))\n"
+        "}\n"
+    )
+
+
+def array_pop(k: int) -> str:
+    """Return a program that pops `k + 1` move-only structs from an array side by side."""
+    # `args.len()` keeps the runtime array state unknown so -O2 retains the pop branches.
+    elems = ", ".join("File(n: 1)" for _ in range(k + 1))
+    pops = "".join("    if let f = xs.pop() {\n        total += f.n\n    }\n" for _ in range(k + 1))
+    return (
+        "struct File: NoCopy {\n    n: i64\n}\n\n"
+        "fn main(args: [string]) {\n"
+        f"    let mut xs: [File] = [{elems}]\n"
+        "    if args.len() > 0 {\n        xs.push(File(n: 9))\n    }\n"
+        "    let mut total = 0\n"
+        f"{pops}"
+        '    print("{total}")\n'
+        "}\n"
+    )
+
+
+def field_move(k: int) -> str:
+    """Return a program that moves and replaces a boxed struct field `k + 1` times."""
+    # `shared` keeps the outer box aliased initially so -O2 cannot elide the uniqueness check.
+    steps = "".join(
+        "    if let n = move a.next {\n"
+        "        total += n.v\n"
+        "    }\n"
+        '    a.next = Node(v: 1, s: "x", next: None)\n'
+        for _ in range(k + 1)
+    )
+    return (
+        "struct Node {\n    v: i64\n    s: string\n    next: Node?\n}\n\n"
+        "fn main(args: [string]) {\n"
+        '    let mut a = Node(v: 0, s: "a", next: Node(v: 1, s: "b", next: None))\n'
+        "    let shared = a\n"
+        "    let mut total = args.len()\n"
+        f"{steps}"
+        "    total += shared.v + shared.s.len()\n"
+        '    print("{total}")\n'
+        "}\n"
     )
 
 
@@ -610,14 +864,14 @@ def owned_exits(k: int) -> str:
 
 def optional_depth(k: int) -> str:
     """Return a program with an optional type of `k + 1` layers."""
-    # An optional of k + 1 layers, in the field of a class and in a parameter. An array has a niche
-    # for one layer only, so each layer past the first is a `{ flag, value }` pair, which codegen
+    # An optional of k + 1 layers in a struct field and in a parameter. An array has a niche
+    # for one layer only. Each layer past the first is a `{ flag, value }` pair, which codegen
     # lays out and counts one layer at a time (#461).
     q = "?" * (k + 1)
     return (
-        f"class Holder {{\n    mut xs: [i64]{q}\n}}\n\n"
-        f"fn store(h: Holder, xs: [i64]{q}) {{\n    h.xs = xs\n}}\n\n"
-        "fn main() {\n    let h = Holder(xs: None)\n    store(h, None)\n"
+        f"struct Holder {{\n    xs: [i64]{q}\n}}\n\n"
+        f"fn store(mut h: Holder, xs: [i64]{q}) {{\n    h.xs = xs\n}}\n\n"
+        "fn main() {\n    let mut h = Holder(xs: None)\n    store(mut h, None)\n"
         "    print(h.xs == None)\n}\n"
     )
 
@@ -626,7 +880,7 @@ def alias_chain(k: int) -> str:
     """Return a program with a chain of `k + 1` aliases that each name the one before twice."""
     # A chain of k + 1 aliases, each of which names the one before it twice. Types are interned, so
     # the chain has k + 1 distinct types, but it has 2^k paths. The checker walks that read a field
-    # type must visit each distinct type once. The chain `Ak` is in the field of a class and in
+    # type must visit each distinct type once. The chain `Ak` is in the field of a struct and in
     # the payloads of an enum, as a value, an optional and an array. The chain `Bk<T>` is the
     # payload of the generic enum `G<T>`, which `lower_enums` reads. Main builds each variant of `P`
     # and each type, and reads them, so that size 0 has no W0011, W0012, W0013 or W0014.
@@ -646,7 +900,7 @@ def alias_chain(k: int) -> str:
     last, top = f"A{t(k)}", f"a{t(k)}"
     return (
         "enum P<A, B> {\n    X(A)\n    Y(B)\n}\n\n" + "\n".join(a) + "\n" + "\n".join(b) + "\n\n"
-        f"class C {{\n    v: {last}\n    o: {last}?\n}}\n\n"
+        f"struct C {{\n    v: {last}\n    o: {last}?\n}}\n\n"
         f"enum E {{\n    V({last})\n    W([{last}])\n}}\n\n"
         f"enum G<T> {{\n    V(B{t(k)}<T>)\n    W\n}}\n\n"
         "fn main() {\n" + "\n".join(lets) + "\n"
@@ -749,18 +1003,19 @@ def struct_writes(k: int) -> str:
 
 
 def never_built(k: int) -> str:
-    """Return a program with `k` classes, `k - 1` aliases over them, `k` enums and a struct."""
-    # The fixed point of `never_built` (`check/enums.rs`) runs over every class, enum and struct,
-    # with the arguments each one gets. The `k` classes are the leaves of a balanced tree of
-    # `k - 1` aliases through the enum `W`, so the root names `k` classes. Each of the `k` enums
-    # holds the root, and so does the one struct. Without the struct, the cost grows with the
-    # product of the enums and the classes (`docs/register.md`, the `check::enums::Buildable` row).
+    """Return a program with `k` structs, `k - 1` aliases over them, `k` enums and a struct."""
+    # The fixed point of `never_built` (`check/enums.rs`) runs over every enum and struct,
+    # with the arguments each one gets. The `k` structs are the leaves of a balanced tree of
+    # `k - 1` aliases through the enum `W`, so the root names `k` structs. Each of the `k` enums
+    # holds the root, and so does the one struct. Without the extra struct, the cost grows with the
+    # product of the enums and the leaf structs (`docs/register.md`, the `check::enums::Buildable`
+    # row).
     # The struct is one more node. It must add no growth of its own. `main` builds both variants
-    # of `W`, each class, each enum and the struct. It reads the field of the struct, so that no
-    # size has a W0012, a W0013 or a W0014. Size 0 has no `W`.
+    # of `W`, each leaf struct, each enum and the struct. It reads the field of the struct, so that
+    # no size has a W0012, a W0013 or a W0014. Size 0 has no `W`.
     if k == 0:
         return "fn main() {}\n"
-    names = [f"C{tag(i)}" for i in range(k)]
+    names = [f"S{tag(i)}" for i in range(k)]
     # The children of each alias, and the aliases in the order they are declared.
     children: dict[str, tuple[str, str]] = {}
     level = names
@@ -779,14 +1034,14 @@ def never_built(k: int) -> str:
             return f"{node}()"
         return f"W.{variant}(x: {down(children[node][edge], edge, variant)})"
 
-    classes = "".join(f"class {name} {{}}\n" for name in names)
+    structs = "".join(f"struct {name} {{}}\n" for name in names)
     aliases = "".join(f"type {a} = W<{x}, {y}>\n" for a, (x, y) in children.items())
     enums = "".join(f"enum E{tag(i)} {{\n    V(x: {root})\n}}\n\n" for i in range(k))
     built = "".join(f"    let _e{tag(i)} = E{tag(i)}.V(x: a)\n" for i in range(k))
     made = "".join(f"    let _c{tag(i)} = {name}()\n" for i, name in enumerate(names))
     return (
         "enum W<A, B> {\n    A(x: A)\n    B(x: B)\n}\n\n"
-        f"{classes}{aliases}\n{enums}struct S {{\n    r: {root}\n}}\n\n"
+        f"{structs}{aliases}\n{enums}struct S {{\n    r: {root}\n}}\n\n"
         f"fn main() {{\n    let a: {root} = {down(root, 0, 'A')}\n"
         f"    let b: {root} = {down(root, 1, 'B')}\n{built}{made}"
         "    let s = S(r: b)\n    let _r = s.r\n}\n"
@@ -820,8 +1075,8 @@ def failed_bounds(k: int) -> str:
     arguments = ", ".join(["i64", *("C<i64>" for _ in range(k))])
     users = "".join(f"type U{tag(i)} = M\n" for i in range(k))
     return (
-        "interface I {}\nclass C<T: I> {}\n"
-        f"class Pack<{params}> {{}}\ntype M = Pack<{arguments}>\n{users}fn main() {{}}\n"
+        "interface I {}\nstruct C<T: I> {}\n"
+        f"struct Pack<{params}> {{}}\ntype M = Pack<{arguments}>\n{users}fn main() {{}}\n"
     )
 
 
@@ -887,10 +1142,11 @@ SHAPES = {
     "mut parameters": (250, mut_parameters),
     "mut returns": (250, mut_returns),
     "mut call width": (1000, mut_call_width),
+    "mut take width": (250, mut_take_width),
+    "mut take pairs": (50, mut_take_pairs),
     "mut self calls": (250, mut_self_calls),
-    # n = 15: 8n steps of two levels each stay under the nesting limit of 256 (E0071). At n = 10 and
-    # n = 12, the few lexer instructions of the base give a step of the token array a ratio of 2.37.
-    "mut self chain": (15, mut_self_chain),
+    # n = 10: 8n steps of three levels each stay under the nesting limit of 256 (E0071).
+    "mut self chain": (10, mut_self_chain),
     "mut exits": (25, mut_exits),
     "owned exits": (25, owned_exits),
     "alias chain": (12, alias_chain),
@@ -918,6 +1174,16 @@ SHAPES = {
     "local array chain": (24, local_array_chain),
     "open lets then closes": (250, open_lets_then_closes),
     "string fills": (50, string_fills),
+    "any mut self": (250, any_mut_self),
+    "safe chain depth": (15, safe_chain_depth),
+    "safe chain writes": (50, safe_chain_writes),
+    "safe chain mut self": (50, safe_chain_mut_self),
+    "many moves": (100, many_moves),
+    # n = 15: 8n nested loops stay under the parser nesting limit of 256 (E0071).
+    "nested loop moves": (15, nested_loop_moves),
+    "mixed index overlap": (25, mixed_index_overlap),
+    "array pop": (100, array_pop),
+    "field move": (100, field_move),
     "string words": (50, string_words),
     # n = 300: each level adds 9 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
     # from depth 282. Every non-zero size marks `sisu.main` `optnone` on the second size check.

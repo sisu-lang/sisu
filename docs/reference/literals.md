@@ -193,7 +193,7 @@ These places give an expected type:
 - the declared type of a `let` or a `const`
 - the place of an [assignment](statements.md#assignment), also with `+=` and the other [compound operators](statements.md#compound-assignment)
 - a parameter of a function or a method, also a built-in method such as `max`
-- a field of a [class constructor](classes.md#constructors), or a value of an enum variant
+- a field of a [struct constructor](structs.md#constructors), or a value of an enum variant
 - the return type, for a `return` value and for the last expression of a function body
 - the element type, for each element of an array literal
 - the type of the value in the left operand of `??`, for the right operand
@@ -348,7 +348,7 @@ fn main() {
 **The type of the expression**
 
 - The value of the expression can have any type except `never`. A `unit` value writes `()`.
-- The text of an array, an object or an enum is in [Text of other types](strings.md#text-of-other-types).
+- The text of an array, a struct or an enum is in [Text of other types](strings.md#text-of-other-types).
 - An optional builds with a warning, because the text can be `None`. [W0015](../diagnostics/W0015.md)
 
 **The shape of the expression**

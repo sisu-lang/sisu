@@ -2,7 +2,7 @@ enum D {
     Q(K)
 }
 
-class K {
+struct K {
     d: D
 }
 

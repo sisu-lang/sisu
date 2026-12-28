@@ -1,0 +1,10 @@
+error[E0021]: cannot push to a temporary value
+  --> E0021-temp-struct-range-push.sisu:14:5
+   |
+14 |     make().xs[0..1][0].push(2)
+   |     ^^^^^^^^^^^^^^^^^^ a range index gives a new value
+   |
+   = help: store `make().xs` in a `let mut` variable first
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0021

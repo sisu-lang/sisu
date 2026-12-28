@@ -1,7 +1,9 @@
 # Generics are monomorphized and checked at the definition
 
 Status: accepted, 2026-10-16. It settles how milestone 8 compiles and checks
-generic code, and the syntax that writes it.
+generic code, and the syntax that writes it. Changed in part by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): class rules are
+removed.
 
 A generic function, class, enum, interface or type alias takes type
 parameters in angle brackets after its name: `fn largest<T: Ord>(xs: [T])`,

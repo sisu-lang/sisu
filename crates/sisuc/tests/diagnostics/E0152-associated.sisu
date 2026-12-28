@@ -3,8 +3,8 @@ interface Source {
     fn next(self) -> Item?
 }
 
-class Counter: Source {
-    mut n: i64
+struct Counter: Source {
+    n: i64
 
     fn next(self) -> i64? {
         None

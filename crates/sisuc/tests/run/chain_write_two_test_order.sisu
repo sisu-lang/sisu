@@ -1,0 +1,69 @@
+// GIVEN boxed optional struct fields and a class holding an optional struct
+// WHEN `main` writes through `?.` whose right side mutates or shares the path
+// THEN each write tests again, skips absent right sides, and copies shared boxes
+struct Node {
+    v: i64
+    next: Node?
+}
+
+struct Boxed {
+    v: i64
+}
+
+struct Holder {
+    p: Boxed?
+}
+
+fn clear(mut n: Node) -> i64 {
+    n.next = None
+    5
+}
+
+fn keep(mut t: Node, n: Node) -> i64 {
+    t = n
+    5
+}
+
+fn boom() -> i64 {
+    print("boom")
+    5
+}
+
+fn main() {
+    let mut n = Node(v: 1, next: Node(v: 2, next: None))
+    n.next?.v = clear(mut n)
+    print(n.next == None)             // true
+
+    let mut none_node: Node? = None
+    none_node?.v = boom()
+    print(none_node == None)          // true
+
+    let mut n2 = Node(v: 1, next: Node(v: 2, next: None))
+    let mut t = Node(v: 0, next: None)
+    n2.next?.v = keep(mut t, n2)
+    print(t.next?.v ?? 0)             // 2
+    print(n2.next?.v ?? 0)            // 5
+
+    let a = Node(v: 1, next: Node(v: 2, next: None))
+    let mut b = a
+    b.next?.v = 9
+    print(a.next?.v ?? 0)             // 2
+    print(b.next?.v ?? 0)             // 9
+
+    let a2 = Node(v: 1, next: Node(v: 2, next: Node(v: 3, next: None)))
+    let mut b2 = a2
+    b2.next?.next?.v = 9
+    print(a2.next?.next?.v ?? 0)      // 3
+    print(b2.next?.next?.v ?? 0)      // 9
+
+    let mut c = Holder(p: Boxed(v: 1))
+    c.p?.v = {
+        c.p = None
+        1
+    }
+    print(c.p == None)                // true
+
+    let mut oc: Holder? = Holder(p: Boxed(v: 1))
+    oc?.p?.v = 20
+    print(oc?.p?.v ?? 0)              // 20
+}

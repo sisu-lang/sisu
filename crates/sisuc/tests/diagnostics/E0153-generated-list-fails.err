@@ -1,15 +1,15 @@
 error[E0152]: `Flag` does not meet `Eq`
- --> E0153-generated-list-fails.sisu:3:12
+ --> E0153-generated-list-fails.sisu:6:12
   |
-3 | enum Flag: Eq, Eq {
-  |            ^^ `Flag` gets no generated `Eq`, since `Node` has none
+6 | enum Flag: Eq, Eq {
+  |            ^^ `Flag` gets no generated `Eq`, since `any Display` has none
   |
   = help: fn eq(self, other: Self) -> bool
 
 error[E0153]: `Flag` conforms to `Eq` twice
- --> E0153-generated-list-fails.sisu:3:16
+ --> E0153-generated-list-fails.sisu:6:16
   |
-3 | enum Flag: Eq, Eq {
+6 | enum Flag: Eq, Eq {
   |            --  ^^
   |            |
   |            first conformance here

@@ -2,8 +2,8 @@
 //       returns, branches, and matches
 // WHEN `sisu check` runs on the file
 // THEN disagreeing uses report E0032 at lines 15, 128, 137, and 149 with labels on the earlier uses
-class Holder {
-    mut items: [char]
+struct Holder {
+    items: [char]
 }
 
 fn take(p: [char]) -> i64 { p.len() }
@@ -105,7 +105,7 @@ fn constructor() {
 
 fn field_write() {
     let incoming = []
-    let holder = Holder(items: ['a'])
+    let mut holder = Holder(items: ['a'])
     holder.items = incoming
     print(holder.items.len())
 }

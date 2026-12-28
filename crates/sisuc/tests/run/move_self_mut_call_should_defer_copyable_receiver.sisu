@@ -1,0 +1,45 @@
+// GIVEN copyable and move-only structs with `move self` methods that also take a `mut` argument
+// WHEN arguments mutate the receiver or index local
+// THEN receiver index operands run at their position, and receiver reads run after all arguments
+
+struct S {
+    n: i64
+    fn done(move self, mut out: i64, x: i64) -> i64 {
+        out = 3
+        self.n + x + out
+    }
+    fn done_plain(move self, x: i64) -> i64 {
+        self.n + x + 3
+    }
+}
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn close_with(move self, mut out: i64, n: i64) -> i64 {
+        out = n
+        self.name.len() + out
+    }
+}
+
+fn idx() -> i64 { print("idx"); 0 } // idx
+
+fn main() {
+    let mut out = 0
+    let mut s1 = S(n: 1)
+    print(s1.done_plain({ s1.n = 100; 5 })) // 108
+
+    let mut s2 = S(n: 1)
+    print(s2.done(mut out, { s2.n = 100; 5 })) // 108
+
+    let mut xs = [S(n: 1), S(n: 90)]
+    print(xs[idx()].done(mut out, { xs[0].n = 100; 5 })) // 108
+
+    let mut ys = [S(n: 1), S(n: 90)]
+    let mut i = 0
+    print(ys[i].done(mut out, { i = 1; ys[0].n = 100; 5 })) // 108
+
+    let f = File(name: "abc")
+    print(f.close_with(mut out, f.size())) // 6
+    print(out) // 3
+}

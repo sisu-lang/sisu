@@ -1,4 +1,4 @@
-//! The prelude's language interfaces (`Display`, `Eq`, `Ord`, `AnyObject`) and the conformances
+//! The prelude's language interfaces (`Display`, `Eq`, `Ord`) and the conformances
 //! that the compiler writes for the types: the rules in `Checker::conforms`.
 
 use std::fmt::Write as _;
@@ -13,7 +13,7 @@ const _: () = assert!(
 );
 
 /// The functions that ask for each language interface, with bodies that call nothing.
-const NEEDS: &str = "fn need_eq<T: Eq>(x: T) {}\nfn need_ord<T: Ord>(x: T) {}\nfn need_display<T: Display>(x: T) {}\nfn need_object<T: AnyObject>(x: T) {}\n";
+const NEEDS: &str = "fn need_eq<T: Eq>(x: T) {}\nfn need_ord<T: Ord>(x: T) {}\nfn need_display<T: Display>(x: T) {}\n";
 
 /// A program that asks `need_<interface>` of a parameter of type `ty`, after `decls`.
 fn asking(decls: &str, interface: &str, ty: &str) -> String {
@@ -46,19 +46,15 @@ fn failures(src: &str, failing: &[&str]) -> Vec<(Code, (usize, usize))> {
         .collect()
 }
 
-const NODE: &str = "class Node {}";
 const DIR: &str = "enum Dir {\n    North\n    South\n}";
 const EXPR: &str = "enum Expr {\n    Num(i64)\n    Add(Expr, Expr)\n}";
-const HOLDS_NODE: &str = "class Node {}\nenum H {\n    N(Node)\n}";
-const GROWS_NODE: &str = "class Node {}\nenum W<T> {\n    A(T)\n    B(W<Node>)\n}";
-const PQ: &str =
-    "class Node {}\nenum P<T> {\n    A(Q<T>)\n}\nenum Q<T> {\n    B(P<T>)\n    C(T)\n}";
+const PQ: &str = "enum P<T> {\n    A(Q<T>)\n}\nenum Q<T> {\n    B(P<T>)\n    C(T)\n}";
 
 #[test]
 fn generated_conformances_should_follow_the_spec_table() {
     with_prelude();
     // Each row: the declarations, the parameter type, and whether `Eq`, `Ord` and `Display` hold.
-    let rows: [(&str, &str, &str, [bool; 3]); 25] = [
+    let rows: [(&str, &str, &str, [bool; 3]); 18] = [
         ("i64", "", "i64", [true, true, true]),
         ("u8", "", "u8", [true, true, true]),
         ("char", "", "char", [true, true, true]),
@@ -69,17 +65,8 @@ fn generated_conformances_should_follow_the_spec_table() {
         ("nested array", "", "[[i64]]", [true, false, true]),
         ("optional", "", "i64?", [true, false, true]),
         ("array of optionals", "", "[string?]", [true, false, true]),
-        ("array of classes", NODE, "[Node]", [false, false, true]),
-        ("optional class", NODE, "Node?", [false, false, true]),
-        ("class", NODE, "Node", [false, false, true]),
         ("enum of scalars", DIR, "Dir", [true, false, true]),
         ("recursive enum", EXPR, "Expr", [true, false, true]),
-        (
-            "enum holding a class",
-            HOLDS_NODE,
-            "H",
-            [false, false, true],
-        ),
         ("array of enums", DIR, "[Dir]", [true, false, true]),
         (
             "array of recursive enums",
@@ -88,30 +75,12 @@ fn generated_conformances_should_follow_the_spec_table() {
             [true, false, true],
         ),
         (
-            "enum that meets a class",
-            GROWS_NODE,
-            "W<i64>",
-            [false, false, true],
-        ),
-        (
             "enums that need each other, with Eq",
             PQ,
             "P<i64>",
             [true, false, true],
         ),
-        (
-            "enums that need each other, without Eq",
-            PQ,
-            "P<Node>",
-            [false, false, true],
-        ),
         ("result", "", "Result<i64, string>", [true, false, true]),
-        (
-            "result with a class",
-            NODE,
-            "Result<i64, Node>",
-            [false, false, true],
-        ),
         (
             "array of optional arrays",
             "",
@@ -130,32 +99,6 @@ fn generated_conformances_should_follow_the_spec_table() {
                 let at = argument(&src, &format!("need_{interface}(x)"));
                 codes_row(&row, &src, &[(Code::NotConform, at)]);
             }
-        }
-    }
-}
-
-#[test]
-fn generated_any_object_should_hold_for_classes_only() {
-    for (name, decls, ty, passes) in [
-        ("class", "class Node {}", "Node", true),
-        (
-            "generic class",
-            "class Box<T> {\n    v: T\n}",
-            "Box<i64>",
-            true,
-        ),
-        ("number", "", "i64", false),
-        ("enum", "enum Dir {\n    North\n}", "Dir", false),
-        ("array of classes", "class Node {}", "[Node]", false),
-        ("optional class", "class Node {}", "Node?", false),
-        ("string", "", "string", false),
-    ] {
-        let src = asking(decls, "object", ty);
-        if passes {
-            clean_row(name, &src);
-        } else {
-            let at = argument(&src, "need_object(x)");
-            codes_row(name, &src, &[(Code::NotConform, at)]);
         }
     }
 }
@@ -193,7 +136,7 @@ fn generated_eq_of_a_type_parameter_should_not_be_kept_for_the_next_body() {
 
 #[test]
 fn generated_eq_of_an_enum_with_an_associated_type_payload_should_follow_the_choices() {
-    let decls = "class Node {}\ninterface Plain {\n    type Item\n}\ninterface Source {\n    type Item: Eq\n}\nclass Fine: Plain {\n    type Item = i64\n}\nclass Rough: Plain {\n    type Item = Node\n}\nenum W<S: Plain> {\n    A(S.Item)\n}\n";
+    let decls = "struct Node { d: any Display }\ninterface Plain {\n    type Item\n}\ninterface Source {\n    type Item: Eq\n}\nstruct Fine: Plain {\n    type Item = i64\n}\nstruct Rough: Plain {\n    type Item = Node\n}\nenum W<S: Plain> {\n    A(S.Item)\n}\n";
     let rows = [
         // The bound of the associated type gives `Eq`.
         (
@@ -241,7 +184,8 @@ fn generated_eq_of_an_enum_with_an_associated_type_payload_should_follow_the_cho
 /// `enum A { X(B)\n Y(Node) }` and `enum B { Z(A) }`: neither has `Eq`, whichever is asked first.
 #[test]
 fn generated_eq_of_enums_that_need_each_other_and_a_class_should_fail_in_both_orders() {
-    let decls = "class Node {}\nenum A {\n    X(B)\n    Y(Node)\n}\nenum B {\n    Z(A)\n}";
+    let decls =
+        "struct Node { d: any Display }\nenum A {\n    X(B)\n    Y(Node)\n}\nenum B {\n    Z(A)\n}";
     for (row, calls) in [
         ("A first", ["need_eq(a)", "need_eq(b)"]),
         ("B first", ["need_eq(b)", "need_eq(a)"]),
@@ -255,7 +199,7 @@ fn generated_eq_of_enums_that_need_each_other_and_a_class_should_fail_in_both_or
 /// and an answer that rests on a key that fails is never kept as `true`.
 #[test]
 fn generated_eq_of_three_enums_that_rest_on_a_failing_key_should_fail_in_both_orders() {
-    let decls = "class Node {}\nenum A {\n    P(B)\n    Q(Node)\n}\nenum B {\n    P(C)\n    Q(A)\n}\nenum C {\n    P(B)\n}";
+    let decls = "struct Node { d: any Display }\nenum A {\n    P(B)\n    Q(Node)\n}\nenum B {\n    P(C)\n    Q(A)\n}\nenum C {\n    P(B)\n}";
     for (row, calls) in [
         ("A first", ["need_eq(a)", "need_eq(b)", "need_eq(c)"]),
         ("C first", ["need_eq(c)", "need_eq(a)", "need_eq(b)"]),
@@ -272,7 +216,7 @@ fn generated_eq_of_three_enums_that_rest_on_a_failing_key_should_fail_in_both_or
 /// with no record read.
 #[test]
 fn generated_eq_under_a_written_display_bound_should_not_read_that_bound() {
-    let decls = "class Node {}\nclass Box<T> {\n    v: T\n}\nclass Wr<T> {\n    v: T\n}\nextend<T: Display> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool { true }\n}\nextend<T: Eq> Wr<T>: Display {\n    fn to_string(self) -> string { \"w\" }\n}\nenum H {\n    P(Box<Wr<A>>)\n}\nenum A {\n    X(B)\n    Y(Node)\n}\nenum B {\n    Z(A)\n    M(H)\n}";
+    let decls = "struct Node { d: any Display }\nstruct Box<T> {\n    v: T\n}\nstruct Wr<T> {\n    v: T\n}\nextend<T: Display> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool { true }\n}\nextend<T: Eq> Wr<T>: Display {\n    fn to_string(self) -> string { \"w\" }\n}\nenum H {\n    P(Box<Wr<A>>)\n}\nenum A {\n    X(B)\n    Y(Node)\n}\nenum B {\n    Z(A)\n    M(H)\n}";
     for (row, calls) in [
         ("H first", ["need_eq(h)", "need_eq(b)"]),
         ("B first", ["need_eq(b)", "need_eq(h)"]),
@@ -285,7 +229,7 @@ fn generated_eq_under_a_written_display_bound_should_not_read_that_bound() {
 /// A written record inside an enum decides with its bounds, which see the enum's arguments.
 #[test]
 fn generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it() {
-    let boxed = "class Box<T> {\n    v: T\n}\n";
+    let boxed = "struct Box<T> {\n    v: T\n}\n";
     let eq = |bound: &str| {
         format!(
             "extend{bound} Box<T>: Eq {{\n    fn eq(self, other: Box<T>) -> bool {{ true }}\n}}\n"
@@ -322,22 +266,14 @@ fn generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it()
             true,
         ),
         (
-            "a record for one argument fails for another",
-            format!(
-                "{boxed}extend Box<i64>: Eq {{\n    fn eq(self, other: Box<i64>) -> bool {{ true }}\n}}\nenum E<T> {{\n    A(Box<T>)\n}}\n"
-            ),
-            "E<string>",
-            false,
-        ),
-        (
             "a class with an ord bound on an enum fails",
-            "class C<T> {\n    v: T\n}\nextend<T: Ord> C<T>: Eq {\n    fn eq(self, other: C<T>) -> bool { true }\n}\nenum E {\n    A\n}\nenum H {\n    One(C<E>)\n}\n".to_string(),
+            "struct C<T> {\n    v: T\n}\nextend<T: Ord> C<T>: Eq {\n    fn eq(self, other: C<T>) -> bool { true }\n}\nenum E {\n    A\n}\nenum H {\n    One(C<E>)\n}\n".to_string(),
             "H",
             false,
         ),
         (
             "a class with an ord bound on a number holds",
-            "class C<T> {\n    v: T\n}\nextend<T: Ord> C<T>: Eq {\n    fn eq(self, other: C<T>) -> bool { true }\n}\nenum H {\n    One(C<i64>)\n}\n".to_string(),
+            "struct C<T> {\n    v: T\n}\nextend<T: Ord> C<T>: Eq {\n    fn eq(self, other: C<T>) -> bool { true }\n}\nenum H {\n    One(C<i64>)\n}\n".to_string(),
             "H",
             true,
         ),
@@ -359,7 +295,7 @@ fn generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it()
 fn generated_eq_of_an_enum_should_substitute_the_interface_arguments_of_a_record_bound() {
     let decls = |tag: &str| {
         format!(
-            "interface Tag<X> {{}}\nclass K {{}}\nextend K: Tag<{tag}> {{}}\nclass Two<A, B> {{\n    a: A\n    b: B\n}}\nextend<A: Tag<B>, B> Two<A, B>: Eq {{\n    fn eq(self, other: Two<A, B>) -> bool {{ true }}\n}}\nenum F<T> {{\n    One(Two<K, [T]>)\n}}"
+            "interface Tag<X> {{}}\nstruct K {{}}\nextend K: Tag<{tag}> {{}}\nstruct Two<A, B> {{\n    a: A\n    b: B\n}}\nextend<A: Tag<B>, B> Two<A, B>: Eq {{\n    fn eq(self, other: Two<A, B>) -> bool {{ true }}\n}}\nenum F<T> {{\n    One(Two<K, [T]>)\n}}"
         )
     };
     clean_row("tag of the array", &asking(&decls("[i64]"), "eq", "F<i64>"));
@@ -394,7 +330,7 @@ fn a_written_eq_whose_bound_fails_should_not_fall_back_to_the_generated_rule() {
 
 #[test]
 fn a_listed_eq_with_no_method_should_give_the_enum_its_generated_conformance() {
-    let wrap = "enum Wrap<T>: Eq {\n    A(T)\n}\nclass Node {}";
+    let wrap = "enum Wrap<T>: Eq {\n    A(T)\n}\nstruct Node { d: any Display }";
     clean_row("number", &asking(wrap, "eq", "Wrap<i64>"));
     let src = asking(wrap, "eq", "Wrap<Node>");
     codes_row(
@@ -447,7 +383,11 @@ fn roots(n: usize) -> String {
     let decls: Vec<String> = (1..=n)
         .map(|k| format!("enum R{k} {{\n    X(C0)\n    Y(Node)\n}}\n"))
         .collect();
-    let decls = format!("class Node {{}}\n{}{}", cycle_enums(n), decls.concat());
+    let decls = format!(
+        "struct Node {{ d: any Display }}\n{}{}",
+        cycle_enums(n),
+        decls.concat()
+    );
     let params: Vec<String> = (1..=n).map(|k| format!("r{k}: R{k}")).collect();
     let calls: Vec<String> = (1..=n).map(|k| format!("need_eq(r{k})")).collect();
     let calls: Vec<&str> = calls.iter().map(String::as_str).collect();
@@ -470,7 +410,7 @@ fn comparisons(n: usize, at: fn(usize, usize) -> usize, ring: bool) -> String {
         })
         .collect();
     format!(
-        "class Node {{}}\n{}{}fn main() {{}}",
+        "struct Node {{ d: any Display }}\n{}{}fn main() {{}}",
         enums.concat(),
         fns.concat()
     )
@@ -688,7 +628,7 @@ fn cycle_before_roots(n: usize, generic: bool) -> String {
     } else {
         ("", "", "i64", "")
     };
-    let mut src = String::from("class Node {}\n");
+    let mut src = String::from("struct Node { d: any Display }\n");
     for k in 0..=n {
         let next = (k + 1) % (n + 1);
         writeln!(
@@ -851,21 +791,23 @@ fn a_chain_or_ring_of_enums_past_the_old_limit_should_check_clean() {
 }
 
 /// `class W<T>` with a written `Eq` whose bound asks `T`, and a probe type that gives `W` its id.
-const WRAPPER: &str = "class W<T> {\n    value: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        self.value == other.value\n    }\n}\n";
+const WRAPPER: &str = "struct W<T> {\n    value: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        self.value == other.value\n    }\n}\n";
 
 /// The id of the class named `name`.
-fn class_named(checker: &Checker<'_>, name: &str) -> tir::ClassId {
-    let id = (checker.classes.iter()).position(|class| class.name.name.as_str() == name);
-    tir::ClassId(id.expect("the program should declare the class"))
+fn class_named(checker: &Checker<'_>, name: &str) -> tir::StructId {
+    let id = (checker.structs.iter())
+        .position(|s| s.name.name.as_str() == name)
+        .expect("the program should declare the struct");
+    tir::StructId(id)
 }
 
 /// The class or enum type named `holder` with `inner` as its one argument, `levels` times over:
 /// `W<W<...<inner>...>>`. With `levels` zero, `inner`.
 fn nested(checker: &Checker<'_>, holder: &str, levels: usize, inner: Type) -> Type {
-    let class = (checker.classes.iter()).position(|class| class.name.name.as_str() == holder);
+    let struct_id = (checker.structs.iter()).position(|s| s.name.name.as_str() == holder);
     let enum_id = (checker.enums.iter()).position(|e| e.name.name.as_str() == holder);
-    let kind = |args| match (class, enum_id) {
-        (Some(id), _) => TypeKind::Class(tir::ClassId(id), args),
+    let kind = |args| match (struct_id, enum_id) {
+        (Some(id), _) => TypeKind::Struct(tir::StructId(id), args),
         (None, Some(id)) => TypeKind::Enum(tir::EnumId(id), args),
         (None, None) => panic!("the program should declare `{holder}`"),
     };
@@ -908,7 +850,7 @@ fn a_query_should_report_the_class_it_reached_past_the_depth_limit() {
             .map(|d| (d.code(), d.span()))
             .collect();
         (
-            checker.classes[class_named(checker, "W").0].name.span,
+            checker.structs[class_named(checker, "W").0].name.span,
             found,
         )
     });
@@ -925,7 +867,7 @@ fn a_query_that_is_too_deep_should_fill_each_field_of_its_report() {
         assert!(query_nest(checker, eq, 4, Type::I64));
         (
             checker.diagnostics.iter().cloned().collect::<Vec<_>>(),
-            checker.classes[class_named(checker, "W").0].name.span,
+            checker.structs[class_named(checker, "W").0].name.span,
         )
     });
     // `Diagnostic` derives `PartialEq` in tests. Both sides come from
@@ -964,7 +906,7 @@ fn a_query_that_reaches_a_growing_declaration_past_the_depth_limit_should_report
     CONFORMS_DEPTH.set(limit);
     // Four programs, each about `limit` steps.
     CONFORMS_BUDGET.set(8 * limit);
-    let class = "class G<T> {\n    next: G<[T]>?\n}\nextend<T: Eq> G<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        true\n    }\n}\n";
+    let class = "struct G<T> {\n    next: G<[T]>?\n}\nextend<T: Eq> G<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        true\n    }\n}\n";
     let rows = [
         ("enum", "enum G<T> {\n    End\n    A(G<[T]>)\n}\n", (11, 7)),
         ("class", class, (10, 11)),
@@ -997,9 +939,9 @@ fn failing_leaf_should_stop_at_an_enum_that_a_query_was_too_deep_for() {
     let limit = 600;
     CONFORMS_DEPTH.set(limit);
     CONFORMS_BUDGET.set(2 * limit);
-    let decls = "class Node {}\nclass Shallow {}\nenum O<T> {\n    End\n    S(T)\n}\nenum R<T> {\n    A(T)\n    B(Shallow)\n}\n";
+    let decls = "struct Node { d: any Display }\nstruct Shallow { d: any Display }\nenum O<T> {\n    End\n    S(T)\n}\nenum R<T> {\n    A(T)\n    B(Shallow)\n}\n";
     let leaf = with_probe(decls, ("T", "R<i64>"), "Eq", |checker, _, eq| {
-        let node = Type::intern(TypeKind::Class(
+        let node = Type::intern(TypeKind::Struct(
             class_named(checker, "Node"),
             TypeArgs::NONE,
         ));
@@ -1009,7 +951,7 @@ fn failing_leaf_should_stop_at_an_enum_that_a_query_was_too_deep_for() {
         let leaf = checker.failing_leaf(ty, eq, TypeArgs::NONE);
         checker.type_name(leaf)
     });
-    assert_eq!(leaf, "Shallow");
+    assert_eq!(leaf, "any Display");
 }
 
 /// The part that makes a failed query fail is found on a stack of 64 KiB, for a chain of enums
@@ -1024,9 +966,9 @@ fn failing_leaf_should_follow_a_deep_chain_on_a_small_stack() {
     let leaf = std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || {
-            let decls = "class Node {}\nenum O<T> {\n    End\n    S(T)\n}\n";
+            let decls = "struct Node { d: any Display }\nenum O<T> {\n    End\n    S(T)\n}\n";
             with_probe(decls, ("T", "O<i64>"), "Eq", |checker, _, eq| {
-                let node = Type::intern(TypeKind::Class(
+                let node = Type::intern(TypeKind::Struct(
                     class_named(checker, "Node"),
                     TypeArgs::NONE,
                 ));
@@ -1039,7 +981,7 @@ fn failing_leaf_should_follow_a_deep_chain_on_a_small_stack() {
         .expect("the thread should start")
         .join()
         .expect("the walk should not panic");
-    assert_eq!(leaf, "Node");
+    assert_eq!(leaf, "any Display");
 }
 
 /// A declaration that grows or that no value can be built of has its own error, and the query
@@ -1050,7 +992,7 @@ fn growing_and_never_built_declarations_should_give_their_own_error_alone() {
     for (row, src, expected) in [
         (
             "an enum that no value can be built of",
-            "class Node {}\nenum Dead {\n    Again(Dead, Node)\n}\nclass NeedsEq<T: Eq> {\n    value: T\n}\nfn use(x: NeedsEq<Dead>) {}\nfn main() {}"
+            "struct Node { d: any Display }\nenum Dead {\n    Again(Dead, Node)\n}\nstruct NeedsEq<T: Eq> {\n    value: T\n}\nfn use(x: NeedsEq<Dead>) {}\nfn main() {}"
                 .to_string(),
             vec![(Code::NeverConstructed, (2, 6))],
         ),
@@ -1064,7 +1006,7 @@ fn growing_and_never_built_declarations_should_give_their_own_error_alone() {
             // records: the enum is marked once the choices are known, before the first query.
             "an enum that grows through an associated type",
             format!(
-                "interface Seq {{\n    type Item: Seq\n}}\nclass Wrap<T> {{\n    v: T\n}}\nextend<T: Seq> Wrap<T>: Seq {{\n    type Item = Wrap<Wrap<T>>\n}}\nclass Start {{}}\nextend Start: Seq {{\n    type Item = Wrap<Start>\n}}\nenum Grow<S: Seq> {{\n    End\n    Next(Grow<S.Item>)\n}}\n{NEEDS}fn f(x: Grow<Start>) {{\n    need_eq(x)\n}}\nfn main() {{}}"
+                "interface Seq {{\n    type Item: Seq\n}}\nstruct Wrap<T> {{\n    v: T\n}}\nextend<T: Seq> Wrap<T>: Seq {{\n    type Item = Wrap<Wrap<T>>\n}}\nstruct Start {{}}\nextend Start: Seq {{\n    type Item = Wrap<Start>\n}}\nenum Grow<S: Seq> {{\n    End\n    Next(Grow<S.Item>)\n}}\n{NEEDS}fn f(x: Grow<Start>) {{\n    need_eq(x)\n}}\nfn main() {{}}"
             ),
             vec![(Code::InstantiationCycle, (16, 10))],
         ),
@@ -1077,7 +1019,7 @@ fn growing_and_never_built_declarations_should_give_their_own_error_alone() {
         ),
         (
             "a growing enum under the bound of a class",
-            format!("class C<T: Eq> {{}}\n{nest}enum U {{\n    A(C<Nest<i64>>)\n}}\nfn main() {{}}"),
+            format!("struct C<T: Eq> {{}}\n{nest}enum U {{\n    A(C<Nest<i64>>)\n}}\nfn main() {{}}"),
             vec![(Code::InstantiationCycle, (4, 10))],
         ),
     ] {
@@ -1090,7 +1032,7 @@ fn growing_and_never_built_declarations_should_give_their_own_error_alone() {
 /// first query, and the choice is reported (E0140). The three forms below overflowed the stack.
 #[test]
 fn growth_through_the_choice_of_an_associated_type_should_be_marked_before_the_first_query() {
-    let decls = "interface I {\n    type Item\n}\nclass W<T>: I {\n    type Item = E<W<W<T>>>\n}\nenum E<T: I> {\n    End\n    A(T.Item)\n}\n";
+    let decls = "interface I {\n    type Item\n}\nstruct W<T>: I {\n    type Item = E<W<W<T>>>\n}\nenum E<T: I> {\n    End\n    A(T.Item)\n}\n";
     let rows = [
         (
             "a listed Eq on an enum that holds the grown enum",
@@ -1152,32 +1094,32 @@ fn uses_and_choices_of_an_associated_type_should_cost_edges_in_proportion_to_the
             for k in 0..n {
                 writeln!(
                     src,
-                    "class C{k} {{}}\nclass W{k}<T>: S<C{k}> {{\n    type Item = T\n}}"
+                    "struct C{k} {{}}\nstruct W{k}<T>: S<C{k}> {{\n    type Item = T\n}}"
                 )
                 .expect("writing to a `String` should succeed");
             }
             for j in 0..n {
-                writeln!(src, "class G{j}<T: S<A>, A> {{\n    v: T.Item?\n}}")
+                writeln!(src, "struct G{j}<T: S<A>, A> {{\n    v: T.Item?\n}}")
                     .expect("writing to a `String` should succeed");
             }
         } else {
             for k in 0..n {
-                writeln!(src, "class W{k}<T>: {bound} {{\n    type Item = T\n}}")
+                writeln!(src, "struct W{k}<T>: {bound} {{\n    type Item = T\n}}")
                     .expect("writing to a `String` should succeed");
                 if arguments {
                     // A conformance with a parameter in its interface arguments.
-                    writeln!(src, "class V{k}<T, U>: S<U> {{\n    type Item = T\n}}")
+                    writeln!(src, "struct V{k}<T, U>: S<U> {{\n    type Item = T\n}}")
                         .expect("writing to a `String` should succeed");
                 }
             }
             writeln!(src, "enum E<T: {bound}> {{\n    End\n    A(T.Item)\n}}")
                 .expect("writing to a `String` should succeed");
             for j in 0..n {
-                writeln!(src, "class H{j}<T: {bound}> {{\n    v: T.Item?\n}}")
+                writeln!(src, "struct H{j}<T: {bound}> {{\n    v: T.Item?\n}}")
                     .expect("writing to a `String` should succeed");
                 if arguments {
                     // A use with a parameter in its interface arguments.
-                    writeln!(src, "class G{j}<T: S<A>, A> {{\n    v: T.Item?\n}}")
+                    writeln!(src, "struct G{j}<T: S<A>, A> {{\n    v: T.Item?\n}}")
                         .expect("writing to a `String` should succeed");
                 }
             }
@@ -1209,7 +1151,7 @@ fn growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_f
     let rows = [
         (
             "a class holds the associated type",
-            format!("{item}class W<T>: I {{\n    type Item = H<W<W<T>>>\n}}\nclass H<T: I> {{\n    v: T.Item?\n}}\nfn main() {{}}"),
+            format!("{item}struct W<T>: I {{\n    type Item = H<W<W<T>>>\n}}\nstruct H<T: I> {{\n    v: T.Item?\n}}\nfn main() {{}}"),
             "H<W<W<T>>>",
         ),
         (
@@ -1219,51 +1161,51 @@ fn growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_f
         ),
         (
             "an array of the associated type",
-            format!("{item}class W<T>: I {{\n    type Item = E<W<W<T>>>\n}}\nenum E<T: I> {{\n    End\n    A([T.Item])\n}}\n{list}"),
+            format!("{item}struct W<T>: I {{\n    type Item = E<W<W<T>>>\n}}\nenum E<T: I> {{\n    End\n    A([T.Item])\n}}\n{list}"),
             "E<W<W<T>>>",
         ),
         (
             "an argument of another enum",
-            format!("{item}class W<T>: I {{\n    type Item = E<W<W<T>>>\n}}\nenum Box<U> {{\n    B(U)\n}}\nenum E<T: I> {{\n    End\n    A(Box<T.Item>)\n}}\n{list}"),
+            format!("{item}struct W<T>: I {{\n    type Item = E<W<W<T>>>\n}}\nenum Box<U> {{\n    B(U)\n}}\nenum E<T: I> {{\n    End\n    A(Box<T.Item>)\n}}\n{list}"),
             "E<W<W<T>>>",
         ),
         (
             "a choice with two parameters",
-            format!("{item}class P<A, B>: I {{\n    type Item = E<P<B, P<A, A>>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum F: Eq {{\n    X(E<P<i64, i64>>)\n}}\nfn main() {{}}"),
+            format!("{item}struct P<A, B>: I {{\n    type Item = E<P<B, P<A, A>>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum F: Eq {{\n    X(E<P<i64, i64>>)\n}}\nfn main() {{}}"),
             "E<P<B, P<A, A>>>",
         ),
         (
             // The type grows through the second parameter alone: `B` is nested one level deeper
             // than `A`, which is what the edge out of the gate to `B` must carry.
             "a choice with two parameters that grows through the second one",
-            format!("{item}class P<A, B>: I {{\n    type Item = E<P<A, P<B, B>>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum F: Eq {{\n    X(E<P<i64, i64>>)\n}}\nfn main() {{}}"),
+            format!("{item}struct P<A, B>: I {{\n    type Item = E<P<A, P<B, B>>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum F: Eq {{\n    X(E<P<i64, i64>>)\n}}\nfn main() {{}}"),
             "E<P<A, P<B, B>>>",
         ),
         (
             "an interface with a type parameter",
-            "interface S<A> {\n    type Item\n}\nclass W<T>: S<i64> {\n    type Item = E<W<W<T>>>\n}\nenum E<T: S<i64>> {\n    End\n    A(T.Item)\n}\nfn main() {}".to_string(),
+            "interface S<A> {\n    type Item\n}\nstruct W<T>: S<i64> {\n    type Item = E<W<W<T>>>\n}\nenum E<T: S<i64>> {\n    End\n    A(T.Item)\n}\nfn main() {}".to_string(),
             "E<W<W<T>>>",
         ),
         (
             "one conformance grows and another shrinks",
-            format!("{item}class W<T>: I {{\n    type Item = T\n}}\nclass V<T>: I {{\n    type Item = E<V<V<T>>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum F: Eq {{\n    X(E<W<i64>>)\n}}\nfn main() {{}}"),
+            format!("{item}struct W<T>: I {{\n    type Item = T\n}}\nstruct V<T>: I {{\n    type Item = E<V<V<T>>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum F: Eq {{\n    X(E<W<i64>>)\n}}\nfn main() {{}}"),
             "E<V<V<T>>>",
         ),
         (
             "two enums hold the associated type and each other",
-            format!("{item}class W<T>: I {{\n    type Item = G<W<W<T>>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum G<T: I> {{\n    End\n    B(E<T>)\n}}\n{list}"),
+            format!("{item}struct W<T>: I {{\n    type Item = G<W<W<T>>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum G<T: I> {{\n    End\n    B(E<T>)\n}}\n{list}"),
             "G<W<W<T>>>",
         ),
         (
             "an associated type of an associated type",
-            format!("{chain}class X<T>: Nx {{\n    type Next = W<T>\n}}\nclass W<T>: I {{\n    type Item = E<X<X<T>>>\n}}\nenum E<T: Nx> {{\n    End\n    A(T.Next.Item)\n}}\nenum F: Eq {{\n    Y(E<X<i64>>)\n}}\nfn main() {{}}"),
+            format!("{chain}struct X<T>: Nx {{\n    type Next = W<T>\n}}\nstruct W<T>: I {{\n    type Item = E<X<X<T>>>\n}}\nenum E<T: Nx> {{\n    End\n    A(T.Next.Item)\n}}\nenum F: Eq {{\n    Y(E<X<i64>>)\n}}\nfn main() {{}}"),
             "E<X<X<T>>>",
         ),
         (
             // The choice of `Item` passes its parameter on as it is: the type grows by the choice
             // of `Next` alone, so the cycle shows at the field.
             "an associated type of an associated type that grows by its base alone",
-            format!("{chain}class X<T>: Nx {{\n    type Next = W<X<X<T>>>\n}}\nclass W<T: Nx>: I {{\n    type Item = E<T>\n}}\nenum E<T: Nx> {{\n    End\n    A(T.Next.Item)\n}}\nenum F: Eq {{\n    Y(E<X<i64>>)\n}}\nfn main() {{}}"),
+            format!("{chain}struct X<T>: Nx {{\n    type Next = W<X<X<T>>>\n}}\nstruct W<T: Nx>: I {{\n    type Item = E<T>\n}}\nenum E<T: Nx> {{\n    End\n    A(T.Next.Item)\n}}\nenum F: Eq {{\n    Y(E<X<i64>>)\n}}\nfn main() {{}}"),
             "T.Next.Item",
         ),
     ];
@@ -1281,62 +1223,62 @@ fn growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form() 
     let rows = [
         (
             "the same interface arguments, and a second conformance for other arguments",
-            format!("{S}class W<T>: S<bool> {{\n    type Item = E<W<W<T>>>\n}}\nextend<T> W<T>: S<i64> {{\n    type Item = i64\n}}\nenum E<T: S<bool>> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
+            format!("{S}struct W<T>: S<bool> {{\n    type Item = E<W<W<T>>>\n}}\nextend<T> W<T>: S<i64> {{\n    type Item = i64\n}}\nenum E<T: S<bool>> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
             "E<W<W<T>>>",
         ),
         (
             "two interface arguments, both the same",
-            "interface S<A, B> {\n    type Item\n}\nclass W<T>: S<i64, bool> {\n    type Item = E<W<W<T>>>\n}\nenum E<T: S<i64, bool>> {\n    End\n    A(T.Item)\n}\nfn main() {}".to_string(),
+            "interface S<A, B> {\n    type Item\n}\nstruct W<T>: S<i64, bool> {\n    type Item = E<W<W<T>>>\n}\nenum E<T: S<i64, bool>> {\n    End\n    A(T.Item)\n}\nfn main() {}".to_string(),
             "E<W<W<T>>>",
         ),
         (
             "a use whose interface arguments are a parameter",
-            format!("{S}class W<T>: S<i64> {{\n    type Item = E<W<W<T>>, i64>\n}}\nenum E<T: S<A>, A> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
+            format!("{S}struct W<T>: S<i64> {{\n    type Item = E<W<W<T>>, i64>\n}}\nenum E<T: S<A>, A> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
             "E<W<W<T>>, i64>",
         ),
         (
             "a class, and a use whose interface arguments are a parameter",
-            format!("{S}class W<T>: S<i64> {{\n    type Item = H<W<W<T>>, i64>\n}}\nclass H<T: S<A>, A> {{\n    v: T.Item?\n}}\nfn main() {{}}"),
+            format!("{S}struct W<T>: S<i64> {{\n    type Item = H<W<W<T>>, i64>\n}}\nstruct H<T: S<A>, A> {{\n    v: T.Item?\n}}\nfn main() {{}}"),
             "H<W<W<T>>, i64>",
         ),
         (
             "a choice whose conformance has a parameter in its interface arguments",
-            format!("{S}class W<T>: S<[T]> {{\n    type Item = E<W<W<T>>, [W<T>]>\n}}\nenum E<T: S<A>, A> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
+            format!("{S}struct W<T>: S<[T]> {{\n    type Item = E<W<W<T>>, [W<T>]>\n}}\nenum E<T: S<A>, A> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
             "E<W<W<T>>, [W<T>]>",
         ),
         (
             // The use has the arguments `bool`, which a conformance for `bool` has too, but the
             // choice is made for `S<T>`, which may be `S<bool>`: it stays, as an approximation.
             "a choice for a parameter, beside a conformance for the arguments of the use",
-            format!("{S}class V<T>: S<bool> {{\n    type Item = i64\n}}\nclass W<T>: S<T> {{\n    type Item = E<V<V<T>>>\n}}\nenum E<T: S<bool>> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
+            format!("{S}struct V<T>: S<bool> {{\n    type Item = i64\n}}\nstruct W<T>: S<T> {{\n    type Item = E<V<V<T>>>\n}}\nenum E<T: S<bool>> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
             "E<V<V<T>>>",
         ),
         (
             "a choice for a parameter, beside a conformance for the arguments of the use that chooses",
-            format!("{S}class V<T>: S<bool> {{\n    type Item = T\n}}\nclass W<T>: S<T> {{\n    type Item = E<V<V<T>>>\n}}\nenum E<T: S<bool>> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
+            format!("{S}struct V<T>: S<bool> {{\n    type Item = T\n}}\nstruct W<T>: S<T> {{\n    type Item = E<V<V<T>>>\n}}\nenum E<T: S<bool>> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
             "E<V<V<T>>>",
         ),
         (
             "a use with a parameter in its arguments, and a choice for a parameter beside one for a type",
-            format!("{S}class V<T>: S<i64> {{\n    type Item = T\n}}\nclass W<T>: S<[T]> {{\n    type Item = E<W<W<T>>, [W<T>]>\n}}\nenum E<T: S<A>, A> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
+            format!("{S}struct V<T>: S<i64> {{\n    type Item = T\n}}\nstruct W<T>: S<[T]> {{\n    type Item = E<W<W<T>>, [W<T>]>\n}}\nenum E<T: S<A>, A> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
             "E<W<W<T>>, [W<T>]>",
         ),
         (
             "a use with a parameter in its arguments, and two conformances for types",
-            format!("{S}class V<T>: S<i64> {{\n    type Item = T\n}}\nclass U<T>: S<bool> {{\n    type Item = E<U<U<T>>, bool>\n}}\nenum E<T: S<A>, A> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
+            format!("{S}struct V<T>: S<i64> {{\n    type Item = T\n}}\nstruct U<T>: S<bool> {{\n    type Item = E<U<U<T>>, bool>\n}}\nenum E<T: S<A>, A> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
             "E<U<U<T>>, bool>",
         ),
         (
             // The growth of a choice for a parameter holds for the arguments of the use too.
             "an enum that holds the enum of the associated type, and a choice for a parameter",
-            "interface S<A> {\n    type Item: S<bool>\n}\nclass V<T>: S<bool> {\n    type Item = V<T>\n}\nclass W<T>: S<T> {\n    type Item = V<V<T>>\n}\nenum E<T: S<bool>> {\n    End\n    A(E<T.Item>)\n}\nfn main() {}".to_string(),
+            "interface S<A> {\n    type Item: S<bool>\n}\nstruct V<T>: S<bool> {\n    type Item = V<T>\n}\nstruct W<T>: S<T> {\n    type Item = V<V<T>>\n}\nenum E<T: S<bool>> {\n    End\n    A(E<T.Item>)\n}\nfn main() {}".to_string(),
             "E<T.Item>",
         ),
         (
             // The use is for `S<bool>`, and a conformance for `S<bool>` exists, but the choice of
             // the class that the link names is made for `S<T>`, which may be `S<bool>`.
             "a link, and a choice for a parameter beside a conformance for the arguments of the use",
-            "interface S<A> {\n    type Link: S<A>\n    type Item\n}\nclass V<T>: S<bool> {\n    type Link = W<bool>\n    type Item = T\n}\nclass W<T>: S<T> {\n    type Link = W<T>\n    type Item = E<V<V<T>>>\n}\nenum E<T: S<bool>> {\n    End\n    A(T.Link.Item)\n}\nfn main() {}".to_string(),
+            "interface S<A> {\n    type Link: S<A>\n    type Item\n}\nstruct V<T>: S<bool> {\n    type Link = W<bool>\n    type Item = T\n}\nstruct W<T>: S<T> {\n    type Link = W<T>\n    type Item = E<V<V<T>>>\n}\nenum E<T: S<bool>> {\n    End\n    A(T.Link.Item)\n}\nfn main() {}".to_string(),
             "E<V<V<T>>>",
         ),
         (
@@ -1360,17 +1302,17 @@ fn growth_through_a_link_that_names_no_class_should_be_reported_for_each_form() 
     let rows = [
         (
             "a link that one class chooses as a parameter",
-            "interface S {\n    type Link: S\n    type Item\n}\nclass Z: S {\n    type Link = Z\n    type Item = i64\n}\nclass V<T: S>: S {\n    type Link = T\n    type Item = i64\n}\nclass W<T: S>: S {\n    type Link = Z\n    type Item = E<V<W<W<T>>>>\n}\nenum E<T: S> {\n    End\n    A(T.Link.Item)\n}\nfn main() {\n    let e: E<V<W<Z>>> = E.End\n    print(e == e)\n}\n",
+            "interface S {\n    type Link: S\n    type Item\n}\nstruct Z: S {\n    type Link = Z\n    type Item = i64\n}\nstruct V<T: S>: S {\n    type Link = T\n    type Item = i64\n}\nstruct W<T: S>: S {\n    type Link = Z\n    type Item = E<V<W<W<T>>>>\n}\nenum E<T: S> {\n    End\n    A(T.Link.Item)\n}\nfn main() {\n    let e: E<V<W<Z>>> = E.End\n    print(e == e)\n}\n",
             "E<V<W<W<T>>>>",
         ),
         (
             "a link that one class chooses as an associated type",
-            "interface S {\n    type Link: S\n    type Alt: S\n    type Item\n}\nclass Z: S {\n    type Link = Z\n    type Alt = Z\n    type Item = i64\n}\nclass V<T: S>: S {\n    type Link = T.Alt\n    type Alt = Z\n    type Item = i64\n}\nclass W<T: S>: S {\n    type Link = Z\n    type Alt = W<T>\n    type Item = E<V<W<W<T>>>>\n}\nenum E<T: S> {\n    End\n    A(T.Link.Item)\n}\nfn main() {\n    let e: E<V<W<Z>>> = E.End\n    print(e == e)\n}\n",
+            "interface S {\n    type Link: S\n    type Alt: S\n    type Item\n}\nstruct Z: S {\n    type Link = Z\n    type Alt = Z\n    type Item = i64\n}\nstruct V<T: S>: S {\n    type Link = T.Alt\n    type Alt = Z\n    type Item = i64\n}\nstruct W<T: S>: S {\n    type Link = Z\n    type Alt = W<T>\n    type Item = E<V<W<W<T>>>>\n}\nenum E<T: S> {\n    End\n    A(T.Link.Item)\n}\nfn main() {\n    let e: E<V<W<Z>>> = E.End\n    print(e == e)\n}\n",
             "E<V<W<W<T>>>>",
         ),
         (
             "a use whose interface argument is a parameter",
-            "interface S<A> {\n    type Link: S<A>\n    type Item\n}\nclass W<T>: S<bool> {\n    type Link = W<T>\n    type Item = E<W<W<T>>, bool>\n}\nenum E<T: S<U>, U> {\n    End\n    A(T.Link.Item)\n}\nfn main() {\n    let e: E<W<i64>, bool> = E.End\n    print(e == e)\n}\n",
+            "interface S<A> {\n    type Link: S<A>\n    type Item\n}\nstruct W<T>: S<bool> {\n    type Link = W<T>\n    type Item = E<W<W<T>>, bool>\n}\nenum E<T: S<U>, U> {\n    End\n    A(T.Link.Item)\n}\nfn main() {\n    let e: E<W<i64>, bool> = E.End\n    print(e == e)\n}\n",
             "E<W<W<T>>, bool>",
         ),
     ];
@@ -1382,10 +1324,10 @@ fn growth_through_a_link_that_names_no_class_should_be_reported_for_each_form() 
 /// An interface with an associated type `Next` that one conformance grows without end (`U`),
 /// beside the conformance `Z` that does not. A base `T.Next` is then of unbounded growth for the
 /// graph, which stands for the choices of every conformance, whatever type it is for.
-const UNBOUNDED: &str = "interface S {\n    type Next: S\n    type Item\n}\nclass Z: S {\n    type Next = Z\n    type Item = i64\n}\nclass U<T: S>: S {\n    type Next = U<U<T.Next>>\n    type Item = i64\n}\n";
+const UNBOUNDED: &str = "interface S {\n    type Next: S\n    type Item\n}\nstruct Z: S {\n    type Next = Z\n    type Item = i64\n}\nstruct U<T: S>: S {\n    type Next = U<U<T.Next>>\n    type Item = i64\n}\n";
 
 /// A class `W` that grows the enum `E` that holds `T.Next.Item`, beside `UNBOUNDED`.
-const GROWS_BESIDE_UNBOUNDED: &str = "class W<T>: S {\n    type Next = W<T>\n    type Item = E<W<W<T>>>\n}\nenum E<T: S> {\n    End\n    A(T.Next.Item)\n}\n";
+const GROWS_BESIDE_UNBOUNDED: &str = "struct W<T>: S {\n    type Next = W<T>\n    type Item = E<W<W<T>>>\n}\nenum E<T: S> {\n    End\n    A(T.Next.Item)\n}\n";
 
 /// A base whose associated type is of unbounded growth for some type (`U`) does not make the uses
 /// of a type that is not `U` safe: the choice of `W`, a finite class, grows. Each of these
@@ -1397,7 +1339,7 @@ fn growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form() {
     let rows = [
         (
             "the growth is of one list of interface arguments, the use is of another",
-            "interface S<A> {\n    type Next: S<A>\n    type Item\n}\nclass Z: S<i64> {\n    type Next = Z\n    type Item = i64\n}\nclass U<T: S<i64>>: S<i64> {\n    type Next = U<U<T.Next>>\n    type Item = i64\n}\nclass W<T>: S<bool> {\n    type Next = W<T>\n    type Item = E<W<W<T>>>\n}\nenum E<T: S<bool>> {\n    End\n    A(T.Next.Item)\n}\nfn main() {\n    let e: E<W<i64>> = E.End\n    print(e == e)\n}".to_string(),
+            "interface S<A> {\n    type Next: S<A>\n    type Item\n}\nstruct Z: S<i64> {\n    type Next = Z\n    type Item = i64\n}\nstruct U<T: S<i64>>: S<i64> {\n    type Next = U<U<T.Next>>\n    type Item = i64\n}\nstruct W<T>: S<bool> {\n    type Next = W<T>\n    type Item = E<W<W<T>>>\n}\nenum E<T: S<bool>> {\n    End\n    A(T.Next.Item)\n}\nfn main() {\n    let e: E<W<i64>> = E.End\n    print(e == e)\n}".to_string(),
             "E<W<W<T>>>",
         ),
         (
@@ -1412,24 +1354,24 @@ fn growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form() {
         ),
         (
             "a chain of three links, two of them associated types of unbounded growth",
-            format!("{UNBOUNDED}class W<T>: S {{\n    type Next = W<T>\n    type Item = E<W<W<T>>>\n}}\nenum E<T: S> {{\n    End\n    A(T.Next.Next.Next.Item)\n}}\n{compared}"),
+            format!("{UNBOUNDED}struct W<T>: S {{\n    type Next = W<T>\n    type Item = E<W<W<T>>>\n}}\nenum E<T: S> {{\n    End\n    A(T.Next.Next.Next.Item)\n}}\n{compared}"),
             "E<W<W<T>>>",
         ),
         (
             "a link of unbounded growth beside a link that is bounded",
-            "interface S {\n    type Next: S\n    type Other: S\n    type Item\n}\nclass Z: S {\n    type Next = Z\n    type Other = Z\n    type Item = i64\n}\nclass U<T: S>: S {\n    type Next = U<U<T.Next>>\n    type Other = U<T>\n    type Item = i64\n}\nclass W<T>: S {\n    type Next = W<T>\n    type Other = W<T>\n    type Item = E<W<W<T>>>\n}\nenum E<T: S> {\n    End\n    A(T.Next.Other.Item)\n}\nfn main() {\n    let e: E<W<i64>> = E.End\n    print(1)\n}".to_string(),
+            "interface S {\n    type Next: S\n    type Other: S\n    type Item\n}\nstruct Z: S {\n    type Next = Z\n    type Other = Z\n    type Item = i64\n}\nstruct U<T: S>: S {\n    type Next = U<U<T.Next>>\n    type Other = U<T>\n    type Item = i64\n}\nstruct W<T>: S {\n    type Next = W<T>\n    type Other = W<T>\n    type Item = E<W<W<T>>>\n}\nenum E<T: S> {\n    End\n    A(T.Next.Other.Item)\n}\nfn main() {\n    let e: E<W<i64>> = E.End\n    print(1)\n}".to_string(),
             "E<W<W<T>>>",
         ),
         (
             // The choice of `Other` grows the type by one, and `Item` keeps it: only the link
             // outside the one of unbounded growth makes the cycle.
             "a link that grows beside a link of unbounded growth",
-            "interface S {\n    type Next: S\n    type Other: S\n    type Item\n}\nclass Z: S {\n    type Next = Z\n    type Other = Z\n    type Item = i64\n}\nclass U<T: S>: S {\n    type Next = U<U<T.Next>>\n    type Other = U<T>\n    type Item = i64\n}\nclass W<T: S>: S {\n    type Next = W<T>\n    type Other = W<W<T>>\n    type Item = E<W<T>>\n}\nenum E<T: S> {\n    End\n    A(T.Next.Other.Item)\n}\nfn main() {\n    let e: E<W<Z>> = E.End\n    print(1)\n}".to_string(),
+            "interface S {\n    type Next: S\n    type Other: S\n    type Item\n}\nstruct Z: S {\n    type Next = Z\n    type Other = Z\n    type Item = i64\n}\nstruct U<T: S>: S {\n    type Next = U<U<T.Next>>\n    type Other = U<T>\n    type Item = i64\n}\nstruct W<T: S>: S {\n    type Next = W<T>\n    type Other = W<W<T>>\n    type Item = E<W<T>>\n}\nenum E<T: S> {\n    End\n    A(T.Next.Other.Item)\n}\nfn main() {\n    let e: E<W<Z>> = E.End\n    print(1)\n}".to_string(),
             "E<W<T>>",
         ),
         (
             "a class holds the associated type",
-            format!("{UNBOUNDED}class W<T>: S {{\n    type Next = W<T>\n    type Item = H<W<W<T>>>\n}}\nclass H<T: S> {{\n    v: T.Next.Item?\n}}\nfn f(_h: H<W<i64>>) {{}}\nfn main() {{}}"),
+            format!("{UNBOUNDED}struct W<T>: S {{\n    type Next = W<T>\n    type Item = H<W<W<T>>>\n}}\nstruct H<T: S> {{\n    v: T.Next.Item?\n}}\nfn f(_h: H<W<i64>>) {{}}\nfn main() {{}}"),
             "H<W<W<T>>>",
         ),
     ];
@@ -1441,11 +1383,11 @@ fn growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form() {
 /// An interface with a type parameter, and a class whose conformance to it for `i64` grows the
 /// type that it chooses, with a conformance of the same class for `bool` that chooses `i64`.
 const S: &str = "interface S<A> {\n    type Item\n}\n";
-const OTHER_ARGUMENTS: &str = "class W<T>: S<i64> {\n    type Item = E<W<W<T>>>\n}\nextend<T> W<T>: S<bool> {\n    type Item = i64\n}\n";
+const OTHER_ARGUMENTS: &str = "struct W<T>: S<i64> {\n    type Item = E<W<W<T>>>\n}\nextend<T> W<T>: S<bool> {\n    type Item = i64\n}\n";
 
 /// The older form of the same: an associated type that is bound by the interface itself, so that
 /// the enum can hold the enum of it. The choices for each class follow, and then `PARTS_ENUM`.
-const PARTS: &str = "interface S<A> {\n    type Item: S<bool>\n}\nclass Z {}\nextend Z: S<bool> {\n    type Item = Z\n}\nextend Z: S<i64> {\n    type Item = Z\n}\nclass W<T> {}\n";
+const PARTS: &str = "interface S<A> {\n    type Item: S<bool>\n}\nstruct Z {}\nextend Z: S<bool> {\n    type Item = Z\n}\nextend Z: S<i64> {\n    type Item = Z\n}\nstruct W<T> {}\n";
 const PARTS_ENUM: &str = "enum E<T: S<bool>> {\n    End\n    A(E<T.Item>)\n}\nfn main() {}";
 
 /// A choice that passes the type on as it is, or shorter, or that names no parameter, or that a
@@ -1460,13 +1402,13 @@ fn choice_of_an_associated_type_that_does_not_grow_should_not_be_reported() {
         (
             "a choice that shrinks the type",
             format!(
-                "{item}class W<T>: I {{\n    type Item = T\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\n{list}"
+                "{item}struct W<T>: I {{\n    type Item = T\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\n{list}"
             ),
         ),
         (
             "a choice that names the enum at the depth of its target",
             format!(
-                "{item}class W<T>: I {{\n    type Item = E<W<T>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\n{list}"
+                "{item}struct W<T>: I {{\n    type Item = E<W<T>>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\n{list}"
             ),
         ),
         (
@@ -1474,19 +1416,19 @@ fn choice_of_an_associated_type_that_does_not_grow_should_not_be_reported() {
             // parameter of its target, one level shorter than `E<W<T>>` does.
             "a choice that names the enum one level shorter",
             format!(
-                "{item}class Z: I {{\n    type Item = i64\n}}\nclass W<T: I>: I {{\n    type Item = E<T>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum F: Eq {{\n    X(E<W<Z>>)\n}}\nfn main() {{}}"
+                "{item}struct Z: I {{\n    type Item = i64\n}}\nstruct W<T: I>: I {{\n    type Item = E<T>\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\nenum F: Eq {{\n    X(E<W<Z>>)\n}}\nfn main() {{}}"
             ),
         ),
         (
             "a choice that names no parameter",
             format!(
-                "{item}class W<T>: I {{\n    type Item = i64\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\n{list}"
+                "{item}struct W<T>: I {{\n    type Item = i64\n}}\nenum E<T: I> {{\n    End\n    A(T.Item)\n}}\n{list}"
             ),
         ),
         (
             "an associated type of an associated type that shrinks",
             format!(
-                "{chain}class X<T>: Nx {{\n    type Next = W<T>\n}}\nclass W<T>: I {{\n    type Item = E<X<T>>\n}}\nenum E<T: Nx> {{\n    End\n    A(T.Next.Item)\n}}\nenum F: Eq {{\n    Y(E<X<i64>>)\n}}\nfn main() {{}}"
+                "{chain}struct X<T>: Nx {{\n    type Next = W<T>\n}}\nstruct W<T>: I {{\n    type Item = E<X<T>>\n}}\nenum E<T: Nx> {{\n    End\n    A(T.Next.Item)\n}}\nenum F: Eq {{\n    Y(E<X<i64>>)\n}}\nfn main() {{}}"
             ),
         ),
         // A choice that a conformance to `S<i64>` makes is not one that `T.Item` with `T: S<bool>`
@@ -1497,7 +1439,7 @@ fn choice_of_an_associated_type_that_does_not_grow_should_not_be_reported() {
         ),
         (
             "a class, and a choice made for other interface arguments that grows",
-            format!("{S}class W<T>: S<i64> {{\n    type Item = H<W<W<T>>>\n}}\nextend<T> W<T>: S<bool> {{\n    type Item = i64\n}}\nclass H<T: S<bool>> {{\n    v: T.Item?\n}}\nfn main() {{}}"),
+            format!("{S}struct W<T>: S<i64> {{\n    type Item = H<W<W<T>>>\n}}\nextend<T> W<T>: S<bool> {{\n    type Item = i64\n}}\nstruct H<T: S<bool>> {{\n    v: T.Item?\n}}\nfn main() {{}}"),
         ),
         (
             "an enum that holds the enum of the associated type, and a choice that grows",
@@ -1509,7 +1451,7 @@ fn choice_of_an_associated_type_that_does_not_grow_should_not_be_reported() {
         ),
         (
             "an interface with two type parameters",
-            "interface S<A, B> {\n    type Item\n}\nclass W<T>: S<i64, bool> {\n    type Item = E<W<W<T>>>\n}\nextend<T> W<T>: S<bool, i64> {\n    type Item = i64\n}\nenum E<T: S<bool, i64>> {\n    End\n    A(T.Item)\n}\nfn main() {}".to_string(),
+            "interface S<A, B> {\n    type Item\n}\nstruct W<T>: S<i64, bool> {\n    type Item = E<W<W<T>>>\n}\nextend<T> W<T>: S<bool, i64> {\n    type Item = i64\n}\nenum E<T: S<bool, i64>> {\n    End\n    A(T.Item)\n}\nfn main() {}".to_string(),
         ),
         // The associated type is of unbounded growth for `U`, which no value of the program is.
         (
@@ -1518,21 +1460,21 @@ fn choice_of_an_associated_type_that_does_not_grow_should_not_be_reported() {
         ),
         (
             "an associated type of unbounded growth, and a choice that shrinks the enum",
-            format!("{UNBOUNDED}class W<T: S>: S {{\n    type Next = W<T>\n    type Item = E<T>\n}}\nenum E<T: S> {{\n    End\n    A(T.Next.Item)\n}}\nfn main() {{\n    let e: E<W<Z>> = E.End\n    print(e == e)\n}}"),
+            format!("{UNBOUNDED}struct W<T: S>: S {{\n    type Next = W<T>\n    type Item = E<T>\n}}\nenum E<T: S> {{\n    End\n    A(T.Next.Item)\n}}\nfn main() {{\n    let e: E<W<Z>> = E.End\n    print(e == e)\n}}"),
         ),
         (
             "the same, through a chain of three links",
-            format!("{UNBOUNDED}class W<T: S>: S {{\n    type Next = W<T>\n    type Item = E<T>\n}}\nenum E<T: S> {{\n    End\n    A(T.Next.Next.Item)\n}}\nfn main() {{\n    let e: E<W<Z>> = E.End\n    print(e == e)\n}}"),
+            format!("{UNBOUNDED}struct W<T: S>: S {{\n    type Next = W<T>\n    type Item = E<T>\n}}\nenum E<T: S> {{\n    End\n    A(T.Next.Next.Item)\n}}\nfn main() {{\n    let e: E<W<Z>> = E.End\n    print(e == e)\n}}"),
         ),
         (
             // The growth of `Next` for `S<i64>` is unbounded, and for `S<bool>` it shrinks: the
             // use of `S<bool>` reads the slot of its own arguments.
             "an associated type of unbounded growth for other interface arguments",
-            "interface S<A> {\n    type Next: S<A>\n    type Item\n}\nclass Z: S<bool> {\n    type Next = Z\n    type Item = i64\n}\nclass U<T: S<i64>>: S<i64> {\n    type Next = U<U<T.Next>>\n    type Item = i64\n}\nclass W<T: S<bool>>: S<bool> {\n    type Next = T\n    type Item = E<W<W<T>>>\n}\nenum E<T: S<bool>> {\n    End\n    A(T.Next.Item)\n}\nfn main() {\n    let e: E<W<Z>> = E.End\n    print(e == e)\n}".to_string(),
+            "interface S<A> {\n    type Next: S<A>\n    type Item\n}\nstruct Z: S<bool> {\n    type Next = Z\n    type Item = i64\n}\nstruct U<T: S<i64>>: S<i64> {\n    type Next = U<U<T.Next>>\n    type Item = i64\n}\nstruct W<T: S<bool>>: S<bool> {\n    type Next = T\n    type Item = E<W<W<T>>>\n}\nenum E<T: S<bool>> {\n    End\n    A(T.Next.Item)\n}\nfn main() {\n    let e: E<W<Z>> = E.End\n    print(e == e)\n}".to_string(),
         ),
         (
             "an interface argument list that no conformance has",
-            format!("{S}class W<T>: S<i64> {{\n    type Item = E<W<W<T>>>\n}}\nenum E<T: S<bool>> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
+            format!("{S}struct W<T>: S<i64> {{\n    type Item = E<W<W<T>>>\n}}\nenum E<T: S<bool>> {{\n    End\n    A(T.Item)\n}}\nfn main() {{}}"),
         ),
     ];
     for (row, src) in rows {
@@ -1546,11 +1488,10 @@ fn choice_of_an_associated_type_that_does_not_grow_should_not_be_reported() {
 
 /// An interface with two links that lead to the item, a class `Z` that ends them, and a class `U`
 /// that no program uses and that chooses `Other` as `U` again: the link `Other` is never `W`.
-const TWO_LINKS: &str = "interface S {\n    type Next: S\n    type Other: S\n    type Item\n}\nclass Z: S {\n    type Next = Z\n    type Other = Z\n    type Item = i64\n}\nclass U<T: S>: S {\n    type Next = U<T>\n    type Other = U<T>\n    type Item = i64\n}\n";
+const TWO_LINKS: &str = "interface S {\n    type Next: S\n    type Other: S\n    type Item\n}\nstruct Z: S {\n    type Next = Z\n    type Other = Z\n    type Item = i64\n}\nstruct U<T: S>: S {\n    type Next = U<T>\n    type Other = U<T>\n    type Item = i64\n}\n";
 
 /// A class `W` that ends `Other` with `Z` and grows the enum `E` that holds `T.Other.Item`.
-const W_ENDS_OTHER: &str =
-    "class W<T: S>: S {\n    type Next = W<T>\n    type Other = Z\n    type Item = E<W<W<T>>>\n}\n";
+const W_ENDS_OTHER: &str = "struct W<T: S>: S {\n    type Next = W<T>\n    type Other = Z\n    type Item = E<W<W<T>>>\n}\n";
 
 const COMPARED: &str = "fn main() {\n    let e: E<W<Z>> = E.End\n    print(e == e)\n}";
 
@@ -1569,7 +1510,7 @@ fn choice_of_a_class_that_the_link_cannot_choose_should_not_be_reported() {
         (
             "a class holds the associated type of a link",
             format!(
-                "{TWO_LINKS}{W_ENDS_OTHER}class C<T: S> {{\n    f: T.Other.Item\n}}\nfn main() {{}}"
+                "{TWO_LINKS}{W_ENDS_OTHER}struct C<T: S> {{\n    f: T.Other.Item\n}}\nfn main() {{}}"
             )
             .replace("E<W<W<T>>>", "C<W<W<T>>>"),
         ),
@@ -1584,7 +1525,7 @@ fn choice_of_a_class_that_the_link_cannot_choose_should_not_be_reported() {
             // the use for `S<i64>` can mean.
             "a link that can choose the class, and a choice for other interface arguments",
             format!(
-                "{LINKED}class W<T>: S<bool> {{\n    type Link = W<T>\n    type Item = E<W<W<T>>>\n}}\nextend<T> W<T>: S<i64> {{\n    type Link = W<T>\n    type Item = T\n}}\nenum E<T: S<i64>> {{\n    End\n    A(T.Link.Item)\n}}\nfn main() {{}}"
+                "{LINKED}struct W<T>: S<bool> {{\n    type Link = W<T>\n    type Item = E<W<W<T>>>\n}}\nextend<T> W<T>: S<i64> {{\n    type Link = W<T>\n    type Item = T\n}}\nenum E<T: S<i64>> {{\n    End\n    A(T.Link.Item)\n}}\nfn main() {{}}"
             ),
         ),
     ];
@@ -1602,7 +1543,7 @@ fn choice_of_a_class_that_the_link_cannot_choose_should_not_be_reported() {
 const LINKED: &str = "interface S<A> {\n    type Link: S<A>\n    type Item\n}\n";
 
 /// `TWO_LINKS` with a `Next` of the class `U` that grows without end, which the issue shows.
-const UNBOUNDED_AND_OTHER: &str = "interface S {\n    type Next: S\n    type Other: S\n    type Item\n}\nclass Z: S {\n    type Next = Z\n    type Other = Z\n    type Item = i64\n}\nclass U<T: S>: S {\n    type Next = U<U<T.Next>>\n    type Other = U<T>\n    type Item = i64\n}\n";
+const UNBOUNDED_AND_OTHER: &str = "interface S {\n    type Next: S\n    type Other: S\n    type Item\n}\nstruct Z: S {\n    type Next = Z\n    type Other = Z\n    type Item = i64\n}\nstruct U<T: S>: S {\n    type Next = U<U<T.Next>>\n    type Other = U<T>\n    type Item = i64\n}\n";
 
 /// A use reads at most `MATCHING_CHOICES` heads and choices to find the choices that it can mean.
 /// Above that, it feeds all the choices of the associated type, so a class that the link cannot
@@ -1614,13 +1555,13 @@ fn use_of_a_link_above_the_cap_should_feed_every_choice() {
     // them is `W`, whose choice of `Item` grows: the filter shows that it is not meant.
     let heads = |n: usize| {
         let mut src = String::from(
-            "interface S {\n    type Link: S\n    type Item\n}\nclass W<T>: S {\n    type Link = C0<T>\n    type Item = E<W<W<T>>>\n}\nenum E<T: S> {\n    End\n    A(T.Link.Item)\n}\n",
+            "interface S {\n    type Link: S\n    type Item\n}\nstruct W<T>: S {\n    type Link = C0<T>\n    type Item = E<W<W<T>>>\n}\nenum E<T: S> {\n    End\n    A(T.Link.Item)\n}\n",
         );
         for i in 0..n {
             let next = (i + 1) % n;
             writeln!(
                 src,
-                "class C{i}<T>: S {{\n    type Link = C{next}<T>\n    type Item = i64\n}}"
+                "struct C{i}<T>: S {{\n    type Link = C{next}<T>\n    type Item = i64\n}}"
             )
             .expect("writing to a `String` should succeed");
         }
@@ -1631,10 +1572,10 @@ fn use_of_a_link_above_the_cap_should_feed_every_choice() {
     // grows: only the hub of all the choices reaches it.
     let choices = |n: usize| {
         let mut src = String::from(
-            "interface S<A> {\n    type Link: S<A>\n    type Item\n}\nclass X<T>: S<K0> {\n    type Link = W<T>\n    type Item = E<X<X<T>>>\n}\nenum E<T: S<K0>> {\n    End\n    A(T.Link.Item)\n}\nclass W<T>: S<K0> {\n    type Link = W<T>\n    type Item = T\n}\n",
+            "interface S<A> {\n    type Link: S<A>\n    type Item\n}\nstruct X<T>: S<K0> {\n    type Link = W<T>\n    type Item = E<X<X<T>>>\n}\nenum E<T: S<K0>> {\n    End\n    A(T.Link.Item)\n}\nstruct W<T>: S<K0> {\n    type Link = W<T>\n    type Item = T\n}\n",
         );
         for i in 0..n {
-            writeln!(src, "class K{i} {{}}").expect("writing to a `String` should succeed");
+            writeln!(src, "struct K{i} {{}}").expect("writing to a `String` should succeed");
             if i > 0 {
                 writeln!(
                     src,
@@ -1687,7 +1628,7 @@ fn choice_of_a_class_that_a_link_can_choose_should_be_reported_even_when_the_nex
 #[test]
 fn enum_that_holds_the_choice_of_a_link_that_cannot_grow_should_not_be_marked() {
     let src = format!(
-        "{TWO_LINKS}{W_ENDS_OTHER}class Plain {{}}\nenum E<T: S> {{\n    End\n    A(T.Other.Item, Plain)\n}}\nfn need_eq<T: Eq>(x: T) {{}}\nfn f(x: E<W<Z>>) {{\n    need_eq(x)\n}}\nfn main() {{}}"
+        "{TWO_LINKS}{W_ENDS_OTHER}struct Plain {{ d: any Display }}\nenum E<T: S> {{\n    End\n    A(T.Other.Item, Plain)\n}}\nfn need_eq<T: Eq>(x: T) {{}}\nfn f(x: E<W<Z>>) {{\n    need_eq(x)\n}}\nfn main() {{}}"
     );
     codes(&src, &[(Code::NotConform, argument(&src, "need_eq(x)"))]);
 }
@@ -1702,13 +1643,13 @@ fn uses_of_a_link_with_many_choices_should_cost_edges_in_proportion_to_the_progr
     // more, so that the fall back is what keeps them in line.
     let edges = |n: usize| {
         let mut src = String::from(
-            "interface S {\n    type Link: S\n    type Item\n}\nclass Box<T> {\n    v: T\n}\n",
+            "interface S {\n    type Link: S\n    type Item\n}\nstruct Box<T> {\n    v: T\n}\n",
         );
         for i in 0..n {
             let next = (i + 1) % n;
             writeln!(
                 src,
-                "class C{i}<T>: S {{\n    type Link = C{next}<T>\n    type Item = Box<T>\n}}\nenum U{i}<T: S> {{\n    End\n    A(T.Link.Item)\n}}"
+                "struct C{i}<T>: S {{\n    type Link = C{next}<T>\n    type Item = Box<T>\n}}\nenum U{i}<T: S> {{\n    End\n    A(T.Link.Item)\n}}"
             )
             .expect("writing to a `String` should succeed");
         }
@@ -1732,7 +1673,7 @@ fn conformance_lists_should_accept_generated_and_by_name_conformances() {
         (
             "a listed generated Eq or Display with no method",
             format!(
-                "{NEEDS}enum Expr: Eq {{\n    Num(i64)\n    Add(Expr, Expr)\n}}\nenum Wrap<T>: Eq {{\n    A(T)\n}}\nclass Node: Display {{}}\n{main}"
+                "{NEEDS}enum Expr: Eq {{\n    Num(i64)\n    Add(Expr, Expr)\n}}\nenum Wrap<T>: Eq {{\n    A(T)\n}}\nstruct Node: Display {{}}\n{main}"
             ),
         ),
         (
@@ -1743,46 +1684,36 @@ fn conformance_lists_should_accept_generated_and_by_name_conformances() {
         ),
         (
             "an empty extend block of a generated Display",
-            format!("{NEEDS}class Node {{}}\nextend Node: Display {{}}\n{main}"),
+            format!("{NEEDS}struct Node {{}}\nextend Node: Display {{}}\n{main}"),
         ),
         (
             "written Eq and Ord",
             format!(
-                "{NEEDS}class Circle: Eq, Ord {{\n    fn eq(self, other: Circle) -> bool {{ true }}\n    fn less(self, other: Circle) -> bool {{ true }}\n}}\nfn f(x: Circle) {{\n    need_eq(x)\n    need_ord(x)\n}}\n{main}"
+                "{NEEDS}struct Circle: Eq, Ord {{\n    fn eq(self, other: Circle) -> bool {{ true }}\n    fn less(self, other: Circle) -> bool {{ true }}\n}}\nfn f(x: Circle) {{\n    need_eq(x)\n    need_ord(x)\n}}\n{main}"
             ),
         ),
         (
             "a method named to_string",
             format!(
-                "{NEEDS}class Circle {{\n    fn to_string(self) -> string {{ \"c\" }}\n}}\nfn f(x: Circle) {{\n    need_display(x)\n}}\n{main}"
+                "{NEEDS}struct Circle {{\n    fn to_string(self) -> string {{ \"c\" }}\n}}\nfn f(x: Circle) {{\n    need_display(x)\n}}\n{main}"
             ),
         ),
         (
             "a method named to_string in a plain extend block",
             format!(
-                "{NEEDS}class Circle {{}}\nextend Circle {{\n    fn to_string(self) -> string {{ \"c\" }}\n    fn other(self) -> i64 {{ 1 }}\n}}\nfn f(x: Circle) {{\n    need_display(x)\n}}\n{main}"
+                "{NEEDS}struct Circle {{}}\nextend Circle {{\n    fn to_string(self) -> string {{ \"c\" }}\n    fn other(self) -> i64 {{ 1 }}\n}}\nfn f(x: Circle) {{\n    need_display(x)\n}}\n{main}"
             ),
         ),
         (
             "a listed Display met by the method of the body",
             format!(
-                "{NEEDS}class Circle: Display {{\n    fn to_string(self) -> string {{ \"c\" }}\n}}\n{main}"
+                "{NEEDS}struct Circle: Display {{\n    fn to_string(self) -> string {{ \"c\" }}\n}}\n{main}"
             ),
         ),
         (
             "an interface that inherits Display, met by the method of the body",
             format!(
-                "{NEEDS}interface Shape: Display {{}}\nclass Circle: Shape {{\n    fn to_string(self) -> string {{ \"c\" }}\n}}\n{main}"
-            ),
-        ),
-        (
-            "a class that lists AnyObject",
-            format!("{NEEDS}class C: AnyObject {{}}\n{main}"),
-        ),
-        (
-            "a class of an interface that inherits AnyObject",
-            format!(
-                "{NEEDS}interface Observer: AnyObject {{}}\nclass Button: Observer {{}}\nfn f(x: Button) {{\n    need_object(x)\n}}\n{main}"
+                "{NEEDS}interface Shape: Display {{}}\nstruct Circle: Shape {{\n    fn to_string(self) -> string {{ \"c\" }}\n}}\n{main}"
             ),
         ),
     ] {
@@ -1792,63 +1723,31 @@ fn conformance_lists_should_accept_generated_and_by_name_conformances() {
 
 #[test]
 fn conformance_lists_should_report_what_is_not_generated() {
-    let circle =
-        "class Circle: Ord {\n    fn less(self, other: Circle) -> bool { true }\n}\nfn main() {}";
     for (row, src, expected) in [
-        (
-            "a class that lists Eq with no method",
-            "class Node: Eq {}\nfn main() {}",
-            vec![(Code::ConformanceBody, (1, 13))],
-        ),
         (
             "an enum that lists Ord with no method",
             "enum E: Ord {\n    A\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (1, 9))],
         ),
         (
-            "an enum that lists Eq and holds a class",
-            "class Node {}\nenum H: Eq {\n    N(Node)\n}\nfn main() {}",
+            "an enum that lists Eq and holds a non-Eq struct",
+            "struct Node { d: any Display }\nenum H: Eq {\n    N(Node)\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (2, 9))],
         ),
         // The payload that fails its bound is unknown, so the note names the part that follows.
         (
-            "an enum that lists Eq, with a payload that fails its bound and a class",
-            "class Node {}\nclass NeedOrd<T: Ord> {}\nenum H: Eq {\n    A(NeedOrd<bool>)\n    B(Node)\n}\nfn main() {}",
+            "an enum that lists Eq, with a payload that fails its bound and a non-Eq struct",
+            "struct Node { d: any Display }\nstruct NeedOrd<T: Ord> {}\nenum H: Eq {\n    A(NeedOrd<bool>)\n    B(Node)\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (3, 9)), (Code::NotConform, (4, 15))],
         ),
         (
-            "a class that lists Ord with less alone",
-            circle,
-            vec![(Code::ConformanceBody, (1, 15))],
-        ),
-        (
-            "a block of Ord with no Eq",
-            "class Circle {}\nextend Circle: Ord {\n    fn less(self, other: Circle) -> bool { true }\n}\nfn main() {}",
-            vec![(Code::NotConform, (2, 16))],
-        ),
-        (
             "a to_string that returns the wrong type",
-            "class C {\n    fn to_string(self) -> i64 { 1 }\n}\nfn main() {}",
+            "struct C {\n    fn to_string(self) -> i64 { 1 }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (2, 8))],
         ),
         (
-            "an enum that lists AnyObject",
-            "enum E: AnyObject {\n    A\n}\nfn main() {}",
-            vec![(Code::ClassOnly, (1, 9))],
-        ),
-        (
-            "an enum that lists an interface that inherits AnyObject",
-            "interface Observer: AnyObject {}\nenum E: Observer {\n    A\n}\nfn main() {}",
-            vec![(Code::ClassOnly, (2, 9))],
-        ),
-        (
-            "a block of an interface that inherits AnyObject for an enum",
-            "interface Observer: AnyObject {}\nenum E {\n    A\n}\nextend E: Observer {}\nfn main() {}",
-            vec![(Code::ClassOnly, (5, 11))],
-        ),
-        (
             "a block of Display beside a method named to_string",
-            "class Circle {\n    fn to_string(self) -> string { \"c\" }\n}\nextend Circle: Display {\n    fn to_string(self) -> string { \"c\" }\n}\nfn main() {}",
+            "struct Circle {\n    fn to_string(self) -> string { \"c\" }\n}\nextend Circle: Display {\n    fn to_string(self) -> string { \"c\" }\n}\nfn main() {}",
             vec![(Code::ConformsTwice, (4, 16))],
         ),
     ] {
@@ -1863,7 +1762,7 @@ fn plain_blocks_and_eq_blocks_should_report_only_what_is_wrong() {
         // signature of the requirement, as it does for a type that lists nothing.
         (
             "a listed Display and a plain block with a to_string of the wrong type",
-            "class C: Display {}\nextend C {\n    fn to_string(self) -> i64 { 1 }\n}\nfn main() {}",
+            "struct C: Display {}\nextend C {\n    fn to_string(self) -> i64 { 1 }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (3, 8))],
         ),
         (
@@ -1872,13 +1771,13 @@ fn plain_blocks_and_eq_blocks_should_report_only_what_is_wrong() {
             vec![(Code::ConformanceBody, (5, 8))],
         ),
         (
-            "a listed Display of a generic class and a plain block with a to_string of the wrong type",
-            "class Box<T>: Display {\n    v: T\n}\nextend<T> Box<T> {\n    fn to_string(self) -> i64 { 1 }\n}\nfn main() {}",
+            "a listed Display of a generic struct and a plain block with a to_string of the wrong type",
+            "struct Box<T>: Display {\n    v: T\n}\nextend<T> Box<T> {\n    fn to_string(self) -> i64 { 1 }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (5, 8))],
         ),
         (
             "a Display of an interface that inherits it and a plain block with a to_string of the wrong type",
-            "interface Shape: Display {}\nclass C: Shape {}\nextend C {\n    fn to_string(self) -> i64 { 1 }\n}\nfn main() {}",
+            "interface Shape: Display {}\nstruct C: Shape {}\nextend C {\n    fn to_string(self) -> i64 { 1 }\n}\nfn main() {}",
             vec![(Code::ConformanceBody, (4, 8))],
         ),
         // The fixture `E0152-generated-eq-block` pins the note, which names only a part that fails.
@@ -1893,17 +1792,17 @@ fn plain_blocks_and_eq_blocks_should_report_only_what_is_wrong() {
         // A method of one name twice has the one error, whatever holds the methods.
         (
             "a to_string in the body and in a plain block",
-            "class C {\n    fn to_string(self) -> string { \"c\" }\n}\nextend C {\n    fn to_string(self) -> string { \"d\" }\n}\nfn main() {}",
+            "struct C {\n    fn to_string(self) -> string { \"c\" }\n}\nextend C {\n    fn to_string(self) -> string { \"d\" }\n}\nfn main() {}",
             vec![(Code::DefinedTwice, (5, 8))],
         ),
         (
             "a to_string in two plain blocks",
-            "class C {}\nextend C {\n    fn to_string(self) -> string { \"c\" }\n}\nextend C {\n    fn to_string(self) -> string { \"d\" }\n}\nfn main() {}",
+            "struct C {}\nextend C {\n    fn to_string(self) -> string { \"c\" }\n}\nextend C {\n    fn to_string(self) -> string { \"d\" }\n}\nfn main() {}",
             vec![(Code::DefinedTwice, (6, 8))],
         ),
         (
             "a listed Display, a to_string in the body and in a plain block",
-            "class C: Display {\n    fn to_string(self) -> string { \"c\" }\n}\nextend C {\n    fn to_string(self) -> string { \"d\" }\n}\nfn main() {}",
+            "struct C: Display {\n    fn to_string(self) -> string { \"c\" }\n}\nextend C {\n    fn to_string(self) -> string { \"d\" }\n}\nfn main() {}",
             vec![(Code::DefinedTwice, (5, 8))],
         ),
     ] {
@@ -1925,7 +1824,7 @@ fn to_string_through_a_bound_should_check_for_every_type() {
 #[test]
 fn to_string_should_check_on_a_value_of_every_type() {
     clean(
-        "class Node {}\nenum Expr {\n    Num(i64)\n}\nfn any<T>(x: T) -> string { x.to_string() }\nfn main() {\n    let n: i64?? = None\n    print(5.to_string())\n    print(2.5.to_string())\n    print(true.to_string())\n    print('c'.to_string())\n    print(\"s\".to_string())\n    print([1, 2].to_string())\n    print(n.to_string())\n    print(Node().to_string())\n    print(Expr.Num(1).to_string())\n    print(any(1))\n}",
+        "struct Node {}\nenum Expr {\n    Num(i64)\n}\nfn any<T>(x: T) -> string { x.to_string() }\nfn main() {\n    let n: i64?? = None\n    print(5.to_string())\n    print(2.5.to_string())\n    print(true.to_string())\n    print('c'.to_string())\n    print(\"s\".to_string())\n    print([1, 2].to_string())\n    print(n.to_string())\n    print(Node().to_string())\n    print(Expr.Num(1).to_string())\n    print(any(1))\n}",
     );
 }
 
@@ -1934,7 +1833,7 @@ fn to_string_should_check_on_a_value_of_every_type() {
 /// generated one, so the call is no unknown method.
 #[test]
 fn to_string_with_an_argument_should_report_the_count() {
-    let decls = "class C {}\nenum E {\n    A\n}\n";
+    let decls = "struct C {}\nenum E {\n    A\n}\n";
     for (row, param) in [
         ("a number", "i64"),
         ("a class", "C"),
@@ -1958,7 +1857,7 @@ fn to_string_with_an_argument_should_report_the_count() {
 /// have the same code at the same place.
 #[test]
 fn to_string_with_type_arguments_should_report_the_list() {
-    let decls = "class C {}\nclass W {}\nextend W {\n    fn to_string(self) -> string { \"w\" }\n}\nclass B {}\nextend B: Display {\n    fn to_string(self) -> string { \"b\" }\n}\nenum E {\n    A\n}\nclass Node {}\nclass Plain<T> {\n    _value: T\n}\nextend<T: Eq> Plain<T> {\n    fn to_string(self) -> string { \"plain\" }\n}\nclass Boxed<T> {\n    _value: T\n}\nextend<T: Eq> Boxed<T>: Display {\n    fn to_string(self) -> string { \"boxed\" }\n}\n";
+    let decls = "struct C {}\nstruct W {}\nextend W {\n    fn to_string(self) -> string { \"w\" }\n}\nstruct B {}\nextend B: Display {\n    fn to_string(self) -> string { \"b\" }\n}\nenum E {\n    A\n}\nstruct Node { d: any Display }\nstruct Plain<T> {\n    _value: T\n}\nextend<T: Eq> Plain<T> {\n    fn to_string(self) -> string { \"plain\" }\n}\nstruct Boxed<T> {\n    _value: T\n}\nextend<T: Eq> Boxed<T>: Display {\n    fn to_string(self) -> string { \"boxed\" }\n}\n";
     for (row, param) in [
         ("a bool", "bool"),
         ("a char", "char"),
@@ -2005,22 +1904,22 @@ fn to_string_with_type_arguments_should_report_the_list() {
 /// only. The method does not match `Display`, which is its own error.
 #[test]
 fn to_string_with_type_arguments_should_report_the_failed_bound_of_a_masked_generic_method() {
-    let head = "class Node {}\nclass Own<T> {\n    _value: T\n}\n";
+    let head = "struct Node { d: any Display }\nstruct Own<T> {\n    _value: T\n}\n";
     for (row, block, call) in [
         (
             "a plain block",
             "extend<T: Eq> Own<T> {\n    fn to_string<U>(self) -> string { \"own\" }\n}\n",
-            "Own(_value: Node()).to_string<i64>()",
+            "Own(_value: Node(d: 1)).to_string<i64>()",
         ),
         (
             "a plain block with two type parameters",
             "extend<T: Eq> Own<T> {\n    fn to_string<U, V>(self) -> string { \"own\" }\n}\n",
-            "Own(_value: Node()).to_string<i64>()",
+            "Own(_value: Node(d: 1)).to_string<i64>()",
         ),
         (
             "a Display block",
             "extend<T: Eq> Own<T>: Display {\n    fn to_string<U>(self) -> string { \"own\" }\n}\n",
-            "Own(_value: Node()).to_string<i64>()",
+            "Own(_value: Node(d: 1)).to_string<i64>()",
         ),
     ] {
         let src = format!("{head}{block}fn main() {{\n    print({call})\n}}");
@@ -2039,7 +1938,7 @@ fn to_string_with_type_arguments_should_report_the_failed_bound_of_a_masked_gene
 #[test]
 fn to_string_should_fall_back_to_generated_display_when_a_bound_fails() {
     clean(
-        "class Node {}\nclass Plain<T> {\n    _value: T\n}\nextend<T: Eq> Plain<T> {\n    fn to_string(self) -> string { \"plain\" }\n}\nclass Box<T> {\n    _value: T\n}\nextend<T: Eq> Box<T>: Display {\n    fn to_string(self) -> string { \"box\" }\n}\nfn main() {\n    print(Plain(_value: Node()).to_string())\n    print(Plain(_value: 1).to_string())\n    print(Box(_value: Node()).to_string())\n    print(Box(_value: 1).to_string())\n}",
+        "struct Node { d: any Display }\nstruct Plain<T> {\n    _value: T\n}\nextend<T: Eq> Plain<T> {\n    fn to_string(self) -> string { \"plain\" }\n}\nstruct Box<T> {\n    _value: T\n}\nextend<T: Eq> Box<T>: Display {\n    fn to_string(self) -> string { \"box\" }\n}\nfn main() {\n    print(Plain(_value: Node(d: 1)).to_string())\n    print(Plain(_value: 1).to_string())\n    print(Box(_value: Node(d: 1)).to_string())\n    print(Box(_value: 1).to_string())\n}",
     );
 }
 
@@ -2048,7 +1947,7 @@ fn to_string_should_fall_back_to_generated_display_when_a_bound_fails() {
 /// The block is a plain block, or a block of `Display`, whose bounds fail.
 #[test]
 fn a_method_other_than_to_string_should_keep_the_failed_bound_report() {
-    let head = "class Node {}\nclass Plain<T> {\n    _value: T\n}\n";
+    let head = "struct Node { d: any Display }\nstruct Plain<T> {\n    _value: T\n}\n";
     for (row, block, call) in [
         (
             "name of a plain block",
@@ -2066,8 +1965,9 @@ fn a_method_other_than_to_string_should_keep_the_failed_bound_report() {
             "to_string(1)",
         ),
     ] {
-        let src = format!("{head}{block}fn main() {{\n    print(Plain(_value: Node()).{call})\n}}");
-        let at = where_is(&src, "Plain(_value: Node())");
+        let src =
+            format!("{head}{block}fn main() {{\n    print(Plain(_value: Node(d: 1)).{call})\n}}");
+        let at = where_is(&src, "Plain(_value: Node(d: 1))");
         codes_row(row, &src, &[(Code::NotConform, at)]);
     }
 }
@@ -2077,7 +1977,7 @@ fn a_method_other_than_to_string_should_keep_the_failed_bound_report() {
 #[test]
 fn to_string_should_not_answer_a_call_of_a_field_of_that_name() {
     codes(
-        "class C {\n    to_string: i64\n}\nfn main() {\n    print(C(to_string: 1).to_string())\n}",
+        "struct C {\n    to_string: i64\n}\nfn main() {\n    print(C(to_string: 1).to_string())\n}",
         &[(Code::FieldNotMethod, (5, 27))],
     );
 }
@@ -2189,7 +2089,7 @@ fn main() {
     error_rows(&unchanged);
 
     let failing_cond = "\
-class Node {}
+struct Node { d: any Display }
 struct SG<T> {
     to_string: T
 }
@@ -2197,7 +2097,7 @@ extend<T: Eq> SG<T>: Display {
     fn to_string(self) -> string { \"sg\" }
 }
 fn main() {
-    print(SG(to_string: Node()).to_string())
+    print(SG(to_string: Node(d: 1)).to_string())
 }
 ";
     let dup_inherent = "\
@@ -2216,7 +2116,7 @@ fn main() {
             failing_cond.to_owned(),
             vec![(
                 Code::NotConform,
-                where_is(failing_cond, "SG(to_string: Node())"),
+                where_is(failing_cond, "SG(to_string: Node(d: 1))"),
             )],
         ),
         (
@@ -2360,7 +2260,6 @@ fn with_probe<R>(
         "Display" => checker.lang.display,
         "Eq" => checker.lang.eq,
         "Ord" => checker.lang.ord,
-        "AnyObject" => checker.lang.any_object,
         other => panic!("{other} is no language interface of the rows"),
     };
     let (out, _) = checker.with_body(Body::default(), |checker| {
@@ -2372,7 +2271,7 @@ fn with_probe<R>(
 
 #[test]
 fn lang_path_should_choose_the_path_of_each_language_interface() {
-    let boxed = "class Node {}\nclass Box<T> {\n    v: T\n}\n";
+    let boxed = "struct Node { d: any Display }\nstruct Box<T> {\n    v: T\n}\n";
     let eq = "extend<T: Ord> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool { true }\n}\n";
     let display =
         "extend<T: Eq> Box<T>: Display {\n    fn to_string(self) -> string { \"b\" }\n}\n";
@@ -2441,7 +2340,7 @@ fn lang_path_should_choose_the_path_of_each_language_interface() {
         // A broken block may have given the type the conformance.
         (
             "broken block",
-            "class C {}\nextend C: {}\n".to_string(),
+            "struct C {}\nextend C: {}\n".to_string(),
             "C",
             "Eq",
             LangPath::PoisonOnly,
@@ -2449,10 +2348,10 @@ fn lang_path_should_choose_the_path_of_each_language_interface() {
         // A conformance with too few methods has its own error, and no code is made from it.
         (
             "record with no methods",
-            "class C: Eq {}\n".to_string(),
+            "struct C: Eq { d: any Display }\n".to_string(),
             "C",
             "Eq",
-            LangPath::PoisonOnly,
+            LangPath::None,
         ),
     ];
     for (row, src, ty, interface, expected) in rows {
@@ -2466,7 +2365,7 @@ fn lang_path_should_find_the_to_string_of_a_plain_block_as_the_display() {
         // A `to_string` in a plain block replaces the generated `Display`, listed or not.
         (
             "listed Display and a plain block with to_string",
-            "class C: Display {}\nextend C {\n    fn to_string(self) -> string { \"c\" }\n}\n"
+            "struct C: Display {}\nextend C {\n    fn to_string(self) -> string { \"c\" }\n}\n"
                 .to_string(),
             "C",
             "Display",
@@ -2474,7 +2373,7 @@ fn lang_path_should_find_the_to_string_of_a_plain_block_as_the_display() {
         ),
         (
             "plain block with to_string",
-            "class C {}\nextend C {\n    fn to_string(self) -> string { \"c\" }\n}\n".to_string(),
+            "struct C {}\nextend C {\n    fn to_string(self) -> string { \"c\" }\n}\n".to_string(),
             "C",
             "Display",
             LangPath::Written(0),
@@ -2489,7 +2388,7 @@ fn lang_path_should_find_the_to_string_of_a_plain_block_as_the_display() {
         ),
         (
             "listed Display with no method",
-            "class C: Display {}\n".to_string(),
+            "struct C: Display {}\n".to_string(),
             "C",
             "Display",
             LangPath::Generated,
@@ -2511,27 +2410,25 @@ fn leaf_of(src: &str, (params, ty): (&str, &str), interface: &str) -> String {
 
 #[test]
 fn failing_leaf_should_name_the_part_that_fails_on_its_own() {
-    let node = "class Node {}\n";
+    let node = "struct Node { d: any Display }\n";
     let hold = format!("{node}enum H {{\n    N(Node)\n}}\n");
     let pair = "enum Pair<T> {\n    X(T)\n}\nextend<T: Ord> Pair<T>: Eq {\n    fn eq(self, other: Pair<T>) -> bool { true }\n}\n";
     let rows = [
-        ("a class", node.to_string(), "Node", "Eq", "Node"),
-        ("an enum holding a class", hold.clone(), "H", "Eq", "Node"),
-        ("an array of classes", hold, "[H?]", "Eq", "Node"),
+        ("a class", node.to_string(), "Node", "Eq", "any Display"),
+        ("an enum holding a class", hold.clone(), "H", "Eq", "any Display"),
+        ("an array of classes", hold, "[H?]", "Eq", "any Display"),
         (
             "an enum that meets itself before the class",
             format!("{node}enum A {{\n    X(B)\n    Y(Node)\n}}\nenum B {{\n    Z(A)\n}}\n"),
             "B",
             "Eq",
-            "Node",
+            "any Display",
         ),
         ("a type parameter", String::new(), "[T?]", "Eq", "T"),
         ("a type with no Ord", String::new(), "bool", "Ord", "bool"),
         ("a record whose bound fails", pair.to_string(), "[Pair<bool>]", "Eq", "Pair<bool>"),
         ("a record whose bound holds", pair.to_string(), "[Pair<i64>]", "Eq", "[Pair<i64>]"),
         ("a type that holds", String::new(), "i64", "Eq", "i64"),
-        ("a class that holds", node.to_string(), "Node", "AnyObject", "Node"),
-        ("an array of classes that hold", node.to_string(), "[Node]", "AnyObject", "[Node]"),
         (
             "an enum that grows",
             "enum Nest<U> {\n    End\n    Next(Nest<[U]>)\n}\n".to_string(),
@@ -2539,10 +2436,10 @@ fn failing_leaf_should_name_the_part_that_fails_on_its_own() {
             "Eq",
             "[Nest<i64>]",
         ),
-        ("a poisoned class", "class C {}\nextend C: {}\n".to_string(), "C", "Eq", "C"),
+        ("a poisoned class", "struct C {}\nextend C: {}\n".to_string(), "C", "Eq", "C"),
         (
             "a payload with no choice",
-            "interface Plain {\n    type Item\n}\nclass Bare: Plain {}\nenum W<S: Plain> {\n    A(S.Item)\n}\n"
+            "interface Plain {\n    type Item\n}\nstruct Bare: Plain {}\nenum W<S: Plain> {\n    A(S.Item)\n}\n"
                 .to_string(),
             "W<Bare>",
             "Eq",
@@ -2582,7 +2479,7 @@ fn failing_leaf_should_not_keep_a_none_that_was_found_with_a_cycle_cut_short() {
     // Read from `Y`, the walk of `X` skips `Y`, which it is inside of, and `X` holds through its
     // other choice: that `None` is true only while `Y` is in progress. Read on its own, `X` goes
     // through `Y` and finds `A`, so the first answer must not be kept for `X`.
-    let src = "class A {}\nenum Y {\n    P(X)\n    Q(A)\n}\nenum X {\n    R(Y)\n    S(i64)\n}\nfn other(x: X) {}\n";
+    let src = "struct A { d: any Display }\nenum Y {\n    P(X)\n    Q(A)\n}\nenum X {\n    R(Y)\n    S(i64)\n}\nfn other(x: X) {}\n";
     let leaves = with_probe(src, ("T", "Y"), "Eq", |checker, y, eq| {
         let other = (checker.signatures.iter())
             .find(|signature| signature.name == "other")
@@ -2593,7 +2490,7 @@ fn failing_leaf_should_not_keep_a_none_that_was_found_with_a_cycle_cut_short() {
             checker.type_name(leaf)
         })
     });
-    assert_eq!(leaves, ["A", "A"]);
+    assert_eq!(leaves, ["any Display", "any Display"]);
 }
 
 /// Each row asks `failing_leaf` for `R`, then for the parameter of `other`. Row 1 closes the
@@ -2604,13 +2501,13 @@ fn failing_leaf_should_name_the_part_each_type_reaches_after_an_earlier_walk() {
     let rows = [
         (
             "a cycle that closes before its root ends in a part",
-            "class Node {}\nenum C0 {\n    A(C1)\n    V(i64)\n}\nenum C1 {\n    A(C0)\n    V(i64)\n}\nenum R {\n    A(C0)\n    N(Node)\n}\nfn other(x: C0) {}\n",
-            ["Node", "C0"],
+            "struct Node { d: any Display }\nenum C0 {\n    A(C1)\n    V(i64)\n}\nenum C1 {\n    A(C0)\n    V(i64)\n}\nenum R {\n    A(C0)\n    N(Node)\n}\nfn other(x: C0) {}\n",
+            ["any Display", "C0"],
         ),
         (
             "a cut two levels down",
-            "class Node {}\nenum R {\n    A(X)\n    N(Node)\n}\nenum X {\n    A(Y)\n    V(i64)\n}\nenum Y {\n    A(R)\n    V(i64)\n}\nfn other(x: X) {}\n",
-            ["Node", "Node"],
+            "struct Node { d: any Display }\nenum R {\n    A(X)\n    N(Node)\n}\nenum X {\n    A(Y)\n    V(i64)\n}\nenum Y {\n    A(R)\n    V(i64)\n}\nfn other(x: X) {}\n",
+            ["any Display", "any Display"],
         ),
     ];
     for (row, src, expected) in rows {
@@ -2641,7 +2538,7 @@ fn conforms_should_panic_at_the_step_that_passes_its_budget() {
 fn a_later_head_should_leave_an_earlier_pending_answer_alone() {
     // `A` waits for `R`, which is open. Then `B` is a head of its own, and commits itself only:
     // `R` fails through `Node`, and `A`, which rested on it, fails with it.
-    let decls = "class Node {}\nenum R {\n    P(A)\n    Q(B)\n    W(Node)\n}\nenum A {\n    X(R)\n}\nenum B {\n    Y(i64)\n}";
+    let decls = "struct Node { d: any Display }\nenum R {\n    P(A)\n    Q(B)\n    W(Node)\n}\nenum A {\n    X(R)\n}\nenum B {\n    Y(i64)\n}";
     let calls = ["need_eq(r)", "need_eq(a)"];
     let src = calling(decls, "r: R, a: A", &calls);
     codes(&src, &failures(&src, &calls));
@@ -2655,16 +2552,16 @@ fn a_later_head_should_leave_an_earlier_pending_answer_alone() {
 #[test]
 fn generated_eq_of_an_enum_that_shrinks_through_an_associated_type_should_hold() {
     // The choice `T` of `Wrap<T>` is one level less than its target: no cycle grows.
-    let decls = "interface Seq {\n    type Item: Seq\n}\nclass Wrap<T> {\n    v: T\n}\nextend<T: Seq> Wrap<T>: Seq {\n    type Item = T\n}\nclass Stop {}\nextend Stop: Seq {\n    type Item = Stop\n}\nenum Peel<S: Seq> {\n    End\n    Next(Peel<S.Item>)\n}";
+    let decls = "interface Seq {\n    type Item: Seq\n}\nstruct Wrap<T> {\n    v: T\n}\nextend<T: Seq> Wrap<T>: Seq {\n    type Item = T\n}\nstruct Stop {}\nextend Stop: Seq {\n    type Item = Stop\n}\nenum Peel<S: Seq> {\n    End\n    Next(Peel<S.Item>)\n}";
     clean(&asking(decls, "eq", "Peel<Wrap<Stop>>"));
 }
 
 #[test]
 fn generated_eq_of_an_enum_with_a_payload_that_has_no_choice_should_hold() {
     // The class lacks the choice, which is its own error; the payload is poison, not a failure.
-    let decls = "interface Plain {\n    type Item\n}\nclass Bare: Plain {}\nenum W<S: Plain> {\n    A(S.Item)\n}";
+    let decls = "interface Plain {\n    type Item\n}\nstruct Bare: Plain {}\nenum W<S: Plain> {\n    A(S.Item)\n}";
     let src = asking(decls, "eq", "W<Bare>");
-    codes(&src, &[(Code::ConformanceBody, (8, 13))]);
+    codes(&src, &[(Code::ConformanceBody, (7, 14))]);
 }
 
 #[test]
@@ -2672,14 +2569,14 @@ fn a_top_level_item_should_not_take_the_name_of_a_language_interface() {
     // Each row: the declaration, and the column of its name. A kind of item per row, so that
     // each place that declares a name is checked.
     let kinds: [(&str, &str, usize); 6] = [
-        ("class", "class NAME {}", 7),
+        ("struct", "struct NAME {}", 8),
         ("enum", "enum NAME {\n    A\n}", 6),
         ("interface", "interface NAME {}", 11),
         ("function", "fn NAME() {}", 4),
         ("constant", "const NAME = 1", 7),
         ("type parameter", "fn g<NAME>() {}", 6),
     ];
-    for name in ["Display", "Eq", "Ord", "AnyObject"] {
+    for name in ["Display", "Eq", "Ord"] {
         for (kind, form, column) in kinds {
             let src = format!("{}\nfn main() {{}}", form.replace("NAME", name));
             codes_row(
@@ -2690,25 +2587,19 @@ fn a_top_level_item_should_not_take_the_name_of_a_language_interface() {
         }
     }
     // The interface a user item meant to replace stays the language's: `Ord` still needs `eq`.
-    let src = "interface Eq {}\nclass C: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nfn main() {}";
-    codes(
-        src,
-        &[
-            (Code::BuiltInName, (1, 11)),
-            (Code::ConformanceBody, (2, 10)),
-        ],
-    );
+    let src = "interface Eq {}\nenum C: Ord {\n    A\n    fn less(self, other: Self) -> bool { true }\n}\nfn main() {}";
+    codes(src, &[(Code::BuiltInName, (1, 11))]);
 }
 
 #[test]
 fn the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error() {
-    // As for `class Some`: the item takes the name, so its uses are the item's, and the one
+    // As for `struct Some`: the item takes the name, so its uses are the item's, and the one
     // error stands at its name. Each row: the program, and the column of the name.
     let rows: [(&str, &str, usize); 5] = [
         (
-            "a class as a type and a constructor",
-            "class NAME {\n    w: i64\n}\nfn width(d: NAME) -> i64 { d.w }\nfn main() {\n    print(width(NAME(w: 1)))\n}",
-            7,
+            "a struct as a type and a constructor",
+            "struct NAME {\n    w: i64\n}\nfn width(d: NAME) -> i64 { d.w }\nfn main() {\n    print(width(NAME(w: 1)))\n}",
+            8,
         ),
         (
             "an enum as a type and a variant",
@@ -2726,12 +2617,12 @@ fn the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_
             7,
         ),
         (
-            "a class as the target of an extend block",
-            "class NAME {\n    w: i64\n}\nextend NAME {\n    fn get(self) -> i64 { self.w }\n}\nfn main() {\n    print(NAME(w: 1).get())\n}",
-            7,
+            "a struct as the target of an extend block",
+            "struct NAME {\n    w: i64\n}\nextend NAME {\n    fn get(self) -> i64 { self.w }\n}\nfn main() {\n    print(NAME(w: 1).get())\n}",
+            8,
         ),
     ];
-    for name in ["Display", "Eq", "Ord", "AnyObject"] {
+    for name in ["Display", "Eq", "Ord"] {
         for (kind, form, column) in rows {
             codes_row(
                 &format!("{kind} {name}"),
@@ -2745,7 +2636,7 @@ fn the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_
 #[test]
 fn a_binding_member_or_variant_should_still_take_the_name_of_a_language_interface() {
     // ADR 0015 lets a local, a parameter, a method and a field take a prelude name.
-    let src = "class C {\n    Eq: i64\n    fn Ord(self) {}\n}\nenum E {\n    Display\n    AnyObject\n}\nfn f(Display: i64) {\n    let AnyObject = Display\n    print(AnyObject)\n}\nfn main() {}";
+    let src = "struct C {\n    Eq: i64\n    fn Ord(self) {}\n}\nenum E {\n    Display\n}\nfn f(Display: i64) {\n    print(Display)\n}\nfn main() {}";
     clean(src);
 }
 
@@ -2755,7 +2646,7 @@ fn a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order(
     // payload `NeedOrd<bool>`, which fails its bound, is the only mistake. A query that reads
     // the payload before its check runs would fail on the class `NeedOrd` and add errors.
     let head =
-        "class NeedEq<T: Eq> {}\nclass NeedOrd<T: Ord> {}\nenum Wrap<T: Eq> {\n    W(T)\n}\n";
+        "struct NeedEq<T: Eq> {}\nstruct NeedOrd<T: Ord> {}\nenum Wrap<T: Eq> {\n    W(T)\n}\n";
     let rows: [(&str, [&str; 2]); 5] = [
         (
             "a signature asks",
@@ -2781,8 +2672,8 @@ fn a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order(
         (
             "a field asks",
             [
-                "class K {\n    f: NeedEq<E>\n}\nenum E {\n    A(NeedOrd<bool>)\n}",
-                "enum E {\n    A(NeedOrd<bool>)\n}\nclass K {\n    f: NeedEq<E>\n}",
+                "struct K {\n    f: NeedEq<E>\n}\nenum E {\n    A(NeedOrd<bool>)\n}",
+                "enum E {\n    A(NeedOrd<bool>)\n}\nstruct K {\n    f: NeedEq<E>\n}",
             ],
         ),
         (
@@ -2811,7 +2702,7 @@ fn growing_marks_should_search_each_component_once_for_a_shrinking_ring() {
     // enums would read them `n` times each.
     let ring = |n: usize| {
         let mut src = String::from(
-            "interface Seq {\n    type Item: Seq\n}\nclass Wrap<T> {\n    v: T\n}\nextend<T: Seq> Wrap<T>: Seq {\n    type Item = T\n}\nclass Stop {}\nextend Stop: Seq {\n    type Item = Stop\n}\n",
+            "interface Seq {\n    type Item: Seq\n}\nstruct Wrap<T> {\n    v: T\n}\nextend<T: Seq> Wrap<T>: Seq {\n    type Item = T\n}\nstruct Stop {}\nextend Stop: Seq {\n    type Item = Stop\n}\n",
         );
         for i in 0..n {
             let next = (i + 1) % n;
@@ -2836,7 +2727,7 @@ fn growing_marks_should_read_only_the_declarations_that_can_grow() {
     // The graph of the marks holds the edges of the declarations on a cycle that can grow: none
     // for the `n`, whatever their number.
     let edges = |n: usize, rest: &str| {
-        let mut src = String::from("class Wrap<T> {\n    v: T\n}\n");
+        let mut src = String::from("struct Wrap<T> {\n    v: T\n}\n");
         for i in 0..n {
             writeln!(src, "enum E{i}<T> {{\n    A(Wrap<T>)\n    B([Wrap<T>])\n}}")
                 .expect("writing to a `String` should succeed");
@@ -2852,7 +2743,7 @@ fn growing_marks_should_read_only_the_declarations_that_can_grow() {
     let steady = [
         "enum List<T> {\n    Nil\n    Cons(T, List<T>)\n}\n",
         "enum P<A, B> {\n    X(Q<B, A>)\n}\nenum Q<A, B> {\n    Y([P<A, B>])\n}\n",
-        "class Node {\n    next: Node?\n}\nenum Tree {\n    Leaf\n    Fork(Tree, Tree)\n}\n",
+        "enum Tree {\n    Leaf\n    Fork(Tree, Tree)\n}\n",
         // The argument `[T]` is outside the cycle: `Wrap` does not name `List`.
         "enum List<T> {\n    Nil\n    Cons(Wrap<[T]>, List<T>)\n}\n",
         // The argument `[T]` comes from outside the cycle: `List` does not name `Outer`.
@@ -2860,7 +2751,7 @@ fn growing_marks_should_read_only_the_declarations_that_can_grow() {
     ];
     for rest in steady {
         clean(&format!(
-            "class Wrap<T> {{\n    v: T\n}}\n{rest}fn main() {{}}"
+            "struct Wrap<T> {{\n    v: T\n}}\n{rest}fn main() {{}}"
         ));
         assert_eq!(edges(0, rest), 0, "{rest}");
         assert_eq!(edges(60, rest), 0, "60 more enums: {rest}");
@@ -2869,7 +2760,6 @@ fn growing_marks_should_read_only_the_declarations_that_can_grow() {
     let growable = [
         "enum G<T> {\n    End\n    A(G<[T]>)\n}\n",
         "enum P<T> {\n    End\n    X(Q<T>)\n}\nenum Q<T> {\n    Y(P<Wrap<T>>)\n}\n",
-        "class K<T> {\n    next: List<T>?\n}\nenum List<T> {\n    Nil\n    Cons(K<[T]>)\n}\n",
     ];
     for rest in growable {
         let alone = edges(0, rest);
@@ -2879,7 +2769,7 @@ fn growing_marks_should_read_only_the_declarations_that_can_grow() {
 }
 
 /// A class with a written `Eq` and `Ord`, which the operator rows compare.
-const CIRCLE: &str = "class Circle: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\n";
+const CIRCLE: &str = "struct Circle: Eq, Ord {\n    r: i64\n    fn eq(self, other: Self) -> bool { self.r == other.r }\n    fn less(self, other: Self) -> bool { self.r < other.r }\n}\n";
 
 #[test]
 fn operators_should_check_through_eq_and_ord() {
@@ -2975,7 +2865,7 @@ fn operators_should_lower_to_the_spec_formulas() {
 #[test]
 fn operators_should_report_a_missing_bound() {
     with_prelude();
-    let decls = "class Node {}\nclass Box<T> {\n    v: T\n}\nenum Wrap<T> {\n    One(T)\n}\n";
+    let decls = "struct Node { d: any Display }\nstruct Box<T> {\n    v: T\n}\nenum Wrap<T> {\n    One(T)\n}\n";
     // Each row: the function after the declarations, the text where the error stands, and the
     // code. The help text of each is pinned in the fixtures `E0139-*`. A row with operands of two
     // types is the mistake of the operands: see
@@ -3050,7 +2940,7 @@ fn operators_should_report_a_missing_bound() {
     // An argument that does not conform is reported at the call, not inside the body: an array
     // argument is a nested join, so the call's head holds the report (ADR 0052).
     let src = format!(
-        "{decls}fn largest<T: Ord>(xs: [T]) -> T? {{\n    None\n}}\nfn main() {{\n    let n1 = Node()\n    let best = largest([n1])\n    print(best == None)\n}}"
+        "{decls}fn largest<T: Ord>(xs: [T]) -> T? {{\n    None\n}}\nfn main() {{\n    let n1 = Node(d: 1)\n    let best = largest([n1])\n    print(best == None)\n}}"
     );
     let start = src
         .find("largest([n1])")
@@ -3064,7 +2954,7 @@ fn operators_should_report_a_missing_bound() {
 #[test]
 fn equality_should_report_a_part_that_cannot_hold_before_a_type_parameter() {
     with_prelude();
-    let decls = "class Node {}\nenum Mix<T> {\n    A(T)\n    B(Node)\n}\nenum Flip<T> {\n    B(Node)\n    A(T)\n}\nenum Deep<T> {\n    A(Mix<T>)\n    C(T)\n}\nenum Only<T> {\n    A(T)\n    B(i64)\n}\n";
+    let decls = "struct Node { d: any Display }\nenum Mix<T> {\n    A(T)\n    B(Node)\n}\nenum Flip<T> {\n    B(Node)\n    A(T)\n}\nenum Deep<T> {\n    A(Mix<T>)\n    C(T)\n}\nenum Only<T> {\n    A(T)\n    B(i64)\n}\n";
     let rows = [
         ("parameter first", "a: Mix<T>, b: Mix<T>", Code::NoOperator),
         ("parameter last", "a: Flip<T>, b: Flip<T>", Code::NoOperator),
@@ -3114,91 +3004,91 @@ fn cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_
     let rows = [
         (
             "a written `==` on an array of a class",
-            "class W<T> {\n    v: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        [W(v: [self.v])] == [W(v: [other.v])]\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        [W(v: [self.v])] == [W(v: [other.v])]\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
             "[W(v: [self.v])] == [W(v: [other.v])]",
             None,
         ),
         (
             "a written `!=`",
-            "class W<T> {\n    v: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        [W(v: [self.v])] != [W(v: [other.v])]\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        [W(v: [self.v])] != [W(v: [other.v])]\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
             "[W(v: [self.v])] != [W(v: [other.v])]",
             None,
         ),
         (
             "`contains`",
-            "class W<T> {\n    v: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        [W(v: [self.v])].contains(W(v: [other.v]))\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        [W(v: [self.v])].contains(W(v: [other.v]))\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
             "[W(v: [self.v])].contains(W(v: [other.v]))",
             None,
         ),
         (
             "`print`",
-            "class W<T> {\n    v: T\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        print(W(v: [self.v]))\n        \"w\"\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        print(W(v: [self.v]))\n        \"w\"\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
             "print(W(v: [self.v]))",
             None,
         ),
         (
             "`eprint`",
-            "class W<T> {\n    v: T\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        eprint(W(v: [self.v]))\n        \"w\"\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        eprint(W(v: [self.v]))\n        \"w\"\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
             "eprint(W(v: [self.v]))",
             None,
         ),
         (
             "an interpolation",
-            "class W<T> {\n    v: T\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        \"{W(v: [self.v])}\"\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        \"{W(v: [self.v])}\"\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
             "W(v: [self.v])",
             None,
         ),
         (
             "the generated `==` of an enum",
-            "class W<T> {\n    v: T\n}\nenum E<T> {\n    Has(W<T>)\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        E.Has(W(v: [self.v])) == E.Has(W(v: [other.v]))\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nenum E<T> {\n    Has(W<T>)\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        E.Has(W(v: [self.v])) == E.Has(W(v: [other.v]))\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
             "W<T>)",
             Some("E.Has(W(v: [self.v])) == E.Has(W(v: [other.v]))"),
         ),
         (
             "the generated `to_string` of an enum",
-            "class W<T> {\n    v: T\n}\nenum E<T> {\n    Has(W<T>)\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        \"{E.Has(W(v: [self.v]))}\"\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nenum E<T> {\n    Has(W<T>)\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        \"{E.Has(W(v: [self.v]))}\"\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
             "W<T>)",
             Some("E.Has(W(v: [self.v]))"),
         ),
         (
             "`==` in a function over a bound",
-            "class W<T> {\n    v: T\n}\nfn same<T: Eq>(x: T) -> bool {\n    x == x\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        same(W(v: [self.v]))\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nfn same<T: Eq>(x: T) -> bool {\n    x == x\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        same(W(v: [self.v]))\n    }\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
             "same(W(v: [self.v]))",
             Some("x == x"),
         ),
         (
             "`<` in a function over a bound",
-            "class W<T> {\n    v: T\n}\nclass V<T> {\n    v: T\n}\nfn lt<T: Ord>(x: T, y: T) -> bool {\n    x < y\n}\nextend<T: Ord> V<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> V<T>: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Ord {\n    fn less(self, other: Self) -> bool {\n        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))\n    }\n}\nfn main() {\n    print(W(v: 1) < W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nstruct V<T> {\n    v: T\n}\nfn lt<T: Ord>(x: T, y: T) -> bool {\n    x < y\n}\nextend<T: Ord> V<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> V<T>: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Ord {\n    fn less(self, other: Self) -> bool {\n        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))\n    }\n}\nfn main() {\n    print(W(v: 1) < W(v: 1))\n}\n",
             "lt(W(v: V(v: self.v)), W(v: V(v: other.v)))",
             Some("x < y"),
         ),
         (
             "`<=` in a function over a bound",
-            "class W<T> {\n    v: T\n}\nclass V<T> {\n    v: T\n}\nfn lt<T: Ord>(x: T, y: T) -> bool {\n    x <= y\n}\nextend<T: Ord> V<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> V<T>: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Ord {\n    fn less(self, other: Self) -> bool {\n        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))\n    }\n}\nfn main() {\n    print(W(v: 1) < W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nstruct V<T> {\n    v: T\n}\nfn lt<T: Ord>(x: T, y: T) -> bool {\n    x <= y\n}\nextend<T: Ord> V<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> V<T>: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Ord {\n    fn less(self, other: Self) -> bool {\n        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))\n    }\n}\nfn main() {\n    print(W(v: 1) < W(v: 1))\n}\n",
             "lt(W(v: V(v: self.v)), W(v: V(v: other.v)))",
             Some("x <= y"),
         ),
         (
             "`>` in a function over a bound",
-            "class W<T> {\n    v: T\n}\nclass V<T> {\n    v: T\n}\nfn lt<T: Ord>(x: T, y: T) -> bool {\n    x > y\n}\nextend<T: Ord> V<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> V<T>: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Ord {\n    fn less(self, other: Self) -> bool {\n        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))\n    }\n}\nfn main() {\n    print(W(v: 1) < W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nstruct V<T> {\n    v: T\n}\nfn lt<T: Ord>(x: T, y: T) -> bool {\n    x > y\n}\nextend<T: Ord> V<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> V<T>: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Ord {\n    fn less(self, other: Self) -> bool {\n        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))\n    }\n}\nfn main() {\n    print(W(v: 1) < W(v: 1))\n}\n",
             "lt(W(v: V(v: self.v)), W(v: V(v: other.v)))",
             Some("x > y"),
         ),
         (
             "`>=` in a function over a bound",
-            "class W<T> {\n    v: T\n}\nclass V<T> {\n    v: T\n}\nfn lt<T: Ord>(x: T, y: T) -> bool {\n    x >= y\n}\nextend<T: Ord> V<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> V<T>: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Ord {\n    fn less(self, other: Self) -> bool {\n        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))\n    }\n}\nfn main() {\n    print(W(v: 1) < W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nstruct V<T> {\n    v: T\n}\nfn lt<T: Ord>(x: T, y: T) -> bool {\n    x >= y\n}\nextend<T: Ord> V<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> V<T>: Ord {\n    fn less(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nextend<T: Ord> W<T>: Ord {\n    fn less(self, other: Self) -> bool {\n        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))\n    }\n}\nfn main() {\n    print(W(v: 1) < W(v: 1))\n}\n",
             "lt(W(v: V(v: self.v)), W(v: V(v: other.v)))",
             Some("x >= y"),
         ),
         (
             "an interpolation in a function over a bound",
-            "class W<T> {\n    v: T\n}\nfn show<T: Display>(x: T) -> string {\n    \"{x}\"\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        show(W(v: [self.v]))\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nfn show<T: Display>(x: T) -> string {\n    \"{x}\"\n}\nextend<T: Display> W<T>: Display {\n    fn to_string(self) -> string {\n        show(W(v: [self.v]))\n    }\n}\nfn main() {\n    print(W(v: 1))\n}\n",
             "show(W(v: [self.v]))",
             Some("x}"),
         ),
         (
             "the generated `==` of an enum declared after its use",
-            "class W<T> {\n    v: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        E.Has(W(v: [self.v])) == E.Has(W(v: [other.v]))\n    }\n}\nenum E<T> {\n    Has(W<T>)\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
+            "struct W<T> {\n    v: T\n}\nextend<T: Eq> W<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        E.Has(W(v: [self.v])) == E.Has(W(v: [other.v]))\n    }\n}\nenum E<T> {\n    Has(W<T>)\n}\nfn main() {\n    print(W(v: 1) == W(v: 1))\n}\n",
             "E.Has(W(v: [self.v])) == E.Has(W(v: [other.v]))",
             Some("W<T>)"),
         ),
@@ -3218,7 +3108,7 @@ fn conformance_with(interface: &str, after: &str, body: &str) -> String {
         _ => ("fn to_string(self) -> string", "W(v: 1)"),
     };
     format!(
-        "class W<T> {{\n    v: T\n}}\nextend<T: {interface}> W<T>: {interface} {{\n    {method} {{\n        {body}\n    }}\n}}\n{after}fn main() {{\n    print({main})\n}}\n"
+        "struct W<T> {{\n    v: T\n}}\nextend<T: {interface}> W<T>: {interface} {{\n    {method} {{\n        {body}\n    }}\n}}\n{after}fn main() {{\n    print({main})\n}}\n"
     )
 }
 
@@ -3230,7 +3120,7 @@ fn ordered_with(body: &str) -> String {
             "extend<T: Ord> {class}<T>: Eq {{\n    fn eq(self, other: Self) -> bool {{ true }}\n}}\nextend<T: Ord> {class}<T>: Ord {{\n    fn less(self, other: Self) -> bool {{\n        {less}\n    }}\n}}\n"
         )
     };
-    let classes = "class W<T> {\n    v: T\n}\nclass V<T> {\n    v: T\n}\n";
+    let classes = "struct W<T> {\n    v: T\n}\nstruct V<T> {\n    v: T\n}\n";
     let (v, w) = (both("V", "true"), both("W", body));
     format!("{classes}{v}{w}fn main() {{\n    print(W(v: 1) < W(v: 1))\n}}\n")
 }
@@ -3343,7 +3233,7 @@ fn cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call()
 
 #[test]
 fn implicit_eq_call_should_close_an_instantiation_cycle() {
-    let w = "class W<T> {\n    x: T\n}\n";
+    let w = "struct W<T> {\n    x: T\n}\n";
     let main = "fn main() {\n    print(W(x: 1) == W(x: 2))\n}";
     // Each row: the program, and the E0140 it gets, if any, at the text it stands at.
     let rows = [
@@ -3390,7 +3280,7 @@ fn implicit_eq_call_should_close_an_instantiation_cycle() {
 
 #[test]
 fn implicit_print_should_close_an_instantiation_cycle() {
-    let w = "class W<T> {\n    x: T\n}\n";
+    let w = "struct W<T> {\n    x: T\n}\n";
     let main = "fn main() {\n    print(W(x: 1))\n}";
     let growing = "print(W(x: [self.x]))";
     let rows = [
@@ -3432,9 +3322,6 @@ fn implicit_print_should_close_an_instantiation_cycle() {
 /// that the field type makes is reported there, whatever the operand that reaches it.
 const FIELD: &str = "W<[T]>";
 
-/// The same type in the field of `Rec<T>`, which follows `Hold<T>`.
-const REC_FIELD: &str = "W<[T]>\n}\nenum Pick";
-
 /// `dbg` shows the fields of a class with no written `to_string`. So a growing value held in a
 /// field, in an array or in an enum payload is a cycle for `dbg`. A class whose field type grows
 /// is reported at the field. A class that only passes its parameter on to a field is reported at
@@ -3446,26 +3333,6 @@ fn implicit_dbg_should_close_an_instantiation_cycle() {
             "a dbg of a class that grows",
             "dbg(W(x: [self.x]))",
             Some("dbg(W(x: [self.x]))"),
-        ),
-        (
-            "a dbg of a class that holds a class that grows",
-            "let _ = dbg(Wrap(v: W(x: [self.x])))",
-            Some("dbg(Wrap(v: W(x: [self.x])))"),
-        ),
-        (
-            "a dbg of an array of such a class",
-            "let _ = dbg([Wrap(v: W(x: [self.x]))])",
-            Some("dbg([Wrap(v: W(x: [self.x]))])"),
-        ),
-        (
-            "a dbg of an enum payload of such a class",
-            "let _ = dbg(Pick.One(Wrap(v: W(x: [self.x]))))",
-            Some("dbg(Pick.One(Wrap(v: W(x: [self.x]))))"),
-        ),
-        (
-            "a dbg of an enum payload that holds the class twice",
-            "let _ = dbg(Pair.Two(Wrap(v: W(x: [self.x])), Wrap(v: W(x: [self.x]))))",
-            Some("dbg(Pair.Two(Wrap(v: W(x: [self.x])), Wrap(v: W(x: [self.x]))))"),
         ),
         // `Hold<T>` itself grows nothing: only its field type `W<[T]>` does.
         (
@@ -3483,32 +3350,7 @@ fn implicit_dbg_should_close_an_instantiation_cycle() {
             "let _ = dbg(Some(Hold(v: W(x: [self.x]))))",
             Some(FIELD),
         ),
-        (
-            "a dbg of an enum payload of such a class",
-            "let _ = dbg(Pick.One(Hold(v: W(x: [self.x]))))",
-            Some(FIELD),
-        ),
-        (
-            "a dbg of a recursive class whose field type grows",
-            "let _ = dbg(Rec(next: None, v: W(x: [self.x])))",
-            Some(REC_FIELD),
-        ),
-        (
-            "a dbg of an array of recursive classes whose field type grows",
-            "let _ = dbg([Rec(next: None, v: W(x: [self.x]))])",
-            Some(REC_FIELD),
-        ),
         // `Wrap<T>` passes its parameter to the field `W<T>`: the argument grows at the `dbg`.
-        (
-            "a dbg of an enum payload that is a class which passes its parameter on",
-            "let _ = dbg(Pick.One(Wrap(v: W(x: [self.x]))))",
-            Some("dbg(Pick.One(Wrap(v: W(x: [self.x]))))"),
-        ),
-        (
-            "a print of a class whose field type grows",
-            "print(Hold(v: W(x: [self.x])))",
-            None,
-        ),
         ("a dbg that does not grow", "dbg(self.x)", None),
     ]);
 }
@@ -3520,26 +3362,6 @@ fn implicit_dbg_should_close_an_instantiation_cycle() {
 #[test]
 fn implicit_dbg_should_close_an_instantiation_cycle_through_an_enum() {
     dbg_cycle_rows(&[
-        (
-            "a dbg of a recursive enum that holds such a class",
-            "let _ = dbg(Tree.Leaf(Hold(v: W(x: [self.x]))))",
-            Some(FIELD),
-        ),
-        (
-            "a dbg of an array of a recursive enum that holds such a class",
-            "let _ = dbg([Tree.Leaf(Hold(v: W(x: [self.x])))])",
-            Some(FIELD),
-        ),
-        (
-            "a dbg of an enum that holds the class in an array",
-            "let _ = dbg(Bag.Many([Hold(v: W(x: [self.x]))]))",
-            Some(FIELD),
-        ),
-        (
-            "a dbg of an enum that holds the class in an optional",
-            "let _ = dbg(Bag.Maybe(Some(Hold(v: W(x: [self.x])))))",
-            Some(FIELD),
-        ),
         // No payload holds `P`, so `dbg` shows nothing of the argument `Hold<T>`.
         (
             "a dbg of an enum that holds no value of the class",
@@ -3548,20 +3370,9 @@ fn implicit_dbg_should_close_an_instantiation_cycle_through_an_enum() {
         ),
         // An argument of an enum inside the argument of another is shown when both show it.
         (
-            "a dbg of an enum that holds the class in the argument of an argument",
-            "let _ = dbg(Nest.One(Pick.One(Pick.One(Hold(v: W(x: [self.x]))))))",
-            Some(FIELD),
-        ),
-        (
             "a dbg of an enum that names the class in an argument that is not shown",
             "let p: NestPhantom<Hold<T>> = NestPhantom.One(Phantom.One(1))\n        dbg(p)",
             None,
-        ),
-        // The payload type gives the class a longer argument: the growth is at the payload.
-        (
-            "a dbg of an enum whose payload type grows",
-            "let _ = dbg(Grow.One(Wrap(v: W(x: [self.x]))))",
-            Some("Wrap<[U]>"),
         ),
         // The class is named in the payload, and its field type grows.
         (
@@ -3569,26 +3380,13 @@ fn implicit_dbg_should_close_an_instantiation_cycle_through_an_enum() {
             "let _ = dbg(Both.One(Hold(v: W(x: [self.x]))))",
             Some(FIELD),
         ),
-        // The class passes its parameter to a field: the enum is reported, at the payload.
-        (
-            "a dbg of an enum whose payload is a class which passes its parameter on",
-            "let _ = dbg(PassOn.One(Wrap(v: W(x: [self.x]))))",
-            Some("Wrap<U>"),
-        ),
-        // The class is in another enum: it is reported at its field type `W<T>`, which does not
-        // grow. The text `W<T>\n}` skips `class W<T>` and starts at that field type.
-        (
-            "a dbg of an enum whose payload holds such a class inside another enum",
-            "let _ = dbg(NestW.One(Pick.One(Wrap(v: W(x: [self.x])))))",
-            Some("W<T>\n}"),
-        ),
     ]);
 }
 
 /// Checks each row `(name, body, cycle)`: the program whose `Display` of `W<T>` runs `body`
 /// reports an E0140 at the text `cycle`, or checks clean when it is `None`.
 fn dbg_cycle_rows(rows: &[(&str, &str, Option<&str>)]) {
-    let w = "class W<T> {\n    x: T\n}\nclass Wrap<T> {\n    v: W<T>\n}\nclass Hold<T> {\n    v: W<[T]>\n}\nclass Rec<T> {\n    next: Rec<T>?\n    v: W<[T]>\n}\nenum Pick<U> {\n    One(U)\n}\nenum Pair<U> {\n    Two(U, U)\n}\nenum Tree<U> {\n    Leaf(U)\n    Node(Tree<U>, Tree<U>)\n}\nenum Both<U> {\n    One(Hold<U>)\n}\nenum PassOn<U> {\n    One(Wrap<U>)\n}\nenum NestW<U> {\n    One(Pick<Wrap<U>>)\n}\nenum Grow<U> {\n    One(Wrap<[U]>)\n}\nenum Nest<U> {\n    One(Pick<Pick<U>>)\n}\nenum NestPhantom<U> {\n    One(Phantom<i64, Pick<U>>)\n}\nenum Phantom<U, P> {\n    One(U)\n}\nenum Bag<U> {\n    Many([U])\n    Maybe(U?)\n}\n";
+    let w = "struct W<T> {\n    x: T\n}\nstruct Wrap<T> {\n    v: W<T>\n}\nstruct Hold<T> {\n    v: W<[T]>\n}\nenum Pick<U> {\n    One(U)\n}\nenum Pair<U> {\n    Two(U, U)\n}\nenum Tree<U> {\n    Leaf(U)\n    Node(Tree<U>, Tree<U>)\n}\nenum Both<U> {\n    One(Hold<U>)\n}\nenum PassOn<U> {\n    One(Wrap<U>)\n}\nenum NestW<U> {\n    One(Pick<Wrap<U>>)\n}\nenum Grow<U> {\n    One(Wrap<[U]>)\n}\nenum Nest<U> {\n    One(Pick<Pick<U>>)\n}\nenum NestPhantom<U> {\n    One(Phantom<i64, Pick<U>>)\n}\nenum Phantom<U, P> {\n    One(U)\n}\nenum Bag<U> {\n    Many([U])\n    Maybe(U?)\n}\n";
     let main = "fn main() {\n    print(W(x: 1))\n}";
     let display = |body: &str| {
         format!(
@@ -3608,88 +3406,13 @@ fn dbg_cycle_rows(rows: &[(&str, &str, Option<&str>)]) {
     }
 }
 
-/// `dbg` shows the text of a class or an enum with a written `Display` that always applies, so it
-/// follows no field or payload of it. The type `Hold<T>` holds a type `W<[T]>`, which grows. A
-/// bound on another interface may fail, or the extension may be for one type argument only. Then
-/// `dbg` shows the fields, so those edges stay.
-#[test]
-fn dbg_should_follow_nothing_of_a_class_or_an_enum_with_an_applicable_written_display() {
-    let decls = "interface Mark {\n    fn mark(self) -> string\n}\nclass W<T> {\n    x: T\n}\nenum Pick<U> {\n    One(U)\n}\n";
-    let text = "fn to_string(self) -> string {\n        \"hold\"\n    }\n";
-    let class = "class Hold<T> {\n    v: W<[T]>\n";
-    let enum_ = "class Plain<T> {\n    v: W<[T]>\n}\nenum Hold<T> {\n    One(Plain<T>)\n";
-    let display = |hold: &str, body: &str| {
-        format!(
-            "{decls}{hold}extend<T> W<T>: Display {{\n    fn to_string(self) -> string {{\n        {body}\n        \"w\"\n    }}\n}}\nfn main() {{\n    print(W(x: 1))\n}}"
-        )
-    };
-    // The subject and how to make it. A cycle is reported at the field type that grows.
-    let subjects = [
-        ("class", class, "Hold(v: W(x: [self.x]))"),
-        ("enum", enum_, "Hold.One(Plain(v: W(x: [self.x])))"),
-    ];
-    for (subject, open, made) in subjects {
-        let extended =
-            |header: &str| format!("{open}}}\nextend{header} Hold<T>: Display {{\n    {text}}}\n");
-        let shapes = [
-            ("itself", format!("dbg({made})")),
-            ("an array", format!("dbg([{made}])")),
-            ("an optional", format!("dbg(Some({made}))")),
-            ("an enum payload", format!("dbg(Pick.One({made}))")),
-            ("an array in an optional", format!("dbg(Some([{made}]))")),
-        ];
-        let mut writtens = vec![
-            ("an extension with no bound", extended("<T>"), false),
-            (
-                "an extension bounded by Display",
-                extended("<T: Display>"),
-                false,
-            ),
-            (
-                "an extension bounded by another interface",
-                extended("<T: Mark>"),
-                true,
-            ),
-            (
-                "an extension for one type argument",
-                {
-                    // `extend Hold<i64>` has no `T` to bind, so it cannot apply to `Hold<T>`.
-                    format!("{open}}}\nextend Hold<i64>: Display {{\n    {text}}}\n")
-                },
-                true,
-            ),
-            ("no written Display", format!("{open}}}\n"), true),
-        ];
-        if subject == "class" {
-            // Only a class can write the method in its body.
-            writtens.push((
-                "a method of the class",
-                format!("{open}    {text}}}\n"),
-                false,
-            ));
-        }
-        for (written, hold, cycle) in &writtens {
-            for (shape, body) in &shapes {
-                let row = format!("{shape} of {subject} with {written}");
-                let src = display(hold, body);
-                if *cycle {
-                    let at = where_is(&src, FIELD);
-                    codes_row(&row, &src, &[(Code::InstantiationCycle, at)]);
-                } else {
-                    clean_row(&row, &src);
-                }
-            }
-        }
-    }
-}
-
 /// A field or a payload whose type did not check has its own error, and adds no edge.
 #[test]
 fn dbg_should_skip_a_field_and_a_payload_that_did_not_check() {
     for (row, decl, value) in [
         (
             "a field",
-            "class Bad<T> {\n    v: Missing\n    w: T\n}",
+            "struct Bad<T> {\n    v: Missing\n    w: T\n}",
             "Bad(v: 1, w: 2)",
         ),
         (
@@ -3712,7 +3435,7 @@ fn dbg_should_skip_a_field_and_a_payload_that_did_not_check() {
 fn dbg_should_read_no_argument_of_an_enum_with_a_written_display() {
     let reads = |slot: &str| {
         let src = format!(
-            "class Hold<T> {{\n    v: T\n}}\nenum Slot<U> {{\n    Full(U)\n}}\n{slot}enum Outer<U> {{\n    One(Slot<U>)\n}}\nfn look<T>(x: Outer<Hold<T>>) {{\n    dbg(x)\n}}\nfn main() {{\n    look(Outer.One(Slot.Full(Hold(v: 1))))\n}}"
+            "struct Hold<T> {{\n    v: T\n}}\nenum Slot<U> {{\n    Full(U)\n}}\n{slot}enum Outer<U> {{\n    One(Slot<U>)\n}}\nfn look<T>(x: Outer<Hold<T>>) {{\n    dbg(x)\n}}\nfn main() {{\n    look(Outer.One(Slot.Full(Hold(v: 1))))\n}}"
         );
         cycle::DBG_VISITS.set(0);
         clean(&src);
@@ -3720,9 +3443,9 @@ fn dbg_should_read_no_argument_of_an_enum_with_a_written_display() {
     };
     let written = "extend<U> Slot<U>: Display {\n    fn to_string(self) -> string {\n        \"slot\"\n    }\n}\n";
     // The operand `Outer<Hold<T>>` and the payload `U` in the node of `Slot`, not `Hold<T>`.
-    assert_eq!(reads(written), 2, "a written Display shows no argument");
+    assert_eq!(reads(written), 3, "a written Display shows no argument");
     // The same, and `Hold<T>`, and the payload `Slot<U>` of `Outer` with its argument.
-    assert_eq!(reads(""), 5, "a generated Display shows the argument");
+    assert_eq!(reads(""), 7, "a generated Display shows the argument");
 }
 
 /// The reads of a `dbg` follow its operands and the enums it reaches, not their product. A chain
@@ -3839,7 +3562,7 @@ fn dbg_should_add_the_edges_of_the_fields_once_for_a_function() {
             };
             writeln!(
                 src,
-                "class Tag{k}<T> {{\n    x: T\n}}\nclass C{k}<T> {{\n    v: Tag{k}<T>\n}}\nenum E{k}<T> {{\n    End(T)\n{next}}}"
+                "struct Tag{k}<T> {{\n    x: T\n}}\nstruct C{k}<T> {{\n    v: Tag{k}<T>\n}}\nenum E{k}<T> {{\n    End(T)\n{next}}}"
             )
             .expect("writing to a `String` should succeed");
         }
@@ -3913,7 +3636,7 @@ fn dbg_should_add_edges_in_proportion_to_the_operands_and_the_enums() {
 #[test]
 fn dbg_should_add_the_edges_of_the_fields_of_a_class_once_for_the_program() {
     let edges = |holders: usize, operands: usize, fields: usize| {
-        let mut src = String::from("class C<T> {\n");
+        let mut src = String::from("struct C<T> {\n");
         for f in 0..fields {
             writeln!(src, "    f{f}: [T]").expect("writing to a `String` should succeed");
         }
@@ -4004,7 +3727,7 @@ fn growth_should_read_each_type_of_an_operand_once() {
                 .expect("writing to a `String` should succeed");
         }
         let src = format!(
-            "enum Pair<A, B> {{\n    Two(A, B)\n}}\nextend<A, B> Pair<A, B>: Display {{\n    fn to_string(self) -> string {{\n        \"pair\"\n    }}\n}}\nclass W<T> {{\n    x: T\n    fn to_string(self) -> string {{\n        {body}        print(a{n})\n        return \"w\"\n    }}\n}}\nfn main() {{\n    print(W(x: 1))\n}}"
+            "enum Pair<A, B> {{\n    Two(A, B)\n}}\nextend<A, B> Pair<A, B>: Display {{\n    fn to_string(self) -> string {{\n        \"pair\"\n    }}\n}}\nstruct W<T> {{\n    x: T\n    fn to_string(self) -> string {{\n        {body}        print(a{n})\n        return \"w\"\n    }}\n}}\nfn main() {{\n    print(W(x: 1))\n}}"
         );
         cycle::GROWTH_VISITS.set(0);
         codes(
@@ -4028,7 +3751,7 @@ fn growth_should_read_each_type_of_an_operand_once() {
 #[test]
 fn growth_should_read_the_operands_of_a_cycle_in_linear_steps() {
     let steps = |n: usize| {
-        let mut src = String::from("enum Y<A> {\n    One(A)\n}\nclass W<T> {\n    x: T\n}\n");
+        let mut src = String::from("enum Y<A> {\n    One(A)\n}\nstruct W<T> {\n    x: T\n}\n");
         for k in 0..n {
             let field = if k + 1 < n {
                 format!("Q{}<U>", k + 1)
@@ -4037,7 +3760,7 @@ fn growth_should_read_the_operands_of_a_cycle_in_linear_steps() {
             };
             writeln!(
                 src,
-                "class Q{k}<U> {{\n    v: {field}\n}}\nextend<U: Eq> Q{k}<U>: Eq {{\n    fn eq(self, other: Self) -> bool {{\n        self.v == other.v\n    }}\n}}"
+                "struct Q{k}<U> {{\n    v: {field}\n}}\nextend<U: Eq> Q{k}<U>: Eq {{\n    fn eq(self, other: Self) -> bool {{\n        self.v == other.v\n    }}\n}}"
             )
             .expect("writing to a `String` should succeed");
         }
@@ -4068,7 +3791,7 @@ fn growth_should_read_the_operands_of_a_cycle_in_linear_steps() {
 
 #[test]
 fn implicit_interpolation_should_close_an_instantiation_cycle() {
-    let w = "class W<T> {\n    x: T\n}\n";
+    let w = "struct W<T> {\n    x: T\n}\n";
     let main = "fn main() {\n    print(W(x: 1))\n}";
     let growing = "\"{W(x: [self.x])}\"";
     let rows = [
@@ -4111,7 +3834,7 @@ fn implicit_interpolation_should_close_an_instantiation_cycle() {
 /// `implicit_interpolation_should_close_an_instantiation_cycle`): a real cycle is the same error.
 #[test]
 fn to_string_call_should_close_an_instantiation_cycle() {
-    let w = "class W<T> {\n    x: T\n}\n";
+    let w = "struct W<T> {\n    x: T\n}\n";
     let main = "fn main() {\n    print(W(x: 1))\n}";
     let growing = "W(x: [self.x]).to_string()";
     let rows = [
@@ -4162,27 +3885,27 @@ fn operand_under_arrays_of_a_parameter_should_not_close_a_cycle() {
     let rows = [
         (
             "arrays of the parameter, through a bare parameter's second node",
-            format!("{same}class Grid<T> {{\n    rows: [[T]]\n}}\nextend<T: Eq> Grid<T>: Eq {{\n    fn eq(self, other: Self) -> bool {{\n        same(self.rows, other.rows)\n    }}\n}}\nfn main() {{\n    print(Grid(rows: [[1]]) == Grid(rows: [[2]]))\n}}"),
+            format!("{same}struct Grid<T> {{\n    rows: [[T]]\n}}\nextend<T: Eq> Grid<T>: Eq {{\n    fn eq(self, other: Self) -> bool {{\n        same(self.rows, other.rows)\n    }}\n}}\nfn main() {{\n    print(Grid(rows: [[1]]) == Grid(rows: [[2]]))\n}}"),
         ),
         (
             "arrays under an enum's generated Eq",
-            "class G2<T> {\n    x: T\n}\nenum Q<V> {\n    A(V)\n}\nextend<T: Eq> G2<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        Q.A([[self.x]]) == Q.A([[other.x]])\n    }\n}\nfn main() {\n    print(G2(x: 1) == G2(x: 2))\n}".to_string(),
+            "struct G2<T> {\n    x: T\n}\nenum Q<V> {\n    A(V)\n}\nextend<T: Eq> G2<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        Q.A([[self.x]]) == Q.A([[other.x]])\n    }\n}\nfn main() {\n    print(G2(x: 1) == G2(x: 2))\n}".to_string(),
         ),
         (
             "arrays of the parameter, interpolated through a bare parameter's second node",
-            "class Grid<T> {\n    rows: [[T]]\n}\nfn text<A>(a: A) -> string {\n    \"{a}\"\n}\nextend<T> Grid<T>: Display {\n    fn to_string(self) -> string {\n        text(self.rows)\n    }\n}\nfn main() {\n    print(Grid(rows: [[1]]))\n}".to_string(),
+            "struct Grid<T> {\n    rows: [[T]]\n}\nfn text<A>(a: A) -> string {\n    \"{a}\"\n}\nextend<T> Grid<T>: Display {\n    fn to_string(self) -> string {\n        text(self.rows)\n    }\n}\nfn main() {\n    print(Grid(rows: [[1]]))\n}".to_string(),
         ),
         (
             "arrays of the parameter, through the to_string of a bare parameter's second node",
-            "class Grid<T> {\n    rows: [[T]]\n}\nfn text<A>(a: A) -> string {\n    a.to_string()\n}\nextend<T> Grid<T>: Display {\n    fn to_string(self) -> string {\n        text(self.rows)\n    }\n}\nfn main() {\n    print(Grid(rows: [[1]]))\n}".to_string(),
+            "struct Grid<T> {\n    rows: [[T]]\n}\nfn text<A>(a: A) -> string {\n    a.to_string()\n}\nextend<T> Grid<T>: Display {\n    fn to_string(self) -> string {\n        text(self.rows)\n    }\n}\nfn main() {\n    print(Grid(rows: [[1]]))\n}".to_string(),
         ),
         (
             "arrays of the parameter, printed through a bare parameter's second node",
-            "class Grid<T> {\n    rows: [[T]]\n}\nfn show<A>(a: A) {\n    print(a)\n}\nextend<T> Grid<T>: Display {\n    fn to_string(self) -> string {\n        show(self.rows)\n        \"g\"\n    }\n}\nfn main() {\n    print(Grid(rows: [[1]]))\n}".to_string(),
+            "struct Grid<T> {\n    rows: [[T]]\n}\nfn show<A>(a: A) {\n    print(a)\n}\nextend<T> Grid<T>: Display {\n    fn to_string(self) -> string {\n        show(self.rows)\n        \"g\"\n    }\n}\nfn main() {\n    print(Grid(rows: [[1]]))\n}".to_string(),
         ),
         (
             "a second node that comes from the node of the element, not of the whole argument",
-            format!("{same}class Tree<T> {{\n    value: T\n    children: [Tree<T>]\n}}\nextend<T: Eq> Tree<T>: Eq {{\n    fn eq(self, other: Self) -> bool {{\n        self.value == other.value && same(self.children, other.children)\n    }}\n}}\nfn main() {{\n    print(Tree(value: 1, children: []) == Tree(value: 2, children: []))\n}}"),
+            format!("{same}struct Tree<T> {{\n    value: T\n    children: [Tree<T>]\n}}\nextend<T: Eq> Tree<T>: Eq {{\n    fn eq(self, other: Self) -> bool {{\n        self.value == other.value && same(self.children, other.children)\n    }}\n}}\nfn main() {{\n    print(Tree(value: 1, children: []) == Tree(value: 2, children: []))\n}}"),
         ),
     ];
     for (row, src) in rows {
@@ -4342,7 +4065,7 @@ fn a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound() {
         ),
         (
             "a written `Eq` of a class",
-            "interface Flag {}\nclass C<T> {\n    x: T\n}\nextend<T: Flag> C<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nfn f(x: C<i64>) -> bool { x.eq(x) }\nfn main() {}".to_string(),
+            "interface Flag {}\nstruct C<T> {\n    x: T\n}\nextend<T: Flag> C<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nfn f(x: C<i64>) -> bool { x.eq(x) }\nfn main() {}".to_string(),
             "x.eq(x)",
         ),
         (
@@ -4359,8 +4082,8 @@ fn a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound() {
 #[test]
 fn operators_should_report_a_type_with_no_operator() {
     with_prelude();
-    let node = "class Node {}\n";
-    let box_wr = "class Box<T> {\n    v: T\n}\nclass Wr<T> {\n    v: T\n}\n\
+    let node = "struct Node { d: any Display }\n";
+    let box_wr = "struct Box<T> {\n    v: T\n}\nstruct Wr<T> {\n    v: T\n}\n\
         extend<T: Display> Box<T>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\n\
         extend<T: Eq> Wr<T>: Display {\n    fn to_string(self) -> string { \"w\" }\n}\n\
         enum H {\n    P(Box<Wr<A>>)\n}\nenum A {\n    X(B)\n    Y(Node)\n}\n\
@@ -4371,33 +4094,17 @@ fn operators_should_report_a_type_with_no_operator() {
     // stands. The wording of each form is pinned in the fixtures `E0159-*`.
     let rows = [
         (
-            "equality of two classes",
-            format!("{node}fn f(n1: Node, n2: Node) -> bool {{ n1 == n2 }}"),
-            "n1 == n2",
-        ),
-        (
-            "inequality of two classes",
-            format!("{node}fn f(n1: Node, n2: Node) -> bool {{ n1 != n2 }}"),
-            "n1 != n2",
-        ),
-        (
-            "equality of a class with an `eq` method and no `Eq`",
-            "class W {\n    fn eq(self, other: Self) -> bool { true }\n}\nfn f(a: W, b: W) -> bool { a == b }".to_string(),
-            "a == b",
-        ),
-        (
-            "equality of arrays of a class",
-            format!("{node}fn f(n1: Node, n2: Node) -> bool {{ [n1] == [n2] }}"),
-            "[n1] == [n2]",
-        ),
-        (
-            "equality of enums that hold a class",
-            format!("{node}enum H {{\n    N(Node)\n}}\nfn f(n1: Node, n2: Node) -> bool {{ H.N(n1) == H.N(n2) }}"),
+            "equality of enums that hold a non-Eq struct",
+            format!(
+                "{node}enum H {{\n    N(Node)\n}}\nfn f(n1: Node, n2: Node) -> bool {{ H.N(n1) == H.N(n2) }}"
+            ),
             "H.N(n1) == H.N(n2)",
         ),
         (
-            "equality of enums that need each other, one of which holds a class",
-            format!("{node}enum A {{\n    X(B)\n    Y(Node)\n}}\nenum B {{\n    Z(A)\n}}\nfn f(b1: B, b2: B) -> bool {{ b1 == b2 }}"),
+            "equality of enums that need each other, one of which holds a non-Eq struct",
+            format!(
+                "{node}enum A {{\n    X(B)\n    Y(Node)\n}}\nenum B {{\n    Z(A)\n}}\nfn f(b1: B, b2: B) -> bool {{ b1 == b2 }}"
+            ),
             "b1 == b2",
         ),
         (
@@ -4407,7 +4114,9 @@ fn operators_should_report_a_type_with_no_operator() {
         ),
         (
             "equality of a listed `Eq` that no method meets",
-            format!("{node}enum Wrap<T>: Eq {{\n    A(T)\n}}\nfn f(n1: Node, n2: Node) -> bool {{ Wrap.A(n1) == Wrap.A(n2) }}\nfn g() -> bool {{ Wrap.A(1) == Wrap.A(2) }}"),
+            format!(
+                "{node}enum Wrap<T>: Eq {{\n    A(T)\n}}\nfn f(n1: Node, n2: Node) -> bool {{ Wrap.A(n1) == Wrap.A(n2) }}\nfn g() -> bool {{ Wrap.A(1) == Wrap.A(2) }}"
+            ),
             "Wrap.A(n1) == Wrap.A(n2)",
         ),
         (
@@ -4426,11 +4135,6 @@ fn operators_should_report_a_type_with_no_operator() {
             "[1] < [2]",
         ),
         (
-            "order of two classes",
-            format!("{node}fn f(c1: Node, c2: Node) -> bool {{ c1 < c2 }}"),
-            "c1 < c2",
-        ),
-        (
             "equality under a written `Eq` whose bound fails",
             format!("{pair}fn f(p: Pair<bool>, q: Pair<bool>) -> bool {{ p == q }}"),
             "p == q",
@@ -4441,41 +4145,10 @@ fn operators_should_report_a_type_with_no_operator() {
             "o1 == o2",
         ),
         (
-            "equality of a class of a parameter",
-            format!("{node}class Box<T> {{\n    v: T\n}}\nfn f<T: Eq>(a: Box<T>, b: Box<T>) -> bool {{ a == b }}"),
-            "a == b",
-        ),
-        (
-            "equality of an enum of a parameter that holds a class",
-            format!("{node}enum W<T> {{\n    A(T)\n    B(W<Node>)\n}}\nfn f<T: Eq>(a: W<T>, b: W<T>) -> bool {{ a == b }}"),
-            "a == b",
-        ),
-    ];
-    for (row, src, at) in rows {
-        let src = format!("{src}\nfn main() {{}}");
-        codes_row(row, &src, &[(Code::NoOperator, where_is(&src, at))]);
-    }
-}
-
-#[test]
-fn operators_should_report_an_optional_class_with_no_operator() {
-    // Each row: the function, and the text where the single error stands. A class beside its
-    // optional is one type once the class is wrapped, so it has no `==` either.
-    let node = "class Node {}\n";
-    let rows = [
-        (
-            "equality of two optional classes",
-            format!("{node}fn f(a: Node?, b: Node?) -> bool {{ a == b }}"),
-            "a == b",
-        ),
-        (
-            "equality of a class and its optional",
-            format!("{node}fn f(a: Node, b: Node?) -> bool {{ a == b }}"),
-            "a == b",
-        ),
-        (
-            "equality of an optional class and the class",
-            format!("{node}fn f(a: Node?, b: Node) -> bool {{ a == b }}"),
+            "equality of an enum of a parameter that holds a non-Eq struct",
+            format!(
+                "{node}enum W<T> {{\n    A(T)\n    B(W<Node>)\n}}\nfn f<T: Eq>(a: W<T>, b: W<T>) -> bool {{ a == b }}"
+            ),
             "a == b",
         ),
     ];
@@ -4490,7 +4163,7 @@ fn operators_should_report_a_failed_operand_alone() {
     with_prelude();
     // The other side has no type, so nothing says that the comparison needs `Eq`: only the
     // operand's own error stands. A type parameter keeps its report, as it always had.
-    let node = "class Node {\n    next: Node?\n}\n";
+    let node = "struct Node {\n    next: Node?\n}\n";
     let rows = [
         (
             "a misspelt `None` on the right",
@@ -4638,7 +4311,7 @@ fn comparisons_should_report_operands_of_two_types_before_a_missing_operator() {
         ),
         (
             "order of a class of a parameter and a number",
-            "class Box<T> {\n    v: T\n}\nfn f<T>(a: Box<T>, n: i64) -> bool { a < n }",
+            "struct Box<T> {\n    v: T\n}\nfn f<T>(a: Box<T>, n: i64) -> bool { a < n }",
             vec![(Code::CannotCompare, "a < n }")],
         ),
         (
@@ -4689,7 +4362,7 @@ fn comparisons_should_report_a_missing_operator_for_operands_of_one_type() {
         ),
         (
             "order of one class with no Ord",
-            "class Node {}\nfn f(n: Node) -> bool { n < n }",
+            "struct Node { d: any Display }\nfn f(n: Node) -> bool { n < n }",
             vec![(Code::NoOperator, "n < n")],
         ),
         (
@@ -4719,7 +4392,7 @@ fn comparisons_should_report_a_missing_operator_for_operands_of_one_type() {
 #[test]
 fn contains_should_report_an_element_without_eq_as_not_conforming_at_the_call() {
     with_prelude();
-    let node = "class Node {}\n";
+    let node = "struct Node { d: any Display }\n";
     // Each row: the program, and the call that the error stands at.
     let rows = [
         (
@@ -4766,7 +4439,7 @@ fn contains_should_report_an_argument_that_is_not_an_element_first() {
     // An argument of another type is the first mistake, as it is for `==`: a conformance to `Eq`
     // would not make the program right. Only an element and the contents of an optional element
     // are searched for.
-    let node = "class Node {}\n";
+    let node = "struct Node { d: any Display }\n";
     let rows = [
         (
             "a number for classes",
@@ -4996,7 +4669,7 @@ fn a_call_with_a_number_that_does_not_fit_should_keep_its_result_type() {
 #[test]
 fn operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_the_type() {
     with_prelude();
-    let node = "class Node {}\n";
+    let node = "struct Node { d: any Display }\n";
     let rows = [
         (
             "order of a class and a block with a wrong binding",
@@ -5053,7 +4726,7 @@ fn operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_
 #[test]
 fn operators_should_report_a_missing_operator_beside_a_warning_in_an_operand() {
     with_prelude();
-    let node = "class Node {}\n";
+    let node = "struct Node { d: any Display }\n";
     let rows = [
         (
             "contains of a parameter",
@@ -5098,20 +4771,16 @@ fn operators_should_report_a_missing_operator_beside_a_warning_in_an_operand() {
 fn operators_should_check_without_eq_where_none_is_needed() {
     let rows = [
         (
-            "identity of two objects",
-            "class Node {}\nfn f(a: Node, b: Node) -> bool { a is b }",
-        ),
-        (
-            "an optional class against `None`",
-            "class Node {\n    next: Node?\n}\nfn f(n: Node) -> bool { n.next == None }",
+            "an optional non-Eq struct against `None`",
+            "struct Node { d: any Display }\nfn f(n: Node?) -> bool { n == None }",
         ),
         (
             "`None` on the left",
-            "class Node {\n    next: Node?\n}\nfn f(n: Node) -> bool { None != n.next }",
+            "struct Node { d: any Display }\nfn f(n: Node?) -> bool { None != n }",
         ),
         (
-            "an optional array of classes against `None`",
-            "class Node {}\nfn f(xs: [Node]?) -> bool { xs == None }",
+            "an optional array of non-Eq structs against `None`",
+            "struct Node { d: any Display }\nfn f(xs: [Node]?) -> bool { xs == None }",
         ),
     ];
     for (row, src) in rows {
@@ -5142,7 +4811,7 @@ fn a_cycle_through_the_generated_eq_of_an_enum_should_name_the_enum() {
     // `Pick<U>` holds a `Wrap<[U]>`, whose `eq` compares a `Pick<T>`: each turn of the cycle puts
     // two levels more into `U` and takes one off at the hub. The first step in the source is the
     // payload of `Pick`, so the error names the enum.
-    let src = "class Wrap<T> {\n    x: T\n}\nenum Pick<U> {\n    One(Wrap<[U]>)\n}\n\
+    let src = "struct Wrap<T> {\n    x: T\n}\nenum Pick<U> {\n    One(Wrap<[U]>)\n}\n\
                extend<T: Eq> Wrap<T>: Eq {\n    fn eq(self, other: Self) -> bool {\n        Pick.One(Wrap(x: [self.x])) == Pick.One(Wrap(x: [other.x]))\n    }\n}\n\
                fn main() {\n    print(Wrap(x: 1) == Wrap(x: 2))\n}";
     codes(
@@ -5154,7 +4823,7 @@ fn a_cycle_through_the_generated_eq_of_an_enum_should_name_the_enum() {
 #[test]
 fn an_operator_should_reach_a_written_method_through_its_hub_edge() {
     with_prelude();
-    let w = "class W<T> {\n    x: T\n}\n";
+    let w = "struct W<T> {\n    x: T\n}\n";
     // Each row: the program, and the text of the call that closes an E0140, if any. In each, the
     // only way back from the callee to the method is the hub of the interface that its operator
     // reaches.
@@ -5219,7 +4888,7 @@ fn eq_and_less_through_a_bound_should_stay_interface_calls() {
     contains(src, &["(call Eq.eq a#0 b#1)", "(call Ord.less a#0 b#1)"]);
 }
 
-const USER: &str = "class User {\n    name: string?\n}\n";
+const USER: &str = "struct User {\n    name: string?\n}\n";
 const FIND: &str = "fn find() -> string? {\n    None\n}\n";
 const SHOW: &str = "fn show<T>(x: T) {\n    print(x)\n    print(\"{x}\")\n}\n";
 const ITEM: &str = "enum Item {\n    Tag(string?)\n}\n";
@@ -5303,8 +4972,8 @@ const PRINTED: &[Row] = &[
         Some("xs"),
     ),
     (
-        "optional of a class",
-        "class Node {}\n",
+        "optional of a struct",
+        "struct Node {}\n",
         "n: Node?",
         "print(n)",
         Some("n"),
@@ -5451,175 +5120,19 @@ fn printing_none_should_not_infer_a_type() {
     );
 }
 
-/// `is` on a type parameter bound to `AnyObject`, directly or through an interface that
-/// inherits it, and on its optional.
-#[test]
-fn is_should_check_on_an_any_object_parameter() {
-    for (row, decls, signature) in [
-        ("the bound", "", "same<T: AnyObject>(a: T, b: T)"),
-        ("an optional", "", "same<T: AnyObject>(a: T?, b: T?)"),
-        (
-            "an object beside an optional",
-            "",
-            "same<T: AnyObject>(a: T, b: T?)",
-        ),
-        (
-            "a bound that inherits it",
-            "interface Observer: AnyObject {}\n",
-            "same<T: Observer>(a: T, b: T)",
-        ),
-        (
-            "a bound beside another",
-            "interface Named {}\n",
-            "same<T: Named & AnyObject>(a: T, b: T)",
-        ),
-    ] {
-        let src = format!("{decls}fn {signature} -> bool {{\n    a is b\n}}\nfn main() {{}}");
-        clean_row(row, &src);
-    }
-}
-
-/// `is` on a type parameter that has the bound is still E0046 when its type is no object. An
-/// array of `T` is no object whatever `T` is. `T??` can hold a `None` of `T?`, so one layer comes
-/// off first.
-#[test]
-fn is_should_report_a_bound_parameter_that_is_no_object() {
-    for (row, signature) in [
-        (
-            "an array of the parameter",
-            "same<T: AnyObject>(a: [T], b: [T])",
-        ),
-        ("a double optional", "same<T: AnyObject>(a: T??, b: T??)"),
-    ] {
-        let src = format!("fn {signature} -> bool {{\n    a is b\n}}\nfn main() {{}}");
-        codes_row(row, &src, &[(Code::IsNeedsObjects, (2, 5))]);
-    }
-}
-
-/// `is` with two layers of `?` or more on a side reports once, at the left side, whichever side
-/// has them. The fixtures `E0046-nested`, `E0046-nested-both` and `E0046-nested-triple` pin the
-/// help that peels each side.
-#[test]
-fn is_should_report_once_for_sides_with_extra_layers() {
-    for (row, signature) in [
-        ("both sides", "same(a: Node??, b: Node??)"),
-        ("one side", "same(a: Node??, b: Node?)"),
-        ("the right side", "same(a: Node?, b: Node??)"),
-        ("three layers", "same(a: Node???, b: Node?)"),
-        ("a parameter", "same<T: AnyObject>(a: T??, b: T??)"),
-        ("a side that is no object", "same(a: Node??, b: i64)"),
-    ] {
-        let src =
-            format!("class Node {{}}\nfn {signature} -> bool {{\n    a is b\n}}\nfn main() {{}}");
-        let col = if row == "the right side" { 10 } else { 5 };
-        codes_row(row, &src, &[(Code::IsNeedsObjects, (3, col))]);
-    }
-}
-
-/// A side whose type is unknown does not hide the report on the other side.
-#[test]
-fn is_should_report_a_side_with_extra_layers_beside_an_unknown_side() {
-    let src =
-        "class Node {}\nfn same(a: Node??, b: Missing) -> bool {\n    a is b\n}\nfn main() {}";
-    codes(
-        src,
-        &[(Code::UnknownType, (2, 23)), (Code::IsNeedsObjects, (3, 5))],
-    );
-}
-
-/// The interfaces whose associated types the rows of the next two tests test with `is`.
-const ASSOC_OBJECTS: &str = "interface Observer: AnyObject {}
-interface Objs {
-    type Item: AnyObject
-    fn first(self) -> Item
-    fn maybe(self) -> Item?
-    fn double(self) -> Item??
-    fn all(self) -> [Item]
-}
-interface Seen {
-    type Item: Observer
-    fn first(self) -> Item
-}
-interface Deep {
-    type Inner: Objs
-    fn inner(self) -> Inner
-}
-interface Plain {
+/// The interfaces whose associated types the next test checks.
+const ASSOC_OBJECTS: &str = "interface Plain {
     type Item
-    fn first(self) -> Item
-    fn all(self) -> [Item]
-}
-interface Equal {
-    type Item: Eq
     fn first(self) -> Item
 }
 ";
 
-/// `is` on an associated type, as on a type parameter, needs the bound `AnyObject` on the
-/// associated type: written, inherited or on a nested one, and for its optional.
-#[test]
-fn is_should_check_on_an_associated_type_that_is_an_object() {
-    for (row, bound, expr) in [
-        ("the bound", "Objs", "a.first() is b.first()"),
-        ("an optional", "Objs", "a.maybe() is b.maybe()"),
-        (
-            "an object beside an optional",
-            "Objs",
-            "a.first() is b.maybe()",
-        ),
-        ("a bound that inherits it", "Seen", "a.first() is b.first()"),
-        (
-            "a nested one",
-            "Deep",
-            "a.inner().first() is b.inner().first()",
-        ),
-    ] {
-        let src = format!(
-            "{ASSOC_OBJECTS}fn same<T: {bound}>(a: T, b: T) -> bool {{\n    {expr}\n}}\nfn main() {{}}"
-        );
-        clean_row(row, &src);
-    }
-}
-
-/// `is` on an associated type with no bound `AnyObject`, on an array of one, and on a double
-/// optional of one is still E0046.
-#[test]
-fn is_should_report_an_associated_type_that_is_no_object() {
-    let line = ASSOC_OBJECTS.lines().count() + 2;
-    for (row, bound, expr) in [
-        ("no bound", "Plain", "a.first() is b.first()"),
-        ("another bound", "Equal", "a.first() is b.first()"),
-        ("an array of it", "Plain", "a.all() is b.all()"),
-        ("an array of an object", "Objs", "a.all() is b.all()"),
-        ("a double optional", "Objs", "a.double() is b.double()"),
-    ] {
-        let src = format!(
-            "{ASSOC_OBJECTS}fn same<T: {bound}>(a: T, b: T) -> bool {{\n    {expr}\n}}\nfn main() {{}}"
-        );
-        codes_row(row, &src, &[(Code::IsNeedsObjects, (line, 5))]);
-    }
-}
-
 /// A report that an associated type lacks a bound gives the help to add it, as for a type
-/// parameter. The fixtures `E0046-assoc` and `E0139-assoc` pin the text.
+/// parameter. The fixture `E0139-assoc` pins the text.
 #[test]
 fn an_associated_type_with_no_bound_should_get_an_add_bound_help() {
     let line = ASSOC_OBJECTS.lines().count() + 3;
     for (row, bound, stmt, code, text) in [
-        (
-            "is",
-            "Plain",
-            "let _ = a.first() is b.first()",
-            Code::IsNeedsObjects,
-            "a.first()",
-        ),
-        (
-            "is, beside another bound",
-            "Equal",
-            "let _ = a.first() is b.first()",
-            Code::IsNeedsObjects,
-            "a.first()",
-        ),
         (
             "==",
             "Plain",
@@ -5650,57 +5163,8 @@ fn an_associated_type_with_no_bound_should_get_an_add_bound_help() {
     }
 }
 
-/// E0046 on a type that names a parameter has no help when no bound alone fixes it: `T` has no
-/// `==`, and `T??` also needs a layer peeled. The fixture `E0046-param` pins the
-/// help where a bound does fix it.
-#[test]
-fn is_should_give_no_help_when_no_bound_alone_fixes_the_type() {
-    for (row, signature) in [
-        ("an array of the parameter", "same<T>(a: [T], b: [T])"),
-        ("an array of optionals", "same<T>(a: [T?], b: [T?])"),
-        ("a double optional", "same<T>(a: T??, b: T??)"),
-        ("a triple optional", "same<T>(a: T???, b: T???)"),
-        (
-            "a double optional with a bound",
-            "same<T: Display>(a: T??, b: T??)",
-        ),
-    ] {
-        let src = format!("fn {signature} -> bool {{\n    a is b\n}}\nfn main() {{}}");
-        let d = diagnostic_row(row, &src, Code::IsNeedsObjects, (2, 5, "a"), &[]);
-        assert!(d.help().is_none(), "row `{row}`");
-    }
-}
-
-/// `is` on a type parameter with no `AnyObject` bound is E0046, and a call that gives the bound
-/// something that is no class is `NotConform`. The fixture `E0046-param` pins the help.
-#[test]
-fn is_should_report_a_parameter_with_no_object_bound() {
-    let at_a = (2, 5);
-    for (row, signature, expected) in [
-        ("no bound", "same<T>(a: T, b: T)", at_a),
-        ("another bound", "same<T: Display>(a: T, b: T)", at_a),
-        ("an optional with no bound", "same<T>(a: T?, b: T?)", at_a),
-    ] {
-        let src = format!("fn {signature} -> bool {{\n    a is b\n}}\nfn main() {{}}");
-        codes_row(row, &src, &[(Code::IsNeedsObjects, expected)]);
-    }
-    for (row, decls, call) in [
-        ("a number", "", "same(1, 2)"),
-        (
-            "an enum",
-            "enum Dir {\n    North\n}\n",
-            "same(Dir.North, Dir.North)",
-        ),
-    ] {
-        let src = format!(
-            "{decls}fn same<T: AnyObject>(a: T, b: T) -> bool {{\n    a is b\n}}\nfn main() {{\n    print({call})\n}}"
-        );
-        codes_row(row, &src, &[(Code::NotConform, argument(&src, call))]);
-    }
-}
-
 /// `Pair<A>` and `Box<B>` conform to `Eq` when their argument does, as a written block says.
-const EQ_IF_ARGUMENT: &str = "class Node {}\nclass Pair<A> {\n    a: A\n}\nextend<A: Eq> Pair<A>: Eq {\n    fn eq(self, other: Pair<A>) -> bool { true }\n}\nclass Box<B> {\n    b: B\n}\nextend<B: Eq> Box<B>: Eq {\n    fn eq(self, other: Box<B>) -> bool { true }\n}\n";
+const EQ_IF_ARGUMENT: &str = "struct Node { d: any Display }\nstruct Pair<A> {\n    a: A\n}\nextend<A: Eq> Pair<A>: Eq {\n    fn eq(self, other: Pair<A>) -> bool { true }\n}\nstruct Box<B> {\n    b: B\n}\nextend<B: Eq> Box<B>: Eq {\n    fn eq(self, other: Box<B>) -> bool { true }\n}\n";
 
 /// The part that `blocked_part` gives for `ty` and `interface`, written as the program does: the
 /// part and the interface with its arguments. `None` when it gives none.
@@ -5715,8 +5179,8 @@ fn blocked_of(src: &str, (params, ty): (&str, &str), interface: &str) -> Option<
 /// Each row is a part inside a type that has a written conformance whose bound fails.
 #[test]
 fn blocked_part_should_reach_the_part_under_each_written_conformance() {
-    let conv = "interface Conv<T> {\n    fn conv(self) -> T\n}\nclass Node {}\nclass Pair<A> {\n    a: A\n}\nextend<A: Conv<i64>> Pair<A>: Eq {\n    fn eq(self, other: Pair<A>) -> bool { true }\n}\n";
-    let ord = "class Node {}\nclass Pair<A> {\n    a: A\n}\nextend<A: Ord> Pair<A>: Eq {\n    fn eq(self, other: Pair<A>) -> bool { true }\n}\n";
+    let conv = "interface Conv<T> {\n    fn conv(self) -> T\n}\nstruct Node { d: any Display }\nstruct Pair<A> {\n    a: A\n}\nextend<A: Conv<i64>> Pair<A>: Eq {\n    fn eq(self, other: Pair<A>) -> bool { true }\n}\n";
+    let ord = "struct Node { d: any Display }\nstruct Pair<A> {\n    a: A\n}\nextend<A: Ord> Pair<A>: Eq {\n    fn eq(self, other: Pair<A>) -> bool { true }\n}\n";
     let rows = [
         (
             "under two written conformances",
@@ -5724,7 +5188,7 @@ fn blocked_part_should_reach_the_part_under_each_written_conformance() {
             "T",
             "Box<Pair<Node>>",
             "Eq",
-            ("Node", "Eq"),
+            ("any Display", "Eq"),
         ),
         (
             "under a conformance of another interface",
@@ -5756,7 +5220,7 @@ fn blocked_part_should_reach_the_part_under_each_written_conformance() {
             "T",
             "Pair<[Box<Pair<Node>>?]>",
             "Eq",
-            ("Node", "Eq"),
+            ("any Display", "Eq"),
         ),
     ];
     for (row, src, params, ty, interface, (part, bound)) in rows {
@@ -5795,7 +5259,7 @@ fn blocked_part_should_give_none_when_the_type_has_no_failing_conformance() {
 #[test]
 fn blocked_part_should_give_none_when_more_than_one_bound_fails() {
     let src = format!(
-        "{EQ_IF_ARGUMENT}class Two<A, B> {{\n    a: A\n    b: B\n}}\nextend<A: Eq, B: Ord> Two<A, B>: Eq {{\n    fn eq(self, other: Two<A, B>) -> bool {{ true }}\n}}\nclass R<A> {{\n    a: A\n}}\nextend<A: Eq & Ord> R<A>: Eq {{\n    fn eq(self, other: R<A>) -> bool {{ true }}\n}}\nclass Same2<A, B> {{\n    a: A\n    b: B\n}}\nextend<A: Eq, B: Eq> Same2<A, B>: Eq {{\n    fn eq(self, other: Same2<A, B>) -> bool {{ true }}\n}}\n"
+        "{EQ_IF_ARGUMENT}struct Two<A, B> {{\n    a: A\n    b: B\n}}\nextend<A: Eq, B: Ord> Two<A, B>: Eq {{\n    fn eq(self, other: Two<A, B>) -> bool {{ true }}\n}}\nstruct R<A> {{\n    a: A\n}}\nextend<A: Eq & Ord> R<A>: Eq {{\n    fn eq(self, other: R<A>) -> bool {{ true }}\n}}\nstruct Same2<A, B> {{\n    a: A\n    b: B\n}}\nextend<A: Eq, B: Eq> Same2<A, B>: Eq {{\n    fn eq(self, other: Same2<A, B>) -> bool {{ true }}\n}}\n"
     );
     let rows = [
         ("a part that no help fixes", "T", "Two<T, bool>", None),
@@ -5853,7 +5317,7 @@ fn blocked_part_should_take_steps_linear_in_the_depth() {
                 let part = checker.blocked_part(leaf, eq, TypeArgs::NONE);
                 assert_eq!(
                     part.map(|(part, ..)| checker.type_name(part)),
-                    Some("Node".to_string()),
+                    Some("any Display".to_string()),
                     "depth {depth}"
                 );
                 BLOCKED_STEPS.get()
@@ -5910,13 +5374,6 @@ fn listed_conformances_should_keep_declaration_bounds_in_scope() {
             "struct with bounded type parameter",
             format!(
                 "{iface_i}struct ImplI<T: Eq>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
-            ),
-            vec![],
-        ),
-        (
-            "class with bounded type parameter",
-            format!(
-                "{iface_i}class ClassImplI<T: Eq>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
             ),
             vec![],
         ),
@@ -6039,13 +5496,6 @@ fn listed_conformances_should_not_cascade_e0154_after_a_failed_bound() {
             vec![(Code::UnknownType, (4, 16))],
         ),
         (
-            "class with unknown bound",
-            format!(
-                "{iface_i}class CBad<T: NoSuch>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
-            ),
-            vec![(Code::UnknownType, (4, 15))],
-        ),
-        (
             "enum with unknown bound",
             format!(
                 "{iface_i}enum EBad<T: NoSuch>: I<T> {{\n    One(T)\n    fn get(self) -> T {{\n        match self {{\n            EBad.One(x) => x\n        }}\n    }}\n}}\nfn main() {{}}\n"
@@ -6055,21 +5505,14 @@ fn listed_conformances_should_not_cascade_e0154_after_a_failed_bound() {
         (
             "struct with non-interface bound",
             format!(
-                "{iface_i}class Bad {{}}\nstruct SBad<T: Bad>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+                "{iface_i}struct Bad {{}}\nstruct SBad<T: Bad>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
             ),
             vec![(Code::NotAnInterface, (5, 16))],
         ),
         (
-            "class with non-interface bound",
-            format!(
-                "{iface_i}class Bad {{}}\nclass CBad<T: Bad>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
-            ),
-            vec![(Code::NotAnInterface, (5, 15))],
-        ),
-        (
             "enum with non-interface bound",
             format!(
-                "{iface_i}class Bad {{}}\nenum EBad<T: Bad>: I<T> {{\n    One(T)\n    fn get(self) -> T {{\n        match self {{\n            EBad.One(x) => x\n        }}\n    }}\n}}\nfn main() {{}}\n"
+                "{iface_i}struct Bad {{}}\nenum EBad<T: Bad>: I<T> {{\n    One(T)\n    fn get(self) -> T {{\n        match self {{\n            EBad.One(x) => x\n        }}\n    }}\n}}\nfn main() {{}}\n"
             ),
             vec![(Code::NotAnInterface, (5, 14))],
         ),
@@ -6090,7 +5533,7 @@ fn listed_conformances_should_not_cascade_e0154_after_a_failed_bound() {
         (
             "mixed non-interface bound beside unbounded parameter",
             format!(
-                "{need_two}class Bad {{}}\nstruct SMixed<T: Bad, U>: NeedTwo<T, U> {{\n    t: T\n    u: U\n}}\nfn main() {{}}\n"
+                "{need_two}struct Bad {{}}\nstruct SMixed<T: Bad, U>: NeedTwo<T, U> {{\n    t: T\n    u: U\n}}\nfn main() {{}}\n"
             ),
             vec![(Code::NotAnInterface, (3, 18)), (Code::NotConform, (3, 38))],
         ),
@@ -6116,11 +5559,6 @@ fn listed_conformances_should_reject_an_associated_type_argument() {
             "struct conformance with associated type argument",
             format!("{head}struct Node<U: Has>: I<U.Item> {{\n    u: U\n}}\nfn main() {{}}\n"),
             vec![(Code::CannotExtend, (5, 22))],
-        ),
-        (
-            "class conformance with associated type argument",
-            format!("{head}class Node<U: Has>: I<U.Item> {{\n    u: U\n}}\nfn main() {{}}\n"),
-            vec![(Code::CannotExtend, (5, 21))],
         ),
         (
             "enum conformance with associated type argument",

@@ -59,8 +59,10 @@ impl Checker<'_> {
             Ok(shown) => shown,
             Err(failed) => return failed,
         };
-        self.warn_if_optional(&arg.value, &checked);
         if let Some(ty) = type_of(&checked) {
+            if self.check_display(ty, arg.value.span) {
+                self.warn_if_optional(&arg.value, &checked);
+            }
             self.record_shown(ty, self.lang.display);
         }
         let kind = unlabeled(checked, labeled).map(|operand| tir::ExprKind::Print {
@@ -86,6 +88,10 @@ impl Checker<'_> {
                     .map(|(ty, allow)| (args[0].value.span, ty, allow))
             })
             .flatten();
+        #[expect(
+            clippy::result_large_err,
+            reason = "checker passes Checked directly without boxing on the error path"
+        )]
         let shown = self.with_pick_guide(guide, |c| c.shown(span, args, "dbg", (expected, None)));
         self.table_state.open_let_span = outer_open;
         let (arg, checked, labeled) = match shown {
@@ -102,6 +108,27 @@ impl Checker<'_> {
                 return Err(Poisoned::untyped(failed.reported()));
             }
         };
+        let ty = self.table.resolve(ty);
+        if ty.holds_infer() {
+            if self.may_have_move_only() {
+                self.record_copy_obligation(
+                    super::generic::CopyObligation {
+                        at: arg.value.span,
+                        on: ty,
+                        kind: super::generic::CopyObligationKind::Dbg,
+                        call: None,
+                    },
+                    ty,
+                );
+            }
+        } else if self.is_move_only(ty) {
+            let reported = self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                ty: self.type_name(ty),
+                at: arg.value.span,
+                reason: crate::diagnostic::MoveOnlyReason::Dbg,
+            });
+            return Err(Poisoned::new(Some(ty), reported));
+        }
         self.dbg_shown.push((self.body.owner, ty, span));
         // `dbg<T>(x: T) -> T` has the type of its argument.
         let kind = unlabeled(checked, labeled).map(|operand| tir::ExprKind::Dbg {
@@ -121,6 +148,10 @@ impl Checker<'_> {
     /// the call's own result when its argument is wrong, which this has reported. `context` holds
     /// two parts: the type `expected` that the argument must have, and the type `ret` of the
     /// call when it fails. `dbg` has the type of its argument, so its `ret` is none.
+    #[expect(
+        clippy::result_large_err,
+        reason = "checker passes Checked directly without boxing on the error path"
+    )]
     fn shown<'a>(
         &mut self,
         span: Span,

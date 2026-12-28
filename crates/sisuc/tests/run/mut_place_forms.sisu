@@ -1,25 +1,20 @@
-// GIVEN `mut` parameters of `string`, optional, array and `i64` types, and a class `Crate` whose
-// fields hold arrays of objects, of strings, and of optionals
-// WHEN `main` passes `mut` an element of a field, a field of an element, a field of the result of
-// a call or a method, an element of an element, an element of a `mut` parameter, a field through
-// `self`, and an element by a loop variable
+// GIVEN `mut` parameters of `string`, optional, array and `i64` types, and a struct `Crate`
+// whose fields hold arrays of structs, of strings, and of optionals
+// WHEN `main` passes `mut` field, element, and nested places.
+// It also passes a `mut` parameter element, a `mut self` field, and an element by loop index.
 // THEN each store-back lands in its place, and the program prints the changed values
-// AND Valgrind and `--rc-checks` find every kept object and temporary released once
-class Item {
-    mut cells: [i64]
-    mut name: string
+// AND Valgrind and `--rc-checks` find every temporary released once
+struct Item {
+    cells: [i64]
+    name: string
 }
 
-class Crate {
-    mut items: [Item]
-    mut rows: [[string]]
-    mut maybe: [i64?]
+struct Crate {
+    items: [Item]
+    rows: [[string]]
+    maybe: [i64?]
 
-    fn first(self) -> Item {
-        self.items[0]
-    }
-
-    fn run(self) {
+    fn run(mut self) {
         grow(mut self.items[0].cells)
         shout(mut self.items[0].name)
         shout(mut self.rows[0][0])
@@ -43,18 +38,14 @@ fn bump(mut n: i64) {
     n += 1
 }
 
-fn same(c: Crate) -> Crate {
-    c
-}
-
-fn through(mut grid: [[i64]], c: Crate) {
+fn through(mut grid: [[i64]], mut c: Crate) {
     grow(mut grid[0])
     bump(mut grid[1][0])
     grow(mut c.items[1].cells)
 }
 
 fn main() {
-    let c = Crate(
+    let mut c = Crate(
         items: [Item(cells: [], name: "a"), Item(cells: [], name: "b")],
         rows: [["x"], ["y", "z"]],
         maybe: [None, 3]
@@ -63,15 +54,13 @@ fn main() {
     grow(mut c.items[0].cells)
     shout(mut c.rows[1][1])
     put(mut c.maybe[0])
-    grow(mut same(c).items[0].cells)
-    grow(mut c.first().cells)
     c.run()
     let mut grid = [[0], [5]]
-    through(mut grid, c)
+    through(mut grid, mut c)
     for i in 0..2 {
         bump(mut c.items[i].cells[0])
     }
-    let local = [Item(cells: [9], name: "q")]
+    let mut local = [Item(cells: [9], name: "q")]
     grow(mut local[0].cells)
     shout(mut local[0].name)
     for item in c.items {

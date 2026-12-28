@@ -1,6 +1,6 @@
 // The same chain of 300 000 objects, each in an array of arrays `[[A]]`. The drop counts at both
 // arrays.
-class A {
+struct A {
     _next: [[A]]
 }
 

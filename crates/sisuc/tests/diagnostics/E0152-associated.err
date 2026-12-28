@@ -1,8 +1,8 @@
 error[E0152]: `Counter` does not meet `Source`
- --> E0152-associated.sisu:6:16
+ --> E0152-associated.sisu:6:17
   |
-6 | class Counter: Source {
-  |                ^^^^^^
+6 | struct Counter: Source {
+  |                 ^^^^^^
   |
   = help: type Item
 

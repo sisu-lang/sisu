@@ -601,7 +601,7 @@ fn written_method_across_units(test: &str, source: &str, method: &str, want: &st
 #[test]
 fn written_eq_called_by_a_helper_in_another_unit_should_link_and_run() {
     let source = format!(
-        "class P: Eq {{
+        "struct P: Eq {{
     v: i64
     fn eq(self, other: Self) -> bool {{ self.v == other.v }}
 }}
@@ -632,7 +632,7 @@ fn main() {{
 #[test]
 fn written_display_called_by_a_helper_in_another_unit_should_link_and_run() {
     let source = format!(
-        "class P: Display {{
+        "struct P: Display {{
     v: i64
     fn to_string(self) -> string {{ \"P{{self.v}}\" }}
 }}
@@ -723,50 +723,7 @@ fn panic_in_another_unit_should_name_its_place() {
     );
 }
 
-/// GIVEN a function `make` that makes a cycle of one object, and a larger `main` that holds the
-/// object and drops it
-/// WHEN the program is built with `--rc-checks --codegen-units 2`, and with `--codegen-units 1`,
-/// and run
-/// THEN unit 1 defines `make` and unit 0 calls it
-/// AND both runs exit 102 and print the same live-object line on stderr
-#[test]
-fn rc_checks_should_see_a_leak_across_units() {
-    let source = with_larger_main(
-        "class Node {\n    mut _next: Node?\n}\n\nfn make() -> Node {\n    let a = Node(_next: None)\n    a._next = a\n    a\n}",
-        "let kept = make()\n    if false {\n        let _extra = make()\n    }",
-    );
-    let dir = fixture(
-        "rc_checks_should_see_a_leak_across_units",
-        &[("leak.sisu", &source)],
-    );
-    let ir = emit(
-        &dir,
-        "leak",
-        &["--emit", "ir-raw", "--rc-checks", "--codegen-units", "2"],
-    );
-    let all = units(&ir);
-    assert_eq!(home(&all, "make"), 1);
-    assert!(calls(all[0], "make"), "unit 0 should call `make`");
-    let [split, whole] = ["2", "1"].map(|count| {
-        let (exe, _) = build(
-            &dir,
-            "leak",
-            count,
-            &["--rc-checks", "--codegen-units", count],
-        );
-        run(&exe)
-    });
-    assert_eq!(split.status.code(), Some(102), "{split:?}");
-    assert_eq!(split.status, whole.status);
-    assert_eq!(split.stdout, whole.stdout);
-    assert_eq!(split.stderr, whole.stderr);
-    assert_eq!(
-        String::from_utf8_lossy(&split.stderr),
-        "sisu: rc check: live objects at exit: 1\n"
-    );
-}
-
-/// GIVEN a class that holds an array of itself, which only a function of unit 1 makes and drops
+/// GIVEN a struct that holds an array of itself, which only a function of unit 1 makes and drops
 /// WHEN the raw IR is printed with `--codegen-units 2`
 /// THEN unit 1 has a drop function that loads `@sisu_rc.depth`, and unit 0 has none
 /// AND unit 0 defines `@sisu_rc.depth` and `@sisu_rc.deferred` as hidden globals
@@ -774,7 +731,7 @@ fn rc_checks_should_see_a_leak_across_units() {
 #[test]
 fn drop_depth_state_should_have_one_home() {
     let source = with_larger_main(
-        "class A {\n    _next: [A]\n}\n\nfn grow() -> i64 {\n    let a = A(_next: [])\n    let b = A(_next: [a])\n    b._next.len()\n}",
+        "struct A {\n    _next: [A]\n}\n\nfn grow() -> i64 {\n    let a = A(_next: [])\n    let b = A(_next: [a])\n    b._next.len()\n}",
         "print(grow() + grow())",
     );
     let dir = fixture(

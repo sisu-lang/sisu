@@ -71,7 +71,7 @@ Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbe
       <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/binary_trees/main.sisu"><span class="num">binary_trees</span><b>The Benchmarks Game's binary-trees, depth 18</b><span>Allocating and freeing many small objects.</span></a></li>
       <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/hello/main.sisu"><span class="num">hello</span><b>Prints Hello, World!</b><span>The time from source to output: build and startup.</span></a></li>
       <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/quicksort/main.sisu"><span class="num">quicksort</span><b>Sorts 10 000 000 pseudo-random integers</b><span>Element writes, and in Sisu whether an array passed and returned is written in place.</span></a></li>
-      <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/nbody/main.sisu"><span class="num">nbody</span><b>The Benchmarks Game's n-body, 5 000 000 steps</b><span><code>f64</code> arithmetic and <code>sqrt</code>, and field writes through shared objects.</span></a></li>
+      <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/nbody/main.sisu"><span class="num">nbody</span><b>The Benchmarks Game's n-body, 5 000 000 steps</b><span><code>f64</code> arithmetic and <code>sqrt</code>, and field writes on structs in an array.</span></a></li>
       <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/mandelbrot/main.sisu"><span class="num">mandelbrot</span><b>Counts the points of a 4000 by 4000 grid that stay in the set for 50 iterations</b><span><code>f64</code> arithmetic in a tight loop.</span></a></li>
       <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/fannkuch_redux/main.sisu"><span class="num">fannkuch_redux</span><b>The Benchmarks Game's fannkuch-redux, n = 10</b><span>Reads and writes of small arrays, with short loops.</span></a></li>
     </ul>
@@ -119,7 +119,7 @@ $ RUNS=9 BENCH_CPU=4 make bench
   <section class="s" aria-labelledby="h-compile"><div class="w">
     <div class="s-h"><h2 id="h-compile">Compile speed</h2><p>How long Sisu, <code>rustc</code>, <code>clang++</code> and Go take to compile the same program, in five steps. The compilers do different work, so a ratio shows where Sisu is, not who wins.</p></div>
     <div class="prose">
-      <p><code>scripts/compile_speed.py</code> repeats one unit, in each language, 10, 100 and 1000 times. Size 1000 is about 143k lines in Sisu, and 138k to 158k lines in the other languages. The unit has generic classes, an interface with an associated type, a generic function with a bound, an enum and string interpolation. It also has, once, a struct of 100 <code>i64</code> fields and a function that builds, copies, writes, reads and compares it. The table below is from before the unit gained the struct. Each copy has its number in a label string, so that <code>rustc</code> cannot merge the copies into one function at <code>-O2</code>. The <code>main</code> calls each copy twice. In Sisu and Rust, the <code>run</code> function of a copy is internal. LLVM gives the last call of an internal function a large inline bonus. With one call, LLVM inlines every copy into <code>main</code> at <code>-O2</code>. The time of the optimizer on one huge function grows much faster than the program: <code>rustc -O2</code> took 14 minutes of CPU at size 100. Two calls remove the bonus. The C++ <code>run</code> function is external and never had it, and the inliner of Go has no such bonus.</p>
+      <p><code>scripts/compile_speed.py</code> repeats one unit, in each language, 10, 100 and 1000 times. Size 1000 is about 143k lines in Sisu, and 138k to 158k lines in the other languages. The unit has generic structs, an interface with an associated type, a generic function with a bound, an enum and string interpolation. It also has, once, a struct of 100 <code>i64</code> fields and a function that builds, copies, writes, reads and compares it. The table below is from before the unit gained the struct. Each copy has its number in a label string, so that <code>rustc</code> cannot merge the copies into one function at <code>-O2</code>. The <code>main</code> calls each copy twice. In Sisu and Rust, the <code>run</code> function of a copy is internal. LLVM gives the last call of an internal function a large inline bonus. With one call, LLVM inlines every copy into <code>main</code> at <code>-O2</code>. The time of the optimizer on one huge function grows much faster than the program: <code>rustc -O2</code> took 14 minutes of CPU at size 100. Two calls remove the bonus. The C++ <code>run</code> function is external and never had it, and the inliner of Go has no such bonus.</p>
       <p>The table shows size 1000, from commit 73860669 on 2026-11-04. Other jobs ran on the machine during the run, so the times are noisy, most at size 10. The load averages for 1, 5 and 15 minutes were 1.6, 5.6 and 10.2 at the start of the run. They were 1.7, 6.5 and 10.2 at the end. The machine has 32 CPUs. Each time is the best of 5 runs. The sizes 10 and 100, the lines, the tokens and the instructions per token are in <a href="https://github.com/sisu-lang/sisu/blob/main/docs/benchmarks.md">docs/benchmarks.md</a>.</p>
       <div class="tbl-wrap"><table class="tbl">
         <thead><tr><th>Row</th><th>Language</th><th>Time</th><th>Tokens/s past empty</th></tr></thead>
@@ -164,7 +164,32 @@ $ make compile-speed ARGS='--check-only'
   </div></section>
   <!-- source: docs/benchmarks.md (Compile speed), scripts/compile_speed.py, Makefile (compile-speed) -->
 
-  <section class="s tint" aria-labelledby="h-codspeed"><div class="w">
+  <section class="s tint" aria-labelledby="h-structs"><div class="w">
+    <div class="s-h"><h2 id="h-structs">Structs gate</h2><p>The six gate programs of <a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0046-structs-replace-classes.md">ADR 0046</a>, built with <code>--allocator system --codegen-units 1</code> and counted under callgrind at 1x and 4x input sizes.</p></div>
+    <div class="prose">
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Program</th><th>Version</th><th>1x</th><th>4x</th><th>Ratio</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td>lexer</td><td>class</td><td>32,058,668</td><td>124,030,226</td><td>3.87</td><td>-</td></tr>
+          <tr><td>lexer</td><td>struct</td><td>41,199,435</td><td>163,640,623</td><td>3.97</td><td>pass</td></tr>
+          <tr><td>tree</td><td>class</td><td>14,780,065</td><td>57,771,647</td><td>3.91</td><td>-</td></tr>
+          <tr><td>tree</td><td>struct</td><td>14,596,934</td><td>55,957,733</td><td>3.83</td><td>pass</td></tr>
+          <tr><td>server</td><td>class</td><td>75,919,576</td><td>301,558,278</td><td>3.97</td><td>-</td></tr>
+          <tr><td>server</td><td>struct</td><td>56,634,027</td><td>224,547,515</td><td>3.96</td><td>pass</td></tr>
+          <tr><td>parser</td><td>class</td><td>9,092,130</td><td>36,353,530</td><td>4.00</td><td>-</td></tr>
+          <tr><td>parser</td><td>struct</td><td>20,088,051</td><td>78,665,647</td><td>3.92</td><td>pass</td></tr>
+          <tr><td>board</td><td>class</td><td>98,360,732</td><td>390,348,983</td><td>3.97</td><td>-</td></tr>
+          <tr><td>board</td><td>struct</td><td>107,520,923</td><td>424,598,787</td><td>3.95</td><td>pass</td></tr>
+          <tr><td>observer</td><td>class</td><td>1,009,677</td><td>3,326,233</td><td>3.29</td><td>-</td></tr>
+          <tr><td>observer</td><td>struct</td><td>1,221,545</td><td>4,152,811</td><td>3.40</td><td>pass</td></tr>
+        </tbody>
+      </table></div>
+      <p>For <code>parser</code>, the counts are <code>dump</code> less <code>lex</code>. All six programs pass and print the same bytes on both versions. Part 7 migration found 6 writes to a copy. <code>W0016</code> caught 1 and missed 5. It also found 4 index-only mutation loops.</p>
+    </div>
+  </div></section>
+  <!-- source: docs/benchmarks.md (Structs gate), scripts/structs_gate.py -->
+
+  <section class="s" aria-labelledby="h-codspeed"><div class="w">
     <div class="s-h"><h2 id="h-codspeed">Regression tracking</h2><p>The tables above compare Sisu with other languages. CodSpeed does something else: it compares Sisu with itself, change by change, so a slowdown shows on the pull request that causes it.</p></div>
     <div class="prose">
       <p>The <code>CodSpeed</code> workflow runs on every push to <code>main</code>. It also runs on a pull request that changes any of these paths:</p>

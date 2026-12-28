@@ -1,9 +1,0 @@
-class Node {
-    value: i64
-}
-
-fn main() {
-    let node: Node? = Node(value: 0)
-    let nodes = [node; 3]
-    print(nodes.len())
-}

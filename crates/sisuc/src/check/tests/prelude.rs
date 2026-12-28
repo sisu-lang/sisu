@@ -175,7 +175,7 @@ fn eprint_lowers() {
 /// reported (the call for a count, the argument otherwise). An object and an array print.
 #[test]
 fn eprint_should_report_the_argument_errors_of_print() {
-    let class = "class P {\n    x: i64\n}\nfn nothing() {}\n";
+    let class = "struct P {\n    x: i64\n}\nfn nothing() {}\n";
     for (statement, code, pos) in [
         ("eprint()", Code::PrintArgument, (6, 5)),
         ("eprint(1, 2)", Code::PrintArgument, (6, 5)),
@@ -191,7 +191,7 @@ fn eprint_should_report_the_argument_errors_of_print() {
 
 #[test]
 fn eprint_should_accept_an_object_and_an_array() {
-    clean("class P {\n    x: i64\n}\nfn main() {\n    eprint(P(x: 1))\n    eprint([1])\n}");
+    clean("struct P {\n    x: i64\n}\nfn main() {\n    eprint(P(x: 1))\n    eprint([1])\n}");
 }
 
 #[test]
@@ -228,13 +228,13 @@ fn renamed_functions() {
     }
 }
 
-/// No top-level function, class or constant takes a prelude name.
+/// No top-level function, struct or constant takes a prelude name.
 #[test]
-fn prelude_defined_twice() {
+fn prelude_defined_twice_should_report_redeclaration() {
     for name in ["panic", "print", "eprint", "read_line"] {
         for (item, col) in [
             (format!("fn {name}() {{}}"), 4),
-            (format!("class {name} {{}}"), 7),
+            (format!("struct {name} {{}}"), 8),
             (format!("const {name} = 1"), 7),
         ] {
             let src = format!("{item}\nfn main() {{}}");
@@ -251,14 +251,14 @@ fn exchange_should_be_a_prelude_name_for_top_level_items() {
     with_prelude();
     for (item, col) in [
         ("fn exchange() {}", 4),
-        ("class exchange {}", 7),
+        ("struct exchange {}", 8),
         ("const exchange = 1", 7),
     ] {
         let src = format!("{item}\nfn main() {{}}");
         diagnostic_row(item, &src, Code::DefinedTwice, (1, col, "exchange"), &[]);
     }
     clean(
-        "class P {\n    fn exchange(self) {}\n}\nfn f(exchange: i64) {\n    let exchange = 1\n}\nfn main() {}",
+        "struct P {\n    fn exchange(self) {}\n}\nfn f(exchange: i64) {\n    let exchange = 1\n}\nfn main() {}",
     );
 }
 
@@ -275,14 +275,14 @@ fn an_item_with_a_prelude_function_name_should_poison_its_uses() {
             (1, 4),
         ),
         (
-            "class print",
-            "class print {\n    x: i64\n}\n\nfn main() {\n    print(x: 1)\n}",
-            (1, 7),
+            "struct print",
+            "struct print {\n    x: i64\n}\n\nfn main() {\n    print(x: 1)\n}",
+            (1, 8),
         ),
         (
-            "class exchange",
-            "class exchange {\n    x: i64\n}\n\nfn main() {\n    let e = exchange(x: 1)\n    print(e.x)\n}",
-            (1, 7),
+            "struct exchange",
+            "struct exchange {\n    x: i64\n}\n\nfn main() {\n    let e = exchange(x: 1)\n    print(e.x)\n}",
+            (1, 8),
         ),
         (
             "constant print",
@@ -295,9 +295,9 @@ fn an_item_with_a_prelude_function_name_should_poison_its_uses() {
             (1, 4),
         ),
         (
-            "class print as a type",
-            "class print {\n    x: i64\n}\n\nfn f(p: print) {}\nfn main() {}",
-            (1, 7),
+            "struct print as a type",
+            "struct print {\n    x: i64\n}\n\nfn f(p: print) {}\nfn main() {}",
+            (1, 8),
         ),
         (
             "enum dbg as a type",
@@ -315,9 +315,9 @@ fn an_item_with_a_prelude_function_name_should_poison_its_uses() {
             (1, 11),
         ),
         (
-            "class dbg",
-            "class dbg {}\nfn main() {\n    let v = dbg([])\n}",
-            (1, 7),
+            "struct dbg",
+            "struct dbg {}\nfn main() {\n    let v = dbg([])\n}",
+            (1, 8),
         ),
     ] {
         codes_row(row, src, &[(Code::DefinedTwice, at)]);
@@ -1230,7 +1230,7 @@ fn a_type_argument_call_of_a_hidden_name_should_give_no_second_error() {
     for (row, src, expected) in [
         (
             "a generic class, a constructor call",
-            "class Foo<T>\n{ }\n\nfn f() {\n    match 1 {\n        Foo => {\n print(Foo<i64>(1))\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
+            "struct Foo<T>\n{ }\n\nfn f() {\n    match 1 {\n        Foo => {\n print(Foo<i64>(1))\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
             &[(Code::BraceOnNewLine, (2, 1))][..],
         ),
         (
@@ -1245,7 +1245,7 @@ fn a_type_argument_call_of_a_hidden_name_should_give_no_second_error() {
         ),
         (
             "a path with type arguments",
-            "class Foo<T>\n{ }\n\nfn f() {\n    match 1 {\n        Foo => {\n print(Foo<i64>.make())\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
+            "struct Foo<T>\n{ }\n\nfn f() {\n    match 1 {\n        Foo => {\n print(Foo<i64>.make())\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
             &[(Code::BraceOnNewLine, (2, 1))][..],
         ),
         (
@@ -1544,7 +1544,7 @@ fn an_item_named_option_or_result_should_leave_it_to_the_built_in() {
     with_prelude();
     let uses = "\n\nfn f() -> Result<i64, string> {\n    Ok(1)\n}\n\nfn main() {\n    print(1)\n}";
     for (row, src, at) in [
-        ("class Result", format!("class Result {{}}{uses}"), (1, 7)),
+        ("struct Result", format!("struct Result {{}}{uses}"), (1, 8)),
         (
             "enum Result",
             format!("enum Result {{\n    A\n}}{uses}"),
@@ -1557,10 +1557,10 @@ fn an_item_named_option_or_result_should_leave_it_to_the_built_in() {
         ),
         ("constant Result", format!("const Result = 1{uses}"), (1, 7)),
         (
-            "class Option",
-            "class Option {}\n\nfn f() -> i64? {\n    None\n}\n\nfn main() {\n    let o: Option<i64> = Some(1)\n}"
+            "struct Option",
+            "struct Option {}\n\nfn f() -> i64? {\n    None\n}\n\nfn main() {\n    let o: Option<i64> = Some(1)\n}"
                 .to_string(),
-            (1, 7),
+            (1, 8),
         ),
     ] {
         codes_row(row, &src, &[(Code::BuiltInName, at)]);
@@ -1582,7 +1582,7 @@ fn a_free_function_of_the_prelude_should_be_a_prelude_name_for_top_level_items()
     with_prelude_text("fn reserved_by_prelude() {}\n");
     for (item, col) in [
         ("fn reserved_by_prelude() {}", 4),
-        ("class reserved_by_prelude {}", 7),
+        ("struct reserved_by_prelude {}", 8),
         ("const reserved_by_prelude = 1", 7),
     ] {
         let src = format!("{item}\nfn main() {{}}");
@@ -1601,9 +1601,9 @@ fn a_free_function_of_the_prelude_should_be_a_prelude_name_for_top_level_items()
 
 /// A local, a parameter and a method may take a prelude name.
 #[test]
-fn prelude_names_free_elsewhere() {
+fn prelude_names_should_be_free_elsewhere() {
     clean(
-        "class P {\n    fn print(self) {}\n}\nfn f(panic: i64) {\n    let print = 1\n}\nfn main() {}",
+        "struct P {\n    fn print(self) {}\n}\nfn f(panic: i64) {\n    let print = 1\n}\nfn main() {}",
     );
 }
 
@@ -1785,7 +1785,7 @@ fn user_item_should_not_take_a_name_the_prelude_declares() {
     for (item, expected) in [
         ("enum Result { A }", (1, 6)),
         ("fn Result() {}", (1, 4)),
-        ("class Ok {}", (1, 7)),
+        ("struct Ok {}", (1, 8)),
     ] {
         let src = format!("{item}\nfn main() {{}}");
         let (_, ds) = check(&parse_ok(&src), &prelude, &src, &[]);
@@ -2160,7 +2160,7 @@ fn dbg_in_a_prelude_function_should_hold_the_text_of_its_argument() {
             "(dbg \"n +   1\"",
         ),
         (
-            "class Probe {\n    n: i64\n    fn probe(self) -> i64 {\n        dbg(self.n)\n        self.n\n    }\n}\n",
+            "struct Probe {\n    n: i64\n    fn probe(self) -> i64 {\n        dbg(self.n)\n        self.n\n    }\n}\n",
             "fn main() {\n    print(Probe(n: 5).probe())\n}",
             "(dbg \"self.n\"",
         ),
@@ -2219,7 +2219,7 @@ fn dbg_should_report_the_argument_errors_of_print() {
 fn dbg_should_be_a_prelude_name() {
     for (item, col) in [
         ("fn dbg() {}", 4),
-        ("class dbg {}", 7),
+        ("struct dbg {}", 8),
         ("const dbg = 1", 7),
     ] {
         let src = format!("{item}\nfn main() {{}}");

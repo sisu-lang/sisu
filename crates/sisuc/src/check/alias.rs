@@ -58,6 +58,8 @@ thread_local! {
     pub(super) static MEMO_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many aliases the walk over them has entered on this thread.
     pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many alias `UseCheck` entries `use_checks_with` has processed on this thread.
+    pub(super) static USE_CHECK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The most aliases that the walk may enter on this thread: the one that passes it panics, so a
     /// test of a walk that would not end fails at once, as a stack overflow does not.
     pub(super) static VISIT_BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
@@ -720,6 +722,8 @@ impl Checker<'_> {
     ) -> Result<(), Reported> {
         let mut held = Ok(());
         for &check in checks {
+            #[cfg(test)]
+            USE_CHECK_STEPS.set(USE_CHECK_STEPS.get() + 1);
             let (of, applied) = match check {
                 UseCheck::Applied(ty) => (ty, None),
                 UseCheck::Conforms {
@@ -1173,11 +1177,13 @@ impl Checker<'_> {
 
     /// Replaces known associated types kept in signatures, classes, structs and enums. An alias
     /// such as `type X<T> = T.Item` leaves an associated type before conformances resolve. Without
-    /// an alias, no declaration holds one, so the pass does nothing.
-    pub(super) fn normalize_declarations(&mut self) {
+    /// an alias, no declaration holds one, so the pass does nothing. Returns whether any field or
+    /// payload type changed.
+    pub(super) fn normalize_declarations(&mut self) -> bool {
         if self.aliases.infos.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         let known = |checker: &Self, ty: Option<Type>| ty.and_then(|ty| checker.normalize(ty));
         for i in 0..self.signatures.len() {
             let params: Vec<_> = (self.signatures[i].params.iter())
@@ -1186,14 +1192,14 @@ impl Checker<'_> {
             self.signatures[i].ret = known(self, self.signatures[i].ret);
             self.signatures[i].params = params;
         }
-        for i in 0..self.classes.len() {
-            for k in 0..self.classes[i].fields.len() {
-                self.classes[i].fields[k].ty = known(self, self.classes[i].fields[k].ty);
-            }
-        }
         for i in 0..self.structs.len() {
             for k in 0..self.structs[i].fields.len() {
-                self.structs[i].fields[k].ty = known(self, self.structs[i].fields[k].ty);
+                let old = self.structs[i].fields[k].ty;
+                let new = known(self, old);
+                if new != old {
+                    changed = true;
+                }
+                self.structs[i].fields[k].ty = new;
             }
         }
         for i in 0..self.enums.len() {
@@ -1201,19 +1207,22 @@ impl Checker<'_> {
                 let fields: Vec<_> = (self.enums[i].variants[v].fields.iter())
                     .map(|&ty| known(self, ty))
                     .collect();
+                if fields != self.enums[i].variants[v].fields {
+                    changed = true;
+                }
                 self.enums[i].variants[v].fields = fields;
             }
         }
+        changed
     }
 }
 
 /// How many type arguments the applied class, struct or enum `ty` has.
 fn ty_args(ty: Type) -> usize {
     match ty.kind() {
-        TypeKind::Class(_, args)
-        | TypeKind::Struct(_, args)
-        | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => args.get().len(),
+        TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
+            args.get().len()
+        }
         _ => unreachable!("only an applied class, struct, enum or `any` type has bounds to check"),
     }
 }

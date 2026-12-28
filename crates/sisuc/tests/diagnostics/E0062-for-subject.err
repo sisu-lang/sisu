@@ -11,8 +11,6 @@ error[E0062]: `c` may be `None`
    |
 26 |     bump(mut c.m.v)
    |              ^
-   |
-   = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0070]: `bumpm` is a method, not a function
   --> E0062-for-subject.sisu:34:9
@@ -71,7 +69,7 @@ error[E0167]: `Leaf(…)` takes no `mut` argument: it copies each value into its
 47 |     let l = Leaf(v: mut c.v)
    |                     ^^^ no `mut` here
    |
-   = help: a `mut` field can change after the object is made
+   = help: a constructor takes plain values, never `mut` arguments
 help: remove `mut`
    |
 47 -     let l = Leaf(v: mut c.v)

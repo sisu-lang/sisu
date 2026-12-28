@@ -1,19 +1,19 @@
 // Each function is one case of unwrapping a class optional with `if let` and `while let`.
 // Valgrind checks that every object is freed exactly once on every path, early exits included.
-class E {}
+struct E {}
 
-class Node {
+struct Node {
     value: i64
-    mut next: Node?
+    next: Node?
 }
 
-class Tree {
+struct Tree {
     value: i64
-    mut left: Tree?
-    mut right: Tree?
+    left: Tree?
+    right: Tree?
 
     // Each store releases the subtree it replaces.
-    fn regrow(self, n: i64) {
+    fn regrow(mut self, n: i64) {
         let mut i = 0
         while i < n {
             i += 1
@@ -142,7 +142,7 @@ fn second(nodes: Node?) -> Node? {
 }
 
 fn regrow() {
-    let t = Tree(value: 0, left: None, right: None)
+    let mut t = Tree(value: 0, left: None, right: None)
     t.regrow(3)
     t.right = Tree(value: 9, left: t.left, right: None)
     t.regrow(2)
@@ -162,7 +162,7 @@ fn temporaries() {
 // A literal `None` store releases what it replaces, and an `if let` on the emptied field takes
 // the `else` path.
 fn store_none() {
-    let t = Tree(value: 0, left: None, right: Tree(value: 5, left: None, right: None))
+    let mut t = Tree(value: 0, left: None, right: Tree(value: 5, left: None, right: None))
     t.right = None
     if let r = t.right { print(r.value) } else { print(-2) }
     let mut x: Node? = list(2)

@@ -1,0 +1,27 @@
+// GIVEN `fn two(mut a: [i64], mut b: [i64]) { a.push(1); b.push(2) }`, and `let mut xs = [[0], [0]]`
+// WHEN `main` runs `two(mut xs[i], mut xs[j])` with `(0, 1)` and with `(0, 0)` and prints `xs`
+// THEN it prints `[[0, 1], [0, 2]]` and `[[0, 2], [0]]`
+// o2-calls: main two 4
+fn two(mut a: [i64], mut b: [i64], depth: i64) {
+    if depth > 0 {
+        two(mut a, mut b, depth - 1)
+    }
+    a.push(1)
+    b.push(2)
+}
+
+fn main() {
+    let base1 = (read_line() ?? "").len()
+    let base2 = (read_line() ?? "").len()
+    let mut xs1 = [[0], [0]]
+    let i1 = base1
+    let j1 = base2 + 1
+    two(mut xs1[i1], mut xs1[j1], base1)
+    print(xs1) // [[0, 1], [0, 2]]
+
+    let mut xs2 = [[0], [0]]
+    let i2 = base1
+    let j2 = base2
+    two(mut xs2[i2], mut xs2[j2], base2)
+    print(xs2) // [[0, 2], [0]]
+}

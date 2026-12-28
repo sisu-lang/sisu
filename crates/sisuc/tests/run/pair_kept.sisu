@@ -1,7 +1,8 @@
-// Copies that pair removal must keep. Each would read a freed or overwritten value as a borrow:
-// every string is built at run time, so Valgrind sees a read of a freed one.
-class SBox {
-    mut s: string
+// GIVEN copies that pair removal must keep across mutations and reassignments
+// WHEN the program reads each copy after the source changes or drops
+// THEN Valgrind sees no read of freed memory. Every string is built at run time.
+struct SBox {
+    s: string
 }
 
 enum E {
@@ -9,26 +10,26 @@ enum E {
     W
 }
 
-class OBox {
-    mut e: E?
+struct OBox {
+    e: E?
 }
 
-class ABox {
-    mut xs: [i64]
+struct ABox {
+    xs: [i64]
 }
 
 fn name(k: i64) -> string {
     "n{k}"
 }
 
-fn swap(b: SBox, k: i64) {
+fn swap(mut b: SBox, k: i64) {
     b.s = "new{k}"
 }
 
 // The call replaces the field the copy came from.
-fn across_call(b: SBox, k: i64) {
+fn across_call(mut b: SBox, k: i64) {
     let t = b.s
-    swap(b, k)
+    swap(mut b, k)
     print(t)
     print(b.s)
 }
@@ -40,27 +41,27 @@ fn arr(xs: [i64]) -> i64 {
     ys[0] + xs[0]
 }
 
-// With `a` and `b` the same object, `make_unique` must see the count the copy holds.
-fn f(a: ABox, b: ABox) {
+// `make_unique` must see the count the copy holds.
+fn f(mut a: ABox) {
     let t = a.xs
-    b.xs[0] = 5
+    a.xs[0] = 5
     print(t[0])
     print(a.xs[0])
 }
 
-// With `a` and `b` the same object, the store frees the string the copy holds.
-fn g(a: SBox, b: SBox, k: i64) {
+// The store frees the string the copy holds.
+fn g(mut a: SBox, k: i64) {
     let t = a.s
-    b.s = "m{k}"
+    a.s = "m{k}"
     print(t)
     print(a.s)
 }
 
-// With `a` and `b` the same object, storing `None` frees the payload the copy holds: the
-// `take` is the only clobber, since `None` is not counted.
-fn h(a: OBox, b: OBox, k: E?) {
+// Storing `None` frees the payload the copy holds: the `take` is the only clobber, since `None`
+// is not counted.
+fn h(mut a: OBox, k: E?) {
     let t = a.e
-    b.e = None
+    a.e = None
     print(t == k)
     print(a.e == None)
 }
@@ -77,13 +78,18 @@ fn reassigned(k: i64) {
 
 fn main() {
     let _ = E.W                                     // builds the variant that no other code builds
-    across_call(SBox(s: name(5)), 7)                // n5, then new7
+    let mut sb = SBox(s: name(5))
+    across_call(mut sb, 7)                          // n5, then new7
+    print(sb.s)                                     // new7
     print(arr([1, 2]))                              // 6
-    let o = ABox(xs: [1, 2])
-    f(o, o)                                         // 1, then 5
-    let q = SBox(s: name(3))
-    g(q, q, 9)                                      // n3, then m9
+    let mut o = ABox(xs: [1, 2])
+    f(mut o)                                        // 1, then 5
+    print(o.xs[0])                                  // 5
+    let mut q = SBox(s: name(3))
+    g(mut q, 9)                                     // n3, then m9
+    print(q.s)                                      // m9
     reassigned(1)                                   // n1, n1, then n2
-    let r = OBox(e: E.V(name(3)))
-    h(r, r, E.V(name(3)))                           // true, then true
+    let mut r = OBox(e: E.V(name(3)))
+    h(mut r, E.V(name(3)))                          // true, then true
+    print(r.e == None)                              // true
 }

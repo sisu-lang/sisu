@@ -4,6 +4,7 @@
 use super::call::Dot;
 use super::generic::{Declarer, GenericSig, Site, mismatched, named_params, written_args};
 use super::interface::Required;
+use super::member::SafeMethod;
 use super::mut_args::{MutParts, MutSite, site_of};
 use super::place::CheckedPlace;
 use super::reports::Reported;
@@ -19,6 +20,10 @@ impl Checker<'_> {
     /// checked from `receiver_expr`, whose place is `parked` when `method_expr` kept it. A
     /// requirement that takes `mut self` writes the place, as `mut_self_call` does; any other
     /// reads it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "threads the raw optional scrutinee and handled flag without adding fields to Body"
+    )]
     pub(super) fn bound_method(
         &mut self,
         span: Span,
@@ -27,11 +32,13 @@ impl Checker<'_> {
         ty: Type,
         site: Site<'_>,
         args: &[ast::Arg],
+        raw_scrutinee: Option<&tir::Expr>,
+        safe_method: &mut SafeMethod,
     ) -> Checked {
         let mut found = self.required(ty, site.name.name);
-        // Every type parameter has a `Display`, with no bound (the spec's "Every type parameter
-        // prints"), so `to_string` is always a call of it. `mono` lowers it for the type argument.
-        if found.is_empty() && site.name.name.as_str() == "to_string" {
+        // Every copyable type parameter has a `Display`, with no bound, so `to_string` is always a
+        // call of it. `mono` lowers it for the type argument. Move-only parameters need a bound.
+        if found.is_empty() && site.name.name.as_str() == "to_string" && !self.is_move_only(ty) {
             found.push(Required {
                 interface: self.lang.display,
                 args: TypeArgs::NONE,
@@ -61,7 +68,7 @@ impl Checker<'_> {
         );
         let requirement = &self.interfaces[picked.interface.0].requirements[picked.method];
         if requirement.self_mut.is_none() {
-            self.read_parked(parked, &receiver, receiver_expr);
+            self.read_parked_for(parked, &receiver, receiver_expr, safe_method);
             return self.requirement_call(
                 span,
                 picked,
@@ -71,8 +78,18 @@ impl Checker<'_> {
                 args,
             );
         }
-        match self.mut_self_receiver(dot, (receiver, receiver_expr, parked), site.name, None) {
-            Ok(receiver) => self.requirement_call(span, picked, receiver, ty, site, args),
+        let safe = dot == Dot::Safe;
+        match self.mut_self_receiver(
+            dot,
+            (receiver, receiver_expr, parked),
+            site.name,
+            None,
+            raw_scrutinee,
+        ) {
+            Ok((temp, parts, guard)) => {
+                let checked = self.requirement_call(span, picked, (temp, parts), ty, site, args);
+                Checker::finish_safe_mut(span, safe, guard, checked, safe_method)
+            }
             Err(err) => {
                 let (receiver, reported) = *err;
                 let receiver = (receiver, MutParts::default());
@@ -111,14 +128,14 @@ impl Checker<'_> {
         let (params, ret) = (requirement.params.clone(), requirement.ret);
         // Only a requirement with a `mut` parameter, or a call with a `mut` argument, pays for a
         // site.
-        let (muts, names) = site_of(&requirement.muts, &requirement.param_names, args);
+        let (muts, names) = site_of(&requirement.modes, &requirement.param_names, args);
         let name = format!("{}.{}", info.name.name, requirement.name.name);
         let mut declared = info.type_params.clone();
         declared.extend_from_slice(&requirement.own);
         let bounds = requirement.bounds.clone();
         let mut owner = vec![ty];
         owner.extend_from_slice(iargs.get());
-        self.stamp_mut_params(args, &muts);
+        Checker::stamp_mut_params(args, &requirement.modes, &mut self.body.mut_values);
         if params.len() != args.len() {
             let fixed = self.counted_result(ret, &declared, &owner, &bounds, site);
             return self.wrong_count(span, name, params.len(), args, fixed);
@@ -194,10 +211,8 @@ impl Checker<'_> {
     /// picks none of them. Each argument gets the help of a place.
     fn stamp_candidates(&mut self, found: &[Required], args: &[ast::Arg]) {
         for one in found {
-            let muts = self.interfaces[one.interface.0].requirements[one.method]
-                .muts
-                .clone();
-            self.stamp_mut_params(args, &muts);
+            let modes = &self.interfaces[one.interface.0].requirements[one.method].modes;
+            Checker::stamp_mut_params(args, modes, &mut self.body.mut_values);
         }
     }
 

@@ -65,7 +65,8 @@ fn assert_none(dir: &str, orphans: &[String]) {
 
 /// Asserts that the case directory `dir` holds only cases and the `expectations` files of them.
 fn assert_only_cases(dir: &str, expectations: &[&str]) {
-    assert_none(dir, &support::orphans(&under_crate(dir), expectations));
+    let orphans = support::orphans(&under_crate(dir), expectations);
+    assert_none(dir, &orphans);
 }
 
 /// GIVEN the directory `tests/run`

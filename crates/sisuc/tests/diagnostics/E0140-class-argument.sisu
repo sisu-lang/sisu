@@ -1,4 +1,4 @@
-class Box<T> {
+struct Box<T> {
     v: T
 
     fn f(self) {

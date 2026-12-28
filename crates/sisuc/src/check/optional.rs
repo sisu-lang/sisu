@@ -60,7 +60,6 @@ impl Checker<'_> {
             args,
             Callee::Construct {
                 shown: &path,
-                class: false,
                 labeled: false,
             },
         );

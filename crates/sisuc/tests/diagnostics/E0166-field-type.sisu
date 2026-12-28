@@ -3,7 +3,7 @@
 // WHEN `sisu check` runs on it
 // THEN it reports E0166 on the argument and nothing else
 // AND there is no help: declaring the field `mut` and passing it `mut` would be E0170
-class Board {
+struct Board {
     cells: [string]
 }
 

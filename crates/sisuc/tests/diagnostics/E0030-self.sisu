@@ -1,18 +1,19 @@
 interface Source {
     type Item
-    fn next(self) -> Item?
+    fn next(mut self) -> Item?
 }
 
-class Counter: Source {
+struct Counter: Source {
     type Item = i64
-    mut n: i64
+    n: i64
 
-    fn next(self) -> Self.Item? {
+    fn next(mut self) -> Self.Item? {
         self.n += 1
         self.n
     }
 }
 
 fn main() {
-    print(Counter(n: 0).next() ?? 0)
+    let mut c = Counter(n: 0)
+    print(c.next() ?? 0)
 }

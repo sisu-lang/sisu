@@ -3,7 +3,7 @@
 // `fn f() {}` and the `;` after an alias keep the items apart, and an alias that ends in `>` leaves
 // the line after it a line of its own. Valgrind and `--rc-checks` check that every string of
 // `Pairs<string>` is freed exactly once.
-class Box<T> {
+struct Box<T> {
     value: T
 }
 

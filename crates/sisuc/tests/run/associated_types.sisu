@@ -10,14 +10,14 @@
 // o2-calls: main words 5
 interface Source {
     type Item
-    fn next(self) -> Item?
+    fn next(mut self) -> Item?
 }
 
-class Countdown: Source {
+struct Countdown: Source {
     type Item = i64
-    mut n: i64
+    n: i64
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         if self.n > 0 {
             self.n -= 1
             self.n + 1
@@ -27,15 +27,15 @@ class Countdown: Source {
     }
 }
 
-class Words {
+struct Words {
     words: [string]
-    mut at: i64
+    at: i64
 }
 
 extend Words: Source {
     type Item = string
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         if self.at < self.words.len() {
             self.at += 1
             self.words[self.at - 1]
@@ -49,7 +49,7 @@ interface Convert<T> {
     fn convert(self) -> T
 }
 
-class Twice: Convert<i64> {
+struct Twice: Convert<i64> {
     k: i64
 
     fn convert(self) -> i64 {
@@ -62,7 +62,7 @@ interface Holds<Y> {
     fn held(self) -> Item
 }
 
-class Pair2: Holds<i64> {
+struct Pair2: Holds<i64> {
     type Item = i64
     k: i64
 
@@ -71,11 +71,11 @@ class Pair2: Holds<i64> {
     }
 }
 
-class Both: Source, Convert<i64> {
+struct Both: Source, Convert<i64> {
     type Item = i64
     n: i64
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         None
     }
 
@@ -84,19 +84,19 @@ class Both: Source, Convert<i64> {
     }
 }
 
-class Relay<S: Source> {
+struct Relay<S: Source> {
     inner: S
 }
 
 extend<S: Source> Relay<S>: Source {
     type Item = S.Item
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         self.inner.next()
     }
 }
 
-class Holder<S: Source> {
+struct Holder<S: Source> {
     item: S.Item
 
     fn get(self) -> S.Item {
@@ -109,15 +109,15 @@ enum Got<S: Source> {
     Nothing
 }
 
-fn first_of<S: Source>(s: S) -> S.Item? {
+fn first_of<S: Source>(mut s: S) -> S.Item? {
     s.next()
 }
 
-fn g<S: Source>(s: S) -> S.Item? {
-    first_of(s)
+fn g<S: Source>(mut s: S) -> S.Item? {
+    first_of(mut s)
 }
 
-fn last_of<S: Source>(s: S) -> [S.Item] {
+fn last_of<S: Source>(mut s: S) -> [S.Item] {
     let mut last: [S.Item] = []
     while let x = s.next() {
         last = [x]
@@ -125,7 +125,7 @@ fn last_of<S: Source>(s: S) -> [S.Item] {
     last
 }
 
-fn pass<S: Source>(s: S, x: S.Item) -> S.Item {
+fn pass<S: Source>(mut s: S, x: S.Item) -> S.Item {
     let rest = s.next()
     if rest == None {
         x
@@ -134,7 +134,7 @@ fn pass<S: Source>(s: S, x: S.Item) -> S.Item {
     }
 }
 
-fn pass2<S: Source>(x: S.Item, s: S) -> S.Item {
+fn pass2<S: Source>(x: S.Item, mut s: S) -> S.Item {
     let rest = s.next()
     if rest == None {
         x
@@ -143,7 +143,7 @@ fn pass2<S: Source>(x: S.Item, s: S) -> S.Item {
     }
 }
 
-fn after<S: Source, T: Convert<S.Item>>(s: S, t: T) -> S.Item? {
+fn after<S: Source, T: Convert<S.Item>>(mut s: S, t: T) -> S.Item? {
     let first = s.next()
     if first == None {
         None
@@ -152,11 +152,11 @@ fn after<S: Source, T: Convert<S.Item>>(s: S, t: T) -> S.Item? {
     }
 }
 
-fn before<T: Convert<S.Item>, S: Source>(t: T, s: S) -> S.Item {
+fn before<T: Convert<S.Item>, S: Source>(t: T, mut s: S) -> S.Item {
     s.next() ?? t.convert()
 }
 
-fn chain<S: Holds<T.Item>, U: Convert<S.Item>, T: Source>(s: S, t: T, u: U) -> [S.Item] {
+fn chain<S: Holds<T.Item>, U: Convert<S.Item>, T: Source>(s: S, mut t: T, u: U) -> [S.Item] {
     if t.next() == None {
         [s.held()]
     } else {
@@ -174,12 +174,17 @@ fn words() -> Words {
 
 fn main() {
     // Countdown: the items are `i64`s.
-    let n: i64? = first_of(Countdown(n: 3))
+    let mut c1 = Countdown(n: 3)
+    let n: i64? = first_of(mut c1)
     print(n ?? 0) // 3
-    let m: i64? = g(Relay(inner: Countdown(n: 5)))
+    let mut r1 = Relay(inner: Countdown(n: 5))
+    let m: i64? = g(mut r1)
     print(m ?? 0) // 5
-    print(last_of(Countdown(n: 4))[0]) // 1, the last item of 4, 3, 2, 1
-    print(pass(Countdown(n: 1), 40) + pass2(2, Countdown(n: 1))) // 42
+    let mut c2 = Countdown(n: 4)
+    print(last_of(mut c2)[0]) // 1, the last item of 4, 3, 2, 1
+    let mut c3 = Countdown(n: 1)
+    let mut c4 = Countdown(n: 1)
+    print(pass(mut c3, 40) + pass2(2, mut c4)) // 42
     let held: Holder<Countdown> = Holder(item: 7)
     print(held.item + held.get()) // 14
     let got: Got<Countdown> = Got.Got(9)
@@ -188,22 +193,30 @@ fn main() {
         Got.Nothing => print(0) // not reached
     }
     // A bound that names the `Item` of the parameter before or after it.
-    print(after(Countdown(n: 1), Twice(k: 21)) ?? 0) // 42
-    print(before(Twice(k: 1), Countdown(n: 8))) // 8
+    let mut c5 = Countdown(n: 1)
+    print(after(mut c5, Twice(k: 21)) ?? 0) // 42
+    let mut c6 = Countdown(n: 8)
+    print(before(Twice(k: 1), mut c6)) // 8
     // A chain of bounds that name the `Item` of a parameter that comes later.
-    print(chain(Pair2(k: 5), Countdown(n: 1), Twice(k: 3))[1]) // 6
+    let mut c7 = Countdown(n: 1)
+    print(chain(Pair2(k: 5), mut c7, Twice(k: 3))[1]) // 6
     // A bound that writes the `Item` of its own parameter, which another bound of it declares.
     print(own(Both(n: 11))) // 11
     // Words: the items are counted `string`s, and each is released once.
-    let w: string? = first_of(words())
+    let mut w1 = words()
+    let w: string? = first_of(mut w1)
     print(w ?? "none") // ab
-    let r: string? = g(Relay(inner: words()))
+    let mut rw1 = Relay(inner: words())
+    let r: string? = g(mut rw1)
     print(r ?? "none") // ab
-    let all = last_of(words())
+    let mut w2 = words()
+    let all = last_of(mut w2)
     print(all[0]) // ef, the last item
     print(all.len()) // 1
-    print(pass(words(), "x" + "y")) // xy
-    print(pass2("p" + "q", words())) // pq
+    let mut w3 = words()
+    print(pass(mut w3, "x" + "y")) // xy
+    let mut w4 = words()
+    print(pass2("p" + "q", mut w4)) // pq
     let kept: Holder<Words> = Holder(item: "h" + "i")
     print(kept.item + kept.get()) // hihi
     let there: Got<Words> = Got.Got("m" + "n")

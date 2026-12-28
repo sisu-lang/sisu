@@ -17,11 +17,11 @@
 // o2-calls: main len 1
 // o2-calls: main look 1
 // o2-calls: main slen 1
-class W {
+struct W {
     s: string
 }
 
-class B {
+struct B {
     s: string
 }
 

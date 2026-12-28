@@ -6,7 +6,7 @@ enum Wrap<T> {
 enum Outer<T> {
     In(Wrap<T>)
 }
-class W<T> {
+struct W<T> {
     x: T
 }
 extend<T: Eq> W<T>: Eq {

@@ -3,7 +3,7 @@
 // WHEN the program runs on `i64`, `string` and a class
 // THEN each loop gives the value of its `break`, of the instantiation's type
 // AND Valgrind and `--rc-checks` find every object freed exactly once
-class Box<T> {
+struct Box<T> {
     items: [T]
 
     // The item at `n`, found by a `loop` that counts up to it, or `None` past the end.
@@ -17,7 +17,7 @@ class Box<T> {
     }
 }
 
-class Pet {
+struct Pet {
     name: string
 }
 

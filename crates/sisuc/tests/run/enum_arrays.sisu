@@ -1,8 +1,8 @@
-// Arrays hold enum values inline. Each element's counted parts are retained when a shared block
-// is copied for a write, and released when a block is freed; Valgrind sees every string and
-// object freed exactly once.
-class Counter: Eq {
-    mut count: i64
+// GIVEN arrays holding enum values inline with counted struct and string payloads
+// WHEN the program fills, copies, writes, compares, and loops over those arrays
+// THEN copies stay independent. Valgrind sees each part freed once.
+struct Counter: Eq {
+    count: i64
     fn eq(self, other: Self) -> bool { self.count == other.count }
 }
 
@@ -28,12 +28,6 @@ fn main() {
     print(states[1] == State.Running(Counter(count: 1)))     // true: the original is unchanged
     print(copy == states)                                    // false
     print(states == [State.Idle, State.Running(Counter(count: 1)), State.Named("ab")]) // true
-    let counter = Counter(count: 1)
-    let running = State.Running(counter)
-    let copied = running
-    counter.count = 5
-    print(copied == State.Running(Counter(count: 5)))       // true: the copy shares `counter`
-    print(running == State.Running(Counter(count: 5)))      // true: so does the original
     let empty = [State.Named("z" + ""); 0]
     print(empty.len())                                       // 0
     let mut seen = 0

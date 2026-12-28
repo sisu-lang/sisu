@@ -1,14 +1,14 @@
-class Stack {
-    mut items: [i64]
+struct Stack {
+    items: [i64]
 
     fn push(self, x: i64) -> i64 {
         x
     }
 }
 
-class Node {
-    mut stack: Stack
-    mut next: Node?
+struct Node {
+    stack: Stack
+    next: Node?
 }
 
 fn first(n: Node) {

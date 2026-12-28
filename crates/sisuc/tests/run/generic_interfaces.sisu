@@ -21,15 +21,15 @@ interface Pick<T> {
 
 interface Feed<T>: Convert<T> {}
 
-class Fahrenheit {
+struct Fahrenheit {
     degrees: f64
 }
 
-class Kelvin {
+struct Kelvin {
     degrees: f64
 }
 
-class Celsius {
+struct Celsius {
     degrees: f64
 }
 
@@ -70,11 +70,11 @@ extend Celsius: Pick<Kelvin> {
     }
 }
 
-class Holder {
+struct Holder {
     k: Kelvin
 }
 
-class Box<T> {
+struct Box<T> {
     value: T
 }
 
@@ -96,7 +96,7 @@ extend<U> Box<U>: Convert<[U]> {
     }
 }
 
-class Probe: Feed<Kelvin> {
+struct Probe: Feed<Kelvin> {
     degrees: f64
 
     fn convert(self) -> Kelvin {

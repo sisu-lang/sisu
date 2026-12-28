@@ -1,0 +1,42 @@
+// GIVEN nested arrays of move-only `File` values
+// WHEN `for` iterates an indexed row with side effects, a mutated index local, or two indices
+// THEN each index expression runs once before the loop and reads the original row
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+}
+
+fn open(s: string) -> File { File(name: "{s}!") }
+
+fn pick(mut calls: i64) -> i64 {
+    calls += 1
+    print("pick {calls}") // pick 1
+    0
+}
+
+fn main() {
+    let grid = [[open("a"), open("aa")], [open("bbbbbbbb"), open("cccccccc")]]
+    let mut calls = 0
+    for f in grid[pick(mut calls)] {
+        print(f.size()) // 2, 3
+    }
+    print("calls={calls}") // calls=1
+
+    let mut i = 0
+    for f in grid[i] {
+        print(f.size()) // 2, 3
+        i = 1
+    }
+
+    let cube = [[[open("a"), open("aa")], [open("bbbbbbbb"), open("cccccccc")]]]
+    let mut r = 0
+    let mut c = 1
+    for f in cube[r][c] {
+        print(f.size()) // 9, 9
+        r = 1
+        c = 0
+    }
+    print(grid[i].len()) // 2
+    print(grid[i][0].name.len()) // 9
+}

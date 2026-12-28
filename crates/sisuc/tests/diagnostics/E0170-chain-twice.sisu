@@ -2,12 +2,12 @@
 // WHEN `sisu check` runs on it
 // THEN it reports E0170 on the argument, with the label for the write type
 // AND it gives no help
-class Inner {
-    mut cells: [i64]
+struct Inner {
+    cells: [i64]
 }
 
-class Board {
-    mut inner: Inner?
+struct Board {
+    inner: Inner?
 }
 
 fn fill(mut xs: [i64]) {

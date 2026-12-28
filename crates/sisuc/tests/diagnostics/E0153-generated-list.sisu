@@ -1,4 +1,4 @@
-class Circle: Display, Display {
+struct Circle: Display, Display {
     r: f64
 }
 

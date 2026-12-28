@@ -94,7 +94,7 @@ pub(crate) fn arithmetic_value(ty: &Ty, op: usize, l: i128, r: i128) -> Result<i
 /// Every this many expressions, the value of one goes through `dbg`.
 const DBG_EVERY: u64 = 37;
 /// Every this many expressions, one that wants an array is a range of an array.
-const SLICE_EVERY: u64 = 200;
+const SLICE_EVERY: u64 = 40;
 /// Every this many expressions, the receiver of a `len` that has an array local in scope is a range
 /// of that local. The range reads its base in place when the program uses the base again.
 const SLICE_LEN_EVERY: u64 = 2;
@@ -176,8 +176,6 @@ enum Rule {
     SafeField,
     /// `((o)?.m(...))` of an optional class object.
     SafeMethod,
-    /// `(a is b)` of two class objects.
-    Is,
     Match,
 }
 
@@ -460,7 +458,7 @@ impl Gen<'_> {
             Ty::Char => &[Rule::Fallible],
             Ty::String => &[Rule::Concat, Rule::Interpolate, Rule::FromChars],
             Ty::Array(element) => {
-                if element.floor() <= max && !element.shared() {
+                if element.floor() <= max {
                     rules.push(Rule::Fill);
                 }
                 // `words` gives at most one more than its chars.
@@ -502,12 +500,9 @@ impl Gen<'_> {
                 }
                 &[]
             }
-            Ty::Unit | Ty::Class { .. } | Ty::Struct { .. } | Ty::Enum { .. } => &[],
+            Ty::Unit | Ty::Struct { .. } | Ty::Enum { .. } => &[],
         };
         rules.extend_from_slice(own);
-        if *ty == Ty::Bool && !self.scope.classes.is_empty() {
-            rules.push(Rule::Is);
-        }
         if !self.fields(ty, max).is_empty() {
             rules.push(Rule::Field);
         }
@@ -637,7 +632,6 @@ impl Gen<'_> {
             Rule::Field => self.field(ty, max, false),
             Rule::SafeField => self.field(ty, max, true),
             Rule::SafeMethod => self.safe_method(ty, max),
-            Rule::Is => self.identity(),
             Rule::Match => self.match_expr(ty, max, synth),
         }
     }
@@ -672,25 +666,11 @@ impl Gen<'_> {
         self.invoke(method, true)
     }
 
-    /// `(a is b)` of two objects of one class.
-    fn identity(&mut self) -> Info {
-        let pick = self.pick(self.scope.classes.len());
-        let class = self.scope.class_ty(pick);
-        self.w.text("(");
-        let lhs = self.receiver(&class, false);
-        self.w.text(" is ");
-        let rhs = self.receiver(&class, false);
-        self.w.text(")");
-        Info::of(&[lhs, rhs], 0, true)
-    }
-
-    /// The fields of a type `ty` within `max`: each one's holder, a class or a struct, and its
+    /// The fields of a type `ty` within `max`: each one's holder, a struct, and its
     /// index there.
     fn fields(&self, ty: &Ty, max: u64) -> Vec<(Ty, usize)> {
-        let classes = (0..self.scope.classes.len()).map(|c| self.scope.class_ty(c));
-        let structs = (0..self.scope.structs.len()).map(|s| self.scope.struct_ty(s));
-        classes
-            .chain(structs)
+        (0..self.scope.structs.len())
+            .map(|s| self.scope.struct_ty(s))
             .flat_map(|holder| {
                 let fields = self.scope.fields_of(&holder);
                 (0..fields.len())
@@ -1035,7 +1015,7 @@ impl Gen<'_> {
                 Some(Info::leaf(0))
             }
             Ty::Array(element) => {
-                let fill_none = matches!(&**element, Ty::Optional(payload) if !payload.shared());
+                let fill_none = matches!(&**element, Ty::Optional(_));
                 let fill_int = matches!(&**element, Ty::Int(_));
                 if (fill_none || fill_int) && self.pick(3) == 0 {
                     let len = self.upto(max.min(MAX_BOUND));
@@ -1430,15 +1410,9 @@ impl Gen<'_> {
         self.type_within(2, false)
     }
 
-    /// A `bare_type` whose values `==` compares: one with no class in it. A class compares with
-    /// `is`, or against `None`, and has no `Eq`.
+    /// A `bare_type` whose values `==` compares.
     pub(crate) fn eq_type(&mut self) -> Ty {
-        loop {
-            let ty = self.bare_type();
-            if !self.scope.contains_class(&ty) {
-                return ty;
-            }
-        }
+        self.bare_type()
     }
 
     /// With `nest`, an optional may be the payload of an optional.
@@ -1514,7 +1488,6 @@ impl Gen<'_> {
     pub(crate) fn plain_owner(&self, owner: Option<&Ty>) -> bool {
         match owner {
             None => true,
-            Some(Ty::Class { id, .. }) => self.scope.classes[*id].applied.is_none(),
             Some(Ty::Struct { id, .. }) => self.scope.structs[*id].applied.is_none(),
             Some(_) => false,
         }
@@ -1565,7 +1538,7 @@ impl Gen<'_> {
                 self.w.text(&format!("\"{text}\""));
                 (Info::literal(len, None), true)
             }
-            Ty::Class { .. } | Ty::Struct { .. } => (self.object(ty), false),
+            Ty::Struct { .. } => (self.object(ty), false),
             Ty::Enum { .. } => (self.variant(ty, max, None), false),
             Ty::Unit | Ty::Array(_) | Ty::Optional(_) => {
                 unreachable!("`Rule::Literal` writes a literal of a scalar only")
@@ -2333,7 +2306,7 @@ impl Gen<'_> {
                 .expect("a `mut self` receiver should have a place");
             self.write_place(place, locals);
             self.w.text(".");
-        } else if let Some(holder @ (Ty::Class { .. } | Ty::Struct { .. })) = &owner {
+        } else if let Some(holder @ Ty::Struct { .. }) = &owner {
             self.w.text("((");
             parts.push(self.receiver(holder, safe));
             self.w.text(if safe { ")?." } else { ")." });
@@ -3140,7 +3113,6 @@ impl Gen<'_> {
             | Ty::Unit
             | Ty::Array(_)
             | Ty::Optional(_)
-            | Ty::Class { .. }
             | Ty::Struct { .. } => None,
         }
     }
@@ -4173,13 +4145,11 @@ mod tests {
             g.scope.enums.push(Enum {
                 variants: vec![unit_variant("Only")],
                 least: 1,
-                has_class: false,
                 applied: None,
             });
             g.scope.enums.push(Enum {
                 variants: vec![unit_variant("First"), unit_variant("Second")],
                 least: 1,
-                has_class: false,
                 applied: None,
             });
             let open = OpenLocal {

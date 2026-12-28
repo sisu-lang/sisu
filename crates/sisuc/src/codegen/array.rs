@@ -65,9 +65,10 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// The length in the header of the block `array`, marked `!range [0, 2^63)` and `!noundef`.
-    /// `alloc_array` and `array_push` are the only writers of a length, in a header or in a value.
-    /// Neither writes a negative one. `array_push` stores `len + 1` only after it checks that
-    /// this many elements fit. A new write of a length must keep this true.
+    /// `alloc_array`, `array_push` and `array_pop` are the only writers of a length, in a header
+    /// or in a value. Neither writes a negative one. `array_push` stores `len + 1` only after it
+    /// checks that this many elements fit, and `array_pop` stores `len - 1` only when `len > 0`.
+    /// A new write of a length must keep this true.
     pub(super) fn header_len(&self, array: PointerValue<'ctx>) -> IntValue<'ctx> {
         let len = self
             .load_tagged(
@@ -696,6 +697,127 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.store(self.words_ptr(slot, 2), new_len.into());
     }
 
+    /// Calls the out-of-line `@sisu_rc.pop.[T](slot, dest)` helper so repeated `pop()` calls
+    /// compile linearly at `-O2`.
+    pub(super) fn array_pop(
+        &self,
+        slot: PointerValue<'ctx>,
+        ty: Type,
+        dest_slot: PointerValue<'ctx>,
+        _dest_ty: Type,
+    ) {
+        self.builder
+            .build_call(
+                self.helper(Helper::Pop, ty),
+                &[slot.into(), dest_slot.into()],
+                "",
+            )
+            .expect(POSITIONED);
+    }
+
+    /// `@sisu_rc.pop.[T](slot, dest)`: returns `None` without calling `unique` when empty.
+    /// Shrinks in place when the block has count 1 and the value ends at the header length;
+    /// otherwise copies `0..len - 1` and retains the popped element before releasing the old
+    /// block.
+    fn define_array_pop(&self, element: Type, function: FunctionValue<'ctx>) {
+        self.builder
+            .position_at_end(self.context.append_basic_block(function, "entry"));
+        let ty = Type::intern(TypeKind::Array(element));
+        let dest_ty = Type::intern(TypeKind::Optional(element));
+        let slot = function
+            .get_nth_param(0)
+            .expect("`@sisu_rc.pop` should take the array slot pointer")
+            .into_pointer_value();
+        let dest_slot = function
+            .get_nth_param(1)
+            .expect("`@sisu_rc.pop` should take the destination slot pointer")
+            .into_pointer_value();
+        let i64_type = self.context.i64_type();
+        let layout = self.array_layout(element);
+        let old = self.load_place(ty, slot, "old", None);
+        let (array, data, len) = (
+            self.value_block(old),
+            self.value_data(old),
+            self.value_len(old),
+        );
+        let zero = i64_type.const_int(0, false);
+        let is_empty = self.int_compare(IntPredicate::EQ, len, zero);
+        let block = |name| self.context.append_basic_block(function, name);
+        let (empty, non_empty, alone, inplace, copy, done) = (
+            block("pop.empty"),
+            block("pop.nonempty"),
+            block("pop.alone"),
+            block("pop.inplace"),
+            block("pop.copy"),
+            block("pop.done"),
+        );
+        self.builder
+            .build_conditional_branch(is_empty, empty, non_empty)
+            .expect(POSITIONED);
+
+        // Return `None` without calling `unique` or touching the block header.
+        self.builder.position_at_end(empty);
+        self.store(dest_slot, self.empty(dest_ty));
+        self.branch_to(done);
+
+        self.builder.position_at_end(non_empty);
+        self.check_count(array, RC_FAULT_RELEASE);
+        let one = i64_type.const_int(1, false);
+        let new_len = self
+            .builder
+            .build_int_nuw_sub(len, one, "len")
+            .expect(POSITIONED);
+        let popped = self.load_element(element, data, new_len);
+        let held = self.header_len(array);
+        let first = self.array_data(element, array);
+        let count = self.load_count(array, "count");
+        let is_alone = self.int_compare(IntPredicate::EQ, count, one);
+        self.builder
+            .build_conditional_branch(is_alone, alone, copy)
+            .expect(POSITIONED);
+
+        self.builder.position_at_end(alone);
+        let at_end = if layout.size == 0 {
+            self.int_compare(IntPredicate::EQ, len, held)
+        } else {
+            let value_end = self.element_ptr(element, data, len);
+            let block_end = self.element_ptr(element, first, held);
+            self.builder
+                .build_int_compare(IntPredicate::EQ, value_end, block_end, "at.end")
+                .expect(POSITIONED)
+        };
+        self.builder
+            .build_conditional_branch(at_end, inplace, copy)
+            .expect(POSITIONED);
+
+        self.builder.position_at_end(inplace);
+        // Copy out before shrinking so `by_memory` structs read from a live slot with no retain.
+        self.store(dest_slot, self.wrap(dest_ty, popped));
+        let new_held = self
+            .builder
+            .build_int_nuw_sub(held, one, "held")
+            .expect(POSITIONED);
+        self.store_tagged(self.len_ptr(array), new_held.into(), self.header_tag);
+        self.store(self.words_ptr(slot, 2), new_len.into());
+        self.branch_to(done);
+
+        self.builder.position_at_end(copy);
+        // Retain and copy out before `release(old)` frees a non-tail count-1 slice.
+        if element.is_counted(&self.program.enums, &self.program.structs) {
+            self.retain(popped, element);
+        }
+        self.store(dest_slot, self.wrap(dest_ty, popped));
+        let fresh = self.alloc_array(element, new_len, None);
+        let fresh_data = self.array_data(element, fresh);
+        self.copy_elements(element, data, fresh_data, new_len);
+        self.store(slot, self.make_value(fresh, fresh_data, new_len));
+        self.release(old, ty);
+        self.branch_to(done);
+
+        self.builder.position_at_end(done);
+        self.builder.build_return(None).expect(POSITIONED);
+    }
+
     /// Stores the block `array` and its first element into the array value at `slot`. The length
     /// word stays: the caller stores it.
     fn store_block(&self, slot: PointerValue<'ctx>, element: Type, array: PointerValue<'ctx>) {
@@ -902,7 +1024,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Unique => self.define_array_unique(element, function),
             Helper::Trim => self.define_array_trim(element, function),
             Helper::Fill => self.define_array_fill(element, function),
-            Helper::Release | Helper::Show(_) => {
+            Helper::Pop => self.define_array_pop(element, function),
+            Helper::Release | Helper::Show => {
                 unreachable!(
                     "`define_helpers` should define every `release` and `show` helper itself"
                 )
@@ -913,7 +1036,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             | Helper::Walk
             | Helper::Drain
             | Helper::EqComponent
-            | Helper::ShowComponent(_)
+            | Helper::ShowComponent
             | Helper::Unbox
             | Helper::Free
             | Helper::Reuse
@@ -935,7 +1058,14 @@ impl<'ctx> Codegen<'ctx, '_> {
         if element.is_counted(&self.program.enums, &self.program.structs) {
             let data = self.array_data(element, array);
             self.count_loop(self.header_len(array), |index| {
-                self.release(self.load_element(element, data, index), element);
+                // A move-only element may have been zeroed by `MoveOut`, so do not mark `!nonnull`.
+                let value = self.load_place(
+                    element,
+                    self.element_ptr(element, data, index),
+                    "element",
+                    Some(self.element_tag),
+                );
+                self.release(value, element);
             });
         }
         let layout = self.array_layout(element);

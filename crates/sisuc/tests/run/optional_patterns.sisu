@@ -4,14 +4,14 @@
 // or `while let` unwraps. Counted payloads are matched and released, from owned scrutinees and
 // from borrowed ones, also under the box of a recursive optional field and through a `Some` on
 // a path under a box.
-class Node {
+struct Node {
     n: i64
 }
 
-class Pile {
-    mut n: i64
+struct Pile {
+    n: i64
 
-    fn pop(self) -> string? {
+    fn pop(mut self) -> string? {
         if self.n == 0 {
             return None
         }
@@ -370,7 +370,7 @@ fn main() {
     print(owned_holder("owned holder"))  // owned holder
     if_lets(Shape.Circle("pink"), Some(1))   // if let Circle(pink), if let Some(1), if let y = 1
     if_lets(Shape.Square(1), none)           // not a circle
-    let pile = Pile(n: 3)
+    let mut pile = Pile(n: 3)
     while let Some(item) = pile.pop() {
         print(item)                      // item 2, item 1, item 0
     }

@@ -23,7 +23,7 @@ enum Color {
     Mix(i64, i64)
 }
 
-class Circle: Eq {
+struct Circle: Eq {
     r: i64
     _tag: string
 

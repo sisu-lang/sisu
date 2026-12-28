@@ -4,7 +4,7 @@ interface Deep {
     fn poke(self)
 }
 
-class Chain<T> {
+struct Chain<T> {
     value: T
 }
 

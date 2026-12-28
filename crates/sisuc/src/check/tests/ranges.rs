@@ -176,7 +176,7 @@ fn string_get_through_safe_access_should_be_an_optional_string() {
     ];
     for (row, call) in rows {
         let src = format!(
-            "class C {{ o: string? }}\nfn main() {{\n    let o: string? = \"abc\"\n    let c = C(o: o)\n    let d: C? = c\n    print({call} ?? \"\")\n}}"
+            "struct C {{ o: string? }}\nfn main() {{\n    let o: string? = \"abc\"\n    let c = C(o: o)\n    let d: C? = c\n    print({call} ?? \"\")\n}}"
         );
         clean_row(row, &src);
     }
@@ -195,7 +195,7 @@ fn string_get_on_an_optional_string_should_be_e0062_at_the_receiver() {
     ];
     for (row, call) in rows {
         let src = format!(
-            "class C {{ o: string? }}\nfn main() {{\n    let o: string? = \"abc\"\n    let c = C(o: o)\n    print({call})\n}}"
+            "struct C {{ o: string? }}\nfn main() {{\n    let o: string? = \"abc\"\n    let c = C(o: o)\n    print({call})\n}}"
         );
         codes_row(row, &src, &[(Code::MayBeNone, (5, 11))]);
     }
@@ -470,7 +470,7 @@ fn optional_array_get_with_a_range_should_be_e0062_then_e0032() {
         ),
         (
             "field",
-            "class C { o: [i64]? }\nfn main() {\n    let c = C(o: Some([1, 2]))\n    print(c.o.get(1..) ?? 0)\n}",
+            "struct C { o: [i64]? }\nfn main() {\n    let c = C(o: Some([1, 2]))\n    print(c.o.get(1..) ?? 0)\n}",
             &[(Code::MayBeNone, (4, 11)), (Code::Mismatch, (4, 19))],
         ),
         (
@@ -755,7 +755,7 @@ fn range_index_of_an_array_should_have_the_array_type() {
 #[test]
 #[expect(clippy::too_many_lines, reason = "one row for each case of the table")]
 fn get_with_a_range_should_report_only_true_errors() {
-    const NODE: &str = "class Node {\n    mut name: string\n}\n\n";
+    const NODE: &str = "struct Node {\n    name: string\n}\n\n";
     const OPTIONAL: Code = Code::MayBeNone;
     const NOT_OPTIONAL: Code = Code::SafeAccessNotOptional;
     const RANGE: Code = Code::RangeOutsideFor;
@@ -1065,12 +1065,12 @@ fn a_use_of_a_broken_item_should_add_no_string_get_error() {
         ),
         (
             "an optional chain",
-            "class N {\n    name: string\n}\nfn f(x i64) -> i64 { 1 }\nfn sn() -> N? { N(name: \"a\") }\nfn g() -> string? {\n  sn()?.name?.get(f)\n}\nfn main() { print(g() ?? \"\") }\n".into(),
+            "struct N {\n    name: string\n}\nfn f(x i64) -> i64 { 1 }\nfn sn() -> N? { N(name: \"a\") }\nfn g() -> string? {\n  sn()?.name?.get(f)\n}\nfn main() { print(g() ?? \"\") }\n".into(),
             parse((4, 8)),
         ),
         (
-            "a class",
-            "class C {\n    x i64\n}\nfn main() {\n  let s = \"abc\"\n  print(s.get(C))\n}\n".into(),
+            "a struct",
+            "struct C {\n    x i64\n}\nfn main() {\n  let s = \"abc\"\n  print(s.get(C))\n}\n".into(),
             parse((2, 7)),
         ),
         (

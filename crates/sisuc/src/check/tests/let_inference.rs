@@ -913,7 +913,7 @@ fn write_should_settle_the_local() {
         ),
         (
             "a field write on a generic class settles the class",
-            "class Box<T> {\n    mut v: T?\n}\nfn main() {\n    let p = Box(v: None)\n    p.v = Some(1)\n    let _ = p.v\n}\n",
+            "struct Box<T> {\n    v: T?\n}\nfn main() {\n    let mut p = Box(v: None)\n    p.v = Some(1)\n    let _ = p.v\n}\n",
             "p",
             "Box<i64>",
         ),
@@ -1781,122 +1781,12 @@ fn let_without_else_on_open_any_should_report_refutable_pattern() {
 }
 
 #[test]
-fn array_fill_of_open_local_should_report_same_object_when_settled_to_class_or_any() {
-    // GIVEN an array fill whose element is a non-`None` open local
-    // WHEN a later use settles that local to a class, `any`, or type parameter
-    // THEN `sisu check` reports E0067 at the fill element
-    let rows = [
-        (
-            "open None local settled to optional class",
-            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut y = None\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [y; 3]\n        }\n        y = Some(C(n: 1))\n    }\n    print(out.len())\n}\n",
-            (9, 20),
-        ),
-        (
-            "open element read settled to class",
-            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [v[0]; 3]\n        }\n        v.push(C(n: 1))\n    }\n    print(out.len())\n}\n",
-            (9, 20),
-        ),
-        (
-            "open element read settled to any interface",
-            "interface S {\n    fn id(self) -> i64\n}\nclass C {\n    n: i64\n}\nextend C: S {\n    fn id(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    let mut v = []\n    if v.len() > 0 {\n        let a = [v[0]; 3]\n        print(a.len())\n    }\n    let s: any S = C(n: 1)\n    v.push(s)\n}\n",
-            (15, 18),
-        ),
-        (
-            "open None local filled into typed optional class array",
-            "class C {\n    n: i64\n}\nfn main() {\n    let mut y = None\n    let a: [C?] = [y; 3]\n    print(a.len())\n}\n",
-            (6, 20),
-        ),
-        (
-            "open element read settled to generic type parameter",
-            "fn f<T>(x: T) {\n    let mut v = []\n    if v.len() > 0 {\n        let a = [v[0]; 3]\n        print(a.len())\n    }\n    v.push(x)\n}\nfn main() {\n    f(1)\n}\n",
-            (4, 18),
-        ),
-        (
-            "Some of open None local settled to nested optional class",
-            "class C {\n    n: i64\n}\nfn main() {\n    let mut y = None\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [Some(y); 3]\n        }\n        y = Some(C(n: 1))\n    }\n    print(out.len())\n}\n",
-            (9, 20),
-        ),
-    ];
-    for (row, src, want_pos) in rows {
-        let (_, ds) = checked(src);
-        let errors: Vec<_> = (ds.iter())
-            .filter(|d| d.code().severity() == Severity::Error)
-            .collect();
-        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
-        assert_eq!(errors[0].code(), Code::SameObject, "row `{row}`");
-        assert_eq!(at(src, errors[0].span()), want_pos, "row `{row}`");
-    }
-}
-
-#[test]
-fn array_fill_should_keep_valid_none_literal_and_value_struct_for_open_locals() {
-    // GIVEN an array fill with literal `None` or an open local settled to a value struct
-    // WHEN `sisu check` runs on each program
-    // THEN both compile without E0067
-    let rows = [
-        (
-            "None literal fill settled to optional class",
-            "class C {\n    n: i64\n}\nfn main() {\n    let mut x = None\n    x = [None; 3]\n    x = [Some(C(n: 1))]\n    print(x)\n}\n",
-            "[C?]?",
-        ),
-        (
-            "open None local fill settled to optional struct",
-            "struct S {\n    n: i64\n}\nfn main() {\n    let mut y = None\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [y; 3]\n        }\n        y = Some(S(n: 1))\n    }\n    print(out.len())\n}\n",
-            "S?",
-        ),
-    ];
-    for (row, src, want) in rows {
-        let name = if row.starts_with("None") { "x" } else { "y" };
-        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
-    }
-}
-
-#[test]
-fn array_fill_should_report_same_object_when_value_index_settles_open_local() {
-    // GIVEN an array fill whose element expression settles an open local inside its index
-    // WHEN that local settles to a class, optional class, `any`, or type parameter
-    // THEN `sisu check` reports E0067 at the fill element
-    let rows = [
-        (
-            "index settles class local",
-            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let a = [v[{ v.push(C(n: 1)); 0 }]; 3]\n    print(a.len())\n}\n",
-            (6, 14),
-        ),
-        (
-            "index settles class local under explicit [C]",
-            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let a: [C] = [v[{ v.push(C(n: 1)); 0 }]; 3]\n    print(a.len())\n}\n",
-            (6, 19),
-        ),
-        (
-            "index settles optional class local",
-            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let a = [v[{ v.push(Some(C(n: 1))); 0 }]; 3]\n    print(a.len())\n}\n",
-            (6, 14),
-        ),
-        (
-            "index settles any interface local",
-            "interface S {\n    fn id(self) -> i64\n}\nclass C {\n    n: i64\n}\nextend C: S {\n    fn id(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    let mut v = []\n    let s: any S = C(n: 1)\n    let a = [v[{ v.push(s); 0 }]; 3]\n    print(a.len())\n}\n",
-            (15, 14),
-        ),
-        (
-            "index settles generic type parameter local",
-            "fn f<T>(x: T) {\n    let mut v = []\n    let a = [v[{ v.push(x); 0 }]; 3]\n    print(a.len())\n}\nfn main() {\n    f(1)\n}\n",
-            (3, 14),
-        ),
-        (
-            "slice bound settles class local",
-            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let a = [v[{ v.push(C(n: 1)); 0 }..1][0]; 3]\n    print(a.len())\n}\n",
-            (6, 14),
-        ),
-    ];
-    for (row, src, want_pos) in rows {
-        let (_, ds) = checked(src);
-        let errors: Vec<_> = (ds.iter())
-            .filter(|d| d.code().severity() == Severity::Error)
-            .collect();
-        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
-        assert_eq!(errors[0].code(), Code::SameObject, "row `{row}`");
-        assert_eq!(at(src, errors[0].span()), want_pos, "row `{row}`");
-    }
+fn array_fill_should_keep_valid_value_struct_for_open_locals() {
+    // GIVEN an array fill with an open `None` local settled to a value struct
+    // WHEN `sisu check` runs on it
+    // THEN it compiles cleanly
+    let src = "struct S {\n    n: i64\n}\nfn main() {\n    let mut y = None\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [y; 3]\n        }\n        y = Some(S(n: 1))\n    }\n    print(out.len())\n}\n";
+    assert_eq!(local_type(src, "main", "y"), "S?");
 }
 
 #[test]
@@ -1968,51 +1858,47 @@ fn subexpression_settling_open_local_should_expose_settled_type_to_parent() {
 
 #[test]
 fn optional_field_index_place_should_resolve_held_ty_after_index_settlement() {
-    // GIVEN an optional generic class whose immutable field holds an open array
-    // WHEN an index settles the array element to an optional array before `.push(2)`
-    // THEN `place` resolves `held_ty` and reports both E0062 and E0001
-    let src = "class Box<T> {\n    xs: [T]\n}\nfn main() {\n    let mut v = []\n    let b = Box(xs: v)\n    let ob = Some(b)\n    ob.xs[{ v.push(Some([1])); 0 }].push(2)\n    print(b.xs.len())\n}\n";
+    // GIVEN an optional generic struct whose field holds an open array
+    // WHEN `?.` indexing settles the element to an optional array before `.push(2)`
+    // THEN `sisu check` reports both E0062 diagnostics
+    let src = "struct Box<T> {\n    xs: [T]\n}\nfn main() {\n    let mut v = []\n    let b = Box(xs: v)\n    let ob = Some(b)\n    ob?.xs[{ v.push(Some([1])); 0 }].push(2)\n    print(b.xs.len())\n}\n";
     let (_, ds) = checked(src);
     let codes: Vec<_> = (ds.iter())
         .filter(|d| d.code().severity() == Severity::Error)
         .map(Diagnostic::code)
         .collect();
-    assert_eq!(
-        codes,
-        vec![Code::MayBeNone, Code::AssignToImmutable],
-        "{ds:?}"
-    );
+    assert_eq!(codes, vec![Code::MayBeNone, Code::MayBeNone], "{ds:?}");
 }
 
 #[test]
-fn place_read_should_resolve_generic_class_field_after_index_settlement() {
-    // GIVEN a generic class field holding an open array whose index settles its type argument
+fn place_read_should_resolve_generic_struct_field_after_index_settlement() {
+    // GIVEN a generic struct field holding an open array whose index settles its type argument
     // WHEN a compound assignment, nested push, mut-self call, or mut arg reads that place
     // THEN `Checker::read` resolves the field type and `sisu check` accepts each program
     let rows = [
         (
-            "compound assign on nested index of class field",
-            "class Box<T> {\n    mut xs: [T]\n}\nfn main() {\n    let b = Box(xs: [])\n    b.xs[{ b.xs.push([1]); 0 }][0] += 1\n    print(b.xs[0][0])\n}\n",
+            "compound assign on nested index of struct field",
+            "struct Box<T> {\n    xs: [T]\n}\nfn main() {\n    let mut b = Box(xs: [])\n    b.xs[{ b.xs.push([1]); 0 }][0] += 1\n    print(b.xs[0][0])\n}\n",
             "Box<[i64]>",
         ),
         (
-            "push on nested index of class field",
-            "class Box<T> {\n    mut xs: [T]\n}\nfn main() {\n    let b = Box(xs: [])\n    b.xs[{ b.xs.push([[1]]); 0 }][0].push(2)\n    print(b.xs[0][0].len())\n}\n",
+            "push on nested index of struct field",
+            "struct Box<T> {\n    xs: [T]\n}\nfn main() {\n    let mut b = Box(xs: [])\n    b.xs[{ b.xs.push([[1]]); 0 }][0].push(2)\n    print(b.xs[0][0].len())\n}\n",
             "Box<[[i64]]>",
         ),
         (
-            "mut-self call on indexed class field",
-            "class Box<T> {\n    mut xs: [T]\n}\nstruct S {\n    n: i64\n    fn inc(mut self) {\n        self.n += 1\n    }\n}\nfn main() {\n    let b = Box(xs: [])\n    b.xs[{ b.xs.push(S(n: 1)); 0 }].inc()\n    print(b.xs[0].n)\n}\n",
+            "mut-self call on indexed struct field",
+            "struct Box<T> {\n    xs: [T]\n}\nstruct S {\n    n: i64\n    fn inc(mut self) {\n        self.n += 1\n    }\n}\nfn main() {\n    let mut b = Box(xs: [])\n    b.xs[{ b.xs.push(S(n: 1)); 0 }].inc()\n    print(b.xs[0].n)\n}\n",
             "Box<S>",
         ),
         (
-            "compound assign on struct field of indexed class field",
-            "class Box<T> {\n    mut xs: [T]\n}\nstruct S {\n    n: i64\n}\nstruct Outer {\n    s: S\n}\nfn main() {\n    let b = Box(xs: [])\n    b.xs[{ b.xs.push(Outer(s: S(n: 1))); 0 }].s.n += 1\n    print(b.xs[0].s.n)\n}\n",
+            "compound assign on struct field of indexed struct field",
+            "struct Box<T> {\n    xs: [T]\n}\nstruct S {\n    n: i64\n}\nstruct Outer {\n    s: S\n}\nfn main() {\n    let mut b = Box(xs: [])\n    b.xs[{ b.xs.push(Outer(s: S(n: 1))); 0 }].s.n += 1\n    print(b.xs[0].s.n)\n}\n",
             "Box<Outer>",
         ),
         (
-            "mut argument on nested index of class field",
-            "class Box<T> {\n    mut xs: [T]\n}\nfn bump(mut x: i64) {\n    x += 1\n}\nfn main() {\n    let b = Box(xs: [])\n    bump(mut b.xs[{ b.xs.push([1]); 0 }][0])\n    print(b.xs[0][0])\n}\n",
+            "mut argument on nested index of struct field",
+            "struct Box<T> {\n    xs: [T]\n}\nfn bump(mut x: i64) {\n    x += 1\n}\nfn main() {\n    let mut b = Box(xs: [])\n    bump(mut b.xs[{ b.xs.push([1]); 0 }][0])\n    print(b.xs[0][0])\n}\n",
             "Box<[i64]>",
         ),
     ];
@@ -2107,7 +1993,7 @@ fn expected_type_errors_should_use_resolved_type_when_subexpression_settles_open
     let rows = [
         (
             "non-conforming string after block settles any interface",
-            "interface S {\n    fn id(self) -> i64\n}\nclass C {\n    n: i64\n}\nextend C: S {\n    fn id(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    let mut v = []\n    let s: any S = C(n: 1)\n    v[0] = { v.push(s); \"hi\" }\n}\n",
+            "interface S {\n    fn id(self) -> i64\n}\nstruct C {\n    n: i64\n}\nextend C: S {\n    fn id(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    let mut v = []\n    let s: any S = C(n: 1)\n    v[0] = { v.push(s); \"hi\" }\n}\n",
             Code::NotConform,
         ),
         (
@@ -4271,39 +4157,6 @@ fn comparing_one_open_int_many_times_should_scale_linearly() {
 }
 
 #[test]
-fn flush_use_conflicts_should_scale_linearly_after_insert_at() {
-    // GIVEN N conflicting locals whose diagnostic indices are shifted by `None is ...` insertions
-    // WHEN each conflict receives a third disagreeing use and flushes at the end of `with_table`
-    // THEN every conflict gets its third label and fallback work scales linearly in N
-    let measure = |n: usize| {
-        use std::fmt::Write as _;
-        let mut src = String::from(
-            "fn ts(x: string) -> i64 { 0 }\nfn tb(x: bool) -> i64 { 0 }\nfn main() {\n",
-        );
-        for i in 0..n {
-            let _ = writeln!(
-                src,
-                "    let a{i} = 1\n    let b{i}: u8 = a{i}\n    print(None is ts(a{i}))\n    print(tb(a{i}))\n    print(b{i})"
-            );
-        }
-        src.push_str("}\n");
-        use_report::CONFLICT_FLUSH_STEPS.set(0);
-        let (_, ds) = checked(&src);
-        let mismatches = ds
-            .iter()
-            .filter(|d| d.code() == Code::Mismatch && d.secondary().len() == 2)
-            .count();
-        assert_eq!(
-            mismatches, n,
-            "every conflict should receive its third group label"
-        );
-        use_report::CONFLICT_FLUSH_STEPS.get()
-    };
-    let (a, b, c) = (measure(40), measure(80), measure(120));
-    assert_near_linear_for("conflict flush steps: ", a, b, c);
-}
-
-#[test]
 fn arithmetic_on_open_any_locals_should_wait_for_later_settlement() {
     // GIVEN arithmetic (`+`, `-`, `*`, `%`, unary `-`, `+=`) on two open `Any` locals
     // WHEN a later use settles the local to `string`, `f64`, or a disallowed type
@@ -4478,7 +4331,7 @@ fn comparison_should_settle_open_enum_through_associated_type() {
     // WHEN an unannotated local holding that enum is compared with a typed value
     // THEN the comparison settles the open argument through the associated type
     let src = "interface I {\n    type Item\n}\nenum Wrap<T> {\n    N\n    X(T)\n}\n\
-        class W6<T>: I {\n    type Item = E6<W6<T>>\n}\n\
+        struct W6<T>: I {\n    type Item = E6<W6<T>>\n}\n\
         enum E6<T: I> {\n    End\n    A(Wrap<T.Item>)\n}\n\
         fn main() {\n    let e6: E6<W6<i64>> = E6.End\n    let g = E6.A(Wrap.X(e6))\n    print(g == e6)\n}\n";
     assert_eq!(local_type(src, "main", "g"), "E6<W6<i64>>");
@@ -5162,8 +5015,6 @@ fn failed_generic_call_in_outer_waits_should_not_cascade_e0050() {
     let decls = "struct G<T> {\n    a: T?\n    b: f64\n}\n\
         struct GR<T> {\n    b: f64\n    a: T?\n}\n\
         struct GA<T> {\n    a: [T]\n    b: f64\n    c: i64\n}\n\
-        class C<T> {\n    a: T?\n}\n\
-        class CF<T> {\n    a: T?\n    b: f64\n}\n\
         enum E<T> {\n    V(T?, f64)\n}\n\
         struct H<T, U> {\n    a: T?\n    b: U\n}\n\
         interface PickBool {\n    fn f(self) -> bool\n}\n\
@@ -5207,13 +5058,6 @@ fn failed_generic_call_in_outer_waits_should_not_cascade_e0050() {
                 "{decls}fn main() {{\n    let mut x = GA(a: [], b: missing, c: 1)\n    x.a = [1]\n    let _ = x.a\n}}\n"
             ),
             vec![(Code::BindingNotFound, (base + 2, 30))],
-        ),
-        (
-            "class call with None and missing",
-            format!(
-                "{decls}fn main() {{\n    let mut x = CF(a: None, b: missing)\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
-            ),
-            vec![(Code::BindingNotFound, (base + 2, 32))],
         ),
         (
             "enum variant with None and missing",
@@ -5385,13 +5229,6 @@ fn failed_generic_call_in_outer_waits_should_not_cascade_e0050() {
             "fn main() {\n    let u = None\n    let _x = [{\n        let bad: char = true\n        u\n    }; \"bad\"]\n}\n"
                 .to_string(),
             vec![(Code::Mismatch, (4, 25)), (Code::Mismatch, (6, 8))],
-        ),
-        (
-            "same-object class array fill with open local",
-            format!(
-                "{decls}fn main() {{\n    let u = None\n    let mut xs = [C(a: u); 2]\n    xs[0].a = Some(1)\n}}\n"
-            ),
-            vec![(Code::SameObject, (base + 3, 19))],
         ),
         (
             "open let mut_final alongside failed sibling",
@@ -5963,11 +5800,6 @@ fn unsettled_literal_origin_should_point_at_earliest_source_literal() {
             vec![infer(6, 17, "[]")],
         ),
         (
-            "generic call expecting class on empty array",
-            "class Box<U> {\n    v: U\n}\nfn take<U>(x: Box<U>) {}\nfn main() {\n    let items = []\n    take(items[0])\n}\n",
-            vec![infer(6, 17, "[]")],
-        ),
-        (
             "generic call expecting any interface on empty array",
             "interface Show<U> {\n    fn show(self) -> U\n}\nfn take<U>(x: any Show<U>) {}\nfn main() {\n    let items = []\n    take(items[0])\n}\n",
             vec![infer(6, 17, "[]")],
@@ -6354,11 +6186,6 @@ fn deferred_operator_should_report_when_open_local_settles_to_invalid_type() {
 fn open_use_should_report_for_identity_equality_for_loop_convert_and_method() {
     let rows: Vec<ErrorRow<'_>> = vec![
         (
-            "identity comparison on open any local",
-            "fn main() {\n    let a = []\n    print(a[0] is a[1])\n}\n".to_string(),
-            vec![(Code::CannotInfer, (3, 11))],
-        ),
-        (
             "equality between open None local and None",
             "fn main() {\n    let x = None\n    print(x == None)\n}\n".to_string(),
             vec![(Code::CannotInfer, (3, 11))],
@@ -6433,14 +6260,14 @@ fn open_use_conflict_should_report_across_joins_literals_classes_and_interfaces(
         ),
         (
             "occurs check through generic class",
-            "class Node<T> {\n    next: T\n}\nfn main() {\n    let mut a = []\n    let n = Node(next: a[0])\n    a.push(n)\n}\n"
+            "struct Node<T> {\n    next: T\n}\nfn main() {\n    let mut a = []\n    let n = Node(next: a[0])\n    a.push(n)\n}\n"
                 .to_string(),
             vec![(Code::Mismatch, (7, 12))],
         ),
         (
             "use conflict through generic class and any interface",
             "interface Holder<T> {\n    fn get(self) -> T\n}\n\
-            class Box<T>: Holder<T> {\n    val: T\n    fn get(self) -> T { self.val }\n}\n\
+            struct Box<T>: Holder<T> {\n    val: T\n    fn get(self) -> T { self.val }\n}\n\
             fn box_any<T>(x: Box<T>) -> any Holder<T> { x }\n\
             fn main() {\n    let a = []\n    let b = Box(val: a[0])\n    let _c1: Box<i64> = b\n    let _c2: Box<string> = b\n    let d = []\n    let h = box_any(Box(val: d[0]))\n    let _h1: any Holder<i64> = h\n    let _h2: any Holder<string> = h\n}\n"
                 .to_string(),
@@ -6623,7 +6450,7 @@ fn open_local_owner_and_occurs_checks_should_work_across_nominal_and_assoc_types
     let rows: Vec<ErrorRow<'_>> = vec![
         (
             "class, mixed-literal struct, and double-open struct owners report conflicts",
-            "class Box<T> {\n    val: T\n}\n\
+            "struct Box<T> {\n    val: T\n}\n\
             struct Pair<A, B> {\n    first: A\n    second: B\n}\n\
             fn main() {\n    let b = Box(val: None)\n    let _b1: Box<i64?> = b\n    let _b2: Box<string?> = b\n    let p = Pair(first: 1, second: None)\n    let _p1: Pair<i64, i64?> = p\n    let _p2: Pair<i64, string?> = p\n    let q = Pair(first: [], second: [])\n    let _q1: Pair<[i64], [i64]> = q\n    let _q2: Pair<[string], [i64]> = q\n}\n"
                 .to_string(),
@@ -6682,15 +6509,6 @@ fn main() {
                 .to_string(),
             vec![(Code::Mismatch, (7, 21))],
         ),
-        (
-            "identity comparison rejects non-object generic call on either side",
-            "class C {\n    x: i64\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let c = C(x: 1)\n    print(id(1) is c)\n    print(c is id(1))\n}\n"
-                .to_string(),
-            vec![
-                (Code::IsNeedsObjects, (7, 11)),
-                (Code::IsNeedsObjects, (8, 16)),
-            ],
-        ),
     ];
     error_rows(&rows);
 }
@@ -6724,7 +6542,7 @@ fn main() {
     assert_eq!(local_type(valid_assoc, "main", "s"), "i64");
 
     let valid_generics = "\
-class Box<T> {
+struct Box<T> {
     val: T
 }
 struct S {
@@ -6755,8 +6573,8 @@ fn main() {
 
     let rows: Vec<ErrorRow<'_>> = vec![
         (
-            "generic class parameter rejects unrelated class",
-            "class Box<T> {\n    val: T\n}\nclass Other<T> {\n    val: T\n}\nfn unwrap_box<T>(b: Box<T>) -> T { b.val }\nfn main() {\n    let _bad = unwrap_box(Other(val: 1))\n}\n"
+            "generic struct parameter rejects unrelated struct",
+            "struct Box<T> {\n    val: T\n}\nstruct Other<T> {\n    val: T\n}\nfn unwrap_box<T>(b: Box<T>) -> T { b.val }\nfn main() {\n    let _bad = unwrap_box(Other(val: 1))\n}\n"
                 .to_string(),
             vec![(Code::Mismatch, (9, 27))],
         ),
@@ -6907,7 +6725,7 @@ fn open_locals_should_handle_calls_loops_tail_returns_interface_bounds_and_join_
         (
             "applied any interface bound, unknown struct field, and recursive Eq struct",
             "interface NeedEq<T: Eq> {\n    fn f(self, x: T) -> bool\n}\n\
-            class NonEq {\n    v: i64\n}\n\
+            struct NonEq {\n    d: any Display\n}\n\
             struct BadField: Eq {\n    x: UnknownType\n}\n\
             struct Rec: Eq {\n    next: Rec\n}\n\
             fn bad_any(x: any NeedEq<NonEq>) { print(1) }\n\
@@ -7010,7 +6828,7 @@ fn generic_and_operator_edges_should_report_mismatches_and_open_conflicts() {
     let rows: Vec<ErrorRow<'_>> = vec![
         (
             "generic hole fill, nested join misfits, no-return openable call, nested open id, and occurs in generic call",
-            "class Cell<T> {\n    val: T\n}\n\
+            "struct Cell<T> {\n    val: T\n}\n\
             fn id<T>(x: T) -> T { x }\n\
             fn same<T>(a: T, b: T) -> T { a }\n\
             fn pair<T>(a: T, b: [T]) -> T { a }\n\
@@ -7028,21 +6846,19 @@ fn generic_and_operator_edges_should_report_mismatches_and_open_conflicts() {
             ],
         ),
         (
-            "failed operands in arithmetic and compare, conflicted multiply, mismatched optional is, unknown pattern qualifier, and misfit write",
-            "class Cell<T> {\n    val: T\n}\n\
-            fn mk<T>() -> [T] { [] }\n\
-            fn main() {\n    let _m1 = missing + 1 + 2.0\n    let _m2 = \"a\" < \"b\" < 1\n    let _m3 = missing * \"a\"\n    let _m4 = missing == 1\n    let mut conf = []\n    conf.push(1)\n    conf.push(\"hi\")\n    let _m5 = conf[0] * conf[1]\n    let _m6: bool = conf[0]\n    let cell = Cell(val: 1)\n    let opt = Some(Cell(val: \"hi\"))\n    print(cell is opt)\n    let u = []\n    match u[0] {\n        Unknown.A => print(1)\n        _ => print(2)\n    }\n    let mut w = []\n    w.push(1)\n    w[0] = mk()\n}\n"
+            "failed operands in arithmetic and compare, conflicted multiply, unknown pattern qualifier, and misfit write",
+            "fn mk<T>() -> [T] { [] }\n\
+            fn main() {\n    let _m1 = missing + 1 + 2.0\n    let _m2 = \"a\" < \"b\" < 1\n    let _m3 = missing * \"a\"\n    let _m4 = missing == 1\n    let mut conf = []\n    conf.push(1)\n    conf.push(\"hi\")\n    let _m5 = conf[0] * conf[1]\n    let _m6: bool = conf[0]\n    let u = []\n    match u[0] {\n        Unknown.A => print(1)\n        _ => print(2)\n    }\n    let mut w = []\n    w.push(1)\n    w[0] = mk()\n}\n"
                 .to_string(),
             vec![
+                (Code::BindingNotFound, (3, 15)),
+                (Code::Mismatch, (4, 19)),
+                (Code::BindingNotFound, (5, 15)),
                 (Code::BindingNotFound, (6, 15)),
-                (Code::Mismatch, (7, 19)),
-                (Code::BindingNotFound, (8, 15)),
-                (Code::BindingNotFound, (9, 15)),
-                (Code::Mismatch, (12, 15)),
-                (Code::CannotCompare, (17, 11)),
-                (Code::CannotInfer, (19, 11)),
-                (Code::UnknownType, (20, 9)),
-                (Code::Mismatch, (25, 12)),
+                (Code::Mismatch, (9, 15)),
+                (Code::CannotInfer, (13, 11)),
+                (Code::UnknownType, (14, 9)),
+                (Code::Mismatch, (19, 12)),
             ],
         ),
     ];
@@ -7073,8 +6889,8 @@ fn join_report_edges_should_handle_units_conflicts_wraps_and_clashed_open_seeds(
 
 #[test]
 fn generic_class_and_rejected_bound_inference_should_handle_holes_and_suppress_cascades() {
-    let valid = "class Box<T> {\n    val: T\n}\n\
-        class Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
+    let valid = "struct Box<T> {\n    val: T\n}\n\
+        struct Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
         interface Seq {\n    type Item: Eq\n    fn head(self) -> Self.Item\n}\n\
         struct IntSeq: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\n\
         fn take_box<T>(b: Box<T>) -> T { b.val }\n\
@@ -7113,10 +6929,10 @@ fn generic_class_and_rejected_bound_inference_should_handle_holes_and_suppress_c
     let rows: Vec<ErrorRow<'_>> = vec![(
         "generic class mismatch, fill holes through class, and rejected bound cascades",
         "interface Tag {\n    fn tag(self) -> i64\n}\n\
-            class Box<T> {\n    val: T\n}\n\
-            class Other<T> {\n    val: T\n}\n\
-            class Two<A, B> {\n    a: A\n    b: B\n}\n\
-            class Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
+            struct Box<T> {\n    val: T\n}\n\
+            struct Other<T> {\n    val: T\n}\n\
+            struct Two<A, B> {\n    a: A\n    b: B\n}\n\
+            struct Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
             fn take_box<T>(b: Box<T>) -> T { b.val }\n\
             fn same_box<T>(a: Box<T>, b: Box<T>) -> T { a.val }\n\
             fn mk_two<A, B>(a: A) -> Two<A, B> { panic(\"x\") }\n\
@@ -7405,8 +7221,8 @@ fn any_conversions_and_interface_conformance_edges_should_report_expected_diagno
 fn generic_context_holes_rejected_bounds_and_late_calls_should_report_expected_diagnostics() {
     let valid = "interface Match<U> {\n    fn ok(self, u: U) -> bool\n}\n\
         interface Seq {\n    type Item: Eq\n    fn head(self) -> Self.Item\n}\n\
-        class Box<T> {\n    val: T\n}\n\
-        class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        struct Box<T> {\n    val: T\n}\n\
+        struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
         struct Key {\n    v: i64\n}\n\
         struct IntSeq: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\n\
         extend Key: Match<Key> {\n    fn ok(self, u: Key) -> bool { self.v == u.v }\n}\n\
@@ -7433,10 +7249,10 @@ fn generic_context_holes_rejected_bounds_and_late_calls_should_report_expected_d
         "class context mismatch, rejected bound propagation, holes, safe call on open array, and late arg mismatch",
         "interface Tag {\n    fn tag(self) -> i64\n}\n\
         interface Seq {\n    type Item: Eq\n    fn head(self) -> Self.Item\n}\n\
-        class Box<T> {\n    val: T\n}\n\
-        class Other<T> {\n    val: T\n}\n\
-        class Two<A, B> {\n    a: A\n    b: B\n}\n\
-        class Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
+        struct Box<T> {\n    val: T\n}\n\
+        struct Other<T> {\n    val: T\n}\n\
+        struct Two<A, B> {\n    a: A\n    b: B\n}\n\
+        struct Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
         fn mk_id<U>() -> U { panic(\"x\") }\n\
         fn mk_box<U>() -> Box<U> { panic(\"x\") }\n\
         fn mk_two<A, B>() -> Two<A, B> { panic(\"x\") }\n\
@@ -7474,7 +7290,7 @@ fn generic_context_holes_rejected_bounds_and_late_calls_should_report_expected_d
 }
 
 #[test]
-fn operator_is_misfits_generic_eq_and_join_any_clashes_should_handle_edge_cases() {
+fn generic_eq_and_join_any_clashes_should_handle_edge_cases() {
     let valid = "struct Wrap<T> {\n    v: T\n}\n\
         extend<T: Eq> Wrap<T>: Eq {\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\n\
         fn main() {\n\
@@ -7484,22 +7300,16 @@ fn operator_is_misfits_generic_eq_and_join_any_clashes_should_handle_edge_cases(
     assert!(res.is_some(), "expected clean check, got {diags:?}");
 
     let rows: Vec<ErrorRow<'_>> = vec![(
-        "is with misfit generic call, unbound type param equal, nested optional array write conflict, optional conflict sibling, and any join clash",
+        "unbound type param equal, nested optional array write conflict, optional conflict sibling, and any join clash",
         "interface I {\n    fn f(self) -> i64\n}\n\
         struct S1: I {\n    fn f(self) -> i64 { 1 }\n}\n\
         struct S2: I {\n    fn f(self) -> i64 { 2 }\n}\n\
         struct Two<A, B> {\n    a: A\n    b: B\n}\n\
-        class C {}\n\
-        class Box<T> {\n    val: T\n}\n\
-        fn mk_box<T>() -> Box<T> { panic(\"x\") }\n\
         fn cmp_unbound<T>(x: T) -> bool {\n\
             let _ = x == missing\n\
             x == (1 + \"hi\")\n\
         }\n\
         fn main() {\n\
-            let c = C()\n\
-            let _i1 = mk_box() is c\n\
-            let _i2 = c is mk_box()\n\
             let mut e = []\n\
             e[0] = Some([1])\n\
             e[1] = Some([1, \"hi\"])\n\
@@ -7515,17 +7325,15 @@ fn operator_is_misfits_generic_eq_and_join_any_clashes_should_handle_edge_cases(
         }\n"
         .to_string(),
         vec![
-            (Code::ParamLacks, (20, 9)),
-            (Code::BindingNotFound, (20, 14)),
-            (Code::ParamLacks, (21, 1)),
-            (Code::Mismatch, (21, 7)),
-            (Code::CannotInfer, (25, 11)),
-            (Code::CannotInfer, (26, 16)),
-            (Code::Mismatch, (29, 13)),
-            (Code::Mismatch, (32, 8)),
-            (Code::Mismatch, (38, 11)),
-            (Code::CannotInfer, (38, 12)),
-            (Code::CannotInfer, (38, 52)),
+            (Code::ParamLacks, (15, 9)),
+            (Code::BindingNotFound, (15, 14)),
+            (Code::ParamLacks, (16, 1)),
+            (Code::Mismatch, (16, 7)),
+            (Code::Mismatch, (21, 13)),
+            (Code::Mismatch, (24, 8)),
+            (Code::Mismatch, (30, 11)),
+            (Code::CannotInfer, (30, 12)),
+            (Code::CannotInfer, (30, 52)),
         ],
     )];
     error_rows(&rows);
@@ -7553,7 +7361,7 @@ fn assoc_shadowing_generic_enum_classes_and_any_signatures_should_handle_edge_ca
         interface IE {\n    type E\n}\n\
         enum E {\n    A\n}\n\
         extend E: IE {\n    type E = E\n}\n\
-        class C {\n    v: i64\n}\n\
+        struct C {\n    v: i64\n}\n\
         struct Hold<T> {\n    x: T\n}\n\
         enum WrapE<T> {\n    One(Hold<T>)\n}\n\
         fn use_wrap(a: WrapE<C>, b: WrapE<UnknownType>) {}\n\
@@ -7570,7 +7378,7 @@ fn assoc_shadowing_generic_enum_classes_and_any_signatures_should_handle_edge_ca
 
 #[test]
 fn explicit_type_arg_rejection_mut_generic_class_and_optional_lift_should_handle_edge_cases() {
-    let valid = "class Box<T> {\n    val: T\n}\n\
+    let valid = "struct Box<T> {\n    val: T\n}\n\
         fn take_mut_box<T>(mut b: Box<T>) { let _ = b }\n\
         fn take_mut_ctx<T>(mut x: T) -> T { x }\n\
         fn lift_back<T>(x: T?, y: i64) -> T? {\n    let _ = y\n    x\n}\n\
@@ -7590,8 +7398,8 @@ fn explicit_type_arg_rejection_mut_generic_class_and_optional_lift_should_handle
         "explicit bound rejection cascades, mut generic class mismatch, mut against context, and self in failed mut call",
         "interface Tag {\n    fn tag(self) -> i64\n}\n\
         interface Seq {\n    type Item: Eq\n    fn head(self) -> Self.Item\n}\n\
-        class Box<T> {\n    val: T\n}\n\
-        class Other<T> {\n    val: T\n}\n\
+        struct Box<T> {\n    val: T\n}\n\
+        struct Other<T> {\n    val: T\n}\n\
         struct S {\n    v: i64\n    fn bad(mut self) {\n        need_mut<i64>(self)\n    }\n}\n\
         fn mk_id<U>() -> U { panic(\"x\") }\n\
         fn mk_box<U>() -> Box<U> { panic(\"x\") }\n\
@@ -7641,7 +7449,7 @@ fn deferred_ops_open_patterns_and_multi_open_conflicts_should_stay_quiet_or_repo
         "deferred ops before open report and conflict, settled open enum bad arity, open wrapper or-patterns, let without else, multi-open conflict, negative join float, and never match arm",
         "enum Box<T> {\n    Val(T)\n}\n\
         enum TwoArr<T> {\n    A([T])\n    B(string)\n}\n\
-        class Pair<A, B> {\n    mut a: A\n    mut b: B\n}\n\
+        struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
         fn main() {\n\
             let mut d = []\n\
             let _d1 = d[0] + d[0]\n\
@@ -7670,7 +7478,7 @@ fn deferred_ops_open_patterns_and_multi_open_conflicts_should_stay_quiet_or_repo
             }\n\
             let o1 = []\n\
             let 1 = o1[0]\n\
-            let p = Pair(a: [], b: [])\n\
+            let mut p = Pair(a: [], b: [])\n\
             p.a.push(1)\n\
             p.a.push(\"hi\")\n\
             let mut w = []\n\
@@ -7701,7 +7509,7 @@ fn deferred_ops_open_patterns_and_multi_open_conflicts_should_stay_quiet_or_repo
             (Code::Mismatch, (32, 24)),
             (Code::Mismatch, (36, 24)),
             (Code::UnwrapNeedsOptional, (39, 9)),
-            (Code::CannotInfer, (40, 9)),
+            (Code::CannotInfer, (40, 13)),
             (Code::Mismatch, (42, 10)),
             (Code::Mismatch, (45, 8)),
             (Code::Mismatch, (49, 11)),
@@ -7737,7 +7545,7 @@ fn tail_conversions_broken_extends_parser_and_interface_edges_should_handle_edge
             "misfit tail return, broken parent interface bounds, generic open interface bound, multiline receiver error, broken extend method, and return in const",
             "interface BadSub: Missing {}\n\
             interface Get<U> {\n    fn get(self) -> U\n}\n\
-            class Box<T> {\n    val: T\n}\n\
+            struct Box<T> {\n    val: T\n}\n\
             struct S {\n    v: i64\n}\n\
             extend S: Missing {\n    fn m(self) {}\n}\n\
             extend<T: BadSub & AlsoMissing> Box<T> {\n    fn tag(self) -> i64 { 1 }\n}\n\
@@ -7847,7 +7655,7 @@ fn member_conform_operator_and_pattern_edges_should_report_expected_diagnostics(
     let rows: Vec<ErrorRow<'_>> = vec![(
         "multiline field error, broken extend field, struct if-let write, class overlap, compare edges, empty match, literal mismatch, and late join uses",
         "interface I {}\n\
-        class C {}\n\
+        struct C {}\n\
         extend C: I {}\n\
         extend C: I {}\n\
         struct S {\n    v: i64\n}\n\
@@ -8047,7 +7855,7 @@ fn mut_conflicts_generic_none_alias_ambiguous_open_methods_and_loop_edges_should
         interface Match<U> {\n    fn ok(self, u: U) -> bool\n}\n\
         interface A {\n    fn ping(self) -> i64\n}\n\
         interface B {\n    fn ping(self) -> i64\n}\n\
-        class Hold {\n    mut x: i64\n}\n\
+        struct Hold {\n    x: i64\n}\n\
         struct Box<T> {\n    val: T\n    fn pair<U: Match<T>>(self, u: U) -> U { u }\n}\n\
         struct Both<T> {\n    val: T\n}\n\
         extend<T> Both<T>: A {\n    fn ping(self) -> i64 { 1 }\n}\n\
@@ -8163,8 +7971,8 @@ fn member_display_fallbacks_duplicate_conformances_and_range_end_help_should_rep
 #[test]
 fn pattern_loops_enums_and_operators_should_handle_open_unmatchable_and_label_reuse_cases() {
     let rows: Vec<ErrorRow<'_>> = vec![(
-        "open unmatchable scrutinee with never arm, empty match on poisoned scrutinee, reused and unused labels on while and for, generic struct holds class and poison in while, mut enum args, non-number arithmetic with missing operand, and optional lifting failures",
-        "class Obj {\n    v: i64\n}\n\
+        "open unmatchable scrutinee with never arm, empty match on poisoned scrutinee, reused and unused labels on while and for, generic struct holds struct and poison in while, mut enum args, non-number arithmetic with missing operand, and optional lifting failures",
+        "struct Obj {\n    v: i64\n}\n\
         struct Bad {\n    x: UnknownType\n}\n\
         struct Hold<T> {\n    item: T\n    n: i64\n}\n\
         enum Pos {\n    P(i64)\n}\n\
@@ -8244,7 +8052,7 @@ fn deferred_formats_blocks_joins_patterns_interfaces_and_calls_should_cover_edge
         interface D<V: C<V>> {\n    type Y\n}\n\
         type Num<T> = i64\n\
         struct Wrap<T> {\n    x: T\n}\n\
-        class Two<A, B> {\n    a: A\n    b: B\n}\n\
+        struct Two<A, B> {\n    a: A\n    b: B\n}\n\
         fn use_assoc<T: Sub>(x: T.Foo) {}\n\
         fn mk_two<A, B>(a: A) -> Two<A, B> { panic(\"x\") }\n\
         fn main() {\n\
@@ -8301,7 +8109,7 @@ fn prelude_call_broken_display_multiline_write_dbg_empty_enum_and_holds_fold_sho
 
     let rows: Vec<ErrorRow<'_>> = vec![(
         "builtin type args on len, broken extend to_string, multiline optional struct write, neg None, zero-arg dbg, empty enum mut arg, two-param struct holds fold, wrapped array write mismatch, non-convertible any join, and self mut arg on wrong-arity call",
-        "class Obj {\n    v: i64\n}\n\
+        "struct Obj {\n    v: i64\n}\n\
         struct Bad {\n    x: UnknownType\n}\n\
         struct Pair<A, B> {\n    a: A\n    b: B\n    n: i64\n}\n\
         interface PairArg<T> {\n    fn pair(self, p: Pair<T, T>) -> i64\n}\n\

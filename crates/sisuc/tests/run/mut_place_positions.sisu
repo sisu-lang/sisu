@@ -6,21 +6,21 @@
 // THEN each call runs once where the program reaches it, a call that `&&` or `||` skips does no
 // copy-in and no store-back, and each store-back lands in its place
 // AND Valgrind and `--rc-checks` find every kept object and array released once
-class Stack<T> {
-    mut items: [T]
+struct Stack<T> {
+    items: [T]
 
-    fn add(self, x: T) {
+    fn add(mut self, x: T) {
         push_to(mut self.items, x)
     }
 }
 
-class Slot {
-    mut label: string
+struct Slot {
+    label: string
 }
 
-class Rack {
-    mut rows: [[i64]]
-    mut slots: [Slot?]
+struct Rack {
+    rows: [[i64]]
+    slots: [Slot?]
 }
 
 fn push_to<T>(mut xs: [T], x: T) {
@@ -37,7 +37,7 @@ fn relabel(mut s: Slot?) {
 }
 
 fn main() {
-    let r = Rack(rows: [[], []], slots: [None, Slot(label: "old")])
+    let mut r = Rack(rows: [[], []], slots: [None, Slot(label: "old")])
     while step(mut r.rows[0]) < 4 {
     }
     print(r.rows)
@@ -68,7 +68,7 @@ fn main() {
     }
     print(found)
     print(r.rows)
-    let s = Stack(items: [1])
+    let mut s = Stack(items: [1])
     s.add(2)
     push_to(mut s.items, 3)
     print(s.items)

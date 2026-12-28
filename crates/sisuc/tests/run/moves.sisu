@@ -1,12 +1,17 @@
 // Moves at run time: a read that is a counted local's last use takes its reference, and
 // every other read retains. Valgrind checks that no move frees what a later read needs.
-class Counter {
+struct Counter {
     n: i64
+    _xs: [i64]
 
     // `self` is read once, so the read moves it.
     fn get(self) -> i64 {
         self.n
     }
+}
+
+fn counter(n: i64) -> Counter {
+    Counter(n: n, _xs: [n])
 }
 
 fn total(a: [i64], b: [i64]) -> i64 {
@@ -71,7 +76,7 @@ fn last_index() {
 }
 
 fn moved_self() {
-    let c = Counter(n: 7)
+    let c = counter(7)
     print(c.get())                    // 7
 }
 

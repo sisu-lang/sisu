@@ -1,8 +1,9 @@
 # Optionals nest
 
-Status: accepted, 2026-10-16. It reverses milestone 2's rule that an optional
-of an optional is the same optional, now that `T?` is shorthand for the
-prelude's `Option<T>` (milestone 8).
+Status: accepted, 2026-10-16. It reverses milestone 2's flat-optional rule.
+`T?` is now shorthand for the prelude's `Option<T>` (milestone 8). Changed in
+part by [ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): class
+rules are removed.
 
 `i64??` is a type, and it is `Option<Option<i64>>`. `T?` and `Option<T>` are
 the same type. Generic code nests optionals too: `first<T>` on a `[i64?]`

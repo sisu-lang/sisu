@@ -27,24 +27,24 @@ state = "works"
 notes = [["ADR 0044", "docs/adr/0044-let-else-and-jumps-are-expressions.md"], ["Reference: statements", "docs/reference/statements.md"]]
 
 [[area.feature]]
-text = "Classes with fields and methods"
-state = "works"
-notes = [["ADR 0029", "docs/adr/0029-parameters-are-borrowed-unless-consumed.md"], ["Roadmap: classes and optionals", "docs/roadmap.md"]]
-
-[[area.feature]]
 text = "Structs: values with fields that are copied, and one rule for what can change"
 state = "works"
 notes = [["ADR 0046", "docs/adr/0046-structs-replace-classes.md"], ["Reference: structs", "docs/reference/structs.md"]]
 
 [[area.feature]]
-text = "<code>mut self</code> methods on structs and enums, such as <code>p.move_by(1, 2)</code>"
+text = "<code>mut self</code> methods on structs and enums, and writes, compound writes, <code>push</code> and <code>mut self</code> calls through <code>?.</code> on values and <code>(any K)?</code>"
 state = "works"
 notes = [["ADR 0043", "docs/adr/0043-mut-parameters-copy-in-and-out.md"], ["Reference: mut self", "docs/reference/structs.md#mut-self"]]
 
 [[area.feature]]
+text = "Move-only structs with <code>NoCopy</code> and <code>move</code>, read bindings, <code>pop</code>, <code>is_empty</code> and <code>exchange</code>"
+state = "works"
+notes = [["ADR 0057", "docs/adr/0057-move-only-structs.md"], ["Reference: move-only structs", "docs/reference/structs.md#move-only-structs"]]
+
+[[area.feature]]
 text = "Optionals instead of null"
 state = "works"
-notes = [["Roadmap: classes and optionals", "docs/roadmap.md"]]
+notes = [["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
 
 [[area.feature]]
 text = "Enums that carry data, including recursive ones"
@@ -87,7 +87,7 @@ state = "works"
 notes = [["Roadmap: strings and constants", "docs/roadmap.md"]]
 
 [[area.feature]]
-text = "Generic functions, classes and enums"
+text = "Generic functions, structs and enums"
 state = "works"
 notes = [["ADR 0023", "docs/adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md"], ["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
 
@@ -102,9 +102,9 @@ state = "works"
 notes = [["ADR 0023", "docs/adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md"], ["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
 
 [[area.feature]]
-text = "<code>Display</code>, <code>Eq</code>, <code>Ord</code> and <code>AnyObject</code>"
+text = "<code>Display</code>, <code>Eq</code>, <code>Ord</code> and <code>NoCopy</code>"
 state = "works"
-notes = [["ADR 0022", "docs/adr/0022-classes-compare-by-identity.md"], ["ADR 0036", "docs/adr/0036-every-type-prints-and-printing-an-optional-warns.md"], ["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
+notes = [["ADR 0036", "docs/adr/0036-every-type-prints-and-printing-an-optional-warns.md"], ["ADR 0057", "docs/adr/0057-move-only-structs.md"], ["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
 
 [[area.feature]]
 text = "Type aliases, such as <code>type Grid = [[char?]]</code>"
@@ -120,11 +120,6 @@ notes = [["ADR 0029", "docs/adr/0029-parameters-are-borrowed-unless-consumed.md"
 text = "Attributes: <code>@inline</code>, <code>@noinline</code> and <code>@deprecated(reason:)</code>"
 state = "works"
 notes = [["ADR 0055", "docs/adr/0055-attributes.md"], ["Reference: attributes", "docs/reference/attributes.md"]]
-
-[[area.feature]]
-text = "<code>weak</code> fields, which do not keep an object alive"
-state = "next"
-notes = [["ADR 0008", "docs/adr/0008-weak-references.md"], ["Reference: weak fields", "docs/reference/values.md#weak-fields"]]
 
 [[area.feature]]
 text = "Closures and function types"
@@ -403,7 +398,7 @@ notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch
 [[area.feature]]
 text = "Leak finder (<code>--leaks</code>)"
 state = "planned"
-notes = [["Roadmap: early tooling", "docs/roadmap.md#early-tooling"], ["ADR 0008", "docs/adr/0008-weak-references.md"]]
+notes = [["Roadmap: early tooling", "docs/roadmap.md#early-tooling"]]
 
 [[area.feature]]
 text = "Doc comments"

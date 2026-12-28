@@ -1,0 +1,15 @@
+// GIVEN a `move self` method called through chained `?.`
+// WHEN `sisu check` runs on it
+// THEN it reports E0185 naming `o?.f`, not `_.f`
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+struct Wrap: NoCopy { f: File? }
+
+fn main() {
+    let o: Wrap? = Some(Wrap(f: Some(File(name: "a"))))
+    let _ = o?.f?.close()
+}

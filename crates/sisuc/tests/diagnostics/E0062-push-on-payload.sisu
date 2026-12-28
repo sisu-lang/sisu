@@ -1,47 +1,46 @@
 // GIVEN a `.push` whose receiver may be `None`, in a function for each case
 // WHEN `sisu check` runs on it
 // THEN it reports E0062, then the error of the call through `?.`, such as E0032, E0021, E0053 or E0055, unless the receiver is untyped
-// AND an array in a binding that cannot change reports E0001 first, as `?.push` does
 // AND each guard function keeps the output that it had before
-class Node {
-    mut v: i64
+struct Node {
+    v: i64
     w: i64
-    mut xs: [i64]
+    xs: [i64]
     ys: [i64]
 }
-class N2 {
-    mut xss: [[i64]]
+struct N2 {
+    xss: [[i64]]
 }
-class Box {
+struct Box {
     inner: Node
-    mut m: Node?
+    m: Node?
 }
-class Stack {
+struct Stack {
     fn push(self, v: i64) {}
 }
-class Holder {
+struct Holder {
     s: Stack
 }
-class H {
+struct H {
     o: Node?
 }
 type M<T> = T?
 fn mko() -> [i64]? { None }
 extend H {
-    fn self_dot_wrong(self) {
+    fn self_dot_wrong(mut self) {
         self.o.xs.push("a")
     }
 
-    fn self_safe_wrong(self) {
+    fn self_safe_wrong(mut self) {
         self.o?.xs.push("a")
     }
 }
 
-fn safe_dot_wrong(c: Node?) {
+fn safe_dot_wrong(mut c: Node?) {
     c?.xs.push("a")
 }
 
-fn field_dot_wrong(c: Node?) {
+fn field_dot_wrong(mut c: Node?) {
     c.xs.push("a")
 }
 
@@ -78,7 +77,7 @@ fn missing_argument(xs: [i64]?) {
     xs.push()
 }
 
-fn count_zero_safe(c: Node?) {
+fn count_zero_safe(mut c: Node?) {
     c?.xs.push()
 }
 
@@ -87,7 +86,7 @@ fn count_zero_mut_local() {
     xs.push()
 }
 
-fn label_safe(c: Node?) {
+fn label_safe(mut c: Node?) {
     c?.xs.push(v: 1)
 }
 
@@ -108,11 +107,11 @@ fn optional_field(b: Box?) {
     b?.m.xs.push(1)
 }
 
-fn safe_mut(c: Node?) {
+fn safe_mut(mut c: Node?) {
     c?.xs.push(1)
 }
 
-fn dot_mut(c: Node?) {
+fn dot_mut(mut c: Node?) {
     c.xs.push(1)
 }
 
@@ -121,19 +120,15 @@ fn mut_local() {
     xs.push(1)
 }
 
-fn safe_safe_immutable(c: Node?) {
-    c?.ys?.push(1)
-}
-
-fn safe_safe_wrong(c: Node?) {
+fn safe_safe_wrong(mut c: Node?) {
     c?.xs?.push("a")
 }
 
-fn safe_then_index_mut(c: N2?) {
+fn safe_then_index_mut(mut c: N2?) {
     c?.xss[0].push("a")
 }
 
-fn argument_error_safe(c: Node?) {
+fn argument_error_safe(mut c: Node?) {
     c?.xs.push(nope)
 }
 
@@ -207,10 +202,12 @@ fn double_local_count(xs: [i64]??) {
 }
 
 fn main() {
-    H(o: None).self_dot_wrong()
-    H(o: None).self_safe_wrong()
-    safe_dot_wrong(None)
-    field_dot_wrong(None)
+    let mut h = H(o: None)
+    h.self_dot_wrong()
+    h.self_safe_wrong()
+    let mut n: Node? = None
+    safe_dot_wrong(mut n)
+    field_dot_wrong(mut n)
     local_wrong()
     dot_then_index_wrong(None)
     double_field_dot_wrong(None)
@@ -219,20 +216,20 @@ fn main() {
     temporary()
     temporary_count()
     missing_argument(None)
-    count_zero_safe(None)
+    count_zero_safe(mut n)
     count_zero_mut_local()
-    label_safe(None)
+    label_safe(mut n)
     label_local()
     label_dot(None)
     deep_mut(None)
     optional_field(None)
-    safe_mut(None)
-    dot_mut(None)
+    safe_mut(mut n)
+    dot_mut(mut n)
     mut_local()
-    safe_safe_immutable(None)
-    safe_safe_wrong(None)
-    safe_then_index_mut(None)
-    argument_error_safe(None)
+    safe_safe_wrong(mut n)
+    let mut n2: N2? = None
+    safe_then_index_mut(mut n2)
+    argument_error_safe(mut n)
     argument_error_local()
     int_field_safe(None)
     missing_field_safe(None)

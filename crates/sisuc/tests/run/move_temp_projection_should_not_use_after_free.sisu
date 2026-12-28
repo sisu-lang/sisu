@@ -1,0 +1,71 @@
+// GIVEN functions returning temporary move-only structs, arrays, enums, and optionals
+// WHEN expressions read fields or elements from those temporaries in calls, loops, and matches
+// THEN each moves the value out before releasing the temporary with no UAF or double-free
+
+struct File: NoCopy, Display, Eq {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn to_string(self) -> string { self.name }
+    fn eq(self, other: File) -> bool { self.name == other.name }
+}
+
+struct Fd: NoCopy {
+    raw: i64
+}
+
+struct Holder: NoCopy {
+    f: File
+    xs: [File]
+    opt: File?
+}
+
+enum E {
+    A(File)
+    B
+}
+
+interface Sizer {
+    fn size_of(self, f: File) -> i64
+}
+
+struct Meter: Sizer {
+    fn size_of(self, f: File) -> i64 { f.size() }
+}
+
+fn open(s: string) -> File { File(name: "{s}!") }
+fn make_files() -> [File] { [open("ab"), open("cde")] }
+fn make_grid() -> [[File]] { [[open("x"), open("yy")], [open("zzz")]] }
+fn make_holder() -> Holder { Holder(f: open("hold"), xs: [open("p"), open("qq")], opt: open("opt")) }
+fn make_es() -> [E] { [E.A(open("e1")), E.B] }
+fn make_opts() -> [File?] { [open("o1"), None] }
+fn make_fds() -> [Fd] { [Fd(raw: 7)] }
+fn inspect(f: File) -> i64 { f.size() }
+
+fn main() {
+    for f in make_grid()[0] {
+        print(f.size()) // 2, 3
+    }
+    print(make_holder().f.size()) // 5
+    print(make_files()[0].size()) // 3
+    print(inspect(make_holder().f)) // 5
+    print(inspect(make_files()[1])) // 4
+    for f in make_holder().xs {
+        print(f.size()) // 2, 3
+    }
+    match make_es()[0] {
+        E.A(f) => print(f.size()) // 3
+        E.B => print(0)
+    }
+    if let Some(f) = make_opts()[0] {
+        print(f.size()) // 3
+    }
+    if let Some(f) = make_holder().opt {
+        print(f.size()) // 4
+    }
+    let m: any Sizer = Meter()
+    print(m.size_of(make_files()[0])) // 3
+    print(make_files()[0]) // ab!
+    print(make_files()[0] == make_files()[0]) // true
+    print(make_grid()[0][1].size()) // 3
+    print(make_fds()[0].raw) // 7
+}

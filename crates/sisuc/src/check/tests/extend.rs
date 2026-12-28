@@ -134,7 +134,7 @@ fn unknown_methods_of_an_i64_should_read_only_the_methods_of_the_prelude() {
     let steps = |n: usize| {
         let lines = |line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<Vec<_>>().concat();
         let blocks = lines(&|i| {
-            format!("class C{i} {{\n    x: i64\n}}\nextend C{i} {{\n    fn m{i}(self) {{}}\n}}\n")
+            format!("struct C{i} {{\n    x: i64\n}}\nextend C{i} {{\n    fn m{i}(self) {{}}\n}}\n")
         });
         let calls = lines(&|i| format!("    x.u{i}()\n"));
         let src = format!("{blocks}fn main() {{\n    let x: i64 = 1\n{calls}}}");

@@ -1,9 +1,10 @@
-//! The entry point of the program fuzz target: generates a Sisu program from the input bytes,
-//! builds it and its rewritten copy at O0, at `-O2` in one codegen unit, with `--rc-checks` and at
-//! `-O2` in four codegen units, runs each build and panics on a breach of a property (ADR 0033).
+//! The entry point of the program fuzz target. It generates a Sisu program from the input bytes.
+//! It builds the program and its rewritten copy five ways: at O0, at `-O2` in one unit, with
+//! `--rc-checks`, at `-O2` in four units and with `--no-take`. It runs each build and panics on a
+//! breach of a property (ADR 0033).
 //! Each property has the name of its check. The clean check is that the program checks clean. The
 //! verify check is that it compiles to a module LLVM verifies. The exit check is that every build
-//! exits 0 or 101, and all four the same way. The rewrite check is that the rewritten copy runs as
+//! exits 0 or 101, and all five the same way. The rewrite check is that the rewritten copy runs as
 //! the program does. The answer check is that the program prints the known integer answers. Each
 //! call of an interface's requirement, in `shapes` or in a generic function it calls, prints the
 //! values of the method it should reach. One value is its result, where the method has an `i64` or
@@ -41,9 +42,10 @@ use crate::{Backend, compile, fresh_names, front_end, fuzz, run};
 /// How long a run may take (decision 5): a program within budget takes milliseconds.
 const LIMIT: Duration = Duration::from_secs(10);
 
-/// The four builds of a program, by the flags that make them. The `-O2` build is one codegen unit,
-/// and the last is a forced split into four, with copies of small functions.
-const BUILDS: [(&str, Backend); 4] = [
+/// The five builds of a program, by the flags that make them. The `-O2` build is one codegen unit.
+/// The fourth splits into four with copies of small functions. The fifth is O0 with takes off
+/// (`--no-take`).
+const BUILDS: [(&str, Backend); 5] = [
     (
         "O0",
         Backend {
@@ -53,6 +55,7 @@ const BUILDS: [(&str, Backend); 4] = [
             allocator: None,
             sanitize: None,
             units: None,
+            takes: crate::mir::Takes::On,
         },
     ),
     (
@@ -64,6 +67,7 @@ const BUILDS: [(&str, Backend); 4] = [
             allocator: None,
             sanitize: None,
             units: Some(1),
+            takes: crate::mir::Takes::On,
         },
     ),
     (
@@ -75,6 +79,7 @@ const BUILDS: [(&str, Backend); 4] = [
             allocator: None,
             sanitize: None,
             units: None,
+            takes: crate::mir::Takes::On,
         },
     ),
     (
@@ -86,6 +91,19 @@ const BUILDS: [(&str, Backend); 4] = [
             allocator: None,
             sanitize: None,
             units: Some(4),
+            takes: crate::mir::Takes::On,
+        },
+    ),
+    (
+        "--no-take",
+        Backend {
+            level: OptLevel::O0,
+            rc_checks: false,
+            linker: None,
+            allocator: None,
+            sanitize: None,
+            units: None,
+            takes: crate::mir::Takes::Off,
         },
     ),
 ];
@@ -112,7 +130,7 @@ struct Run {
 enum Property {
     /// The program and its rewritten copy check clean.
     Clean,
-    /// Every build exits 0 or 101, and all four the same way.
+    /// Every build exits 0 or 101, and all five the same way.
     Exit,
     /// The rewritten copy runs as the program does.
     Rewrite,
@@ -195,8 +213,11 @@ pub fn program(data: &[u8], runtime: &Path) {
 
 /// `program`, with the input's temporary directory made in `tmp`.
 fn program_in(data: &[u8], runtime: &Path, tmp: &Path) {
+    run_generated(generate::generate(data), runtime, tmp);
+}
+
+fn run_generated(generated: Generated, runtime: &Path, tmp: &Path) {
     install_hook();
-    let generated = generate::generate(data);
     let dir = run::private_dir(tmp, fresh_names(""))
         .unwrap_or_else(|e| panic!("the fuzzer should make its temporary directory: {e}"));
     let _clear = Clear(dir.clone());
@@ -350,10 +371,11 @@ fn judge(g: &Generated, runtime: &Path, dir: &Path) -> Result<(), (Failure, Stri
     judge_pair(&runs[0], &copies[0])
         .map_err(|f| (f, record("program", &runs) + &record("rewritten", &copies)))?;
     judge_known(&runs[0], &g.known).map_err(|f| (f, record("program", &runs)))?;
-    judge_marked(&runs, &g.expected).map_err(|f| (f, record("program", &runs)))
+    judge_marked(&runs, &g.expected).map_err(|f| (f, record("program", &runs)))?;
+    judge_let_struct(&runs).map_err(|f| (f, record("program", &runs)))
 }
 
-/// The exit check for `source`, checked as `program`: its four builds in `dir`, run with `stdin`,
+/// The exit check for `source`, checked as `program`: its five builds in `dir`, run with `stdin`,
 /// which it gives back.
 fn judge_source(
     name: &str,
@@ -362,7 +384,7 @@ fn judge_source(
     runtime: &Path,
     dir: &Path,
     stdin: &Path,
-) -> Result<[Run; 4], (Failure, String)> {
+) -> Result<[Run; 5], (Failure, String)> {
     #[cfg_attr(not(test), expect(unused_mut, reason = "only a test forces a failure"))]
     let mut runs = builds(name, source, program, runtime, dir, stdin, LIMIT);
     #[cfg(test)]
@@ -675,6 +697,7 @@ fn backend_with_linker(backend: &Backend, linker: Option<&str>) -> Backend {
         allocator: backend.allocator,
         sanitize: backend.sanitize,
         units: backend.units,
+        takes: backend.takes,
     }
 }
 
@@ -688,7 +711,7 @@ fn builds(
     dir: &Path,
     stdin: &Path,
     limit: Duration,
-) -> [Run; 4] {
+) -> [Run; 5] {
     std::array::from_fn(|i| {
         let exe = dir.join(format!("{name}-{i}"));
         let backend = backend_with_linker(&BUILDS[i].1, preferred_linker());
@@ -781,8 +804,8 @@ fn exit(status: ExitStatus) -> Exit {
 }
 
 /// The exit check: each build exits 0 or with a Sisu panic, 101, so the `--rc-checks` build reports
-/// no count fault or leak (102); and the four agree on exit, stdout and stderr exactly.
-fn judge_builds(runs: &[Run; 4]) -> Result<(), Failure> {
+/// no count fault or leak (102); and all five agree on exit, stdout and stderr exactly.
+fn judge_builds(runs: &[Run; 5]) -> Result<(), Failure> {
     let fail = |detail: String| Err(Failure::new(Property::Exit, detail));
     for ((build, _), run) in BUILDS.iter().zip(runs) {
         if !matches!(run.exit, Exit::Code(0 | 101)) {
@@ -957,8 +980,74 @@ fn judge_marked(runs: &[Run], expected: &[String]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Checks that `@b<n> <bytes>` and `@a<n> <bytes>` lines match in order with identical bytes.
+/// On exit 0 at least one pair must complete. On non-zero exit (a panicking run) at most one
+/// trailing unclosed `@b<n>` is allowed while every completed pair must still match.
+fn judge_let_struct(runs: &[Run]) -> Result<(), Failure> {
+    fn split<'a>(line: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+        let rest = line.strip_prefix(prefix)?;
+        let (id, bytes) = rest.split_once(' ')?;
+        (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some((id, bytes))
+    }
+    for ((build, _), run) in BUILDS.iter().zip(runs) {
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        let mut pending: Option<(&str, &str)> = None;
+        let mut pairs = 0usize;
+        for line in stdout.lines() {
+            if let Some((id, bytes)) = split(line, "@b") {
+                if let Some((open_id, open_bytes)) = pending {
+                    return Err(Failure::new(
+                        Property::Answer,
+                        format!(
+                            "the {build} build printed `@b{id} {bytes}` before closing `@b{open_id} {open_bytes}`"
+                        ),
+                    ));
+                }
+                pending = Some((id, bytes));
+            } else if let Some((id, bytes)) = split(line, "@a") {
+                let Some((open_id, open_bytes)) = pending.take() else {
+                    return Err(Failure::new(
+                        Property::Answer,
+                        format!("the {build} build printed `@a{id} {bytes}` with no open `@b{id}`"),
+                    ));
+                };
+                if id != open_id {
+                    return Err(Failure::new(
+                        Property::Answer,
+                        format!("the {build} build closed `@b{open_id}` with `@a{id}`"),
+                    ));
+                }
+                if bytes != open_bytes {
+                    return Err(Failure::new(
+                        Property::Answer,
+                        format!(
+                            "the {build} build changed let struct pair {id}: `@b{id} {open_bytes}` != `@a{id} {bytes}`"
+                        ),
+                    ));
+                }
+                pairs += 1;
+            }
+        }
+        if run.exit == Exit::Code(0) {
+            if let Some((open_id, open_bytes)) = pending {
+                return Err(Failure::new(
+                    Property::Answer,
+                    format!("the {build} build left `@b{open_id} {open_bytes}` unclosed"),
+                ));
+            }
+            if pairs == 0 {
+                return Err(Failure::new(
+                    Property::Answer,
+                    format!("the {build} build exited 0 with zero let struct check pairs"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The builds of `name` in `runs`, each as its exit, stdout and stderr under `==>` lines.
-fn record(name: &str, runs: &[Run; 4]) -> String {
+fn record(name: &str, runs: &[Run; 5]) -> String {
     let mut out = String::new();
     for ((build, _), run) in BUILDS.iter().zip(runs) {
         let _ = writeln!(out, "==> {name} {build}: {:?}", run.exit);
@@ -1038,6 +1127,7 @@ mod tests {
     use std::{env, fs};
 
     use super::dbg_location;
+    use super::judge_let_struct;
     use super::{
         Answer, BUILDS, Exit, FORCE, FORCED_ORDER_ERROR, Force, Known, LIMIT, OptLevel, Property,
         Run, backend_with_linker, build, builds, checked, control_of, error_starts, is_marked,
@@ -1072,8 +1162,8 @@ mod tests {
         }
     }
 
-    /// The four builds of `source`, each run with `stdin` for at most `limit`.
-    fn runs_of(source: &str, stdin: &str, limit: Duration) -> [Run; 4] {
+    /// The five builds of `source`, each run with `stdin` for at most `limit`.
+    fn runs_of(source: &str, stdin: &str, limit: Duration) -> [Run; 5] {
         let scratch = Scratch::new();
         let program = checked("program", source).expect("the test's program should check clean");
         let stdin_path = scratch.0.join("stdin.txt");
@@ -1089,14 +1179,189 @@ mod tests {
         )
     }
 
-    fn exits(runs: &[Run; 4]) -> [Exit; 4] {
+    fn exits(runs: &[Run; 5]) -> [Exit; 5] {
         runs.each_ref().map(|run| run.exit)
+    }
+
+    #[test]
+    fn every_generated_program_should_check_a_let_struct_across_calls() {
+        // GIVEN generated programs whose `main` does not call `shapes`
+        let skipped: Vec<_> = (0u64..64)
+            .map(|n| generate(&coverage::seed(n)))
+            .filter(|g| !g.program.contains("    shapes()\n"))
+            .collect();
+        assert!(!skipped.is_empty(), "some seed should skip shapes");
+        // THEN each one still binds an immutable struct and emits before/after check markers
+        for g in &skipped {
+            let expected_pairs = if g.program.contains("KeepBox(") { 4 } else { 1 };
+            for n in 0..expected_pairs {
+                assert!(
+                    g.program.contains(&format!("@b{n} "))
+                        && g.program.contains(&format!("@a{n} ")),
+                    "expected @b{n}/@a{n} markers in:\n{}",
+                    g.program
+                );
+            }
+        }
+        // AND the first seed that does not panic exits 0, prints `@b0`, and passes the check at O0
+        // (an earlier seed may panic with `Exit::Code(101)`, for example on integer overflow)
+        let mut saw_zero = false;
+        for g in &skipped {
+            let run = o0_run(g);
+            assert!(
+                matches!(run.exit, Exit::Code(0 | 101)),
+                "unexpected exit {:?} for:\n{}",
+                run.exit,
+                g.program
+            );
+            let exit = run.exit;
+            let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+            judge_let_struct(&[run]).expect("let struct bytes should stay identical across calls");
+            if exit == Exit::Code(0) {
+                assert!(
+                    stdout.contains("@b0 "),
+                    "stdout missing @b0:\n{stdout}\nprogram:\n{}",
+                    g.program
+                );
+                saw_zero = true;
+                break;
+            }
+        }
+        assert!(saw_zero, "some seed skipping shapes should exit 0");
+    }
+
+    #[test]
+    fn judge_let_struct_should_reject_a_changed_or_missing_pair() {
+        let changed = ran(0, "@b0 KeepBox(a: 7)\n@a0 KeepBox(a: 8)\n", "");
+        assert_eq!(
+            judge_let_struct(&[changed]).unwrap_err().property,
+            Property::Answer
+        );
+        let missing = ran(0, "@b0 KeepBox(a: 7)\n", "");
+        assert_eq!(
+            judge_let_struct(&[missing]).unwrap_err().property,
+            Property::Answer
+        );
+        let ok = ran(0, "@b0 KeepBox(a: 7)\n@a0 KeepBox(a: 7)\n", "");
+        assert!(judge_let_struct(&[ok]).is_ok());
+    }
+
+    #[test]
+    fn judge_let_struct_should_reject_empty_output_on_exit_zero() {
+        // GIVEN an exit-0 run that printed no `@b`/`@a` pairs
+        let empty = ran(0, "hello\n", "");
+        // WHEN checked
+        // THEN it fails because no immutability pair ran
+        assert_eq!(
+            judge_let_struct(&[empty]).unwrap_err().property,
+            Property::Answer
+        );
+    }
+
+    #[test]
+    fn judge_let_struct_should_allow_in_flight_pair_on_nonzero_exit() {
+        // GIVEN a non-zero exit run that panicked mid-call with one trailing `@b`
+        let panic_open = ran(101, "@b0 A\n", "sisu: panic at x.sisu:1:1: boom\n");
+        assert!(judge_let_struct(&[panic_open]).is_ok());
+        // GIVEN a non-zero exit run that panicked before any `@b` line
+        let panic_empty = ran(101, "", "sisu: panic at x.sisu:1:1: boom\n");
+        assert!(judge_let_struct(&[panic_empty]).is_ok());
+        // GIVEN a non-zero exit run with a mismatched completed pair before the panic
+        let panic_bad = ran(
+            101,
+            "@b0 A\n@a0 B\n@b1 A\n",
+            "sisu: panic at x.sisu:1:1: boom\n",
+        );
+        assert_eq!(
+            judge_let_struct(&[panic_bad]).unwrap_err().property,
+            Property::Answer
+        );
+        // GIVEN a non-zero exit run with two unclosed `@b` lines
+        let panic_two_open = ran(101, "@b0 A\n@b1 A\n", "sisu: panic at x.sisu:1:1: boom\n");
+        assert_eq!(
+            judge_let_struct(&[panic_two_open]).unwrap_err().property,
+            Property::Answer
+        );
+        // GIVEN repeated IDs where the first pair changed and the second matched
+        let repeated_bad = ran(0, "@b0 A\n@a0 B\n@b0 A\n@a0 A\n", "");
+        assert_eq!(
+            judge_let_struct(&[repeated_bad]).unwrap_err().property,
+            Property::Answer
+        );
+        // GIVEN valid repeated ID pairs
+        let repeated_ok = ran(0, "@b0 A\n@a0 A\n@b0 A\n@a0 A\n", "");
+        assert!(judge_let_struct(&[repeated_ok]).is_ok());
+        // GIVEN interleaved pairs
+        let interleaved = ran(0, "@b0 A\n@b1 A\n@a1 A\n@a0 A\n", "");
+        assert_eq!(
+            judge_let_struct(&[interleaved]).unwrap_err().property,
+            Property::Answer
+        );
+        // GIVEN a stray `@a` before `@b`
+        let stray = ran(0, "@a0 A\n@b0 A\n", "");
+        assert_eq!(
+            judge_let_struct(&[stray]).unwrap_err().property,
+            Property::Answer
+        );
+    }
+
+    #[test]
+    fn generated_program_with_structs_should_bind_generated_keep_and_wrap_calls() {
+        // GIVEN a seed declaring `struct S0` with at least one field and a generated call in `main`
+        let g = (0u64..128)
+            .map(|n| generate(&coverage::seed(n)))
+            .find(|g| {
+                let main = item_text(&g.program, "fn main(").unwrap_or_default();
+                let s0_has_field = item_text(&g.program, "struct S0").is_some_and(|s| {
+                    s.lines()
+                        .skip(1)
+                        .any(|line| line.trim_start().starts_with('g') && line.contains(": "))
+                });
+                s0_has_field && (main.contains("\n    print(f") || main.contains("\n    f"))
+            })
+            .expect("some seed should declare struct S0 with fields and call a generated function");
+        let main = item_text(&g.program, "fn main(").expect("program should have main");
+        // THEN `keep` binds a generated struct (not `KeepBox`) before generated calls
+        let keep_at = main
+            .find("    let keep = ")
+            .expect("main should bind `let keep`");
+        let keep_line = main[keep_at..]
+            .lines()
+            .next()
+            .expect("keep binding line should exist");
+        assert!(
+            !keep_line.contains("KeepBox("),
+            "expected generated struct for `keep`, got `{keep_line}` in:\n{main}"
+        );
+        let call_at = main
+            .find("\n    print(f")
+            .or_else(|| main.find("\n    f"))
+            .expect("main should call a generated function");
+        assert!(
+            keep_at < call_at,
+            "`let keep` should appear before generated calls in:\n{main}"
+        );
+        // AND at least one generated call in `main` is wrapped with `@b<n>`/`@a<n>`
+        let lines: Vec<&str> = main.lines().collect();
+        let wraps_call = lines.windows(3).any(|w| {
+            w[0].trim_start().starts_with("print(\"@b")
+                && w[2].trim_start().starts_with("print(\"@a")
+                && !w[1].contains("keep_id(")
+                && !w[1].contains("keep_any(")
+                && !w[1].contains("keep_bump(")
+                && !w[1].contains("keep_copy.bump(")
+                && !w[1].contains("shapes()")
+        });
+        assert!(
+            wraps_call,
+            "expected a generated call wrapped with @b/@a in:\n{main}"
+        );
     }
 
     #[test]
     fn a_clean_program_should_pass() {
         let runs = runs_of("fn main() {\n    print(\"hi\")\n}\n", "", LIMIT);
-        assert_eq!(exits(&runs), [Exit::Code(0); 4]);
+        assert_eq!(exits(&runs), [Exit::Code(0); 5]);
         for run in &runs {
             assert_eq!(run.stdout, b"hi\n");
             assert_eq!(run.stderr, b"");
@@ -1107,7 +1372,7 @@ mod tests {
     #[test]
     fn a_panic_should_pass_when_every_build_agrees() {
         let runs = runs_of("fn main() {\n    panic(\"x\")\n}\n", "", LIMIT);
-        assert_eq!(exits(&runs), [Exit::Code(101); 4]);
+        assert_eq!(exits(&runs), [Exit::Code(101); 5]);
         judge_builds(&runs).expect("a panic in every build should pass the exit check");
     }
 
@@ -1117,7 +1382,7 @@ mod tests {
         let source =
             "fn f(a: i64) -> i64 {\n    a * a\n}\n\nfn main() {\n    let _ = f(4_000_000_000)\n}\n";
         let runs = runs_of(source, "", LIMIT);
-        assert_eq!(exits(&runs), [Exit::Code(101); 4]);
+        assert_eq!(exits(&runs), [Exit::Code(101); 5]);
         judge_builds(&runs).expect("every build should panic the same way");
     }
 
@@ -1127,7 +1392,7 @@ mod tests {
         let line = "    print(read_line() ?? \"none\")\n";
         let source = format!("fn main() {{\n{}}}\n", line.repeat(3));
         let runs = runs_of(&source, "a\n", LIMIT);
-        assert_eq!(exits(&runs), [Exit::Code(0); 4]);
+        assert_eq!(exits(&runs), [Exit::Code(0); 5]);
         for run in &runs {
             assert_eq!(run.stdout, b"a\nnone\nnone\n");
         }
@@ -1140,7 +1405,7 @@ mod tests {
     fn large_output_should_be_compared_exactly() {
         let source = "fn main() {\n    let mut i = 0\n    while i < 20_000 {\n        print(i)\n        i += 1\n    }\n}\n";
         let mut runs = runs_of(source, "", LIMIT);
-        assert_eq!(exits(&runs), [Exit::Code(0); 4]);
+        assert_eq!(exits(&runs), [Exit::Code(0); 5]);
         for run in &runs {
             let text = String::from_utf8_lossy(&run.stdout);
             assert_eq!(text.lines().count(), 20_000);
@@ -1171,8 +1436,8 @@ mod tests {
         fs::write(&stdin, "").expect("the test should write the stdin");
         let hung = run(&exe, &stdin, &scratch.0, Duration::from_millis(200));
         assert_eq!(hung.exit, Exit::TimedOut);
-        let failure =
-            judge_builds(&[hung, clean(), clean(), clean()]).expect_err("a hang should fail");
+        let failure = judge_builds(&[hung, clean(), clean(), clean(), clean()])
+            .expect_err("a hang should fail");
         assert_eq!(failure.property, Property::Exit);
     }
 
@@ -1218,18 +1483,22 @@ mod tests {
         }
     }
 
-    /// A change to four runs.
-    type Change = fn(&mut [Run; 4]);
+    /// A change to five runs.
+    type Change = fn(&mut [Run; 5]);
 
     #[test]
     fn judge_builds_should_reject_any_difference() {
-        judge_builds(&[clean(), clean(), clean(), clean()]).expect("equal clean runs should pass");
-        // Each case differs from four clean runs in one thing: one field of one run, or the exit
-        // of all four, so only the exit rule can catch it.
-        let cases: [(&str, Change); 5] = [
+        assert_eq!(BUILDS[4].1.takes, crate::mir::Takes::Off);
+        assert_eq!(BUILDS[4].0, "--no-take");
+        judge_builds(&[clean(), clean(), clean(), clean(), clean()])
+            .expect("equal clean runs should pass");
+        // Each case differs from five clean runs in one thing: one field of one run, or the exit
+        // of all five, so only the exit rule can catch it.
+        let cases: [(&str, Change); 6] = [
             ("exit", |runs| runs[1].exit = Exit::Code(101)),
             ("stdout", |runs| runs[2].stdout = b"2\n".to_vec()),
             ("stderr", |runs| runs[1].stderr = b"x\n".to_vec()),
+            ("no-take", |runs| runs[4].stdout = b"2\n".to_vec()),
             ("count fault", |runs| {
                 for run in runs {
                     run.exit = Exit::Code(102);
@@ -1242,14 +1511,14 @@ mod tests {
             }),
         ];
         for (case, change) in cases {
-            let mut runs = [clean(), clean(), clean(), clean()];
+            let mut runs = [clean(), clean(), clean(), clean(), clean()];
             change(&mut runs);
             let failure = judge_builds(&runs).expect_err(case);
             assert_eq!(failure.property, Property::Exit, "{case}");
         }
     }
 
-    /// A split build that prints or exits otherwise than the other three fails the exit check and
+    /// A split build that prints or exits otherwise than the other four fails the exit check and
     /// is named: the comparison reaches the fourth build.
     #[test]
     fn judge_builds_should_catch_a_split_build_that_differs() {
@@ -1258,7 +1527,7 @@ mod tests {
             ("exit", |runs| runs[3].exit = Exit::Code(101)),
         ];
         for (case, change) in cases {
-            let mut runs = [clean(), clean(), clean(), clean()];
+            let mut runs = [clean(), clean(), clean(), clean(), clean()];
             change(&mut runs);
             let failure = judge_builds(&runs).expect_err(case);
             assert_eq!(failure.property, Property::Exit, "{case}");
@@ -1764,7 +2033,15 @@ mod tests {
     /// `main` ends with the call of `shapes`, has no `return`, and the program has no panic site.
     fn reaches_shapes(g: &Generated) -> bool {
         let main = item_text(&g.program, "fn main(").unwrap_or_default();
-        main.ends_with("    shapes()\n}") && !main.contains("return") && panic_sites(g) == 0
+        let mut lines = main.lines().rev();
+        let close = lines.next() == Some("}");
+        let after = lines.next().is_some_and(|l| {
+            l.strip_prefix("    print(\"@a")
+                .and_then(|r| r.strip_suffix(" {keep}\")"))
+                .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        });
+        let call = lines.next() == Some("    shapes()");
+        close && after && call && !main.contains("return") && panic_sites(g) == 0
     }
 
     /// The program of the first seed that holds `row` and whose text shows that it reaches
@@ -1876,7 +2153,7 @@ mod tests {
     /// property holds
     #[test]
     fn a_main_that_returns_before_shapes_should_print_no_marked_line() {
-        let call = "    shapes()\n}";
+        let call = "    shapes()\n    print(\"@a4 {keep}\")\n}";
         let mut found = None;
         search_seeds(0, |n| {
             let mut g = generate(&seed(n));
@@ -2000,7 +2277,8 @@ mod tests {
     /// A program that prints `@d0 a` once, as its own text and as its rewritten copy, with the
     /// known sites `known` and the expected marked lines `expected`.
     fn printing(known: Vec<Known>, expected: &[&str]) -> Generated {
-        let program = "fn main() {\n    print(\"@d0 a\")\n}\n";
+        let program =
+            "fn main() {\n    print(\"@b0 ok\")\n    print(\"@d0 a\")\n    print(\"@a0 ok\")\n}\n";
         Generated {
             program: program.to_string(),
             rewritten: program.to_string(),
@@ -2052,7 +2330,7 @@ mod tests {
     }
 
     /// The `n`th seed's program, or its rewritten copy, passes the clean, verify and exit checks
-    /// through the path `judge` takes. One test per source keeps each to four builds.
+    /// through the path `judge` takes. One test per source keeps each to five builds.
     fn seed_passes(n: u64, rewritten: bool) {
         let g = generate(&seed(n));
         let (name, source) = if rewritten {
@@ -2486,7 +2764,7 @@ mod tests {
 
     #[test]
     fn bound_check_should_hold_when_only_the_site_breaks_its_bound() {
-        judge_bounds(&eq_site("", "NoBound()")).expect("one E0154 at the argument should pass");
+        judge_bounds(&eq_site("", "NoBound(x: 0)")).expect("one E0154 at the argument should pass");
     }
 
     #[test]
@@ -2509,14 +2787,14 @@ mod tests {
         assert_eq!(
             failure.broken.as_deref(),
             Some(
-                "fn f<T: Eq>(x: T) -> i64 { 1 }\nfn main() {\n    let _ = f(2)\n}\nclass NoBound {}\n"
+                "fn f<T: Eq>(x: T) -> i64 { 1 }\nfn main() {\n    let _ = f(2)\n}\nstruct NoBound { x: any Display }\n"
             )
         );
     }
 
     #[test]
     fn bound_check_should_fail_when_another_error_follows_the_one_at_the_site() {
-        let failure = judge_bounds(&eq_site("    let _: i64 = \"s\"\n", "NoBound()"))
+        let failure = judge_bounds(&eq_site("    let _: i64 = \"s\"\n", "NoBound(x: 0)"))
             .expect_err("a second error elsewhere should fail");
         assert_eq!(failure.property, Property::Bound);
         assert!(
@@ -2544,7 +2822,7 @@ mod tests {
     #[test]
     fn bound_check_should_fail_when_another_e0154_is_not_at_the_site() {
         // The second call breaks the bound as well, so the checker reports E0154 twice.
-        let failure = judge_bounds(&eq_site("    let _ = f(NoBound())\n", "NoBound()"))
+        let failure = judge_bounds(&eq_site("    let _ = f(NoBound(x: 0))\n", "NoBound(x: 0)"))
             .expect_err("an E0154 at another argument should fail");
         assert_eq!(failure.property, Property::Bound);
         assert!(
@@ -3148,12 +3426,14 @@ mod tests {
         let Run { exit, stdout, .. } = o0_run(&g);
         assert_eq!(exit, Exit::Code(0), "{}", g.program);
         // One line from each pass of the innermost loop: every loop ran to its bound. The
-        // seventy-seven more lines are these. Two come from `lang_both`. Two print an `any` value.
-        // Eight print what `put` wrote through `any`. Sixty-one come from `gap_forms`. Three come
-        // from `nest`. One prints its result.
+        // one hundred eleven more lines are these. Two come from `lang_both`. Twelve come from
+        // `any_mut_self`. Twelve come from `safe_chain_values`. Nine come from
+        // `move_only_values`. Two print an `any` value. Eight print what `put` wrote through
+        // Sixty-two come from `gap_forms`. Three come from `nest`. One prints its result.
+        // Ten come from the `let` struct checks around calls in `main`.
         assert_eq!(
             String::from_utf8_lossy(&stdout).lines().count(),
-            8 * 8 * 8 + 77
+            8 * 8 * 8 + 121
         );
     }
 
@@ -3199,12 +3479,35 @@ mod tests {
         assert_eq!(left, 0, "the child should remove its directory");
     }
 
+    fn minimal_generated() -> Generated {
+        let source = "fn main() {\n    print(1)\n}\n";
+        Generated {
+            program: source.to_string(),
+            rewritten: source.to_string(),
+            stdin: String::new(),
+            known: Vec::new(),
+            expected: Vec::new(),
+            bound_sites: Vec::new(),
+            mistakes: Vec::new(),
+            cost: 0,
+            plain: source.to_string(),
+            made: Vec::new(),
+            leaving_if_depth: 0,
+            mut_lens: Vec::new(),
+        }
+    }
+
     #[test]
     fn a_failure_should_print_the_program() {
         if env::var_os(CHILD).is_some() {
             crate::on_compiler_stack(|| {
                 FORCE.set(Some(Force::Stdout));
-                program(&[], &test_runtime(Allocator::Mimalloc));
+                let tmp = env::temp_dir();
+                super::run_generated(
+                    minimal_generated(),
+                    &test_runtime(Allocator::Mimalloc),
+                    &tmp,
+                );
             });
             return;
         }
@@ -3212,18 +3515,12 @@ mod tests {
         let out = child("a_failure_should_print_the_program", &scratch.0);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{stderr}");
-        let g = generate(&[]);
+        let g = minimal_generated();
         assert_record(&stderr, "the exit check: ", &g, &scratch.0);
         let builds = [
             stderr.find("==> stdin\n"),
-            // Output without a final line break gets one. The empty input's program prints these
-            // lines. Two come from `lang_both`. Two come from the `any` values. Eight come from
-            // `put` through `any`. Sixty-one come from `gap_forms`. Three come from `nest`. One
-            // prints its result.
             stderr.find("==> program -O2 stdout\nforced\n==> program -O2 stderr\n"),
-            stderr.find(
-                "==> program --rc-checks stdout\nRanked\n[1, 2]\nEye\n[\"s\", 'c', 5, Wide(1)]\n@d0 9\n@d1 4\n@d2 12\n@d3 13\n@d4 15\n@d5 15\n@d6 17\n@d7 17\n4\n5\n6\n1\n1\n2\n6\n4\nb\n[11, 22]\nabc\n1\n[5, 14]\n1\n7\n7\n1\n1\ntrue\n1\n1\n1\n1\n[1]\ntrue\ntrue\n4\n7\n13\n16\n19\n4\n7\n11\n16\n1\n7\n1\n1\n7\n2\n2\n21\n22\n2\nfalse\nfalse\n2\ntrue\n2\nt\n4\nfalse\nfalse\n0\ntrue\n5\n2\n111\n7\n5\nA(A(End))\ntrue\nfalse\n2\n==> program --rc-checks stderr\n",
-            ),
+            stderr.find("==> program --rc-checks stdout\n1\n==> program --rc-checks stderr\n"),
             stderr.find("program fuzzer: the exit check failed"),
         ];
         assert!(
@@ -3359,7 +3656,7 @@ mod tests {
         // The program as it is, since the forced replacement conforms.
         assert_eq!(
             read("broken.sisu"),
-            format!("{}class NoBound {{}}\n", g.program)
+            format!("{}{}", g.program, crate::generate::NO_BOUND_CLASS)
         );
         let failure = read("failure.txt");
         assert!(failure.starts_with("the bound check: "), "{failure}");
@@ -3481,6 +3778,7 @@ mod tests {
             allocator: Some(Allocator::System),
             sanitize: Some(Sanitizer::Address),
             units: Some(4),
+            takes: crate::mir::Takes::On,
         };
         for expected in [Some("lld"), None] {
             let updated = backend_with_linker(&base, expected);

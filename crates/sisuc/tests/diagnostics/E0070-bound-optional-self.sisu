@@ -1,5 +1,8 @@
-class Node {}
-class Box<T> {
+// GIVEN a bound requirement that `struct NoEq { d: any Display }` does not meet
+// WHEN `sisu check` runs on it
+// THEN it reports `E0070`
+struct Node { d: any Display }
+struct Box<T> {
     x: T
 }
 extend<T: Eq> Box<T> {
@@ -8,7 +11,7 @@ extend<T: Eq> Box<T> {
     }
 }
 fn main() {
-    let b: Box<Node>? = Box(x: Node())
-    print(has(b, Node(), 1))
-    print(has(b, Node(), "no"))
+    let b: Box<Node>? = Box(x: Node(d: 1))
+    print(has(b, Node(d: 1), 1))
+    print(has(b, Node(d: 1), "no"))
 }

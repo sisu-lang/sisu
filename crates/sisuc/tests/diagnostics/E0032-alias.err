@@ -28,10 +28,10 @@ error[E0032]: expected `Grid`, found `string`
 27 |     let board = Board(cells: "z")
    |                              ^^^
    |
-  ::: E0032-alias.sisu:5:16
+  ::: E0032-alias.sisu:5:12
    |
- 5 |     mut cells: Grid
-   |                ---- `cells` is declared as `Grid`
+ 5 |     cells: Grid
+   |            ---- `cells` is declared as `Grid`
 
 error[E0032]: expected `Grid`, found `string`
   --> E0032-alias.sisu:29:19

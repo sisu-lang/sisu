@@ -92,14 +92,12 @@ impl Walk {
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
-            | ExprKind::New { args, .. }
             | ExprKind::Struct { args, .. }
             | ExprKind::Variant { args, .. }
             | ExprKind::Math { operands: args, .. }
             | ExprKind::ArrayLit(args)
             | ExprKind::Interpolate { parts: args, .. } => self.all(args, open, calls),
-            ExprKind::Field { base: operand, .. }
-            | ExprKind::StructField { base: operand, .. }
+            ExprKind::StructField { base: operand, .. }
             | ExprKind::Wrap(operand)
             | ExprKind::ToAny(operand)
             | ExprKind::Convert { operand, .. }
@@ -110,7 +108,9 @@ impl Walk {
             | ExprKind::Bytes(operand)
             | ExprKind::Words(operand)
             | ExprKind::FromChars(operand)
-            | ExprKind::Unary { operand, .. } => self.walk(operand, open, calls),
+            | ExprKind::Unary { operand, .. }
+            | ExprKind::Move { operand } => self.walk(operand, open, calls),
+            ExprKind::Pop { place, .. } => self.place(place, open, calls),
             ExprKind::Binary {
                 op: BinaryOp::And | BinaryOp::Or,
                 lhs,
@@ -123,7 +123,6 @@ impl Walk {
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
-            | ExprKind::Is { lhs, rhs }
             | ExprKind::ArrayFill {
                 value: lhs,
                 len: rhs,
@@ -209,13 +208,54 @@ impl Walk {
             | ExprKind::Continue { .. }
             | ExprKind::Return(None) => Flow::ESCAPE,
             ExprKind::Block(block) => self.block(block, open, calls),
-            // The copy-ins, the call, then the store-backs.
-            ExprKind::MutCall { call, muts, back } => {
-                let reads = muts
-                    .iter()
-                    .flat_map(|m| m.keep.iter().map(|(_, object)| object).chain([&m.read]));
-                let flow = self.all(reads, open, calls);
-                let flow = flow.then(self.walk(call, open && !flow.recurses, calls));
+            // The arguments (with each `mut` setup in order), copy-ins, call, then store-backs.
+            ExprKind::MutCall {
+                call,
+                muts,
+                back,
+                apart: _,
+                safe,
+            } => {
+                let mut flow = Flow::PASS;
+                if let Some(safe) = safe {
+                    flow = flow.then(self.place(&safe.place, open, calls));
+                    flow = flow.then(self.block(&safe.lets, open && !flow.recurses, calls));
+                }
+                let call_args = if let ExprKind::Call { func, args, .. } = &call.kind {
+                    Some((Some(*func), args.as_slice()))
+                } else if let ExprKind::InterfaceCall { args, .. }
+                | ExprKind::DynCall { args, .. } = &call.kind
+                {
+                    Some((None, args.as_slice()))
+                } else {
+                    None
+                };
+                if let Some((func, args)) = call_args {
+                    let mut rest = muts.iter().peekable();
+                    for arg in args {
+                        if let Some(m) = rest
+                            .next_if(|m| matches!(arg.kind, ExprKind::Local(id) if id == m.temp))
+                        {
+                            for stmt in &m.setup {
+                                flow = flow.then(self.stmt(stmt, open && !flow.recurses, calls));
+                            }
+                        } else {
+                            flow = flow.then(self.walk(arg, open && !flow.recurses, calls));
+                        }
+                    }
+                    let reads = muts.iter().map(|m| &m.read);
+                    flow = flow.then(self.all(reads, open && !flow.recurses, calls));
+                    if func == Some(self.id) {
+                        if open && !flow.recurses {
+                            calls.push(call.span);
+                        }
+                        flow = flow.then(Flow::RECURSE);
+                    }
+                } else {
+                    let reads = muts.iter().map(|m| &m.read);
+                    flow = flow.then(self.all(reads, open && !flow.recurses, calls));
+                    flow = flow.then(self.walk(call, open && !flow.recurses, calls));
+                }
                 flow.then(self.block(back, open && !flow.recurses, calls))
             }
         }
@@ -238,27 +278,7 @@ impl Walk {
         let mut flow = Flow::PASS;
         for stmt in &block.stmts {
             let open = open && !flow.recurses;
-            flow = flow.then(match stmt {
-                tir::Stmt::Let { init: e, .. } | tir::Stmt::Expr(e) => self.walk(e, open, calls),
-                // The place's operands run before the value, as in MIR.
-                tir::Stmt::Assign { place, value }
-                | tir::Stmt::Append { place, value }
-                | tir::Stmt::Push { place, value, .. } => {
-                    let place = self.place(place, open, calls);
-                    place.then(self.walk(value, open && !place.recurses, calls))
-                }
-                // The `else` block runs on a failed test only; the statements after it run on
-                // the other path.
-                tir::Stmt::LetElse {
-                    scrutinee,
-                    else_block,
-                    ..
-                } => {
-                    let first = self.walk(scrutinee, open, calls);
-                    let other = self.block(else_block, open && !first.recurses, calls);
-                    first.then(other.or(Flow::PASS))
-                }
-            });
+            flow = flow.then(self.stmt(stmt, open, calls));
         }
         match &block.value {
             Some(value) => flow.then(self.walk(value, open && !flow.recurses, calls)),
@@ -266,11 +286,40 @@ impl Walk {
         }
     }
 
+    fn stmt(&self, stmt: &tir::Stmt, open: bool, calls: &mut Vec<Span>) -> Flow {
+        match stmt {
+            tir::Stmt::Let { init: e, .. } | tir::Stmt::Expr(e) => self.walk(e, open, calls),
+            // The place's operands run before the value, as in MIR.
+            tir::Stmt::Assign { place, value, .. }
+            | tir::Stmt::Append { place, value }
+            | tir::Stmt::Push { place, value, .. }
+            | tir::Stmt::Compound { place, value, .. } => {
+                let place = self.place(place, open, calls);
+                place.then(self.walk(value, open && !place.recurses, calls))
+            }
+            // The `else` block runs on a failed test only; the statements after it run on
+            // the other path.
+            tir::Stmt::LetElse {
+                scrutinee,
+                else_block,
+                ..
+            } => {
+                let first = self.walk(scrutinee, open, calls);
+                let other = self.block(else_block, open && !first.recurses, calls);
+                first.then(other.or(Flow::PASS))
+            }
+            tir::Stmt::ForArray { iterable, body, .. } => {
+                let first = self.walk(iterable, open, calls);
+                let body = self.block(body, open && !first.recurses, calls);
+                first.then(body.or(Flow::PASS))
+            }
+        }
+    }
+
     /// The place's operands, from its root outwards.
     fn place(&self, place: &tir::Place, open: bool, calls: &mut Vec<Span>) -> Flow {
         match place {
             tir::Place::Local(_) => Flow::PASS,
-            tir::Place::Field { base, .. } => self.walk(base, open, calls),
             tir::Place::Index { base, index } => {
                 let base = self.place(base, open, calls);
                 base.then(self.walk(index, open && !base.recurses, calls))

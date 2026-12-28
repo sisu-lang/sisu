@@ -7,43 +7,40 @@
 //! - slot 0 drops the data: `@sisu_rc.drop.<C>` for an object, `@sisu_any.drop.<T>` for a box,
 //!   which a release calls once the count is 0;
 //! - slots 1 and 2 show the value, as `print` and as `dbg` do: `(sink, data, quoted)`;
+//! - slot 3 copies a box (`@sisu_any.copy.<T>(old_box) -> new_box`), or is `null` for an object;
 //! - then one entry for each requirement of each interface of the layout of the `any` type
 //!   (`tir::AnyLayout`), in its order: `(data, owned arguments..., out pointers...)` returning the
-//!   result, with one out pointer for each `mut` parameter of the requirement;
+//!   result, with one out pointer for each `mut` parameter of the requirement after `self`;
 //! - then a pointer to the table of each interface of the layout after the first, so that
 //!   converting an `any J` to an `any I` that `J` inherits, or to `any Display`, loads the table
 //!   of `I` without knowing the type inside.
 //!
-//! An entry is glue for one concrete method. The `DynCall` that reaches it reads its receiver in
-//! place and owns every other argument, so the entry adapts to the method's own flags: it reads
-//! the value out of a box, retains the receiver when the method owns `self`, passes on each
-//! argument that the method owns, and releases each argument that the method only borrows, after
-//! the call, since the caller of a borrowing method keeps its arguments alive for the whole call
-//! (ADR 0029).
+//! An entry is glue for one concrete method. For a plain-`self` method, the entry reads the value
+//! out of a box and retains it when the method owns `self`. For a `mut self` method, the caller
+//! makes the box unique first (`@sisu_any.unique`). The entry moves the value out with no retain,
+//! passes a local out slot, and stores the updated value back into the box. Every other argument
+//! is owned by the caller. The entry passes on owned arguments and releases borrowed arguments
+//! after the call (ADR 0029).
 
 use inkwell::AddressSpace;
+use inkwell::IntPredicate;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, StructType};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, PointerValue,
 };
 
+use super::abi::RC_FAULT_RELEASE;
 use super::layout::HeapBlock;
-use super::rc::{Helper, Mode};
 use super::{Codegen, POSITIONED};
 use crate::tir::{FuncId, InterfaceId, Type, TypeArgs, TypeKind};
 
-/// Whether the data of an `any` value that holds a `ty` is the object itself. Any other value is
-/// in a box.
-fn is_object(ty: Type) -> bool {
-    matches!(ty.kind(), TypeKind::Class(..))
-}
-
 /// The slot of a table that holds the drop function.
 const DROP: u32 = 0;
-/// The slots that hold the helper that writes the value as `print` does, and as `dbg` does.
-const SHOW_PRINT: u32 = 1;
-const SHOW_DBG: u32 = 2;
+/// The slot that holds the helper that writes the value.
+const SHOW: u32 = 1;
+/// The slot that copies a boxed value.
+const COPY: u32 = 2;
 /// The slot of the first entry.
 const FIRST_ENTRY: u32 = 3;
 
@@ -63,12 +60,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             .struct_type(&[self.context.i64_type().into(), value], false)
     }
 
-    /// The value that `data`, the data of an `any` value that holds a `ty`, stands for: the
-    /// object itself, or the value that its box holds. The box keeps its reference.
+    /// The value that `data`, the data of an `any` value that holds a `ty`, stands for:
+    /// the value that its box holds. The box keeps its reference.
     fn data_value(&self, ty: Type, data: PointerValue<'ctx>) -> BasicValueEnum<'ctx> {
-        if is_object(ty) {
-            return data.into();
-        }
         let value = self
             .builder
             .build_struct_gep(self.value_box(ty), data, 1, "boxed")
@@ -92,12 +86,8 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// `@sisu_any.drop.<T>(box)`: the drop of a box that holds a `ty`, for slot 0 of a table:
     /// releases the value, and frees the box. It counts the drop depth when the value can recurse
-    /// (ADR 0038), because a chain can go through boxes alone. An object's drop is its class
-    /// helper.
+    /// (ADR 0038), because a chain can go through boxes alone.
     fn drop_glue(&self, ty: Type) -> FunctionValue<'ctx> {
-        if is_object(ty) {
-            return self.helper(Helper::Drop, ty);
-        }
         let name = format!("sisu_any.drop.{}", self.program.type_name(ty));
         if let Some(glue) = self.module.get_function(&name) {
             return glue;
@@ -119,6 +109,32 @@ impl<'ctx> Codegen<'ctx, '_> {
         let (size, align) = self.heap_size(&HeapBlock::Value(ty));
         self.emit_free(data, size, align);
         self.end_drop(exit);
+        glue
+    }
+
+    /// `@sisu_any.copy.<T>(box) -> box`: allocates a new box holding a retained copy of the value
+    /// inside `box`, for slot 3 of a table. Objects use `null` instead.
+    fn copy_glue(&self, ty: Type) -> FunctionValue<'ctx> {
+        let name = format!("sisu_any.copy.{}", self.program.type_name(ty));
+        if let Some(glue) = self.module.get_function(&name) {
+            return glue;
+        }
+        let ptr = self.context.ptr_type(AddressSpace::default());
+        let glue = self.module.add_function(
+            &name,
+            ptr.fn_type(&[ptr.into()], false),
+            Some(Linkage::Internal),
+        );
+        let entry = self.context.append_basic_block(glue, "entry");
+        self.builder.position_at_end(entry);
+        let data = glue
+            .get_nth_param(0)
+            .expect("a copy glue should take its box")
+            .into_pointer_value();
+        let value = self.data_value(ty, data);
+        self.retain(value, ty);
+        let copy = self.new_box(ty, value);
+        self.builder.build_return(Some(&copy)).expect(POSITIONED);
         glue
     }
 
@@ -233,8 +249,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             |function: FunctionValue<'ctx>| function.as_global_value().as_pointer_value();
         let mut slots: Vec<PointerValue<'ctx>> = vec![
             as_pointer(self.drop_glue(table.ty)),
-            as_pointer(self.show_glue(table.ty, Mode::Print)),
-            as_pointer(self.show_glue(table.ty, Mode::Dbg)),
+            as_pointer(self.show_glue(table.ty)),
+            as_pointer(self.copy_glue(table.ty)),
         ];
         for methods in &table.methods {
             for &method in methods {
@@ -257,13 +273,10 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
     }
 
-    /// `@sisu_any.show.<T>` or `@sisu_any.show.dbg.<T>(sink, data, quoted)`: the show helper of
+    /// `@sisu_any.show.<T>(sink, data, quoted)`: the show helper of
     /// the type `ty` for a table: `show_value` of the value that the data stands for.
-    fn show_glue(&self, ty: Type, mode: Mode) -> FunctionValue<'ctx> {
-        let name = match mode {
-            Mode::Print => format!("sisu_any.show.{}", self.program.type_name(ty)),
-            Mode::Dbg => format!("sisu_any.show.dbg.{}", self.program.type_name(ty)),
-        };
+    fn show_glue(&self, ty: Type) -> FunctionValue<'ctx> {
+        let name = format!("sisu_any.show.{}", self.program.type_name(ty));
         if let Some(glue) = self.module.get_function(&name) {
             return glue;
         }
@@ -275,8 +288,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let glue = self
             .module
             .add_function(&name, fn_type, Some(Linkage::Internal));
-        // An object's text ends at the object, so only a box can be a link of a chain.
-        let body = if !is_object(ty) && self.grows_stack(ty) {
+        let body = if self.grows_stack(ty) {
             self.on_stack_with_room(glue)
         } else {
             glue
@@ -289,12 +301,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         let value = self.data_value(ty, data.into_pointer_value());
         let sink = sink.into_pointer_value();
-        if is_object(ty) {
-            // An object's text does not depend on `quoted`.
-            self.show_value(sink, ty, value, false, mode);
-            self.builder.build_return(None).expect(POSITIONED);
-            return glue;
-        }
         let quoted = body
             .get_nth_param(2)
             .expect("a show glue should have its `quoted`")
@@ -308,7 +314,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.branch_on(quoted, marked, plain);
         for (block, flag) in [(plain, false), (marked, true)] {
             self.builder.position_at_end(block);
-            self.show_value(sink, ty, value, flag, mode);
+            self.show_value(sink, ty, value, flag);
             self.branch_to(done);
         }
         self.builder.position_at_end(done);
@@ -340,9 +346,11 @@ impl<'ctx> Codegen<'ctx, '_> {
         let mut params: Vec<BasicMetadataTypeEnum<'ctx>> = std::iter::once(ptr.into())
             .chain(others.iter().flat_map(|&ty| self.param_types(ty)))
             .collect();
-        // The out pointers follow the receiver and the value parameters.
+        // The out pointers follow the receiver and the value parameters; slot 0 is mutated inside
+        // the unique box by this glue rather than passed by the caller.
+        let rest_muts = &function.muts[1..];
         let values = params.len();
-        params.extend(self.out_param_types(&function.muts));
+        params.extend(self.out_param_types(rest_muts));
         let fn_type = self.function_type(Some(function.ret), params);
         let glue = self
             .module
@@ -354,12 +362,24 @@ impl<'ctx> Codegen<'ctx, '_> {
             .get_first_param()
             .expect("an entry glue should have its receiver")
             .into_pointer_value();
-        // The receiver is the object, or the value in the box. A method that owns `self` gets a
-        // reference of its own, as the caller of a borrowing method keeps its.
-        let receiver = self.data_value(ty, data);
-        if !function.borrowed[0] {
-            self.retain(receiver, ty);
-        }
+        let (receiver, boxed_ptr) = if function.muts[0] {
+            // The caller made the box unique, so move the value out with no retain.
+            // Pass the box field directly as the method's first out pointer.
+            let boxed_ptr = self
+                .builder
+                .build_struct_gep(self.value_box(ty), data, 1, "boxed")
+                .expect("a box should hold its value after its count");
+            let receiver = self.load_place(ty, boxed_ptr, "value", None);
+            (receiver, Some(boxed_ptr))
+        } else {
+            // The receiver is the object, or the value in the box. A method that owns `self` gets
+            // a reference of its own, as the caller of a borrowing method keeps its.
+            let receiver = self.data_value(ty, data);
+            if !function.borrowed[0] {
+                self.retain(receiver, ty);
+            }
+            (receiver, None)
+        };
         let mut args = vec![receiver];
         args.extend(self.joined_params(glue, 1, &others));
         let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = (std::iter::once(ty))
@@ -367,15 +387,20 @@ impl<'ctx> Codegen<'ctx, '_> {
             .zip(&args)
             .flat_map(|(ty, &arg)| self.split(ty, arg))
             .collect();
+        if let Some(boxed_ptr) = boxed_ptr {
+            call_args.push(boxed_ptr.into());
+        }
         // The out pointers of the entry go on to the method, in the order they came.
         call_args.extend(
-            (Self::out_pointers(glue, values, &function.muts)
+            (Self::out_pointers(glue, values, rest_muts)
                 .into_iter()
                 .flatten())
             .map(BasicMetadataValueEnum::from),
         );
         let result = self.call_value(method, &call_args);
         // An argument that the method borrows is the entry's to release, after the call.
+        // Move-only arguments are never released here: read params are not retained by the caller,
+        // and `move` params are owned and released by the callee.
         for (i, local) in function.locals[..function.params]
             .iter()
             .enumerate()
@@ -385,6 +410,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                 && local
                     .ty
                     .is_counted(&self.program.enums, &self.program.structs)
+                && !local.ty.is_move_only(
+                    |id| self.program.structs[id.0].move_only,
+                    |id| self.program.enums[id.0].move_only,
+                )
             {
                 self.release(args[i], local.ty);
             }
@@ -417,7 +446,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("a `to_string` glue should have its receiver");
         let sink = self.buffer_sink();
         let value = self.data_value(ty, data.into_pointer_value());
-        self.show_value(sink, ty, value, false, Mode::Print);
+        self.show_value(sink, ty, value, false);
         let text = self.finish_buffer_sink(sink);
         self.builder.build_return(Some(&text)).expect(POSITIONED);
         glue
@@ -434,7 +463,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         target: Type,
     ) -> BasicValueEnum<'ctx> {
         let (data, table): (BasicValueEnum<'ctx>, BasicValueEnum<'ctx>) = match source.kind() {
-            TypeKind::Class(..) => (value, self.table_global(source, target).into()),
             TypeKind::Any(..) => {
                 let TypeKind::Any(interface, args) = target.kind() else {
                     unreachable!("a conversion to `any` should have an `any` target");
@@ -486,45 +514,56 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.load_pointer(address)
     }
 
-    /// The data pointer of an `any` value or its optional: what `is` compares.
-    pub(super) fn any_data(&self, value: BasicValueEnum<'ctx>) -> PointerValue<'ctx> {
-        self.any_parts(value).0
-    }
-
-    /// `DynCall`: the requirement `method` of `interface`, with the arguments `iargs` after
-    /// `Self`, called on `receiver`, an `any` value of type `any`, with the owned `args`, each
-    /// with its type. `muts` has one flag for the receiver and then one for each of `args`: the
-    /// call passes an out slot for each flagged one, and leaves the slots for the `out`s that
-    /// follow it.
+    /// `DynCall`: calls `method` of `interface`, with `iargs` after `Self`, on `receiver` (type
+    /// `any`). `args` holds the arguments after `receiver`, each with its type. `modes` has one
+    /// entry for the receiver and then one for each of `args`. A `Mut` receiver makes its box
+    /// unique before the call and puts the updated `any` value in `last_outs[0]`. Each `Mut`
+    /// argument gets an out slot.
     pub(super) fn dyn_call(
         &self,
         any: Type,
         (interface, iargs, method): (InterfaceId, TypeArgs, u32),
         receiver: BasicValueEnum<'ctx>,
-        (args, muts): (&[(BasicValueEnum<'ctx>, Type)], &[bool]),
+        (args, modes): (&[(BasicValueEnum<'ctx>, Type)], &[crate::tir::DynArgMode]),
         ret: Option<Type>,
     ) -> Option<BasicValueEnum<'ctx>> {
+        let muts: Vec<bool> = modes
+            .iter()
+            .map(|&mode| mode == crate::tir::DynArgMode::Mut)
+            .collect();
         let at = self
             .any_layout(any)
             .iter()
             .position(|&entry| entry == (interface, iargs))
             .expect("the interface of a call through a table should be in its layout");
         let slot = FIRST_ENTRY + self.entries_before(any, at) + method;
+        let receiver = if muts.first() == Some(&true) {
+            self.unique_any(receiver)
+        } else {
+            receiver
+        };
         let (data, table) = self.any_parts(receiver);
         let entry = self.table_slot(any, table, slot);
+        let rest_muts = muts
+            .get(1..)
+            .expect("a call through a table should flag its receiver");
         let mut params: Vec<BasicMetadataTypeEnum<'ctx>> =
             vec![self.context.ptr_type(AddressSpace::default()).into()];
         params.extend(args.iter().flat_map(|&(_, ty)| self.param_types(ty)));
-        params.extend(self.out_param_types(muts));
+        params.extend(self.out_param_types(rest_muts));
         let fn_type = self.function_type(ret, params);
         let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![data.into()];
         call_args.extend(args.iter().flat_map(|&(arg, ty)| self.split(ty, arg)));
         if muts.contains(&true) {
-            let slots = self.push_out_slots(
-                muts,
-                |i| if i == 0 { any } else { args[i - 1].1 },
-                &mut call_args,
-            );
+            let mut slots = Vec::with_capacity(muts.len());
+            slots.push(if muts[0] {
+                let self_slot = self.entry_alloca(self.any_type().into(), "out");
+                self.store(self_slot, receiver);
+                Some(self_slot)
+            } else {
+                None
+            });
+            slots.extend(self.push_out_slots(rest_muts, |i| args[i].1, &mut call_args));
             *self.last_outs.borrow_mut() = slots;
         }
         let result_slot = ret.and_then(|ret| self.result_slot(ret));
@@ -554,14 +593,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         any: Type,
         value: BasicValueEnum<'ctx>,
         quoted: bool,
-        mode: Mode,
     ) {
         let (data, table) = self.any_parts(value);
-        let slot = match mode {
-            Mode::Print => SHOW_PRINT,
-            Mode::Dbg => SHOW_DBG,
-        };
-        let helper = self.table_slot(any, table, slot);
+        let helper = self.table_slot(any, table, SHOW);
         let ptr = self.context.ptr_type(AddressSpace::default());
         let fn_type = self.context.void_type().fn_type(
             &[ptr.into(), ptr.into(), self.context.bool_type().into()],
@@ -582,6 +616,96 @@ impl<'ctx> Codegen<'ctx, '_> {
     pub(super) fn retain_any(&self, value: BasicValueEnum<'ctx>) {
         let (data, _) = self.any_parts(value);
         self.call(self.rc_retain, &[data.into()]);
+    }
+
+    /// Returns `value` with a unique box when it holds a boxed value, or unchanged when its box
+    /// count is 1 or it holds an object.
+    fn unique_any(&self, value: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
+        self.builder
+            .build_call(self.any_unique(), &[value.into()], "unique")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`sisu_any.unique` should return an `any` value")
+    }
+
+    /// `@sisu_any.unique(any) -> any`: keeps the branches out of line at `mut self` call sites.
+    fn any_unique(&self) -> FunctionValue<'ctx> {
+        const NAME: &str = "sisu_any.unique";
+        if let Some(function) = self.module.get_function(NAME) {
+            return function;
+        }
+        let any_ty = self.any_type();
+        let function = self.module.add_function(
+            NAME,
+            any_ty.fn_type(&[any_ty.into()], false),
+            Some(Linkage::Internal),
+        );
+        // Keeps the sharing branch out of callers so a chain of `mut self` calls stays linear
+        // in LLVM (#633).
+        self.mark_noinline(function);
+        let current = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(function, "entry");
+        let shared = self.context.append_basic_block(function, "shared");
+        let done = self.context.append_basic_block(function, "done");
+        self.builder.position_at_end(entry);
+        let value = function
+            .get_nth_param(0)
+            .expect("`sisu_any.unique` should take the `any` value");
+        let (data, table) = self.any_parts(value);
+        let count = self.load_count(data, "count");
+        self.check_loaded_count(count, RC_FAULT_RELEASE);
+        let unique = self.int_compare(
+            IntPredicate::EQ,
+            count,
+            self.context.i64_type().const_int(1, false),
+        );
+        self.branch_on(unique, done, shared);
+        self.builder.position_at_end(shared);
+        let ptr = self.context.ptr_type(AddressSpace::default());
+        let header = self
+            .context
+            .struct_type(&vec![ptr.into(); FIRST_ENTRY as usize], false);
+        let copy_slot = self
+            .builder
+            .build_struct_gep(header, table, COPY, "copy_slot")
+            .expect("a table should hold its copy function at slot 3");
+        let copy_fn = self.load_pointer(copy_slot);
+        let new_data = self
+            .builder
+            .build_indirect_call(
+                ptr.fn_type(&[ptr.into()], false),
+                copy_fn,
+                &[data.into()],
+                "new_data",
+            )
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("a copy glue should return the new box pointer");
+        // The count is at least 2 here, so decrementing balances counts without dropping the box.
+        let minus_one = self
+            .context
+            .i64_type()
+            .const_int((-1_i64).cast_unsigned(), false);
+        self.add_to_count(data, minus_one);
+        let pair = any_ty.get_undef();
+        let pair = self
+            .builder
+            .build_insert_value(pair, new_data, 0, "data")
+            .expect(POSITIONED);
+        let pair = self
+            .builder
+            .build_insert_value(pair, table, 1, "any")
+            .expect(POSITIONED)
+            .as_basic_value_enum();
+        self.builder.build_return(Some(&pair)).expect(POSITIONED);
+        self.builder.position_at_end(done);
+        self.builder.build_return(Some(&value)).expect(POSITIONED);
+        if let Some(block) = current {
+            self.builder.position_at_end(block);
+        }
+        function
     }
 
     /// Subtracts 1 from the count of the data of the `any` value `value`, and at 0 runs the drop

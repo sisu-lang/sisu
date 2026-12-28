@@ -46,7 +46,7 @@ interface Right: Base {}
 interface Both: Left, Right {}
 
 // The body holds a `name`, which meets `Named`, and the blocks below hold two more.
-class Circle: Shape, Same, Ord2, Keep, Both {
+struct Circle: Shape, Same, Ord2, Keep, Both {
     tag: string
     r: f64
 
@@ -87,7 +87,7 @@ extend Circle: Code {
     }
 }
 
-class Square {
+struct Square {
     tag: string
     side: f64
 }
@@ -112,12 +112,12 @@ extend Square: Same {
     }
 }
 
-class Sorted<T: Same> {
+struct Sorted<T: Same> {
     items: [T]
 }
 
 // The parameter `T` has no bound. The bound of the method is `U`'s, and `T` stays without one.
-class Tray<T> {
+struct Tray<T> {
     item: T
 
     fn fit<U: Shape>(self, x: U) -> f64 {

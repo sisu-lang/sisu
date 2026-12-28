@@ -7,7 +7,7 @@ enum E {
     B
 }
 struct In { n: i64 }
-class Tag {
+struct Tag {
     id: i64
 }
 extend Tag: Eq {

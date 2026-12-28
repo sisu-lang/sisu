@@ -5,10 +5,10 @@
 interface Named {
     fn name(self) -> string
 }
-class Node {
-    mut v: i64
+struct Node {
+    v: i64
     w: i64
-    mut xs: [i64]
+    xs: [i64]
     ys: [i64]
     fn get(self) -> i64 { self.v }
 }
@@ -17,33 +17,32 @@ enum E {
     fn tag(self) -> i64 { 1 }
 }
 type M<T> = T?
-class Box {
-    mut o: Node?
+struct Box {
+    o: Node?
     inner: Node
 }
-class Cat: Named {
+struct Cat: Named {
     fn name(self) -> string { "cat" }
 }
-class G {
+struct G {
     fn pick<T>(self, a: T) -> T { a }
 }
 extend Node {
     fn ext(self) -> i64 { 1 }
 }
-class W<T> {
+struct W<T> {
     v: i64
 }
 extend<T: Named> W<T> {
     fn only(self) -> i64 { 1 }
 }
-class H {
-    mut o: Node?
+struct H {
+    o: Node?
 }
 fn mk() -> Node? { None }
 fn id<T>(v: T) -> T { v }
 extend H {
     fn rd(self) { print(self.o.get(1)) }
-    fn wr(self) { self.o.w = 1 }
 }
 
 fn m_wrong_args(c: Node?) {
@@ -56,18 +55,6 @@ fn d_ahead_args(c: Node?) {
 
 fn w_wrong_type(c: Node?) {
     c.v = "a"
-}
-
-fn w_immutable(c: Node?) {
-    c.w = 2
-}
-
-fn w_immutable_op(c: Node?) {
-    c.w += 2
-}
-
-fn w_elem_immutable(c: Node?) {
-    c.ys[0] = 1
 }
 
 fn g_less(x: i64?) {
@@ -96,10 +83,6 @@ fn pos_assign_value_error(c: Node?) {
 
 fn pos_compound_wrongtype(c: Node?) {
     c.v += "a"
-}
-
-fn pos_elem_compound_immutable(c: Node?) {
-    c.ys[0] += 1
 }
 
 fn pos_elem_wrongtype(c: Node?) {
@@ -222,10 +205,6 @@ fn recv_none() {
     print(None.q)
 }
 
-fn w_safe_assign_immutable(c: Node?) {
-    c?.w = 1
-}
-
 fn get_failed_interp() {
     print("{nope}".get(..) ?? "")
 }
@@ -234,9 +213,6 @@ fn main() {
     m_wrong_args(None)
     d_ahead_args(None)
     w_wrong_type(None)
-    w_immutable(None)
-    w_immutable_op(None)
-    w_elem_immutable(None)
     g_less(None)
     g_string_get_int(None)
     g_string_get_nobounds(None)
@@ -244,7 +220,6 @@ fn main() {
     mem_label(None)
     pos_assign_value_error(None)
     pos_compound_wrongtype(None)
-    pos_elem_compound_immutable(None)
     pos_elem_wrongtype(None)
     mem_ext_args(None)
     mem_conform_args(None)
@@ -266,7 +241,6 @@ fn main() {
     get_nested_array(None)
     get_nested_string(None)
     H(o: None).rd()
-    H(o: None).wr()
     m_ok(None)
     w_mut_ok(None)
     i_ok_indexed(None)
@@ -277,6 +251,5 @@ fn main() {
     d_deep_missing(None)
     recv_unknown_type(None)
     recv_none()
-    w_safe_assign_immutable(None)
     get_failed_interp()
 }

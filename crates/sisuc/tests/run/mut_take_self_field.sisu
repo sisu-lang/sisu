@@ -1,0 +1,26 @@
+fn iterations() -> i64 { 1000 }
+
+// o2-calls: main B.set 1
+struct B {
+    xs: [i64]
+    fn set(mut self, i: i64, depth: i64) {
+        if depth > 0 {
+            self.set(i, depth - 1)
+        }
+        self.xs[0] = i
+    }
+}
+
+struct S { b: B }
+
+fn main() {
+    let mut s = S(b: B(xs: [0; 100]))
+    for i in 0..iterations() {
+        s.b.set(i, i % 2 + 1)
+    }
+    print(s.b.xs[0]) // 999
+}
+
+// GIVEN `struct B { xs: [i64] }` with `fn set(mut self, i: i64, depth: i64)` in `s.b` of `struct S { b: B }`
+// WHEN the allocation count of k = 1000 and k = 0 calls to `s.b.set` is compared
+// THEN the difference is 0: the receiver field is taken with no copy

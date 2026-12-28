@@ -7,13 +7,13 @@ interface Source {
     fn next(self) -> Item?
 }
 
-class Node {
+struct Node {
     id: i64
 }
 
-class Nodes: Source {
+struct Nodes: Source {
     type Item = Node
-    mut n: i64
+    n: i64
 
     fn next(self) -> Item? {
         None

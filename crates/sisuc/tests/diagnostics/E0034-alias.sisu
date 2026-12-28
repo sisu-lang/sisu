@@ -1,6 +1,6 @@
 type Grid = [[char?]]
 
-class Grid {
+struct Grid {
     cells: i64
 }
 

@@ -3,8 +3,8 @@
 // objects. The written `eq` of their class follows `left`, so `==` on those chains needs a frame
 // per object, which overflows that stack, so an `==` that compared a later field first would
 // crash. `Node` has one field before its last, and `Tri` has two.
-class C: Eq {
-    mut left: C?
+struct C: Eq {
+    left: C?
     right: C?
     fn eq(self, other: Self) -> bool {
         self.left == other.left && self.right == other.right

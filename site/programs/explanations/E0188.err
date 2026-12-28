@@ -1,0 +1,10 @@
+error[E0188]: `c` is in use here, and this also reaches it
+  --> E0188.sisu:12:12
+   |
+12 |     two(c, mut c)
+   |         -  ^^^^^ this reaches `c`
+   |         |
+   |         the call reads `c` for its whole run
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0188

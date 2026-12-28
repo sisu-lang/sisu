@@ -1,4 +1,4 @@
-class Box<T> {
+struct Box<T> {
     value: T
     fn get(self, other: T) -> T { other }
 }

@@ -1,8 +1,8 @@
 // A loop makes the arrays it writes unique before it starts (ADR 0021). Each row keeps the other
 // holder of the array live past the loop and prints it, so a hoist that skipped a needed copy
 // changes the output.
-class K {
-    mut xs: [i64]
+struct K {
+    xs: [i64]
 }
 
 // `b` shares `a` when the loop starts, so the hoist copies it.
@@ -47,7 +47,7 @@ fn dead_write(a: [i64]) -> i64 {
 
 // The loop stores `a` in `keep.xs`, then writes `a`: `keep.xs` keeps the values it had.
 fn escape() {
-    let keep = K(xs: [0])
+    let mut keep = K(xs: [0])
     let mut a = [1, 2, 3]
     for j in 0..3 {
         keep.xs = a

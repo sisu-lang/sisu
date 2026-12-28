@@ -2,7 +2,7 @@ interface Nm {
     fn nm(self) -> string
 }
 
-class Lone {
+struct Lone {
     n: i64
 }
 

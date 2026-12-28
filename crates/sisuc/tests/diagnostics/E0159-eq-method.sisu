@@ -1,10 +1,13 @@
-class Node {
-    value: i64
+// GIVEN an equality or order operation on a type without `Eq`
+// WHEN `sisu check` runs on it
+// THEN it reports `E0159`
+struct Node {
+    d: any Display
 
-    fn eq(self, other: Self) -> bool { self.value == other.value }
+    fn eq(self, other: Self) -> bool { true }
 }
 
 fn main() {
-    let a = Node(value: 1)
-    print(a == Node(value: 1))
+    let a = Node(d: 1)
+    print(a == Node(d: 1))
 }

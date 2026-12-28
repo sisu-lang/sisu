@@ -133,10 +133,11 @@ Sisu leaves out lifetimes and a borrow checker, inheritance and macros; the
 ## A taste of Sisu
 
 A `User?` is either a user or `None`. `?.` reads through it, and `??` gives a
-fallback. Reference counting frees an object when its last reference goes away.
+fallback. Reference counting frees recursive values when their last reference
+goes away.
 
 ```rust
-class User {
+struct User {
     name: string
     manager: User?
 }
@@ -151,9 +152,8 @@ fn main() {
 ```
 
 Arrays are values. Assigning one shares it until one side is written, so
-writing a copy never changes the original; class objects inside an array stay
-shared, as objects always are. `mut` marks everything that can change, and
-comparisons chain as in mathematics.
+writing a copy never changes the original. `mut` marks everything that can
+change, and comparisons chain as in mathematics.
 
 ```rust
 fn main() {
@@ -199,7 +199,7 @@ The checker reports independent errors in one run. Each diagnostic has a stable
 code, points at the code, and offers a fix when it can:
 
 ```rust
-class Counter {
+struct Counter {
     count: i64
 }
 
@@ -232,7 +232,7 @@ error[E0052]: cannot find function `Countre`
 8 |     let c = Countre(count: total)
   |             ^^^^^^^
   |
-help: a class with a similar name exists: `Counter`
+help: a struct with a similar name exists: `Counter`
   |
 8 -     let c = Countre(count: total)
 8 +     let c = Counter(count: total)
@@ -250,7 +250,7 @@ file goes to the program, and `sisu` exits with the program's exit code.
 $ sisu run wc.sisu words.txt
 $ sisu run -e 'fn main() { let x = 2; print(x * 21) }'
 42
-$ sisu run -e 'class P { x: i64; y: i64 } fn main() { let p = P(x: 1, y: 2); print(p.x + p.y) }'
+$ sisu run -e 'struct P { x: i64; y: i64 } fn main() { let p = P(x: 1, y: 2); print(p.x + p.y) }'
 3
 ```
 
@@ -266,11 +266,11 @@ macOS.
 Today it compiles:
 
 - functions, and the types `i64`, `f64`, `u8`, `bool` and `char`
-- classes and structs with methods, optionals, and enums with payloads and methods
-- generic functions, classes, structs and enums, and interfaces: bounds such as
+- structs with methods, move-only structs (`NoCopy`, `move`), optionals, and enums with payloads and methods
+- generic functions, structs and enums, and interfaces: bounds such as
   `T: Shape & Named`, conformance in a declaration or an `extend` block, and
   associated types; `Display`, `Eq` and `Ord` give `print`, `==` and `<`
-- interface values, such as `[any Shape]` that holds a class and an enum, and
+- interface values, such as `[any Shape]` that holds a struct and an enum, and
   type aliases such as `type Grid = [[char?]]`
 - `match` with nested, alternative, guarded and range patterns
 - arrays, and strings with `+`, `+=`, `chars()` and interpolation, with width

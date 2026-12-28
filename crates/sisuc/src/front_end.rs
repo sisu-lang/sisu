@@ -929,7 +929,7 @@ mod tests {
     /// `[any Shape]` is `total<any Shape>`, with no `id<any Display>` and no `total<Circle>`.
     #[test]
     fn an_any_context_should_not_make_an_instance_of_its_own() {
-        let src = "interface Shape {\n    fn area(self) -> f64\n}\nclass Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nfn id<T>(x: T) -> T { x }\nfn total<T: Shape>(xs: [T]) -> f64 {\n    let mut sum = 0.0\n    for x in xs { sum += x.area() }\n    sum\n}\nfn main() {\n    let d: any Display = id(5)\n    let xs: [any Shape] = [Circle(r: 1.0)]\n    print(d)\n    print(total(xs))\n}";
+        let src = "interface Shape {\n    fn area(self) -> f64\n}\nstruct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nfn id<T>(x: T) -> T { x }\nfn total<T: Shape>(xs: [T]) -> f64 {\n    let mut sum = 0.0\n    for x in xs { sum += x.area() }\n    sum\n}\nfn main() {\n    let d: any Display = id(5)\n    let xs: [any Shape] = [Circle(r: 1.0)]\n    print(d)\n    print(total(xs))\n}";
         let names: Vec<String> = front_end(src)
             .0
             .expect("the program should check")
@@ -1094,24 +1094,6 @@ mod tests {
     #[test]
     fn a_safe_fix_should_be_unsafe_when_it_deletes_a_comment_or_a_lexer_error() {
         for (src, code, safe) in [
-            ("class C {\n    fn f(mut self) {}\n}\n", Code::MutSelf, true),
-            // The parser's fix stops at the comment, so it deletes no comment and stays safe.
-            (
-                "class C {\n    fn f(mut // c\n        self) {}\n}\n",
-                Code::MutSelf,
-                true,
-            ),
-            // The checker's fix of an extension method stops at the comment too.
-            (
-                "class C {}\n\nextend C {\n    fn f(mut // c\n        self) {}\n}\n",
-                Code::MutSelf,
-                true,
-            ),
-            (
-                "class C {\n    fn f(mut $ self) {}\n}\n",
-                Code::MutSelf,
-                false,
-            ),
             (
                 "fn main() {\n    let mut // c\n        n = 0\n    print(n)\n}\n",
                 Code::NeverReassigned,
@@ -1155,21 +1137,8 @@ mod tests {
     /// A syntax fix that reveals a new or extra syntax diagnostic becomes unsafe and leaves no
     /// safe-fix breach.
     #[test]
-    #[expect(clippy::too_many_lines, reason = "one row of the table for each case")]
     fn sound_fixes_should_demote_a_syntax_fix_that_reveals_another_syntax_diagnostic() {
         for (name, src, code, kept) in [
-            (
-                "enum class before skipped character",
-                "enum class $ Tray { A }\nfn main() {}",
-                Code::MatchIdiom,
-                "$",
-            ),
-            (
-                "mut self before skipped character",
-                "class C {\n    fn f(mut $ self) {}\n}\nfn main() {}",
-                Code::MutSelf,
-                "$",
-            ),
             (
                 "struct let field before skipped character",
                 "struct S {\n    let $ x: i64\n}\nfn main() {}",
@@ -1180,12 +1149,6 @@ mod tests {
                 "unnamed loop label before skipped character",
                 "fn main() {\n    _: $ loop { break }\n}",
                 Code::LabelNotOnLoop,
-                "$",
-            ),
-            (
-                "enum class before a second skipped character",
-                "fn f() { $ }\nenum class $ Tray { A }\nfn main() {}",
-                Code::MatchIdiom,
                 "$",
             ),
         ] {
@@ -1235,21 +1198,6 @@ mod tests {
                 "struct mut field before already-reported skipped character, unchanged",
                 "struct S {\n    mut $ x: i64\n}\nfn main() {}",
                 Some((Code::StructFieldMut, true, "$")),
-            ),
-            (
-                "enum class without skipped character, unchanged",
-                "enum class Tray { A }\nfn main() {}",
-                Some((Code::MatchIdiom, true, "enum Tray")),
-            ),
-            (
-                "enum class with comment before name, unchanged",
-                "enum class // c\nTray { A }\nfn main() {}",
-                Some((Code::MatchIdiom, true, "// c")),
-            ),
-            (
-                "enum class with trailing semicolon, unchanged",
-                "enum class Tray { A; }\nfn main() {}",
-                Some((Code::MatchIdiom, true, ";")),
             ),
             (
                 "mut on underscore after skipped character reports skipped character, unchanged",
@@ -1938,13 +1886,6 @@ mod tests {
         )
     }
 
-    /// The program with an `extend` method `fn bump({params}) {{ self.n = 1 }}`.
-    fn in_extend(params: &str) -> String {
-        format!(
-            "class C {{\n    mut n: i64\n}}\n\nextend C {{\n    fn bump({params}) {{\n        self.n = 1\n    }}\n}}\n\nfn main() {{\n    let c = C(n: 0)\n    c.bump()\n    print(c.n)\n}}\n"
-        )
-    }
-
     /// `body` as the body of `main`, after the enum `E` with the variants `P(i64)` and
     /// `Q(i64, i64)` and the binding `let mut y = 1`.
     fn in_variants(body: &str) -> String {
@@ -2042,26 +1983,6 @@ mod tests {
                 in_main("    outer:// c\n    loop {\n        break\n    }"),
                 Code::UnusedLabel,
                 in_main("    // c\n    loop {\n        break\n    }"),
-                true,
-            ),
-            // E0018 of an extension method: the receiver on the next line, touching, and with a
-            // second parameter.
-            (
-                in_extend("mut // c\n        self"),
-                Code::MutSelf,
-                in_extend("// c\n        self"),
-                true,
-            ),
-            (
-                in_extend("mut// c\n        self"),
-                Code::MutSelf,
-                in_extend("// c\n        self"),
-                true,
-            ),
-            (
-                in_extend("mut // c\n        self, k: i64"),
-                Code::MutSelf,
-                in_extend("// c\n        self, k: i64"),
                 true,
             ),
             // E0055 of a label stays unsafe. The removal stops at a comment after the label, after
@@ -2320,18 +2241,6 @@ mod tests {
                 in_main("    // before\n    outer:\n    loop { // after\n        break\n    }"),
                 Code::UnusedLabel,
                 in_main("    // before\n    loop { // after\n        break\n    }"),
-                true,
-            ),
-            (
-                in_extend("mut\n        self"),
-                Code::MutSelf,
-                in_extend("self"),
-                true,
-            ),
-            (
-                in_extend("mut self"),
-                Code::MutSelf,
-                in_extend("self"),
                 true,
             ),
             // E0055: the removal of a label reaches the value, whatever the white space is between.
@@ -2596,7 +2505,7 @@ fn main() {
                 vec![(Expected, (2, 9))],
             ),
             (
-                "class A {\n    fn m(self) {\n        print(\"{1:+}\")\n    }\n    let n = 1\n}\nfn main() {}\n",
+                "struct A {\n    fn m(self) {\n        print(\"{1:+}\")\n    }\n    let n = 1\n}\nfn main() {}\n",
                 vec![(UnsupportedFormatSpec, (3, 18)), (FieldLet, (5, 5))],
             ),
         ] {
@@ -2630,29 +2539,14 @@ fn main() {
     }
 
     #[test]
-    fn broken_class_poisons_its_uses() {
-        // `t` has the broken type, so its method call has a poisoned receiver. That path checks
-        // the call's arguments with `stray`, so `other`, a real mistake, is still reported.
-        let src = "class Tree {\n    value i64\n    fn m(self, x: i64) {}\n}\nfn main() {\n    let t: Tree = Tree(value: nope)\n    t.m(other)\n}\n";
-        assert_eq!(
-            codes(src),
-            [
-                (Code::Expected, (2, 11)),
-                (Code::BindingNotFound, (6, 31)),
-                (Code::BindingNotFound, (7, 9))
-            ]
-        );
-    }
-
-    #[test]
-    fn field_list_error_skips_methods() {
-        let src = "class Tree {\n    value i64\n    fn m(self) {\n        let b: bool = 1\n    }\n}\nfn main() {}\n";
+    fn field_list_error_should_skip_methods() {
+        let src = "struct Tree {\n    value i64\n    fn m(self) {\n        let b: bool = 1\n    }\n}\nfn main() {}\n";
         assert_eq!(codes(src), [(Code::Expected, (2, 11))]);
     }
 
     #[test]
-    fn broken_method_only_breaks_itself() {
-        let src = "class Counter {\n    n: i64\n    fn broken(self, x: i64) {\n        let = 1\n    }\n    fn typed(self, x: i64) {\n        let b: bool = x\n    }\n}\nfn main() {\n    let c = Counter(n: 0)\n    c.broken(nope)\n    c.typed(1)\n}\n";
+    fn broken_method_should_break_only_itself() {
+        let src = "struct Counter {\n    n: i64\n    fn broken(self, x: i64) {\n        let = 1\n    }\n    fn typed(self, x: i64) {\n        let b: bool = x\n    }\n}\nfn main() {\n    let c = Counter(n: 0)\n    c.broken(nope)\n    c.typed(1)\n}\n";
         assert_eq!(
             codes(src),
             [
@@ -2664,22 +2558,8 @@ fn main() {
     }
 
     #[test]
-    fn error_before_method_name_breaks_the_class() {
-        // `x: true` is a mismatch only if the class is intact.
-        let src = "class P {\n    x: i64\n    fn (self) {}\n}\nfn main() {\n    let p: P = P(x: true)\n    print(p.x)\n}\n";
-        assert_eq!(codes(src), [(Code::Expected, (3, 8))]);
-    }
-
-    #[test]
-    fn lexer_error_between_members_breaks_the_class() {
-        // `n: true` is a mismatch only if the class is intact.
-        let src = "class C {\n    n: i64\n    $\n}\nfn main() {\n    let c = C(n: true)\n}\n";
-        assert_eq!(codes(src), [(Code::UnexpectedCharacter, (3, 5))]);
-    }
-
-    #[test]
-    fn method_without_self_breaks_only_itself() {
-        let src = "class C {\n    n: i64\n    fn m() {}\n    fn k(self) {\n        let b: bool = 1\n    }\n}\nfn main() {\n    let c = C(n: 1)\n    c.m()\n}\n";
+    fn method_without_self_should_break_only_itself() {
+        let src = "struct C {\n    n: i64\n    fn m() {}\n    fn k(self) {\n        let b: bool = 1\n    }\n}\nfn main() {\n    let c = C(n: 1)\n    c.m()\n}\n";
         assert_eq!(
             codes(src),
             [(Code::MethodNeedsSelf, (3, 8)), (Code::Mismatch, (5, 23))]
@@ -2687,14 +2567,7 @@ fn main() {
     }
 
     #[test]
-    fn broken_class_reports_its_earliest_error() {
-        // Two broken methods come before the field list error, which breaks the class.
-        let src = "class C {\n    n: i64\n    fn a(self) {\n        let = 1\n    }\n    fn b(self) {\n        let = 2\n    }\n    x i64\n}\nfn main() {}\n";
-        assert_eq!(codes(src), [(Code::Expected, (4, 13))]);
-    }
-
-    #[test]
-    fn skipped_text_before_a_cut_lies_in_the_item() {
+    fn skipped_text_before_a_cut_should_lie_in_the_item() {
         // `Eof` cuts the item off after `->`; the `$` is still its own.
         assert_eq!(codes("fn main() -> $"), [(Code::Expected, (1, 13))]);
         assert_eq!(codes("def total(xs): $"), [(Code::Expected, (1, 1))]);
@@ -2703,7 +2576,7 @@ fn main() {
         assert_eq!(codes(src), [(Code::Expected, (1, 1))]);
         assert_eq!(codes("def total(xs): x\n$"), [(Code::Expected, (1, 1))]);
         // The class's `}` cuts the method off; the `$` breaks the method, not the class.
-        let src = "class C {\n    n: i64\n    fn m(self) -> $\n}\nfn main() {\n    let c = C(n: true)\n}\n";
+        let src = "struct C {\n    n: i64\n    fn m(self) -> $\n}\nfn main() {\n    let c = C(n: true)\n}\n";
         assert_eq!(
             codes(src),
             [
@@ -2721,10 +2594,10 @@ fn main() {
             codes(src),
             [(Code::DefinedTwice, (1, 4)), (Code::Expected, (2, 9))]
         );
-        let src = "class i64 {\n    x y\n}\nfn main() {\n    let n: i64 = true\n}\n";
+        let src = "struct i64 {\n    x y\n}\nfn main() {\n    let n: i64 = true\n}\n";
         assert_eq!(
             codes(src),
-            [(Code::BuiltInName, (1, 7)), (Code::Expected, (2, 7))]
+            [(Code::BuiltInName, (1, 8)), (Code::Expected, (2, 7))]
         );
         // A broken constant poisons a call of its name too, whose arguments are still checked.
         let src = "const print = 1 2\nfn main() {\n    print(1, 2)\n    print(nope)\n}\n";
@@ -2768,11 +2641,6 @@ fn main() {
                 &[(Twice, (5, 11)), (Brace, (6, 1))],
             ),
             (
-                "broken class",
-                "class A {\n    x: i64\n}\n\nclass A\n{   y: i64\n}\n\nfn main() {\n    let x: i64 = \"s\"\n}\n",
-                &[(Twice, (5, 7)), (Brace, (6, 1)), (Mismatch, (10, 18))],
-            ),
-            (
                 "broken enum",
                 "enum E {\n    A\n}\n\nfn f(e: E) {\n    match e { A => print(1) }\n}\n\nenum E\n{   B\n}\n\nfn main() {}\n",
                 &[(Twice, (9, 6)), (Brace, (10, 1))],
@@ -2781,16 +2649,6 @@ fn main() {
                 "broken function",
                 "fn g() -> i64 {\n    1\n}\n\nfn f() {\n    print(g())\n}\n\nfn g() -> string\n{   \"a\"\n}\n\nfn main() {}\n",
                 &[(Twice, (9, 4)), (Brace, (10, 1))],
-            ),
-            (
-                "broken function after a class",
-                "class A {\n    x: i64\n}\n\nfn A()\n{\n}\n\nfn main() {}\n",
-                &[(Twice, (5, 4)), (Brace, (6, 1))],
-            ),
-            (
-                "two broken classes",
-                "class A\n{   x: i64\n}\n\nclass A\n{   y: i64\n}\n\nfn main() {}\n",
-                &[(Brace, (2, 1)), (Twice, (5, 7)), (Brace, (6, 1))],
             ),
             (
                 "broken interface before an intact one",
@@ -2845,7 +2703,6 @@ fn main() {
         ("Eq", Some(Code::BuiltInName)),
         ("Ord", Some(Code::BuiltInName)),
         ("Display", Some(Code::BuiltInName)),
-        ("AnyObject", Some(Code::BuiltInName)),
         ("Option", Some(Code::BuiltInName)),
         ("Result", Some(Code::BuiltInName)),
         ("Some", Some(Code::BuiltInName)),
@@ -2890,7 +2747,6 @@ fn main() {
                 "{}",
                 Code::BraceOnNewLine,
             ),
-            ("nl class", "class ", "\n{}\n", "{}", Code::BraceOnNewLine),
             (
                 "nl enum",
                 "enum ",
@@ -2902,13 +2758,6 @@ fn main() {
             (
                 "lex interface",
                 "interface ",
-                " {\n    $\n}\n",
-                "$",
-                Code::UnexpectedCharacter,
-            ),
-            (
-                "lex class",
-                "class ",
                 " {\n    $\n}\n",
                 "$",
                 Code::UnexpectedCharacter,
@@ -2944,13 +2793,6 @@ fn main() {
             (
                 "parse interface",
                 "interface ",
-                " {\n    x y\n}\n",
-                "y",
-                Code::Expected,
-            ),
-            (
-                "parse class",
-                "class ",
                 " {\n    x y\n}\n",
                 "y",
                 Code::Expected,
@@ -3008,7 +2850,6 @@ fn main() {
     fn broken_items_with_a_bracket_error_should_get_no_name_error() {
         for (head, tail) in [
             ("interface ", " {\n    )\n}\n"),
-            ("class ", " {\n    )\n}\n"),
             ("fn ", "() {\n    )\n}\n"),
         ] {
             let src = format!("{head}Eq{tail}{MAIN}");
@@ -3063,26 +2904,11 @@ fn main() {
                 "interface Node\n{}\ninterface Node {}\n",
                 &[(Brace, (2, 1)), (Twice, (3, 11))],
             ),
-            (
-                "generic class",
-                "class Eq<T>\n{}\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
-            ),
             // The call of a broken `fn Eq` adds no E0105: the item is poisoned in every namespace.
             (
                 "call of a broken function",
                 "fn Eq()\n{}\nfn main() {\n    Eq()\n}\n",
                 &[(Built, (1, 4)), (Brace, (2, 1))],
-            ),
-            (
-                "broken class Option",
-                "class Option\n{}\nfn main() {\n    let x = Some(1)\n    let y: i64? = None\n    print(1)\n}\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
-            ),
-            (
-                "broken class Result",
-                "class Result\n{}\nfn f() -> Result<i64, string> {\n    Ok(1)\n}\nfn main() {\n    print(1)\n}\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
             ),
             (
                 "broken fn Some",
@@ -3152,11 +2978,6 @@ fn main() {
                 &[(Twice, (1, 4))],
             ),
             (
-                "read, class",
-                "class print {}\nfn main() { let p = print }\n",
-                &[(Twice, (1, 7))],
-            ),
-            (
                 "read, enum",
                 "enum print { A }\nfn main() { let p = print }\n",
                 &[(Twice, (1, 6))],
@@ -3178,78 +2999,78 @@ fn main() {
             ),
             (
                 "argument of a call of it",
-                "class print {}\nfn main() { print(print) }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { print(print) }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "argument",
-                "class print {}\nfn g(x: i64) {}\nfn main() { g(print) }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn g(x: i64) {}\nfn main() { g(print) }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "field read",
-                "class print {}\nfn main() { let a = print.x }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { let a = print.x }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "index read",
-                "class print {}\nfn main() { let a = print[0] }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { let a = print[0] }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "method call",
-                "class print {}\nfn main() { print.go() }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { print.go() }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "for",
-                "class print {}\nfn main() { for x in print { } }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { for x in print { } }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "interpolation",
-                "class print {}\nfn main() { let a = \"{print}\" }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { let a = \"{print}\" }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "tail",
-                "class print {}\nfn g() -> i64 { print }\nfn main() {}\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn g() -> i64 { print }\nfn main() {}\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "assign",
-                "class print {}\nfn main() { print = 1 }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { print = 1 }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "compound assign",
-                "class print {}\nfn main() { print += 1 }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { print += 1 }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "field assign",
-                "class print {}\nfn main() { print.x = 1 }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { print.x = 1 }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "index assign",
-                "class print {}\nfn main() { print[0] = 1 }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() { print[0] = 1 }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "a local takes the name",
-                "class print {}\nfn main() {\n    let print = 1\n    let p = print\n}\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn main() {\n    let print = 1\n    let p = print\n}\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "mut argument",
-                "class print {}\nfn g(mut x: i64) { x = 1 }\nfn main() { g(mut print) }\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nfn g(mut x: i64) { x = 1 }\nfn main() { g(mut print) }\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "constant's value",
-                "class print {}\nconst K = print\nfn main() {}\n",
-                &[(Twice, (1, 7))],
+                "struct print {}\nconst K = print\nfn main() {}\n",
+                &[(Twice, (1, 8))],
             ),
             (
                 "call with a mut argument",
@@ -3263,8 +3084,8 @@ fn main() {
             ),
             (
                 "the argument's missing `mut` stays",
-                "class print {}\nfn g(mut x: i64) { x = 1 }\nfn main() { g(print) }\n",
-                &[(Twice, (1, 7)), (MutMissing, (3, 15))],
+                "struct print {}\nfn g(mut x: i64) { x = 1 }\nfn main() { g(print) }\n",
+                &[(Twice, (1, 8)), (MutMissing, (3, 15))],
             ),
             (
                 "type position, fn",
@@ -3273,7 +3094,7 @@ fn main() {
             ),
             (
                 "conformance, fn",
-                "fn print() {}\nclass C: print {}\nfn main() {}\n",
+                "fn print() {}\nstruct C: print {}\nfn main() {}\n",
                 &[(Twice, (1, 4))],
             ),
             (
@@ -3316,8 +3137,8 @@ fn main() {
                 &[(Brace, (2, 1))],
             ),
             (
-                "read, class",
-                "class C\n{}\nfn main() { let p = C }\n",
+                "read, struct",
+                "struct C\n{}\nfn main() { let p = C }\n",
                 &[(Brace, (2, 1))],
             ),
             (
@@ -3337,7 +3158,7 @@ fn main() {
             ),
             (
                 "read, a variant's name too",
-                "enum E { A }\nclass A\n{}\nfn main() { let p = A }\n",
+                "enum E { A }\nstruct A\n{}\nfn main() { let p = A }\n",
                 &[(Brace, (3, 1))],
             ),
             (
@@ -3346,8 +3167,8 @@ fn main() {
                 &[(Brace, (2, 1))],
             ),
             (
-                "assign, class",
-                "class C\n{}\nfn main() { C = 1 }\n",
+                "assign, struct",
+                "struct C\n{}\nfn main() { C = 1 }\n",
                 &[(Brace, (2, 1))],
             ),
             (
@@ -3357,12 +3178,12 @@ fn main() {
             ),
             (
                 "assign gives the warning",
-                "class C\n{}\nfn main() {\n    let mut x = 1\n    C = 2\n    print(x)\n}\n",
+                "struct C\n{}\nfn main() {\n    let mut x = 1\n    C = 2\n    print(x)\n}\n",
                 &[(Brace, (2, 1)), (Never, (4, 13))],
             ),
             (
-                "mut argument, class",
-                "class C\n{}\nfn g(mut x: i64) { x = 1 }\nfn main() { g(mut C) }\n",
+                "mut argument, struct",
+                "struct C\n{}\nfn g(mut x: i64) { x = 1 }\nfn main() { g(mut C) }\n",
                 &[(Brace, (2, 1))],
             ),
             (
@@ -3372,27 +3193,27 @@ fn main() {
             ),
             (
                 "mut argument, field",
-                "class C\n{}\nfn g(mut x: i64) { x = 1 }\nfn main() { g(mut C.x) }\n",
+                "struct C\n{}\nfn g(mut x: i64) { x = 1 }\nfn main() { g(mut C.x) }\n",
                 &[(Brace, (2, 1))],
             ),
             (
                 "constant's value",
-                "class C\n{}\nconst K = C\nfn main() {}\n",
+                "struct C\n{}\nconst K = C\nfn main() {}\n",
                 &[(Brace, (2, 1))],
             ),
             (
                 "method call",
-                "class C\n{}\nfn main() { C.go() }\n",
+                "struct C\n{}\nfn main() { C.go() }\n",
                 &[(Brace, (2, 1))],
             ),
             (
                 "method call, arguments stay checked",
-                "class C\n{}\nfn main() { C.go(nope) }\n",
+                "struct C\n{}\nfn main() { C.go(nope) }\n",
                 &[(Brace, (2, 1)), (NoBind, (3, 18))],
             ),
             (
                 "read before the item",
-                "fn main() { let p = C }\nclass C\n{}\n",
+                "fn main() { let p = C }\nstruct C\n{}\n",
                 &[(Brace, (3, 1))],
             ),
             (
@@ -3412,28 +3233,28 @@ fn main() {
             ),
             (
                 "read of a broken Ok",
-                "class Ok\n{}\nfn main() { let a = Ok }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Ok\n{}\nfn main() { let a = Ok }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "read of a broken Some",
-                "class Some\n{}\nfn main() { let a = Some }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Some\n{}\nfn main() { let a = Some }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "broken Ok, call",
-                "class Ok\n{}\nfn main() { let a = Ok(1) }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Ok\n{}\nfn main() { let a = Ok(1) }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "broken Err, call",
-                "class Err\n{}\nfn f() -> Result<i64, string> {\n    Err(\"e\")\n}\nfn main() {}\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Err\n{}\nfn f() -> Result<i64, string> {\n    Err(\"e\")\n}\nfn main() {}\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "broken Option, Some",
-                "class Option\n{}\nfn main() { let a = Some(1)\n    print(1) }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Option\n{}\nfn main() { let a = Some(1)\n    print(1) }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "type position, fn Eq",
@@ -3452,7 +3273,7 @@ fn main() {
             ),
             (
                 "conformance, fn",
-                "fn I()\n{}\nclass C: I {}\nfn main() {}\n",
+                "fn I()\n{}\nstruct C: I {}\nfn main() {}\n",
                 &[(Brace, (2, 1))],
             ),
             (
@@ -3482,7 +3303,7 @@ fn main() {
             ),
             (
                 "array conformance, fn Eq",
-                "fn Eq()\n{}\nclass C: [Eq] {}\nfn main() {}\n",
+                "fn Eq()\n{}\nstruct C: [Eq] {}\nfn main() {}\n",
                 &[(Built, (1, 4)), (Brace, (2, 1))],
             ),
         ];
@@ -3495,11 +3316,6 @@ fn main() {
     fn a_broken_result_should_poison_ok_and_err() {
         use Code::{BraceOnNewLine as Brace, BuiltInName as Built, Expected as Exp};
         let rows: &[(&str, &str, &[Found])] = &[
-            (
-                "class, call",
-                "class Result\n{}\nfn f() -> Result<i64, string> {\n    Ok(1)\n}\nfn main() {}\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
-            ),
             (
                 "enum, call",
                 "enum Result\n{}\nfn f() -> Result<i64, string> {\n    Ok(1)\n}\nfn main() {}\n",
@@ -3527,43 +3343,43 @@ fn main() {
             ),
             (
                 "Err with no annotation",
-                "class Result\n{}\nfn main() { let x = Err(\"e\")\n    print(1) }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Result\n{}\nfn main() { let x = Err(\"e\")\n    print(1) }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "read of Ok",
-                "class Result\n{}\nfn main() { let x = Ok }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Result\n{}\nfn main() { let x = Ok }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "if let",
-                "class Result\n{}\nfn main() { if let Ok(x) = f() { print(x) } }\nfn f() -> Result<i64, string> { Err(\"e\") }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Result\n{}\nfn main() { if let Ok(x) = f() { print(x) } }\nfn f() -> Result<i64, string> { Err(\"e\") }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "generic argument",
-                "class Result\n{}\nfn id<T>(x: T) -> T { x }\nfn main() { let a = id(Ok(1)) }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Result\n{}\nfn id<T>(x: T) -> T { x }\nfn main() { let a = id(Ok(1)) }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "path",
-                "class Result\n{}\nfn main() { let x: Result<i64, string> = Result.Ok(1)\n    print(1) }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Result\n{}\nfn main() { let x: Result<i64, string> = Result.Ok(1)\n    print(1) }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "call of Result",
-                "class Result\n{}\nfn main() { Result(1) }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Result\n{}\nfn main() { Result(1) }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "assign to Ok",
-                "class Result\n{}\nfn main() { Ok = 1 }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1))],
+                "struct Result\n{}\nfn main() { Ok = 1 }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1))],
             ),
             (
                 "a user's constant Ok, call",
-                "class Result\n{}\nconst Ok = 1\nfn main() { let a = Ok(1) }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1)), (Built, (3, 7))],
+                "struct Result\n{}\nconst Ok = 1\nfn main() { let a = Ok(1) }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1)), (Built, (3, 7))],
             ),
         ];
         assert_rows(rows);
@@ -3607,8 +3423,8 @@ fn main() {
                 &[(AsValue, (2, 21))],
             ),
             (
-                "intact class assigned",
-                "class C {}\nfn main() { C = 1 }\n",
+                "intact struct assigned",
+                "struct C {}\nfn main() { C = 1 }\n",
                 &[(AsValue, (2, 13))],
             ),
             (
@@ -3617,25 +3433,25 @@ fn main() {
                 &[(AsValue, (2, 13))],
             ),
             (
-                "intact class Result, read of Ok",
-                "class Result {}\nfn main() { let x = Ok }\n",
-                &[(Built, (1, 7)), (Variant, (2, 21))],
+                "intact struct Result, read of Ok",
+                "struct Result {}\nfn main() { let x = Ok }\n",
+                &[(Built, (1, 8)), (Variant, (2, 21))],
             ),
             (
-                "intact class Result, Err with no annotation",
-                "class Result {}\nfn main() { let x = Err(\"e\")\n    print(1) }\n",
-                &[(Built, (1, 7)), (Infer, (2, 21))],
+                "intact struct Result, Err with no annotation",
+                "struct Result {}\nfn main() { let x = Err(\"e\")\n    print(1) }\n",
+                &[(Built, (1, 8)), (Infer, (2, 21))],
             ),
             (
-                "intact class Result, Ok stays checked",
-                "class Result {}\nfn f() -> Result<i64, string> {\n    Ok(1)\n}\nfn main() {}\n",
-                &[(Built, (1, 7))],
+                "intact struct Result, Ok stays checked",
+                "struct Result {}\nfn f() -> Result<i64, string> {\n    Ok(1)\n}\nfn main() {}\n",
+                &[(Built, (1, 8))],
             ),
             // `Some` does not belong to the `Ok` and `Err` part of the rule.
             (
                 "broken Option, read of Some",
-                "class Option\n{}\nfn main() { let a = Some }\n",
-                &[(Built, (1, 7)), (Brace, (2, 1)), (Variant, (3, 21))],
+                "struct Option\n{}\nfn main() { let a = Some }\n",
+                &[(Built, (1, 8)), (Brace, (2, 1)), (Variant, (3, 21))],
             ),
             (
                 "a language interface is not poisoned, read",
@@ -3653,34 +3469,24 @@ fn main() {
                 &[(Brace, (2, 1))],
             ),
             (
-                "method with type arguments on an intact class",
-                "class C {}\nfn main() { C.go<i64>(1) }\n",
+                "method with type arguments on an intact struct",
+                "struct C {}\nfn main() { C.go<i64>(1) }\n",
                 &[(AsValue, (2, 13))],
             ),
             (
                 "a user's fn Ok stays checked after a broken Result",
-                "class Result\n{}\nfn Ok(x: i64) {}\nfn main() { Ok(\"s\") }\n",
+                "struct Result\n{}\nfn Ok(x: i64) {}\nfn main() { Ok(\"s\") }\n",
                 &[
-                    (Built, (1, 7)),
+                    (Built, (1, 8)),
                     (Brace, (2, 1)),
                     (Built, (3, 4)),
                     (Mismatch, (4, 16)),
                 ],
             ),
             (
-                "a user's class Ok stays checked after a broken Result",
-                "class Result\n{}\nclass Ok { x: i64 }\nfn main() { let a: string = Ok(x: 1).x\n    print(1) }\n",
-                &[
-                    (Built, (1, 7)),
-                    (Brace, (2, 1)),
-                    (Built, (3, 7)),
-                    (Mismatch, (4, 29)),
-                ],
-            ),
-            (
                 "Ok in a type position keeps its error after a broken Result",
-                "class Result\n{}\nfn g(x: Ok) {}\nfn main() {}\n",
-                &[(Built, (1, 7)), (Brace, (2, 1)), (NoType, (3, 9))],
+                "struct Result\n{}\nfn g(x: Ok) {}\nfn main() {}\n",
+                &[(Built, (1, 8)), (Brace, (2, 1)), (NoType, (3, 9))],
             ),
             (
                 "unknown type",
@@ -3735,22 +3541,12 @@ fn main() {
     /// the interface after a broken item of the name.
     #[test]
     fn a_language_interface_should_stay_a_bound_after_a_broken_item_of_its_name() {
-        use Code::{
-            BraceOnNewLine as Brace, BuiltInName as Built, CannotBeAny as CannotAny,
-            ConformanceBody as ConfBody,
-        };
-        let rows: &[(&str, &str, &[Found])] = &[
-            (
-                "conformance",
-                "fn Eq()\n{}\nclass C: Eq {}\nfn main() {}\n",
-                &[(Built, (1, 4)), (Brace, (2, 1)), (ConfBody, (3, 10))],
-            ),
-            (
-                "any",
-                "fn Eq()\n{}\nfn g(x: any Eq) {}\nfn main() {}\n",
-                &[(Built, (1, 4)), (Brace, (2, 1)), (CannotAny, (3, 13))],
-            ),
-        ];
+        use Code::{BraceOnNewLine as Brace, BuiltInName as Built, CannotBeAny as CannotAny};
+        let rows: &[(&str, &str, &[Found])] = &[(
+            "any",
+            "fn Eq()\n{}\nfn g(x: any Eq) {}\nfn main() {}\n",
+            &[(Built, (1, 4)), (Brace, (2, 1)), (CannotAny, (3, 13))],
+        )];
         assert_rows(rows);
     }
 
@@ -3763,9 +3559,9 @@ fn main() {
         };
         let rows: &[(&str, &str, &[Found])] = &[
             (
-                "fn, class",
-                "fn A()\n{}\nclass A {}\nfn g(x: A) {}\nfn main() {}\n",
-                &[(Brace, (2, 1)), (Twice, (3, 7))],
+                "fn, struct",
+                "fn A()\n{}\nstruct A {}\nfn g(x: A) {}\nfn main() {}\n",
+                &[(Brace, (2, 1)), (Twice, (3, 8))],
             ),
             (
                 "fn, enum",
@@ -3783,23 +3579,23 @@ fn main() {
                 &[(Brace, (2, 1)), (Twice, (3, 11))],
             ),
             (
-                "fn, class, extend",
-                "fn A()\n{}\nclass A {}\nextend A {\n    fn m(self) {}\n}\nfn main() {}\n",
-                &[(Brace, (2, 1)), (Twice, (3, 7))],
+                "fn, struct, extend",
+                "fn A()\n{}\nstruct A {}\nextend A {\n    fn m(self) {}\n}\nfn main() {}\n",
+                &[(Brace, (2, 1)), (Twice, (3, 8))],
             ),
             (
-                "constant, class",
-                "const A = 1 2\nclass A {}\nfn g(x: A) {}\nfn main() {}\n",
-                &[(Exp, (1, 13)), (Twice, (2, 7))],
+                "constant, struct",
+                "const A = 1 2\nstruct A {}\nfn g(x: A) {}\nfn main() {}\n",
+                &[(Exp, (1, 13)), (Twice, (2, 8))],
             ),
             (
-                "Eq, fn, class",
-                "fn Eq()\n{}\nclass Eq {}\nfn g(x: Eq) {}\nfn main() {}\n",
+                "Eq, fn, struct",
+                "fn Eq()\n{}\nstruct Eq {}\nfn g(x: Eq) {}\nfn main() {}\n",
                 &[
                     (Built, (1, 4)),
                     (Brace, (2, 1)),
-                    (Built, (3, 7)),
-                    (Twice, (3, 7)),
+                    (Built, (3, 8)),
+                    (Twice, (3, 8)),
                 ],
             ),
             (
@@ -3833,13 +3629,13 @@ fn main() {
                 ],
             ),
             (
-                "Ord, constant, class",
-                "const Ord = 1 2\nclass Ord {}\nfn g(x: Ord) {}\nfn main() {}\n",
+                "Ord, constant, struct",
+                "const Ord = 1 2\nstruct Ord {}\nfn g(x: Ord) {}\nfn main() {}\n",
                 &[
                     (Built, (1, 7)),
                     (Exp, (1, 15)),
-                    (Built, (2, 7)),
-                    (Twice, (2, 7)),
+                    (Built, (2, 8)),
+                    (Twice, (2, 8)),
                 ],
             ),
         ];
@@ -3973,11 +3769,11 @@ fn main() {
     /// A string that is not closed outside every item is an unnamed item, so the checker does
     /// not run: the string may have swallowed an item, and no name lookup can be trusted.
     #[test]
-    fn unclosed_string_outside_items_stops_the_checker() {
+    fn unclosed_string_outside_items_should_stop_the_checker() {
         for (src, at) in [
             ("\"fn helper() {}\nfn main() {\n    helper()\n}\n", (1, 1)),
             (
-                "\"class Helper {}\nfn helper() -> Helper {\n    return Helper()\n}\nfn main() {}\n",
+                "\"struct Helper {}\nfn helper() -> Helper {\n    return Helper()\n}\nfn main() {}\n",
                 (1, 1),
             ),
             ("\"fn main() {}\n", (1, 1)),
@@ -4023,8 +3819,8 @@ fn main() {
 
     /// A `;` after an item's `}` is redundant, as it is in a block, and the checker still runs.
     #[test]
-    fn semicolon_after_an_item() {
-        let src = "class C {\n    x: i64\n};\nfn main() {\n    let b: bool = 1\n}\n";
+    fn semicolon_after_an_item_should_report_redundant_or_error() {
+        let src = "struct C {\n    x: i64\n};\nfn main() {\n    let b: bool = 1\n}\n";
         assert_eq!(
             codes(src),
             [
@@ -4096,11 +3892,11 @@ fn main() {
             "fn main() {\n    let t = 1\n    ; - 2\n}\n",
             "fn f() -> i64 {\n;\n- 1\n}\nfn main() { print(f()) }\n",
             "fn helper();\nfn main() {}\n",
-            "class _C {\n    x: i64;\n}\nfn main() {}\n",
+            "struct _C {\n    x: i64;\n}\nfn main() {}\n",
             "fn main() {\n    if true { print(1) }; else { print(2) }\n}\n",
             "fn main() {\n    let x = 1 $\n    ; - 2\n}\n",
             "fn main() { return;else { } }\n",
-            "class C;fn main() {}\n",
+            "struct C;fn main() {}\n",
             "fn main() {\n    if c;\n    ; { }\n}\n",
         ]
         .map(String::from)
@@ -4203,8 +3999,8 @@ fn main() {
     }
 
     #[test]
-    fn broken_field_type_is_never_never_constructed() {
-        let src = "class A {\n    b: B\n}\nclass B {\n    a A\n}\nfn main() {}\n";
+    fn broken_field_type_should_not_report_never_constructed() {
+        let src = "struct A {\n    b: B\n}\nstruct B {\n    a A\n}\nfn main() {}\n";
         assert_eq!(codes(src), [(Code::Expected, (5, 7))]);
     }
 
@@ -4251,7 +4047,7 @@ fn main() {
 
     #[test]
     fn method_with_dangling_arrow_should_not_swallow_the_next_method() {
-        let src = "class C {\n    fn a() ->\n    fn b(self) {}\n}\nfn main() {\n    let c = C()\n    c.b(1)\n}\n";
+        let src = "struct C {\n    fn a() ->\n    fn b(self) {}\n}\nfn main() {\n    let c = C()\n    c.b(1)\n}\n";
         assert_eq!(
             codes(src),
             [(Code::Expected, (3, 5)), (Code::ArgumentCount, (7, 5))]
@@ -4290,8 +4086,8 @@ fn main() {
     }
 
     #[test]
-    fn lexer_error_breaks_only_its_method() {
-        let src = "class C {\n    n: i64\n    fn m(self) {\n        let n: i64 = $\n    }\n}\nfn main() {\n    let c = C(n: true)\n}\n";
+    fn lexer_error_should_break_only_its_method() {
+        let src = "struct C {\n    n: i64\n    fn m(self) {\n        let n: i64 = $\n    }\n}\nfn main() {\n    let c = C(n: true)\n}\n";
         assert_eq!(
             codes(src),
             [
@@ -4329,8 +4125,8 @@ fn main() {
     }
 
     #[test]
-    fn broken_method_is_no_field_confusion() {
-        let src = "class C {\n    n: i64\n    fn m(self) {\n        let = 1\n    }\n}\nfn main() {\n    let c = C(n: 1)\n    print(c.m)\n}\n";
+    fn broken_method_should_not_cause_field_confusion() {
+        let src = "struct C {\n    n: i64\n    fn m(self) {\n        let = 1\n    }\n}\nfn main() {\n    let c = C(n: 1)\n    print(c.m)\n}\n";
         assert_eq!(codes(src), [(Code::Expected, (4, 13))]);
     }
 
@@ -4351,7 +4147,7 @@ fn main() {
     /// type, and every other item, is checked.
     #[test]
     fn broken_extend_should_poison_only_its_target() {
-        let src = "class C {\n    x: i64\n}\nextend C: {}\nfn good() {\n    let b: bool = 1\n}\nfn main() {\n    let c = C(x: 1)\n    let y: bool = c.x\n    c.grow()\n}\n";
+        let src = "struct C {\n    x: i64\n}\nextend C: {}\nfn good() {\n    let b: bool = 1\n}\nfn main() {\n    let c = C(x: 1)\n    let y: bool = c.x\n    c.grow()\n}\n";
         assert_eq!(
             codes(src),
             [
@@ -4367,13 +4163,13 @@ fn main() {
     /// reported, with no panic.
     #[test]
     fn comparing_a_broken_extend_target_should_give_the_parse_error_alone() {
-        let src = "class C {\n    x: i64\n}\nextend C: {}\nfn same(a: C, b: C) -> bool {\n    a == b\n}\nfn main() {}\n";
+        let src = "struct C {\n    x: i64\n}\nextend C: {}\nfn same(a: C, b: C) -> bool {\n    a == b\n}\nfn main() {}\n";
         assert_eq!(codes(src), [(Code::Expected, (4, 11))]);
     }
 
     #[test]
     fn ordering_a_broken_extend_target_should_give_the_parse_error_alone() {
-        let src = "class C {\n    x: i64\n}\nextend C: {}\nfn same(a: C, b: C) -> bool {\n    a < b\n}\nfn main() {}\n";
+        let src = "struct C {\n    x: i64\n}\nextend C: {}\nfn same(a: C, b: C) -> bool {\n    a < b\n}\nfn main() {}\n";
         assert_eq!(codes(src), [(Code::Expected, (4, 11))]);
     }
 
@@ -4389,14 +4185,14 @@ fn main() {
     /// conformance of it needs.
     #[test]
     fn a_method_lost_to_a_syntax_error_should_poison_only_its_calls() {
-        let src = "class C {\n    x: i64\n}\nextend C {\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    let c = C(x: 1)\n    c.grow()\n    c.shrink()\n}\n";
+        let src = "struct C {\n    x: i64\n}\nextend C {\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    let c = C(x: 1)\n    c.grow()\n    c.shrink()\n}\n";
         assert_eq!(
             codes(src),
             [(Code::Expected, (6, 13)), (Code::NoMember, (12, 7))]
         );
         // Nothing else is reported, so the program is withheld for the lost method alone.
         let lost = [
-            "class C {\n    x: i64\n}\nextend C {\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    C(x: 1).grow()\n}\n",
+            "struct C {\n    x: i64\n}\nextend C {\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    C(x: 1).grow()\n}\n",
             "enum E {\n    A\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    E.A.grow()\n}\n",
         ];
         for (src, at) in lost.into_iter().zip([(6, 13), (4, 13)]) {
@@ -4406,11 +4202,11 @@ fn main() {
         let generic = "fn take<T>(x: T, y: T) -> T { x }\n";
         for (src, at) in [
             (
-                "class C {\n    x: i64\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    take(C(x: 1).grow(), 1)\n}\n",
+                "struct C {\n    x: i64\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    take(C(x: 1).grow(), 1)\n}\n",
                 (4, 13),
             ),
             (
-                "class C {\n    x: i64\n}\nextend C {\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    take(C(x: 1).grow(), 1)\n}\n",
+                "struct C {\n    x: i64\n}\nextend C {\n    fn grow(self) {\n        let = 1\n    }\n}\nfn main() {\n    take(C(x: 1).grow(), 1)\n}\n",
                 (6, 13),
             ),
         ] {
@@ -4420,7 +4216,7 @@ fn main() {
                 "{src}"
             );
         }
-        let interfaces = "interface Named {\n    fn name(self) -> string\n}\ninterface Solid: Named {\n    fn volume(self) -> f64\n}\nclass C {\n    x: i64\n}\n";
+        let interfaces = "interface Named {\n    fn name(self) -> string\n}\ninterface Solid: Named {\n    fn volume(self) -> f64\n}\nstruct C {\n    x: i64\n}\n";
         let src = format!(
             "{interfaces}extend C: Solid {{\n    fn volume(self) -> f64 {{ 1.0 }}\n}}\nextend C: Named {{\n    fn name(self) -> string {{\n        let = 1\n    }}\n}}\nfn main() {{}}\n"
         );
@@ -4435,7 +4231,7 @@ fn main() {
     /// function with that bound reports the parse error alone.
     #[test]
     fn a_bound_should_hold_for_the_target_of_a_broken_extend() {
-        let src = "interface Same {\n    fn same(self, other: Self) -> bool\n}\nclass C {\n    x: i64\n}\nextend C: {}\nfn f<T: Same>(x: T) {}\nfn main() {\n    f(C(x: 1))\n}\n";
+        let src = "interface Same {\n    fn same(self, other: Self) -> bool\n}\nstruct C {\n    x: i64\n}\nextend C: {}\nfn f<T: Same>(x: T) {}\nfn main() {\n    f(C(x: 1))\n}\n";
         assert_eq!(codes(src), [(Code::Expected, (7, 11))]);
     }
 
@@ -4443,8 +4239,8 @@ fn main() {
     /// theirs to read. The failure itself is reported at the user's code.
     #[test]
     fn a_bound_in_the_prelude_should_give_a_report_with_no_label_into_it() {
-        let prelude = "interface Weigh {\n    fn weigh(self) -> i64\n}\nclass Scale<T: Weigh> {\n    item: T\n}\n";
-        let src = "class Stone {}\nfn put(s: Scale<Stone>) {}\nfn main() {}\n";
+        let prelude = "interface Weigh {\n    fn weigh(self) -> i64\n}\nstruct Scale<T: Weigh> {\n    item: T\n}\n";
+        let src = "struct Stone {}\nfn put(s: Scale<Stone>) {}\nfn main() {}\n";
         let (_, ds) = front_end_with(prelude, src);
         let [d] = &ds[..] else {
             panic!("one diagnostic expected: {ds:?}");
@@ -4520,7 +4316,7 @@ fn main() {
                 "Self",
             ),
             (
-                "class C {}\nfn f(x: C.Item\n?) {}\nfn main() {}\n",
+                "struct C {}\nfn f(x: C.Item\n?) {}\nfn main() {}\n",
                 Code::UnknownType,
                 "C.Item",
             ),
@@ -4553,17 +4349,17 @@ fn main() {
     fn a_broken_function_should_poison_the_type_of_its_name() {
         // Functions and classes share a namespace: the broken function `Tree` poisons the type,
         // and it is a duplicate.
-        let src = "class Tree {\n    n: i64\n}\nfn Tree() {\n    let = 1\n}\nfn main() {\n    let t: Tree = 1\n}\n";
+        let src = "struct Tree {\n    n: i64\n}\nfn Tree() {\n    let = 1\n}\nfn main() {\n    let t: Tree = 1\n}\n";
         assert_eq!(
             codes(src),
             [(Code::DefinedTwice, (4, 4)), (Code::Expected, (5, 9))]
         );
     }
 
-    /// The names of `program`'s classes, enums and functions, in list order.
+    /// The names of `program`'s structs, enums and functions, in list order.
     fn names(program: &tir::Program) -> [Vec<&str>; 3] {
         [
-            program.classes.iter().map(|c| c.name.as_str()).collect(),
+            program.structs.iter().map(|s| s.name.as_str()).collect(),
             program.enums.iter().map(|e| e.name.as_str()).collect(),
             program.functions.iter().map(|f| f.name.as_str()).collect(),
         ]
@@ -4641,8 +4437,8 @@ fn main() {
     /// user's text.
     #[test]
     fn prelude_items_should_follow_the_users_in_every_list() {
-        let prelude = "enum P { A }\nclass Q {}\nfn helper() {}";
-        let src = "enum E { A }\nclass C {}\nfn main() {\n    let _ = E.A\n    let _ = C()\n}";
+        let prelude = "enum P { A }\nstruct Q {}\nfn helper() {}";
+        let src = "enum E { A }\nstruct C {}\nfn main() {\n    let _ = E.A\n    let _ = C()\n}";
         let (program, diagnostics) = checked_with(prelude, src);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let program = program.expect("the program should check");
@@ -4651,7 +4447,7 @@ fn main() {
             [vec!["C", "Q"], vec!["E", "P"], vec!["main", "helper"]]
         );
         let prelude = tir::ItemCounts {
-            classes: 1,
+            structs: 1,
             enums: 1,
             funcs: 1,
         };
@@ -4663,7 +4459,7 @@ fn main() {
     #[test]
     fn prelude_should_start_after_the_methods_of_the_users_items() {
         let src =
-            "class C {\n    fn m(self) {}\n}\nenum E {\n    A\n    fn n(self) {}\n}\nfn main() {}";
+            "struct C {\n    fn m(self) {}\n}\nenum E {\n    A\n    fn n(self) {}\n}\nfn main() {}";
         let (program, _) = checked_with("fn helper() {}", src);
         let program = program.expect("the program should check");
         assert_eq!(program.prelude.funcs, 3);
@@ -4767,9 +4563,9 @@ fn main() {
     #[test]
     fn mono_should_box_an_associated_type_field_that_names_its_enum() {
         let src = "interface I { type Item }\n\
-            class W<T>: I { type Item = E<W<T>> }\n\
+            struct W<T>: I { type Item = E<W<T>> }\n\
             enum L {\n    Z\n}\n\
-            class Q: I { type Item = L }\n\
+            struct Q: I { type Item = L }\n\
             enum Wrap<T> {\n    N\n    X(T)\n}\n\
             enum E<T: I> {\n    End\n    A(Wrap<T.Item>)\n}\n\
             fn main() {\n    let _w = W<i64>()\n    let _q = Q()\n    let _z: L = L.Z\n    let _k: E<Q> = E.End\n    let _n: Wrap<i64> = Wrap.N\n    let e: E<W<i64>> = E.End\n    let g: E<W<i64>> = E.A(Wrap.X(e))\n    print(g == e)\n}";

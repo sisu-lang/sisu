@@ -1,8 +1,8 @@
 error[E0034]: `Shape` is already an interface
- --> E0034-interface.sisu:5:7
+ --> E0034-interface.sisu:5:8
   |
-5 | class Shape {
-  |       ^^^^^
+5 | struct Shape {
+  |        ^^^^^
   |
  ::: E0034-interface.sisu:1:11
   |

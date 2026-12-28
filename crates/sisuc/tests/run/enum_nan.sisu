@@ -12,7 +12,7 @@ enum Tree {
     Node(Tree, Tree)
 }
 
-class H: Eq {
+struct H: Eq {
     s: S
     fn eq(self, other: Self) -> bool { self.s == other.s }
 }

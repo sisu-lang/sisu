@@ -6,7 +6,7 @@ interface Shape: Named {
     fn area(self) -> f64
 }
 
-class Square {
+struct Square {
     side: f64
 }
 

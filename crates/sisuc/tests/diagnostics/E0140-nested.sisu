@@ -1,8 +1,8 @@
-class Pair<A, B> {
+struct Pair<A, B> {
     a: A
     b: B
 }
-class Link<T> {
+struct Link<T> {
     next: Pair<i64, Link<[T]>>?
 }
 

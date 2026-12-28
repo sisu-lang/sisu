@@ -15,16 +15,16 @@ const W0014: Code = Code::UnusedVariable;
 const CHAIN: &str = "fn format_row() {\n    print(1)\n}\nfn old_report() {\n    format_row()\n}\n";
 
 /// A class `P` with the fields `x` and `y`.
-const P: &str = "class P {\n    x: i64\n    y: i64\n}\n";
+const P: &str = "struct P {\n    x: i64\n    y: i64\n}\n";
 
 /// A class `P` with the field `x`.
-const P_X: &str = "class P {\n    x: i64\n}\n";
+const P_X: &str = "struct P {\n    x: i64\n}\n";
 
 /// An enum `Light` with the variants `Red` and `Green`.
 const LIGHT: &str = "enum Light {\n    Red\n    Green\n}\n";
 
 /// A class `P` with a field `x` and a method `reset`.
-const CLASS_P: &str = "class P {\n    x: i64\n    fn reset(self) {\n        print(1)\n    }\n}\n";
+const CLASS_P: &str = "struct P {\n    x: i64\n    fn reset(self) {\n        print(1)\n    }\n}\n";
 
 #[test]
 fn function_should_warn_when_nothing_calls_it() {
@@ -86,8 +86,8 @@ fn class_should_warn_when_only_a_type_names_it() {
             "{CLASS_P}fn show(p: P?) {{\n    print(p == None)\n}}\nfn main() {{\n    show(None)\n}}"
         ),
         W0012,
-        (1, 7, "P"),
-        &[],
+        (1, 8, "P"),
+        &[(7, 12)],
     );
 }
 
@@ -128,12 +128,12 @@ fn enum_should_hide_its_dead_method_when_nothing_builds_a_variant() {
 fn items_should_cite_their_own_dead_uses_when_they_are_not_the_first_of_their_kind() {
     judge_unused();
     // `B` is the second class, `Light` comes after the classes and `LIMIT` is the second constant.
-    let src = "class A {\n    x: i64\n}\nclass B {\n    y: i64\n}\nenum Light {\n    Red\n}\nconst ONE = 1\nconst LIMIT = 10\nfn old_report() {\n    print(B(y: LIMIT).y)\n    print(Light.Red == Light.Red)\n}\nfn main() {\n    print(ONE)\n}";
+    let src = "struct A {\n    x: i64\n}\nstruct B {\n    y: i64\n}\nenum Light {\n    Red\n}\nconst ONE = 1\nconst LIMIT = 10\nfn old_report() {\n    print(B(y: LIMIT).y)\n    print(Light.Red == Light.Red)\n}\nfn main() {\n    print(ONE)\n}";
     assert_eq!(
         found(src),
         [
-            (W0012, (1, 7), vec![]),
-            (W0012, (4, 7), vec![(13, 11)]),
+            (W0012, (1, 8), vec![]),
+            (W0012, (4, 8), vec![(13, 11)]),
             (W0012, (7, 6), vec![(14, 11), (14, 24)]),
             (W0012, (11, 7), vec![(13, 16)]),
             (W0012, (12, 4), vec![]),
@@ -145,7 +145,7 @@ fn items_should_cite_their_own_dead_uses_when_they_are_not_the_first_of_their_ki
 fn chained_calls_should_be_cited_in_check_order_when_they_start_at_one_place() {
     judge_unused();
     // Each call of the chain starts at `node`, and the innermost call is checked first.
-    let src = "class Node {\n    n: i64\n    fn next(self) -> Node {\n        self\n    }\n}\nfn old_report(node: Node) {\n    print(node.next().next().next().next().n)\n}\nfn main() {\n    print(Node(n: 1).n)\n}";
+    let src = "struct Node {\n    n: i64\n    fn next(self) -> Node {\n        self\n    }\n}\nfn old_report(node: Node) {\n    print(node.next().next().next().next().n)\n}\nfn main() {\n    print(Node(n: 1).n)\n}";
     let (_, ds) = checked(src);
     let cited: Vec<Vec<&str>> = (ds.iter())
         .map(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect())
@@ -234,10 +234,10 @@ fn underscore_function_should_not_warn() {
 }
 
 #[test]
-fn underscore_class_should_not_warn_when_nothing_builds_it() {
+fn underscore_struct_should_not_warn_when_nothing_builds_it() {
     judge_unused();
-    // A class is never a root, so only the report skips its `_` name.
-    clean("class _Pad {\n    x: i64\n}\nfn main() {}");
+    // A struct is never a root, so only the report skips its `_` name.
+    clean("struct _Pad {\n    x: i64\n}\nfn main() {}");
 }
 
 #[test]
@@ -263,7 +263,7 @@ fn dead_function_should_not_warn_when_the_program_has_an_error() {
 #[test]
 fn is_judged_should_name_the_warnings_that_an_error_stops() {
     judge_unused();
-    let src = "class P {\n    x: i64\n}\nfn dead() {}\nfn main() {\n    let _p = P(x: 1)\n    let u = 1\n}";
+    let src = "struct P {\n    x: i64\n}\nfn dead() {}\nfn main() {\n    let _p = P(x: 1)\n    let u = 1\n}";
     // In order of position: the field, the function, the variable.
     let found: Vec<Code> = diags(src).iter().map(Diagnostic::code).collect();
     assert_eq!(found, [W0013, W0012, W0014], "no error");
@@ -294,7 +294,7 @@ fn generic_function_should_not_warn_when_main_calls_it() {
 fn safe_call_should_keep_its_method_live() {
     judge_unused();
     clean(
-        "class Node {\n    n: i64\n    fn size(self) -> i64 {\n        self.n\n    }\n    fn total(self) -> i64 {\n        self.size()\n    }\n}\nfn count(o: Node?) -> i64 {\n    o?.total() ?? 0\n}\nfn main() {\n    print(count(Node(n: 1)))\n}",
+        "struct Node {\n    n: i64\n    fn size(self) -> i64 {\n        self.n\n    }\n    fn total(self) -> i64 {\n        self.size()\n    }\n}\nfn count(o: Node?) -> i64 {\n    o?.total() ?? 0\n}\nfn main() {\n    print(count(Node(n: 1)))\n}",
     );
 }
 
@@ -302,9 +302,9 @@ fn safe_call_should_keep_its_method_live() {
 fn field_should_warn_when_code_only_writes_it() {
     judge_unused();
     diagnostic(
-        "class P {\n    x: i64\n    mut y: i64\n}\nfn main() {\n    let p = P(x: 1, y: 2)\n    p.y = 3\n    print(p.x)\n}",
+        "struct P {\n    x: i64\n    y: i64\n}\nfn main() {\n    let mut p = P(x: 1, y: 2)\n    p.y = 3\n    print(p.x)\n}",
         W0013,
-        (3, 9, "y"),
+        (3, 5, "y"),
         &[],
     );
 }
@@ -313,9 +313,9 @@ fn field_should_warn_when_code_only_writes_it() {
 fn field_should_warn_when_code_only_compound_assigns_it() {
     judge_unused();
     diagnostic(
-        "class P {\n    x: i64\n    mut n: i64\n}\nfn main() {\n    let p = P(x: 1, n: 0)\n    p.n += 1\n    print(p.x)\n}",
+        "struct P {\n    x: i64\n    n: i64\n}\nfn main() {\n    let mut p = P(x: 1, n: 0)\n    p.n += 1\n    print(p.x)\n}",
         W0013,
-        (3, 9, "n"),
+        (3, 5, "n"),
         &[],
     );
 }
@@ -326,7 +326,7 @@ fn field_should_warn_when_code_only_compound_assigns_it() {
 fn field_should_warn_when_the_written_eq_of_a_compared_class_does_not_read_it() {
     judge_unused();
     diagnostic(
-        "class P: Eq {\n    x: i64\n    y: i64\n    fn eq(self, other: Self) -> bool { self.x == other.x }\n}\nfn main() {\n    print(P(x: 1, y: 2) == P(x: 1, y: 3))\n}",
+        "struct P: Eq {\n    x: i64\n    y: i64\n    fn eq(self, other: Self) -> bool { self.x == other.x }\n}\nfn main() {\n    print(P(x: 1, y: 2) == P(x: 1, y: 3))\n}",
         W0013,
         (3, 5, "y"),
         &[],
@@ -393,7 +393,7 @@ fn variant_should_warn_when_only_a_dead_function_builds_it() {
 fn underscore_field_should_not_warn() {
     judge_unused();
     clean(
-        "class P {\n    x: i64\n    _pad: i64\n}\nfn main() {\n    let p = P(x: 1, _pad: 0)\n    print(p.x)\n}",
+        "struct P {\n    x: i64\n    _pad: i64\n}\nfn main() {\n    let p = P(x: 1, _pad: 0)\n    print(p.x)\n}",
     );
 }
 
@@ -478,14 +478,6 @@ fn assigned_value_should_read_its_target() {
 fn element_write_should_not_read_its_array() {
     judge_unused();
     unread_without_fix(&in_f("let mut xs = [1]\nxs[0] = 2"), (2, 13, "xs"));
-}
-
-#[test]
-fn field_write_should_read_its_root() {
-    judge_unused();
-    clean(
-        "class P {\n    mut x: i64\n}\nfn f() {\n    let p = P(x: 1)\n    p.x = 2\n}\nfn main() {\n    f()\n    print(P(x: 3).x)\n}",
-    );
 }
 
 #[test]
@@ -643,8 +635,8 @@ fn conformance_method_should_not_warn_when_its_type_is_built() {
     judge_unused();
     for src in [
         // In the list of a class, in a block of a class, and in a block of an enum.
-        "class Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nfn main() {\n    print(Circle(r: 1.0).r)\n}",
-        "class Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\nfn main() {\n    print(Circle(r: 1.0).r)\n}",
+        "struct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nfn main() {\n    print(Circle(r: 1.0).r)\n}",
+        "struct Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\nfn main() {\n    print(Circle(r: 1.0).r)\n}",
         "enum Dir {\n    North\n}\nextend Dir: Shape {\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {\n    let _ = Dir.North\n}",
         "enum Dir: Shape {\n    North\n    fn area(self) -> f64 { 1.0 }\n}\nfn main() {\n    let _ = Dir.North\n}",
     ] {
@@ -663,7 +655,7 @@ fn conformance_method_should_not_warn_when_its_type_is_built() {
 fn conformance_method_should_not_warn_when_a_root_calls_it_before_its_class_is_built() {
     judge_unused();
     clean(&format!(
-        "{SHAPE}fn main() {{\n    print(Circle(r: 1.0).r)\n}}\nfn _show(c: Circle) -> f64 {{\n    c.area()\n}}\nclass Circle: Shape {{\n    r: f64\n    fn area(self) -> f64 {{ self.r }}\n}}"
+        "{SHAPE}fn main() {{\n    print(Circle(r: 1.0).r)\n}}\nfn _show(c: Circle) -> f64 {{\n    c.area()\n}}\nstruct Circle: Shape {{\n    r: f64\n    fn area(self) -> f64 {{ self.r }}\n}}"
     ));
 }
 
@@ -673,14 +665,14 @@ fn conformance_method_should_not_warn_when_a_root_calls_it_before_its_class_is_b
 fn helper_should_warn_when_only_the_conformance_method_of_an_unbuilt_class_calls_it() {
     judge_unused();
     let src = format!(
-        "{SHAPE}fn helper() -> f64 {{\n    1.0\n}}\nclass Circle: Shape {{\n    r: f64\n    fn area(self) -> f64 {{ helper() }}\n}}\nfn main() {{}}"
+        "{SHAPE}fn helper() -> f64 {{\n    1.0\n}}\nstruct Circle: Shape {{\n    r: f64\n    fn area(self) -> f64 {{ helper() }}\n}}\nfn main() {{}}"
     );
     assert_eq!(
         found(&src),
         [
             (W0012, (1, 11), vec![]),
             (W0012, (4, 4), vec![(9, 28)]),
-            (W0012, (7, 7), vec![])
+            (W0012, (7, 8), vec![])
         ]
     );
 }
@@ -692,7 +684,7 @@ fn helper_should_warn_when_only_the_conformance_method_of_an_unbuilt_class_calls
 fn extend_block_should_warn_only_when_its_type_is_built() {
     judge_unused();
     let block = "extend Circle {\n    fn grow(self) -> f64 { 1.0 }\n}\n";
-    let class = "class Circle {\n    r: f64\n}\n";
+    let class = "struct Circle {\n    r: f64\n}\n";
     diagnostic(
         &format!("{class}{block}fn main() {{\n    print(Circle(r: 1.0).r)\n}}"),
         W0012,
@@ -702,7 +694,7 @@ fn extend_block_should_warn_only_when_its_type_is_built() {
     diagnostic(
         &format!("{class}{block}fn main() {{}}"),
         W0012,
-        (1, 7, "Circle"),
+        (1, 8, "Circle"),
         &[],
     );
     clean(&format!(
@@ -712,7 +704,7 @@ fn extend_block_should_warn_only_when_its_type_is_built() {
 
 /// A generic class `Crate`, and a block of it with a bound, a live method `live` and a dead method
 /// `spare`, and a `main` that calls `live` on a `Circle`.
-const CRATE_T: &str = "class Crate<T> {\n    inner: T\n}\n";
+const CRATE_T: &str = "struct Crate<T> {\n    inner: T\n}\n";
 const LIVE_BLOCK: &str = "extend<T: Shape> Crate<T> {\n    fn live(self) -> f64 { self.inner.area() }\n    fn spare(self) -> f64 { 1.0 }\n}\n";
 const CALLS_LIVE: &str = "fn main() {\n    print(Crate(inner: Circle(r: 1.0)).live())\n}";
 
@@ -760,7 +752,7 @@ fn extend_block_of_an_enum_should_be_judged_as_one_of_a_class_is() {
 fn extend_block_should_be_live_when_one_of_its_methods_starts_with_underscore() {
     judge_unused();
     diagnostic(
-        "class Crate {\n    n: i64\n}\nextend Crate {\n    fn _keep(self) -> i64 { 1 }\n    fn spare(self) -> i64 { 2 }\n}\nfn main() {\n    print(Crate(n: 1).n)\n}",
+        "struct Crate {\n    n: i64\n}\nextend Crate {\n    fn _keep(self) -> i64 { 1 }\n    fn spare(self) -> i64 { 2 }\n}\nfn main() {\n    print(Crate(n: 1).n)\n}",
         W0012,
         (6, 8, "spare"),
         &[],
@@ -773,7 +765,7 @@ fn extend_block_should_be_live_when_one_of_its_methods_starts_with_underscore() 
 #[test]
 fn extend_block_should_cite_the_calls_of_its_methods_in_dead_code() {
     judge_unused();
-    let class = "class Crate {\n    n: i64\n}\n";
+    let class = "struct Crate {\n    n: i64\n}\n";
     let main = "fn main() {\n    print(Crate(n: 1).n)\n}";
     assert_eq!(
         found(&format!(
@@ -803,7 +795,7 @@ fn extend_block_should_cite_the_calls_of_its_methods_in_dead_code() {
 #[test]
 fn extend_block_should_be_judged_by_its_own_place_among_blocks() {
     judge_unused();
-    let crate_ = "class Crate<T> {\n    inner: T\n}\n";
+    let crate_ = "struct Crate<T> {\n    inner: T\n}\n";
     let dead =
         |name: &str| format!("extend<T> Crate<T> {{\n    fn {name}(self) -> i64 {{ 1 }}\n}}\n");
     let live = "extend<T: Shape> Crate<T> {\n    fn live(self) -> f64 { self.inner.area() }\n}\n";
@@ -834,7 +826,7 @@ fn extend_block_should_be_judged_by_its_own_place_among_blocks() {
 }
 
 /// A class that conforms to `Shape` with an `area` that nothing calls, and `main` that builds it.
-const CIRCLE: &str = "class Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\n";
+const CIRCLE: &str = "struct Circle {\n    r: f64\n}\nextend Circle: Shape {\n    fn area(self) -> f64 { self.r }\n}\n";
 
 /// An interface that nothing names is unused, and so is one that only a conformance names: a
 /// conformance dispatches nothing. The methods of the conformance of a type that is built are live,
@@ -867,39 +859,39 @@ fn interface_should_warn_when_no_live_code_names_or_calls_it() {
     // is one use of the interface, not one for each method.
     assert_eq!(
         found(&format!(
-            "{SHAPE}class Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T> {{\n    fn spelled(self) -> i64 {{ 1 }}\n    fn second(self) -> i64 {{ 2 }}\n}}\nfn main() {{\n    print(Crate(inner: 1).inner)\n}}"
+            "{SHAPE}struct Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T> {{\n    fn spelled(self) -> i64 {{ 1 }}\n    fn second(self) -> i64 {{ 2 }}\n}}\nfn main() {{\n    print(Crate(inner: 1).inner)\n}}"
         )),
         [(W0012, (1, 11), vec![(7, 11)]), (W0012, (7, 1), vec![])]
     );
     // The same for a block with no method.
     assert_eq!(
         found(&format!(
-            "{SHAPE}class Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T> {{\n}}\nfn main() {{\n    print(Crate(inner: 1).inner)\n}}"
+            "{SHAPE}struct Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T> {{\n}}\nfn main() {{\n    print(Crate(inner: 1).inner)\n}}"
         )),
         [(W0012, (1, 11), vec![(7, 11)]), (W0012, (7, 1), vec![])]
     );
     // The class is never built, so it is the one reported, and the bound is one use.
     assert_eq!(
         found(&format!(
-            "{SHAPE}class Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T> {{\n    fn one(self) -> i64 {{ 1 }}\n    fn two(self) -> i64 {{ 2 }}\n}}\nfn main() {{}}"
+            "{SHAPE}struct Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T> {{\n    fn one(self) -> i64 {{ 1 }}\n    fn two(self) -> i64 {{ 2 }}\n}}\nfn main() {{}}"
         )),
-        [(W0012, (1, 11), vec![(7, 11)]), (W0012, (4, 7), vec![])]
+        [(W0012, (1, 11), vec![(7, 11)]), (W0012, (4, 8), vec![])]
     );
     assert_eq!(
         found(&format!(
-            "{SHAPE}class Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T> {{\n}}\nfn main() {{}}"
+            "{SHAPE}struct Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T> {{\n}}\nfn main() {{}}"
         )),
-        [(W0012, (1, 11), vec![(7, 11)]), (W0012, (4, 7), vec![])]
+        [(W0012, (1, 11), vec![(7, 11)]), (W0012, (4, 8), vec![])]
     );
     // A conformance block names the interface in dead code only: its class is built in dead code.
     assert_eq!(
         found(&format!(
-            "{SHAPE}interface Marker {{\n}}\nclass Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T>: Marker {{\n}}\nfn unused() {{\n    let c = Crate(inner: 1)\n    print(c.inner)\n}}\nfn main() {{}}"
+            "{SHAPE}interface Marker {{\n}}\nstruct Crate<T> {{\n    inner: T\n}}\nextend<T: Shape> Crate<T>: Marker {{\n}}\nfn unused() {{\n    let c = Crate(inner: 1)\n    print(c.inner)\n}}\nfn main() {{}}"
         )),
         [
             (W0012, (1, 11), vec![(9, 11)]),
             (W0012, (4, 11), vec![]),
-            (W0012, (6, 7), vec![(12, 13)]),
+            (W0012, (6, 8), vec![(12, 13)]),
             (W0012, (11, 4), vec![])
         ]
     );
@@ -915,24 +907,24 @@ fn interface_should_not_warn_when_live_code_uses_it() {
         // (a) A live function's bound, a live method's bound, and a built class's bound.
         circle("fn total<T: Shape>(_x: T) -> f64 {\n    1.0\n}\nfn main() {\n    print(total(Circle(r: 1.0)))\n}"),
         circle("extend Circle {\n    fn fit<T: Shape>(self, _x: T) -> f64 { 1.0 }\n}\nfn main() {\n    let c = Circle(r: 1.0)\n    print(c.fit(c))\n}"),
-        circle("class Sorted<T: Shape> {\n    items: [T]\n}\nfn main() {\n    let s: Sorted<Circle> = Sorted(items: [Circle(r: 1.0)])\n    print(s.items.len())\n}"),
+        circle("struct Sorted<T: Shape> {\n    items: [T]\n}\nfn main() {\n    let s: Sorted<Circle> = Sorted(items: [Circle(r: 1.0)])\n    print(s.items.len())\n}"),
         // (a) A live method's block names it in a bound of the block's parameter: for a plain
         // block, for a conformance block, and beside the bound of a generic method.
-        circle("class Crate<T> {\n    inner: T\n}\nextend<T: Shape> Crate<T> {\n    fn spelled(self) -> f64 { self.inner.area() }\n}\nfn main() {\n    print(Crate(inner: Circle(r: 1.0)).spelled())\n}"),
-        circle("interface Other {\n    fn other(self) -> f64\n}\nclass Crate<T> {\n    inner: T\n}\nextend<T: Shape> Crate<T>: Other {\n    fn other(self) -> f64 { self.inner.area() }\n}\nfn main() {\n    print(Crate(inner: Circle(r: 1.0)).other())\n}"),
-        circle("class Crate<T> {\n    inner: T\n}\nextend<T> Crate<T> {\n    fn spelled<U: Shape>(self, _u: U) -> i64 { 3 }\n}\nfn main() {\n    let c = Crate(inner: 1)\n    print(c.inner)\n    print(c.spelled(Circle(r: 1.0)))\n}"),
+        circle("struct Crate<T> {\n    inner: T\n}\nextend<T: Shape> Crate<T> {\n    fn spelled(self) -> f64 { self.inner.area() }\n}\nfn main() {\n    print(Crate(inner: Circle(r: 1.0)).spelled())\n}"),
+        circle("interface Other {\n    fn other(self) -> f64\n}\nstruct Crate<T> {\n    inner: T\n}\nextend<T: Shape> Crate<T>: Other {\n    fn other(self) -> f64 { self.inner.area() }\n}\nfn main() {\n    print(Crate(inner: Circle(r: 1.0)).other())\n}"),
+        circle("struct Crate<T> {\n    inner: T\n}\nextend<T> Crate<T> {\n    fn spelled<U: Shape>(self, _u: U) -> i64 { 3 }\n}\nfn main() {\n    let c = Crate(inner: 1)\n    print(c.inner)\n    print(c.spelled(Circle(r: 1.0)))\n}"),
         // (a) The bound of a block with no live method names it when the block conforms a built
         // class or enum: no method names the bound.
-        circle("interface Marker {\n}\nclass Crate<T> {\n    inner: T\n}\nextend<T: Shape> Crate<T>: Marker {\n}\nfn want<X: Marker>(_x: X) -> i64 {\n    2\n}\nfn main() {\n    let c = Crate(inner: Circle(r: 1.0))\n    print(c.inner.r)\n    print(want(c))\n}"),
+        circle("interface Marker {\n}\nstruct Crate<T> {\n    inner: T\n}\nextend<T: Shape> Crate<T>: Marker {\n}\nfn want<X: Marker>(_x: X) -> i64 {\n    2\n}\nfn main() {\n    let c = Crate(inner: Circle(r: 1.0))\n    print(c.inner.r)\n    print(want(c))\n}"),
         circle("interface Marker {\n}\nenum Maybe<T> {\n    Has(T)\n    No\n}\nextend<T: Shape> Maybe<T>: Marker {\n}\nfn want<X: Marker>(_x: X) -> i64 {\n    2\n}\nfn main() {\n    let m: Maybe<Circle> = Maybe.No\n    print(want(m))\n    print(want(Maybe.Has(Circle(r: 1.0))))\n}"),
         // (b) A method of a conformance, with no bound: the call selects it.
         circle("fn main() {\n    print(Circle(r: 1.0).area())\n}"),
         // A method of the body that meets a requirement of a listed interface.
-        format!("{SHAPE}class Disc: Shape {{\n    r: f64\n    fn area(self) -> f64 {{ self.r }}\n}}\nfn main() {{\n    print(Disc(r: 1.0).area())\n}}"),
+        format!("{SHAPE}struct Disc: Shape {{\n    r: f64\n    fn area(self) -> f64 {{ self.r }}\n}}\nfn main() {{\n    print(Disc(r: 1.0).area())\n}}"),
         // (c) An interface that a used interface inherits.
-        "interface Named {\n    fn name(self) -> string\n}\ninterface Shape: Named {\n    fn area(self) -> f64\n}\nclass Disc: Shape {\n    fn name(self) -> string { \"d\" }\n    fn area(self) -> f64 { 1.0 }\n}\nfn total<T: Shape>(_x: T) -> f64 {\n    1.0\n}\nfn main() {\n    print(total(Disc()))\n}".to_string(),
+        "interface Named {\n    fn name(self) -> string\n}\ninterface Shape: Named {\n    fn area(self) -> f64\n}\nstruct Disc: Shape {\n    fn name(self) -> string { \"d\" }\n    fn area(self) -> f64 { 1.0 }\n}\nfn total<T: Shape>(_x: T) -> f64 {\n    1.0\n}\nfn main() {\n    print(total(Disc()))\n}".to_string(),
         // (c) An interface that the bound of a used requirement's own parameter names.
-        "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Mapper {\n    fn map<U: Same>(self, x: U) -> U\n}\nclass Id: Mapper {\n    fn map<U: Same>(self, x: U) -> U { x }\n}\nfn use_mapper<T: Mapper>(_m: T) -> i64 {\n    1\n}\nfn main() {\n    print(use_mapper(Id()))\n}".to_string(),
+        "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Mapper {\n    fn map<U: Same>(self, x: U) -> U\n}\nstruct Id: Mapper {\n    fn map<U: Same>(self, x: U) -> U { x }\n}\nfn use_mapper<T: Mapper>(_m: T) -> i64 {\n    1\n}\nfn main() {\n    print(use_mapper(Id()))\n}".to_string(),
         // A name that starts with `_` is kept on purpose.
         "interface _Shape {\n    fn area(self) -> f64\n}\nfn main() {}".to_string(),
     ] {
@@ -946,9 +938,9 @@ fn generic_interface_should_not_warn_when_a_call_selects_its_conformance() {
     judge_unused();
     for src in [
         // The program of the language specification.
-        "interface Convert<T> {\n    fn convert(self) -> T\n}\nclass Fahrenheit {\n    d: f64\n}\nclass Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nfn main() {\n    let f: Fahrenheit = Celsius(d: 1.0).convert()\n    print(f.d)\n}",
+        "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Fahrenheit {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nfn main() {\n    let f: Fahrenheit = Celsius(d: 1.0).convert()\n    print(f.d)\n}",
         // The `Transform` example of the generics reference.
-        "class Celsius {\n    degrees: f64\n}\nclass Fahrenheit {\n    degrees: f64\n}\ninterface Transform<T> {\n    fn transform(self) -> T\n}\nextend Celsius: Transform<Fahrenheit> {\n    fn transform(self) -> Fahrenheit {\n        Fahrenheit(degrees: self.degrees * 1.8 + 32.0)\n    }\n}\nfn main() {\n    let f: Fahrenheit = Celsius(degrees: 100.0).transform()\n    print(f.degrees)\n}",
+        "struct Celsius {\n    degrees: f64\n}\nstruct Fahrenheit {\n    degrees: f64\n}\ninterface Transform<T> {\n    fn transform(self) -> T\n}\nextend Celsius: Transform<Fahrenheit> {\n    fn transform(self) -> Fahrenheit {\n        Fahrenheit(degrees: self.degrees * 1.8 + 32.0)\n    }\n}\nfn main() {\n    let f: Fahrenheit = Celsius(degrees: 100.0).transform()\n    print(f.degrees)\n}",
     ] {
         clean(src);
     }
@@ -960,7 +952,7 @@ fn generic_interface_should_not_warn_when_a_call_selects_its_conformance() {
 fn interface_should_not_warn_when_the_bound_of_a_used_interfaces_parameter_names_it() {
     judge_unused();
     clean(
-        "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Feed<T: Same> {\n    fn feed(self, x: T) -> i64\n}\nclass A {\n    n: i64\n}\nextend A: Same {\n    fn same(self, other: A) -> bool { self.n == other.n }\n}\nclass B {\n    m: i64\n}\nextend B: Feed<A> {\n    fn feed(self, x: A) -> i64 { self.m + x.n }\n}\nfn run<T: Feed<A>>(x: T, a: A) -> i64 {\n    x.feed(a)\n}\nfn main() {\n    print(run(B(m: 1), A(n: 2)))\n}",
+        "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Feed<T: Same> {\n    fn feed(self, x: T) -> i64\n}\nstruct A {\n    n: i64\n}\nextend A: Same {\n    fn same(self, other: A) -> bool { self.n == other.n }\n}\nstruct B {\n    m: i64\n}\nextend B: Feed<A> {\n    fn feed(self, x: A) -> i64 { self.m + x.n }\n}\nfn run<T: Feed<A>>(x: T, a: A) -> i64 {\n    x.feed(a)\n}\nfn main() {\n    print(run(B(m: 1), A(n: 2)))\n}",
     );
 }
 
@@ -970,7 +962,7 @@ fn interface_should_not_warn_when_the_bound_of_a_used_interfaces_parameter_names
 fn interface_should_not_warn_when_the_bound_of_a_used_interfaces_associated_type_names_it() {
     judge_unused();
     clean(
-        "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Source {\n    type Item: Same\n    fn next(self) -> Item?\n}\nclass Tag: Same {\n    id: i64\n    fn same(self, other: Tag) -> bool { self.id == other.id }\n}\nclass Countdown: Source {\n    type Item = Tag\n    n: i64\n    fn next(self) -> Item? { if self.n > 0 { Tag(id: self.n) } else { None } }\n}\nfn first_of<S: Source>(s: S) -> S.Item? {\n    s.next()\n}\nfn main() {\n    print(first_of(Countdown(n: 1)) == None)\n    print(Tag(id: 1).id)\n}",
+        "interface Same {\n    fn same(self, other: Self) -> bool\n}\ninterface Source {\n    type Item: Same\n    fn next(self) -> Item?\n}\nstruct Tag: Same {\n    id: i64\n    fn same(self, other: Tag) -> bool { self.id == other.id }\n}\nstruct Countdown: Source {\n    type Item = Tag\n    n: i64\n    fn next(self) -> Item? { if self.n > 0 { Tag(id: self.n) } else { None } }\n}\nfn first_of<S: Source>(s: S) -> S.Item? {\n    s.next()\n}\nfn main() {\n    print(first_of(Countdown(n: 1)) == None)\n    print(Tag(id: 1).id)\n}",
     );
 }
 
@@ -992,15 +984,15 @@ fn interface_should_not_warn_when_live_code_names_it_in_an_any_type() {
         ),
         (
             "method of a class",
-            "class B {\n    fn get(self, x: (any Named)?) -> i64 { if let _ = x { 1 } else { 0 } }\n}\nfn main() { print(B().get(None)) }",
+            "struct B {\n    fn get(self, x: (any Named)?) -> i64 { if let _ = x { 1 } else { 0 } }\n}\nfn main() { print(B().get(None)) }",
         ),
         (
             "method of an extend block",
-            "class B {}\nextend B {\n    fn get(self, x: (any Named)?) -> i64 { if let _ = x { 1 } else { 0 } }\n}\nfn main() { print(B().get(None)) }",
+            "struct B {}\nextend B {\n    fn get(self, x: (any Named)?) -> i64 { if let _ = x { 1 } else { 0 } }\n}\nfn main() { print(B().get(None)) }",
         ),
         (
             "field of a built class",
-            "class H { n: (any Named)? }\nfn main() { let h = H(n: None)\nprint(h.n == None) }",
+            "struct H { n: (any Named)? }\nfn main() { let h = H(n: None)\nprint(h.n == None) }",
         ),
         (
             "payload of a built enum",
@@ -1020,7 +1012,7 @@ fn interface_should_not_warn_when_live_code_names_it_in_an_any_type() {
         ),
         (
             "associated type of a conformance that a method does not name",
-            "interface Src {\n    type Item\n}\nclass B: Src {\n    type Item = (any Named)?\n}\nfn main() { let _b = B() }",
+            "interface Src {\n    type Item\n}\nstruct B: Src {\n    type Item = (any Named)?\n}\nfn main() { let _b = B() }",
         ),
     ] {
         let src = format!("{named}{rest}");
@@ -1052,9 +1044,9 @@ fn interface_should_warn_when_only_dead_code_names_it_in_an_any_type() {
     let named = "interface Named {\n    fn name(self) -> string\n}\n";
     assert_eq!(
         found(&format!(
-            "{named}class H {{ n: (any Named)? }}\nfn main() {{}}"
+            "{named}struct H {{ n: (any Named)? }}\nfn main() {{}}"
         )),
-        [(W0012, (1, 11), vec![]), (W0012, (4, 7), vec![])]
+        [(W0012, (1, 11), vec![]), (W0012, (4, 8), vec![])]
     );
     assert_eq!(
         found(&format!(
@@ -1104,9 +1096,9 @@ fn prelude_interface_should_not_warn_when_nothing_uses_it() {
 fn field_should_warn_when_live_code_only_pushes_onto_it() {
     judge_unused();
     diagnostic(
-        "class P {\n    mut xs: [i64]\n}\nfn main() {\n    let p = P(xs: [1])\n    p.xs.push(2)\n}",
+        "struct P {\n    xs: [i64]\n}\nfn f(mut p: P) {\n    p.xs.push(2)\n}\nfn main() {\n    let mut p = P(xs: [1])\n    f(mut p)\n    let _ = p\n}",
         W0013,
-        (2, 9, "xs"),
+        (2, 5, "xs"),
         &[],
     );
 }
@@ -1117,20 +1109,11 @@ fn field_should_warn_when_live_code_only_pushes_onto_it() {
 fn field_should_warn_when_live_code_only_pushes_onto_one_of_its_elements() {
     judge_unused();
     diagnostic(
-        "class P {\n    mut b: [[i64]]\n    c: i64\n}\nfn main() {\n    let p = P(b: [[1]], c: 0)\n    p.b[p.c].push(2)\n}",
+        "struct P {\n    b: [[i64]]\n    c: i64\n}\nfn main() {\n    let mut p = P(b: [[1]], c: 0)\n    p.b[p.c].push(2)\n}",
         W0013,
-        (2, 9, "b"),
+        (2, 5, "b"),
         &[],
     );
-}
-
-/// A method named `push` of a class reads its receiver as any method does: the local, and the
-/// field that holds the object, whether it is reached by an index or not, are used.
-#[test]
-fn receiver_of_a_class_push_should_be_read() {
-    judge_unused();
-    let src = "class Pile {\n    mut n: i64\n    fn push(self, x: i64) { self.n += x }\n}\nclass Holder {\n    pile: Pile\n    piles: [Pile]\n}\nfn main() {\n    let pile = Pile(n: 0)\n    pile.push(1)\n    let holder = Holder(pile: pile, piles: [pile])\n    holder.pile.push(2)\n    holder.piles[0].push(3)\n    let piles = [pile]\n    piles[0].push(4)\n    print(holder.pile.n)\n}";
-    assert_eq!(found(src), Vec::new());
 }
 
 /// How many types the W0013 walk of `dbg` read for `src`, which holds a field that nothing reads.
@@ -1149,7 +1132,7 @@ fn shown_visits(src: &str) -> usize {
 /// `B(E(k+1)<T?>)`, so the instances of the next enum double at each level. The last enum holds
 /// the class `P` and the parameter. `main` builds `E0<i64>` and shows it with `dbg`.
 fn enum_chain(n: usize) -> String {
-    let mut src = String::from("class P {\n    x: i64\n}\n");
+    let mut src = String::from("struct P {\n    x: i64\n}\n");
     for k in 0..n - 1 {
         let next = k + 1;
         writeln!(
@@ -1162,23 +1145,6 @@ fn enum_chain(n: usize) -> String {
     writeln!(src, "enum E{last}<T> {{\n    A(P)\n    B(T)\n}}")
         .expect("writing to a `String` should succeed");
     src + "fn main() {\n    let _p = P(x: 1)\n    let e: E0<i64> = E0.Z\n    dbg(e)\n}"
-}
-
-/// The chain `C0<T>` to `C{n-1}<T>` of classes, as `enum_chain` is of enums.
-fn class_chain(n: usize) -> String {
-    let mut src = String::new();
-    for k in 0..n - 1 {
-        let next = k + 1;
-        writeln!(
-            src,
-            "class C{k}<T> {{\n    a: [C{next}<[T]>]\n    b: [C{next}<T?>]\n}}"
-        )
-        .expect("writing to a `String` should succeed");
-    }
-    let last = n - 1;
-    writeln!(src, "class C{last}<T> {{\n    x: T\n}}")
-        .expect("writing to a `String` should succeed");
-    src + "fn main() {\n    dbg(C0<i64>(a: [], b: []))\n}"
 }
 
 /// The walk reads the structure of the operand and each enum declaration once, not the instances
@@ -1263,179 +1229,6 @@ fn shown_walk_should_visit_each_struct_declaration_once() {
     // The proof of a generated `==` grows with the instances, so this chain is shorter.
     let visits = |n| shown_visits(&struct_chain(n, "print(s == s)"));
     assert_near_linear(visits(4), visits(8), visits(12));
-}
-
-/// A class shows its fields as `print` does, so the walk stops at it: it reads no type that the
-/// class holds, whatever the chain of classes below it.
-#[test]
-fn shown_by_dbg_should_stop_at_a_class() {
-    assert_eq!(shown_visits(&class_chain(12)), 1);
-    assert_eq!(shown_visits(&class_chain(6)), 1);
-}
-
-/// A `dbg` that no live code reaches gives no label, and does not take the label from a later `dbg`
-/// that live code reaches.
-#[test]
-fn shown_by_dbg_should_ignore_a_dbg_in_dead_code() {
-    judge_unused();
-    let dead = "class P {\n    x: i64\n}\nfn never(p: P) {\n    dbg(p)\n}\n";
-    assert_eq!(
-        found(&format!(
-            "{dead}fn main() {{\n    let p = P(x: 1)\n    print(p)\n}}"
-        )),
-        [(W0013, (2, 5), vec![]), (W0012, (4, 4), vec![])]
-    );
-    assert_eq!(
-        found(&format!(
-            "{dead}fn main() {{\n    let p = P(x: 1)\n    dbg(p)\n}}"
-        )),
-        [(W0013, (2, 5), vec![(9, 5)]), (W0012, (4, 4), vec![])]
-    );
-}
-
-/// `dbg` shows the fields of a class that its operand is, or holds in an array, an optional or an
-/// enum payload. It writes a class field as `print` does, and a written `to_string` as its text.
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "a table of rows, each one program and its labels"
-)]
-fn shown_by_dbg_should_label_only_the_fields_that_dbg_shows() {
-    judge_unused();
-    let row = |decls: &str, shown: &str| {
-        let src = format!("{decls}fn main() {{\n    {shown}\n}}");
-        found(&src)
-            .into_iter()
-            .filter(|(code, ..)| *code == W0013)
-            .map(|(_, at, shows)| (at.0, !shows.is_empty()))
-            .collect::<Vec<_>>()
-    };
-    let p = "class P {\n    x: i64\n}\n";
-    let q = format!("{p}class Q {{\n    p: P\n}}\n");
-    // Line 2 is `x`, and line 5 is `p`.
-    assert_eq!(row(p, "dbg(P(x: 1))"), [(2, true)], "the operand");
-    assert_eq!(
-        row(&q, "dbg(Q(p: P(x: 1)))"),
-        [(2, false), (5, true)],
-        "a class field"
-    );
-    assert_eq!(row(p, "dbg([P(x: 2)])"), [(2, true)], "an array");
-    let written =
-        "class R {\n    y: i64\n    fn to_string(self) -> string {\n        \"r\"\n    }\n}\n";
-    assert_eq!(
-        row(written, "dbg(R(y: 2))"),
-        [(2, false)],
-        "a written to_string"
-    );
-    assert_eq!(row(written, "dbg([R(y: 2)])"), [(2, false)], "in an array");
-    let boxed = "class Box<T> {\n    v: T\n}\n";
-    assert_eq!(
-        row(&format!("{p}{boxed}"), "dbg(Box(v: P(x: 1)))"),
-        [(2, false), (5, true)],
-        "a generic class"
-    );
-    // The `Display` of `W<i64>` may apply to the instance that the enum holds, so the field gets no
-    // label. A class without a written `Display` keeps its label, and so does a type that its
-    // written `Display` does not match.
-    let on = |display: &str, payload: &str| {
-        format!("class W<T> {{\n    v: T\n}}\n{display}enum E<T> {{\n    A({payload})\n}}\n")
-    };
-    let for_i64 =
-        "extend W<i64>: Display {\n    fn to_string(self) -> string {\n        \"w\"\n    }\n}\n";
-    let bounded = "extend<T: Eq> W<T>: Display {\n    fn to_string(self) -> string {\n        \"w\"\n    }\n}\n";
-    let held = "let e: E<i64> = E.A(W(v: 1))\n    dbg(e)";
-    // A bound that fails still skips the type, so the field gets no label. This is accepted.
-    let failing = "interface Mark {}\nextend<T: Mark> W<T>: Display {\n    fn to_string(self) -> string {\n        \"w\"\n    }\n}\n";
-    for (display, payload, shown, label, what) in [
-        (
-            for_i64,
-            "W<T>",
-            held,
-            false,
-            "a written Display for one argument",
-        ),
-        (
-            bounded,
-            "W<T>",
-            held,
-            false,
-            "a written Display with a bound",
-        ),
-        (
-            for_i64,
-            "[W<T>]",
-            "let e: E<i64> = E.A([W(v: 1)])\n    dbg(e)",
-            false,
-            "in an array",
-        ),
-        (for_i64, "W<T>?", held, false, "in an optional"),
-        (bounded, "W<T>", "dbg(W(v: 1))", false, "a bound that holds"),
-        (
-            for_i64,
-            "W<T>",
-            "dbg(W(v: \"s\"))",
-            true,
-            "no match, no parameter",
-        ),
-        (
-            failing,
-            "W<T>",
-            "dbg(W(v: \"s\"))",
-            false,
-            "a bound that fails",
-        ),
-        ("", "W<T>", held, true, "no written Display"),
-    ] {
-        let src = on(display, payload);
-        let got = row(&src, shown);
-        assert_eq!(got, [(2, label)], "{what}");
-    }
-    // The text of `F<P>` hides `x`, and `E<T>` passes its argument to `F<T>`: the rule that hides
-    // an argument is the same for the payload of another enum as for the operand. Line 2 is `x`.
-    let f_display = "extend F<P>: Display {\n    fn to_string(self) -> string {\n        \"custom\"\n    }\n}\n";
-    let f_bounded = "interface Mark {}\nextend<T: Mark> F<T>: Display {\n    fn to_string(self) -> string {\n        \"custom\"\n    }\n}\n";
-    let held = "dbg(E.A(F.A(P(x: 1))))";
-    for (display, payload, more, shown, label, what) in [
-        (f_display, "F<T>", "", held, false, "through the payload"),
-        (
-            f_display,
-            "F<T>",
-            "enum E2<T> {\n    A(E<T>)\n}\n",
-            "dbg(E2.A(E.A(F.A(P(x: 1)))))",
-            false,
-            "through two payloads",
-        ),
-        (
-            f_display,
-            "[F<T>]",
-            "",
-            "dbg(E.A([F.A(P(x: 1))]))",
-            false,
-            "through an array",
-        ),
-        (
-            f_display,
-            "F<T>?",
-            "",
-            "let e: E<P> = E.A(F.A(P(x: 1)))\n    dbg(e)",
-            false,
-            "through an optional",
-        ),
-        (
-            f_bounded,
-            "F<T>",
-            "",
-            held,
-            false,
-            "a written Display with a bound",
-        ),
-        ("", "F<T>", "", held, true, "no written Display"),
-    ] {
-        let src = format!(
-            "class P {{\n    x: i64\n}}\nenum F<T> {{\n    A(T)\n}}\n{display}enum E<T> {{\n    A({payload})\n}}\n{more}"
-        );
-        assert_eq!(row(&src, shown), [(2, label)], "{what}");
-    }
 }
 
 /// An alias body that names `any I` uses `I`, also when nothing uses the alias. A body with no

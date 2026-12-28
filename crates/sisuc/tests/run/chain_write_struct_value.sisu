@@ -1,0 +1,42 @@
+// GIVEN structs with fields, nested structs, and arrays, and optional bindings
+// WHEN `main` writes and pushes through `?.`
+// THEN present values update in place, absent values do nothing, and copies stay unchanged
+struct Inner {
+    n: i64
+}
+
+struct Item {
+    n: i64
+    i: Inner
+    xs: [i64]
+    ops: [i64]?
+}
+
+struct Holder {
+    i: Inner
+}
+
+fn main() {
+    let mut o: Item? = Item(n: 1, i: Inner(n: 1), xs: [1, 2], ops: [3])
+    o?.n = 2
+    print(o?.n ?? 0)                  // 2
+    o?.i?.n = 3
+    print(o?.i?.n ?? 0)               // 3
+    o?.xs?.push(6)
+    print(o?.xs ?? [])                // [1, 2, 6]
+    o?.ops?.push(7)
+    print(o?.ops ?? [])               // [3, 7]
+
+    let mut absent: Item? = None
+    absent?.n = 2
+    absent?.i?.n = 3
+    absent?.xs?.push(6)
+    absent?.ops?.push(7)
+    print(absent == None)             // true
+
+    let orig: Holder? = Holder(i: Inner(n: 1))
+    let mut copy = orig
+    copy?.i?.n = 9
+    print(orig?.i?.n ?? 0)            // 1
+    print(copy?.i?.n ?? 0)            // 9
+}

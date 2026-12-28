@@ -1,5 +1,5 @@
 // A `;` stands in for a line break between two things on one line (ADR 0028).
-class P { x: i64; y: i64; fn sum(self) -> i64 { self.x + self.y } }
+struct P { x: i64; y: i64; fn sum(self) -> i64 { self.x + self.y } }
 
 enum E { A; B }
 

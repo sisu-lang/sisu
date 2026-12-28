@@ -1,7 +1,7 @@
 // A chain of 300 000 objects that each hold the next in an array `[A]`, run under a 256 KiB
 // stack. The drop of the array is not a loop over the objects, so it needs a frame for each
 // level until the depth limit, and then defers the rest.
-class A {
+struct A {
     _next: [A]
 }
 

@@ -1,5 +1,5 @@
 // `chars()`, `bytes()` and `string(cs)` on text of every UTF-8 width: 1, 2, 3 and 4 bytes.
-class Doc {
+struct Doc {
     name: string
     letters: [char]
 }

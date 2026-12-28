@@ -3,13 +3,13 @@
 const SOLAR_MASS = 4.0 * f64.pi * f64.pi
 const DAYS_PER_YEAR = 365.24
 
-class Body {
-    mut x: f64
-    mut y: f64
-    mut z: f64
-    mut vx: f64
-    mut vy: f64
-    mut vz: f64
+struct Body {
+    x: f64
+    y: f64
+    z: f64
+    vx: f64
+    vy: f64
+    vz: f64
     mass: f64
 }
 
@@ -28,7 +28,7 @@ fn planet(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64) -> Body 
 }
 
 // Gives the sun the velocity that makes the total momentum zero.
-fn offset_momentum(bodies: [Body]) {
+fn offset_momentum(mut bodies: [Body]) {
     let mut px = 0.0
     let mut py = 0.0
     let mut pz = 0.0
@@ -37,10 +37,9 @@ fn offset_momentum(bodies: [Body]) {
         py += b.vy * b.mass
         pz += b.vz * b.mass
     }
-    let sun = bodies[0]
-    sun.vx = -px / SOLAR_MASS
-    sun.vy = -py / SOLAR_MASS
-    sun.vz = -pz / SOLAR_MASS
+    bodies[0].vx = -px / SOLAR_MASS
+    bodies[0].vy = -py / SOLAR_MASS
+    bodies[0].vz = -pz / SOLAR_MASS
 }
 
 fn energy(bodies: [Body]) -> f64 {
@@ -60,35 +59,33 @@ fn energy(bodies: [Body]) -> f64 {
     e
 }
 
-fn advance(bodies: [Body], dt: f64) {
+fn advance(mut bodies: [Body], dt: f64) {
     let n = bodies.len()
     for i in 0..n {
-        let a = bodies[i]
         for j in i + 1..n {
-            let b = bodies[j]
-            let dx = a.x - b.x
-            let dy = a.y - b.y
-            let dz = a.z - b.z
+            let dx = bodies[i].x - bodies[j].x
+            let dy = bodies[i].y - bodies[j].y
+            let dz = bodies[i].z - bodies[j].z
             let d2 = dx * dx + dy * dy + dz * dz
             let mag = dt / (d2 * d2.sqrt())
-            a.vx -= dx * b.mass * mag
-            a.vy -= dy * b.mass * mag
-            a.vz -= dz * b.mass * mag
-            b.vx += dx * a.mass * mag
-            b.vy += dy * a.mass * mag
-            b.vz += dz * a.mass * mag
+            bodies[i].vx -= dx * bodies[j].mass * mag
+            bodies[i].vy -= dy * bodies[j].mass * mag
+            bodies[i].vz -= dz * bodies[j].mass * mag
+            bodies[j].vx += dx * bodies[i].mass * mag
+            bodies[j].vy += dy * bodies[i].mass * mag
+            bodies[j].vz += dz * bodies[i].mass * mag
         }
     }
-    for b in bodies {
-        b.x += dt * b.vx
-        b.y += dt * b.vy
-        b.z += dt * b.vz
+    for i in 0..n {
+        bodies[i].x += dt * bodies[i].vx
+        bodies[i].y += dt * bodies[i].vy
+        bodies[i].z += dt * bodies[i].vz
     }
 }
 
 fn main() {
     let steps = 5_000_000
-    let bodies = [
+    let mut bodies = [
         Body(x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, mass: SOLAR_MASS),
         planet(
             4.84143144246472090, -1.16032004402742839, -1.03622044471123109e-1,
@@ -111,11 +108,11 @@ fn main() {
             5.15138902046611451e-5
         ),
     ]
-    offset_momentum(bodies)
+    offset_momentum(mut bodies)
     let before = energy(bodies)
     print("{before:.9}")
     for _ in 0..steps {
-        advance(bodies, 0.01)
+        advance(mut bodies, 0.01)
     }
     let after = energy(bodies)
     print("{after:.9}")

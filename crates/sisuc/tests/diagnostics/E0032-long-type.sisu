@@ -1,4 +1,4 @@
-class P<A, B> {
+struct P<A, B> {
     a: A
     b: B
 }

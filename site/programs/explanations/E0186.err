@@ -1,0 +1,12 @@
+error[E0186]: `c` is a `mut` parameter, and it may be empty at this exit
+  --> E0186.sisu:11:1
+   |
+10 |     consume(move c)
+   |             ------ `c` moved here
+11 | }
+   | ^ the caller gets `c` back here
+   |
+   = help: set `c` again before this exit
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0186

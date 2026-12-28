@@ -1,4 +1,4 @@
-class u8 {
+struct u8 {
     n: i64
 }
 

@@ -1,4 +1,4 @@
-class Two<A, B> {
+struct Two<A, B> {
     a: A
     b: B
 }

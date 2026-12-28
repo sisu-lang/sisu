@@ -5,7 +5,7 @@
 // AND `g3` takes two `mk2()` calls and then `mk()`
 // THEN each `mk2()` waits for the later argument that binds its context, so the program checks
 // AND `g` prints 11 and `g3` prints 21
-class Two<A, B> {
+struct Two<A, B> {
     a: [A]
     b: B
 }

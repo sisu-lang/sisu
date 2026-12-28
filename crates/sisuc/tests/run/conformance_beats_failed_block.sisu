@@ -12,15 +12,15 @@ interface Get {
     fn get(self) -> i64
 }
 
-class Box<T> {
+struct Box<T> {
     value: T
 }
 
-class Node {
+struct Node {
     id: i64
 }
 
-class Mark: Flag {
+struct Mark: Flag {
     fn weight(self) -> i64 {
         1
     }

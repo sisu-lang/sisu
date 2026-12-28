@@ -1,0 +1,16 @@
+warning[W0002]: `b` is never reassigned, so its `mut` changes nothing for the caller
+ --> E0188.sisu:7:21
+  |
+7 | fn two(a: File, mut b: File) {}
+  |                     ^ never reassigned
+
+error[E0188]: `c` is in use here, and this also reaches it
+  --> E0188.sisu:11:12
+   |
+11 |     two(c, mut c)
+   |         -  ^^^^^ this reaches `c`
+   |         |
+   |         the call reads `c` for its whole run
+
+sisu: 1 error, 1 warning
+sisu: for more on a code, run `sisu explain <code>`: E0188, W0002

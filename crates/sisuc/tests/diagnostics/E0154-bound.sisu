@@ -2,7 +2,7 @@ interface Shape {
     fn area(self) -> f64
 }
 
-class Node {
+struct Node {
     id: i64
 }
 

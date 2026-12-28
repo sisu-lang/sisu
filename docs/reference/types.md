@@ -32,7 +32,7 @@ These are the built-in types:
 | `char` | One Unicode scalar value |
 | `string` | Text in UTF-8 |
 
-A program can also use [arrays](arrays.md), such as `[i64]`, optionals, such as `i64?`, and the [classes](classes.md) and enums that it declares.
+A program can also use [arrays](arrays.md), such as `[i64]`, optionals, such as `i64?`, and the [structs](structs.md) and [enums](enums.md) that it declares.
 
 ## Type names
 
@@ -55,7 +55,7 @@ fn main() {
 The forms of a type name:
 
 - A built-in type, such as `i64`.
-- The name of a class, a struct or an enum that the program declares. A generic class, struct or enum also takes type arguments, such as `Stack<i64>` ([Generics](generics.md#type-arguments)).
+- The name of a struct or an enum that the program declares. A generic struct or enum also takes type arguments, such as `Stack<i64>` ([Generics](generics.md#type-arguments)).
 - `[T]`, an array of elements of the type `T`.
 - `T?`, an optional of the type `T`.
 
@@ -386,7 +386,7 @@ fn main() {
 
 **The enums**
 
-- `Option<T>` is the enum with the variants `None` and `Some(T)`. `Result<T, E>` is the enum with the variants `Ok(T)` and `Err(E)`. [Errors and Result](errors.md#results) tells how a result is used.
+- `Option<T>` is the enum with the variants `None` and `Some(T)`. `Result<T, E>` is the enum with the variants `Ok(T)` and `Err(E)`. Both declare `<T: NoCopy>` (and `<E: NoCopy>`), so they can hold move-only values. [Errors and Result](errors.md#results) tells how a result is used.
 - `Some`, `None`, `Ok` and `Err` are names in expressions and in patterns, without the name of the enum.
 - `Some(p)` and `None` match the optional itself. A variant, a literal or a range matches the value inside it, and a name or `_` matches the whole optional.
 - Only the top of an `if let` or a `while let` takes off one layer. [Patterns on an optional](enums.md#patterns-on-an-optional) has the rules.
@@ -441,7 +441,7 @@ fn main() {
 - `??` and `if let` peel one layer.
 - On an `i64??` named `x`, `x ?? 5` gives an `i64?`, and `(x ?? None) ?? 0` gives an `i64`.
 - `if let y = x` binds `y` with the type `i64?`.
-- `?.` removes one layer. If `a?.b` has a `b` of the type `i64?`, it gives an `i64?`, not an `i64??`.
+- `?.` removes one layer. If `a?.b` has a `b` of the type `i64?`, it gives an `i64?`, not an `i64??`. The same holds for a write, a compound write, a `push` and a `mut self` call through `?.`.
 - A type argument can be an optional ([Type arguments](generics.md#type-arguments)).
 
 **Printing**

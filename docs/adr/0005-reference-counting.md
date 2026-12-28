@@ -1,7 +1,7 @@
 # Memory is managed by reference counting
 
-Status: changed in part by [ADR 0046](0046-structs-replace-classes.md), when
-classes go. Counts stay, as an implementation of copies, and a cycle of
+Status: changed in part by [ADR 0046](0046-structs-replace-classes.md) (built
+2026-12-27). Counts stay, as an implementation of copies, and a cycle of
 counted values can no longer be made.
 
 Every heap object carries a count of the references to it. Generated code

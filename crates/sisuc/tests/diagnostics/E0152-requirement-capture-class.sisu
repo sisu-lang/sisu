@@ -6,11 +6,11 @@ interface Mix<T> {
     fn mix<M_2: Convert<T>>(self, other: M_2) -> T
 }
 
-class M_2 {
+struct M_2 {
     n: i64
 }
 
-class Box {
+struct Box {
     n: i64
 }
 

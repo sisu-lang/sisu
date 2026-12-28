@@ -3,7 +3,7 @@
 A *generic* declaration has *type parameters*, so that one definition works for many types. A use of it gives a *type argument* for each parameter.
 
 ```sisu
-class Box<T> {
+struct Box<T> {
     value: T
 }
 
@@ -19,14 +19,14 @@ fn main() {
 }
 ```
 
-`first` works for an array whose elements have a type that a type argument can be ([Type arguments](#type-arguments)). A function, a class, a struct and an enum can be generic. This page also tells what a generic body can do with a value of a type parameter, and which features are in development.
+`first` works for an array whose elements have a type that a type argument can be ([Type arguments](#type-arguments)). A function, a struct and an enum can be generic. This page also tells what a generic body can do with a value of a type parameter, and which features are in development.
 
 ## Type parameters
 
-The type parameters of a declaration are names between `<` and `>` after the name of the declaration. A function, a class, a struct or an enum can have them.
+The type parameters of a declaration are names between `<` and `>` after the name of the declaration. A function, a struct or an enum can have them.
 
 ```sisu
-class Pair<A, B> {
+struct Pair<A, B> {
     first: A
     second: B
 
@@ -63,7 +63,7 @@ fn main() {
 **Rules**
 
 - A type parameter can be the type of a parameter, a field, a payload, a return value or a binding.
-- A method of a generic class, struct or enum can use the type parameters of its type.
+- A method of a generic struct or enum can use the type parameters of its type.
 - A method can add type parameters of its own, such as `C` in `with_second`.
 - Two type parameters of one declaration cannot have the same name. A method cannot reuse a name from its type. [E0034](../diagnostics/E0034.md)
 - A type parameter cannot take a reserved name, such as `i64` or `Option`. [E0026](../diagnostics/E0026.md)
@@ -71,7 +71,7 @@ fn main() {
 - `@inline` and `@noinline` on a generic function or method apply to every instantiation ([Attributes](attributes.md#inline-and-noinline)).
 
 ```sisu
-class Box<T> {
+struct Box<T> {
     value: T
 
     fn map<T>(self, x: T) -> T {         // error[E0034]
@@ -84,10 +84,10 @@ fn main() {}
 
 ## Type arguments
 
-A type argument is a type between `<` and `>` after the name of a generic class, struct or enum. It can be any type that a value can have, such as `i64`, `[string]` or another generic type.
+A type argument is a type between `<` and `>` after the name of a generic struct or enum. It can be any type that a value can have, such as `i64`, `[string]` or another generic type.
 
 ```sisu
-class Box<T> {
+struct Box<T> {
     value: T
 }
 
@@ -106,13 +106,13 @@ fn main() {
 **Rules**
 
 - A type gives one type argument for each type parameter. `Box` alone and `Box<i64, i64>` are errors. [E0137](../diagnostics/E0137.md)
-- A class, a struct, an enum or a function that is not generic takes no type arguments. [E0137](../diagnostics/E0137.md)
+- A struct, an enum or a function that is not generic takes no type arguments. [E0137](../diagnostics/E0137.md)
 - The type arguments of a variant go on its enum: `Tree<i64>.Node(...)`, not `Tree.Node<i64>(...)`. [E0137](../diagnostics/E0137.md)
 - A type argument can be an optional, such as `i64?` in `Box<i64?>`.
 - A type argument can be `unit`, such as `T` in `id(print(1))` ([unit](types.md#unit)). It cannot be `never`, such as the type of `panic("x")`. [E0138](../diagnostics/E0138.md)
 
 ```sisu
-class Box<T> {
+struct Box<T> {
     value: T
 }
 
@@ -126,8 +126,8 @@ fn main() {
 A call usually needs no type arguments. `sisu` finds each one from the arguments of the call, or from the type that the context expects. The context can be a `let` with a type, a parameter or a return type.
 
 ```sisu
-class Stack<T> {
-    mut items: [T]
+struct Stack<T> {
+    items: [T]
 }
 
 fn empty<T>() -> Stack<T> {
@@ -329,7 +329,6 @@ When the compiler can tell which bound fixes the error, the help names it ([Boun
 - `==` and `!=` need `T: Eq`. Two `T?` values need it too. [E0139](../diagnostics/E0139.md)
 - `<`, `<=`, `>` and `>=` need `T: Ord`. [E0139](../diagnostics/E0139.md)
 - `contains` on a `[T]` uses `==`, so it needs `T: Eq`. [E0154](../diagnostics/E0154.md)
-- `is` needs `T: AnyObject`, because `T` can be a type that is not a class. [E0046](../diagnostics/E0046.md)
 - A method other than `to_string()` needs a bound that gives it. When one interface declares the method, the help names it. [E0063](../diagnostics/E0063.md)
 
 **What a `T` cannot do**
@@ -337,7 +336,7 @@ When the compiler can tell which bound fixes the error, the help names it ([Boun
 - Be an operand of `+` or of any other operator that computes, whatever the bounds are. [E0139](../diagnostics/E0139.md)
 - Be an operand of `!`, `&&` or `||`. They take only a `bool`. [E0032](../diagnostics/E0032.md)
 - Have a field. [E0063](../diagnostics/E0063.md)
-- Fill an array with `[x; n]`, because `T` can be a class ([Filled arrays](arrays.md#filled-arrays)). `[None; n]` is valid. [E0067](../diagnostics/E0067.md)
+- Fill an array with `[x; n]` when `T` carries `T: NoCopy`, because `[x; n]` copies `x` ([Filled arrays](arrays.md#filled-arrays)). [E0187](../diagnostics/E0187.md)
 - Be the subject of a `match`. In a payload of the type `T`, a pattern is a name or `_` ([Variant patterns](enums.md#variants)). [E0124](../diagnostics/E0124.md)
 - Meet a value of another type in a comparison (`==`, `!=`, `<`, `<=`, `>` or `>=`), whatever the bounds are. `a == 5`, `a < 5` and `a < b` with a `U` cannot be compared. [E0047](../diagnostics/E0047.md) A `T` beside a `T?` is not another type: with `T: Eq`, `a == o` is valid for `a: T` and `o: T?`. `<` does not take a `T` beside a `T?`. [E0159](../diagnostics/E0159.md)
 
@@ -353,7 +352,7 @@ The sections [Bounds](#bounds) and [Interfaces](#interfaces) tell how a generic 
 
 ## Growing type arguments
 
-A generic function, class, struct or enum cannot use itself with a type argument that grows, directly or through other declarations. `nest([x], n - 1)` in `nest<T>` calls `nest` with `[T]` for `T`, and then with `[[T]]`, without end. This is an error ([E0140](../diagnostics/E0140.md)).
+A generic function, struct or enum cannot use itself with a type argument that grows, directly or through other declarations. `nest([x], n - 1)` in `nest<T>` calls `nest` with `[T]` for `T`, and then with `[[T]]`, without end. This is an error ([E0140](../diagnostics/E0140.md)).
 
 ```sisu
 fn nest<T>(x: T, n: i64) {
@@ -405,37 +404,33 @@ fn main() {
 - A use that the bounds do not give is an error where the body is written. The help suggests the missing bound.
 - A type argument that does not meet a bound is an error at the call. The call reports it once, and the arguments after it add no error for that type.
 
-**`AnyObject`**
+**`NoCopy`**
 
-- Every class conforms to `AnyObject`. The only other type that does is an `any` value of a class-only interface.
-- `T: AnyObject` lets the body use `is` on a `T`. It also lets a class declare a [weak field](values.md#weak-fields) of type `T?`.
-- An associated type with the bound `AnyObject`, as in `type Item: AnyObject`, allows `is` on a `T.Item`.
-- An interface that inherits `AnyObject` is class-only. Its `any` values allow `is`, and a weak field can hold one.
+- `T: NoCopy` says that this code never copies a `T`, so it works with any type, also one that cannot be copied.
+- Plain `<T>` still requires a type that can be copied.
+- `NoCopy` combines with other bounds, such as `T: NoCopy & Display`.
+- A `<T: NoCopy>` body has no generated `Display` or `Eq` unless it also lists those bounds.
 
 ```sisu
-class Node {}
-
-fn same<T: AnyObject>(a: T, b: T) -> bool {
-    a is b
+fn pass<T: NoCopy>(move x: T) -> T {
+    x
 }
 
 fn main() {
-    let a = Node()
-    print(same(a, a))                  // true
-    print(same(a, Node()))             // false
+    print(pass(42))                    // 42
 }
 ```
 
 ## Interfaces
 
-An *interface* lists the methods that a type must have. A class, a struct or an enum names its interfaces after its name. A method in an interface has `self` and no body.
+An *interface* lists the methods that a type must have. A struct or an enum names its interfaces after its name. A method in an interface has `self` and no body.
 
 ```sisu
 interface Shape {
     fn area(self) -> f64
 }
 
-class Circle: Shape {
+struct Circle: Shape {
     r: f64
 
     fn area(self) -> f64 {
@@ -459,14 +454,14 @@ fn main() {
 **Rules**
 
 - A type that names an interface has each method of it, with the same signature. A missing method is an error.
-- A class, a struct or an enum lists its interfaces after `:`, with `,` between them: `class Tree: Display, Eq`. A bound joins interfaces with `&`: `T: Shape & Ord`.
+- A struct or an enum lists its interfaces after `:`, with `,` between them: `struct Tree: Display, Eq`. A bound joins interfaces with `&`: `T: Shape & Ord`.
 - A type conforms to an interface with the same type arguments at most once.
 - `Self` in an interface is the type that conforms to it, as in `fn eq(self, other: Self) -> bool`.
 - An interface can require other interfaces: `interface Shape: Display`. A type that conforms to `Shape` conforms to `Display` too.
 - A method in an interface can have type parameters of its own. Such an interface can be a bound, but not an `any` type.
-- A requirement can take `mut self`: `fn bump(mut self)`. A struct or an enum meets it with `mut self` or with plain `self`, and a class meets it with plain `self`. A method with `mut self` does not meet a requirement with plain `self`. [E0152](../diagnostics/E0152.md)
+- A requirement can take `mut self`: `fn bump(mut self)`. A struct or an enum meets it with `mut self` or with plain `self`. A method with `mut self` does not meet a requirement with plain `self`. [E0152](../diagnostics/E0152.md)
 - A call of a requirement with `mut self` through a bound changes the place of the receiver, if the method that the type has takes `mut self`. A method with plain `self` writes nothing back.
-- An interface with a requirement that takes `mut self`, or one that inherits such an interface, cannot be an `any` type for now. [E0164](../diagnostics/E0164.md)
+- An interface with a requirement that takes `mut self` can be an `any` type. A call on a shared box copies the box first. Copies share no state. An unshared box changes in place. A `?.` call on `(any K)?` or on an optional type parameter `T?` works too, and tests the optional again after the arguments run.
 - An interface and its method requirements can carry [`@deprecated`](attributes.md#deprecated). An associated type, a choice and an `extend` block take no attribute. A method in an `extend` block of a struct or an enum can carry `@inline`, `@noinline` or `@deprecated`.
 
 A requirement that takes `mut self` changes the place that it is called on. The call needs a receiver that can change, such as a `let mut`.
@@ -510,11 +505,11 @@ fn main() {
 `extend` adds methods to a type that is declared elsewhere. `extend Type: Interface` makes the type conform to the interface, with the methods of that interface in its body. One block names one interface.
 
 ```sisu
-class Celsius {
+struct Celsius {
     degrees: f64
 }
 
-class Fahrenheit {
+struct Fahrenheit {
     degrees: f64
 }
 
@@ -546,8 +541,8 @@ fn main() {
 An `extend` can have type parameters. `extend<T> Stack<T>` adds methods to every `Stack`. `extend Stack<i64>` adds methods to `Stack<i64>` only.
 
 ```sisu
-class Stack<T> {
-    mut items: [T]
+struct Stack<T> {
+    items: [T]
 }
 
 extend<T> Stack<T> {
@@ -590,15 +585,15 @@ An *associated type* is a type that each conforming type chooses once. The inter
 ```sisu
 interface Source {
     type Item: Display
-    fn next(self) -> Item?
+    fn next(mut self) -> Item?
 }
 
-class Countdown: Source {
-    mut left: i64
+struct Countdown: Source {
+    left: i64
 
     type Item = i64
 
-    fn next(self) -> i64? {
+    fn next(mut self) -> i64? {
         if self.left == 0 {
             return None
         }
@@ -607,20 +602,20 @@ class Countdown: Source {
     }
 }
 
-fn first_item<S: Source>(s: S) -> S.Item? {
+fn first_item<S: Source>(mut s: S) -> S.Item? {
     s.next()
 }
 
-fn show_next<S: Source>(s: S) {
+fn show_next<S: Source>(mut s: S) {
     if let x = s.next() {
         print(x)
     }
 }
 
 fn main() {
-    let c = Countdown(left: 2)
-    print(first_item(c) ?? 0)          // 2
-    show_next(c)                       // 1
+    let mut c = Countdown(left: 2)
+    print(first_item(mut c) ?? 0)      // 2
+    show_next(mut c)                   // 1
 }
 ```
 
@@ -635,7 +630,7 @@ Use an associated type when each type has one answer, such as the item of a `Sou
 `Display`, `Eq` and `Ord` are interfaces of the language. `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`.
 
 ```sisu
-class Point {
+struct Point {
     x: i64
     y: i64
 
@@ -644,7 +639,7 @@ class Point {
     }
 }
 
-class Money: Ord {
+struct Money: Ord {
     cents: i64
 
     fn eq(self, other: Money) -> bool {
@@ -671,23 +666,21 @@ fn main() {
 
 **`Display`**
 
-- Every type that can be a type argument has a `Display`.
-- A class prints its name and its type arguments, never its fields. A class with a `to_string` method prints the text of that method.
+- Every copyable type has a generated `Display`. A `NoCopy` struct gets none.
+- A copyable struct prints its name and its fields. A struct with a `to_string` method prints the text of that method.
 - An enum that writes `to_string` prints its own text.
-- `to_string()` is a method of every type except `never`. It gives the text that `print` writes, as a `string`.
-- On a class or struct with a field named `to_string`, a direct `.to_string()` call names the field unless a conformance writes `to_string`. With no covering conformance, the call reports [E0058](../diagnostics/E0058.md). When a conformance writes `to_string` but its bounds fail, the call reports [E0154](../diagnostics/E0154.md). `print`, an interpolation, a `Display` bound and `any Display` still use the generated text.
+- `to_string()` is a method of every copyable type except `never`. It gives the text that `print` writes, as a `string`.
+- On a struct with a field named `to_string`, a direct `.to_string()` call names the field unless a conformance writes `to_string`. With no covering conformance, the call reports [E0058](../diagnostics/E0058.md). When a conformance writes `to_string` but its bounds fail, the call reports [E0154](../diagnostics/E0154.md). `print`, an interpolation, a `Display` bound and `any Display` still use the generated text.
 - A method named `to_string` must be `fn to_string(self) -> string`.
-- When the bounds of a written `to_string` do not hold for the receiver, the generated one answers. An example is `extend<T: Eq> Box<T>` and a `Box<Node>`. For any other method, bounds that fail are an error.
+- When the bounds of a written `to_string` do not hold for the receiver, the generated one answers. An example is `extend<T: Eq> Box<T>` and a `Box<any Display>`. For any other method, bounds that fail are an error.
 
 **`Eq` and `Ord`**
 
 - `Eq` requires `fn eq(self, other: Self) -> bool`, and `a != b` is `!a.eq(b)`.
 - `Ord` requires `fn less(self, other: Self) -> bool`.
 - `Ord` requires `Eq`, so a type that names `Ord` conforms to `Eq` too. It needs an `eq` method when no `Eq` is generated for it. [E0152](../diagnostics/E0152.md)
-- A class has no `==` and no `<` until it names `Eq` or `Ord`. `a is b` compares two objects by identity.
-- A value that holds a class, such as an array of objects, has `==` only when the class conforms to `Eq`.
 - An enum has `==` when all its payloads have it. It has `<` only when it names `Ord`.
-- A struct has `==` when all its fields have it. It has `<` only when it names `Ord`.
+- A copyable struct has `==` when all its fields have it. A `NoCopy` struct has no generated `==`. It has `<` only when it names `Ord`.
 - All eight integer types, `char` and `string` have `Eq` and `Ord` with no declaration.
 - `f32` and `f64` have `Eq` and `Ord` with the rules of IEEE 754. `nan` is not equal to `nan`, also in generic code.
 
@@ -695,7 +688,7 @@ fn main() {
 
 - A conformance that a program writes replaces the generated one.
 - A type can name a generated interface and write no method for it: `enum Level: Eq` has no `eq`.
-- Where nothing is generated, a missing method is an error: `class Node: Eq` needs an `eq`.
+- Where nothing is generated, a missing method is an error: `struct Node: Ord` needs a `less`.
 - Only `to_string` conforms by name. A type with its own `eq` or `less` conforms to `Eq` or `Ord` only when its declaration names the interface.
 
 ## Type aliases
@@ -717,10 +710,10 @@ fn main() {
 **Declaring an alias**
 
 - A type alias is a top-level declaration. It can come before or after a declaration that uses it.
-- Its name must differ from the name of each function, class, enum, interface and constant. [E0034](../diagnostics/E0034.md)
+- Its name must differ from the name of each function, struct, enum, interface and constant. [E0034](../diagnostics/E0034.md)
 - Its name cannot be the name of a built-in type. [E0026](../diagnostics/E0026.md)
 - An alias can have type parameters, such as `Pairs<T>`. They take no bounds.
-- An alias cannot refer to itself, directly or through another alias. A class, a struct or an enum can hold itself. [E0161](../diagnostics/E0161.md)
+- An alias cannot refer to itself, directly or through another alias. A struct or an enum can hold itself. [E0161](../diagnostics/E0161.md)
 - An alias cannot name an interface. [E0147](../diagnostics/E0147.md)
 - A type alias can carry [`@deprecated`](attributes.md#deprecated) above its declaration.
 
@@ -728,7 +721,7 @@ fn main() {
 
 - An alias is the type that it names, also inside type arguments: a `Stack<Grid>` is a `Stack<[[char?]]>`.
 - A use gives every type argument: `Pairs` alone is an error. [E0137](../diagnostics/E0137.md)
-- An alias of a class, a struct or an enum makes values as the type does. For `type B<T> = Box<T>`, `B<i64>(value: 1)` writes the type arguments. Without them, the arguments and the context give them, as for a generic call.
+- An alias of a struct or an enum makes values as the type does. For `type B<T> = Box<T>`, `B<i64>(value: 1)` writes the type arguments. Without them, the arguments and the context give them, as for a generic call.
 - An alias of a number type converts values and has the constants of the type, as `Meters(4)` and `Meters.pi` show.
 - An alias of an optional type has its `Some` and `None`.
 - The pattern `Alias.Variant(x)` holds the type arguments that the alias fixes.
@@ -743,7 +736,7 @@ fn main() {
 - A message about a value that does not fit a declared type shows the alias: "expected `Grid`, found `string`". Other messages show the type that the alias names.
 
 ```sisu
-class Point {
+struct Point {
     x: f64
     y: f64
 }
@@ -779,14 +772,14 @@ fn main() {
 
 ## Interface values
 
-`any Shape` is a type for a value of any type that conforms to `Shape`. A value converts to it where an `any` type is expected. An object converts as itself. Any other value, such as an enum, a number or a `string`, goes into a box that holds it. A call of a method on it uses the method of the type that the value has. An interface that inherits `AnyObject` is class-only, as [Bounds](#bounds) says.
+`any Shape` is a type for a value of any type that conforms to `Shape`. A value converts to it where an `any` type is expected. It goes into a counted box that holds it. A call of a method on it uses the method of the type that the value has.
 
 ```sisu
 interface Shape {
     fn area(self) -> f64
 }
 
-class Circle: Shape {
+struct Circle: Shape {
     r: f64
 
     fn area(self) -> f64 {
@@ -794,7 +787,7 @@ class Circle: Shape {
     }
 }
 
-class Rect: Shape {
+struct Rect: Shape {
     w: f64
     h: f64
 
@@ -807,7 +800,7 @@ fn main() {
     let shapes: [any Shape] = [Circle(r: 1.0), Rect(w: 2.0, h: 3.0)]
     print(shapes[0].area())            // 3.141592653589793
     print(shapes[1].area())            // 6.0
-    print(shapes[1])                   // Rect
+    print(shapes[1])                   // Rect(w: 2.0, h: 3.0)
 }
 ```
 
@@ -819,7 +812,8 @@ fn main() {
 - A generic function with the bound `T: Shape` accepts an `[any Shape]`.
 - An `any` value prints through the `Display` of the value that it holds.
 - An `any` value has no `==` and no `<`, also against a value that converts to it. [E0159](../diagnostics/E0159.md)
-- An object converts with no allocation. Any other value goes into one box, which allocates once. Copies of the `any` value share the box, and the last copy frees it.
+- A value goes into one counted box, which allocates once. Copies of the `any` value share the box, and the last copy frees it.
+- A `mut self` call through `any` needs a place that can change. [E0001](../diagnostics/E0001.md) It copies a shared box first, so copies share no state. An unshared box changes in place.
 
 **Optional interface values**
 
@@ -832,9 +826,8 @@ fn main() {
 - An interface cannot be `any` when it has a generic method, an associated type, or `Self` in a place other than the receiver. So `any Eq` and `any Ord` are errors. [E0164](../diagnostics/E0164.md)
 - The same is true when it inherits an interface with `Self` in its arguments, as in `interface Node: Link<Self>`. [E0164](../diagnostics/E0164.md)
 - The same is true when it inherits an interface that has one of these requirements. [E0164](../diagnostics/E0164.md)
-- For now, the same is true when it has a requirement that takes `mut self`, or inherits an interface that has one. A call through `any` would write into a box that copies share. [E0164](../diagnostics/E0164.md)
 
-A value that is no object converts in the same way. A number, a `string` and a `char` conform to `Display`, and an enum can list an interface as a class does:
+A number, a `string` and a `char` conform to `Display`, and an enum can list an interface as a struct does:
 
 ```sisu
 interface Shape {

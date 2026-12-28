@@ -4,9 +4,9 @@
 // and `??`, passed, returned, kept in a field and in an array, copied, and dropped
 // THEN a `None` never reads as a value and no value reads as `None`, an empty array is a value,
 // and Valgrind and `--rc-checks` find every block freed exactly once
-class Holder {
-    mut name: string?
-    mut items: [i64]?
+struct Holder {
+    name: string?
+    items: [i64]?
 }
 
 // An enum that is its field's storage: the `Anon` variant is a `null` block.
@@ -106,7 +106,7 @@ fn main() {
     print(Named.Anon == Named.Anon)
     print(Named.Anon == Named.Name(""))
     print(Named.Name("p" + "q") == Named.Name("p" + "q"))
-    let holder = Holder(name: None, items: None)
+    let mut holder = Holder(name: None, items: None)
     print(show_text(holder.name))
     print(show_items(holder.items))
     holder.name = text(8)

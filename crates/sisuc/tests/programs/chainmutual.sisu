@@ -1,11 +1,11 @@
 // A chain of 300 000 objects of `A`, where `A` holds a `B?` and `B` holds an array `[A]`. The
 // two classes are joined through an array, so they are not a class cycle and each drop is a
 // call.
-class A {
+struct A {
     _b: B?
 }
 
-class B {
+struct B {
     _a: [A]
 }
 

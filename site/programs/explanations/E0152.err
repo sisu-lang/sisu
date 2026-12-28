@@ -1,8 +1,8 @@
 error[E0152]: `Circle` does not meet `Shape`
- --> E0152.sisu:5:15
+ --> E0152.sisu:5:16
   |
-5 | class Circle: Shape {
-  |               ^^^^^
+5 | struct Circle: Shape {
+  |                ^^^^^
   |
   = help: fn area(self) -> f64
 

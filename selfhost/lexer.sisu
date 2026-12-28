@@ -35,8 +35,8 @@ enum Kind {
     Return
     Break
     Continue
-    Class
     Struct
+    Move
     Const
     Enum
     Interface
@@ -44,7 +44,6 @@ enum Kind {
     Type
     Match
     NoneKw
-    Is
     SelfKw
     SelfType
     True
@@ -95,7 +94,7 @@ enum Kind {
 }
 
 // A token as the dump prints it: its kind, its position, and its text as written in the source.
-class Token: Display {
+struct Token: Display {
     kind: Kind
     line: i64
     col: i64
@@ -109,21 +108,21 @@ class Token: Display {
     }
 }
 
-class Cell<T> {
+struct Cell<T> {
     value: T
     next: Cell<T>?
 }
 
-class Stack<T> {
-    mut head: Cell<T>?
-    mut size: i64
+struct Stack<T> {
+    head: Cell<T>?
+    size: i64
 
-    fn push(self, x: T) {
+    fn push(mut self, x: T) {
         self.head = Cell(value: x, next: self.head)
         self.size += 1
     }
 
-    fn pop(self) -> T? {
+    fn pop(mut self) -> T? {
         if let cell = self.head {
             self.head = cell.next
             self.size -= 1
@@ -147,10 +146,10 @@ class Stack<T> {
 }
 
 // The cursor over one line: the line's chars, its number, and where the next char is.
-class Text {
+struct Text {
     cs: [char]
     line: i64
-    mut at: i64
+    at: i64
 
     fn peek(self, k: i64) -> char? {
         let i = self.at + k
@@ -163,7 +162,7 @@ class Text {
 
     // gap: no marker says that a caller may drop this result, so a call that skips the char is
     // `let _ = text.next()`.
-    fn next(self) -> char? {
+    fn next(mut self) -> char? {
         let c = self.peek(0)
         self.at += 1
         c
@@ -196,20 +195,20 @@ fn is_alpha(c: char) -> bool {
 
 // ASCII letters, digits and `_`: what a name takes after its first char, and what a prefixed
 // number takes after its prefix.
-class NameChar: CharClass {
+struct NameChar: CharClass {
     fn has(self, c: char) -> bool {
         is_alpha(c) || is_digit(c) || c == '_'
     }
 }
 
-class DigitOrSeparator: CharClass {
+struct DigitOrSeparator: CharClass {
     fn has(self, c: char) -> bool {
         is_digit(c) || c == '_'
     }
 }
 
 // Moves the cursor past the chars that `predicate` accepts.
-fn take_while<C: CharClass>(text: Text, predicate: C) {
+fn take_while<C: CharClass>(mut text: Text, predicate: C) {
     while let c = text.peek(0) {
         if !predicate.has(c) {
             break
@@ -229,7 +228,8 @@ fn keyword(word: string) -> Kind {
         "let" => Kind.Let
         "mut" => Kind.Mut
         "var" => Kind.Var
-        "import" | "pub" | "move" | "weak" | "test" | "extern" | "as" => Kind.Reserved
+        "import" | "pub" | "class" | "test" | "extern" | "as" => Kind.Reserved
+        "move" => Kind.Move
         "todo" => Kind.Todo
         "if" => Kind.If
         "else" => Kind.Else
@@ -240,7 +240,6 @@ fn keyword(word: string) -> Kind {
         "return" => Kind.Return
         "break" => Kind.Break
         "continue" => Kind.Continue
-        "class" => Kind.Class
         "struct" => Kind.Struct
         "const" => Kind.Const
         "enum" => Kind.Enum
@@ -249,7 +248,6 @@ fn keyword(word: string) -> Kind {
         "type" => Kind.Type
         "match" => Kind.Match
         "None" => Kind.NoneKw
-        "is" => Kind.Is
         "self" => Kind.SelfKw
         "Self" => Kind.SelfType
         "true" => Kind.True
@@ -260,7 +258,7 @@ fn keyword(word: string) -> Kind {
 }
 
 // Moves the cursor past the next char when it is `want`.
-fn eat(text: Text, want: char) -> bool {
+fn eat(mut text: Text, want: char) -> bool {
     if text.peek(0) == want {
         let _ = text.next()
         true
@@ -270,45 +268,45 @@ fn eat(text: Text, want: char) -> bool {
 }
 
 // The operator or punctuation that starts with `c`, by longest match.
-fn symbol(c: char, text: Text) -> Kind? {
+fn symbol(c: char, mut text: Text) -> Kind? {
     match c {
-        '+' => if eat(text, '=') { Kind.PlusEq } else { Kind.Plus }
-        '-' => if eat(text, '=') {
+        '+' => if eat(mut text, '=') { Kind.PlusEq } else { Kind.Plus }
+        '-' => if eat(mut text, '=') {
             Kind.MinusEq
-        } else if eat(text, '>') {
+        } else if eat(mut text, '>') {
             Kind.Arrow
         } else {
             Kind.Minus
         }
-        '*' => if eat(text, '=') {
+        '*' => if eat(mut text, '=') {
             Kind.StarEq
-        } else if eat(text, '*') {
+        } else if eat(mut text, '*') {
             Kind.StarStar
         } else {
             Kind.Star
         }
-        '/' => if eat(text, '=') { Kind.SlashEq } else { Kind.Slash }
-        '%' => if eat(text, '=') { Kind.PercentEq } else { Kind.Percent }
-        '=' => if eat(text, '=') {
+        '/' => if eat(mut text, '=') { Kind.SlashEq } else { Kind.Slash }
+        '%' => if eat(mut text, '=') { Kind.PercentEq } else { Kind.Percent }
+        '=' => if eat(mut text, '=') {
             Kind.EqEq
-        } else if eat(text, '>') {
+        } else if eat(mut text, '>') {
             Kind.FatArrow
         } else {
             Kind.Eq
         }
-        '!' => if eat(text, '=') { Kind.NotEq } else { Kind.Bang }
-        '<' => if eat(text, '=') { Kind.Le } else { Kind.Lt }
-        '>' => if eat(text, '=') { Kind.Ge } else { Kind.Gt }
-        '&' => if eat(text, '&') { Kind.AndAnd } else { Kind.Amp }
-        '|' => if eat(text, '|') { Kind.OrOr } else { Kind.Pipe }
+        '!' => if eat(mut text, '=') { Kind.NotEq } else { Kind.Bang }
+        '<' => if eat(mut text, '=') { Kind.Le } else { Kind.Lt }
+        '>' => if eat(mut text, '=') { Kind.Ge } else { Kind.Gt }
+        '&' => if eat(mut text, '&') { Kind.AndAnd } else { Kind.Amp }
+        '|' => if eat(mut text, '|') { Kind.OrOr } else { Kind.Pipe }
         '(' => Kind.LParen
         ')' => Kind.RParen
         '{' => Kind.LBrace
         '}' => Kind.RBrace
         ',' => Kind.Comma
         ':' => Kind.Colon
-        '.' => if eat(text, '.') {
-            if eat(text, '=') { Kind.DotDotEq } else { Kind.DotDot }
+        '.' => if eat(mut text, '.') {
+            if eat(mut text, '=') { Kind.DotDotEq } else { Kind.DotDot }
         } else {
             Kind.Dot
         }
@@ -316,9 +314,9 @@ fn symbol(c: char, text: Text) -> Kind? {
         ']' => Kind.RBracket
         ';' => Kind.Semicolon
         '@' => Kind.At
-        '?' => if eat(text, '.') {
+        '?' => if eat(mut text, '.') {
             Kind.QuestionDot
-        } else if eat(text, '?') {
+        } else if eat(mut text, '?') {
             Kind.QuestionQuestion
         } else {
             Kind.Question
@@ -359,7 +357,7 @@ fn can_end_statement(kind: Kind) -> bool {
 // Whether a token of this kind starts a header, which a `}` ends.
 fn declares(kind: Kind) -> bool {
     match kind {
-        Fn | Class | Struct | Enum | Interface | Extend => true
+        Fn | Struct | Enum | Interface | Extend => true
         _ => false
     }
 }
@@ -396,20 +394,20 @@ enum Start {
 
 // What the tokens of a statement so far, outside its closed brackets, show. The compiler's lexer
 // keeps the same facts in its `Statement`.
-class Statement {
-    mut head: Head
+struct Statement {
+    head: Head
     // After its last `:` or `->` that no `=` follows, how many more `>` than `<` there are.
-    mut annotation: i64?
-    mut tokens: i64
+    annotation: i64?
+    tokens: i64
     // Whether a bound list is open, and how many `<` of a bound's arguments are open in it.
-    mut params: bool
-    mut nested: i64
-    mut first: Start
+    params: bool
+    nested: i64
+    first: Start
     grouped: bool
 
     // Counts a token of `kind` into the bound list that is open, and tells whether the list was
     // open before it.
-    fn keep_list_open(self, kind: Kind) -> bool {
+    fn keep_list_open(mut self, kind: Kind) -> bool {
         let opened = self.params
         let stays = match kind {
             Ident | Comma | Colon | Amp | Lt | LBracket | RBracket | Dot | Question |
@@ -430,36 +428,35 @@ fn fresh() -> Statement {
 
 // Reads the tokens in order and keeps the statement that they end in, one for each open
 // bracket.
-class Tracker {
-    mut current: Statement
+struct Tracker {
+    current: Statement
     enclosing: Stack<Statement>
-    mut prev: Kind
+    prev: Kind
 
     // Whether a `>` or `??` that ends the tokens closes a type annotation.
     fn annotates(self) -> bool {
         self.current.annotation == 0
     }
 
-    fn feed(self, kind: Kind) {
-        let s = self.current
-        if s.first == Start.Unseen {
-            s.first = if kind == Kind.Type {
+    fn feed(mut self, kind: Kind) {
+        if self.current.first == Start.Unseen {
+            self.current.first = if kind == Kind.Type {
                 Start.TypeWord
             } else {
                 Start.Other
             }
         }
-        if s.head == Head.Unseen {
-            s.head = if declares(kind) { Head.Declaration } else { Head.Plain }
+        if self.current.head == Head.Unseen {
+            self.current.head = if declares(kind) { Head.Declaration } else { Head.Plain }
         }
-        s.tokens += 1
-        let opened = s.keep_list_open(kind)
+        self.current.tokens += 1
+        let opened = self.current.keep_list_open(kind)
         match kind {
             LBrace | LParen | LBracket | StrHead => {
                 let block = kind == Kind.LBrace
-                self.enclosing.push(s)
-                let head = if block { Head.Unseen } else { s.head }
-                let first = if block { Start.Unseen } else { s.first }
+                self.enclosing.push(self.current)
+                let head = if block { Head.Unseen } else { self.current.head }
+                let first = if block { Start.Unseen } else { self.current.first }
                 self.current = Statement(head: head, annotation: None, tokens: 0, params: false,
                     nested: 0, first: first, grouped: !block)
             }
@@ -473,33 +470,33 @@ class Tracker {
                 self.current = fresh()
             }
             Colon | Arrow => {
-                s.annotation = 0
+                self.current.annotation = 0
                 if kind == Kind.Colon {
-                    self.open_bounds(s, opened)
+                    self.open_bounds(opened)
                 }
             }
             Eq | Ge | While | For | Loop => {
                 // The first `=` of `type Item = ...` or `type P<T> = ...` starts the type of an
                 // associated type's choice or of an alias.
-                let chooses = kind == Kind.Eq && s.annotation == None && s.first == Start.TypeWord
-                s.annotation = if chooses { 0 } else { None }
+                let chooses = kind == Kind.Eq && self.current.annotation == None && self.current.first == Start.TypeWord
+                self.current.annotation = if chooses { 0 } else { None }
             }
             Gt => {
-                if let a = s.annotation {
-                    s.annotation = a + 1
+                if let a = self.current.annotation {
+                    self.current.annotation = a + 1
                 }
-                if s.params {
-                    s.nested -= 1
+                if self.current.params {
+                    self.current.nested -= 1
                 }
             }
             Lt => {
-                if let a = s.annotation {
-                    s.annotation = a - 1
+                if let a = self.current.annotation {
+                    self.current.annotation = a - 1
                 }
-                if s.params {
-                    s.nested += 1
+                if self.current.params {
+                    self.current.nested += 1
                 } else {
-                    s.params = s.head == Head.Declaration && opens_list(self.prev, s.tokens)
+                    self.current.params = self.current.head == Head.Declaration && opens_list(self.prev, self.current.tokens)
                 }
             }
             _ => {}
@@ -509,10 +506,10 @@ class Tracker {
 
     // Reads the `:` that was just counted. In an open list it starts the bounds of a parameter.
     // Outside one, the `:` of a `type Item:` opens the list of its bounds.
-    fn open_bounds(self, s: Statement, in_list: bool) {
-        let in_bounds = in_list && s.nested == 0
-        if !in_bounds && s.tokens == 3 && self.prev == Kind.Ident && s.first == Start.TypeWord {
-            s.params = true
+    fn open_bounds(mut self, in_list: bool) {
+        let in_bounds = in_list && self.current.nested == 0
+        if !in_bounds && self.current.tokens == 3 && self.prev == Kind.Ident && self.current.first == Start.TypeWord {
+            self.current.params = true
         }
     }
 }
@@ -530,8 +527,8 @@ fn opens_list(prev: Kind, tokens: i64) -> bool {
 fn is_word(kind: Kind) -> bool {
     match kind {
         Ident | Underscore | Fn | Let | Mut | Var | Reserved | Todo | If | Else | While | For |
-        Loop | In | Return | Break | Continue | Class | Struct | Const | Enum | Interface |
-        Extend | Type | Match | NoneKw | Is | SelfKw | SelfType | True | False => true
+        Loop | In | Return | Break | Continue | Struct | Const | Enum | Interface |
+        Extend | Type | Match | NoneKw | SelfKw | SelfType | True | False => true
         _ => false
     }
 }
@@ -547,7 +544,7 @@ enum Attr {
 }
 
 // A `;` that separates statements, which the second pass judges.
-class Semi {
+struct Semi {
     // Where its token stands among the tokens.
     at: i64
     // Whether it stands between top-level items, after a `fn`, `class`, `struct`, `enum`,
@@ -560,7 +557,7 @@ class Semi {
 }
 
 // A `Newline` that a line break may leave: the next token can still go on with the line.
-class Pending {
+struct Pending {
     line: i64
     col: i64
     // Whether an open bound list lets the line go on with a name, `,`, `:`, `&`, `>`, `]` or `?`.
@@ -569,7 +566,7 @@ class Pending {
 
 // Skips the rest of an escape after its `\`: the char after it, and for `\u{...}` the digits
 // through the `}`.
-fn skip_escape(text: Text, start: i64) {
+fn skip_escape(mut text: Text, start: i64) {
     let c = text.next() ?? panic(unexpected(text, start))
     if c == 'u' && text.peek(0) == '{' {
         while let d = text.next() {
@@ -581,11 +578,11 @@ fn skip_escape(text: Text, start: i64) {
 }
 
 // Whether a float literal goes on after its digits: a fraction, an exponent, or both.
-fn float_rest(text: Text) -> bool {
+fn float_rest(mut text: Text) -> bool {
     let mut float = false
     if text.peek(0) == '.' && is_digit(text.peek(1) ?? ' ') {
         let _ = text.next()
-        take_while(text, DigitOrSeparator())
+        take_while(mut text, DigitOrSeparator())
         float = true
     }
     if text.peek(0) == 'e' || text.peek(0) == 'E' {
@@ -593,7 +590,7 @@ fn float_rest(text: Text) -> bool {
         if text.peek(0) == '+' || text.peek(0) == '-' {
             let _ = text.next()
         }
-        take_while(text, DigitOrSeparator())
+        take_while(mut text, DigitOrSeparator())
         float = true
     }
     float
@@ -601,24 +598,24 @@ fn float_rest(text: Text) -> bool {
 
 // The first pass. It reads the lines and keeps their tokens, with the `Newline`s that line breaks
 // leave.
-class Lexer {
-    mut tokens: [Token]
-    mut semis: [Semi]
+struct Lexer {
+    tokens: [Token]
+    semis: [Semi]
     // The open brackets, innermost on top. An interpolation's `{` is the char `"`.
     open: Stack<char>
-    mut interps: i64
+    interps: i64
     tracker: Tracker
     // How many `;` that separate statements end the tokens, which the tracker has not read.
-    mut trailing: i64
+    trailing: i64
     // Whether the top-level item so far is a `fn`, `class`, `struct`, `enum`, `interface` or
     // `extend`. Such an item ends at its `}`. A `const` or a `type` ends at a line break.
-    mut self_ending: bool
+    self_ending: bool
     // Position within an attribute, and the bracket depth including its opening `(`.
-    mut attr: Attr
-    mut attr_open: i64
+    attr: Attr
+    attr_open: i64
     // The kind of the last token that is not a `;`.
-    mut last_code: Kind
-    mut pending: Pending?
+    last_code: Kind
+    pending: Pending?
 
     // Whether the innermost open bracket is a block's `{`, or there is none.
     fn in_block(self) -> bool {
@@ -635,7 +632,7 @@ class Lexer {
 
     // Adds a token that the source holds. A `Newline` that the last line break left goes in first,
     // unless this token goes on with the line.
-    fn push(self, kind: Kind, text: Text, start: i64, spelled: string) {
+    fn push(mut self, kind: Kind, text: Text, start: i64, spelled: string) {
         if let p = self.pending {
             self.pending = None
             let goes_on = kind == Kind.Dot || kind == Kind.QuestionDot ||
@@ -648,7 +645,7 @@ class Lexer {
     }
 
     // Advances the attribute state for `kind` at the current open-bracket depth.
-    fn step_attr(self, kind: Kind) {
+    fn step_attr(mut self, kind: Kind) {
         let was = self.attr
         if was == Attr.Args && self.open.len() >= self.attr_open {
             return
@@ -670,7 +667,7 @@ class Lexer {
     }
 
     // Adds a token to the tokens, and tells the tracker.
-    fn put(self, kind: Kind, line: i64, col: i64, spelled: string) {
+    fn put(mut self, kind: Kind, line: i64, col: i64, spelled: string) {
         let separator = kind == Kind.Semicolon && self.in_block()
         if self.open.len() == 0 && self.attr != Attr.At && self.attr != Attr.Dot {
             if declares(kind) {
@@ -714,7 +711,7 @@ class Lexer {
     }
 
     // The end of a line, whose text is `text`. The `Newline` goes at the column after the text.
-    fn line_break(self, text: Text) {
+    fn line_break(mut self, text: Text) {
         if self.interps > 0 {
             panic(unexpected(text, text.cs.len()))
         }
@@ -730,41 +727,41 @@ class Lexer {
         }
     }
 
-    fn lex_line(self, text: Text) {
+    fn lex_line(mut self, mut text: Text) {
         while let c = text.peek(0) {
             if c == ' ' || c == '\t' || c == '\r' {
                 let _ = text.next()
             } else if c == '/' && text.peek(1) == '/' {
                 text.at = text.cs.len()
             } else if is_alpha(c) || c == '_' {
-                self.name(text)
+                self.name(mut text)
             } else if is_digit(c) {
-                self.number(text)
+                self.number(mut text)
             } else if c == '\'' {
-                self.char_literal(text)
+                self.char_literal(mut text)
             } else if c == '"' {
-                self.string_part(text, false)
+                self.string_part(mut text, false)
             } else if (c == '}' || c == ':') && self.at_end() {
                 if c == '}' {
-                    self.string_part(text, true)
+                    self.string_part(mut text, true)
                 } else {
-                    self.format_spec(text)
+                    self.format_spec(mut text)
                 }
             } else {
-                self.operator(text)
+                self.operator(mut text)
             }
         }
         self.line_break(text)
     }
 
-    fn name(self, text: Text) {
+    fn name(mut self, mut text: Text) {
         let start = text.at
-        take_while(text, NameChar())
+        take_while(mut text, NameChar())
         let word = text.slice(start, text.at)
         self.push(keyword(word), text, start, word)
     }
 
-    fn number(self, text: Text) {
+    fn number(mut self, mut text: Text) {
         let start = text.at
         let first = text.cs[start]
         let _ = text.next()
@@ -777,18 +774,18 @@ class Lexer {
         let mut float = false
         if prefixed {
             let _ = text.next()
-            take_while(text, NameChar())
+            take_while(mut text, NameChar())
         } else {
-            take_while(text, DigitOrSeparator())
+            take_while(mut text, DigitOrSeparator())
             if !after_dot {
-                float = float_rest(text)
+                float = float_rest(mut text)
             }
         }
         let kind = if float { Kind.Float } else { Kind.Int }
         self.push(kind, text, start, text.slice(start, text.at))
     }
 
-    fn char_literal(self, text: Text) {
+    fn char_literal(mut self, mut text: Text) {
         let start = text.at
         let _ = text.next()
         loop {
@@ -797,7 +794,7 @@ class Lexer {
                 break
             }
             if c == '\\' {
-                skip_escape(text, start)
+                skip_escape(mut text, start)
             }
         }
         self.push(Kind.Char, text, start, text.slice(start, text.at))
@@ -805,7 +802,7 @@ class Lexer {
 
     // The text of a string literal. It starts at the `"`, or, when `resumed`, at the `}` that ends
     // an interpolation. It ends at the closing `"` or at the `{` that opens an interpolation.
-    fn string_part(self, text: Text, resumed: bool) {
+    fn string_part(mut self, mut text: Text, resumed: bool) {
         let start = text.at
         let _ = text.next()
         if resumed {
@@ -823,7 +820,7 @@ class Lexer {
                 break
             }
             if c == '\\' {
-                skip_escape(text, start)
+                skip_escape(mut text, start)
             }
         }
         // gap: a `match` takes no tuple pattern, so the two flags are two nested `if`s.
@@ -842,7 +839,7 @@ class Lexer {
     // The format spec after the `:` that ends an interpolation's expression: up to the `}` that
     // ends the interpolation, which is not part of it. A `{` in the spec opens a pair, and a `\`
     // is an ordinary char.
-    fn format_spec(self, text: Text) {
+    fn format_spec(mut self, mut text: Text) {
         let start = text.at
         let mut pairs = 0
         loop {
@@ -863,10 +860,10 @@ class Lexer {
         self.push(Kind.FormatSpec, text, start, text.slice(start, text.at))
     }
 
-    fn operator(self, text: Text) {
+    fn operator(mut self, mut text: Text) {
         let start = text.at
         let c = text.next() ?? panic(unexpected(text, start))
-        let kind = symbol(c, text) ?? panic(unexpected(text, start))
+        let kind = symbol(c, mut text) ?? panic(unexpected(text, start))
         if let bracket = opener(kind) {
             self.open.push(bracket)
         } else if let bracket = opened_by(kind) {
@@ -880,7 +877,7 @@ class Lexer {
 
     // The end of the input: no bracket is open, and a `Newline` that the last line break left
     // stays.
-    fn finish(self, text: Text) {
+    fn finish(mut self, text: Text) {
         if self.open.len() > 0 {
             panic(unexpected(text, text.cs.len()))
         }
@@ -939,11 +936,11 @@ fn starts_item(kind: Kind) -> bool {
 }
 
 // The second pass: prints the tokens, and the `Eof` after the last one that is not a `Newline`.
-class Printer {
-    mut eof_line: i64
-    mut eof_col: i64
+struct Printer {
+    eof_line: i64
+    eof_col: i64
 
-    fn show(self, t: Token) {
+    fn show(mut self, t: Token) {
         print(t)
         if t.kind != Kind.Newline {
             self.eof_line = t.line
@@ -953,7 +950,7 @@ class Printer {
 }
 
 fn separate(tokens: [Token], semis: [Semi]) {
-    let printer = Printer(eof_line: 1, eof_col: 1)
+    let mut printer = Printer(eof_line: 1, eof_col: 1)
     let mut i = 0
     let mut k = 0
     while i < tokens.len() {
@@ -982,7 +979,7 @@ fn separate(tokens: [Token], semis: [Semi]) {
 fn main() {
     let tracker = Tracker(current: fresh(), enclosing: Stack(head: None, size: 0),
         prev: Kind.Newline)
-    let lexer = Lexer(tokens: [], semis: [], open: Stack(head: None, size: 0), interps: 0,
+    let mut lexer = Lexer(tokens: [], semis: [], open: Stack(head: None, size: 0), interps: 0,
         tracker: tracker, trailing: 0, self_ending: false, attr: Attr.Idle, attr_open: 0,
         last_code: Kind.Newline, pending: None)
     let mut last = Text(cs: [], line: 1, at: 0)
@@ -990,7 +987,7 @@ fn main() {
     while let row = read_line() {
         line += 1
         last = Text(cs: row.chars(), line: line, at: 0)
-        lexer.lex_line(last)
+        lexer.lex_line(mut last)
     }
     lexer.finish(last)
     separate(lexer.tokens, lexer.semis)

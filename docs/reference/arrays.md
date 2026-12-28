@@ -65,11 +65,10 @@ fn main() {
 
 **Which values can fill**
 
-- A class or an optional class is an error, because every element would be the same object. This is also true when a binding of an optional class type holds `None`. [E0067](../diagnostics/E0067.md)
-- A type parameter, such as `T`, is an error too, because `T` can be a class ([Generics](generics.md#values-of-a-type-parameter)). [E0067](../diagnostics/E0067.md)
-- The literal `None` is the one exception to the rule for an optional class. `[None; length]` takes its type from the context, a join, or a later use, such as `let slots: [Box?] = [None; 3]`.
+- A move-only value or type is an error, because `[x; length]` copies `x`. [E0187](../diagnostics/E0187.md)
+- A plain type parameter `T` is copyable by default, so `[x; length]` is allowed. A `T: NoCopy` parameter is an error. [E0187](../diagnostics/E0187.md)
+- `[None; length]` takes its type from the context, a join, or a later use, such as `let slots: [Box?] = [None; 3]`.
 - When neither the context, a join, nor a later use gives its type, `[None; length]` is an error. [E0050](../diagnostics/E0050.md)
-- When `value` holds objects, such as an array of objects, every element holds the same objects.
 
 ```sisu panics
 fn main() {
@@ -87,7 +86,7 @@ sisu: panic at example.sisu:3:18: array length is negative
 
 `xs[i]` is the element at the index `i` ([Indexes](expressions.md#indexes)). The index is an `i64`. An index that is negative, or not less than the length, stops the program with a panic.
 
-An assignment `xs[i] = value` replaces an element. The array must be in a place that can change, such as a `let mut` binding or a `mut` field ([Assignment](statements.md#assignment)).
+An assignment `xs[i] = value` replaces an element. The array must be in a place that can change, such as a `let mut` binding or a field of one ([Assignment](statements.md#assignment)).
 
 ```sisu
 fn main() {
@@ -134,7 +133,6 @@ The base is evaluated first, then the start, then the end, and then the checks r
 **Rules**
 
 - A binding without `mut` cannot change its array, also not an element of an inner array. [E0001](../diagnostics/E0001.md)
-- An object in an array stays shared, so its `mut` fields can change also when the array cannot ([Classes](classes.md#fields)).
 - An optional array has no index. Unwrap it first, for example with [`if let`](enums.md#if-let-and-while-let). [E0062](../diagnostics/E0062.md)
 
 ```sisu
@@ -176,7 +174,9 @@ An array has these methods:
 | `xs.first()` | The element type, optional | The first element, or `None` when `xs` is empty |
 | `xs.last()` | The element type, optional | The last element, or `None` when `xs` is empty |
 | `xs.get(i)` | The element type, optional | The element at `i`, or `None` when `i` is outside the array |
+| `xs.is_empty()` | `bool` | `true` when `xs.len()` is 0 |
 | `xs.push(x)` | `unit` | Adds `x` after the last element, and writes `xs` |
+| `xs.pop()` | The element type, optional | Removes and returns the last element, or `None` when `xs` is empty |
 
 ```sisu
 fn main() {
@@ -229,7 +229,7 @@ fn main() {
 **contains**
 
 - The argument of `contains` has the element type. So `None` is valid only when the elements are optional. [E0032](../diagnostics/E0032.md)
-- `contains` needs `==` on the element type. An array of objects has it only when the class conforms to `Eq`. An array of a type parameter `T` has it only with the bound `T: Eq`. [E0154](../diagnostics/E0154.md)
+- `contains` needs `==` on the element type. An array of structs has it when every field has `Eq`, or when the struct conforms to `Eq`. An array of a type parameter `T` has it only with the bound `T: Eq`. [E0154](../diagnostics/E0154.md)
 - The error stands at the call, and no line of the prelude shows in it.
 - `contains` uses `==`, so `contains(f32.nan)` and `contains(f64.nan)` are always `false` ([Types](types.md#floating-point-numbers)).
 
@@ -242,8 +242,8 @@ fn main() {
 
 **push**
 
-- `push` writes the array, as `xs[i] = x` does. It needs a place that can change: a `let mut` variable, a `mut` parameter, a `mut` field, or an element of one.
-- A `let` binding, a plain parameter and a field without `mut` are errors. [E0001](../diagnostics/E0001.md)
+- `push` writes the array, as `xs[i] = x` does. It needs a place that can change: a `let mut` variable, a `mut` parameter, `mut self`, or a field or element of one.
+- A `let` binding, a plain parameter and a field of one are errors. [E0001](../diagnostics/E0001.md)
 - A value that is not stored, such as `f().push(1)`, is an error. [E0021](../diagnostics/E0021.md)
 - `push` gives a `unit` value.
 - The argument has the element type, so `push(1)` on an `[i64?]` adds `Some(1)`. [E0032](../diagnostics/E0032.md)
@@ -254,10 +254,12 @@ fn main() {
 
 - On an optional array, call a method with `?.` ([Optional chaining](operators.md#optional-chaining)).
 - `xs?.push(x)` adds `x` when `xs` holds an array. When `xs` is `None`, nothing happens and `x` is not computed.
+- `xs?.pop()` is an error. Unwrap `xs` first. [E0062](../diagnostics/E0062.md)
 - The call tests `xs` again after it computes `x`. When `x` made `xs` `None`, the call adds nothing.
-- The place follows the rules above, so `xs` is a `let mut` variable. `bag?.items?.push(x)` goes through an optional object, and `items` is a `mut` field.
+- The place follows the rules above, so `xs` is a `let mut` variable. `bag?.items?.push(x)` goes through an optional struct when `bag` can change.
+- A `?.` step before an index, such as `o?.xs[0] = 2`, is an error. [E0062](../diagnostics/E0062.md)
 - `gs[i]?.push(x)` on an array `gs` of optional arrays checks `i` before it computes `x`. So a bad index stops the program before `x` runs.
-- An assignment can go through `?.` too. `bag?.items = []` writes only when `bag` holds an object ([Optional chaining](operators.md#optional-chaining)).
+- An assignment can go through `?.` too. `bag?.items = []` writes only when `bag` holds a value ([Optional chaining](operators.md#optional-chaining)).
 
 ```sisu
 fn main() {
@@ -282,8 +284,8 @@ fn main() {
 On an optional array, `?.push` adds the element only when the array is there.
 
 ```sisu
-class Bag {
-    mut items: [i64]
+struct Bag {
+    items: [i64]
 }
 
 fn main() {
@@ -293,7 +295,7 @@ fn main() {
     let mut none: [i64]? = None
     none?.push(3)
     print(none ?? [0])                 // [0]
-    let bag: Bag? = Bag(items: [1])
+    let mut bag: Bag? = Bag(items: [1])
     bag?.items?.push(2)
     print(bag?.items ?? [])            // [1, 2]
 }
@@ -308,7 +310,7 @@ fn main() {
 
 ## Equality
 
-Two arrays are equal when they have the same length and their elements are equal, in order ([Equality](operators.md#equality)). `<` and the other comparisons do not apply to arrays ([E0159](../diagnostics/E0159.md)). An array of objects has `==` only when the class conforms to `Eq` ([E0159](../diagnostics/E0159.md)). Nor does `is`, because an array is not an object ([E0046](../diagnostics/E0046.md)).
+Two arrays are equal when they have the same length and their elements are equal, in order ([Equality](operators.md#equality)). `<` and the other comparisons do not apply to arrays ([E0159](../diagnostics/E0159.md)). An array of structs has `==` when its element type has `Eq` ([E0159](../diagnostics/E0159.md)).
 
 ```sisu
 fn main() {
@@ -336,7 +338,7 @@ fn main() {
 **Rules**
 
 - An array that the program reads out of another array, or out of a field, is a value too. A write to it does not change the original.
-- A copy of an array holds the same objects as the original. A change to a `mut` field of such an object shows in both arrays.
+- A copy of an array holds independent copies of its elements. A change to one array never shows in the other.
 - A function cannot change an array that it gets as a plain argument. To change the array of the caller, the parameter is `mut` ([`mut` parameters](functions.md#mut-parameters)).
 - A function can also return a changed array, and the caller writes `xs = change(xs)`.
 
@@ -358,7 +360,7 @@ fn main() {
 }
 ```
 
-Sisu does not copy the elements when the program binds or passes an array. A small slice, such as `xs[1..3]` of a long array, can go into a class field, an enum payload, an array or an `any I`. That store copies the slice. So the slice does not keep the long array alive ([ADR 0042](../adr/0042-a-slice-shares-its-block.md)). Other stores do not copy the elements. The holders share the elements until a write to one of them. That write copies the elements first, and a loop that writes the array can copy them before it starts. A program cannot see when the copy occurs.
+Sisu does not copy the elements when the program binds or passes an array. A small slice, such as `xs[1..3]` of a long array, can go into a struct field, an enum payload, an array or an `any I`. That store copies the slice. So the slice does not keep the long array alive ([ADR 0042](../adr/0042-a-slice-shares-its-block.md)). Other stores do not copy the elements. The holders share the elements until a write to one of them. That write copies the elements first, and a loop that writes the array can copy them before it starts. A program cannot see when the copy occurs.
 
 ## When an array is copied
 
@@ -370,7 +372,7 @@ The cases:
 - A write to a copy that the program made with `let mut b = a` copies at the first write, while `a` still holds the elements.
 - A plain parameter cannot be written. A function that needs a changed array copies it into a `let mut` binding. The first write copies the elements only when another holder still shares them. When the caller does not read the array again, the call hands it over, and the first write does not copy.
 - A `mut` argument that is a local variable moves the array into the parameter. A write by the function does not copy, unless another holder shares the elements. When the call ends, the array goes back into the variable.
-- A `mut` argument that is a field or an element copies the value in. The field keeps its array during the call, because code that reads the field sees the old value. So the first write by the function copies the elements once. The next writes do not copy.
+- A `mut` argument that is a struct field or an array element is taken without copying when the take rules hold ([`mut` parameters](functions.md#mut-parameters)). If a copy fallback runs, the first write copies the elements once.
 
 ```sisu
 fn fill(mut xs: [i64], n: i64) {

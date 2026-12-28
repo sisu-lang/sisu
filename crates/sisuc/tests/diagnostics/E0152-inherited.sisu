@@ -6,7 +6,7 @@ interface Shape: Named {
     fn area(self) -> f64
 }
 
-class Circle: Shape {
+struct Circle: Shape {
     r: f64
 
     fn area(self) -> f64 {

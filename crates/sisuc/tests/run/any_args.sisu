@@ -1,17 +1,16 @@
-// GIVEN `Tag`, an interface that inherits `AnyObject` with `label(self, a: string, b: string)`,
-// and three classes that conform to it: `Reader`, whose `label` only reads its arguments,
-// `Passer`, whose `label` returns its second argument, and `Keeper`, whose `label` stores `self`
-// in a new object and returns a `string` read from it
-// WHEN `label` runs on an `any Tag` that a call makes, with arguments that are calls too, and one
-// run leaves through a `match` arm that returns while an argument is being made
-// THEN the receiver and each argument are made in source order, each result is right, and
-// Valgrind and `--rc-checks` find every object and string released once
-interface Tag: AnyObject {
+// GIVEN `Tag` with `label(self, a: string, b: string)` and three conforming structs
+// `Reader` only reads its arguments. `Passer` returns its second argument.
+// `Keeper` stores `self` in a new struct and returns a `string` from it.
+// WHEN `label` runs on an `any Tag` from a call with call arguments.
+// One run returns early from a `match` arm while making an argument.
+// THEN receiver and arguments evaluate in source order with right results.
+// Valgrind and `--rc-checks` see every box and string released once.
+interface Tag {
     fn label(self, a: string, b: string) -> string
 }
 
 // Both arguments are borrowed: the table's entry releases them after the call.
-class Reader: Tag {
+struct Reader: Tag {
     n: i64
 
     fn label(self, a: string, b: string) -> string {
@@ -20,7 +19,7 @@ class Reader: Tag {
 }
 
 // The second argument is owned: the entry passes it on.
-class Passer: Tag {
+struct Passer: Tag {
     _n: i64
 
     fn label(self, _a: string, b: string) -> string {
@@ -28,12 +27,12 @@ class Passer: Tag {
     }
 }
 
-class Holder {
+struct Holder {
     kept: Keeper
 }
 
-// `self` is owned, since it is stored in a new object: the entry copies the receiver.
-class Keeper: Tag {
+// `self` is owned, since it is stored in a new struct: the entry copies the receiver.
+struct Keeper: Tag {
     name: string
 
     fn label(self, _a: string, _b: string) -> string {

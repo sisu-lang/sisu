@@ -1,0 +1,55 @@
+// GIVEN `interface R { fn size_of(self, f: File) -> i64 }` and two conforming types
+// WHEN `main` chooses a type at run time and calls `a.size_of(f)` twice in a recursive driver, then closes `f`
+// THEN it prints all values with no leak or memory error, and `-O2` keeps the indirect call
+// o2-calls: main drive 1
+// o2-indirect-calls: drive 1
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+interface R {
+    fn size_of(self, f: File) -> i64
+}
+
+struct Exact: R {
+    bias: i64
+    fn size_of(self, f: File) -> i64 { f.size() + self.bias }
+}
+
+struct Double: R {
+    fn size_of(self, f: File) -> i64 { f.size() * 2 }
+}
+
+fn open(n: i64) -> File { File(name: "file-{n}") }
+
+fn pick(use_exact: bool) -> any R {
+    if use_exact {
+        Exact(bias: 10)
+    } else {
+        Double()
+    }
+}
+
+fn drive(a: any R, depth: i64, f: File) -> i64 {
+    if depth <= 0 {
+        a.size_of(f)
+    } else {
+        a.size_of(f) + drive(a, depth - 1, f)
+    }
+}
+
+fn main() {
+    let f = open(42)
+    let a = pick(f.size() > 0)
+    print(drive(a, 2, f)) // 51
+    print(f.close()) // 7
+    let b = pick(f_false())
+    let g = open(1)
+    print(b.size_of(g)) // 12
+    print(g.close()) // 6
+}
+
+fn f_false() -> bool { false }

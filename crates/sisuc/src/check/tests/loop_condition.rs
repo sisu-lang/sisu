@@ -62,7 +62,7 @@ fn while_should_not_warn_when_its_body_writes_what_its_condition_reads() {
 #[test]
 fn while_should_not_warn_when_its_condition_reads_a_field() {
     clean(&with_main(
-        "class P {\n    x: i64\n}\nfn f(p: P) {\n    while p.x < 3 { print(1) }\n}",
+        "struct P {\n    x: i64\n}\nfn f(p: P) {\n    while p.x < 3 { print(1) }\n}",
     ));
 }
 
@@ -71,62 +71,6 @@ fn while_should_not_warn_when_its_condition_calls_a_function() {
     clean(&with_main(
         "fn next(i: i64) -> i64 { i }\nfn f(n: i64) {\n    while next(n) < n { }\n}",
     ));
-}
-
-/// `!=` on a class with a written `Eq` calls its `eq`, which reads fields that `bump` could
-/// change through `a`.
-#[test]
-fn while_should_not_warn_when_it_compares_objects() {
-    clean(&with_main(
-        "class Node: Eq {\n    v: i64\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\nfn bump(a: Node) { print(a.v) }\nfn f(a: Node, b: Node) {\n    while a != b { bump(a) }\n}",
-    ));
-}
-
-#[test]
-fn while_should_not_warn_when_it_compares_arrays_of_objects() {
-    clean(&with_main(
-        "class Node: Eq {\n    v: i64\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\nfn bump(a: Node) { print(a.v) }\nfn f(xs: [Node], ys: [Node]) {\n    while xs != ys { bump(xs[0]) }\n}",
-    ));
-}
-
-/// A generic enum holds what its type arguments hold.
-#[test]
-fn while_should_not_warn_when_it_compares_generic_enums_of_objects() {
-    clean(&with_main(
-        "class Node: Eq {\n    v: i64\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\nenum Opt<T> {\n    Has(T)\n    Empty\n}\nfn f(a: Opt<Node>, b: Opt<Node>) {\n    while a != b { print(1) }\n}",
-    ));
-}
-
-#[test]
-fn while_should_not_warn_when_its_enum_holds_a_generic_enum_of_objects() {
-    clean(&with_main(
-        "class Node: Eq {\n    v: i64\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\nenum Opt<T> {\n    Has(T)\n    Empty\n}\nenum Wrap {\n    W(Opt<Node>)\n}\nfn f(a: Wrap, b: Wrap) {\n    while a != b { print(1) }\n}",
-    ));
-}
-
-/// The enum holds the class through an array, an optional or a class field. Then `==` on the enum
-/// calls the written `eq` of the class, which a call in the body could change. The `holds_table`
-/// arm for arrays and optionals decides the first four rows; in the last row the enum holds `K`
-/// itself.
-#[test]
-fn an_enum_that_holds_a_class_should_not_get_w0011() {
-    let node = "class Node: Eq {\n    v: i64\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\n";
-    let tail = "fn f(a: E, b: E) {\n    while a == b { print(1) }\n}";
-    for (row, decls) in [
-        ("array payload", "enum E {\n    V([Node])\n}"),
-        ("optional payload", "enum E {\n    V(Node?)\n}"),
-        ("array of optionals", "enum E {\n    V([Node?])\n}"),
-        (
-            "enum in an enum",
-            "enum G {\n    V([Node])\n}\nenum E {\n    W(G)\n}",
-        ),
-        (
-            "class field array",
-            "class K: Eq {\n    ns: [Node]\n    fn eq(self, other: Self) -> bool { self.ns == other.ns }\n}\nenum E {\n    V(K)\n}",
-        ),
-    ] {
-        clean_row(row, &with_main(&format!("{node}{decls}\n{tail}")));
-    }
 }
 
 #[test]
@@ -143,7 +87,7 @@ fn while_should_warn_when_it_compares_generic_enums_of_numbers() {
 fn while_should_warn_when_it_compares_an_object_with_none() {
     warns(
         &with_main(
-            "class Node {\n    v: i64\n}\nfn f(node: Node?) {\n    while node != None { print(1) }\n}",
+            "struct Node {\n    v: i64\n}\nfn f(node: Node?) {\n    while node != None { print(1) }\n}",
         ),
         (5, 11, "node != None"),
     );
@@ -290,7 +234,7 @@ fn while_should_not_warn_when_its_body_writes_a_field_of_an_unknown_name() {
 #[test]
 fn while_should_not_warn_when_its_condition_calls_a_user_len() {
     clean(&with_main(
-        "class Q {\n    n: i64\n    fn len(self) -> i64 { self.n }\n    fn pop(self) { print(1) }\n}\nfn f(q: Q) {\n    while q.len() > 0 { q.pop() }\n}",
+        "struct Q {\n    n: i64\n    fn len(self) -> i64 { self.n }\n    fn pop(self) { print(1) }\n}\nfn f(q: Q) {\n    while q.len() > 0 { q.pop() }\n}",
     ));
 }
 
@@ -345,23 +289,9 @@ fn while_should_not_warn_when_its_body_has_an_error() {
 }
 
 #[test]
-fn while_should_not_warn_when_its_body_writes_a_field_of_its_local() {
-    clean(&with_main(
-        "class Node {\n    mut v: i64\n}\nfn f(p: Node, q: Node) {\n    while p is q { p.v = 1 }\n}",
-    ));
-}
-
-#[test]
 fn while_should_not_warn_when_its_body_writes_a_field_of_an_element() {
     clean(&with_main(
-        "class Node {\n    mut v: i64\n}\nfn f(xs: [Node]) {\n    while xs.len() > 0 { xs[0].v = 1 }\n}",
-    ));
-}
-
-#[test]
-fn while_should_not_warn_when_its_body_writes_a_field_of_self() {
-    clean(&with_main(
-        "class Node {\n    mut v: i64\n    fn f(self, other: Node) {\n        while self is other { self.v = 1 }\n    }\n}",
+        "struct Node {\n    v: i64\n}\nfn f(mut xs: [Node]) {\n    while xs.len() > 0 { xs[0].v = 1 }\n}",
     ));
 }
 
@@ -388,7 +318,7 @@ fn while_should_not_warn_when_its_body_reaches_todo() {
 fn while_should_not_warn_when_its_class_field_has_an_unknown_type() {
     codes(
         &with_main(
-            "class Node {\n    value: Fooo\n}\nfn f(node: Node?) {\n    while node != None { print(1) }\n}",
+            "struct Node {\n    value: Fooo\n}\nfn f(node: Node?) {\n    while node != None { print(1) }\n}",
         ),
         &[(Code::UnknownType, (2, 12))],
     );
@@ -398,7 +328,7 @@ fn while_should_not_warn_when_its_class_field_has_an_unknown_type() {
 fn while_should_not_warn_when_its_enum_holds_a_class_with_an_unknown_type() {
     codes(
         &with_main(
-            "class Node {\n    value: Fooo\n}\nenum Choice {\n    SomeNode(Node)\n    Empty\n}\nfn f(item: Choice?) {\n    while item != None { print(1) }\n}",
+            "struct Node {\n    value: Fooo\n}\nenum Choice {\n    SomeNode(Node)\n    Empty\n}\nfn f(item: Choice?) {\n    while item != None { print(1) }\n}",
         ),
         &[(Code::UnknownType, (2, 12))],
     );
@@ -455,19 +385,12 @@ fn while_should_not_warn_when_an_operand_calls_a_function() {
     ));
 }
 
-#[test]
-fn while_should_not_warn_when_its_enum_holds_an_enum_that_holds_a_class() {
-    clean(&with_main(
-        "class Node: Eq {\n    v: i64\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\nenum Inner {\n    Holds(Node)\n}\nenum Outer {\n    Wraps(Inner)\n}\nfn f(a: Outer, b: Outer) {\n    while a != b { print(1) }\n}",
-    ));
-}
-
 /// The class with the unknown type is not the first one, so its node is not node 0.
 #[test]
 fn while_should_not_warn_when_its_second_class_has_a_field_of_an_unknown_type() {
     codes(
         &with_main(
-            "class Other {\n    v: i64\n}\nclass Node {\n    value: Fooo\n}\nfn f(node: Node?) {\n    while node != None { print(1) }\n}",
+            "struct Other {\n    v: i64\n}\nstruct Node {\n    value: Fooo\n}\nfn f(node: Node?) {\n    while node != None { print(1) }\n}",
         ),
         &[(Code::UnknownType, (5, 12))],
     );

@@ -1,21 +1,21 @@
 // A generic class: `Stack<T>` over `Cell<T>`, instantiated as `Stack<i64>`, `Stack<string>`,
 // `Stack<[i64]>`, `Stack<Node>` and `Stack<Stack<i64>>`, with a generic method of its own.
 // Valgrind and `--rc-checks` check that every object it builds is freed exactly once.
-class Cell<T> {
+struct Cell<T> {
     value: T
     next: Cell<T>?
 }
 
-class Stack<T> {
-    mut top: Cell<T>?
-    mut size: i64
+struct Stack<T> {
+    top: Cell<T>?
+    size: i64
 
-    fn push(self, x: T) {
+    fn push(mut self, x: T) {
         self.top = Cell(value: x, next: self.top)
         self.size += 1
     }
 
-    fn pop(self) -> T? {
+    fn pop(mut self) -> T? {
         if let cell = self.top {
             self.top = cell.next
             self.size -= 1
@@ -35,7 +35,7 @@ class Stack<T> {
     }
 }
 
-class Node {
+struct Node {
     name: string
 }
 
@@ -53,7 +53,7 @@ fn found(s: Stack<i64>?, label: string) -> Stack<i64>? {
 }
 
 fn main() {
-    let ints: Stack<i64> = empty()
+    let mut ints: Stack<i64> = empty()
     ints.push(1)
     ints.push(2)
     print(ints.len())                      // 2
@@ -62,32 +62,33 @@ fn main() {
     print(ints.pop() ?? -1)                // -1: empty
     print(ints.len())                      // 0
 
-    let words: Stack<string> = empty()
+    let mut words: Stack<string> = empty()
     words.push("a" + "b")
     words.push("c")
     print(words.pop() ?? "")               // c
     print(words.len())                     // 1
 
-    let arrays: Stack<[i64]> = empty()
+    let mut arrays: Stack<[i64]> = empty()
     arrays.push([1, 2, 3])
     if let xs = arrays.pop() {
         print(xs.len())                    // 3
     }
     arrays.push([4])
 
-    let nodes: Stack<Node> = empty()
+    let mut nodes: Stack<Node> = empty()
     nodes.push(Node(name: "n1"))
     nodes.push(Node(name: "n2"))
     print((nodes.pop() ?? Node(name: "none")).name) // n2
 
-    let stacks: Stack<Stack<i64>> = empty()
+    let mut stacks: Stack<Stack<i64>> = empty()
     stacks.push(ints)
-    let inner: Stack<i64> = empty()
+    let mut inner: Stack<i64> = empty()
     inner.push(7)
     stacks.push(inner)
     print(stacks.len())                    // 2
     if let s = stacks.pop() {
-        print(s.pop() ?? 0)                // 7
+        let mut sm = s
+        print(sm.pop() ?? 0)                // 7
     }
 
     let names = words.tag("z")
@@ -98,7 +99,7 @@ fn main() {
 
     // `?.` on a generic method whose type comes from the call around it: the receiver is
     // evaluated once, before the call.
-    let seven: Stack<i64> = empty()
+    let mut seven: Stack<i64> = empty()
     seven.push(7)
     let present: [[i64]]? = opt(found(seven, "present")?.tag([])) // present
     print((present ?? [[0], [0]]).len())   // 1

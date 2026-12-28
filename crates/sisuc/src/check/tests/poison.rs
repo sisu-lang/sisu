@@ -8,13 +8,13 @@ use Code::{
     AlreadyConverted, ArgumentCount, AssignToImmutable, BindingNotFound, BraceOnNewLine,
     CoalesceNotOptional, FunctionNotFound, JumpOutsideLoop, LabeledArgument, MayBeNone, Mismatch,
     MissingField, NeverNone, NoMember, NoValue, NotConform, SafeAccessNotOptional,
-    TooManyArguments, TypeArguments, TypeAsValue, UnknownType, UnwrapNeedsOptional,
+    TooManyArguments, TypeArguments, UnknownType, UnwrapNeedsOptional,
 };
 
 /// The declarations C: the classes, enums and functions that each row of `c_rows` uses. `Broken`
 /// has its `{` on a line of its own, so the parser marks it poisoned. The statements of a row go
 /// in the body of `f`, from line 41.
-const C: &str = "class P {
+const C: &str = "struct P {
     name: string
     v: i64
     fn m(self) -> i64 { 1 }
@@ -22,17 +22,17 @@ const C: &str = "class P {
     fn gm<T>(self, a: T) -> i64 { 1 }
     fn gn<T>(self, a: T) -> T { a }
 }
-class Q {
+struct Q {
     n: i64
 }
-class Box<T> {
+struct Box<T> {
     v: T
     fn other<U>(self, a: U) -> T { self.v }
 }
 interface D {
     fn dm(self) -> i64
 }
-class Rock {}
+struct Rock {}
 enum E {
     A
     V(i64)
@@ -53,7 +53,7 @@ fn both<T>(a: T, b: T) -> T { a }
 fn id<V>(v: V) -> V { v }
 fn bd<T: D>(a: T, b: i64) -> T { a }
 fn arr<T>(a: T) -> [i64] { [] }
-fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], mut s: P, e: E, bi: Box<i64>) -> i64 {
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
 ";
 
 /// The parser's E0004 at the `{` of `Broken`, which each program of `c_rows` gives first.
@@ -192,7 +192,7 @@ fn a_failed_chain_should_report_only_its_true_errors() {
         (
             "a failed place, with its true E0001",
             "p.name = 1".into(),
-            vec![(MayBeNone, (41, 5)), (AssignToImmutable, (41, 5))],
+            vec![(MayBeNone, (41, 5))],
         ),
         (
             "an operator",
@@ -578,10 +578,10 @@ fn a_chain_fixture_should_read_a_poisoned_value_as_any_reader() {
 fn a_place_under_a_poisoned_member_should_be_untyped() {
     let lines = "    c.inner.v = \"a\"\n    c.inner.xs.push(\"a\")\n    c.inner.xs[0] = \"a\"\n";
     let mutable = format!(
-        "class In {{\n    mut v: i64\n    mut xs: [i64]\n}}\nclass C {{\n    mut inner: In\n}}\nfn f(mut c: C?) {{\n{lines}}}\nfn main() {{}}\n"
+        "struct In {{\n    v: i64\n    xs: [i64]\n}}\nstruct C {{\n    inner: In\n}}\nfn f(c: C?) {{\n{lines}}}\nfn main() {{}}\n"
     );
     let fixed = format!(
-        "class In {{\n    v: i64\n    xs: [i64]\n}}\nclass C {{\n    inner: In\n}}\nfn f(c: C?) {{\n{lines}}}\nfn main() {{}}\n"
+        "struct In {{\n    v: i64\n    xs: [i64]\n}}\nstruct C {{\n    inner: In\n}}\nfn f(c: C?) {{\n{lines}}}\nfn main() {{}}\n"
     );
     let three = vec![
         (MayBeNone, (9, 5)),
@@ -589,7 +589,7 @@ fn a_place_under_a_poisoned_member_should_be_untyped() {
         (MayBeNone, (11, 5)),
     ];
     // `xs[0]` and `yss[0][1]` are `i64`, so no `push` is on a field; `yss[0]` is an array.
-    let pushes = "class N {\n    xs: [i64]\n    yss: [[i64]]\n}\nfn f(c: N?) {\n    c.xs[0].push(1)\n    c.yss[0][1].push(1)\n    c.yss[0].push(1)\n}\nfn main() {}\n";
+    let pushes = "struct N {\n    xs: [i64]\n    yss: [[i64]]\n}\nfn f(c: N?) {\n    c.xs[0].push(1)\n    c.yss[0][1].push(1)\n    c.yss[0].push(1)\n}\nfn main() {}\n";
     error_rows(&[
         ("fields that can change", mutable, three.clone()),
         ("fields that cannot change", fixed, three),
@@ -600,7 +600,6 @@ fn a_place_under_a_poisoned_member_should_be_untyped() {
                 (MayBeNone, (6, 5)),
                 (MayBeNone, (7, 5)),
                 (MayBeNone, (8, 5)),
-                (AssignToImmutable, (8, 5)),
             ],
         ),
     ]);
@@ -612,7 +611,7 @@ fn a_place_under_a_poisoned_member_should_be_untyped() {
 fn a_push_should_report_e0001_only_on_a_field_that_a_poisoned_member_names() {
     let program = |line: &str| {
         format!(
-            "class N {{\n    yss: [[i64]]\n    oxs: [i64]?\n    oyss: [[i64]?]\n}}\nfn f(c: N?, n: N) {{\n    {line}\n}}\nfn main() {{}}\n"
+            "struct N {{\n    yss: [[i64]]\n    oxs: [i64]?\n    oyss: [[i64]?]\n}}\nfn f(mut c: N?, mut n: N) {{\n    {line}\n}}\nfn main() {{}}\n"
         )
     };
     error_rows(&[
@@ -639,17 +638,17 @@ fn a_push_should_report_e0001_only_on_a_field_that_a_poisoned_member_names() {
         (
             "a `?.push` on an optional field",
             program("c.oxs?.push(1)"),
-            vec![(MayBeNone, (7, 5)), (AssignToImmutable, (7, 5))],
+            vec![(MayBeNone, (7, 5))],
         ),
         (
             "a `?.push` on an optional element",
             program("c.oyss[0]?.push(1)"),
-            vec![(MayBeNone, (7, 5)), (AssignToImmutable, (7, 5))],
+            vec![(MayBeNone, (7, 5))],
         ),
         (
             "a `?.push` of a string on an optional field",
             program("c.oxs?.push(\"a\")"),
-            vec![(MayBeNone, (7, 5)), (AssignToImmutable, (7, 5))],
+            vec![(MayBeNone, (7, 5))],
         ),
     ]);
 }
@@ -751,7 +750,7 @@ fn a_safe_member_should_keep_its_type() {
 /// The classes have no `mut` field, so a write through them is E0001.
 fn with_body(body: &str) -> String {
     format!(
-        "class Inner {{\n    v: i64\n    ys: [i64]\n    fn one(self) -> i64 {{ self.v }}\n}}\nclass Outer {{\n    inner: Inner\n    oys: [[i64]]?\n}}\nfn g(c: Outer?, i: Inner?, o: [i64]?, p: Outer) {{\n    {body}\n}}\nfn main() {{}}"
+        "struct Inner {{\n    v: i64\n    ys: [i64]\n    fn one(self) -> i64 {{ self.v }}\n}}\nstruct Outer {{\n    inner: Inner\n    oys: [[i64]]?\n}}\nfn g(c: Outer?, i: Inner?, o: [i64]?, p: Outer) {{\n    {body}\n}}\nfn main() {{}}"
     )
 }
 
@@ -848,10 +847,7 @@ fn index_of_an_optional_array_should_go_on_with_the_element() {
 /// field `oys` cannot change, so its E0001 stays.
 #[test]
 fn a_push_on_an_index_of_a_poisoned_member_should_keep_only_its_e0001() {
-    rows(&[(
-        "c.oys[0].push(\"a\")",
-        &[(MayBeNone, (11, 5)), (AssignToImmutable, (11, 5))],
-    )]);
+    rows(&[("c.oys[0].push(\"a\")", &[(MayBeNone, (11, 5))])]);
 }
 
 /// A method of an optional checks its type arguments on the payload. A field is no method.
@@ -884,7 +880,7 @@ fn e0062_should_come_before_e0001_for_an_element_assignment_through_safe_access(
 /// of itself and an array, `mut w`, and a generic method `opt`. `id` and `Bx2` follow `main`.
 fn with_cell(body: &str) -> String {
     format!(
-        "enum E {{\n    A\n    B\n}}\nclass C {{\n    v: i64\n    e: E\n    ys: [i64]\n    n: C?\n    mut w: i64\n    fn opt<T>(self, t: T) -> T? {{ Some(t) }}\n}}\nfn r(c: C?, k: bool, p: E) {{\n    {body}\n}}\nfn main() {{}}\nfn id<T>(t: T) -> T {{ t }}\nenum Bx2<T> {{\n    Full(T)\n    Empty\n}}"
+        "enum E {{\n    A\n    B\n}}\nstruct C {{\n    v: i64\n    e: E\n    ys: [i64]\n    n: N?\n    w: i64\n    fn opt<T>(self, t: T) -> T? {{ Some(t) }}\n}}\nfn r(c: C?, k: bool, p: E) {{\n    {body}\n}}\nfn main() {{}}\nfn id<T>(t: T) -> T {{ t }}\nenum Bx2<T> {{\n    Full(T)\n    Empty\n}}\nstruct N {{ v: i64; e: E; ys: [i64]; w: i64 }}"
     )
 }
 
@@ -995,7 +991,7 @@ fn a_generic_variant_and_a_bound_call_of_a_poisoned_member_should_be_untyped() {
         &[(MayBeNone, (14, 20))],
     )]);
     codes(
-        "interface Get {\n    fn get<T>(self, t: T) -> T\n}\nclass C {\n    v: i64\n}\nfn r<X: Get>(x: X, c: C?) {\n    print(x.get(c.v) ?? 0)\n}\nfn main() {}",
+        "interface Get {\n    fn get<T>(self, t: T) -> T\n}\nstruct C {\n    v: i64\n}\nfn r<X: Get>(x: X, c: C?) {\n    print(x.get(c.v) ?? 0)\n}\nfn main() {}",
         &[(MayBeNone, (8, 17))],
     );
 }
@@ -1109,7 +1105,7 @@ fn an_index_of_a_poisoned_member_should_be_untyped() {
 }
 
 /// The declarations of `call_rows`, then `fn f(c: C?)` whose body is the row's statements.
-const CALL_DECLS: &str = "class C {\n    v: i64\n}\nclass Bx<T> {\n    v: T\n    fn put(self, x: i64) -> T { self.v }\n}\nclass B<T> {\n    v: T\n}\nenum E<T> {\n    V(T)\n}\ntype O = i64?\nfn id<T>(t: T) -> T { t }\nfn pair<T>(x: T, y: string) -> [T] { [x] }\nfn g<T>(n: i64, t: T) -> T { t }\nfn main() {}";
+const CALL_DECLS: &str = "struct C {\n    v: i64\n}\nstruct Bx<T> {\n    v: T\n    fn put(self, x: i64) -> T { self.v }\n}\nstruct B<T> {\n    v: T\n}\nenum E<T> {\n    V(T)\n}\ntype O = i64?\nfn id<T>(t: T) -> T { t }\nfn pair<T>(x: T, y: string) -> [T] { [x] }\nfn g<T>(n: i64, t: T) -> T { t }\nfn main() {}";
 
 /// A row of `call_rows`: its name, its statements, and each diagnostic wanted. A line of a
 /// diagnostic counts from the first line of the statements, which is 0.
@@ -1200,7 +1196,7 @@ fn a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it() {
 #[test]
 fn a_bound_method_whose_result_the_bound_fixes_should_keep_its_type() {
     codes(
-        "interface Same {\n    fn same(self, x: i64) -> i64\n    fn back(self, x: i64) -> Self\n}\nclass C {\n    v: i64\n}\nfn f<T: Same>(t: T, c: C?) {\n    print(t.same(c.v) ?? 0)\n}\nfn g<T: Same>(t: T) {\n    let k = t.back(1)\n    let s: string = k\n}\nfn main() {}",
+        "interface Same {\n    fn same(self, x: i64) -> i64\n    fn back(self, x: i64) -> Self\n}\nstruct C {\n    v: i64\n}\nfn f<T: Same>(t: T, c: C?) {\n    print(t.same(c.v) ?? 0)\n}\nfn g<T: Same>(t: T) {\n    let k = t.back(1)\n    let s: string = k\n}\nfn main() {}",
         &[
             (CoalesceNotOptional, (9, 11)),
             (MayBeNone, (9, 18)),
@@ -1214,7 +1210,7 @@ fn a_bound_method_whose_result_the_bound_fixes_should_keep_its_type() {
 #[test]
 fn an_if_let_branch_of_a_poisoned_member_should_be_untyped() {
     codes(
-        "class C {\n    v: i64\n}\nfn f(c: C?, k: i64?) {\n    print((if let x = k { c.v } else { 0 }) ?? 0)\n}\nfn main() {}",
+        "struct C {\n    v: i64\n}\nfn f(c: C?, k: i64?) {\n    print((if let x = k { c.v } else { 0 }) ?? 0)\n}\nfn main() {}",
         &[(MayBeNone, (5, 27))],
     );
 }
@@ -1224,7 +1220,7 @@ fn an_if_let_branch_of_a_poisoned_member_should_be_untyped() {
 #[test]
 fn a_constructor_pattern_on_a_poisoned_member_should_add_no_error() {
     codes(
-        "class C {\n    v: i64\n}\nfn f(c: C?) {\n    match c.v {\n        Ok(x) => print(x)\n        _ => print(0)\n    }\n}\nfn main() {}",
+        "struct C {\n    v: i64\n}\nfn f(c: C?) {\n    match c.v {\n        Ok(x) => print(x)\n        _ => print(0)\n    }\n}\nfn main() {}",
         &[(MayBeNone, (5, 11))],
     );
 }
@@ -1377,15 +1373,6 @@ fn the_form_should_decide_the_type() {
             "[1; missing]",
             "let a = [1; missing] and print(a + true)".into(),
             vec![(BindingNotFound, (41, 17)), (Mismatch, (42, 11))],
-        ),
-        (
-            "nothing() is i64",
-            "let a = nothing() is i64 and print(a + true)".into(),
-            vec![
-                (FunctionNotFound, (41, 13)),
-                (TypeAsValue, (41, 26)),
-                (Mismatch, (42, 11)),
-            ],
         ),
         (
             "match 1 { x if missing => 1\n _ => 2 }",
@@ -1839,7 +1826,7 @@ fn a_failed_generic_call_should_keep_its_message() {
     error_rows(&[
         (
             "s18",
-            "class Two<A, B> {\n    a: A\n    b: B\n}\nfn mk2<X>() -> Two<X, bool> { panic(\"e\") }\nfn id<V>(v: V) -> V { v }\nfn r() -> i64 { return id(mk2()) }\nfn main() {\n    let z = id(mk2()) + id(mk2())\n}\n".into(),
+            "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn mk2<X>() -> Two<X, bool> { panic(\"e\") }\nfn id<V>(v: V) -> V { v }\nfn r() -> i64 { return id(mk2()) }\nfn main() {\n    let z = id(mk2()) + id(mk2())\n}\n".into(),
             // `Two<_, bool>` takes no `+` for each `X`: the report of `mk2() + mk2()`.
             vec![(Mismatch, (7, 27)), (Mismatch, (9, 13))],
         ),

@@ -1,5 +1,5 @@
 // `sum` and `contains`. Valgrind checks that each releases its base, and `contains` its value.
-class Node: Eq {
+struct Node: Eq {
     v: i64
     fn eq(self, other: Self) -> bool { self.v == other.v }
 }

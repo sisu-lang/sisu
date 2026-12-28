@@ -1,0 +1,31 @@
+// GIVEN `struct S { xs: [i64] }` and `let mut s = S(xs: [1])`
+// WHEN `main` calls `read_whole(mut s.xs, s)` and `read_field(mut s.xs, s.xs)`
+// THEN each callee sees the old value and `s.xs` keeps each push
+// o2-calls: main read_whole 1
+// o2-calls: main read_field 1
+struct S { xs: [i64] }
+
+fn read_whole(mut xs: [i64], whole: S, depth: i64) {
+    if depth > 0 {
+        read_whole(mut xs, whole, depth - 1)
+    }
+    xs.push(2)
+    print(whole.xs) // [1]
+}
+
+fn read_field(mut xs: [i64], old: [i64], depth: i64) {
+    if depth > 0 {
+        read_field(mut xs, old, depth - 1)
+    }
+    xs.push(3)
+    print(old) // [1, 2]
+}
+
+fn main() {
+    let depth = (read_line() ?? "").len()
+    let mut s = S(xs: [1])
+    read_whole(mut s.xs, s, depth)
+    print(s.xs) // [1, 2]
+    read_field(mut s.xs, s.xs, depth)
+    print(s.xs) // [1, 2, 3]
+}

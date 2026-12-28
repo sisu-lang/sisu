@@ -180,6 +180,29 @@ impl Checker<'_> {
         let (start, end, mismatched) = self.bounds(range);
         let (has_start, has_end) = (start.is_some(), end.is_some());
         let result = if safe { Type::optional(ty) } else { ty };
+        if let TypeKind::Array(elem) = ty.kind() {
+            let elem = self.table.resolve(elem);
+            if elem.holds_infer() {
+                if self.may_have_move_only() {
+                    self.record_copy_obligation(
+                        super::generic::CopyObligation {
+                            at: span,
+                            on: ty,
+                            kind: super::generic::CopyObligationKind::Slice,
+                            call: None,
+                        },
+                        elem,
+                    );
+                }
+            } else if self.is_move_only(elem) {
+                let reported = self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                    ty: self.type_name(ty),
+                    at: span,
+                    reason: crate::diagnostic::MoveOnlyReason::Slice,
+                });
+                return Err(Poisoned::new(Some(result), reported));
+            }
+        }
         let parts = [Some(checked), start, end].into_iter().flatten();
         let operands = match parts.collect::<Result<Vec<_>, _>>() {
             Ok(operands) => operands,
@@ -364,7 +387,7 @@ impl Checker<'_> {
         let d = if error_for_good(range) && !element_of_all {
             Ok(self.index_outside(found.base, range, None))
         } else {
-            let place = is_place(found.base) && self.rooted(found.base);
+            let place = is_place(found.base) && self.rooted_place(found.base);
             base_type.map(|ty| self.range_write(&found, op, (target, value), (ty, place)))
         };
         let reported = d.map_or_else(|reported| reported, |d| self.diagnostics.error(d));
@@ -472,17 +495,23 @@ impl Checker<'_> {
         &mut self,
         receiver: &ast::Expr,
         args: &[ast::Arg],
+        method: Option<crate::symbol::Symbol>,
     ) -> Option<RangePush> {
         let found = range_index(receiver)?;
         let Some(parent) = found.parent else {
             return Some(RangePush::Slice(self.source.line_text(receiver.span)));
         };
-        let place = is_place(found.base) && self.rooted(found.base);
-        let arg = match args {
-            [arg] => self.source.line_text(arg.value.span),
-            _ => "...".to_string(),
+        let place = is_place(found.base) && self.rooted_place(found.base);
+        let suffix = if method.is_some_and(|m| m.as_str() == "pop") {
+            ".pop()".to_string()
+        } else {
+            let arg = match args {
+                [arg] => self.source.line_text(arg.value.span),
+                _ => "...".to_string(),
+            };
+            format!(".push({arg})")
         };
-        let write = self.range_element(&found, (parent, receiver), format!(".push({arg})"));
+        let write = self.range_element(&found, (parent, receiver), suffix);
         Some(RangePush::Element(self.range_target(&found, write, place)))
     }
 

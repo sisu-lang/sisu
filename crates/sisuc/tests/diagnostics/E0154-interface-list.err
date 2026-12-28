@@ -1,8 +1,8 @@
 error[E0154]: `Node` does not conform to `Same`
-  --> E0154-interface-list.sisu:13:20
+  --> E0154-interface-list.sisu:13:21
    |
-13 | class Feeder: Feed<Node> {
-   |                    ^^^^
+13 | struct Feeder: Feed<Node> {
+   |                     ^^^^
    |
   ::: E0154-interface-list.sisu:5:19
    |

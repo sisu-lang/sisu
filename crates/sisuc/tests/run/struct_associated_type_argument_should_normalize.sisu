@@ -4,7 +4,7 @@
 interface I {
     type Item
 }
-class W: I {
+struct W: I {
     n: i64
     type Item = i64
 }

@@ -35,7 +35,7 @@ This table lists the operators from the highest precedence to the lowest:
 | `+`, `-` | Addition | From left to right |
 | `??` | Default value | From right to left |
 | `<`, `<=`, `>`, `>=` | Comparison | A chain |
-| `==`, `!=`, `is` | Equality | Does not chain |
+| `==`, `!=` | Equality | Does not chain |
 | `&&` | And | From left to right |
 | `\|\|` | Or | From left to right |
 
@@ -242,7 +242,7 @@ fn main() {
 
 - The two operands must have one type. [E0032](../diagnostics/E0032.md)
 - A `bool` or an array has no `<`. [E0159](../diagnostics/E0159.md)
-- A class, a struct or an enum has `<` only when it conforms to `Ord` ([Display, Eq and Ord](generics.md#display-eq-and-ord)). [E0159](../diagnostics/E0159.md)
+- A struct or an enum has `<` only when it conforms to `Ord` ([Display, Eq and Ord](generics.md#display-eq-and-ord)). [E0159](../diagnostics/E0159.md)
 - An optional cannot be compared with `<`. [E0032](../diagnostics/E0032.md)
 
 ### Comparison chains
@@ -294,11 +294,8 @@ fn main() {
 - `x == None` is an error when `x` is not optional. [E0044](../diagnostics/E0044.md)
 - Values of two types cannot be compared. `1 == "a"` is an error. [E0047](../diagnostics/E0047.md)
 - `<`, `<=`, `>` and `>=` report a type mismatch instead. `1 < "a"` is an error. [E0032](../diagnostics/E0032.md)
-- A class has `==` only when it conforms to `Eq`, because objects compare by identity. Without it, `a == b` is an error. [E0159](../diagnostics/E0159.md)
-- A struct has `==` when each of its fields has it. It compares the fields in order, and stops at the first that differs. A field of an `any` type, or a field that holds a class with no `Eq`, makes `a == b` an error. [E0159](../diagnostics/E0159.md)
-- `==` on an array or an optional of such a class is an error too. [E0159](../diagnostics/E0159.md)
-- To compare objects, use `a is b` ([`is`](#is)). Or make the class conform to `Eq` and write its `eq` method ([Display, Eq and Ord](generics.md#display-eq-and-ord)).
-- `==`, `!=` and `is` do not chain: `a == b == c` is an error. Join two tests with `&&`. [E0024](../diagnostics/E0024.md)
+- A copyable struct has `==` when each of its fields has it. It compares fields in order, stopping at the first difference. A field of an `any` type or a `NoCopy` struct has no generated `==`. [E0159](../diagnostics/E0159.md)
+- `==` and `!=` do not chain: `a == b == c` is an error. Join two tests with `&&`. [E0024](../diagnostics/E0024.md)
 
 ```sisu
 fn main() {
@@ -307,31 +304,6 @@ fn main() {
     print(a == b == true)        // error[E0024]
 }
 ```
-
-### `is`
-
-`a is b` is true when `a` and `b` refer to the same object. It applies to [classes](classes.md#identity), and to optionals of classes. When two optionals are both `None`, `a is b` is true. An object and `None` are not the same.
-
-```sisu
-class Sauna {
-    heat: i64
-}
-
-fn main() {
-    let a = Sauna(heat: 80)
-    let b = Sauna(heat: 80)
-    let c = a
-    print(a is c)                // true
-    print(a is b)                // false
-    print(a.heat == b.heat)      // true
-    let x: Sauna? = None
-    let y: Sauna? = None
-    print(x is y)                // true
-    print(x is a)                // false
-}
-```
-
-`is` on a value that is not an object, such as an `i64`, a `string`, an array or an enum value, is an error ([E0046](../diagnostics/E0046.md)). To test an optional for `None`, use `== None` ([E0045](../diagnostics/E0045.md)). [Values and memory](values.md#identity-and-equality) compares `is` with `==`.
 
 ## Logical operators
 
@@ -417,7 +389,7 @@ fn main() {
 `a?.name` reads the field `name` of the optional `a`, and `a?.name(...)` calls its method. When `a` is `None`, the result is `None`. Then the method and its arguments do not run.
 
 ```sisu
-class Room {
+struct Room {
     name: string
     next: Room?
 }
@@ -438,12 +410,17 @@ fn main() {
 
 **Assignment through `?.`**
 
-An assignment or a compound assignment can go through `?.`, as a `push` can ([ADR 0037](../adr/0037-assignment-through-optional-chaining.md)).
+An assignment, a compound assignment or a `mut self` call can go through `?.`, as a `push` can ([ADR 0037](../adr/0037-assignment-through-optional-chaining.md)).
 
-- It writes when every `?.` step holds a value.
-- When one step is `None`, the right side does not run and nothing is written.
-- `xs?.push(x)` follows the same rule ([Arrays](arrays.md#methods)).
+- This works on structs, enums, boxed optionals and `(any K)?`.
+- The program tests each `?.` step before the right side or arguments run.
+- When one step is `None`, the right side or arguments do not run and nothing changes.
+- After the right side or arguments run, the program tests each `?.` step again before it writes or stores back. If a step became `None`, it does nothing and drops the evaluated values.
+- A write or call on a temporary value through `?.`, such as `f()?.n = 1` or `f()?.bump()`, is an error. [E0021](../diagnostics/E0021.md)
+- `xs?.push(x)` follows the same rule ([Arrays](arrays.md#methods)). `xs?.pop()` is an error. [E0062](../diagnostics/E0062.md)
 - The place must still be one that can change ([Assignment](statements.md#assignment)).
+- A `?.` step before an index, such as `o?.xs[0] = 2`, is an error. [E0062](../diagnostics/E0062.md)
+- A `mut` argument cannot go through `?.`, such as `f(mut o?.n)`. [E0170](../diagnostics/E0170.md)
 
 **Errors**
 
@@ -451,7 +428,7 @@ An assignment or a compound assignment can go through `?.`, as a `push` can ([AD
 - `?.` on a value that is not optional is an error. Use `.`. [E0049](../diagnostics/E0049.md)
 
 ```sisu
-class Sauna {
+struct Sauna {
     heat: i64
 
     fn show(self, label: string) {
@@ -477,11 +454,11 @@ label
 heat: 80
 ```
 
-An assignment through `?.` writes only when the object is there:
+An assignment through `?.` writes only when the value is there:
 
 ```sisu
-class Sauna {
-    mut heat: i64
+struct Sauna {
+    heat: i64
 }
 
 fn raise() -> i64 {
@@ -490,8 +467,8 @@ fn raise() -> i64 {
 }
 
 fn main() {
-    let on: Sauna? = Sauna(heat: 80)
-    let off: Sauna? = None
+    let mut on: Sauna? = Sauna(heat: 80)
+    let mut off: Sauna? = None
     on?.heat += raise()
     off?.heat += raise()
     print(on?.heat ?? 0)       // 90

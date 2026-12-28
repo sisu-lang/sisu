@@ -1,0 +1,28 @@
+// GIVEN `let mut grid = [[1], [2]]` and `let mut j = 0`
+// WHEN `main` calls `f(mut grid[j], bump(mut j))` where `bump` sets `j = 1`
+// THEN `f` changes `grid[0]` and `j` is 1 after the call
+// o2-calls: main f 1
+// o2-calls: main bump 1
+fn bump(mut j: i64, depth: i64) -> i64 {
+    if depth > 0 {
+        return bump(mut j, depth - 1)
+    }
+    j = 1
+    9
+}
+
+fn f(mut xs: [i64], n: i64, depth: i64) {
+    if depth > 0 {
+        f(mut xs, n, depth - 1)
+    }
+    xs.push(n)
+}
+
+fn main() {
+    let depth = (read_line() ?? "").len()
+    let mut grid = [[1], [2]]
+    let mut j = 0
+    f(mut grid[j], bump(mut j, depth), depth)
+    print(grid) // [[1, 9], [2]]
+    print(j)    // 1
+}

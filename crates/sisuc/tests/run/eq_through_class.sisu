@@ -2,7 +2,7 @@
 // and in another enum. The comparison prints `Holder.eq` whether or not the program has a generic
 // item: `mono` takes its fast path without one and its slow path with one, and both must find the
 // record of `Holder`.
-class Holder: Eq {
+struct Holder: Eq {
     _n: i64
     fn eq(self, _other: Self) -> bool {
         print("Holder.eq")

@@ -24,11 +24,11 @@ warning[W0012]: the `extend` block of `Crate<T>` is never used
   |
   = help: delete it
 
-warning[W0012]: class `Spare` is never built
-  --> W0012-extend.sisu:19:7
+warning[W0012]: struct `Spare` is never built
+  --> W0012-extend.sisu:19:8
    |
-19 | class Spare<T> {
-   |       ^^^^^ never built
+19 | struct Spare<T> {
+   |        ^^^^^ never built
    |
    = help: delete it, or name it `_Spare` if it is kept on purpose
 

@@ -568,8 +568,8 @@ fn shadowed_type_path() {
 }
 
 #[test]
-fn type_as_value() {
-    let class = "class Point {\n    x: i64\n}\nfn main() {\n    let p = Point\n}";
+fn type_as_value_should_report_e0105() {
+    let class = "struct Point {\n    x: i64\n}\nfn main() {\n    let p = Point\n}";
     let rows = [
         ("fn main() {\n    let x = f64\n}", (2, 13)),
         ("fn main() {\n    print(i64)\n}", (2, 11)),
@@ -637,7 +637,7 @@ fn a_comparison_with_nan_should_offer_is_nan_only_beside_an_f64() {
 }
 
 #[test]
-fn f64_constant_in_const() {
+fn f64_constant_in_const_should_be_accepted() {
     let src = "const TWO_PI = 2 * f64.pi\nfn main() {\n    let x: f64 = TWO_PI\n    print(x)\n}";
     contains(src, &[&format!("{:?}", 2.0 * std::f64::consts::PI)]);
     // The gate lets the member through, so only the unknown name is reported.
@@ -647,7 +647,7 @@ fn f64_constant_in_const() {
     );
     // Only a built-in type's member passes the gate; any other is not known at compile time.
     codes(
-        "class P {\n    x: i64\n}\nconst C = P.x\nfn main() {}",
+        "struct P {\n    x: i64\n}\nconst C = P.x\nfn main() {}",
         &[(Code::ConstantNotKnown, (4, 11))],
     );
     // A constant's own comparison with `nan` still warns, and holds nothing.
@@ -800,7 +800,7 @@ fn a_math_constant_fix_after_a_comment_should_stay_unsafe() {
 /// idiom: the path that reports a class, a function or a constant's field reports it.
 #[test]
 fn declared_math_should_not_be_the_idiom() {
-    let class = "class Math {\n    a: i64\n}\n";
+    let class = "struct Math {\n    a: i64\n}\n";
     let rows = [
         (class, "Math.PI", Code::TypeAsValue, (5, 13)),
         (class, "Math.sqrt(x)", Code::TypeAsValue, (5, 13)),
@@ -826,8 +826,8 @@ fn declared_math_should_not_be_the_idiom() {
 /// A local named `math` is a value, so its members are its own; a name no constant or method has
 /// is left to the unbound-name error at `math`.
 #[test]
-fn math_is_a_name_like_any_other() {
-    let class = "class M {\n    a: i64\n}\n";
+fn math_should_be_a_name_like_any_other() {
+    let class = "struct M {\n    a: i64\n}\n";
     codes(
         &format!(
             "{class}fn f(x: f64) {{\n    let math = M(a: 1)\n    let _ = math.sqrt(x)\n}}\nfn main() {{}}"

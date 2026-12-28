@@ -1,12 +1,15 @@
+// GIVEN an equality or order operation on a type without `Eq`
+// WHEN `sisu check` runs on it
+// THEN it reports `E0159`
 interface Shape {
     fn area(self) -> f64
 }
 
-class Node {
-    v: i64
+struct Node {
+    d: any Display
 }
 
-class Pair<A> {
+struct Pair<A> {
     a: A
 }
 
@@ -32,26 +35,26 @@ enum Chain {
 }
 
 fn equal() {
-    print(Pair(a: Node(v: 1)) == Pair(a: Node(v: 1)))
+    print(Pair(a: Node(d: 1)) == Pair(a: Node(d: 1)))
 }
 
 fn unequal() {
-    print(Pair(a: Node(v: 1)) != Pair(a: Node(v: 1)))
+    print(Pair(a: Node(d: 1)) != Pair(a: Node(d: 1)))
     let o: Pair<Node>? = None
     print(o == o)
 }
 
 fn ordered() {
-    print(Pair(a: Node(v: 1)) < Pair(a: Node(v: 1)))
+    print(Pair(a: Node(d: 1)) < Pair(a: Node(d: 1)))
     print(Pair(a: true) < Pair(a: true))
 }
 
 fn arrays() {
-    print([Pair(a: Node(v: 1))] == [Pair(a: Node(v: 1))])
+    print([Pair(a: Node(d: 1))] == [Pair(a: Node(d: 1))])
 }
 
 fn holder() {
-    print(Outer.Has(Pair(a: Node(v: 1))) == Outer.Has(Pair(a: Node(v: 1))))
+    print(Outer.Has(Pair(a: Node(d: 1))) == Outer.Has(Pair(a: Node(d: 1))))
 }
 
 fn no_help(x: Pair<any Shape>, y: Pair<bool>) -> bool {
@@ -59,7 +62,7 @@ fn no_help(x: Pair<any Shape>, y: Pair<bool>) -> bool {
 }
 
 fn cycle() {
-    print(Pair(a: Chain.Leaf(Node(v: 1))) == Pair(a: Chain.Leaf(Node(v: 1))))
+    print(Pair(a: Chain.Leaf(Node(d: 1))) == Pair(a: Chain.Leaf(Node(d: 1))))
 }
 
 fn main() {
@@ -80,7 +83,7 @@ interface Seq {
     fn first(self) -> Item
 }
 
-class P<A> {
+struct P<A> {
     a: A
 }
 
@@ -112,7 +115,7 @@ fn unwritable_assoc<S: Seq>(x: P<S.Item>) -> bool {
     x == x
 }
 
-class Two<A, B> {
+struct Two<A, B> {
     a: A
     b: B
 }
@@ -123,7 +126,7 @@ extend<A: Eq, B: Ord> Two<A, B>: Eq {
     }
 }
 
-class Q<A> {
+struct Q<A> {
     a: A
 }
 
@@ -133,7 +136,7 @@ extend<A: Eq & Conv<i64>> Q<A>: Eq {
     }
 }
 
-class R<A> {
+struct R<A> {
     a: A
 }
 
@@ -143,7 +146,7 @@ extend<A: Eq & Ord> R<A>: Eq {
     }
 }
 
-class Same2<A, B> {
+struct Same2<A, B> {
     a: A
     b: B
 }

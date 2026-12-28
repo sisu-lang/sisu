@@ -1,4 +1,7 @@
-class Node {}
+// GIVEN a conformance to `Eq` that holds a non-`Eq` struct field
+// WHEN `sisu check` runs on it
+// THEN it reports `E0152`
+struct Node { d: any Display }
 
 enum Dir {
     North

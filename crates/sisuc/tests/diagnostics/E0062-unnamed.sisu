@@ -1,4 +1,4 @@
-class Node {
+struct Node {
     value: i64
     next: Node?
 }

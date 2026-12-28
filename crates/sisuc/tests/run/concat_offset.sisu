@@ -3,8 +3,8 @@
 // WHEN each gets a `+`
 // THEN the result is the same as for a string that starts at its block's first byte: the bytes
 //   of the first string, then the bytes of the second
-class H {
-    mut s: string
+struct H {
+    s: string
 }
 
 fn tail(s: string) -> string {

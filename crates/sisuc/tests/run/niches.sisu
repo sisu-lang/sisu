@@ -3,7 +3,7 @@
 // after the last variant. A nested optional uses the next spare value. Each value is made in
 // each way, kept in an array, read back, and tested with `== None`, `if let` and `match`. A
 // `None` never reads as a value, and no value reads as `None`.
-class Holder<T> {
+struct Holder<T> {
     v: T
 }
 

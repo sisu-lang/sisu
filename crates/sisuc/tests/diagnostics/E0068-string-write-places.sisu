@@ -4,8 +4,8 @@
 // AND the help of a write to an index of a string, or of a substring with no start, names the base in `chars()` and `string(cs)`
 // AND the help of a write to an index of a substring with a start names the substring in `bytes()` and `chars()`
 // AND the help of a deeper index or a push names the base in `bytes()` and `chars()`
-class Node {
-    mut name: string
+struct Node {
+    name: string
 }
 
 fn f() -> string {
@@ -13,7 +13,7 @@ fn f() -> string {
 }
 
 fn main() {
-    let c = Node(name: "x")
+    let mut c = Node(name: "x")
     let mut ss = ["ab"]
     let mut t = "abc"
     c.name[0] = "y"

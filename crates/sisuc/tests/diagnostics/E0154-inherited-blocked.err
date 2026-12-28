@@ -1,77 +1,75 @@
 error[E0154]: `Plain<A>` does not conform to `Eq`
-  --> E0154-inherited-blocked.sisu:15:21
+  --> E0154-inherited-blocked.sisu:18:21
    |
-15 | extend<A> Plain<A>: Ord {
+18 | extend<A> Plain<A>: Ord {
    |                     ^^^ `Ord` requires `Eq`
    |
-  ::: E0154-inherited-blocked.sisu:9:11
+  ::: E0154-inherited-blocked.sisu:12:11
    |
- 9 | extend<A: Eq> Plain<A>: Eq {
+12 | extend<A: Eq> Plain<A>: Eq {
    |           -- this conformance needs `A: Eq`
    |
    = help: add a bound: `A: Eq`
 
 error[E0154]: `Listed<A>` does not conform to `Eq`
-  --> E0154-inherited-blocked.sisu:21:18
+  --> E0154-inherited-blocked.sisu:24:19
    |
-21 | class Listed<A>: Ord {
-   |                  ^^^ `Ord` requires `Eq`
+24 | struct Listed<A>: Ord {
+   |                   ^^^ `Ord` requires `Eq`
    |
-  ::: E0154-inherited-blocked.sisu:29:11
+  ::: E0154-inherited-blocked.sisu:32:11
    |
-29 | extend<A: Eq> Listed<A>: Eq {
+32 | extend<A: Eq> Listed<A>: Eq {
    |           -- this conformance needs `A: Eq`
    |
    = help: add a bound: `A: Eq`
 
 error[E0154]: `Fixed<Node>` does not conform to `Eq`
-  --> E0154-inherited-blocked.sisu:45:21
+  --> E0154-inherited-blocked.sisu:48:21
    |
-45 | extend Fixed<Node>: Ord {
+48 | extend Fixed<Node>: Ord {
    |                     ^^^ `Ord` requires `Eq`
    |
-  ::: E0154-inherited-blocked.sisu:39:11
+  ::: E0154-inherited-blocked.sisu:42:11
    |
-39 | extend<A: Eq> Fixed<A>: Eq {
+42 | extend<A: Eq> Fixed<A>: Eq {
    |           -- this conformance needs `A: Eq`
-   |
-   = help: make `Node` conform to `Eq`
 
 error[E0154]: `Shown<A>` does not conform to `Eq`
-  --> E0154-inherited-blocked.sisu:61:30
+  --> E0154-inherited-blocked.sisu:64:30
    |
-61 | extend<A: Display> Shown<A>: Ord {
+64 | extend<A: Display> Shown<A>: Ord {
    |                              ^^^ `Ord` requires `Eq`
    |
-  ::: E0154-inherited-blocked.sisu:55:11
+  ::: E0154-inherited-blocked.sisu:58:11
    |
-55 | extend<A: Eq> Shown<A>: Eq {
+58 | extend<A: Eq> Shown<A>: Eq {
    |           -- this conformance needs `A: Eq`
    |
    = help: add a bound: `A: Display & Eq`
 
 error[E0154]: `Cross<B>` does not conform to `Eq`
-  --> E0154-inherited-blocked.sisu:77:25
+  --> E0154-inherited-blocked.sisu:80:25
    |
-77 | extend<B: Eq> Cross<B>: Ord {
+80 | extend<B: Eq> Cross<B>: Ord {
    |                         ^^^ `Ord` requires `Eq`
    |
-  ::: E0154-inherited-blocked.sisu:71:11
+  ::: E0154-inherited-blocked.sisu:74:11
    |
-71 | extend<B: Ord> Cross<B>: Eq {
+74 | extend<B: Ord> Cross<B>: Eq {
    |           --- this conformance needs `B: Ord`
    |
    = help: add a bound: `B: Eq & Ord`
 
 error[E0154]: `Stuck<bool>` does not conform to `Eq`
-  --> E0154-inherited-blocked.sisu:93:21
+  --> E0154-inherited-blocked.sisu:96:21
    |
-93 | extend Stuck<bool>: Ord {
+96 | extend Stuck<bool>: Ord {
    |                     ^^^ `Ord` requires `Eq`
    |
-  ::: E0154-inherited-blocked.sisu:87:11
+  ::: E0154-inherited-blocked.sisu:90:11
    |
-87 | extend<A: Ord> Stuck<A>: Eq {
+90 | extend<A: Ord> Stuck<A>: Eq {
    |           --- this conformance needs `A: Ord`
 
 sisu: 6 errors

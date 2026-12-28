@@ -6,7 +6,7 @@ interface Wide: Convert<i64> {
     fn wide(self) -> f64
 }
 
-class Circle {
+struct Circle {
     r: f64
 }
 

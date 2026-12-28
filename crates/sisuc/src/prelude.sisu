@@ -9,7 +9,7 @@ enum Option<T> {
 }
 
 // The result of work that can fail: a value, or the reason it failed.
-enum Result<T, E> {
+enum Result<T: NoCopy, E: NoCopy> {
     Ok(T)
     Err(E)
 }
@@ -300,8 +300,8 @@ extend<T> [T] {
 // Stores `with` in `place` and returns the value that `place` held. The caller writes `mut`
 // before the place: `exchange(mut self.cells, [])`. The place can be a local, a field or an
 // element, and `T` is the type of the place.
-fn exchange<T>(mut place: T, with: T) -> T {
-    let old = place
-    place = with
+fn exchange<T: NoCopy>(mut place: T, move with: T) -> T {
+    let old = move place
+    place = move with
     old
 }

@@ -1,10 +1,9 @@
-// GIVEN interfaces `Shape`, `Named`, `Solid` (which inherits `Named`) and `Observer` (which
-// inherits `AnyObject`), and classes that conform to them, with and without a written `to_string`
-// WHEN `any` values of these classes are converted, stored, passed, called, compared with `is`,
-// converted to the `any` of an interface they inherit, shown with `print`, `dbg` and `{...}`,
-// dropped at their last use and assigned over
-// THEN each call runs the method of the class inside, each value shows as its class does, and
-// Valgrind and `--rc-checks` find every object freed once
+// GIVEN interfaces `Shape`, `Named` and `Solid` (which inherits `Named`), and structs that
+// conform to them, with and without a written `to_string`
+// WHEN `any` values are converted, stored, passed, called, and upcast.
+// They are also shown with `print`, `dbg`, and `{...}`, then dropped and reassigned.
+// THEN each call runs the inner struct's method and shows its value.
+// Valgrind and `--rc-checks` find every box freed once.
 interface Shape {
     fn area(self) -> f64
 }
@@ -17,11 +16,7 @@ interface Solid: Named {
     fn volume(self) -> f64
 }
 
-interface Observer: AnyObject {
-    fn notify(self, event: string) -> string
-}
-
-class Circle: Shape {
+struct Circle: Shape {
     r: f64
 
     fn area(self) -> f64 {
@@ -29,7 +24,7 @@ class Circle: Shape {
     }
 }
 
-class Rect: Shape {
+struct Rect: Shape {
     w: f64
     h: f64
 
@@ -38,7 +33,7 @@ class Rect: Shape {
     }
 }
 
-class Cube: Solid {
+struct Cube: Solid {
     side: f64
 
     fn name(self) -> string {
@@ -50,8 +45,8 @@ class Cube: Solid {
     }
 }
 
-// A class whose `to_string` is written: an `any Display` shows its text.
-class Tag {
+// A struct whose `to_string` is written: an `any Display` shows its text.
+struct Tag {
     label: string
 
     fn to_string(self) -> string {
@@ -59,32 +54,24 @@ class Tag {
     }
 }
 
-// A class with no written `to_string`: `print` shows its name, `dbg` its fields.
-class H {
+// A struct with no written `to_string`: `print` and `dbg` show its fields.
+struct H {
     s: string
 }
 
-class Button: Observer {
-    id: i64
-
-    fn notify(self, event: string) -> string {
-        "button {self.id} saw {event}"
-    }
-}
-
-class Cell<T> {
+struct Cell<T> {
     value: T
     next: Cell<T>?
 }
 
-class Stack<T> {
-    mut top: Cell<T>?
+struct Stack<T> {
+    top: Cell<T>?
 
-    fn push(self, x: T) {
+    fn push(mut self, x: T) {
         self.top = Cell(value: x, next: self.top)
     }
 
-    fn pop(self) -> T? {
+    fn pop(mut self) -> T? {
         if let cell = self.top {
             self.top = cell.next
             cell.value
@@ -94,8 +81,8 @@ class Stack<T> {
     }
 }
 
-class Holder {
-    mut shape: (any Shape)?
+struct Holder {
+    shape: (any Shape)?
 }
 
 enum Slot {
@@ -111,20 +98,12 @@ fn total<T: Shape>(xs: [T]) -> f64 {
     sum
 }
 
-fn same<T: AnyObject>(a: T, b: T) -> bool {
-    a is b
-}
-
 fn id<T>(x: T) -> T {
     x
 }
 
 fn head<T>(xs: [T]) -> T {
     xs[0]
-}
-
-fn keep<T: Observer>(x: T) -> any Observer {
-    x
 }
 
 fn make(wide: bool) -> any Shape {
@@ -136,17 +115,17 @@ fn describe(s: any Shape) -> string {
 }
 
 fn main() {
-    // An array of two classes: each call runs the method of the class inside.
+    // An array of two structs: each call runs the method of the struct inside.
     let shapes: [any Shape] = [Circle(r: 1.0), Rect(w: 2.0, h: 3.0)]
     for s in shapes {
         print(s.area())
         print(s)
     }
     print(total(shapes)) // 9.0
-    print("{shapes[0]} {shapes[1]}") // Circle Rect
+    print("{shapes[0]} {shapes[1]}") // Circle(r: 1.0) Rect(w: 2.0, h: 3.0)
 
     // A stack of interface values, pushed and popped.
-    let stack: Stack<any Shape> = Stack(top: None)
+    let mut stack: Stack<any Shape> = Stack(top: None)
     stack.push(Circle(r: 2.0))
     stack.push(Rect(w: 1.0, h: 1.0))
     print((stack.pop() ?? make(false)).area()) // 1.0
@@ -164,7 +143,7 @@ fn main() {
             print("none")
         }
     }
-    let holder = Holder(shape: None)
+    let mut holder = Holder(shape: None)
     print(holder.shape == None) // true
     holder.shape = Rect(w: 1.0, h: 5.0)
     print((holder.shape ?? make(false)).area()) // 5.0
@@ -177,7 +156,7 @@ fn main() {
     let some_some: (any Shape)?? = Some(Circle(r: 1.0))
     print(none_none.to_string()) // None
     print(some_none.to_string()) // Some(None)
-    print(some_some.to_string()) // Circle
+    print(some_some.to_string()) // Circle(r: 1.0)
 
     // Inference: the argument binds `T`, and the result converts.
     let from_id: any Shape = id(Circle(r: 1.0))
@@ -186,46 +165,27 @@ fn main() {
     let from_head: any Shape = head(circles)
     print(from_head.area()) // 12.0
 
-    // An interface value of an inheriting interface converts up, keeping its object.
+    // An interface value of an inheriting interface converts up, keeping its box.
     let solid: any Solid = Cube(side: 2.0)
     let named: any Named = solid
     print(named.name()) // cube 2.0
     print(solid.volume()) // 8.0
     let printed: any Display = named
-    print(printed) // Cube
+    print(printed) // Cube(side: 2.0)
 
-    // `any Display` shows what its class shows, and `to_string` is a method of its table.
+    // `any Display` shows what its struct shows, and `to_string` is a method of its table.
     let tag: any Display = Tag(label: "{1}")
     print(tag) // tag 1
     print(tag.to_string()) // tag 1
     let h = H(s: "x")
     print(h.s) // x
     let plain: any Display = h
-    print(plain) // H
-    print(plain.to_string()) // H
-    print([plain, tag]) // [H, tag 1]
-    print("{tag:>8}|{plain:<4}|") // "   tag 1|H   |"
+    print(plain) // H(s: "x")
+    print(plain.to_string()) // H(s: "x")
+    print([plain, tag]) // [H(s: "x"), tag 1]
+    print("{tag:>8}|{plain:<12}|") // "   tag 1|H(s: "x")   |"
     dbg(plain) // H(s: "x")
     dbg([plain]) // [H(s: "x")]
-
-    // `is` compares the objects, through an interface value and through `AnyObject`.
-    let button = Button(id: 1)
-    let other = Button(id: 2)
-    let a: any Observer = button
-    let b: any Observer = button
-    let c: any Observer = other
-    print(a is b) // true
-    print(a is c) // false
-    print(a is button) // true
-    print(button is c) // false
-    print(same(a, b)) // true
-    print(same(a, c)) // false
-    let object: any AnyObject = a
-    print(object is button) // true
-    print(object is other) // false
-    print(a.notify("click")) // button 1 saw click
-    // The identity conversion of `keep` makes no new value.
-    print(keep(c).notify("tap")) // button 2 saw tap
 
     // An interface value in a payload of an enum.
     for slot in [Slot.Full(Circle(r: 1.0)), Slot.Empty] {

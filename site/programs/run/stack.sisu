@@ -1,11 +1,11 @@
-class Stack<T> {
-    mut items: [T]
+struct Stack<T> {
+    items: [T]
 
-    fn push(self, item: T) {
+    fn push(mut self, item: T) {
         self.items.push(item)
     }
 
-    fn pop(self) -> T? {
+    fn pop(mut self) -> T? {
         let top = self.items.last() else { return None }
         self.items = self.items[..self.items.len() - 1]
         top
@@ -21,7 +21,7 @@ fn largest<T: Ord>(xs: [T]) -> T? {
 }
 
 fn main() {
-    let names = Stack<string>(items: [])
+    let mut names = Stack<string>(items: [])
     names.push("Aino")
     names.push("Eino")
     print(names.pop() ?? "empty")

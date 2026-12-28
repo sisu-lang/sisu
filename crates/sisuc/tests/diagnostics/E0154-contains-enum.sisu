@@ -1,4 +1,9 @@
-class Node {}
+// GIVEN a type holding `struct NoEq { d: any Display }` where `Eq` is required
+// WHEN `sisu check` runs on it
+// THEN it reports `E0154`
+struct Node {
+    d: any Display
+}
 
 enum Pick {
     First(Node)

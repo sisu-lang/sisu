@@ -1,9 +1,8 @@
-// `==` and the order operators run through `Eq` and `Ord`. A generic body compiles to the same
-// code as the function written for its type: a number keeps its IEEE comparison, and a class with
-// a written `Ord` calls its `less`. Every `Circle` holds a counted `string`, so Valgrind and
-// `--rc-checks` see a part that a helper passes to a written method without its own reference.
-// Results print as scalars and strings only.
-class Circle: Eq, Ord {
+// GIVEN built-in types, enums, and structs with generated and written `Eq` and `Ord`
+// WHEN `==` and order operators run directly and through generics
+// THEN numbers keep IEEE order and custom types call their written `eq` and `less`.
+// Every `Circle` holds a counted `string` for Valgrind and `--rc-checks`.
+struct Circle: Eq, Ord {
     name: string
     r: i64
     fn eq(self, other: Self) -> bool {
@@ -64,11 +63,11 @@ enum B: Eq {
     }
 }
 
-class Box<T> {
+struct Box<T> {
     value: T
 }
 
-// The opposite of the fields' equality, so that the structural `==` of a class shows.
+// The opposite of the fields' equality, so that the structural `==` of a struct shows.
 extend<T: Eq> Box<T>: Eq {
     fn eq(self, other: Self) -> bool {
         self.value != other.value
@@ -78,9 +77,9 @@ extend<T: Eq> Box<T>: Eq {
 // `Tag` is a bound that the output keeps no record of: `mono` decides it in the input's ids.
 interface Tag {}
 
-class C: Tag {}
+struct C: Tag {}
 
-class Tagged<T> {
+struct Tagged<T> {
     _value: T
 }
 
@@ -90,7 +89,7 @@ extend<T: Tag> Tagged<T>: Eq {
     }
 }
 
-class Score: Eq, Ord {
+struct Score: Eq, Ord {
     n: i64
     fn eq(self, other: Self) -> bool {
         self.n == other.n
@@ -100,7 +99,7 @@ class Score: Eq, Ord {
     }
 }
 
-class Slot<T> {
+struct Slot<T> {
     value: T
 }
 
@@ -110,18 +109,8 @@ extend<T: Ord> Slot<T>: Eq {
     }
 }
 
-// A written `eq` that keeps its parameter: `other` is owned, so a helper retains the part first.
-class Keeper: Eq {
-    mut _last: Keeper?
-    name: string
-    fn eq(self, other: Self) -> bool {
-        self._last = other
-        true
-    }
-}
-
-// An `eq` that is not reflexive: the same array or box is not equal to itself.
-class Never: Eq {
+// An `eq` that is not reflexive: the same array or value is not equal to itself.
+struct Never: Eq {
     _n: i64
     fn eq(self, _other: Self) -> bool {
         false
@@ -213,7 +202,7 @@ fn main() {
     print([Box(value: 1)].contains(Box(value: 2)))     // true: the written `eq` says they differ
     print([Box(value: 2)].contains(Box(value: 2)))     // false
 
-    // A shared array or box compared with itself: the written `eq` says `false`.
+    // A shared array or enum compared with itself: the written `eq` says `false`.
     let shared = [Never(_n: 1)]
     print(shared == shared)                            // false
     let link = Link.Cons(Never(_n: 1), Link.End)
@@ -266,10 +255,4 @@ fn main() {
 
     print([Tagged(_value: C())] == [Tagged(_value: C())]) // false: the written `eq`, not the fields
     print([Slot(value: Score(n: 2))] == [Slot(value: Score(n: 1))]) // true: `!(2 < 1)`
-
-    let k1 = Keeper(_last: None, name: "k{1}")
-    let k2 = Keeper(_last: None, name: "k{2}")
-    print([k1] == [k2])                                // true
-    print([k1].contains(k2))                           // true
-    print(k1.name + k2.name)                           // k1k2
 }

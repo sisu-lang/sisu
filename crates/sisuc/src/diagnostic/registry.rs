@@ -78,7 +78,6 @@ codes! {
     FieldComma = "E0015",
     FieldLet = "E0016",
     MethodNeedsSelf = "E0017",
-    MutSelf = "E0018",
     SelfNotFirst = "E0020",
     AssignToExpression | PushToTemporary = "E0021",
     RangeOutsideFor = "E0023",
@@ -103,8 +102,6 @@ codes! {
     NegatedU8 = "E0042",
     NoValue | BareBreak = "E0043",
     NeverNone = "E0044",
-    IsTestsNone = "E0045",
-    IsNeedsObjects | AnyMayNotHold = "E0046",
     CannotCompare = "E0047",
     CoalesceNotOptional = "E0048",
     SafeAccessNotOptional = "E0049",
@@ -119,12 +116,11 @@ codes! {
     FieldNotMethod = "E0058",
     PrintArgument = "E0059",
     PrintNever = "E0061",
-    MayBeNone | ChainWriteOnStruct | ChainCallOnValue = "E0062",
+    MayBeNone = "E0062",
     NoMember = "E0063",
     TooManyArguments = "E0064",
     ArgumentNeedsLabel = "E0065",
     FieldOutOfOrder = "E0066",
-    SameObject = "E0067",
     CannotIndex | StringIndex = "E0068",
     SumNeedsNumbers = "E0069",
     MethodAsFunction = "E0070",
@@ -214,7 +210,6 @@ codes! {
     CannotExtend = "E0155",
     Ambiguous = "E0156",
     BoundTooWide = "E0157",
-    ClassOnly = "E0158",
     NoOperator = "E0159",
     PayloadTooLarge = "E0160",
     AliasCycle = "E0161",
@@ -239,6 +234,15 @@ codes! {
     AttributeNotAllowed = "E0180",
     AttributeTwice = "E0181",
     AttributeConflict = "E0182",
+    MoveRequired = "E0183",
+    UseAfterMove = "E0184",
+    CannotMove = "E0185",
+    MutParamEmptyAtExit = "E0186",
+    MoveOnlyNeedsCopy = "E0187",
+    Overlap = "E0188",
+    MoveSelfInRequirement = "E0189",
+    NoCopyNotAllowed = "E0190",
+    CannotDisplay = "E0191",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -266,6 +270,10 @@ pub(crate) const RETIRED: &[(&str, &str)] = &[
         include_str!("../../../../docs/diagnostics/E0014.md"),
     ),
     (
+        "E0018",
+        include_str!("../../../../docs/diagnostics/E0018.md"),
+    ),
+    (
         "E0019",
         include_str!("../../../../docs/diagnostics/E0019.md"),
     ),
@@ -274,12 +282,28 @@ pub(crate) const RETIRED: &[(&str, &str)] = &[
         include_str!("../../../../docs/diagnostics/E0022.md"),
     ),
     (
+        "E0045",
+        include_str!("../../../../docs/diagnostics/E0045.md"),
+    ),
+    (
+        "E0046",
+        include_str!("../../../../docs/diagnostics/E0046.md"),
+    ),
+    (
         "E0060",
         include_str!("../../../../docs/diagnostics/E0060.md"),
     ),
     (
+        "E0067",
+        include_str!("../../../../docs/diagnostics/E0067.md"),
+    ),
+    (
         "E0098",
         include_str!("../../../../docs/diagnostics/E0098.md"),
+    ),
+    (
+        "E0158",
+        include_str!("../../../../docs/diagnostics/E0158.md"),
     ),
 ];
 
@@ -468,15 +492,6 @@ pub(crate) enum DiagnosticKind {
     FieldLet { at: Span, rest: LetField },
     /// A method named at `at` with no `self`.
     MethodNeedsSelf { at: Span },
-    /// A `mut` at `keyword` in front of `self` in a class method. The fix removes `remove`, from
-    /// `mut` to `self` or to a comment before it. Removing it is `safe` when `self` is the whole
-    /// parameter. `annotation` is the `: Type` after `self` when the fix can remove it too.
-    MutSelf {
-        keyword: Span,
-        remove: Span,
-        annotation: Option<Span>,
-        safe: bool,
-    },
     /// A body or a field at `at` in an interface, which holds signatures only.
     InterfaceBody { at: Span, form: InterfaceBodyForm },
     /// The interface `name`, written as `written` at `at`, where a type belongs. `written` is
@@ -604,6 +619,61 @@ pub(crate) enum DiagnosticKind {
     /// A `mut` at `keyword` in front of a field of a struct; the fix removes `remove`, from the
     /// `mut` to the field's name or to a comment before it.
     StructFieldMut { keyword: Span, remove: Span },
+    /// A move-only place with no `move` where the place can give up its value.
+    MoveRequired {
+        name: String,
+        at: Span,
+        mut_param: bool,
+        safe_fix: bool,
+    },
+    /// A use of a place that may be empty after a `move`.
+    UseAfterMove {
+        name: String,
+        path: String,
+        moved_path: String,
+        at: Span,
+        moved_at: Span,
+        origin: MoveOriginKind,
+        reason: EmptyReason,
+    },
+    /// A place or temporary that cannot give up its value.
+    CannotMove {
+        name: String,
+        at: Span,
+        cause: CannotMoveCause,
+    },
+    /// A `mut` parameter or `mut self` that may be empty at an exit.
+    MutParamEmptyAtExit {
+        name: String,
+        at: Span,
+        moved_path: String,
+        moved_at: Span,
+    },
+    /// An access that overlaps a held read, a read binding, a take, or a guard.
+    Overlap {
+        name: String,
+        reached: String,
+        at: Span,
+        earlier: Span,
+        earlier_kind: OverlapEarlier,
+    },
+    /// A move-only value or type in a position that needs a copy.
+    MoveOnlyNeedsCopy {
+        ty: String,
+        at: Span,
+        reason: MoveOnlyReason,
+    },
+    /// `move self` in an interface requirement.
+    MoveSelfInRequirement { at: Span },
+    /// `NoCopy` written in a position where it has no meaning.
+    NoCopyNotAllowed { at: Span, reason: NoCopyReason },
+    /// A move-only value or type without `Display` in `print`, `eprint`, or interpolation.
+    CannotDisplay {
+        ty: String,
+        at: Span,
+        is_param: bool,
+        can_extend: bool,
+    },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -621,14 +691,13 @@ pub(crate) enum DiagnosticKind {
         help: UnknownAttributeHelp,
     },
     /// The attribute `attr` at `at` placed on `target`, whose declaration name is at `decl`.
-    /// `allowed` is `None` for a class or class member.
     AttributeNotAllowed {
         attr: &'static str,
         target: &'static str,
         bare_target: &'static str,
         at: Span,
         decl: Span,
-        allowed: Option<Vec<String>>,
+        allowed: Vec<String>,
     },
     /// The attribute `attr` written again at `at` on `decl`; the first is at `first`. `remove`
     /// deletes the second when both are written the same.
@@ -728,14 +797,6 @@ pub(crate) enum DiagnosticKind {
         written: String,
         limit: usize,
         at: Span,
-    },
-    /// The conformance of the type `ty` to `AnyObject`, whose name is at `at`, though only a class
-    /// conforms to it. `via` is the interface that inherits `AnyObject`, and where, when `ty`
-    /// does not write the conformance itself.
-    ClassOnly {
-        ty: String,
-        at: Span,
-        via: Option<(String, Span)>,
     },
     /// The operator `op` on the operand at `at`, of the concrete type `ty`, which has none: the
     /// interface of the operator is missing from `ty`, or from the part `leaf` of it.
@@ -951,27 +1012,6 @@ pub(crate) enum DiagnosticKind {
     /// A comparison at `at` of a value that is not optional with `None`. `value` is that value's
     /// path as written, when it has one.
     NeverNone { value: Option<String>, at: Span },
-    /// An `is` at `at` with `None` on one side. `tested`, when `== None` would be right, is the
-    /// path of the other side as written.
-    IsTestsNone { tested: Option<String>, at: Span },
-    /// An `is` whose operand at `at`, of type `found`, is no object. `help` when `==` may
-    /// compare it: its type names no type parameter. `add`, for a type parameter in scope, is
-    /// the bound that makes it an object. `peel`, for an optional of an optional, is the `is`
-    /// with the extra layers of each operand taken off, as written.
-    IsNeedsObjects {
-        found: String,
-        at: Span,
-        help: bool,
-        add: Option<AddBound>,
-        peel: Option<PeelIs>,
-    },
-    /// An `is` whose operand at `at`, of the type `found`, which is an `any` type, may hold no
-    /// object. `make` is the interface of the program that would make it so, when it is one.
-    AnyMayNotHold {
-        found: String,
-        at: Span,
-        make: Option<String>,
-    },
     /// A comparison at `at` of a `left` with a `right`.
     CannotCompare {
         left: String,
@@ -1137,18 +1177,6 @@ pub(crate) enum DiagnosticKind {
         /// What the help says to unwrap.
         unwrap: UnwrapHelp,
     },
-    /// A write at `at`, from the end of a `?.`'s base to its field, that the `?.` on a struct
-    /// value leads to. `replace` is the base as written, when the help can name it.
-    ChainWriteOnStruct { at: Span, replace: Option<String> },
-    /// The call of the `mut self` method `method` that a `?.` on a value of `kind` leads to. It is
-    /// at `at`, from the end of the `?.`'s base to the name after it. `replace` is as in
-    /// `ChainWriteOnStruct`.
-    ChainCallOnValue {
-        at: Span,
-        method: Symbol,
-        kind: ValueKind,
-        replace: Option<String>,
-    },
     /// The `kind` member `name`, at `at`, which `owner` does not have.
     NoMember {
         owner: String,
@@ -1174,16 +1202,6 @@ pub(crate) enum DiagnosticKind {
         found: String,
         fields: Vec<String>,
         at: Span,
-    },
-    /// The value at `at` of an array fill, an object of `class` or an optional of one; with
-    /// `param`, `class` is a type parameter, which may be a class, or an `any` type of an
-    /// interface that is not class-only, which may hold an object. With `any`, `class` is an
-    /// `any` type.
-    SameObject {
-        class: String,
-        at: Span,
-        param: bool,
-        any: bool,
     },
     /// An index into the value at `at`, of type `ty`, which is no array; with `range`, a range
     /// index into one that is neither an array nor a string.
@@ -1237,7 +1255,7 @@ pub(crate) enum DiagnosticKind {
     /// The first byte at `at` that is not UTF-8, which the text shown in its place replaces.
     InvalidUtf8 { at: Span },
     /// An assignment to the `self` at `at`. A struct or an enum method has the `take` of its
-    /// `self`, and a class method has none.
+    /// `self`; outside a method, `take` is `None`.
     AssignToSelf { at: Span, take: Option<SelfTake> },
     /// An assignment to `name`, at `at`, which is a function.
     AssignToFunction { name: String, at: Span },
@@ -1961,7 +1979,6 @@ pub(crate) enum ClashKind {
     Binding,
     Function,
     Constant,
-    Class,
     Struct,
     Enum,
     Interface,
@@ -1975,7 +1992,6 @@ impl ClashKind {
             ClashKind::Binding => "binding",
             ClashKind::Function => "function",
             ClashKind::Constant => "constant",
-            ClashKind::Class => "class",
             ClashKind::Struct => "struct",
             ClashKind::Enum => "enum",
             ClashKind::Interface => "interface",
@@ -2187,7 +2203,6 @@ fn units(n: usize) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Definition {
     Function,
-    Class,
     Struct,
     Field,
     Method,
@@ -2213,7 +2228,6 @@ impl Definition {
     fn word(self) -> &'static str {
         match self {
             Definition::Function => "function",
-            Definition::Class => "class",
             Definition::Struct => "struct",
             Definition::Field => "field",
             Definition::Method => "method",
@@ -2232,9 +2246,7 @@ impl Definition {
     fn unused_verb(self) -> &'static str {
         match self {
             Definition::Function | Definition::Method => "called",
-            Definition::Class | Definition::Struct | Definition::Enum | Definition::Variant => {
-                "built"
-            }
+            Definition::Struct | Definition::Enum | Definition::Variant => "built",
             Definition::Field => "read",
             Definition::Constant
             | Definition::Binding
@@ -2343,7 +2355,6 @@ impl WideKind {
 /// interface.
 #[derive(Clone, Copy)]
 pub(crate) enum NotInterface {
-    Class,
     Struct,
     Enum,
     BuiltIn,
@@ -2360,7 +2371,6 @@ impl NotInterface {
     /// The kind with its article: `a class`.
     fn named(self) -> &'static str {
         match self {
-            NotInterface::Class => "a class",
             NotInterface::Struct => "a struct",
             NotInterface::Enum => "an enum",
             NotInterface::BuiltIn => "a built-in type",
@@ -2674,13 +2684,8 @@ pub(crate) struct Peel {
 pub(crate) enum UnwrapHelp {
     /// The optional itself.
     It,
-    /// The object, as written, of the `?.` that makes an element place or a pushed array optional.
-    Object(String),
     /// Nothing: no `if let` of the optional gives a place that can be written.
     Nothing,
-    /// The optional struct value `base`, as written: an unwrap gives a copy, so the help says to
-    /// replace the value.
-    Replace(String),
     /// A `.` on an optional of an optional: `?.` takes one layer only, so the help peels the
     /// other layers first. `receiver` and `member` are as written; `layers` is the count of
     /// `?? None`.
@@ -2703,15 +2708,11 @@ fn unwrap_text(unwrap: UnwrapHelp, fix: bool) -> Option<String> {
         UnwrapHelp::It => Some(format!(
             "{lead} it with `if let`, `let ... else` or `?? return`"
         )),
-        UnwrapHelp::Object(object) => Some(format!(
-            "{lead} `{object}` with `if let`, `let ... else` or `?? return`"
-        )),
         UnwrapHelp::Peel {
             receiver,
             member,
             layers,
         } => Some(peel_text("extra", &receiver, &member, layers)),
-        UnwrapHelp::Replace(base) => Some(replace_text(&base)),
         UnwrapHelp::Nothing => None,
     }
 }
@@ -2747,11 +2748,6 @@ pub(crate) fn string_index_names(base: &str) -> [String; 3] {
         }
         fresh
     })
-}
-
-/// The help that replaces the optional struct value `base`, as written.
-fn replace_text(base: &str) -> String {
-    format!("replace the value: `{base} = Some(...)`")
 }
 
 /// The help "peel the `which` layer first": `receiver` with `layers` of `?? None` around it, then
@@ -3166,15 +3162,137 @@ pub(crate) enum BadRange {
     Empty,
 }
 
-/// A parameter of a requirement whose `mut` the method does not share.
+/// How a move reached a later use (`UseAfterMove`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MoveOriginKind {
+    Direct,
+    Branch,
+    Loop,
+}
+
+/// Which kind of empty access triggered `UseAfterMove`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EmptyReason {
+    Use,
+    PrefixEmpty,
+    PartEmpty,
+    Take,
+}
+
+/// Why a place or temporary cannot give up its value (`CannotMove`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CannotMoveCause {
+    PlainParam {
+        ty: String,
+    },
+    PlainSelf,
+    ReadBinding {
+        scrutinee: String,
+        fix_at: Option<Span>,
+        fix_scrutinee: bool,
+    },
+    GuardBinding,
+    Element {
+        array: String,
+        index: String,
+    },
+    Temporary,
+    TemporaryPart,
+    SafeAccessField {
+        root: String,
+        field: String,
+    },
+    SafeAccessMoveSelf {
+        root: String,
+        method: String,
+    },
+    ForBinding,
+    ForIterable {
+        place: Option<String>,
+    },
+}
+
+/// What earlier access `Overlap` conflicts with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OverlapEarlier {
+    HeldRead,
+    ReadBinding { binding: String },
+    Take { index_overlap: bool },
+    Guard,
+}
+
+/// Why a move-only type is rejected at a position that needs a copy (`MoveOnlyNeedsCopy`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MoveOnlyReason {
+    /// A conversion to `any`.
+    ToAny,
+    /// A type argument for a plain type parameter.
+    PlainParam {
+        param: String,
+        owner: String,
+        help: PlainParamHelp,
+    },
+    /// A method of a plain `extend<T>` block called on a move-only instantiation.
+    ExtendNeedsCopy { param: String },
+    /// An associated type choice.
+    AssocType,
+    /// A slice of a move-only array.
+    Slice,
+    /// A repeat fill `[x; n]` of a move-only value.
+    ArrayFill { written: String },
+    /// `dbg(x)` on a move-only value.
+    Dbg,
+}
+
+/// The help offered for a plain type parameter rejected by `MoveOnlyNeedsCopy`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PlainParamHelp {
+    /// The program's own function, method, struct, enum, or `extend`.
+    AddNoCopy {
+        param: String,
+        owner: String,
+        bounds: Vec<String>,
+    },
+    /// An interface's parameter, a conformance method, or a prelude item.
+    None,
+}
+
+/// Why `NoCopy` is rejected at a position (`NoCopyNotAllowed`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NoCopyReason {
+    /// `extend S: NoCopy` on a struct; `already_marked` omits the help.
+    ExtendStruct { name: String, already_marked: bool },
+    /// `enum E: NoCopy` or `extend E: NoCopy`.
+    Enum,
+    /// `interface R: NoCopy`.
+    InterfaceInherit,
+    /// `any NoCopy`.
+    Any,
+    /// `interface I { type A: NoCopy }`.
+    Assoc,
+    /// `interface I<T: NoCopy>`.
+    InterfaceParam,
+}
+
+/// How a parameter of a requirement or method receives its value (`MutDiffers`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParamKind {
+    Plain,
+    Mut,
+    Move,
+}
+
+/// A parameter of a requirement whose mode (`plain`, `mut` or `move`) the method does not share.
 #[derive(Clone)]
 pub(crate) struct MutDiffers {
     /// Where the requirement's parameter is named.
     pub(crate) at: Span,
     /// Its name.
     pub(crate) name: String,
-    /// Whether the requirement's parameter is `mut`.
-    pub(crate) mutable: bool,
+    /// The requirement's parameter mode.
+    pub(crate) want: ParamKind,
+    /// The method's parameter mode.
+    pub(crate) found: ParamKind,
 }
 
 /// The binding that W0002 names.
@@ -3183,9 +3301,8 @@ pub(crate) enum NeverReassignedForm {
     /// A `let mut`. The fix removes `remove`: the `mut` and the white space after it, up to a
     /// comment.
     Let { remove: Span },
-    /// A `mut` parameter, of a class type when `class`. Removing its `mut` changes every caller,
-    /// so there is no fix.
-    Param { class: bool },
+    /// A `mut` parameter. Removing its `mut` changes every caller, so there is no fix.
+    Param,
     /// A method's `mut self`. The fix removes `remove`: the `mut` and the white space after it,
     /// up to a comment. It is `safe` when no call of the method has a diagnostic that exists only
     /// because the method takes `mut self`: the fix then changes no caller.
@@ -3207,8 +3324,9 @@ pub(crate) enum ConformanceForm {
         method: String,
         found: String,
         want: String,
-        /// The method takes `mut self`, and the requirement plain `self`.
+        /// The method takes `mut self` or `move self`, and the requirement does not accept it.
         mut_self: bool,
+        self_move: bool,
         mut_differs: Option<MutDiffers>,
     },
     /// The method `method` of an `extend` block, which is no requirement; `target` is the type
@@ -3242,8 +3360,6 @@ pub(crate) enum NotAny {
     Assoc { owner: String, assoc: String },
     /// The interface inherits `inherited`, written with its arguments, one of which names `Self`.
     InheritsSelf { inherited: String },
-    /// The requirement `method` takes `mut self`, which `any` cannot call until part 3.
-    MutSelf { method: String },
 }
 
 /// How `any` is written wrongly (`AnyForm`).
@@ -3383,8 +3499,6 @@ pub(crate) enum NotConformForm {
         implied: Option<Implied>,
         label: Option<BoundLabel>,
         make: Option<Make>,
-        /// Whether the interface is `AnyObject`, which only classes have.
-        class_only: bool,
         add: Option<AddBound>,
         /// A conformance the type has already, whose bound fails: the bound as written there,
         /// and where it is.
@@ -3487,11 +3601,8 @@ pub(crate) struct BlockNeed {
 /// What the report of a missing operator (`NoOperator`) says besides the missing operator.
 #[derive(Clone)]
 pub(crate) enum NoOperatorForm {
-    /// `==` or `!=` on a class, which compares by identity. The help shows `is` too.
-    Identity { make: String },
-    /// `==` or `!=` on an `any` type, which has no `Eq`. The help shows `is` when the interface
-    /// is class-only (`is`).
-    Any { is: bool },
+    /// `==` or `!=` on an `any` type, which has no `Eq`.
+    Any,
     /// An operator of the type, with the help to make `make` conform: the type itself, or the
     /// part inside a type whose conformance has a bound that fails.
     Operator { make: Option<Make> },
@@ -3525,25 +3636,6 @@ impl AddBound {
             }
         }
     }
-}
-
-/// An `is` with the extra layers of its operands taken off, as written, and how many layers the
-/// help says to take off.
-#[derive(Clone)]
-pub(crate) struct PeelIs {
-    pub(crate) text: String,
-    pub(crate) layers: PeelLayers,
-}
-
-/// The layers that the help of an `is` peels.
-#[derive(Clone, Copy)]
-pub(crate) enum PeelLayers {
-    /// One side has one extra layer; the other has none.
-    One,
-    /// Both sides have one extra layer.
-    OfEachSide,
-    /// A side has more than one extra layer.
-    Extra,
 }
 
 /// Help shown on [`DiagnosticKind::CannotInferAtUse`] when no later use settles the type.
@@ -3619,15 +3711,8 @@ impl BuiltIn {
     }
 }
 
-/// Why no value of a class or enum can be built.
+/// Why no value of an enum or struct can be built.
 pub(crate) enum Unbuilt {
-    /// A class whose field `field`, at the diagnostic's span, needs a `target`; `ty` is the
-    /// field's type, where a `?` would break the cycle.
-    Field {
-        field: String,
-        target: String,
-        ty: Span,
-    },
     /// An enum or a struct, and the links that lead from it back to it: each holder (`D.Q` or
     /// `K.d`) and the type it holds. `first_struct` is the first struct on the chain, which the
     /// help names.
@@ -3646,8 +3731,6 @@ pub(crate) enum MissingFix {
     NoFix,
     /// A `let` local `name`, passed as `arg`.
     Let { name: String, arg: String },
-    /// A field `name` that is not `mut`.
-    Field { name: String },
     /// Anything else: only a local copy can change.
     Copy,
 }
@@ -3662,8 +3745,6 @@ pub(crate) enum NotMutForm {
     },
     /// A built-in, by the `position` of the argument, from 1, and the `callee` as written.
     Unnamed { position: usize, callee: String },
-    /// The constructor of a class, written `shown`.
-    Class { shown: String },
     /// A variant, written `shown`.
     Variant { shown: String },
 }
@@ -3673,7 +3754,7 @@ pub(crate) enum NotPlace {
     /// A binding or a field that cannot change.
     Immutable(Immutable),
     /// `self`, with the `take` of a struct or an enum method, and none for a class.
-    SelfValue(Option<SelfTake>),
+    SelfValue(SelfTake),
     /// A value that is no place: a call, a literal.
     Temporary,
     /// A range index of the kind of value `SliceOf` says.
@@ -3693,8 +3774,6 @@ pub(crate) struct ChainForm {
     /// The place as written, when it is on one line.
     pub(crate) shown: Option<String>,
     pub(crate) label: ChainLabel,
-    /// A sentence for the help, when unwrapping the object gives a place that fits.
-    pub(crate) help: Option<String>,
 }
 
 /// Which type of a `?.` place the parameter's type misses.
@@ -3728,13 +3807,15 @@ pub(crate) enum Immutable {
     Param {
         declared: Span,
     },
+    MoveParam {
+        declared: Span,
+    },
+    MoveSelf {
+        declared: Span,
+    },
     /// Bound by `keyword`: `for`, `if let` or `while let`.
     Unwrapped {
         keyword: &'static str,
-        declared: Span,
-    },
-    /// A field declared without `mut`.
-    Field {
         declared: Span,
     },
     /// A top-level constant.
@@ -3763,15 +3844,8 @@ pub(crate) enum SelfTake {
     Fix(Span),
     /// A plain `self` requirement binds the method, so it keeps its `self`: it copies it.
     Copy,
-}
-
-/// The kind of value that a `?.` takes out of an optional, when a `mut self` call follows it.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) enum ValueKind {
-    Struct,
-    Enum,
-    /// A value of a type parameter or an associated type, as the compiler writes the type.
-    Type(String),
+    /// The method takes `move self`, so the user must rebind it as `let mut s = move self`.
+    MoveSelf,
 }
 
 /// What a write changes of its root.
@@ -3835,20 +3909,13 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::NeverReassigned {
                 name,
                 at,
-                form: NeverReassignedForm::Param { class },
-            } => {
-                let d = Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`{name}` is never reassigned, so its `mut` changes nothing for the caller"),
-                )
-                .with_label("never reassigned");
-                if class {
-                    d.with_help("the fields of a class object change without `mut`")
-                } else {
-                    d
-                }
-            }
+                form: NeverReassignedForm::Param,
+            } => Diagnostic::coded(
+                code,
+                at,
+                format!("`{name}` is never reassigned, so its `mut` changes nothing for the caller"),
+            )
+            .with_label("never reassigned"),
             DiagnosticKind::NeverReassigned {
                 at,
                 form: NeverReassignedForm::SelfParam { remove, safe },
@@ -3879,7 +3946,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 let d = Diagnostic::coded(
                     code,
                     at,
-                    "`{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`",
+                    "`{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`",
                 );
                 match join {
                     Some(join) => d.with_fix(join_fix(
@@ -4065,7 +4132,7 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::Var { at, field } => {
                 let d = Diagnostic::coded(code, at, "there is no `var` in Sisu");
                 if field {
-                    d.with_help("a field that can change is marked `mut`")
+                    d.with_help("a field is written `name: Type`, with no `var` or `mut`")
                 } else {
                     d.with_help("Sisu declares a variable with `let mut`")
                 }
@@ -4119,37 +4186,6 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::MethodNeedsSelf { at } => {
                 Diagnostic::coded(code, at, "a method needs `self` as its first parameter")
                     .with_help("static methods are not supported yet")
-            }
-            DiagnosticKind::MutSelf {
-                keyword,
-                remove,
-                annotation,
-                safe,
-            } => {
-                let message = if annotation.is_some() {
-                    "remove the `mut` and the type"
-                } else if safe {
-                    "remove the `mut`"
-                } else {
-                    "try removing the `mut`; the receiver may need another change"
-                };
-                Diagnostic::coded(
-                    code,
-                    keyword,
-                    "a class method takes `self`, not `mut self`",
-                )
-                .with_help("an object is shared: `self` can already write every `mut` field")
-                .with_fix(Fix {
-                    message: message.to_string(),
-                    safe,
-                    edits: std::iter::once(remove)
-                        .chain(annotation)
-                        .map(|span| Edit {
-                            span,
-                            replacement: String::new(),
-                        })
-                        .collect(),
-                })
             }
             DiagnosticKind::InterfaceBody { at, form } => {
                 let d = Diagnostic::coded(
@@ -4225,6 +4261,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     found,
                     want,
                     mut_self,
+                    self_move,
                     mut_differs,
                 } => {
                     let mut d = Diagnostic::coded(
@@ -4234,16 +4271,33 @@ impl From<DiagnosticKind> for Diagnostic {
                     )
                     .with_label(format!("found `{found}`"))
                     .with_help(format!("`{interface}` requires `{want}`"));
-                    if mut_self {
+                    if self_move {
+                        d = d.with_note("an interface requirement cannot be met by `move self`");
+                    } else if mut_self {
                         d = d.with_note("the requirement's `self` is not `mut`");
                     }
                     match mut_differs {
-                        Some(MutDiffers { at, name, mutable }) => {
-                            let not = if mutable { "" } else { "not " };
-                            d.with_secondary(
-                                at,
-                                format!("the requirement's parameter `{name}` is {not}`mut`"),
-                            )
+                        Some(MutDiffers {
+                            at,
+                            name,
+                            want,
+                            found,
+                        }) => {
+                            let label = match (want, found) {
+                                (ParamKind::Move, _) => {
+                                    format!("the requirement's parameter `{name}` is `move`")
+                                }
+                                (_, ParamKind::Move) => {
+                                    format!("the requirement's parameter `{name}` is not `move`")
+                                }
+                                (ParamKind::Mut, _) => {
+                                    format!("the requirement's parameter `{name}` is `mut`")
+                                }
+                                (ParamKind::Plain, _) => {
+                                    format!("the requirement's parameter `{name}` is not `mut`")
+                                }
+                            };
+                            d.with_secondary(at, label)
                         }
                         None => d,
                     }
@@ -4333,15 +4387,9 @@ impl From<DiagnosticKind> for Diagnostic {
                         implied,
                         label,
                         make,
-                        class_only,
                         add,
                         needs,
                     } => {
-                        let d = if class_only {
-                            d.with_label("only classes conform to `AnyObject`")
-                        } else {
-                            d
-                        };
                         let d = match label {
                             Some(label) => d.with_label(label.text(&ty, &interface)),
                             None => d,
@@ -4376,7 +4424,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     ),
                     CannotExtendForm::TypeParam => (
                         format!(
-                            "`extend` takes a class, struct or enum, and `{written}` is a type parameter"
+                            "`extend` takes a struct or enum, and `{written}` is a type parameter"
                         ),
                         None,
                     ),
@@ -4393,7 +4441,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     ),
                     CannotExtendForm::Any => (
                         format!(
-                            "`extend` takes a class, struct or enum, and `{written}` is an interface value"
+                            "`extend` takes a struct or enum, and `{written}` is an interface value"
                         ),
                         None,
                     ),
@@ -4476,16 +4524,6 @@ impl From<DiagnosticKind> for Diagnostic {
                 "an interface that inherits one interface twice, with different arguments, \
                  doubles this number at each level",
             ),
-            DiagnosticKind::ClassOnly { ty, at, via } => {
-                let d = Diagnostic::coded(code, at, "only classes conform to `AnyObject`")
-                    .with_label(format!("`{ty}` is not a class"));
-                match via {
-                    Some((interface, at)) => {
-                        d.with_secondary(at, format!("`{interface}` inherits `AnyObject`"))
-                    }
-                    None => d,
-                }
-            }
             DiagnosticKind::NoOperator {
                 ty,
                 op,
@@ -4496,15 +4534,10 @@ impl From<DiagnosticKind> for Diagnostic {
             } => {
                 let since = leaf.map(|leaf| format!(", since `{leaf}` has none"));
                 let (message, label, help) = match form {
-                    NoOperatorForm::Identity { make } => (
-                        format!("`{ty}` has no `{op}`; classes compare by identity"),
-                        format!("this has type `{ty}`"),
-                        Some(format!("use `a is b`, or make `{make}` conform to `Eq`")),
-                    ),
-                    NoOperatorForm::Any { is } => (
+                    NoOperatorForm::Any => (
                         format!("`{ty}` has no `{op}`"),
                         format!("this has type `{ty}`"),
-                        is.then(|| "use `a is b`".to_string()),
+                        None,
                     ),
                     NoOperatorForm::Operator { make } => (
                         format!("`{ty}` has no `{op}`{}", since.unwrap_or_default()),
@@ -4570,9 +4603,8 @@ impl From<DiagnosticKind> for Diagnostic {
                     payload_limit::Kind::Struct => "struct",
                 };
                 d.with_help(format!(
-                    "a {whole} must be less than {PAYLOAD_LIMIT_GIB} GiB. Hold a part in a class or an array. \
-                     A class field adds the size of a pointer to the {whole}, and an array field adds \
-                     the size of three pointers."
+                    "a {whole} must be less than {PAYLOAD_LIMIT_GIB} GiB. Hold a part in an array. \
+                     An array field adds the size of three pointers."
                 ))
             }
             DiagnosticKind::NotAnInterface { written, at, kind } => {
@@ -4591,7 +4623,7 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::SelfOutside { at } => Diagnostic::coded(
                 code,
                 at,
-                "`Self` is valid only inside a class, enum, interface or `extend` block",
+                "`Self` is valid only inside a struct, enum, interface or `extend` block",
             ),
             DiagnosticKind::InheritanceCycle { name, at, through } => {
                 let message = if through.is_empty() {
@@ -4624,7 +4656,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     steps.truncate(CYCLE_SHOWN);
                 }
                 let d = Diagnostic::coded(code, at, message)
-                    .with_help("use an enum or a class for a type that holds itself");
+                    .with_help("use an enum or a struct for a type that holds itself");
                 steps.into_iter().fold(d, |d, (from, to, span)| {
                     d.with_secondary(span, format!("`{from}` uses `{to}` here"))
                 })
@@ -4649,7 +4681,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     )
                 },
             )
-            .with_help("hold an inner part in a field of a class, an enum or a struct"),
+            .with_help("hold an inner part in a field of an enum or a struct"),
             DiagnosticKind::AnyForm { at, form } => match form {
                 AnyFormKind::Optional {
                     written,
@@ -4680,9 +4712,14 @@ impl From<DiagnosticKind> for Diagnostic {
                         })
                 }
                 AnyFormKind::Several { first, second } => {
-                    Diagnostic::coded(code, at, "`any` takes one interface").with_help(format!(
-                        "declare an interface that inherits `{first}` and `{second}`, and use it after `any`"
-                    ))
+                    let d = Diagnostic::coded(code, at, "`any` takes one interface");
+                    if first == "NoCopy" || second == "NoCopy" {
+                        d
+                    } else {
+                        d.with_help(format!(
+                            "declare an interface that inherits `{first}` and `{second}`, and use it after `any`"
+                        ))
+                    }
                 }
             },
             DiagnosticKind::MutMarkerMissing {
@@ -4704,9 +4741,6 @@ impl From<DiagnosticKind> for Diagnostic {
                     MissingFix::Add => d.with_fix(insert_mut("add `mut`", at)),
                     MissingFix::Let { name, arg } => d.with_help(format!(
                         "declare `{name}` with `let mut`, and pass `mut {arg}`"
-                    )),
-                    MissingFix::Field { name } => d.with_help(format!(
-                        "declare the field `{name}` as `mut`, and pass it `mut`"
                     )),
                     MissingFix::Copy if declared.is_some() => d.with_help(format!(
                         "to change only a local copy, remove `mut` here and write \
@@ -4749,16 +4783,6 @@ impl From<DiagnosticKind> for Diagnostic {
                         format!("argument {position} of `{callee}` is not `mut`"),
                     )
                     .with_label("not a `mut` parameter"),
-                    NotMutForm::Class { shown } => Diagnostic::coded(
-                        code,
-                        at,
-                        format!(
-                            "`{shown}(…)` takes no `mut` argument: it copies each value into its \
-                             field"
-                        ),
-                    )
-                    .with_label("no `mut` here")
-                    .with_help("a `mut` field can change after the object is made"),
                     NotMutForm::Variant { shown } => Diagnostic::coded(
                         code,
                         at,
@@ -4768,7 +4792,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         ),
                     )
                     .with_label("no `mut` here")
-                    .with_help("an enum value never changes after it is built"),
+                    .with_help("a constructor takes plain values, never `mut` arguments"),
                 };
                 d.with_fix(fix)
             }
@@ -4799,8 +4823,8 @@ impl From<DiagnosticKind> for Diagnostic {
                 let d = Diagnostic::coded(
                     code,
                     at,
-                    "a `mut` argument must be a place: a variable, a `mut` field, or an element \
-                     of one of these",
+                    "a `mut` argument must be a place: a variable, a field of a mutable place, \
+                     or an element of one of these",
                 );
                 mut_not_place(d, &name, &cause)
             }
@@ -4821,7 +4845,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     Some(name) => format!("the parameter `{name}` of `{callee}`"),
                     None => format!("argument {position} of `{callee}`"),
                 };
-                let (d, help) = if let Some(ChainForm { shown, label, help }) = chain {
+                let (d, help) = if let Some(ChainForm { shown, label }) = chain {
                     let label = match label {
                         ChainLabel::WriteType | ChainLabel::Other => format!(
                             "this reads as `{found}`, but `{callee}` reads and writes back \
@@ -4833,7 +4857,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         ),
                         ChainLabel::NoPlace { head } => {
                             let head = head.map_or_else(
-                                || "the object".to_string(),
+                                || "the value".to_string(),
                                 |head| format!("`{head}`"),
                             );
                             format!(
@@ -4850,7 +4874,7 @@ impl From<DiagnosticKind> for Diagnostic {
                                 .to_string()
                         }
                     };
-                    (Diagnostic::coded(code, at, message).with_label(label), help)
+                    (Diagnostic::coded(code, at, message).with_label(label), None)
                 } else {
                     let message = match name {
                         Some(_) => format!(
@@ -4987,6 +5011,293 @@ impl From<DiagnosticKind> for Diagnostic {
                             replacement: String::new(),
                         }],
                     })
+            }
+            DiagnosticKind::MoveRequired {
+                name,
+                at,
+                mut_param,
+                safe_fix,
+            } => {
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{name}` is move-only, so this needs `move`"),
+                );
+                if mut_param {
+                    d.with_label(format!(
+                        "`{name}` is a `mut` parameter, so it does not own its value"
+                    ))
+                    .with_help(format!(
+                        "take the value and leave another: `exchange(mut {name}, new)`"
+                    ))
+                } else {
+                    let d = d
+                        .with_label(format!("this would copy `{name}`, and `{name}` has no copy"))
+                        .with_help(format!(
+                            "write `move {name}` to hand it over, and `{name}` is then empty"
+                        ));
+                    if safe_fix {
+                        d.with_fix(Fix {
+                            message: format!("write `move {name}`"),
+                            safe: true,
+                            edits: vec![Edit {
+                                span: Span::new(at.start(), at.start()),
+                                replacement: "move ".to_string(),
+                            }],
+                        })
+                    } else {
+                        d
+                    }
+                }
+            }
+            DiagnosticKind::UseAfterMove {
+                name,
+                path,
+                moved_path,
+                at,
+                moved_at,
+                origin,
+                reason,
+            } => {
+                let primary = match reason {
+                    EmptyReason::Use => format!("use of `{name}` after its move"),
+                    EmptyReason::PrefixEmpty => {
+                        format!("`{moved_path}` is empty, so this cannot reach `{path}`")
+                    }
+                    EmptyReason::PartEmpty => {
+                        format!("`{moved_path}` is empty, so `{path}` is incomplete")
+                    }
+                    EmptyReason::Take => format!(
+                        "this takes `{path}` after the arguments run, and `{path}` is then empty"
+                    ),
+                };
+                let secondary = match origin {
+                    MoveOriginKind::Direct => format!("`{moved_path}` moved here"),
+                    MoveOriginKind::Branch => format!("`{moved_path}` moved here, on one path"),
+                    MoveOriginKind::Loop => {
+                        format!("`{moved_path}` moved here, on an earlier turn of this loop")
+                    }
+                };
+                Diagnostic::coded(code, at, format!("`{name}` may be empty here"))
+                    .with_label(primary)
+                    .with_secondary(moved_at, secondary)
+                    .with_help(format!("set `{name}` again, or use it before the move"))
+            }
+            DiagnosticKind::CannotMove { name, at, cause } => {
+                let message = if matches!(cause, CannotMoveCause::Temporary) {
+                    "this needs no `move`".to_string()
+                } else {
+                    format!("`{name}` cannot give up its value")
+                };
+                let d = Diagnostic::coded(code, at, message);
+                match cause {
+                    CannotMoveCause::PlainParam { ty } => d
+                        .with_label(format!("`{name}` is a plain parameter, so it only reads"))
+                        .with_help(format!("take it as `move {name}: {ty}`")),
+                    CannotMoveCause::PlainSelf => d
+                        .with_label("`self` only reads here")
+                        .with_help("write `move self`"),
+                    CannotMoveCause::ReadBinding {
+                        scrutinee,
+                        fix_at,
+                        fix_scrutinee,
+                    } => {
+                        let d = d.with_label(format!("`{name}` only reads `{scrutinee}`"));
+                        if let Some(fix_span) = fix_at {
+                            d.with_fix(Fix {
+                                message: format!("write `move {scrutinee}`"),
+                                safe: true,
+                                edits: vec![Edit {
+                                    span: Span::new(fix_span.start(), fix_span.start()),
+                                    replacement: "move ".to_string(),
+                                }],
+                            })
+                        } else if fix_scrutinee {
+                            d.with_help(format!("write `move {scrutinee}` on the scrutinee"))
+                        } else {
+                            d
+                        }
+                    }
+                    CannotMoveCause::GuardBinding => d
+                        .with_label("a guard only reads")
+                        .with_help("move it in the arm's body"),
+                    CannotMoveCause::Element { array, index } => d
+                        .with_label("an element stays in its array")
+                        .with_help(format!(
+                            "take it with `exchange(mut {array}[{index}], new)` or `{array}.pop()`"
+                        )),
+                    CannotMoveCause::Temporary => d
+                        .with_label("a temporary needs no `move`")
+                        .with_help("delete `move`"),
+                    CannotMoveCause::TemporaryPart => {
+                        d.with_label("the rest of the temporary is released here")
+                    }
+                    CannotMoveCause::SafeAccessField { root, field } => d
+                        .with_label(format!("`{root}` may be `None`"))
+                        .with_help(format!(
+                            "write `if let Some(c) = {root} {{ ... c.{field} ... }}`"
+                        )),
+                    CannotMoveCause::SafeAccessMoveSelf { root, method } => d
+                        .with_label(format!("`{root}` may be `None`"))
+                        .with_help(format!(
+                            "write `if let Some(f) = move {root} {{ f.{method}() }}`"
+                        )),
+                    CannotMoveCause::ForBinding => d.with_label("`for` only reads"),
+                    CannotMoveCause::ForIterable { place } => {
+                        let d = d.with_label("`for` only reads");
+                        match place {
+                            Some(p) => {
+                                d.with_help(format!("write `while let Some({name}) = {p}.pop()`"))
+                            }
+                            None => d,
+                        }
+                    }
+                }
+            }
+            DiagnosticKind::MutParamEmptyAtExit {
+                name,
+                at,
+                moved_path,
+                moved_at,
+            } => Diagnostic::coded(
+                code,
+                at,
+                format!("`{name}` is a `mut` parameter, and it may be empty at this exit"),
+            )
+            .with_label(format!("the caller gets `{name}` back here"))
+            .with_secondary(moved_at, format!("`{moved_path}` moved here"))
+            .with_help(format!("set `{name}` again before this exit")),
+            DiagnosticKind::Overlap {
+                name,
+                reached,
+                at,
+                earlier,
+                earlier_kind,
+            } => {
+                let secondary = match earlier_kind {
+                    OverlapEarlier::HeldRead => {
+                        format!("the call reads `{name}` for its whole run")
+                    }
+                    OverlapEarlier::ReadBinding { binding } => {
+                        format!("`{binding}` reads `{name}` in this block")
+                    }
+                    OverlapEarlier::Take { index_overlap } => {
+                        if index_overlap {
+                            format!("this also reaches `{name}`, and the indexes can match")
+                        } else {
+                            format!("this also reaches `{name}`")
+                        }
+                    }
+                    OverlapEarlier::Guard => {
+                        "this guard runs before the arm is chosen".to_string()
+                    }
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{name}` is in use here, and this also reaches it"),
+                )
+                .with_label(format!("this reaches `{reached}`"))
+                .with_secondary(earlier, secondary)
+            }
+            DiagnosticKind::MoveOnlyNeedsCopy { ty, at, reason } => {
+                let d =
+                    Diagnostic::coded(code, at, format!("`{ty}` is move-only, and this needs a copy"));
+                match reason {
+                    MoveOnlyReason::ToAny => {
+                        d.with_label("`any` can hold only a value that can be copied")
+                    }
+                    MoveOnlyReason::PlainParam { param, owner, help } => {
+                        let d = d.with_label(format!(
+                            "`{param}` of `{owner}` can be copied, and `{ty}` cannot"
+                        ));
+                        match help {
+                            PlainParamHelp::AddNoCopy {
+                                param,
+                                owner,
+                                bounds,
+                            } => {
+                                let bound = if bounds.is_empty() {
+                                    "NoCopy".to_string()
+                                } else {
+                                    format!("{} & NoCopy", bounds.join(" & "))
+                                };
+                                d.with_help(format!(
+                                    "write `{param}: {bound}` if `{owner}` never copies a `{param}`"
+                                ))
+                            }
+                            PlainParamHelp::None => d,
+                        }
+                    }
+                    MoveOnlyReason::ExtendNeedsCopy { param } => {
+                        d.with_label(format!("this method needs a `{param}` that can be copied"))
+                    }
+                    MoveOnlyReason::AssocType => d.with_label("an associated type can be copied"),
+                    MoveOnlyReason::Slice => d
+                        .with_label("a slice shares its elements")
+                        .with_help("read each element by an index"),
+                    MoveOnlyReason::ArrayFill { written } => {
+                        d.with_label(format!("this would copy `{written}`"))
+                    }
+                    MoveOnlyReason::Dbg => d.with_label("`dbg` gives its value back"),
+                }
+            }
+            DiagnosticKind::MoveSelfInRequirement { at } => Diagnostic::coded(
+                code,
+                at,
+                "an interface requirement cannot take `move self`",
+            )
+            .with_label("`any` cannot hold a move-only value, so no call could run")
+            .with_help("write this method on the type"),
+            DiagnosticKind::NoCopyNotAllowed { at, reason } => {
+                let d = Diagnostic::coded(code, at, "`NoCopy` has no meaning here");
+                match reason {
+                    NoCopyReason::ExtendStruct {
+                        name,
+                        already_marked,
+                    } => {
+                        let d = d.with_label(
+                            "whether a type can be copied belongs to its declaration",
+                        );
+                        if already_marked {
+                            d
+                        } else {
+                            d.with_help(format!(
+                                "write `struct {name}: NoCopy` where `{name}` is declared"
+                            ))
+                        }
+                    }
+                    NoCopyReason::Enum => d
+                        .with_label("only a struct takes this mark")
+                        .with_help("an enum with a `NoCopy` payload is move-only with no mark"),
+                    NoCopyReason::InterfaceInherit => {
+                        d.with_label("`NoCopy` has no methods to inherit")
+                    }
+                    NoCopyReason::Any => d.with_label("`any` cannot hold a move-only value"),
+                    NoCopyReason::Assoc => d.with_label("an associated type can be copied"),
+                    NoCopyReason::InterfaceParam => {
+                        d.with_label("an interface's parameter can be copied")
+                    }
+                }
+            }
+            DiagnosticKind::CannotDisplay {
+                ty,
+                at,
+                is_param,
+                can_extend,
+            } => {
+                let d = Diagnostic::coded(code, at, format!("`{ty}` cannot be shown as text"));
+                if is_param {
+                    d.with_label(format!("`{ty}` has no `Display` bound"))
+                        .with_help(format!("add `{ty}: Display` to its bounds"))
+                } else {
+                    let d = d.with_label(format!("`{ty}` has no `Display` conformance"));
+                    if can_extend {
+                        d.with_help(format!("write `extend {ty}: Display` with `to_string`"))
+                    } else {
+                        d
+                    }
+                }
             }
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
@@ -5154,10 +5465,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 decl,
                 allowed,
             } => {
-                let help = match allowed {
-                    Some(allowed) => format!("`@{attr}` goes on {}", join_items(&allowed, "or")),
-                    None => "a class and its members take no attribute; use a struct".to_string(),
-                };
+                let help = format!("`@{attr}` goes on {}", join_items(&allowed, "or"));
                 Diagnostic::coded(code, at, format!("`@{attr}` cannot go on {target}"))
                     .with_label(format!("on {target}"))
                     .with_secondary(decl, format!("this {bare_target}"))
@@ -5207,7 +5515,6 @@ impl From<DiagnosticKind> for Diagnostic {
                 reason,
                 at,
             } => {
-                let mut_self = matches!(reason, NotAny::MutSelf { .. });
                 let inherited = owner.map(|owner| format!("it inherits `{owner}`"));
                 let why = match (reason, inherited) {
                     (NotAny::TakesSelf { method }, None) => {
@@ -5235,16 +5542,11 @@ impl From<DiagnosticKind> for Diagnostic {
                     (NotAny::InheritsSelf { inherited }, _) => {
                         format!("it inherits `{inherited}`, whose arguments name `Self`")
                     }
-                    (NotAny::MutSelf { method }, None) => format!("`{method}` takes `mut self`"),
-                    (NotAny::MutSelf { method }, Some(inherits)) => {
-                        format!("{inherits}, whose `{method}` takes `mut self`")
-                    }
                 };
-                let yet = if mut_self { " yet" } else { "" };
                 Diagnostic::coded(
                     code,
                     at,
-                    format!("`{interface}` cannot be used as `any {interface}`{yet}: {why}"),
+                    format!("`{interface}` cannot be used as `any {interface}`: {why}"),
                 )
                 .with_label("used after `any` here")
                 .with_help(format!("use a type parameter: `T: {interface}`"))
@@ -5342,14 +5644,25 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::PushToTemporary {
                 at,
                 range: Some(range),
-                ..
+                method,
             } => {
-                let d = Diagnostic::coded(code, at, "cannot push to a temporary value")
+                let message = match method {
+                    Some(method) => format!("cannot call `{method}` on a temporary value"),
+                    None => "cannot push to a temporary value".to_string(),
+                };
+                let d = Diagnostic::coded(code, at, message)
                     .with_label("a range index gives a new value");
                 match range {
-                    RangePush::Slice(range) => d.with_help(format!(
-                        "keep the slice in a variable first: `let mut t = {range}`, then `t.push(...)`"
-                    )),
+                    RangePush::Slice(range) => {
+                        let tail = match method {
+                            Some(m) if m.as_str() == "pop" => "t.pop()".to_string(),
+                            Some(m) => format!("t.{m}(...)"),
+                            None => "t.push(...)".to_string(),
+                        };
+                        d.with_help(format!(
+                            "keep the slice in a variable first: `let mut t = {range}`, then `{tail}`"
+                        ))
+                    }
                     RangePush::Element(target) => match target.help() {
                         Some(help) => d.with_help(help),
                         None => d,
@@ -5373,19 +5686,6 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, format!("`{name}` {}{tail}", kind.phrase()))
             }
             DiagnosticKind::NeverConstructed { name, at, cause } => match cause {
-                Unbuilt::Field { field, target, ty } => Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`{name}` can never be constructed: field `{field}` needs a value of type `{target}`"),
-                )
-                .with_fix(Fix {
-                    message: format!("if the field can be absent, make it optional: `{target}?`"),
-                    safe: false,
-                    edits: vec![Edit {
-                        span: Span::new(ty.end(), ty.end()),
-                        replacement: "?".to_string(),
-                    }],
-                }),
                 Unbuilt::Chain {
                     links,
                     first_struct,
@@ -5440,7 +5740,7 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::UnknownType { name, at, form } => match form {
                 UnknownForm::Name { suggestion } => similar(
                     Diagnostic::coded(code, at, format!("cannot find type `{name}`")).with_help(
-                        "the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`",
+                        "the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`",
                     ),
                     at,
                     suggestion,
@@ -5952,45 +6252,6 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 format!("{} is not optional, so it is never `None`", named(value)),
             ),
-            DiagnosticKind::IsTestsNone { tested, at } => {
-                let d = Diagnostic::coded(code, at, "`is` tests identity, and `None` is not an object");
-                match tested {
-                    Some(path) => d.with_help(format!("use `{path} == None`")),
-                    None => d,
-                }
-            }
-            DiagnosticKind::IsNeedsObjects {
-                found,
-                at,
-                help,
-                add,
-                peel,
-            } => {
-                let d = Diagnostic::coded(code, at, format!("`is` needs objects; found `{found}`"));
-                if let Some(PeelIs { text, layers }) = peel {
-                    let layers = match layers {
-                        PeelLayers::One => "one layer",
-                        PeelLayers::OfEachSide => "one layer of each side",
-                        PeelLayers::Extra => "the extra layers",
-                    };
-                    d.with_help(format!("peel {layers} first: `{text}`"))
-                } else if let Some(add) = add {
-                    d.with_help(add.help())
-                } else if help {
-                    d.with_help("use `==` to compare values")
-                } else {
-                    d
-                }
-            }
-            DiagnosticKind::AnyMayNotHold { found, at, make } => {
-                let d = Diagnostic::coded(code, at, format!("`{found}` may not hold an object"));
-                match make {
-                    Some(make) => d.with_help(format!(
-                        "make `{make}` inherit `AnyObject`: `interface {make}: AnyObject`"
-                    )),
-                    None => d,
-                }
-            }
             DiagnosticKind::CannotCompare { left, right, at } => {
                 Diagnostic::coded(code, at, format!("cannot compare `{left}` with `{right}`"))
             }
@@ -6373,34 +6634,6 @@ impl From<DiagnosticKind> for Diagnostic {
                     None => d,
                 }
             }
-            DiagnosticKind::ChainCallOnValue {
-                at,
-                method,
-                kind,
-                replace,
-            } => {
-                let value = match kind {
-                    ValueKind::Struct => "a struct value".to_string(),
-                    ValueKind::Enum => "an enum value".to_string(),
-                    ValueKind::Type(ty) => format!("a value of type `{ty}`"),
-                };
-                let d = Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`?.` cannot call `{method}` on {value} yet"),
-                );
-                match replace {
-                    Some(base) => d.with_help(replace_text(&base)),
-                    None => d,
-                }
-            }
-            DiagnosticKind::ChainWriteOnStruct { at, replace } => {
-                let d = Diagnostic::coded(code, at, "`?.` cannot write a field of a struct value yet");
-                match replace {
-                    Some(base) => d.with_help(replace_text(&base)),
-                    None => d,
-                }
-            }
             DiagnosticKind::NoMember {
                 owner,
                 kind,
@@ -6452,42 +6685,6 @@ impl From<DiagnosticKind> for Diagnostic {
                 format!("expected field `{field}` here, found `{found}`"),
             )
             .with_help(field_order(&fields)),
-            DiagnosticKind::SameObject {
-                class,
-                at,
-                param: false,
-                any,
-            } => {
-                // An `any` type needs parentheses before `?`.
-                let optional = if any {
-                    format!("({class})?")
-                } else {
-                    format!("{class}?")
-                };
-                Diagnostic::coded(
-                    code,
-                    at,
-                    format!("every element would be the same `{class}` object"),
-                )
-                .with_help(format!(
-                    "start from `[None; n]` with type `[{optional}]` and fill it in a loop"
-                ))
-            }
-            DiagnosticKind::SameObject {
-                class,
-                at,
-                param: true,
-                any,
-            } => Diagnostic::coded(
-                code,
-                at,
-                format!("every element could be the same `{class}` object"),
-            )
-            .with_label(if any {
-                format!("`{class}` may hold an object, and every element would be the same object")
-            } else {
-                format!("`{class}` may be a class, and every element would be the same object")
-            }),
             DiagnosticKind::CannotIndex { ty, at, range } => {
                 Diagnostic::coded(code, at, format!("cannot index `{ty}`")).with_help(if range {
                     "only arrays and strings take a range index"
@@ -6665,7 +6862,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 format!("the type that `{ty}` names nests deeper than {limit} levels"),
             )
-            .with_help("hold an inner part in a field of a class, an enum or a struct"),
+            .with_help("hold an inner part in a field of an enum or a struct"),
             DiagnosticKind::InvalidUtf8 { at } => {
                 Diagnostic::coded(code, at, "source is not valid UTF-8")
                     .with_help("save the file as UTF-8")
@@ -6674,7 +6871,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 let d = Diagnostic::coded(code, at, "cannot assign to `self`");
                 match take {
                     Some(take) => take_self(d, take),
-                    None => d.with_help(CLASS_SELF_HELP),
+                    None => d,
                 }
             }
             DiagnosticKind::AssignToFunction { name, at } => {
@@ -6718,11 +6915,17 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, format!("`{keyword}` cannot appear in a loop header"))
                     .with_secondary(loop_at, "the header of this loop")
             }
-            DiagnosticKind::ReservedWord { word, at } => Diagnostic::coded(
-                code,
-                at,
-                format!("`{word}` is reserved for a later version of Sisu"),
-            ),
+            DiagnosticKind::ReservedWord { word, at } => {
+                if word == "class" {
+                    Diagnostic::coded(code, at, "Sisu has no classes: use `struct`")
+                } else {
+                    Diagnostic::coded(
+                        code,
+                        at,
+                        format!("`{word}` is reserved for a later version of Sisu"),
+                    )
+                }
+            }
             DiagnosticKind::ConstInFunction { at } => {
                 Diagnostic::coded(code, at, "`const` is declared at the top level").with_fix(Fix {
                     message: "use `let`".to_string(),
@@ -8161,12 +8364,15 @@ fn immutable_cause(d: Diagnostic, name: &str, element: bool, cause: &Immutable) 
             .with_help(format!(
                 "copy it into a variable: `let mut {name} = {name}`"
             )),
+        Immutable::MoveParam { declared } => d
+            .with_secondary(declared, "declared as a `move` parameter here")
+            .with_help(format!("rebind it: `let mut {name} = move {name}`")),
+        Immutable::MoveSelf { declared } => d
+            .with_secondary(declared, "declared with `move self` here")
+            .with_help(MOVE_SELF_HELP),
         Immutable::Unwrapped { keyword, declared } => {
             d.with_secondary(declared, format!("bound by `{keyword}` here"))
         }
-        Immutable::Field { declared } => d
-            .with_secondary(declared, "declared without `mut` here")
-            .with_fix(insert_mut("mark the field `mut`", declared)),
         Immutable::Constant { declared } => if element {
             d
         } else {
@@ -8204,6 +8410,14 @@ pub(crate) fn copy_help(
             "`{root}` is a plain parameter{}: delete the write, or return the changed copy",
             so(" here")
         ),
+        Some(Immutable::MoveParam { .. }) => format!(
+            "`{root}` is a `move` parameter{}: delete the write, or rebind it with `let mut {root} = move {root}`",
+            so(" here")
+        ),
+        Some(Immutable::MoveSelf { .. }) => format!(
+            "`self` is a `move self` receiver{}: delete the write, or rebind it with `let mut s = move self`",
+            so(" here")
+        ),
         Some(Immutable::StructSelf(_)) => format!(
             "`self` cannot change in this method{}: delete the write, or return the changed copy",
             so(" here")
@@ -8214,18 +8428,18 @@ pub(crate) fn copy_help(
                 so(" here")
             )
         }
-        Some(Immutable::Field { .. } | Immutable::Constant { .. }) => return None,
+        Some(Immutable::Constant { .. }) => return None,
     })
 }
 
 /// The help of a write through the plain `self` of a method that a plain `self` requirement binds.
 const STRUCT_SELF_HELP: &str = "copy `self` into a `let mut` variable";
 
-/// The help of an assignment to the `self` of a class method.
-const CLASS_SELF_HELP: &str = "an object is shared: `self` can already write every `mut` field";
+/// The help of a write through `move self`.
+const MOVE_SELF_HELP: &str = "rebind it: `let mut s = move self`";
 
-/// `d`, a report of a change through plain `self`. It has the unsafe fix "take `mut self`". When
-/// a requirement binds the method, it has the help to copy `self` instead.
+/// `d`, a report of a change through plain `self` or `move self`. It has the unsafe fix "take
+/// `mut self`" for plain `self` when no requirement binds the method.
 fn take_self(d: Diagnostic, take: SelfTake) -> Diagnostic {
     match take {
         SelfTake::Fix(at) => d.with_fix(unsafe_fix(
@@ -8234,6 +8448,7 @@ fn take_self(d: Diagnostic, take: SelfTake) -> Diagnostic {
             "mut ",
         )),
         SelfTake::Copy => d.with_help(STRUCT_SELF_HELP),
+        SelfTake::MoveSelf => d.with_help(MOVE_SELF_HELP),
     }
 }
 
@@ -8292,8 +8507,7 @@ fn mut_not_place(d: Diagnostic, name: &str, cause: &NotPlace) -> Diagnostic {
     let d = d.with_label(label);
     match *cause {
         NotPlace::Range(_) | NotPlace::Temporary => d,
-        NotPlace::SelfValue(None) => d.with_help(CLASS_SELF_HELP),
-        NotPlace::SelfValue(Some(take)) | NotPlace::Immutable(Immutable::StructSelf(take)) => {
+        NotPlace::SelfValue(take) | NotPlace::Immutable(Immutable::StructSelf(take)) => {
             take_self(d, take)
         }
         NotPlace::Immutable(Immutable::Let {
@@ -8312,12 +8526,15 @@ fn mut_not_place(d: Diagnostic, name: &str, cause: &NotPlace) -> Diagnostic {
         NotPlace::Immutable(Immutable::Param { declared }) => d
             .with_secondary(declared, "declared as a parameter here")
             .with_help(copy),
+        NotPlace::Immutable(Immutable::MoveParam { declared }) => d
+            .with_secondary(declared, "declared as a `move` parameter here")
+            .with_help(format!("rebind it: `let mut {name} = move {name}`")),
+        NotPlace::Immutable(Immutable::MoveSelf { declared }) => d
+            .with_secondary(declared, "declared with `move self` here")
+            .with_help(MOVE_SELF_HELP),
         NotPlace::Immutable(Immutable::Unwrapped { keyword, declared }) => d
             .with_secondary(declared, format!("bound by `{keyword}` here"))
             .with_help(copy),
-        NotPlace::Immutable(Immutable::Field { declared }) => d
-            .with_secondary(declared, "declared without `mut` here")
-            .with_help(format!("declare the field `{name}` as `mut`")),
         NotPlace::Immutable(Immutable::Constant { declared }) => {
             d.with_secondary(declared, "declared with `const` here")
         }

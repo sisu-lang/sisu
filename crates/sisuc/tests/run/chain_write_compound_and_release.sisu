@@ -1,0 +1,107 @@
+// GIVEN optional structs with strings and numbers, and an array of optional structs
+// WHEN `main` runs `?.` writes, appends, and compound writes that change the path
+// THEN each operand runs once, values release on `None`, and operators skip `None`
+struct TextBox {
+    s: string
+}
+
+struct Pair {
+    n: i64
+    v: i64
+}
+
+struct ValBox<T> {
+    val: T
+}
+
+fn wrap_box<T>(x: T) -> ValBox<T>? {
+    ValBox(val: x)
+}
+
+fn open_append() -> string {
+    let mut a = []
+    let mut c = 0
+    while c < 2 {
+        if c == 1 {
+            let mut o = wrap_box(a[0])
+            o?.val += a[0]
+            return o?.val ?? ""
+        }
+        a.push("a")
+        c += 1
+    }
+    ""
+}
+
+fn clear(mut o: TextBox?) -> string {
+    o = None
+    "b{1}"
+}
+
+fn idx() -> i64 {
+    print("i")
+    0
+}
+
+fn val() -> i64 {
+    print("a")
+    7
+}
+
+fn boom() -> i64 {
+    print("boom")
+    1
+}
+
+fn with_exit(leave: bool) -> i64 {
+    let mut o: TextBox? = TextBox(s: "a{1}")
+    o?.s += {
+        if leave {
+            return 1
+        }
+        "b"
+    }
+    print(o?.s ?? "")                 // a1b
+    0
+}
+
+fn main() {
+    let mut o: TextBox? = TextBox(s: "a{1}")
+    o?.s = clear(mut o)
+    print(o == None)                  // true
+
+    let mut o2: TextBox? = TextBox(s: "a{1}")
+    o2?.s += clear(mut o2)
+    print(o2 == None)                 // true
+
+    let mut o3: TextBox? = TextBox(s: "a{1}")
+    o3?.s += "z"
+    print(o3?.s ?? "")                // a1z
+
+    let mut q: Pair? = Pair(n: 1, v: 0)
+    q?.n += {
+        q = Pair(n: 5, v: 0)
+        1
+    }
+    print(q?.n ?? 0)                  // 2
+
+    let mut xs: [Pair?] = [Pair(n: 1, v: 0)]
+    xs[idx()]?.v = val()
+    print(xs[0]?.v ?? 0)              // 7
+
+    let mut qmax: Pair? = Pair(n: 9223372036854775807, v: 0)
+    qmax?.n += {
+        qmax = None
+        1
+    }
+    print(qmax == None)               // true
+
+    let mut qnone: Pair? = None
+    qnone?.n += boom()
+    print(qnone == None)              // true
+
+    print(with_exit(false))           // 0
+    print(with_exit(true))            // 1
+
+    print(open_append())              // aa
+}

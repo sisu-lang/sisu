@@ -6,11 +6,11 @@ warning[W0012]: method `reset` is never called
   |
   = help: delete it, or name it `_reset` if it is kept on purpose
 
-warning[W0012]: class `Q` is never built
- --> W0012-kinds.sisu:8:7
+warning[W0012]: struct `Q` is never built
+ --> W0012-kinds.sisu:8:8
   |
-8 | class Q {
-  |       ^ never built
+8 | struct Q {
+  |        ^ never built
   |
   = help: delete it, or name it `_Q` if it is kept on purpose
 

@@ -1,6 +1,6 @@
-class Name {}
+struct Name {}
 
-class Person {
+struct Person {
     fn name(self) {}
 
     fn run(self) {

@@ -1,6 +1,6 @@
-class Name {}
+struct Name {}
 
-class Actual {
+struct Actual {
     fn name(self) {
         print(1)
     }

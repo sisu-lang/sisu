@@ -2,23 +2,23 @@
 // each other, and so do `X`, `Y` and `Z` in a ring of three. Each chain is 100 000 pairs or
 // 30 000 triples long. The drop frees each chain in a loop, in one frame. A drop that called
 // the drop of the next class would need a frame per object and overflow that stack.
-class A {
+struct A {
     _b: B?
 }
 
-class B {
+struct B {
     _a: A?
 }
 
-class X {
+struct X {
     _y: Y?
 }
 
-class Y {
+struct Y {
     _z: Z?
 }
 
-class Z {
+struct Z {
     _x: X?
 }
 

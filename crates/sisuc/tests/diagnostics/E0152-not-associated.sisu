@@ -7,7 +7,7 @@ interface Named {
     fn name(self) -> string
 }
 
-class Tag {
+struct Tag {
     id: i64
 }
 

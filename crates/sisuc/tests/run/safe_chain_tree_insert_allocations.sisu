@@ -1,0 +1,55 @@
+// GIVEN a recursive tree struct whose `insert` method recurses through `self.left?.insert(k)`
+// WHEN `main` inserts 0, 100, or 400 keys based on stdin and prints the node count
+// THEN each run allocates once for each inserted key
+struct Tree {
+    key: i64
+    left: Tree?
+    right: Tree?
+
+    fn insert(mut self, k: i64) {
+        if k < self.key {
+            if self.left == None {
+                self.left = Tree(key: k, left: None, right: None)
+            } else {
+                self.left?.insert(k)
+            }
+        } else if self.right == None {
+            self.right = Tree(key: k, left: None, right: None)
+        } else {
+            self.right?.insert(k)
+        }
+    }
+
+    fn count(self) -> i64 {
+        let l = self.left?.count() ?? 0
+        let r = self.right?.count() ?? 0
+        1 + l + r
+    }
+}
+
+fn parse_count(line: string) -> i64 {
+    if line == "000" {
+        return 0
+    }
+    if line == "100" {
+        return 100
+    }
+    if line == "400" {
+        return 400
+    }
+    10
+}
+
+fn main() {
+    let total = parse_count(read_line() ?? "")
+    let mut root: Tree? = None
+    for i in 0..total {
+        let k = (i * 37) % 1000 - 500
+        if root == None {
+            root = Tree(key: k, left: None, right: None)
+        } else {
+            root?.insert(k)
+        }
+    }
+    print(root?.count() ?? 0)           // 10
+}

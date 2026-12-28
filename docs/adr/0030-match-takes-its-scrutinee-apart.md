@@ -2,7 +2,10 @@
 
 Status: accepted, 2026-10-21 (mir part 5, #121). It supersedes
 [ADR 0019](0019-enums-are-values-named-through-their-enum.md)'s rule that
-`match` moves nothing out of its scrutinee.
+`match` moves nothing out of its scrutinee. Changed in part by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): class rules are
+removed. For move-only enums, `match` on an owned scrutinee also takes `Or`
+alternatives apart per branch ([ADR 0057](0057-move-only-structs.md)).
 
 ADR 0019 had an arm copy each binding and release the scrutinee. A box that
 the scrutinee held alone was freed and then allocated again by the next

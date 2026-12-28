@@ -1,0 +1,10 @@
+error[E0191]: `File` cannot be shown as text
+  --> E0191.sisu:10:11
+   |
+10 |     print(File(fd: 1))
+   |           ^^^^^^^^^^^ `File` has no `Display` conformance
+   |
+   = help: write `extend File: Display` with `to_string`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0191

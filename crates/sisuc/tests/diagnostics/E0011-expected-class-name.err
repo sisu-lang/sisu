@@ -1,8 +1,0 @@
-error[E0011]: expected a class name, found `{`
- --> E0011-expected-class-name.sisu:1:7
-  |
-1 | class {}
-  |       ^
-
-sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0011

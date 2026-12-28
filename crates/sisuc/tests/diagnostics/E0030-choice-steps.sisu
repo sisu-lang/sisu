@@ -2,17 +2,17 @@ interface Base {
     type B: Holder
 }
 interface Holder: Base {}
-class Leaf {}
+struct Leaf {}
 extend Leaf: Base {
     type B = Leaf
 }
 extend Leaf: Holder {}
-class Outer<T> {}
+struct Outer<T> {}
 extend<T: Holder> Outer<T>: Base {
     type B = W<Outer<Outer<T>>>
 }
 extend<T: Holder> Outer<T>: Holder {}
-class W<T> {}
+struct W<T> {}
 extend<T: Holder> W<T>: Base {
     type B = T.B.B
 }

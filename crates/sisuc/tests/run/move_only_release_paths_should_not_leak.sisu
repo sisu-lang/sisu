@@ -1,0 +1,77 @@
+// GIVEN a move-only `File` struct whose names are built at run time
+// WHEN `main` exercises each move, store, match, discard, pop, and safe-call release path
+// THEN each prints its output and Valgrind reports no error and no leak
+// o2-calls: main branch_move 2
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+struct Conn { f: File; id: i64 }
+
+struct Q {
+    count: i64
+    fn take(mut self, move f: File, n: i64) {
+        self.count += n
+        print(f.close() + self.count)
+    }
+}
+
+fn open(id: i64) -> File { File(name: "file-{id}") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn flag(n: i64) -> bool { n > 0 }
+fn clear(mut o: Q?) -> i64 {
+    o = None
+    1
+}
+
+fn branch_move(take_it: bool, id: i64, depth: i64) {
+    let c = open(id)
+    if take_it { g(move c) }
+    if depth > 0 { branch_move(false, id, depth - 1) }
+}
+
+fn main(args: [string]) {
+    let n = args.len()
+    branch_move(flag(n + 1), 1, n)
+    branch_move(flag(n), 2, n)
+
+    let mut c = open(3)
+    c = open(44)
+    print(c.size()) // 7
+
+    let conn = Conn(f: open(555), id: 9)
+    g(move conn.f) // 8
+    print(conn.id) // 9
+
+    let o1: File? = open(6)
+    if let Some(f) = move o1 { print(f.size()) } // 6
+
+    let xs = [open(7), open(88)]
+    print(read(xs[0])) // 6
+
+    let mut ys = [open(999)]
+    while let Some(f) = ys.pop() { g(move f) } // 8
+
+    let mut zs = [open(1)]
+    zs[0] = open(2222)
+    print(read(zs[0])) // 9
+
+    let o2: File? = open(3)
+    let m = match move o2 {
+        Some(_) => 1
+        None => 0
+    }
+    print(m) // 1
+
+    let d = open(4)
+    let _ = move d
+
+    let mut q: Q? = Q(count: 0)
+    let f = open(55)
+    q?.take(move f, clear(mut q))
+    print(q == None) // true
+}

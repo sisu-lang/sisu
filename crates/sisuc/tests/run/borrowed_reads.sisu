@@ -1,11 +1,11 @@
 // `xs.len()` and `o.f` on a local read the base without a retain and release: the local keeps
 // the object alive. A counted field is still retained, so it survives the base.
-class Pair {
+struct Pair {
     n: i64
     items: [i64]
 }
 
-class Holder {
+struct Holder {
     items: [i64]
 }
 

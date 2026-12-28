@@ -231,7 +231,7 @@ fn plain_value_patterns_should_offer_a_comparison_only_for_a_literal_of_its_type
     ];
     for (value, line, help) in ROWS {
         let src = format!(
-            "class C {{\n    n: i64\n}}\ntype N = i64\nfn main() {{\n    {value}\n    {line}\n}}"
+            "struct C {{\n    n: i64\n}}\ntype N = i64\nfn main() {{\n    {value}\n    {line}\n}}"
         );
         let ds = diags(&src);
         let d = (ds.iter().find(|d| d.code() == Code::UnwrapNeedsOptional))
@@ -501,10 +501,10 @@ fn let_mut_else_on_an_always_matching_name_should_keep_its_unused_warning() {
 }
 
 /// A program whose `main` ends with `line` at line 17: the enum `E` has `A` and `B`, `Only` has
-/// one variant, `P` is a class, and `o` is an optional.
+/// one variant, `P` is a struct, and `o` is an optional.
 fn let_program(line: &str) -> String {
     format!(
-        "enum E {{\n    A(i64)\n    B(i64)\n}}\nenum Only {{\n    One(i64)\n}}\nclass P {{\n    x: i64\n    y: i64\n}}\nfn main() {{\n    let v = E.A(1)\n    let w = Only.One(1)\n    let p = P(x: 1, y: 2)\n    let o: i64? = 1\n    {line}\n}}"
+        "enum E {{\n    A(i64)\n    B(i64)\n}}\nenum Only {{\n    One(i64)\n}}\nstruct P {{\n    x: i64\n    y: i64\n}}\nfn main() {{\n    let v = E.A(1)\n    let w = Only.One(1)\n    let p = P(x: 1, y: 2)\n    let o: i64? = 1\n    {line}\n}}"
     )
 }
 
@@ -532,7 +532,7 @@ const LET_ROWS: [LetRow; 16] = [
         &[(Code::RefutablePattern, (17, 9))],
         &[(Code::AlwaysMatches, (17, 9))],
     ),
-    // A class has no variant to match: E0051 at the value.
+    // A struct has no variant to match: E0051 at the value.
     (
         "let P(a, b) = p",
         &[(Code::UnwrapNeedsOptional, (17, 19))],

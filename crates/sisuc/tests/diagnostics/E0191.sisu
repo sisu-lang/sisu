@@ -1,0 +1,11 @@
+// GIVEN a `NoCopy` struct with no `Display` conformance passed to `print`
+// WHEN `sisu check` runs on it
+// THEN it reports E0191 at 10:11
+
+struct File: NoCopy {
+    fd: i64
+}
+
+fn main() {
+    print(File(fd: 1))
+}

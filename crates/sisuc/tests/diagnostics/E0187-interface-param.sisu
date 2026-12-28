@@ -1,0 +1,13 @@
+// GIVEN an interface bound whose plain type parameter receives a `NoCopy` struct
+// WHEN `sisu check` runs on it
+// THEN it reports E0187 naming `T`, not `Self`, at 11:11
+
+struct File: NoCopy {}
+
+interface I<T> {}
+
+struct S {}
+
+fn f<X: I<File>>(x: X) {}
+
+fn main() {}

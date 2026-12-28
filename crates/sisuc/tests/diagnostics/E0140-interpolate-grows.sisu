@@ -1,7 +1,10 @@
-class Wrap<T> {
+// GIVEN a generic type whose `Display` instantiation grows without bound
+// WHEN `sisu check` runs on it
+// THEN it reports `E0140`
+struct Wrap<T> {
     v: T
 }
-class W<T> {
+struct W<T> {
     x: T
     fn to_string(self) -> string {
         return "{Wrap(v: W(x: [self.x]))}"

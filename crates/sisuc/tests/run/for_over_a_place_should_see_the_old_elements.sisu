@@ -1,0 +1,22 @@
+// GIVEN `struct S { rows: [[i64]] }`, `fn h(mut r: [[i64]]) -> i64 { r[0] = []; 1 }` and `let mut s = S(rows: [[1], [2]])`
+// WHEN `main` runs `for x in s.rows { print(x); h(mut s.rows) }`
+// THEN it prints "[1]" and "[2]", and exits 0
+// o2-calls: main h 2
+struct S { rows: [[i64]] }
+
+fn h(mut r: [[i64]], depth: i64) -> i64 {
+    if depth > 0 {
+        return h(mut r, depth - 1)
+    }
+    r[0] = []
+    1
+}
+
+fn main() {
+    let depth = (read_line() ?? "").len()
+    let mut s = S(rows: [[1], [2]])
+    for x in s.rows {
+        print(x) // [1], then [2]
+        let _ = h(mut s.rows, depth)
+    }
+}

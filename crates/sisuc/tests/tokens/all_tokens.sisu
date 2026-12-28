@@ -6,7 +6,7 @@
 
 // Names: a name is an ASCII letter or `_`, then ASCII letters, digits and `_`.
 // Keywords: each one, and `_` alone, which is `Underscore`.
-class Names {
+struct Names {
     let mut x1 = _y_2
     var _
     todo
@@ -14,15 +14,16 @@ class Names {
     const K = true
     for a in b { loop { break } }
     if a { continue } else { while false { } }
-    match None { Some(self) => Self, _ => x is y }
+    match None { Some(self) => Self, _ => is }
     interface I { }
     extend Names { }
     type
     enum E { }
 }
 
-// Reserved words: each one is `Reserved`, and `var`, `todo` and `struct` are not.
-import pub move weak test extern as
+// Reserved words: each one is `Reserved`, and `var`, `todo`, `struct`, `move`, `is` and `weak` are not.
+import pub class test extern as
+move weak
 
 // Operators and punctuation: each one, by longest match.
 fn operators() {
@@ -233,10 +234,9 @@ fn separators() {
     t.;0.5
 }
 
-// A `;` between top-level items. After a `fn`, `class`, `struct`, `enum`, `interface` or
+// A `;` between top-level items. After a `fn`, `struct`, `enum`, `interface` or
 // `extend` item the `;` is redundant: the `}` ends the item.
 fn first() {};fn main() {}
-class C { };class D { }
 struct S { };struct T { }
 enum E { };enum F { }
 // After a `const` the `;` separates it from the item after it.
@@ -266,8 +266,8 @@ type A = i64; fn main() {}
 fn first(); { }
 const A = 1; { }
 fn first() { }; { }
-// A `;` between two methods of a class separates them: the item is not at the top level.
-class C { fn f() {}; fn g() {} }
+// A `;` between two methods of a struct separates them: the item is not at the top level.
+struct C { fn f() {}; fn g() {} }
 
 // A `>` or `??` that closes a type annotation ends the statement, so a line break after it is a
 // `Newline`. After a comparison it does not.
@@ -306,7 +306,7 @@ fn first<T: A &
     B, U
     : C
     & D>() { }
-class Pair<A, B
+struct Pair<A, B
     : E> { }
 interface Source {
     type Item: A
@@ -378,12 +378,12 @@ fn h4() -> Box<i64> { "{x}" ??
     y }
 fn h5() -> Box<i64> { x: A "{y}" ??
     z }
-// The `}` that ends the body of a `fn`, `class`, `enum`, `interface` or `extend` ends the item.
+// The `}` that ends the body of a `fn`, `struct`, `enum`, `interface` or `extend` ends the item.
 // The next item can start on the same line.
-fn f() { } class C<T: A
+fn f() { } struct C<T: A
     & B> { }
-// A block in the body of a class is no `(`: its `}` ends the method too.
-class D { fn f() { } fn g<T: A
+// A block in the body of a struct is no `(`: its `}` ends the method too.
+struct D { fn f() { } fn g<T: A
     & B>() { } }
 // The `}` of an `if` ends no item, so the statement goes on, and a `fn` after it is no header.
 fn i() {
@@ -393,7 +393,7 @@ fn i() {
 
 // A bound list is open only where a header or a `type X:` opens it. It ends at its own `>`, so a
 // name after that starts a statement.
-class C<T: Convert<K>>: Shape
+struct C<T: Convert<K>>: Shape
 foo
 // A `??` that ends a bound closes a list that no `<` of its own opened.
 fn t<T: K??
@@ -415,7 +415,7 @@ fn h() {
 }
 fn q() -> Foo<A
     & B> { }
-class A extend<T: B
+struct A extend<T: B
     & C> { }
 // The `=` of `type X = ...` and of `type X<A> = ...` starts a type only as the first `=` of a
 // `type` with no `:` or `->` before it. Another token in its place, such as `>=`, starts none.

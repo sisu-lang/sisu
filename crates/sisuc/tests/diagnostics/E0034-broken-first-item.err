@@ -1,4 +1,4 @@
-error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
+error[E0004]: `{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
  --> E0034-broken-first-item.sisu:2:1
   |
 2 | {
@@ -6,41 +6,41 @@ error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `
   |
 help: move `{` to the end of the line above
   |
-1 | class A {
-  |        +
+1 | struct A {
+  |         +
 
-error[E0034]: class `A` is defined twice
- --> E0034-broken-first-item.sisu:5:7
+error[E0034]: struct `A` is defined twice
+ --> E0034-broken-first-item.sisu:5:8
   |
-5 | class A {}
-  |       ^
+5 | struct A {}
+  |        ^
   |
- ::: E0034-broken-first-item.sisu:1:7
+ ::: E0034-broken-first-item.sisu:1:8
   |
-1 | class A
-  |       - first defined here
+1 | struct A
+  |        - first defined here
 
-error[E0034]: class `A` is defined twice
- --> E0034-broken-first-item.sisu:7:7
+error[E0034]: struct `A` is defined twice
+ --> E0034-broken-first-item.sisu:7:8
   |
-7 | class A {}
-  |       ^
+7 | struct A {}
+  |        ^
   |
- ::: E0034-broken-first-item.sisu:1:7
+ ::: E0034-broken-first-item.sisu:1:8
   |
-1 | class A
-  |       - first defined here
+1 | struct A
+  |        - first defined here
 
-error[E0034]: class `B` is defined twice
-  --> E0034-broken-first-item.sisu:11:7
+error[E0034]: struct `B` is defined twice
+  --> E0034-broken-first-item.sisu:11:8
    |
- 9 | class B {}
-   |       - first defined here
+ 9 | struct B {}
+   |        - first defined here
 10 |
-11 | class B
-   |       ^
+11 | struct B
+   |        ^
 
-error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
+error[E0004]: `{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
   --> E0034-broken-first-item.sisu:12:1
    |
 12 | {
@@ -48,41 +48,41 @@ error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `
    |
 help: move `{` to the end of the line above
    |
-11 | class B {
-   |        +
+11 | struct B {
+   |         +
 
-error[E0034]: class `B` is defined twice
-  --> E0034-broken-first-item.sisu:15:7
+error[E0034]: struct `B` is defined twice
+  --> E0034-broken-first-item.sisu:15:8
    |
-15 | class B {}
-   |       ^
+15 | struct B {}
+   |        ^
    |
-  ::: E0034-broken-first-item.sisu:9:7
+  ::: E0034-broken-first-item.sisu:9:8
    |
- 9 | class B {}
-   |       - first defined here
+ 9 | struct B {}
+   |        - first defined here
 
-error[E0034]: class `C` is defined twice
-  --> E0034-broken-first-item.sisu:19:7
+error[E0034]: struct `C` is defined twice
+  --> E0034-broken-first-item.sisu:19:8
    |
-17 | class C {}
-   |       - first defined here
+17 | struct C {}
+   |        - first defined here
 18 |
-19 | class C {}
-   |       ^
+19 | struct C {}
+   |        ^
 
-error[E0034]: class `C` is defined twice
-  --> E0034-broken-first-item.sisu:21:7
+error[E0034]: struct `C` is defined twice
+  --> E0034-broken-first-item.sisu:21:8
    |
-21 | class C
-   |       ^
+21 | struct C
+   |        ^
    |
-  ::: E0034-broken-first-item.sisu:17:7
+  ::: E0034-broken-first-item.sisu:17:8
    |
-17 | class C {}
-   |       - first defined here
+17 | struct C {}
+   |        - first defined here
 
-error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
+error[E0004]: `{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
   --> E0034-broken-first-item.sisu:22:1
    |
 22 | {
@@ -90,10 +90,10 @@ error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `
    |
 help: move `{` to the end of the line above
    |
-21 | class C {
-   |        +
+21 | struct C {
+   |         +
 
-error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
+error[E0004]: `{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
   --> E0034-broken-first-item.sisu:26:1
    |
 26 | {
@@ -101,21 +101,21 @@ error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `
    |
 help: move `{` to the end of the line above
    |
-25 | class D {
-   |        +
+25 | struct D {
+   |         +
 
-error[E0034]: class `D` is defined twice
-  --> E0034-broken-first-item.sisu:29:7
+error[E0034]: struct `D` is defined twice
+  --> E0034-broken-first-item.sisu:29:8
    |
-29 | class D
-   |       ^
+29 | struct D
+   |        ^
    |
-  ::: E0034-broken-first-item.sisu:25:7
+  ::: E0034-broken-first-item.sisu:25:8
    |
-25 | class D
-   |       - first defined here
+25 | struct D
+   |        - first defined here
 
-error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
+error[E0004]: `{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
   --> E0034-broken-first-item.sisu:30:1
    |
 30 | {
@@ -123,30 +123,30 @@ error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `
    |
 help: move `{` to the end of the line above
    |
-29 | class D {
-   |        +
+29 | struct D {
+   |         +
 
-error[E0034]: class `D` is defined twice
-  --> E0034-broken-first-item.sisu:33:7
+error[E0034]: struct `D` is defined twice
+  --> E0034-broken-first-item.sisu:33:8
    |
-33 | class D {}
-   |       ^
+33 | struct D {}
+   |        ^
    |
-  ::: E0034-broken-first-item.sisu:25:7
+  ::: E0034-broken-first-item.sisu:25:8
    |
-25 | class D
-   |       - first defined here
+25 | struct D
+   |        - first defined here
 
-error[E0034]: class `E` is defined twice
-  --> E0034-broken-first-item.sisu:37:7
+error[E0034]: struct `E` is defined twice
+  --> E0034-broken-first-item.sisu:37:8
    |
-35 | class E {}
-   |       - first defined here
+35 | struct E {}
+   |        - first defined here
 36 |
-37 | class E
-   |       ^
+37 | struct E
+   |        ^
 
-error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
+error[E0004]: `{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
   --> E0034-broken-first-item.sisu:38:1
    |
 38 | {
@@ -154,21 +154,21 @@ error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `
    |
 help: move `{` to the end of the line above
    |
-37 | class E {
-   |        +
+37 | struct E {
+   |         +
 
-error[E0034]: class `E` is defined twice
-  --> E0034-broken-first-item.sisu:41:7
+error[E0034]: struct `E` is defined twice
+  --> E0034-broken-first-item.sisu:41:8
    |
-41 | class E
-   |       ^
+41 | struct E
+   |        ^
    |
-  ::: E0034-broken-first-item.sisu:35:7
+  ::: E0034-broken-first-item.sisu:35:8
    |
-35 | class E {}
-   |       - first defined here
+35 | struct E {}
+   |        - first defined here
 
-error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
+error[E0004]: `{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
   --> E0034-broken-first-item.sisu:42:1
    |
 42 | {
@@ -176,10 +176,10 @@ error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `
    |
 help: move `{` to the end of the line above
    |
-41 | class E {
-   |        +
+41 | struct E {
+   |         +
 
-error[E0004]: `{` must be on the same line as `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
+error[E0004]: `{` must be on the same line as `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop`
   --> E0034-broken-first-item.sisu:46:1
    |
 46 | {
@@ -191,10 +191,10 @@ help: move `{` to the end of the line above
    |       +
 
 error[E0034]: `F` is already a function
-  --> E0034-broken-first-item.sisu:49:7
+  --> E0034-broken-first-item.sisu:49:8
    |
-49 | class F {}
-   |       ^
+49 | struct F {}
+   |        ^
    |
   ::: E0034-broken-first-item.sisu:45:4
    |

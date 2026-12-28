@@ -15,7 +15,7 @@ use std::process::{Command, Output};
 /// Classes and functions that the generated programs call. Each program uses only some of them,
 /// so the root `_prelude` uses each one, and no program warns that it is never used.
 const PRELUDE: &str = "\
-class N {
+struct N {
     next: N?
     v: i64
 

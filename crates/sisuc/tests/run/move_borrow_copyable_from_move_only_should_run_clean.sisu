@@ -1,0 +1,41 @@
+// GIVEN arrays of move-only enums holding copyable counted payloads
+// WHEN `match` borrows an element and reads the copyable binding after a call
+// THEN the certifier accepts the borrow and each prints its value with no leak or RC fault
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+}
+
+enum Mix {
+    A(File, string)
+    B(i64)
+}
+
+fn open(n: i64) -> File { File(name: "f-{n}") }
+
+fn main() {
+    let xs = [Mix.A(open(1), "hi-{2}")]
+    match xs[0] {
+        Mix.A(f, s) => {
+            print(f.size()) // 3
+            print(s) // hi-2
+        }
+        Mix.B(n) => print(n)
+    }
+
+    let rs: [Result<File, string>] = [Err("bad-{7}")]
+    match rs[0] {
+        Ok(f) => print(f.size())
+        Err(s) => {
+            print(rs.len()) // 1
+            print(s) // bad-7
+        }
+    }
+
+    let ys = [Mix.B(4)]
+    match ys[0] {
+        Mix.A(f, _) => print(f.size())
+        Mix.B(n) => print(n) // 4
+    }
+}

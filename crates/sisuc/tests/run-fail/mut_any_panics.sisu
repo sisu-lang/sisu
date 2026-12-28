@@ -6,7 +6,7 @@ interface Filler {
     fn fill(self, mut xs: [i64])
 }
 
-class Boom: Filler {
+struct Boom: Filler {
     fn fill(self, mut xs: [i64]) {
         xs[0] = 1
         let i = 5

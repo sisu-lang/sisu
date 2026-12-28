@@ -2,8 +2,8 @@
 // WHEN `sisu check` runs on it
 // THEN it reports E0170 on the argument, with the label that names the type `Node`
 // AND it gives no help
-class Node {
-    mut next: Node?
+struct Node {
+    next: Node?
 }
 
 fn relink3(mut n: Node) {

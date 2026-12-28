@@ -9,7 +9,7 @@
 // a field that is too wide for its line breaks as an array does
 struct P { x: i64 }
 struct Rock {}
-class C { p: P }
+struct C { p: P }
 struct W {
     f0: i64
     f1: i64
@@ -45,7 +45,7 @@ struct W {
     f31: i64
     f32: i64
 }
-class Tag { id: i64 }
+struct Tag { id: i64 }
 struct Held { t: Tag }
 struct Leaf { id: i64; name: string }
 enum Kind {

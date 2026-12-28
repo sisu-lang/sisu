@@ -1,0 +1,87 @@
+// GIVEN calls with three elements, two nested indexes, and paths of different length on one root
+// WHEN `main` runs each call with distinct and overlapping run-time indexes and prints the array
+// THEN each distinct call takes all parts and each overlapping call copies so the later store wins
+// o2-calls: main three 6
+// o2-calls: main two 4
+// o2-calls: main two_r 3
+struct R { xs: [i64] }
+
+fn three(mut a: [i64], mut b: [i64], mut c: [i64], depth: i64) {
+    if depth > 0 {
+        three(mut a, mut b, mut c, depth - 1)
+    }
+    a.push(1)
+    b.push(2)
+    c.push(3)
+}
+
+fn two(mut a: [i64], mut b: [i64], depth: i64) {
+    if depth > 0 {
+        two(mut a, mut b, depth - 1)
+    }
+    a.push(1)
+    b.push(2)
+}
+
+fn two_r(mut r: R, mut xs: [i64], depth: i64) {
+    if depth > 0 {
+        two_r(mut r, mut xs, depth - 1)
+    }
+    r.xs.push(1)
+    xs.push(2)
+}
+
+fn main() {
+    let base1 = (read_line() ?? "").len()
+    let base2 = (read_line() ?? "").len()
+    let base3 = (read_line() ?? "").len()
+    let base4 = (read_line() ?? "").len()
+    let mut xs1 = [[0], [0], [0]]
+    let a1 = base1
+    let b1 = base2 + 1
+    let c1 = base3 + 2
+    three(mut xs1[a1], mut xs1[b1], mut xs1[c1], base1)
+    print(xs1) // [[0, 1], [0, 2], [0, 3]]
+
+    let mut xs2 = [[0], [0], [0]]
+    let a2 = base1
+    let b2 = base2 + 1
+    let c2 = base3
+    three(mut xs2[a2], mut xs2[b2], mut xs2[c2], base2)
+    print(xs2) // [[0, 3], [0, 2], [0]]
+
+    let mut xs3 = [[0], [0], [0]]
+    let a3 = base1 + 1
+    let b3 = base2 + 1
+    let c3 = base3 + 1
+    three(mut xs3[a3], mut xs3[b3], mut xs3[c3], base3)
+    print(xs3) // [[0], [0, 3], [0]]
+
+    let mut g1 = [[[0], [0]]]
+    let i1 = base1
+    let j1 = base2
+    let k1 = base3
+    let l1 = base4 + 1
+    two(mut g1[i1][k1], mut g1[j1][l1], base1)
+    print(g1) // [[[0, 1], [0, 2]]]
+
+    let mut g2 = [[[0], [0]]]
+    let i2 = base1
+    let j2 = base2
+    let k2 = base3
+    let l2 = base4
+    two(mut g2[i2][k2], mut g2[j2][l2], base2)
+    print(g2) // [[[0, 2], [0]]]
+
+    let mut r1 = [R(xs: [0]), R(xs: [0])]
+    let i0 = base1
+    two_r(mut r1[i0], mut r1[0].xs, base1)
+    print(r1[0].xs) // [0, 2]
+    print(r1[1].xs) // [0]
+
+    let mut r2 = [R(xs: [0]), R(xs: [0])]
+    let i1 = base2 + 1 - base4
+    two_r(mut r2[i1], mut r2[0].xs, base2)
+    print(r2[0].xs) // [0, 2]
+    print(r2[1].xs) // [0, 1]
+}

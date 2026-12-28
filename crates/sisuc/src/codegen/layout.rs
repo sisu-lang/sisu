@@ -7,7 +7,6 @@
 //! It includes array and string words (`value_block`, `value_data`, `value_len`, `make_value`,
 //! `load_words`, `load_live_words`), heap sizes (`heap_size`), and TBAA tags.
 
-use std::cmp::Reverse;
 use std::num::NonZeroU32;
 
 use inkwell::context::Context;
@@ -21,7 +20,7 @@ use super::enums::tag_bits;
 use super::{Codegen, POSITIONED};
 use crate::number::{FloatType, IntType};
 use crate::source::Span;
-use crate::tir::{Class, ClassId, EnumId, Inline, Program, Type, TypeKind};
+use crate::tir::{EnumId, Inline, Program, Type, TypeKind};
 
 #[cfg(test)]
 thread_local! {
@@ -41,15 +40,6 @@ pub(super) fn tbaa_tag<'ctx>(
     let offset = context.i64_type().const_zero().into();
     let ty = context.metadata_node(&[context.metadata_string(name).into(), root.into(), offset]);
     context.metadata_node(&[ty.into(), ty.into(), offset])
-}
-
-/// A class's LLVM type, and where its fields sit in it.
-pub(super) struct ClassLayout<'ctx> {
-    pub(super) ty: StructType<'ctx>,
-    /// `element[i]` is the struct element of declared field `i`; element 0 is the count.
-    pub(super) element: Box<[u32]>,
-    /// `field_tag[i]` is the TBAA tag of declared field `i`, named `<class>.<field>`.
-    pub(super) field_tag: Box<[MetadataValue<'ctx>]>,
 }
 
 /// Where an array's elements sit in its block, from the target's data layout.
@@ -100,8 +90,6 @@ pub(super) const BYTES: u32 = 3;
 
 /// A heap block, named by what its size depends on. `heap_size` gives its size and alignment.
 pub(super) enum HeapBlock<'a, 'ctx> {
-    /// An object of the class.
-    Class(ClassId),
     /// An array block with room for `cap` elements.
     Array {
         layout: &'a ArrayLayout<'ctx>,
@@ -319,8 +307,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             TypeKind::Char => Some(self.context.i32_type().into()),
             TypeKind::Unit => Some(self.context.struct_type(&[], false).into()),
             TypeKind::Never => None,
-            // An object is a pointer to its block.
-            TypeKind::Class(..) => Some(self.context.ptr_type(AddressSpace::default()).into()),
             // A struct holds its fields inline.
             TypeKind::Struct(id, _) => Some(self.structs[id.0].ty.into()),
             // An array or a string is three words: its block, its data and its length.
@@ -381,7 +367,6 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// `niche`, with no memory.
     fn find_niche(&self, payload: Type) -> Option<Niche> {
         let (storage, empty) = match payload.kind() {
-            TypeKind::Class(..) => (Storage::Pointer, 0),
             TypeKind::String | TypeKind::Array(_) => (Storage::Value, 0),
             TypeKind::Any(..) => (Storage::Pair, 0),
             TypeKind::Char => (Storage::Int(32), 0x11_0000),
@@ -719,71 +704,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("an optional pair should have its value at element 1")
     }
 
-    /// Lays out every enum, then every class: a class's layout needs the sizes of its enum
-    /// fields, while an enum's payload holds a class as a pointer. A class is
-    /// `{ i64 count, fields... }`, its fields sorted by alignment.
+    /// Lays out every enum type.
     pub(super) fn lay_out_types(&mut self) {
         self.lay_out_enums();
-        // Every class type exists before any body is set, so a field can name any class.
-        let types: Vec<StructType<'_>> = self
-            .program
-            .classes
-            .iter()
-            .map(|class| {
-                self.context
-                    .opaque_struct_type(&format!("sisu.{}", class.name))
-            })
-            .collect();
-        let layouts: Vec<_> = self
-            .program
-            .classes
-            .iter()
-            .map(|class| self.class_body(class))
-            .collect();
-        for ((ty, (body, element)), class) in
-            types.into_iter().zip(layouts).zip(&self.program.classes)
-        {
-            ty.set_body(&body, false);
-            let field_tag = class
-                .fields
-                .iter()
-                .map(|field| {
-                    let name = format!("{}.{}", class.name, field.name);
-                    tbaa_tag(self.context, self.tbaa_root, &name)
-                })
-                .collect();
-            self.classes.push(ClassLayout {
-                ty,
-                element,
-                field_tag,
-            });
-        }
-    }
-
-    /// The body of `class`, the count and then its fields, and the struct element of each
-    /// declared field. Fields go largest alignment first, so that less padding sits between them.
-    fn class_body(&self, class: &Class) -> (Vec<BasicTypeEnum<'ctx>>, Box<[u32]>) {
-        let fields: Vec<BasicTypeEnum<'_>> = class
-            .fields
-            .iter()
-            .map(|field| {
-                self.llvm_type(field.ty)
-                    .expect("the checker should give every class field a value type, never `never`")
-            })
-            .collect();
-        // Largest alignment first; `sort_by_key` is stable, so ties keep declared order.
-        let mut order: Vec<usize> = (0..fields.len()).collect();
-        order.sort_by_key(|&i| Reverse(self.target_data.get_abi_alignment(&fields[i])));
-        let body = std::iter::once(self.context.i64_type().into())
-            .chain(order.iter().map(|&i| fields[i]))
-            .collect();
-        let mut element = vec![0; fields.len()].into_boxed_slice();
-        for (k, &i) in order.iter().enumerate() {
-            element[i] = u32::try_from(k + 1).expect(
-                "a class should have fewer than 2^32 fields, since field indexes are `u32` in LLVM",
-            );
-        }
-        (body, element)
     }
 
     /// `load`, tagged with `tag`: `header_tag`, `element_tag` or a field's tag.
@@ -975,7 +898,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             )
         };
         match *block {
-            HeapBlock::Class(id) => abi(&self.classes[id.0].ty),
             HeapBlock::Box(inner) => abi(&self.box_type(inner)),
             HeapBlock::Value(ty) => abi(&self.value_box(ty)),
             // A capacity that reaches here passed the size checks, or is a literal's or an
@@ -1309,12 +1231,8 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 }
 
-/// Whether `ty` is a non-optional class, array or string: its object or block pointer is never
-/// `null` in a live value. Excludes optionals (`Class?`, `[T]?`, `string?`), whose `None` is
-/// `null`.
+/// Whether `ty` is a non-optional array or string: its block pointer is never `null` in a live
+/// value. Excludes optionals (`[T]?`, `string?`), whose `None` is `null`.
 pub(super) fn is_nonnull_counted(ty: Type) -> bool {
-    matches!(
-        ty.kind(),
-        TypeKind::Class(..) | TypeKind::Array(_) | TypeKind::String
-    )
+    matches!(ty.kind(), TypeKind::Array(_) | TypeKind::String)
 }

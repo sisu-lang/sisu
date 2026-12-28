@@ -21,13 +21,13 @@ enum List {
 }
 
 interface Holds {
-    fn held(self, other: C2) -> C2
+    fn held(mut self, other: C2) -> C2
 }
 
-class Holder: Holds {
-    mut c: C2
+struct Holder: Holds {
+    c: C2
 
-    fn held(self, other: C2) -> C2 {
+    fn held(mut self, other: C2) -> C2 {
         let old = self.c
         self.c = other
         old
@@ -140,7 +140,7 @@ fn main() {
     let boxed: any Display = small
     print("{boxed}".len())
 
-    let holds: any Holds = Holder(c: make(10))
+    let mut holds: any Holds = Holder(c: make(10))
     print(weight(holds.held(make(11))))
     let _ = holds.held(make(12))
     print(weight(holds.held(C2.A)))
