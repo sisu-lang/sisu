@@ -21,7 +21,7 @@ A call gives the arguments to the parameters in order ([Calls](expressions.md#ca
 
 ## Declarations
 
-A function declaration is `fn`, the name, the parameters in parentheses, an optional return type after `->`, and the body. A function is declared at the top level. A function, or a method of a struct or an enum, can carry [attributes](attributes.md), such as `@inline`, `@noinline` or `@deprecated`. A class and its members take no attribute.
+A function declaration is `fn`, the name, the parameters in parentheses, an optional return type after `->`, and the body. A function is declared at the top level. A function, or a method of a struct or an enum, can carry [attributes](attributes.md), such as `@inline`, `@noinline`, `@deprecated` or `@test`. A class and its members take no attribute.
 
 A function in the body of a class, a struct or an enum is a method ([Classes](classes.md#methods)). This page shows functions without type parameters. A generic function also has type parameters after its name ([Generics](generics.md#type-parameters)).
 
@@ -39,7 +39,7 @@ fn double(n: i64) -> i64 {
 
 - Functions, classes, enums and constants share one set of names. Each name is declared once. [E0034](../diagnostics/E0034.md)
 - A function cannot take the name of a built-in type, such as `i64`, or `Option`, `Result`, `Some`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
-- A function cannot take the name `print`, `eprint`, `panic`, `read_line`, `dbg` or `exchange` ([Input and output](io.md)). The section [Files](errors.md#files) is in development, and it changes this rule. [E0034](../diagnostics/E0034.md)
+- A function cannot take the name `print`, `eprint`, `panic`, `read_line`, `dbg`, `exchange` or `assert` ([Input and output](io.md), [Testing and verification](testing.md)). The section [Files](errors.md#files) is in development, and it changes this rule. [E0034](../diagnostics/E0034.md)
 - A function cannot be named `_`. [E0080](../diagnostics/E0080.md)
 - A binding or a parameter can take the name of a function or a class. A call still finds the function or the class, because a binding is never called ([Shadowing](statements.md#shadowing)).
 
@@ -51,7 +51,7 @@ fn double(n: i64) -> i64 {
 **Warning**
 
 - A function that no live code calls builds with a warning. [W0012](../diagnostics/W0012.md)
-- Live code is `main`, each function, method and constant whose name starts with `_`, and all the code that live code calls or names.
+- Live code is `main`, every `@test` function, and each `_`-prefixed function, method or constant. Code that they call or name is also live.
 
 ```sisu
 fn twice() {
@@ -534,6 +534,10 @@ fn main() {
 ```stderr
 sisu: panic at example.sisu:2:5: not yet implemented: read the file
 ```
+
+## assert
+
+`assert(condition)` and `assert(condition, message)` check a `bool` condition at run time and panic with exit code 101 on failure. A 2-operand comparison prints both values on failure. See [assert](testing.md#assert) for the full rules.
 
 ## Functions as values
 

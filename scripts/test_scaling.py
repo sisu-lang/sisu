@@ -44,11 +44,11 @@ Ir                  file:function
 1,528,602 (12.85%)  ???:sisuc::codegen::optimize [/src/target/release/sisu]
 1,522,912 (12.80%)  ???:LLVMRunPasses [/src/target/release/sisu]
   364,516 ( 3.06%)  ???:sisuc::check::check_with_mode [/src/target/release/sisu]
-  311,015 ( 2.61%)  ???:sisuc::codegen::compile [/src/target/release/sisu]
+  311,015 ( 2.61%)  ???:sisuc::codegen::compile_unit [/src/target/release/sisu]
   258,486 ( 2.17%)  ???:sisuc::lexer::lex [/src/target/release/sisu]
   192,820 ( 1.62%)  ???:sisuc::parser::parse [/src/target/release/sisu]
    50,907 ( 0.43%)  ???:<clap_builder::parser::parser::Parser>::get_matches_with [/src/target/release/sisu]
-   43,557 ( 0.37%)  ???:sisuc::mir::build [/src/target/release/sisu]
+   43,557 ( 0.37%)  ???:sisuc::mir::build_for_mode [/src/target/release/sisu]
    11,406 ( 0.10%)  ???:sisuc::mono::instantiate_with_mode [/src/target/release/sisu]
     9,705 ( 0.08%)  ???:<core::iter::adapters::filter_map::FilterMap<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<core::option::Option<sisuc::tir::Function>>>, sisuc::check::check_with_mode::{closure#3}> as core::iter::traits::iterator::Iterator>::next [/src/target/release/sisu]
        80 ( 0.00%)  /home/mikko/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/convert/num.rs:sisuc::lexer::lex
@@ -708,6 +708,7 @@ class ScalingTest(unittest.TestCase):
             ("string fills", 50),
             ("string words", 50),
             ("inline chain", 300),
+            ("asserts", 250),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
 
@@ -804,6 +805,7 @@ class ScalingTest(unittest.TestCase):
             "string fills": (lambda t: t.count("[s; n]"), 0),
             "string words": (lambda t: t.count("s.words()"), 0),
             "inline chain": (lambda t: t.count("while i < 1"), 0),
+            "asserts": (lambda t: t.count("assert(val(n) != 1"), 0),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():

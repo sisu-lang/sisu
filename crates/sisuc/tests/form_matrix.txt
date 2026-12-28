@@ -1174,3 +1174,8 @@ ohw ?? AssocPairAlias(a: None, b: Some($))
 let _v = $; let _a: i64 = ({ let _bad: char = true; _v })
 let _v = $; let _a: i64? = ({ let _bad: char = true; _v })
 let _v = $; let _a = with_int(_v, nope)
+# `assert` condition (plain and 2-operand comparison) and optional message.
+assert($)
+assert($, "msg")
+assert($ == k)
+assert(true, $)

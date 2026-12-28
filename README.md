@@ -277,6 +277,8 @@ Today it compiles:
   and precision specs
 - `main(args)`, `read_line()` from standard input, `eprint` to standard error,
   and `panic`
+- `@test` functions, `assert` with comparison diagnostics, `sisu test` and
+  `sisu verify` with diff-scoped coverage
 
 A conversion that can fail returns an optional. An expression statement whose
 value nothing uses gives warning `W0004`; `let _ = e` drops a value on purpose.

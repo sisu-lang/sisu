@@ -32,7 +32,11 @@ description = "Declarations, parameters, return types, recursion, main, panic an
 
 [[page]]
 file = "attributes"
-description = "Attribute form, placement, @inline, @noinline and @deprecated."
+description = "Attribute form, placement, @inline, @noinline, @deprecated and @test."
+
+[[page]]
+file = "testing"
+description = "Test functions with @test, assert with comparison diagnostics, sisu test and sisu verify."
 
 [[page]]
 file = "classes"

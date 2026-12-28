@@ -256,8 +256,17 @@ before milestone 9.
 - attributes, `@name` or `@name(label: value)` on a line above a declaration,
   with a `;` allowed to separate them on one line
   ([ADR 0055](adr/0055-attributes.md)). Only the compiler defines attributes.
-  The first three are `@inline`, `@noinline` and `@deprecated(reason: "...")`
-  (warning `W0017` at each written use). Errors are `E0176` to `E0182`
+  The four attributes are `@inline`, `@noinline`, `@deprecated(reason: "...")`
+  (warning `W0017` at each written use), and `@test` (with optional `timeout`,
+  `panic` and `skip`). Errors are `E0176` to `E0185`
+- testing and verification ([ADR 0057](adr/0057-tests-run-in-isolated-processes-with-compiler-coverage.md)):
+  `assert(condition)` and `assert(condition, message)` print both values on
+  failing 2-operand comparisons and stay active at every optimization level.
+  `sisu test` compiles one test binary and runs each `@test` function in its
+  own child process. `sisu verify` enforces six gates (`check`,
+  `tests_present`, `no_skipped`, `tests` with `--rc-checks` and ASan on Linux,
+  `assertions`, and diff-scoped `coverage`). Both commands write JSON Lines to
+  stdout under `--format json`
 - error messages in the style of `rustc`, pointing at the code, each with a
   stable code that `sisu explain` describes, a JSON form, and fixes where
   the checker can offer one
@@ -519,6 +528,7 @@ how to avoid it. Each milestone keeps the table current.
 | `[v; n]` | `n` is negative, or the array would be too large to allocate (`[0; 9223372036854775807]`) | check `n` first, and keep it to a size the program can use |
 | `xs.sum()` on an integer array | the sum overflows | gap |
 | `panic(msg)`, `todo` | always | they are the deliberate panics |
+| `assert(cond)`, `assert(cond, msg)` | `cond` is `false` | check the condition first |
 | `print`, `eprint`, `read_line` | the write or read fails | none for these; file functions return results (milestone 12) |
 | Conversions | never | they return an optional |
 | `f64` arithmetic, methods, comparisons | never | IEEE 754 ([ADR 0017](adr/0017-floats-follow-ieee-754.md)) |
@@ -652,7 +662,7 @@ so it does not wait for the later goals:
   source, its path (panic messages print it), the build flags, and the
   compiler's commit, not only its version number. Scripts that drive other
   programs (ADR 0027) run often and change rarely.
-  `sisu fmt`, `sisu test` and `sisu lsp` are still later. No manifest at
+  `sisu fmt` and `sisu lsp` are still later. No manifest at
   first: a single file, or a directory whose entry point is `main.sisu`,
   builds without one. A `sisu.toml` arrives only when a project needs
   dependencies.
@@ -971,11 +981,11 @@ once the decisions it needs are settled:
   Scheduled right after milestone 6: tests in the source file, ordinary
   functions marked `@test`, with a built-in `assert`
   ([ADR 0055](adr/0055-attributes.md)). A normal build drops `@test` functions;
-  `sisu test` builds a `main` that runs each one and reports which panicked.
-  A test is in the same module, so it sees private names. A panic ends the
-  whole process (`sisu_panic`), so the spec decides how the other tests still
-  run: one child process per test, or stopping at the first failure. Tests
-  sit next to the code, as in Rust and Zig, with no test module, and the
+  `sisu test` builds one test binary and runs each `@test` function in its own
+  child process. A `sisu verify` gate checks warnings, skips, assertions,
+  `--rc-checks`, ASan on Linux, and diff-scoped coverage
+  ([ADR 0057](adr/0057-tests-run-in-isolated-processes-with-compiler-coverage.md)).
+  Tests sit next to the code, as in Rust and Zig, with no test module, and the
   compiler's own `tests/run` cases can use `assert`.
 - **Tooling**: everything under "Early tooling", and from "Later and stretch
   goals" parser error recovery, the lints whose features exist, linking with
