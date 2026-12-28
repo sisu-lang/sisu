@@ -37,7 +37,13 @@ esac
 # The fake rustc of the pinned toolchain: its target-libdir is next to a bin directory.
 # The tests remove bin/llvm-cov to model a toolchain without the llvm-tools-preview component.
 FAKE_RUSTC = """#!/usr/bin/env bash
-[[ $1 == --print && $2 == target-libdir ]] && echo "${0%/bin/rustc}/lib"
+if [[ $1 == -V ]]; then
+  echo "${FAKE_RUSTC_VERSION:-rustc 1.90.0-nightly (test)}"
+elif [[ $1 == --print && $2 == target-libdir ]]; then
+  echo "${0%/bin/rustc}/lib"
+else
+  exit 1
+fi
 """
 # `rustup which --toolchain <pin> rustc` prints $FAKE_RUSTC when FAKE_NIGHTLY is not `missing`;
 # it fails for any other name, so the script must ask for the pin in scripts/coverage-toolchain.
@@ -405,6 +411,58 @@ class CoverageSh(unittest.TestCase):
                     ),
                     "s",
                 )
+
+    def test_coverage_should_stamp_and_invalidate_target_dir_only_when_inputs_change(self) -> None:
+        target_dir = Path(self.repo, "target/llvm-cov-target")
+        stamp_file = target_dir / ".stamp"
+        sentinel = target_dir / "keep.txt"
+
+        self.run_script()
+        self.assertTrue(stamp_file.is_file())
+        stamp1 = stamp_file.read_text(encoding="utf-8").strip()
+        self.assertEqual(len(stamp1), 64)
+
+        # Same inputs preserve cached files inside llvm-cov-target.
+        sentinel.write_text("cached\n", encoding="utf-8")
+        self.run_script()
+        self.assertTrue(sentinel.is_file())
+        self.assertEqual(stamp_file.read_text(encoding="utf-8").strip(), stamp1)
+
+        # Changing Cargo.lock wipes stale files and refreshes .stamp.
+        Path(self.repo, "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+        self.run_script()
+        self.assertFalse(sentinel.exists())
+        stamp2 = stamp_file.read_text(encoding="utf-8").strip()
+        self.assertNotEqual(stamp2, stamp1)
+
+        # Changing scripts/coverage-toolchain wipes stale files and refreshes .stamp.
+        sentinel.write_text("cached\n", encoding="utf-8")
+        Path(self.repo, "scripts/coverage-toolchain").write_text(
+            "nightly-2026-12-27\n", encoding="utf-8"
+        )
+        self.run_script()
+        self.assertFalse(sentinel.exists())
+        stamp3 = stamp_file.read_text(encoding="utf-8").strip()
+        self.assertNotEqual(stamp3, stamp2)
+
+        # Changing FAKE_RUSTC_VERSION wipes stale files and refreshes .stamp.
+        sentinel.write_text("cached\n", encoding="utf-8")
+        self.run_script(extra={"FAKE_RUSTC_VERSION": "rustc 1.91.0-nightly (new)"})
+        self.assertFalse(sentinel.exists())
+        stamp4 = stamp_file.read_text(encoding="utf-8").strip()
+        self.assertNotEqual(stamp4, stamp3)
+
+    def test_no_clean_should_preserve_stale_target_dir_and_stamp(self) -> None:
+        target_dir = Path(self.repo, "target/llvm-cov-target")
+        target_dir.mkdir(parents=True)
+        stamp_file = target_dir / ".stamp"
+        sentinel = target_dir / "keep.txt"
+        stamp_file.write_text("stale-stamp\n", encoding="utf-8")
+        sentinel.write_text("stale-data\n", encoding="utf-8")
+
+        self.run_script(extra={"NO_CLEAN": "1"})
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "stale-data\n")
+        self.assertEqual(stamp_file.read_text(encoding="utf-8"), "stale-stamp\n")
 
 
 if __name__ == "__main__":

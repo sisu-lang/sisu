@@ -9,7 +9,15 @@ set -euo pipefail
 
 repo=$1 run=$2
 shift 2
-llvm=$(readlink -f "$repo/.llvm")
+llvm=
+if [[ -d $repo/.llvm ]]; then
+  llvm=$(readlink -f "$repo/.llvm")
+elif common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir) && [[ -d $common/../.llvm ]]; then
+  llvm=$(readlink -f "$common/../.llvm")
+elif [[ -z ${LLVM_SYS_231_PREFIX:-} ]]; then
+  echo "build_sisu: no .llvm directory in $repo or main checkout, and LLVM_SYS_231_PREFIX is unset" >&2
+  exit 1
+fi
 for ref in "$@"; do
   sha=$(git -C "$repo" rev-parse --verify "$ref^{commit}")
   bin=$run/bin/$sha
@@ -20,7 +28,7 @@ for ref in "$@"; do
     git -C "$repo" archive "$sha" | tar -x -C "$run/src"
     # git archive gives each file the commit's time, so an older commit would look fresh to cargo.
     find "$run/src" -type f -exec touch {} +
-    ln -s "$llvm" "$run/src/.llvm"
+    [[ -z $llvm ]] || ln -s "$llvm" "$run/src/.llvm"
     (cd "$run/src" && CARGO_TARGET_DIR=$run/target cargo build --quiet -p sisuc -p sisu-runtime-mimalloc -p sisu-runtime-system)
     cp "$run/target/debug/sisu" "$run/target/debug/libsisu_runtime_mimalloc.a" \
       "$run/target/debug/libsisu_runtime_system.a" "$bin/"

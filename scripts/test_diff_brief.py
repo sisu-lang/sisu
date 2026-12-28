@@ -1460,6 +1460,17 @@ class RemovedTests(unittest.TestCase):
             removed = diff_brief.removed_tests(self.repo, base, head)
         self.assertEqual(removed, ["scripts/test_with space.py:2: def test_a(): pass"])
 
+    def test_removed_tests_should_keep_base_path_on_rename_with_edits(self) -> None:
+        kept = "\n".join(f"fn keep_{i}() {{}}" for i in range(6))
+        self.write({"crates/sisuc/tests/old.rs": f"{kept}\nfn dropped() {{}}\n"})
+        base = self.commit("before rename")
+        (self.repo / "crates/sisuc/tests/old.rs").unlink()
+        self.write({"crates/sisuc/tests/new.rs": f"{kept}\n"})
+        head = self.commit("after rename")
+        with mock.patch.dict(os.environ, ENV, clear=True):
+            removed = diff_brief.removed_tests(self.repo, base, head)
+        self.assertEqual(removed, ["crates/sisuc/tests/old.rs:7: fn dropped() {}"])
+
     def test_a_diff_brief_should_list_removed_tests_and_prebuilt_sisu(self) -> None:
         run_dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, run_dir)

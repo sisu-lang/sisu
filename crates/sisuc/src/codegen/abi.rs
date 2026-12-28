@@ -109,21 +109,21 @@ const NORETURN: Attrs = Attrs {
 /// (no `willreturn`, because OOM aborts).
 const ALLOC: Attrs = Attrs {
     allocator: Allocator::Alloc,
-    memory: Some(PRINT),
+    memory: Some(INACCESSIBLE_AND_ERRNO),
     ..NOUNWIND
 };
 /// `sisu_free`: frees a pointer from `ALLOC` without aborting.
 const FREE: Attrs = Attrs {
     allocator: Allocator::Free("sisu"),
     willreturn: true,
-    memory: Some(PRINT | ARGS),
+    memory: Some(INACCESSIBLE_AND_ERRNO | ARGS),
     ..NOUNWIND
 };
 /// `sisu_realloc`: grows or shrinks a block from either allocator family (no `willreturn`,
 /// because OOM aborts).
 const REALLOC: Attrs = Attrs {
     allocator: Allocator::Realloc,
-    memory: Some(PRINT | ARGS),
+    memory: Some(INACCESSIBLE_AND_ERRNO | ARGS),
     ..NOUNWIND
 };
 
@@ -160,27 +160,28 @@ const WRITES_ARGS: u64 = 0b10;
 /// Reads and writes what its pointer arguments point to (`ArgMem` `Ref` and `Mod`), and no
 /// other memory.
 const ARGS: u64 = 0b11;
-/// A print function's effects, without its pointer arguments: `ErrnoMem` 3, `InaccessibleMem`
-/// 3, `ArgMem` 0, and none for the rest. Of the module's memory, a print reads only what a
-/// pointer parameter points to (`PRINT | READS_ARGS`); otherwise it uses only the runtime's own
-/// buffer and state (inaccessible memory) and can set `errno`. It can also exit the process, so
-/// there is no `willreturn`. Treating the runtime's allocator as inaccessible memory matches
-/// LLVM's own annotation of `malloc`. These attributes assume no LTO, no `atexit` handlers and
-/// no module globals that the runtime reaches.
-const PRINT: u64 = 0b11_11_00;
+/// Memory effects for runtime state and `errno` only: `ErrnoMem` 3, `InaccessibleMem` 3,
+/// `ArgMem` 0, and none for the rest.
+/// Print rows add `READS_ARGS` when they read a pointer parameter.
+/// Allocator rows add `ARGS` when they read or write a pointer argument.
+/// Treating runtime buffers and allocator state as inaccessible memory matches LLVM's `malloc`.
+/// Print and allocating calls can exit the process, so they omit `willreturn`.
+/// These attributes assume no LTO, no `atexit` handlers, and no module globals that the runtime
+/// reaches.
+const INACCESSIBLE_AND_ERRNO: u64 = 0b11_11_00;
 
 /// `sisu_alloc_small` and `sisu_alloc_fast`: fresh, non-null, 8-byte aligned memory, touching
 /// only allocator state and `errno` (no `willreturn`, because OOM aborts).
 const ALLOC_FAST: Attrs = Attrs {
     allocator: Allocator::AllocFast,
-    memory: Some(PRINT),
+    memory: Some(INACCESSIBLE_AND_ERRNO),
     ..NOUNWIND
 };
 /// `sisu_free_fast`: frees a pointer from `ALLOC_FAST` without aborting.
 const FREE_FAST: Attrs = Attrs {
     allocator: Allocator::Free("sisu-fast"),
     willreturn: true,
-    memory: Some(PRINT | ARGS),
+    memory: Some(INACCESSIBLE_AND_ERRNO | ARGS),
     ..NOUNWIND
 };
 
@@ -266,19 +267,19 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_eprint_bool",
         params: &[Abi::Bool],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_eprint_f64",
         params: &[Abi::F64],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_eprint_int",
         params: &[Abi::I64],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_eprint_u64",
@@ -326,19 +327,19 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_print_bool",
         params: &[Abi::Bool],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_print_f64",
         params: &[Abi::F64],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_print_int",
         params: &[Abi::I64],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_print_u64",
@@ -494,13 +495,13 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_eprint_char",
         params: &[Abi::I32],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_eprint_str",
         params: &[Abi::Ptr, Abi::I64],
         ret: None,
-        attrs: nounwind_memory(PRINT | READS_ARGS),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO | READS_ARGS),
     },
     RuntimeFn {
         name: "sisu_pad",
@@ -512,13 +513,13 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_print_char",
         params: &[Abi::I32],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_print_str",
         params: &[Abi::Ptr, Abi::I64],
         ret: None,
-        attrs: nounwind_memory(PRINT | READS_ARGS),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO | READS_ARGS),
     },
     // A pure function of the bytes it reads.
     RuntimeFn {

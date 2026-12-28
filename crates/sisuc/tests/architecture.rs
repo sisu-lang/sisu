@@ -2096,7 +2096,8 @@ fn type_name(ty: &syn::Type) -> String {
     buf
 }
 
-// `TypeKind` keeps `precollect_scope_aliases` to match `InferMatches` and scan `check/` alone.
+// `TypeKind` keeps `precollect_scope_aliases` to match `InferMatches` and scan `src/check/`
+// and `src/codegen/`.
 struct WildcardVisitor<'a> {
     target: WildcardTarget,
     aliases: Vec<String>,
@@ -2545,10 +2546,14 @@ fn check_wildcards(
         let now = found_view.get(&(file, fn_key)).copied().unwrap_or(0);
         if now > limit {
             if target == WildcardTarget::TypeKind {
+                let hint = if file.starts_with("check/") {
+                    "list each `TypeKind` variant explicitly or use `check::infer::nominal`"
+                } else {
+                    "list each `TypeKind` variant explicitly"
+                };
                 wrong.push(format!(
                     "`{file}` (`{fn_key}`) has {now} wildcard `TypeKind` match arm(s), the row \
-                     says {limit}: list each `TypeKind` variant explicitly or use \
-                     `check::infer::nominal` (CODING_STANDARDS.md)"
+                     says {limit}: {hint} (CODING_STANDARDS.md)"
                 ));
             } else {
                 wrong.push(format!(
@@ -2587,15 +2592,10 @@ fn collect_type_kind_wildcards(
 }
 
 /// Wildcard arm counts in `match` expressions over `TypeKind` for each non-test function in
-/// `src/check/`, keyed by `(file, fn)`.
+/// `src/check/` and `src/codegen/`, keyed by `(file, fn)`.
 fn type_kind_wildcards() -> (BTreeMap<(String, String), usize>, Vec<String>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let parsed = non_test_files(&root, &[root.join("check/mod.rs")]);
-    let inputs: Vec<(&str, &syn::File)> = parsed
-        .iter()
-        .map(|(file, ast)| (file.as_str(), ast))
-        .collect();
-    collect_type_kind_wildcards(&inputs)
+    let report = ir_wildcards(WildcardTarget::TypeKind);
+    (report.counts, report.globs)
 }
 
 fn check_type_kind_wildcards(
@@ -2614,7 +2614,7 @@ fn check_type_kind_wildcards(
 fn ir_wildcards(target: WildcardTarget) -> WildcardReport {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let seeds = match target {
-        WildcardTarget::TypeKind => vec![root.join("check/mod.rs")],
+        WildcardTarget::TypeKind => vec![root.join("check/mod.rs"), root.join("codegen/mod.rs")],
         WildcardTarget::TirExprKind => vec![lib(), root.join("main.rs")],
         WildcardTarget::MirProjection | WildcardTarget::MirTerminator => {
             vec![root.join("mir/mod.rs"), root.join("codegen/mod.rs")]
@@ -2741,10 +2741,31 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/string.rs", "Checker::precision_help", 1),
     ("check/unused_names.rs", "Checker::record_shown_any", 1),
     ("check/unused_names.rs", "Checker::shown_types", 1),
+    ("codegen/any.rs", "Codegen::to_any", 1),
+    ("codegen/array.rs", "Codegen::trim_words", 2),
+    ("codegen/deep.rs", "Codegen::counts", 1),
+    ("codegen/deep.rs", "Codegen::drop_weight", 1),
+    ("codegen/deep.rs", "Codegen::part_frames", 1),
+    ("codegen/deep.rs", "Codegen::recursing", 1),
+    ("codegen/enums.rs", "Codegen::store_boxed", 1),
+    ("codegen/enums.rs", "nested", 1),
+    ("codegen/layout.rs", "Codegen::find_niche", 1),
+    ("codegen/mod.rs", "Codegen::object", 1),
+    ("codegen/rc.rs", "Codegen::count_counted", 1),
+    ("codegen/rc.rs", "Codegen::equal", 1),
+    ("codegen/rc.rs", "Codegen::reflexive", 1),
+    ("codegen/rc.rs", "array_layers", 1),
+    ("codegen/rc.rs", "counted_core", 1),
+    ("codegen/rc.rs", "held_class", 1),
+    ("codegen/rc.rs", "reaching_unreflexive", 1),
+    ("codegen/show.rs", "Codegen::define_show", 2),
+    ("codegen/show.rs", "Codegen::interpolate_compound", 1),
+    ("codegen/show.rs", "Codegen::show_value", 1),
+    ("codegen/string.rs", "Codegen::interpolate", 2),
 ];
 
 /// GIVEN the count of catch-all wildcard arms in `match` expressions over `TypeKind` in each
-/// non-test function of `src/check/`
+/// non-test function of `src/check/` and `src/codegen/`
 /// WHEN the functions are counted again
 /// THEN no file imports `TypeKind::*`, no function exceeds its row, and lower counts update it
 #[test]
@@ -3365,6 +3386,9 @@ const WILDCARD_COUNT_PROBE: &str = "\
         match (a.kind(), b.kind()) {
             (TypeKind::Array(_), TypeKind::Array(_)) => true,
             (TypeKind::Optional(_), _) => true,
+            (TypeKind::Infer(_), _) => true,
+            (_, TypeKind::Enum(..)) => true,
+            (Helper::Release, _) => true,
             (_, _) => false,
         }
     }
@@ -3568,6 +3592,17 @@ fn type_kind_wildcard_guard_should_key_by_file_and_function() {
             "missing expected error for {site} ({needle}): {errors:?}"
         );
     }
+
+    let mut codegen_found = BTreeMap::new();
+    codegen_found.insert(("codegen/a.rs".to_owned(), "f".to_owned()), 1);
+    let codegen_errors = check_type_kind_wildcards(&codegen_found, &[], &[]);
+    assert_eq!(codegen_errors.len(), 1, "expected one codegen error");
+    assert!(
+        codegen_errors[0].contains("list each `TypeKind` variant explicitly")
+            && !codegen_errors[0].contains("check::infer::nominal"),
+        "unexpected codegen hint: {}",
+        codegen_errors[0]
+    );
 }
 
 /// GIVEN temporary source trees rooted at `lib.rs` with inline modules and at `main.rs`

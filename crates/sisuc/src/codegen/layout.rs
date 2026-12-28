@@ -1,9 +1,11 @@
-//! How a Sisu value sits in memory: the LLVM type of each Sisu type, the layouts of classes,
-//! array blocks and string blocks, the count word (`load_count`, `store_count`, `init_count`),
-//! the optional accessors (`empty`, `has_value`, `optional`, `optional_value`) and the niches
-//! they read (`niche`), the three words of an array or string value (`value_block`, `value_data`,
-//! `value_len`, `make_value`, `load_words`), the size of every heap block (`heap_size`), and the
-//! TBAA tags that describe them.
+//! This module defines how a Sisu value sits in memory.
+//! It covers the LLVM type of each Sisu type and the layouts of classes, array blocks, and string
+//! blocks.
+//! It includes the count word (`load_count`, `load_string_count`, `store_count`, `init_count`).
+//! It includes optional accessors (`empty`, `has_value`, `optional`, `optional_value`) and their
+//! niches (`niche`).
+//! It includes array and string words (`value_block`, `value_data`, `value_len`, `make_value`,
+//! `load_words`, `load_live_words`), heap sizes (`heap_size`), and TBAA tags.
 
 use std::cmp::Reverse;
 use std::num::NonZeroU32;
@@ -885,9 +887,12 @@ impl<'ctx> Codegen<'ctx, '_> {
         .expect("an empty node should be a metadata node");
     }
 
-    /// The count of the counted non-string block `object`: the `i64` at offset 0, tagged with
-    /// `header_tag` and marked `!range [1, 2^63)` and `!noundef` unless `--rc-checks` is on.
-    pub(super) fn load_count(&self, object: PointerValue<'ctx>, name: &str) -> IntValue<'ctx> {
+    fn load_header_count(
+        &self,
+        object: PointerValue<'ctx>,
+        name: &str,
+        upper_bound: u64,
+    ) -> IntValue<'ctx> {
         let count = self
             .load_tagged(
                 self.context.i64_type().into(),
@@ -896,8 +901,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.header_tag,
             )
             .into_int_value();
-        self.mark_count(count, 1 << 63);
+        self.mark_count(count, upper_bound);
         count
+    }
+
+    /// The count of the counted non-string block `object`: the `i64` at offset 0, tagged with
+    /// `header_tag` and marked `!range [1, 2^63)` and `!noundef` unless `--rc-checks` is on.
+    pub(super) fn load_count(&self, object: PointerValue<'ctx>, name: &str) -> IntValue<'ctx> {
+        self.load_header_count(object, name, 1 << 63)
     }
 
     /// The count of string block `object` at offset 0, tagged with `header_tag`. Without
@@ -908,16 +919,11 @@ impl<'ctx> Codegen<'ctx, '_> {
         object: PointerValue<'ctx>,
         name: &str,
     ) -> IntValue<'ctx> {
-        let count = self
-            .load_tagged(
-                self.context.i64_type().into(),
-                object,
-                name,
-                self.header_tag,
-            )
-            .into_int_value();
-        self.mark_count(count, super::string::STATIC_STRING_COUNT.wrapping_add(1));
-        count
+        self.load_header_count(
+            object,
+            name,
+            super::string::STATIC_STRING_COUNT.wrapping_add(1),
+        )
     }
 
     /// Stores `count` as the count of the counted block `object`, tagged with `header_tag`.
@@ -1218,6 +1224,21 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("an empty node should be a metadata node");
     }
 
+    fn load_words_with(
+        &self,
+        place: PointerValue<'ctx>,
+        tag: Option<MetadataValue<'ctx>>,
+        mark_live: bool,
+    ) -> BasicValueEnum<'ctx> {
+        let block = self.load_word(place, 0, "block", tag).into_pointer_value();
+        if mark_live {
+            self.mark_nonnull(block);
+        }
+        let data = self.load_word(place, 1, "data", tag).into_pointer_value();
+        let len = self.load_word(place, 2, "len", tag).into_int_value();
+        self.make_value(block, data, len)
+    }
+
     /// The array or string value at `place`, as three loads, so that its length carries `!range`
     /// and `!noundef`. Each load has the TBAA tag `tag`, when `place` has one.
     pub(super) fn load_words(
@@ -1225,10 +1246,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         place: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
     ) -> BasicValueEnum<'ctx> {
-        let block = self.load_word(place, 0, "block", tag).into_pointer_value();
-        let data = self.load_word(place, 1, "data", tag).into_pointer_value();
-        let len = self.load_word(place, 2, "len", tag).into_int_value();
-        self.make_value(block, data, len)
+        self.load_words_with(place, tag, false)
     }
 
     /// Like `load_words`, for a proven-live non-optional array or string: marks the block load
@@ -1238,11 +1256,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         place: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
     ) -> BasicValueEnum<'ctx> {
-        let block = self.load_word(place, 0, "block", tag).into_pointer_value();
-        self.mark_nonnull(block);
-        let data = self.load_word(place, 1, "data", tag).into_pointer_value();
-        let len = self.load_word(place, 2, "len", tag).into_int_value();
-        self.make_value(block, data, len)
+        self.load_words_with(place, tag, true)
     }
 
     /// The value of type `ty` at `place`, with the TBAA tag `tag` when given. An array or a string

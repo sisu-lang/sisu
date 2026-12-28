@@ -68,7 +68,36 @@ else
 		"--profile minimal --component llvm-tools-preview\` to measure it" >&2
 fi
 
-[[ -n ${NO_CLEAN:-} ]] || cargo llvm-cov clean --workspace
+if [[ -z ${NO_CLEAN:-} ]]; then
+	if [[ -n ${RUSTC:-} ]]; then
+		rustc_version=$("$RUSTC" -V)
+	else
+		rustc_version=default
+	fi
+	stamp=$(
+		python3 - "$rustc_version" <<'PY'
+import hashlib, pathlib, sys
+h = hashlib.sha256()
+for name in ("Cargo.lock", "scripts/coverage-toolchain"):
+    h.update(name.encode())
+    h.update(b"\0")
+    p = pathlib.Path(name)
+    h.update(b"1" if p.is_file() else b"0")
+    if p.is_file():
+        h.update(p.read_bytes())
+    h.update(b"\0")
+h.update(sys.argv[1].encode())
+print(h.hexdigest())
+PY
+	)
+	if [[ -d $SISU_COVERAGE_TARGET_DIR ]] \
+		&& { [[ ! -f $SISU_COVERAGE_TARGET_DIR/.stamp ]] || [[ $(<"$SISU_COVERAGE_TARGET_DIR/.stamp") != "$stamp" ]]; }; then
+		rm -rf "$SISU_COVERAGE_TARGET_DIR"
+	fi
+	cargo llvm-cov clean --workspace
+	mkdir -p "$SISU_COVERAGE_TARGET_DIR"
+	printf '%s\n' "$stamp" >"$SISU_COVERAGE_TARGET_DIR/.stamp"
+fi
 filter='not (package(sisu-runtime) & test(=tests::print_panics_when_standard_output_cannot_be_duplicated))'
 [[ -z ${FILTER:-} ]] || filter="(${FILTER}) & $filter"
 # This test exhausts file descriptors, so the profiler's "Too many open files"

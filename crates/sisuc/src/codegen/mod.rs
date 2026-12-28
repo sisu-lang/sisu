@@ -903,6 +903,12 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .as_global_value()
                 .set_visibility(GlobalVisibility::Hidden);
         }
+        debug_assert!(
+            !matches!(linkage, Linkage::Internal | Linkage::Private)
+                || function.as_global_value().get_visibility() != GlobalVisibility::Hidden,
+            "internal or private function `sisu.{}` must not have hidden visibility",
+            f.name
+        );
         if placement != Placement::Other {
             let attr = match f.inlining {
                 Inlining::Default => None,

@@ -4,6 +4,7 @@ import contextlib
 import html
 import io
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -330,7 +331,30 @@ HAND_KEPT_COMMIT = re.compile(r"\bat commit ([0-9a-f]{7,40})\b")
 
 
 def check_hand_kept_commits(pages: list[Path], repo: Path) -> tuple[int, list[str]]:
-    """Return `(checked_count, problems)` for `at commit <sha>` ancestors of HEAD."""
+    """Return `(checked_count, problems)` for `at commit <sha>` ancestors of origin/main."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    has_origin_main = (
+        subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", "origin/main"],
+            capture_output=True,
+            check=False,
+            env=env,
+        ).returncode
+        == 0
+    )
+    if has_origin_main:
+        merge_base = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "origin/main", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        ).stdout.strip()
+        target_ref = merge_base
+        target_label = f"merge-base origin/main HEAD ({merge_base[:8]})"
+    else:
+        target_ref = "HEAD"
+        target_label = "HEAD"
     checked = 0
     found: list[str] = []
     for page in pages:
@@ -339,12 +363,13 @@ def check_hand_kept_commits(pages: list[Path], repo: Path) -> tuple[int, list[st
             checked += 1
             sha = match.group(1)
             result = subprocess.run(
-                ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, "HEAD"],
+                ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, target_ref],
                 capture_output=True,
                 check=False,
+                env=env,
             )
             if result.returncode != 0:
-                found.append(f"{page.name}: commit {sha} is not an ancestor of HEAD")
+                found.append(f"{page.name}: commit {sha} is not an ancestor of {target_label}")
     return checked, found
 
 
@@ -692,6 +717,59 @@ class Build(unittest.TestCase):
         self.assertEqual(checked, 1)
         self.assertEqual(len(found), 1, found)
         self.assertIn("deadbeef", found[0])
+
+    def test_hand_kept_commit_check_should_reject_branch_only_sha_and_fallback_without_origin_main(
+        self,
+    ) -> None:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name)
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git[:3], "init", "-q", "-b", "main"], check=True, env=env)
+        (repo / "f").write_text("base\n", encoding="utf-8")
+        subprocess.run([*git, "add", "."], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "main"], check=True, env=env)
+        main_sha = subprocess.run(
+            [*git[:3], "rev-parse", "--short=7", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        ).stdout.strip()
+        subprocess.run(
+            [*git[:3], "update-ref", "refs/remotes/origin/main", "HEAD"], check=True, env=env
+        )
+        subprocess.run([*git[:3], "switch", "-q", "-c", "feat"], check=True, env=env)
+        (repo / "f").write_text("branch\n", encoding="utf-8")
+        subprocess.run([*git, "add", "."], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "branch"], check=True, env=env)
+        branch_sha = subprocess.run(
+            [*git[:3], "rev-parse", "--short=7", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        ).stdout.strip()
+
+        main_page = temp_file(self, f"<p>Checked at commit {main_sha}.</p>\n")
+        branch_page = temp_file(self, f"<p>Checked at commit {branch_sha}.</p>\n")
+        self.assertEqual(check_hand_kept_commits([main_page], repo), (1, []))
+        checked, found = check_hand_kept_commits([branch_page], repo)
+        self.assertEqual(checked, 1)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(branch_sha, found[0])
+        self.assertIn("origin/main", found[0])
+
+        subprocess.run(
+            [*git[:3], "update-ref", "-d", "refs/remotes/origin/main"], check=True, env=env
+        )
+        self.assertEqual(check_hand_kept_commits([branch_page], repo), (1, []))
+        missing_page = temp_file(self, "<p>Checked at commit deadbeef.</p>\n")
+        checked, found = check_hand_kept_commits([missing_page], repo)
+        self.assertEqual(checked, 1)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("HEAD", found[0])
 
     def test_forbid_tk(self) -> None:
         files = {"contribute.html": PAGE.format("<p>[TK: x]</p>")}
