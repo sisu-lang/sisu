@@ -456,3 +456,246 @@ fn place_should_run_linearly_on_owned_exits_panics_matches_and_wide_branches() {
         steps
     });
 }
+
+#[test]
+fn place_should_propagate_ownedness_through_read_only_blocks() {
+    // GIVEN a local `bind` with a `BorrowDef` in `bb0` and an `OwnedDef` in `bb1`.
+    // AND read-only block `bb2` branches to consume (`bb3`) or dead return (`bb4`).
+    let mut builder = Builder::new("owned_readonly_branch");
+    let cond = builder.param("cond", Type::BOOL);
+    let src = builder.local("src", Type::STRING);
+    let bind = builder.local("bind", Type::STRING);
+    let len = builder.local("len", Type::I64);
+    builder.block(vec![fresh(src), borrow(bind, src)], goto(1));
+    builder.block(
+        vec![
+            assign(bind, Rvalue::Copy(whole(bind))),
+            Statement::Release(src),
+        ],
+        goto(2),
+    );
+    builder.block(vec![len_read(len, bind)], branch(cond, 3, 4));
+    builder.block(vec![consume(bind)], ret());
+    builder.block(Vec::new(), ret());
+    let mut branch_fn = builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut branch_fn);
+
+    // THEN `bind` releases on the dead branch `bb4` and `certify` passes.
+    assert_eq!(release_locals(&branch_fn.blocks[4]), vec![bind]);
+    assert_eq!(crate::mir::certify::certify(&branch_fn), Ok(()));
+
+    // GIVEN a second read-only block `bb3` that reads `bind` before returning.
+    let mut chain_builder = Builder::new("owned_readonly_chain");
+    let chain_src = chain_builder.local("src", Type::STRING);
+    let chain_bind = chain_builder.local("bind", Type::STRING);
+    let chain_len = chain_builder.local("len", Type::I64);
+    chain_builder.block(
+        vec![fresh(chain_src), borrow(chain_bind, chain_src)],
+        goto(1),
+    );
+    chain_builder.block(
+        vec![
+            assign(chain_bind, Rvalue::Copy(whole(chain_bind))),
+            Statement::Release(chain_src),
+        ],
+        goto(2),
+    );
+    chain_builder.block(vec![len_read(chain_len, chain_bind)], goto(3));
+    chain_builder.block(vec![len_read(chain_len, chain_bind)], ret());
+    let mut chain_fn = chain_builder.finish();
+
+    // WHEN `drops::place` runs on the chain.
+    place(&mut chain_fn);
+
+    // THEN `chain_bind` releases after the last read in `bb3` and `certify` passes.
+    assert_eq!(release_locals(&chain_fn.blocks[3]), vec![chain_bind]);
+    assert_eq!(crate::mir::certify::certify(&chain_fn), Ok(()));
+
+    // GIVEN a block that reads `bind` and then consumes `bind`.
+    let mut consume_builder = Builder::new("owned_read_then_consume");
+    let cons_src = consume_builder.local("src", Type::STRING);
+    let cons_bind = consume_builder.local("bind", Type::STRING);
+    let cons_len = consume_builder.local("len", Type::I64);
+    consume_builder.block(vec![fresh(cons_src), borrow(cons_bind, cons_src)], goto(1));
+    consume_builder.block(
+        vec![
+            assign(cons_bind, Rvalue::Copy(whole(cons_bind))),
+            Statement::Release(cons_src),
+        ],
+        goto(2),
+    );
+    consume_builder.block(
+        vec![len_read(cons_len, cons_bind), consume(cons_bind)],
+        goto(3),
+    );
+    consume_builder.block(Vec::new(), ret());
+    let mut consume_fn = consume_builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut consume_fn);
+
+    // THEN no drop propagates past the consume and `certify` passes.
+    assert_eq!(release_locals(&consume_fn.blocks[2]), []);
+    assert_eq!(release_locals(&consume_fn.blocks[3]), []);
+    assert_eq!(crate::mir::certify::certify(&consume_fn), Ok(()));
+}
+
+#[test]
+fn place_should_release_scoped_local_before_shared_abort_block() {
+    // GIVEN a loop-scoped local (`scope = bb2`) exiting to shared `bb4: Panic`.
+    // AND a second entry from `bb1` into `bb4`.
+    let mut builder = Builder::new("shared_abort_escape");
+    let cond = builder.param("cond", Type::BOOL);
+    let msg = builder.local("msg", Type::STRING);
+    let scoped = builder.local("scoped", Type::STRING);
+    builder.scope(scoped, BlockId(2));
+    builder.block(Vec::new(), branch(cond, 1, 2));
+    builder.block(Vec::new(), goto(4));
+    builder.block(vec![fresh(scoped)], branch(cond, 3, 5));
+    builder.block(Vec::new(), goto(4));
+    builder.block(vec![fresh(msg)], panic_term(msg));
+    builder.block(vec![consume(scoped)], ret());
+    let mut shared_fn = builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut shared_fn);
+
+    // THEN `scoped` releases before entering shared `bb4` and `certify` passes.
+    assert_eq!(release_locals(&shared_fn.blocks[3]), vec![scoped]);
+    assert_eq!(release_locals(&shared_fn.blocks[4]), []);
+    assert_eq!(crate::mir::certify::certify(&shared_fn), Ok(()));
+
+    // GIVEN a loop-scoped local branching to a private multi-hop abort chain.
+    let mut priv_builder = Builder::new("private_abort");
+    let p_cond = priv_builder.param("cond", Type::BOOL);
+    let p_msg = priv_builder.local("msg", Type::STRING);
+    let p_scoped = priv_builder.local("scoped", Type::STRING);
+    priv_builder.scope(p_scoped, BlockId(1));
+    priv_builder.block(Vec::new(), goto(1));
+    priv_builder.block(vec![fresh(p_scoped)], branch(p_cond, 2, 4));
+    priv_builder.block(Vec::new(), goto(3));
+    priv_builder.block(vec![fresh(p_msg)], panic_term(p_msg));
+    priv_builder.block(vec![consume(p_scoped)], ret());
+    let mut priv_fn = priv_builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut priv_fn);
+
+    // THEN no drop is inserted into the private abort chain and `certify` passes.
+    assert_eq!(release_locals(&priv_fn.blocks[2]), []);
+    assert_eq!(release_locals(&priv_fn.blocks[3]), []);
+    assert_eq!(crate::mir::certify::certify(&priv_fn), Ok(()));
+
+    // GIVEN a function-scoped local (`scope = bb0`) branching to a shared `Unreachable`.
+    let mut fn_builder = Builder::new("func_scope_shared_abort");
+    let f_cond = fn_builder.param("cond", Type::BOOL);
+    let f_local = fn_builder.local("f_local", Type::STRING);
+    fn_builder.block(vec![fresh(f_local)], branch(f_cond, 1, 2));
+    fn_builder.block(Vec::new(), goto(3));
+    fn_builder.block(vec![consume(f_local)], branch(f_cond, 3, 4));
+    fn_builder.block(Vec::new(), Terminator::Unreachable);
+    fn_builder.block(Vec::new(), ret());
+    let mut func_fn = fn_builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut func_fn);
+
+    // THEN no drop is inserted into shared `Unreachable` and `certify` passes.
+    assert_eq!(release_locals(&func_fn.blocks[1]), []);
+    assert_eq!(release_locals(&func_fn.blocks[3]), []);
+    assert_eq!(crate::mir::certify::certify(&func_fn), Ok(()));
+}
+
+fn build_many_borrows_one_root(child_count: usize) -> Function {
+    let mut builder = Builder::new("many_borrows");
+    let root = builder.local("root", Type::STRING);
+    let children: Vec<LocalId> = (0..child_count)
+        .map(|i| builder.local(&format!("b{i}"), Type::STRING))
+        .collect();
+    for &child in &children {
+        builder.owner(child, root);
+    }
+    let mut entry = vec![fresh(root)];
+    for &child in &children {
+        entry.push(borrow(child, root));
+    }
+    let ends: Vec<Statement> = children
+        .iter()
+        .map(|&child| Statement::End(child))
+        .collect();
+    builder.block(entry, goto(1));
+    builder.block(ends, ret());
+    builder.finish()
+}
+
+#[test]
+fn place_should_walk_many_borrow_children_in_one_block_linearly() {
+    // GIVEN one root with `m` borrowed bindings opened in `bb0` and ended in `bb1`.
+    // WHEN `drops::place` runs at power-of-two sizes.
+    // THEN `DROPS_STEPS` passes `assert_near_linear_for_at` and `certify` passes.
+    assert_near_linear_for_at("many_borrows: ", 16, |n| {
+        let mut function = build_many_borrows_one_root(n);
+        let steps = count_drops_steps(&mut function);
+        assert_eq!(crate::mir::certify::certify(&function), Ok(()));
+        steps
+    });
+
+    // GIVEN two overlapping borrows and a redundant close in one block.
+    let mut builder = Builder::new("overlapping_borrows");
+    let root = builder.local("root", Type::STRING);
+    let first_bind = builder.local("first_bind", Type::STRING);
+    let second_bind = builder.local("second_bind", Type::STRING);
+    builder.owner(first_bind, root);
+    builder.owner(second_bind, root);
+    builder.block(
+        vec![
+            fresh(root),
+            borrow(first_bind, root),
+            borrow(second_bind, root),
+            Statement::End(first_bind),
+            Statement::End(first_bind),
+            Statement::End(second_bind),
+        ],
+        ret(),
+    );
+    let mut overlap_fn = builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut overlap_fn);
+
+    // THEN `root` stays alive after the first `End`, does not underflow on the duplicate close,
+    // and drops right after `End(second_bind)`.
+    let stmts = &overlap_fn.blocks[0].stmts;
+    assert!(matches!(stmts[5], Statement::End(local) if local == second_bind));
+    assert!(matches!(stmts[6], Statement::Release(local) if local == root));
+    assert_eq!(stmts.len(), 7);
+}
+
+#[test]
+fn place_should_not_panic_on_read_consumed_and_leave_error_for_certify() {
+    // GIVEN a counted local passed as `Operand::Read` in a consuming position.
+    let mut builder = Builder::new("read_consumed");
+    let value = builder.local("value", Type::STRING);
+    builder.block(
+        vec![
+            fresh(value),
+            Statement::Assign {
+                dest: None,
+                value: Rvalue::Use(read(value)),
+            },
+        ],
+        ret(),
+    );
+    let mut function = builder.finish();
+
+    // WHEN `drops::place` runs on the invalid MIR.
+    place(&mut function);
+
+    // THEN `drops::place` does not panic and `certify` reports `Rule::Consume`.
+    assert_eq!(
+        crate::mir::certify::certify(&function).map_err(|violation| violation.rule),
+        Err(crate::mir::certify::Rule::Consume)
+    );
+}
