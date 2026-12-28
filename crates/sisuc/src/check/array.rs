@@ -1,7 +1,7 @@
 //! Array expressions: literals and their element join, `[v; n]`, indexing and methods.
 
 use super::branch::branch_expectation;
-use super::expr::{array_branches, no_member_suggested, path, read_jump, typed};
+use super::expr::{no_member_suggested, path, read_jump, typed};
 use super::generic::{PickWait, mismatch_poison, mismatched};
 use super::join::{Heading, JoinForm, JoinMember, Place};
 use super::place::{Change, is_struct};
@@ -97,7 +97,7 @@ impl Checker<'_> {
                 let rejected = checked.iter().any(mismatched);
                 let array = self.array(span, element, checked, rejected);
                 if let Ok(e) = &array {
-                    let status = array_branches(e, &self.table, &self.body.array_branches);
+                    let status = self.array_branches(e);
                     self.body.array_branches.insert(span, status);
                 }
                 array
@@ -416,7 +416,7 @@ impl Checker<'_> {
                     tir::ExprKind::ArrayFill { value, len }
                 });
                 // As for an array literal: `without_value` skips `Clean` and `Open` arrays.
-                let status = array_branches(&fill, &self.table, &self.body.array_branches);
+                let status = self.array_branches(&fill);
                 self.body.array_branches.insert(span, status);
                 Ok(fill)
             }

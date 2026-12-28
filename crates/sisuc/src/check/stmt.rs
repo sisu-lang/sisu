@@ -1685,8 +1685,9 @@ impl Checker<'_> {
             }
             Some(joined)
         };
+        let settled = frame.expected != Expectation::Member || frame.bare.is_some();
         if !dropped
-            && (frame.expected != Expectation::Member || frame.bare.is_some())
+            && settled
             && ty.as_ref().is_some_and(Result::is_ok)
             && let Some(reported) =
                 (values.iter_mut()).find_map(|value| self.refuse_settled_valueless(value))
@@ -1702,8 +1703,16 @@ impl Checker<'_> {
                 .count();
             super::WIDENED_BREAKS.set(super::WIDENED_BREAKS.get() + count);
         }
-        if let Some(found) = values.iter().flatten().find_map(|e| self.unlifted(e)) {
-            self.body.loop_unlifted.insert(span, found);
+        if settled && ty.as_ref().is_some_and(Result::is_ok) {
+            let branches = super::expr::LoopBranches {
+                valueless: dropped
+                    .then(|| values.iter().flatten().find_map(|e| self.valueless(e)))
+                    .flatten(),
+                unlifted: values.iter().flatten().find_map(|e| self.unlifted(e)),
+            };
+            if !branches.is_empty() {
+                self.body.loop_branches.insert(span, branches);
+            }
         }
         if let (Ok(body), Some(_)) = (&mut checked, &ty) {
             self.restore_loop_breaks(body, &mut frame, labels, values);

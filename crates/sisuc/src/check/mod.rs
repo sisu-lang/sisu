@@ -1364,10 +1364,9 @@ struct Body {
     /// What `int_literal` answered for each unary `-` and operator, by its span. The answer
     /// depends only on the node, and no two operator nodes have one span.
     int_literals: FxHashMap<Span, bool>,
-    /// For a loop, by its span: the first `if` without an `else` that one of its `break` values
-    /// gives. It is read when the loop's `unit` lifts to `unit?` (see `unlifted`). The values are
-    /// in the loop's body, where `without_value` does not walk.
-    loop_unlifted: FxHashMap<Span, (Span, bool)>,
+    /// For a loop, by its span: the first valueless and unlifted no-`else` `if` spans carried by
+    /// its `break` values. The values stay in the loop body, where `without_value` does not walk.
+    loop_branches: FxHashMap<Span, expr::LoopBranches>,
     /// Branch status of each array literal and array fill (see `array_branches`). `without_value`
     /// skips `Clean` and `Open` arrays; `settle_at_span_in` refreshes `Open` ones.
     array_branches: FxHashMap<Span, expr::ArrayBranches>,
