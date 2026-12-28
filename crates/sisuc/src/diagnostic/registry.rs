@@ -7224,7 +7224,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 let d = Diagnostic::coded(code, at, "Sisu has no `**`").with_help("use `x.pow(y)`");
                 match fix {
                     Some(PowerFix { left, right }) => d.with_fix(Fix {
-                        message: "try a `pow` call, which needs an `f64` on the left".to_string(),
+                        message: "try a `pow` call, which needs a float on the left".to_string(),
                         safe: false,
                         edits: vec![
                             Edit {

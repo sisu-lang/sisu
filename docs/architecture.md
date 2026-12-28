@@ -148,14 +148,14 @@ call keeps its optional receiver and deferred arguments on `MutCall::safe`.
 The checker emits `Place::Some` only where storage holds an optional. It folds
 each top-level `const` to a literal and replaces every use of its name with that literal. A call to one of the
 built-in prelude functions, `print`, `eprint`, `panic`, `read_line` and `dbg`,
-has its own rule, and `panic(msg)` and
-`todo` become a `Panic` node of type `never`. A format spec on a part becomes a padding and a precision, and a precision on a
-value that is not an `f64` is an error. A method on an `f64`, such as
+has its own rule. `panic(msg)` and `todo` become a `Panic` node of type `never`. A format spec on a part becomes a
+padding and a precision. A precision on a value that is not an `f32` or `f64`
+is an error. A method on an `f32` or `f64`, such as
 `x.sqrt()` or `x.max(y)`, becomes a `Math` node, and a constant such as
 `f64.pi` becomes a literal. The prelude file may extend a built-in type, and a
 user's file may not (E0155). So the integer types' `min`, `max`, `clamp` and
 signed `abs` are Sisu functions in the prelude. The `sum` of `[T]` for any
-integer type or `f64`, and `contains` on `[T]` for `T: Eq`, are too. A call of
+number type, and `contains` on `[T]` for `T: Eq`, are too. A call of
 one is a call of that function. `check/enums.rs` declares each enum and rejects
 an enum or a struct that no value can be built of. `check/structs.rs` declares
 each struct with its table indexed by `StructId`. One rule checks a write to a
@@ -227,7 +227,7 @@ type keeps those variables open for the uses in its body, and no variable reache
 ([ADR 0052](adr/0052-a-join-takes-the-type-of-one-of-its-members.md),
 [ADR 0053](adr/0053-a-type-comes-from-the-uses-in-its-body.md)). `check/use_report.rs` reports
 disagreeing uses together, open uses that need a type at once, self-containing types, and closed
-integer literals beside `f64`. `check/call.rs` checks calls, method calls and constructors. `check/member.rs`
+integer literals beside `f32` or `f64`. `check/call.rs` checks calls, method calls and constructors. `check/member.rs`
 checks fields and methods found through `.` and `?.`,
 including the methods of `extend` blocks.
 `check/alias.rs` resolves each type alias before any signature, each after the
@@ -636,8 +636,8 @@ temporary files are removed whether or not the link succeeds.
 archives `sisu-runtime-mimalloc` and `sisu-runtime-system` link it, and every
 program links one of them. Generated code calls it to print values, to read
 lines, to panic and to allocate and free boxes, arrays and strings:
-`sisu_print_int`, `sisu_print_u64`, `sisu_print_f64`, `sisu_print_bool`,
-`sisu_eprint_int`, `sisu_eprint_u64`, `sisu_eprint_f64`, `sisu_eprint_bool`,
+`sisu_print_int`, `sisu_print_u64`, `sisu_print_f32`, `sisu_print_f64`, `sisu_print_bool`,
+`sisu_eprint_int`, `sisu_eprint_u64`, `sisu_eprint_f32`, `sisu_eprint_f64`, `sisu_eprint_bool`,
 `sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`,
 `sisu_alloc`, `sisu_realloc` and `sisu_free`. Each allocator archive also
 exports `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast` for the
@@ -646,8 +646,9 @@ default fast path: `sisu-runtime-mimalloc` forwards them to `mi_malloc_small`,
 and `free`. Text lives in `text.rs`:
 `sisu_print_char`, `sisu_print_str`, `sisu_eprint_char`, `sisu_eprint_str` and
 `sisu_str_compare`. Interpolation calls `sisu_write_int`, `sisu_write_u64`, `sisu_write_bool`,
-`sisu_write_char` and `sisu_write_str` (`float.rs` adds `sisu_write_f64` for an
-`f64`, and `sisu_write_f64_fixed` for one with a precision). `sisu_pad` pads a
+`sisu_write_char` and `sisu_write_str` (`float.rs` adds `sisu_write_f32` for an
+`f32`, `sisu_write_f64` for an `f64`, and `sisu_write_f64_fixed` for one with a
+precision). `sisu_pad` pads a
 part with a width in place. Each of these writers and `sisu_pad` returns the
 end of its text. The next part starts there. `chars()` and `string(cs)` call
 `sisu_utf8_count`, `sisu_utf8_decode`, `sisu_utf8_len` and `sisu_utf8_encode`.

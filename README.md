@@ -265,7 +265,7 @@ Sisu has only nightly builds. It runs only on x86-64 and ARM64 Linux and ARM64
 macOS.
 Today it compiles:
 
-- functions, and the types `i64`, `f64`, `u8`, `bool` and `char`
+- functions, and all eight integer types, `f32`, `f64`, `bool` and `char`
 - structs with methods, move-only structs (`NoCopy`, `move`), optionals, and enums with payloads and methods
 - generic functions, structs and enums, and interfaces: bounds such as
   `T: Shape & Named`, conformance in a declaration or an `extend` block, and

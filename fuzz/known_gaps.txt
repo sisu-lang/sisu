@@ -30,7 +30,10 @@ source.rs	<sisuc::source::LineIndex>::render_line
 mono.rs	sisuc::mono::prelude_method_of_outside_type
 types.rs	sisuc::types::write_method
 ## Only a value over 256 bytes reaches these: it stays in memory (ADR 0048). The generator makes no type that large; the `wide_enum` cases of `tests/run` reach them.
+codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
+codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::pair_field
+codegen/layout.rs	<sisuc::codegen::Codegen>::zeroed_slot
 ## Only a place with an operand that exits (`return`, `break` or `continue`) is spilled into a block. The generator writes a literal index in a place.
 check/place.rs	sisuc::check::place::spilled_base
 check/place.rs	sisuc::check::place::spilled_index
@@ -148,5 +151,3 @@ ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
 check/infer.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer.rs	<sisuc::check::infer::Table>::unify_speculative
-## The 128 fixed seeds do not hit a ranked generic call returning `T` or `T?` with a parameter other than `T` or `T?`.
-check/generic.rs	sisuc::check::generic::holds_param

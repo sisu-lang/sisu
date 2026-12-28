@@ -116,7 +116,7 @@ A tour of the Sisu language as it works today, one small program at a time.
 
       <h2 id="generics">Generics</h2>
       <p>A function, a struct or an enum can take type parameters in angle brackets. <code>Stack&lt;T&gt;</code> holds values of any one type. The compiler makes one copy of the code for each type argument that the program uses, so a generic call costs the same as a plain one.</p>
-      <p>The body of a generic function is checked once, where it is written. So it can use only what every type has. A bound asks for more: <code>T: Ord</code> lets <code>largest</code> use <code>&gt;</code>, and a call with a type that has no order does not compile. The integer types, <code>f64</code>, <code>string</code> and <code>char</code> have <code>Eq</code> and <code>Ord</code> with no declaration.</p>
+      <p>The body of a generic function is checked once, where it is written. So it can use only what every type has. A bound asks for more: <code>T: Ord</code> lets <code>largest</code> use <code>&gt;</code>, and a call with a type that has no order does not compile. The number types, <code>string</code> and <code>char</code> have <code>Eq</code> and <code>Ord</code> with no declaration.</p>
       <figure class="code"><figcaption class="cap">stack.sisu</figcaption><pre data-lang="sisu">
 {{text programs/run/stack.sisu}}</pre></figure>
       <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">

@@ -202,7 +202,7 @@ before milestone 9.
   interpolation show an `f64` as the shortest text that reads back the same
   (`1.0`, `1e16`, `inf`, `nan`)
 - format specs in interpolation, `{x:>8.2}`: an alignment (`<`, `>`, `^`), a
-  width in code points, and a precision of decimals on an `f64`; a spec is
+  width in code points, and a precision of decimals on an `f32` or `f64`; a spec is
   `[align][width][.precision]`, and the interpolation still allocates once
 - all eight integer widths (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`,
   `u64`) and both float types (`f32`, `f64`). Integer arithmetic panics on
@@ -374,10 +374,10 @@ These came out of the milestone 2 design and are now part of its spec:
 - Floats follow IEEE 754: `f64` arithmetic, methods and comparisons never
   panic, `nan` is not equal to itself, and `-0.0` equals `0.0`
   ([ADR 0017](adr/0017-floats-follow-ieee-754.md)).
-- A conversion that can fail returns an optional, and none panics: `i64(x)`
-  on an `f64` is `None` unless `x` is a whole number in range (`i64(2.7)` is
-  `None`), `u8(n)` and `char(n)` are `u8?` and `char?`, and `f64(n)` rounds to
-  the nearest `f64`
+- A conversion that can fail returns an optional, and none panics. `i64(x)`
+  on an `f32` or `f64` is `None` unless `x` is a whole number in range
+  (`i64(2.7)` is `None`). `u8(n)` and `char(n)` are `u8?` and `char?`, and
+  `f64(n)` rounds to the nearest `f64`
   ([ADR 0018](adr/0018-a-conversion-that-can-fail-returns-an-optional.md)).
 - Methods and constants live on `f64` (`x.sqrt()`, `f64.pi`), not in a `math`
   module. `f64` prints as the shortest text that reads back the same, with
@@ -1013,8 +1013,8 @@ Each is small once its milestone's main feature exists:
   and `f64` get no `Hash` (see "Open decisions").
 - Milestone 8: a prelude written in Sisu, compiled with every program before
   modules exist. Done in milestone 8, stage 7: `i64`'s `min`, `max` and
-  `clamp`, array `sum` on an `[i64]` and an `[f64]`, and array `contains` on
-  any element with `Eq` are Sisu code in the prelude, in `extend` blocks of
+  `clamp`, array `sum` on any number type, and array `contains` on any element
+  with `Eq` are Sisu code in the prelude. They live in `extend` blocks of
   built-in types that only the prelude may write. A prelude function takes its
   caller's location, so a panic in it names the user's call. The string
   methods (milestone 4) are still built into the checker and codegen. What
@@ -1898,8 +1898,8 @@ accepted.
   - Structs: [ADR 0046](adr/0046-structs-replace-classes.md) superseded
     [ADR 0022](adr/0022-classes-compare-by-identity.md). A copyable struct has
     generated `==` when every field has `Eq`.
-  - Floats: [ADR 0017](adr/0017-floats-follow-ieee-754.md) settles them. `f64`
-    conforms to `Eq` and `Ord` with IEEE semantics, so NaN is not equal to
+  - Floats: [ADR 0017](adr/0017-floats-follow-ieee-754.md) settles them. `f32`
+    and `f64` conform to `Eq` and `Ord` with IEEE semantics, so NaN is not equal to
     itself and `-0.0 == 0.0`, and it gets no `Hash`.
   - `Hash`'s shape is decided for milestone 11:
     `interface Hash: Eq { fn hash(self, h: mut Hasher) }`.
