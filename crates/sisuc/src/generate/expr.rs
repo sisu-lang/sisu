@@ -1001,8 +1001,8 @@ impl Gen<'_> {
     }
 
     /// Writes an open expression whose type is inferred from later uses, for `ty` when one
-    /// exists: `None` or `Option.None` for an optional, `[]` or an open fill for an array, or a
-    /// `u8`-range integer literal for `u8` or `i64`.
+    /// exists. Optionals use `None` or `Option.None`, and arrays use `[]` or an open fill.
+    /// Integers (`u8`, `i64`) use a `u8`-range literal, and floats use an exact literal.
     pub(crate) fn open_value(&mut self, ty: &Ty, max: u64) -> Option<Info> {
         match ty {
             Ty::Optional(_) => {
@@ -1053,6 +1053,11 @@ impl Gen<'_> {
                 };
                 self.w.text(&text);
                 Some(Info::literal(0, Some(value)))
+            }
+            Ty::Float(_) => {
+                let text = ["0.25", "0.5", "1.5", "2.5"][self.cu.choose_index(4).unwrap_or(1)];
+                self.w.text(text);
+                Some(Info::literal(0, None))
             }
             _ => None,
         }
@@ -1371,7 +1376,7 @@ impl Gen<'_> {
     }
 
     /// Picks `f32` or `f64` from `cu` so float-width selection does not shift `u`.
-    fn pick_float(&mut self) -> FloatType {
+    pub(crate) fn pick_float(&mut self) -> FloatType {
         if self.cu.choose_index(2).unwrap_or(1) == 0 {
             FloatType::F32
         } else {
@@ -1987,7 +1992,7 @@ impl Gen<'_> {
         Info::of(&[operand, default], 0, true)
     }
 
-    /// An exact method of an integer width or `f64`, or signed `abs` (which can panic).
+    /// An exact method of an integer width, `f32`, or `f64`, or signed `abs` (which can panic).
     fn math(&mut self, ty: &Ty) -> Info {
         let unary: &[&str] = match ty {
             Ty::Float(_) => ROUNDING,
@@ -2182,8 +2187,8 @@ impl Gen<'_> {
     }
 
     /// A format spec `[:#]` or `[:[align][width][.precision]]`, its width, and its precision;
-    /// only an `f64` takes a precision (E0111). A part with no width and no precision gets `#`
-    /// one time in four; every part here is a scalar or a `string`, so `#` changes nothing. A
+    /// only an `f32` or `f64` takes a precision (E0111). A part with no width and no precision gets
+    /// `#` one time in four; every part here is a scalar or a `string`, so `#` changes nothing. A
     /// compound part has its own rule (`interpolate`).
     fn format_spec(&mut self, ty: &Ty) -> (String, u64, Option<u64>) {
         let width = if self.pick(3) == 0 {

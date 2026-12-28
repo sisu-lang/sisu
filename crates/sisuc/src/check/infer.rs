@@ -2255,7 +2255,8 @@ impl Table {
         })
     }
 
-    /// `resolve`, with each closed `Int` read as `i64` and each other open root kept.
+    /// `resolve`, with each closed `Int` read as `i64`, each open `Float` read as `f64`, and each
+    /// other open root kept.
     pub(super) fn pick_type(&self, ty: Type) -> Type {
         self.rebuild(ty, Open::Pick)
     }
@@ -4192,9 +4193,10 @@ impl Table {
                             | (Open::Pick | Open::DefaultAs(NumberType::Float(_)), Kind::Integer) => {
                                 (Type::I64, None)
                             }
-                            (Open::Default | Open::DefaultAs(NumberType::Int(_)), Kind::Float) => {
-                                (Type::F64, None)
-                            }
+                            (
+                                Open::Default | Open::Pick | Open::DefaultAs(NumberType::Int(_)),
+                                Kind::Float,
+                            ) => (Type::F64, None),
                             (Open::DefaultAs(NumberType::Int(int)), Kind::Integer) => {
                                 (int.ty(), None)
                             }
@@ -13058,7 +13060,7 @@ mod tests {
         // THEN each slot returns distinct keys and defaults `Kind::Float` to `f64`
         assert_eq!(table.default_open(v_float), Type::F64);
         assert_eq!(table.default_non_local(v_float), Type::F64);
-        assert_eq!(table.pick_type(v_float), v_float);
+        assert_eq!(table.pick_type(v_float), Type::F64);
         assert_eq!(
             table.default_open_as(v_float, NumberType::Float(FloatType::F32)),
             Type::F32
@@ -14103,8 +14105,13 @@ mod tests {
         let int_a = table.fresh(Kind::Int, at(1));
         let int_b = table.fresh(Kind::Int, at(2));
         let any_a = table.fresh(Kind::Any, at(3));
+        let float_a = table.fresh(Kind::Float, at(4));
+        let float_b = table.fresh(Kind::Float, at(5));
+        let closed_int = table.fresh(Kind::Integer, at(6));
         let r_a = table.open_roots(int_a)[0];
         let r_b = table.open_roots(int_b)[0];
+        let root_float_a = table.open_roots(float_a)[0];
+        let root_float_b = table.open_roots(float_b)[0];
 
         // Nested equal child (`a == b`) matches while sibling open ints default.
         let (norm, used) = table
@@ -14150,6 +14157,54 @@ mod tests {
         );
         assert_eq!(
             table.normalize_open_defaulting(&all, &loops, pair_item(any_a, int_a)),
+            None
+        );
+
+        // `(Infer(float), f64)` and `(f64, Infer(float))` default the float root; `f32`, `i64`,
+        // and `Kind::Integer` vs `f64` reject.
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(float_a, Type::F64))
+            .expect("open float should match f64");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![root_float_a]);
+
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(Type::F64, float_b))
+            .expect("f64 should match open float");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![root_float_b]);
+
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(float_a, Type::F32)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(float_a, Type::I64)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(closed_int, Type::F64)),
+            None
+        );
+        // Directly cover `match_defaulting_type` rejecting an open float against concrete `f32`
+        // and an open closed integer against concrete `f64`.
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(pair_of(Type::F32, float_a), pair_of(float_a, Type::F32)),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    pair_of(Type::F64, closed_int),
+                    pair_of(closed_int, Type::F64)
+                ),
+            ),
             None
         );
 

@@ -1106,12 +1106,35 @@ fn generic_float_conformance_defaulting_should_match_and_reject_mismatched_types
         format!("{decls}fn main() {{\n    print(get(Pair(a: 0.5, b: f64(1.5))))\n}}");
     let open_float_and_int =
         format!("{decls}fn main() {{\n    let n = 1\n    print(get(Pair(a: 0.5, b: n)))\n}}");
+    let held_pair = "interface Tag {\n    type Out\n    fn out(self) -> Self.Out\n}\n\
+        struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        extend<T> Pair<T, T>: Tag {\n    type Out = T\n    fn out(self) -> T { self.a }\n}\n\
+        fn take<P: Tag>(p: P, x: P.Out) -> P.Out { x }\n\
+        fn main() {\n    let a = 0.5\n    let b: f64 = 1.5\n    print(take(Pair(a: a, b: b), 2.5))\n}";
 
     // WHEN checked
     // THEN matching open floats and `f64` default via `Item`, while `Float` vs `Integer` fails
     clean(&two_open_floats);
     clean(&open_and_f64);
     codes(&open_float_and_int, &[(Code::NotConform, (16, 15))]);
+    clean(held_pair);
+}
+
+#[test]
+fn parenthesized_negated_int_and_open_float_conflict_root_should_check() {
+    // GIVEN parenthesized negated integer literals under float targets and an unbound `Kind::Float`
+    // sibling beside a conflicting `None` field
+    let valid_neg =
+        "fn main() {\n    let a: f32 = -(3)\n    let b: f64 = -(3)\n    print(\"{a} {b}\")\n}";
+    let inexact_neg = "fn main() {\n    let a: f32 = -(16777217)\n    print(a)\n}";
+    let conflict = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        fn main() {\n    let mut p = Pair(a: 0.5, b: None)\n    p = Pair(a: 1.5, b: Some(1))\n    p = Pair(a: 2.5, b: Some(\"hi\"))\n    print(p)\n}";
+
+    // WHEN checked
+    // THEN valid negated literals pass, inexact `f32` reports E0104, and conflict reports E0032
+    clean(valid_neg);
+    codes(inexact_neg, &[(Code::NotExactlyF64, (2, 20))]);
+    codes(conflict, &[(Code::Mismatch, (8, 30))]);
 }
 
 #[test]

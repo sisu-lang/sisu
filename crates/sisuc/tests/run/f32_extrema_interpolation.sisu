@@ -15,4 +15,7 @@ fn main() {
     print("{neg_zero:.30}")
     print("{nan:.30}")
     print("{inf:.30}")
+    let xs: [f32] = [1.0, 2.0]
+    let x: f32 = 2.675
+    print("{xs} {x:.2} {x:8.1} {neg_max:.30}")
 }

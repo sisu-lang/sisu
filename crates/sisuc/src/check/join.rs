@@ -319,7 +319,11 @@ impl Checker<'_> {
         // A required type that is a bare variable, as the element of a `[]` beside the join, is no
         // candidate: the members join by themselves, and the context gives the variable their type.
         let required = match expected {
-            Expectation::Required(ty, _) if self.bare_variable(ty) => None,
+            Expectation::Required(ty, _)
+                if self.bare_variable(ty) && !self.optional_open_number(ty) =>
+            {
+                None
+            }
             Expectation::Required(ty, origin) => Some((ty, origin)),
             Expectation::None | Expectation::Poisoned | Expectation::Member => None,
         };

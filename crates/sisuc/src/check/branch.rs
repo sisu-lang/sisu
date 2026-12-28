@@ -352,11 +352,13 @@ impl Checker<'_> {
 
     /// What the branches of a join under `expected` take. A required type that is a bare variable
     /// or holds an open local variable is no type to meet member by member: the branches are
-    /// members, and the join gives the variable their type (see `join_blocks`).
+    /// members, and the join gives the variable their type (see `join_blocks`). An optional
+    /// wrapping an open numeric variable still meets and wraps bare values.
     pub(super) fn branches_expect(&self, expected: Expectation) -> Expectation {
         match expected {
             Expectation::Required(want, _)
-                if self.bare_variable(want) || self.table.holds_local(want) =>
+                if !self.optional_open_number(want)
+                    && (self.bare_variable(want) || self.table.holds_local(want)) =>
             {
                 Expectation::None
             }
@@ -371,6 +373,18 @@ impl Checker<'_> {
             ty = self.table.resolve(inner);
         }
         matches!(ty.kind(), TypeKind::Infer(_))
+    }
+
+    /// Whether `ty` is an optional wrapping an open numeric variable (`Int`, `Integer`, or
+    /// `Float`). Only an open `Any` under an optional opts out of meeting and wrapping.
+    pub(super) fn optional_open_number(&self, ty: Type) -> bool {
+        let mut ty = self.table.resolve(ty);
+        let mut optional = false;
+        while let TypeKind::Optional(inner) = ty.kind() {
+            optional = true;
+            ty = self.table.resolve(inner);
+        }
+        optional && self.table.is_open_var(ty) && !self.table.is_open_any(ty)
     }
 
     /// Whether `ty` is an array spine ending at a bare open local variable with no optional layer.

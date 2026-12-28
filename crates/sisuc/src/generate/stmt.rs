@@ -609,6 +609,9 @@ impl Gen<'_> {
                     .collect();
                 Ty::Int(ints[self.pick(ints.len())])
             }
+            _ if !self.cu.is_empty() && self.cu.choose_index(3) == Ok(0) => {
+                Ty::Float(self.pick_float())
+            }
             _ => Ty::Int(IntType::I64),
         };
         let use_kind = self.pick_open_use(&ty);
