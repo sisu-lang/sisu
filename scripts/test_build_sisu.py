@@ -18,11 +18,15 @@ SCRIPT = Path(__file__).resolve().parents[1] / ".agents/skills/review-sisu/scrip
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith("GIT_") and k not in {"LLVM_SYS_231_PREFIX", "SISU_BUILD_CACHE"}
+    if not k.startswith("GIT_")
+    and k not in {"LLVM_SYS_231_PREFIX", "SISU_BUILD_CACHE", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"}
 }
 # The fake cargo counts runs and records its env.
 # It writes sisu and both archives from the exported source.
 FAKE_CARGO = """#!/usr/bin/env bash
+if [[ -n ${FAKE_CARGO_SLEEP:-} ]]; then
+  sleep "$FAKE_CARGO_SLEEP"
+fi
 printf '%s\t%s\n' "$CARGO_TARGET_DIR" "${LLVM_SYS_231_PREFIX:-}" >>"$COUNT"
 mkdir -p "$CARGO_TARGET_DIR/debug"
 for f in sisu libsisu_runtime_mimalloc.a libsisu_runtime_system.a; do cp version "$CARGO_TARGET_DIR/debug/$f"; done
@@ -59,17 +63,19 @@ class BuildSisu(unittest.TestCase):
     def build(
         self,
         *refs: str,
-        run_dir: Path | None = None,
+        run_dir: Path | str | None = None,
         extra_env: dict[str, str] | None = None,
+        cwd: Path | None = None,
     ) -> list[str]:
         env = dict(self.env, **(extra_env or {}))
-        target_run = run_dir or self.run_dir
+        target_run = run_dir if run_dir is not None else self.run_dir
         return subprocess.run(
             ["bash", str(SCRIPT), str(self.repo), str(target_run), *refs],
             capture_output=True,
             text=True,
             check=True,
             env=env,
+            cwd=cwd,
         ).stdout.split()
 
     def sha(self, ref: str) -> str:
@@ -100,8 +106,10 @@ class BuildSisu(unittest.TestCase):
                 self.assertEqual((Path(path).parent / name).read_text(), f"{version}\n")
 
     def test_a_commit_built_before_should_not_build_again(self) -> None:
-        self.build("HEAD")
-        self.build("HEAD", "HEAD")
+        # Disable the shared cache so this test pins the per-RUN bin skip.
+        no_cache = {"SISU_BUILD_CACHE": "none"}
+        self.build("HEAD", extra_env=no_cache)
+        self.build("HEAD", "HEAD", extra_env=no_cache)
         self.assertEqual(self.runs(), 1)
 
     def test_separate_runs_should_reuse_cached_binaries_and_target_dir(self) -> None:
@@ -137,6 +145,89 @@ class BuildSisu(unittest.TestCase):
         self.assertEqual(Path(self.cargo_calls()[1][0]).resolve(), (r3 / "target").resolve())
         self.assertEqual(Path(self.cargo_calls()[2][0]).resolve(), (r4 / "target").resolve())
 
+    def test_relative_paths_should_build_with_and_without_cache(self) -> None:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        paths_cached = self.build(
+            "HEAD",
+            run_dir="rel-run-1",
+            extra_env={"SISU_BUILD_CACHE": "rel-cache"},
+            cwd=work,
+        )
+        paths_uncached = self.build(
+            "HEAD",
+            run_dir="rel-run-2",
+            extra_env={"SISU_BUILD_CACHE": "none"},
+            cwd=work,
+        )
+        self.assertEqual(self.runs(), 2)
+        self.assertEqual((work / paths_cached[0]).read_text(), "two\n")
+        self.assertEqual((work / paths_uncached[0]).read_text(), "two\n")
+        self.assertTrue((work / "rel-cache/target/debug/sisu").is_file())
+        self.assertTrue((work / "rel-run-2/target/debug/sisu").is_file())
+
+    def test_partial_cache_entry_should_rebuild_and_clean_orphaned_tmp(self) -> None:
+        cache = self.repo / "partial-cache"
+        self.build("HEAD", run_dir=self.repo / "r1", extra_env={"SISU_BUILD_CACHE": str(cache)})
+        entries = list((cache / "bin").iterdir())
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        (entry / "libsisu_runtime_system.a").unlink()
+        orphan = cache / "bin" / ".tmp.orphaned.99999"
+        orphan.mkdir()
+        (orphan / "sisu").write_text("stale\n")
+
+        paths = self.build(
+            "HEAD", run_dir=self.repo / "r2", extra_env={"SISU_BUILD_CACHE": str(cache)}
+        )
+        self.assertEqual(self.runs(), 2)
+        self.assertEqual(Path(paths[0]).read_text(), "two\n")
+        self.assertTrue((entry / "libsisu_runtime_system.a").is_file())
+        self.assertFalse(orphan.exists())
+
+    def test_unwritable_cache_should_fall_back_to_run_dir(self) -> None:
+        blocker = self.repo / "not-a-dir"
+        blocker.write_text("file\n")
+        run_dir = self.repo / "fallback-run"
+        res = subprocess.run(
+            ["bash", str(SCRIPT), str(self.repo), str(run_dir), "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=dict(self.env, SISU_BUILD_CACHE=str(blocker / "cache")),
+        )
+        self.assertEqual(res.stdout.split(), [str(run_dir / "bin" / self.sha("HEAD") / "sisu")])
+        self.assertIn("building with no cache", res.stderr)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(Path(self.cargo_calls()[0][0]).resolve(), (run_dir / "target").resolve())
+
+    def test_concurrent_builds_should_share_lock_and_build_once(self) -> None:
+        cache = self.repo / "lock-cache"
+        run1 = self.repo / "conc1"
+        run2 = self.repo / "conc2"
+        env = dict(self.env, SISU_BUILD_CACHE=str(cache), FAKE_CARGO_SLEEP="0.4")
+        p1 = subprocess.Popen(
+            ["bash", str(SCRIPT), str(self.repo), str(run1), "HEAD"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        p2 = subprocess.Popen(
+            ["bash", str(SCRIPT), str(self.repo), str(run2), "HEAD"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        out1, err1 = p1.communicate()
+        out2, err2 = p2.communicate()
+        self.assertEqual(p1.returncode, 0, err1)
+        self.assertEqual(p2.returncode, 0, err2)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(Path(out1.strip()).read_text(), "two\n")
+        self.assertEqual(Path(out2.strip()).read_text(), "two\n")
+
     def test_different_llvm_prefix_should_not_reuse_cached_binary(self) -> None:
         self.build(
             "HEAD",
@@ -160,12 +251,18 @@ class BuildSisu(unittest.TestCase):
             ["/opt/llvm-a", "/opt/llvm-b"],
         )
 
-    def test_local_llvm_23_should_export_canonical_prefix_to_cargo(self) -> None:
-        llvm_23 = self.repo / ".llvm/23"
-        llvm_23.mkdir()
-        self.build("HEAD")
+    def test_local_llvm_23_should_export_canonical_prefix_and_reuse_symlink(self) -> None:
+        real_llvm = self.repo / "real-llvm-23"
+        real_llvm.mkdir()
+        (self.repo / ".llvm/23").symlink_to(real_llvm)
+        self.build("HEAD", run_dir=self.repo / "r1")
+        self.build(
+            "HEAD",
+            run_dir=self.repo / "r2",
+            extra_env={"LLVM_SYS_231_PREFIX": str(real_llvm.resolve())},
+        )
         self.assertEqual(self.runs(), 1)
-        self.assertEqual(self.cargo_calls()[0][1], str(llvm_23.resolve()))
+        self.assertEqual(self.cargo_calls()[0][1], str(real_llvm.resolve()))
 
     def test_stale_cache_entries_should_be_pruned_and_hits_refreshed(self) -> None:
         cache = self.repo / "prune-cache"
@@ -208,7 +305,8 @@ class BuildSisu(unittest.TestCase):
     def test_the_export_should_be_newer_than_the_commit(self) -> None:
         # git archive dates each file 2001 here, which cargo would take as older than its last build.
         self.build("HEAD")
-        self.assertGreater((self.run_dir / "src" / "version").stat().st_mtime, 978307200 + 86400)
+        cached_src = self.repo / ".scratch/review-build-cache/src/version"
+        self.assertGreater(cached_src.stat().st_mtime, 978307200 + 86400)
 
     def test_worktree_should_fall_back_to_main_llvm_or_env_and_fail_when_missing(self) -> None:
         wt = Path(tempfile.mkdtemp())
@@ -227,7 +325,7 @@ class BuildSisu(unittest.TestCase):
         )
         self.assertFalse((wt / ".llvm").exists())
 
-        # Case 1: worktree without .llvm falls back to the main checkout's .llvm.
+        # Case 1: worktree without .llvm falls back to the main checkout's .llvm and shared cache.
         run1 = wt / "run1"
         res1 = subprocess.run(
             ["bash", str(SCRIPT), str(wt), str(run1), "HEAD"],
@@ -237,8 +335,11 @@ class BuildSisu(unittest.TestCase):
             env=self.env,
         )
         self.assertEqual(res1.returncode, 0, res1.stderr)
-        self.assertTrue((run1 / "src/.llvm").is_symlink())
-        self.assertEqual((run1 / "src/.llvm").resolve(), (self.repo / ".llvm").resolve())
+        cache_src = self.repo / ".scratch/review-build-cache/src"
+        self.assertTrue((cache_src / ".llvm").is_symlink())
+        self.assertEqual((cache_src / ".llvm").resolve(), (self.repo / ".llvm").resolve())
+        self.assertTrue((self.repo / ".scratch/review-build-cache/bin").is_dir())
+        self.assertFalse((wt / ".scratch").exists())
 
         # Case 2: neither checkout has .llvm, LLVM_SYS_231_PREFIX is set -> no dangling symlink.
         shutil.rmtree(self.repo / ".llvm")
@@ -251,8 +352,8 @@ class BuildSisu(unittest.TestCase):
             env=dict(self.env, LLVM_SYS_231_PREFIX="/opt/llvm-23"),
         )
         self.assertEqual(res2.returncode, 0, res2.stderr)
-        self.assertFalse((run2 / "src/.llvm").is_symlink())
-        self.assertFalse((run2 / "src/.llvm").exists())
+        self.assertFalse((cache_src / ".llvm").is_symlink())
+        self.assertFalse((cache_src / ".llvm").exists())
 
         # Case 3: neither checkout has .llvm and LLVM_SYS_231_PREFIX is unset -> fails clearly.
         run3 = wt / "run3"

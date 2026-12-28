@@ -52,7 +52,7 @@ It takes `build_sisu.sh`, `diff_brief.py` and `CODING_STANDARDS.md` from `origin
 
 ### 3. Launch the reviewers
 
-For task diffs, run `review-sisu` only on high-risk tasks or 2-to-3-task checkpoints. High-risk tasks touch checker inference or moves, MIR, drop or RC logic, codegen, ABI, runtime, or shared invariants. Skip task review on low-risk tasks such as mechanical refactors, CLI or build plumbing, docs, or small isolated edits. Also skip task review on the last or sole task of a branch; the final review checks that diff.
+For task diffs, run `review-sisu` only on high-risk tasks or 2-to-3-task checkpoints. High-risk tasks touch checker inference or moves, `mir`, drop or RC logic, codegen, ABI, runtime, or shared invariants. Skip task review on low-risk tasks such as mechanical refactors, CLI or build plumbing, docs, or small isolated edits. Also skip task review on the last or sole task of a branch; the final review checks that diff.
 
 Each review has a primary seat. Round 1 can also have an outside seat.
 

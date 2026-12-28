@@ -73,7 +73,7 @@ The batch runs for hours, and the context gets compacted. Keep its state in `.sc
 2. Order the groups. Two groups that change the same code run one after the other. A group that changes code an open branch changes waits for that branch to merge.
 3. For each group, propose a review flow, with the reason:
    - **Full:** the roles above, and one mutation test for the group, which you run after the last task review (step 7.2). Each large fix round of the final review runs one more (`review-sisu`, `final-diff.md`).
-   - **Light:** `opus-medium` for checkpoints (when any) and for the final review. `make test` and final `make coverage` only; no mutation test.
+   - **Light:** `opus-medium` for high-risk intermediate tasks or checkpoints (when any) and for the final review. `make test` and final `make coverage` only; no mutation test.
 4. For each language decision, write the options and their costs as [language-decisions.md](language-decisions.md) says.
 
 **Stop 1.** Show these in the reply text, in one message:
@@ -85,7 +85,7 @@ The batch runs for hours, and the context gets compacted. Keep its state in `.sc
 
 Then ask with `AskUserQuestion`. One call takes at most four questions. Ask
 one question that approves the table or asks for changes. For the full flow, ask
-one question that chooses the outside seat and its effort for all the reviews of the batch
+one question that chooses the outside seat and its effort for the final reviews of the batch
 (`review-sisu`, step 3). Ask one question
 for each language decision. With more than three decisions, use more than
 one call. Write the answers in the ledger.
@@ -147,7 +147,7 @@ Do this once for each group. On resume, use the worktree in the ledger.
    - **DONE_WITH_CONCERNS:** check each concern. When the executor stopped on a failing test or probe, diagnose it and resume or dispatch again; otherwise commit the work.
 
    Before you commit, stop each executor background job and run `ledger.py apply-patches` as the user's git identity; see [edge-cases.md](edge-cases.md) (Committing executor patches; Script tests).
-5. Run `review-sisu` on `<BASE>..HEAD` only for high-risk intermediate tasks or 2-to-3-task checkpoints (`review-sisu`, step 3). Skip task review on low-risk tasks and on the last or sole task of a group; the final review checks that diff. Skip `make coverage` on individual tasks; run it at a multi-task checkpoint if wanted, and always before the final review in step 7.5. State the Stop 2 scope ruling, covered sibling sites, and paid or deferred `docs/register.md` rows in `RUN/focus.md`.
+5. Run `review-sisu` on `<BASE>..HEAD` only for high-risk intermediate tasks or 2-to-3-task checkpoints (`review-sisu`, step 3). For a checkpoint, set `<BASE>` to the first task's base in the checkpoint. Skip task review on low-risk tasks and on the last or sole task of a group; the final review checks that diff. Skip `make coverage` on individual tasks; run it at a multi-task checkpoint if wanted, and always before the final review in step 7.5. State the Stop 2 scope ruling, covered sibling sites, and paid or deferred `docs/register.md` rows in `RUN/focus.md`.
 6. When a task or checkpoint review accepts findings, write the fix-round brief from [brief.md](brief.md) ("Fix round"). Give it to a `sonnet-high` executor. After committing, run `make test` (and `make form-matrix` after front-end changes). Skip task re-review unless round 1 found a soundness, crash, memory-safety, or design-rewrite defect that later tasks depend on (`Scope`).
 
 ### 7. Finish the group
