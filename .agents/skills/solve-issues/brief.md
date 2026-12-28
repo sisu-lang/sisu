@@ -68,5 +68,5 @@ Start from [the review fix-round template](../review-sisu/fix-brief.md), whose s
 
 1. The group, the task, its round base, and a pointer to the task brief. Its job rules (steps 1–6, including patch saving and no `make coverage`) apply.
 2. Each accepted finding's severity and `Tests` list (cover each changed branch with unit tests so fewer mutants survive).
-3. A surviving mutant whose only effect is extra work that stays linear is not pinned (`accepted: extra work only: <the work>`, `CODING_STANDARDS.md`, Tests).
+3. Add a test only when a surviving mutant changes output, acceptance, or complexity class (`CODING_STANDARDS.md`, Tests). Otherwise note it in one line (equivalent, redundant code, or extra linear work).
 4. When a fix round weakens fix-table assertions, re-run every non-control row at `<BASE>` and confirm each fails.

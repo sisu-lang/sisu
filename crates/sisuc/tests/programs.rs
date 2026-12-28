@@ -4896,6 +4896,265 @@ fn selfhost_valgrind_o2_should_match_emit_tokens_on_the_lexer() {
     selfhost::compare_under_valgrind(&selfhost::builds().o2, Path::new(LEXER_SOURCE));
 }
 
+/// Builds `source` into a temporary executable and runs it, returning its `Output`.
+fn build_and_run(name: &str, source: &str) -> Output {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    fs::write(dir.join(format!("{name}.sisu")), source).expect("writes test source");
+    let exe = compile_to_tmp(dir, name, false, &[]);
+    Command::new(exe).output().expect("runs test executable")
+}
+
+/// GIVEN programs with failing 2-operand comparison assertions whose operands print `"eval"`
+/// WHEN each program builds and runs
+/// THEN each exits 101, prints `"eval"` twice on stdout, and prints the expected lines on stderr
+#[test]
+fn assert_compare_should_print_quoted_values_and_eval_once() {
+    let helper = "\
+fn next(v: i64) -> i64 {
+    print(\"eval\")
+    v
+}
+fn next_s(v: string) -> string {
+    print(\"eval\")
+    v
+}
+fn next_c(v: char) -> char {
+    print(\"eval\")
+    v
+}
+";
+    let rows: &[(&str, &str, &[&str])] = &[
+        (
+            "eq",
+            "assert(next(1) == next(2))",
+            &[
+                "assertion failed: next(1) == next(2)",
+                "  left:  1",
+                "  right: 2",
+            ],
+        ),
+        (
+            "ne",
+            "assert(next(5) != next(5))",
+            &["  left:  5", "  right: 5"],
+        ),
+        (
+            "lt",
+            "assert(next(9) < next(3))",
+            &["  left:  9", "  right: 3"],
+        ),
+        (
+            "le",
+            "assert(next(9) <= next(3))",
+            &["  left:  9", "  right: 3"],
+        ),
+        (
+            "gt",
+            "assert(next(1) > next(4))",
+            &["  left:  1", "  right: 4"],
+        ),
+        (
+            "ge",
+            "assert(next(1) >= next(4))",
+            &["  left:  1", "  right: 4"],
+        ),
+        (
+            "string_quoted",
+            "assert(next_s(\"hi\") == next_s(\"hi \"))",
+            &["  left:  \"hi\"", "  right: \"hi \""],
+        ),
+        (
+            "string_non_ascii",
+            "assert(next_s(\"café\") == next_s(\"café \"))",
+            &[
+                "assertion failed: next_s(\"café\") == next_s(\"café \")",
+                "  left:  \"café\"",
+                "  right: \"café \"",
+            ],
+        ),
+        (
+            "char_quoted",
+            "assert(next_c('a') == next_c('b'))",
+            &["  left:  'a'", "  right: 'b'"],
+        ),
+        (
+            "with_message",
+            "assert(next(1) == next(2), \"must match\")",
+            &[
+                "assertion failed: must match (next(1) == next(2))",
+                "  left:  1",
+                "  right: 2",
+            ],
+        ),
+    ];
+    for &(row, stmt, expected_lines) in rows {
+        let src = format!("{helper}fn main() {{\n    {stmt}\n}}\n");
+        let out = build_and_run(&format!("assert_cmp_{row}"), &src);
+        assert_eq!(out.status.code(), Some(101), "row `{row}` should exit 101");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(stdout, "eval\neval\n", "row `{row}` stdout");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        for line in expected_lines {
+            assert!(
+                stderr.contains(line),
+                "row `{row}` stderr missing {line:?}:\n{stderr}"
+            );
+        }
+    }
+}
+
+/// GIVEN programs comparing structs, generic types, `None` on `any`, multi-line conditions, and
+/// spaced strings
+/// WHEN each program builds and runs
+/// THEN each exits 101 with the expected formatted comparison output on stderr
+#[test]
+fn assert_compare_should_compose_with_structs_generics_none_and_multiline() {
+    let rows: &[(&str, &str, &[&str])] = &[
+        (
+            "struct_dbg",
+            "struct Node: Eq {\n    x: i64\n    fn eq(self, other: Node) -> bool { self.x == other.x }\n}\nfn main() {\n    assert(Node(x: 1) == Node(x: 2))\n}\n",
+            &["  left:  Node(x: 1)", "  right: Node(x: 2)"],
+        ),
+        (
+            "generic_display",
+            "struct Tag: Eq, Display {\n    id: i64\n    fn eq(self, other: Tag) -> bool { self.id == other.id }\n    fn to_string(self) -> string { \"tag#{self.id}\" }\n}\nfn chk<T: Eq>(a: T, b: T) {\n    assert(a == b)\n}\nfn main() {\n    chk(Tag(id: 1), Tag(id: 2))\n}\n",
+            &["  left:  tag#1", "  right: tag#2"],
+        ),
+        (
+            "none_presence",
+            "interface Show {}\nstruct BoxVal: Show {}\nfn main() {\n    let o: (any Show)? = Some(BoxVal())\n    assert(o == None)\n}\n",
+            &["  left:  BoxVal()", "  right: None"],
+        ),
+        (
+            "multiline",
+            "fn main() {\n    assert(1\n        == 2)\n}\n",
+            &["assertion failed: 1 == 2", "  left:  1", "  right: 2"],
+        ),
+        (
+            "string_spaces",
+            "fn main() {\n    assert(\"a\" == \"a    \")\n}\n",
+            &[
+                "assertion failed: \"a\" == \"a    \"",
+                "  left:  \"a\"",
+                "  right: \"a    \"",
+            ],
+        ),
+    ];
+    for &(row, src, expected_lines) in rows {
+        let out = build_and_run(&format!("assert_compose_{row}"), src);
+        assert_eq!(out.status.code(), Some(101), "row `{row}` should exit 101");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        for line in expected_lines {
+            assert!(
+                stderr.contains(line),
+                "row `{row}` stderr missing {line:?}:\n{stderr}"
+            );
+        }
+    }
+}
+
+/// GIVEN programs with failing non-binary or move-only assertions
+/// WHEN each program builds and runs
+/// THEN each exits 101 with plain failure text and no `left:` or `right:` lines
+#[test]
+fn assert_bool_should_print_plain_failure_for_non_binary_conditions() {
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "plain_false",
+            "fn main() {\n    assert(false)\n}\n",
+            "assertion failed: false",
+        ),
+        (
+            "custom_msg",
+            "fn main() {\n    assert(false, \"custom\")\n}\n",
+            "assertion failed: custom",
+        ),
+        (
+            "chain",
+            "fn main() {\n    assert(1 < 5 < 3)\n}\n",
+            "assertion failed: 1 < 5 < 3",
+        ),
+        (
+            "no_copy_none",
+            "struct Handle: NoCopy { id: i64 }\nfn main() {\n    let o: Handle? = Some(Handle(id: 1))\n    assert(o == None)\n}\n",
+            "assertion failed: o == None",
+        ),
+        (
+            "no_copy_eq",
+            "struct Handle: NoCopy, Eq {\n    id: i64\n    fn eq(self, other: Handle) -> bool { self.id == other.id }\n}\nfn main() {\n    let a = Handle(id: 1)\n    let b = Handle(id: 2)\n    assert(a == b)\n}\n",
+            "assertion failed: a == b",
+        ),
+    ];
+    for &(row, src, expected) in rows {
+        let out = build_and_run(&format!("assert_bool_{row}"), src);
+        assert_eq!(out.status.code(), Some(101), "row `{row}` should exit 101");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected),
+            "row `{row}` stderr missing {expected:?}:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("  left:") && !stderr.contains("  right:"),
+            "row `{row}` stderr should not contain left/right:\n{stderr}"
+        );
+    }
+}
+
+/// GIVEN failing assertions calling written consuming `Eq` and `Ord` methods on counted types
+/// WHEN each program builds with `ASan` and runs with `detect_leaks=0`
+/// THEN each exits 101 with the comparison output and zero `AddressSanitizer` reports
+#[cfg(target_os = "linux")]
+#[test]
+fn failing_assert_with_consuming_eq_and_ord_should_pass_asan() {
+    let src = "\
+struct Boxed: Eq, Ord {
+    tag: string
+    fn eq(self, other: Boxed) -> bool {
+        let pair = [self, other]
+        pair[0].tag == pair[1].tag
+    }
+    fn less(self, other: Boxed) -> bool {
+        let pair = [self, other]
+        pair[0].tag < pair[1].tag
+    }
+}
+";
+    for (row, call, left, right) in [
+        (
+            "eq",
+            "assert(a == b)",
+            "  left:  Boxed(tag: \"left\")",
+            "  right: Boxed(tag: \"right\")",
+        ),
+        (
+            "lt",
+            "assert(b < a)",
+            "  left:  Boxed(tag: \"right\")",
+            "  right: Boxed(tag: \"left\")",
+        ),
+    ] {
+        let program = format!(
+            "{src}fn main() {{\n    let a = Boxed(tag: \"left\")\n    let b = Boxed(tag: \"right\")\n    {call}\n}}\n"
+        );
+        let exe = sanitized_exe(&format!("assert_consuming_{row}"), &program, &[]);
+        let out = sanitized_command(exe)
+            .env(
+                "ASAN_OPTIONS",
+                format!("{}:detect_leaks=0", support::ASAN_OPTIONS),
+            )
+            .output()
+            .expect("runs sanitized executable");
+        assert_eq!(out.status.code(), Some(101), "row `{row}` should exit 101");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("AddressSanitizer"),
+            "row `{row}` hit ASan:\n{stderr}"
+        );
+        assert!(stderr.contains(left), "row `{row}` stderr:\n{stderr}");
+        assert!(stderr.contains(right), "row `{row}` stderr:\n{stderr}");
+    }
+}
+
 /// Whether `source` contains a `mut` argument on a field or element (`mut <ident>[.\[]`).
 fn has_mut_place_arg(source: &str) -> bool {
     let bytes = source.as_bytes();

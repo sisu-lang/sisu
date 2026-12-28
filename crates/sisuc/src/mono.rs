@@ -22,10 +22,10 @@ use crate::lang::{self, Cx, Dispatch};
 use crate::payload_limit;
 use crate::source::Span;
 use crate::tir::{
-    Align, AnyLayout, AnyTable, Arm, Block, ChoicePlace, CompareOp, Conformance, Conformances,
-    DynArgMode, Enum, EnumId, Expr, ExprKind, FuncId, Function, InterfaceId, Local, Node,
-    PatternKind, Place, Program, Stmt, Struct, StructId, Type, TypeArgs, TypeKind, head_of,
-    layout_types, propagate_move_only,
+    Align, AnyLayout, AnyTable, Arm, AssertCompareDispatch, AssertCompareOp, AssertKind, Block,
+    ChoicePlace, CompareOp, CompileMode, Conformance, Conformances, DynArgMode, Enum, EnumId, Expr,
+    ExprKind, FuncId, Function, InterfaceId, Local, Node, PatternKind, Place, Program, Stmt,
+    Struct, StructId, Type, TypeArgs, TypeKind, head_of, layout_types, propagate_move_only,
 };
 use crate::types::{Head, SharedMemo, write_args_with, write_method_with, write_type};
 
@@ -68,16 +68,36 @@ type EntryKey = (Type, InterfaceId, TypeArgs);
 /// The checker has accepted the program, but its probe does not follow every associated type
 /// that an instance meets (`probe_associated`): the diagnostics are the E0030 of each choice that
 /// an instance needs itself, or needs more steps than the limit, and then there is no program.
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+#[inline(never)]
+pub(crate) fn instantiate(program: Program) -> Result<Program, Vec<Diagnostic>> {
+    instantiate_with_mode(program, CompileMode::Program)
+}
+
+/// `instantiate`, rooting functions according to `mode`: in `Program` mode, `@test` functions are
+/// omitted; in `Test` and `Verify` modes, only `@test` functions are rooted.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
-pub(crate) fn instantiate(mut program: Program) -> Result<Program, Vec<Diagnostic>> {
+pub(crate) fn instantiate_with_mode(
+    mut program: Program,
+    mode: CompileMode,
+) -> Result<Program, Vec<Diagnostic>> {
     let prelude = program.prelude;
+    let has_test = program.functions[..prelude.funcs]
+        .iter()
+        .any(|f| f.test.is_some());
     let generic = program.functions[..prelude.funcs]
         .iter()
         .any(|f| !f.type_params.is_empty())
         || (program.structs[..prelude.structs].iter()).any(|s| !s.type_params.is_empty())
         || (program.enums[..prelude.enums].iter()).any(|e| !e.type_params.is_empty());
-    if !generic && !program.instantiates && !prelude_method_of_outside_type(&program) {
+    if mode == CompileMode::Program
+        && !has_test
+        && !generic
+        && !program.instantiates
+        && !prelude_method_of_outside_type(&program)
+    {
         #[cfg(test)]
         FAST_PATHS.set(FAST_PATHS.get() + 1);
         program.fast_path = true;
@@ -106,7 +126,7 @@ pub(crate) fn instantiate(mut program: Program) -> Result<Program, Vec<Diagnosti
         }
         return Ok(program);
     }
-    let program = Mono::new(program).run()?;
+    let program = Mono::with_limits_and_mode(program, Limits::DEFAULT, mode).run()?;
     if cfg!(debug_assertions) {
         assert_concrete(&program);
     }
@@ -326,6 +346,8 @@ struct Mono {
 }
 
 impl Mono {
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     fn new(program: Program) -> Mono {
         Mono::with_limits(program, Limits::DEFAULT)
     }
@@ -343,8 +365,14 @@ impl Mono {
         )
     }
 
-    /// `new`, with `run` enforcing `limits`.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     fn with_limits(program: Program, limits: Limits) -> Mono {
+        Mono::with_limits_and_mode(program, limits, CompileMode::Program)
+    }
+
+    /// `new`, with `run` enforcing `limits` and rooting functions according to `mode`.
+    fn with_limits_and_mode(program: Program, limits: Limits, mode: CompileMode) -> Mono {
         // `out` takes the structs, so their checked field types are kept first.
         let input_structs = (program.structs.iter())
             .map(|s| s.fields.iter().map(|f| f.ty).collect())
@@ -406,8 +434,14 @@ impl Mono {
         };
         let user_funcs = program.prelude.funcs;
         for (i, f) in program.functions.into_iter().enumerate() {
+            let root = i < user_funcs
+                && f.type_params.is_empty()
+                && match mode {
+                    CompileMode::Test | CompileMode::Verify => f.test.is_some(),
+                    CompileMode::Program | CompileMode::Check => f.test.is_none(),
+                };
             // A function of the prelude joins the program when a body that is in it calls it.
-            if f.type_params.is_empty() && i < user_funcs {
+            if root {
                 let id = FuncId(mono.functions.len());
                 mono.function_ids.insert((FuncId(i), TypeArgs::NONE), id);
                 mono.first_mut.push(first_mut(&f));
@@ -1696,7 +1730,7 @@ impl Mono {
             match stmt {
                 Stmt::Let { init: e, .. } | Stmt::Expr(e) => self.expr(e, args),
                 Stmt::Assign { place, value, .. }
-                | Stmt::Append { place, value }
+                | Stmt::Append { place, value, .. }
                 | Stmt::Push { place, value, .. }
                 | Stmt::Compound { place, value, .. } => {
                     self.place(place, args);
@@ -1783,9 +1817,14 @@ impl Mono {
                     self.walk(ty, eq);
                 }
             }
-            K::Compare { operands, ops } => {
-                let (operands, ops) = (mem::take(operands), mem::take(ops));
-                e.kind = self.compare(operands, &ops, e.span, args);
+            K::Compare {
+                operands,
+                ops,
+                cover,
+            } => {
+                let (operands, ops, cover) =
+                    (mem::take(operands), mem::take(ops), mem::take(cover));
+                e.kind = self.compare(operands, &ops, &cover, e.span, args);
             }
             K::ToAny(operand) => {
                 // The table of an object or a boxed value reaches the methods that meet the
@@ -1819,6 +1858,51 @@ impl Mono {
                 let ty = self.subst(operand.ty, args);
                 if self.failed() {
                     return;
+                }
+                if prints_by_helper(ty) {
+                    self.walk(ty, self.out.lang.display);
+                }
+            }
+            K::Assert {
+                kind:
+                    AssertKind::Compare {
+                        op,
+                        dispatch,
+                        lhs,
+                        rhs,
+                    },
+                ..
+            } => {
+                let ty = self.subst(lhs.ty, args);
+                if self.failed() {
+                    return;
+                }
+                let none_presence = matches!(lhs.kind, K::None) || matches!(rhs.kind, K::None);
+                if none_presence {
+                    let none_on_left = matches!(lhs.kind, K::None);
+                    let negated = *op == AssertCompareOp::Ne;
+                    *dispatch = AssertCompareDispatch::NonePresence {
+                        negated,
+                        none_on_left,
+                    };
+                } else {
+                    let is_eq = matches!(op, AssertCompareOp::Eq | AssertCompareOp::Ne);
+                    let iface = if is_eq {
+                        self.out.lang.eq
+                    } else {
+                        self.out.lang.ord
+                    };
+                    match self.dispatch(ty, iface) {
+                        Some(Dispatch::Method { func, types }) => {
+                            *dispatch = AssertCompareDispatch::Method { func, types };
+                        }
+                        Some(Dispatch::Generated) | None => {
+                            *dispatch = AssertCompareDispatch::Generated;
+                            if is_eq {
+                                self.walk(ty, self.out.lang.eq);
+                            }
+                        }
+                    }
                 }
                 if prints_by_helper(ty) {
                     self.walk(ty, self.out.lang.display);
@@ -1989,6 +2073,7 @@ impl Mono {
                         K::Compare {
                             operands: vec![lhs, rhs],
                             ops: vec![CompareOp::Lt],
+                            cover: Vec::new(),
                         }
                     };
                     return self.expr(e, args);
@@ -2057,6 +2142,31 @@ impl Mono {
                 ..
             }
             | K::Return(Some(operand)) => self.expr(operand, args),
+            K::Assert { kind, message, .. } => {
+                match kind {
+                    AssertKind::Bool(cond) => self.expr(cond, args),
+                    AssertKind::Compare {
+                        dispatch, lhs, rhs, ..
+                    } => {
+                        if let AssertCompareDispatch::Method { func, types } = dispatch {
+                            let resolved = self.subst_args(*types, args);
+                            if self.failed() {
+                                return;
+                            }
+                            *func = self.function_id(*func, resolved);
+                            *types = TypeArgs::NONE;
+                            if self.failed() {
+                                return;
+                            }
+                        }
+                        self.expr(lhs, args);
+                        self.expr(rhs, args);
+                    }
+                }
+                if let Some(message) = message {
+                    self.expr(message, args);
+                }
+            }
             K::Pop { place, .. } => self.place(place, args),
             K::ArrayFill { value: a, len: b }
             | K::Index { base: a, index: b }
@@ -2078,6 +2188,7 @@ impl Mono {
                 cond: first,
                 then_block,
                 else_block,
+                ..
             }
             | K::IfSome {
                 scrutinee: first,
@@ -2285,6 +2396,7 @@ impl Mono {
         &mut self,
         operands: Vec<Expr>,
         ops: &[CompareOp],
+        cover: &[crate::tir::BranchCover],
         span: Span,
         args: TypeArgs,
     ) -> ExprKind {
@@ -2297,7 +2409,7 @@ impl Mono {
         let mut cx = Cx {
             locals: &mut self.locals,
         };
-        let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span);
+        let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span, cover);
         self.charge_expansion(self.locals.len() - before);
         if self.failed() {
             return kind;
@@ -2462,7 +2574,10 @@ fn static_function_cost(f: &Function) -> usize {
         match node {
             Node::Stmt => {}
             Node::Expr(e) => {
-                if let ExprKind::Str(text) | ExprKind::Dbg { text, .. } = &e.kind {
+                if let ExprKind::Str(text)
+                | ExprKind::Dbg { text, .. }
+                | ExprKind::Assert { text, .. } = &e.kind
+                {
                     cost = cost.saturating_add(text.len() / STR_BYTES_PER_UNIT);
                 } else if let ExprKind::Interpolate { parts, .. } = &e.kind {
                     cost = cost.saturating_add(INTERPOLATE_PART_EXTRA.saturating_mul(parts.len()));
@@ -2519,7 +2634,7 @@ fn assert_concrete(program: &Program) {
                     else_block,
                     ..
                 } => blocks.extend(
-                    [Some(then_block), else_block.as_ref()]
+                    [Some(then_block), else_block.as_deref()]
                         .into_iter()
                         .flatten(),
                 ),
@@ -3231,7 +3346,8 @@ mod tests {
             bind: LocalId(0),
             scrutinee: Box::new(Expr::new(ExprKind::None, Type::optional(Type::I64), span)),
             then_block,
-            else_block: Some(block(Type::I64)),
+            else_block: Some(Box::new(block(Type::I64))),
+            cover: None,
         };
         let arm = Arm {
             pattern: Pattern {
@@ -3243,6 +3359,10 @@ mod tests {
             body: block(param),
             reachable: true,
             made: false,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
         };
         for (case, kind) in [
             (
@@ -3250,7 +3370,8 @@ mod tests {
                 ExprKind::If {
                     cond: cond(),
                     then_block: block(param),
-                    else_block: Some(block(Type::I64)),
+                    else_block: Some(Box::new(block(Type::I64))),
+                    cover: None,
                 },
             ),
             (
@@ -3258,7 +3379,8 @@ mod tests {
                 ExprKind::If {
                     cond: cond(),
                     then_block: block(Type::I64),
-                    else_block: Some(block(param)),
+                    else_block: Some(Box::new(block(param))),
+                    cover: None,
                 },
             ),
             ("if let", if_some(block(param))),
@@ -3268,6 +3390,8 @@ mod tests {
                     scrutinee: Box::new(int()),
                     temp: LocalId(0),
                     arms: vec![arm],
+                    cover: None,
+                    cover_header: None,
                 },
             ),
             (
@@ -3275,6 +3399,7 @@ mod tests {
                 ExprKind::Loop {
                     body: block(param),
                     crossed: false,
+                    cover: None,
                 },
             ),
             ("block", ExprKind::Block(block(param))),
@@ -6278,5 +6403,65 @@ mod tests {
             found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
             [crate::diagnostic::Code::TooManyInstances]
         );
+    }
+
+    #[test]
+    fn program_mode_should_leave_out_test_functions() {
+        let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+        let rows = [
+            (
+                "fast path bypass",
+                "@test\nfn t() { assert(false) }\nfn helper() -> string { \"ok\" }\nfn main() { print(helper()) }\n",
+            ),
+            (
+                "prelude call only in test",
+                "@test\nfn t() { assert((-1).abs() == 1) }\nfn helper() -> string { \"ok\" }\nfn main() { print(helper()) }\n",
+            ),
+        ];
+        for (row, src) in rows {
+            let (program, ds) = crate::check::check_with_mode(
+                &parse_ok(src),
+                &prelude,
+                src,
+                &[],
+                CompileMode::Program,
+            );
+            assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+            let program = program.expect("program should check");
+            let lowered = instantiate_with_mode(program, CompileMode::Program)
+                .unwrap_or_else(|e| panic!("row `{row}`: {e:?}"));
+            assert_eq!(function_names(&lowered), ["helper", "main"], "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn test_and_verify_modes_should_root_at_test_functions() {
+        let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+        let src = "fn id<T>(x: T) -> T { x }\n\
+fn test_helper() -> i64 { id(1) + (-2).abs() }\n\
+fn main_helper() -> string { id(\"only main\") }\n\
+@test\nfn t() { assert(test_helper() == 3) }\n\
+fn main() { print(main_helper()) }\n";
+        for mode in [CompileMode::Test, CompileMode::Verify] {
+            let (program, ds) =
+                crate::check::check_with_mode(&parse_ok(src), &prelude, src, &[], mode);
+            assert!(ds.is_empty(), "mode `{mode:?}`: {ds:?}");
+            let program = program.expect("program should check");
+            let lowered = instantiate_with_mode(program, mode)
+                .unwrap_or_else(|e| panic!("mode `{mode:?}`: {e:?}"));
+            let names = function_names(&lowered);
+            for expected in ["t", "test_helper", "id<i64>", "i64.abs"] {
+                assert!(
+                    names.contains(&expected),
+                    "mode `{mode:?}` missing `{expected}` in {names:?}"
+                );
+            }
+            for omitted in ["main", "main_helper", "id<string>"] {
+                assert!(
+                    !names.contains(&omitted),
+                    "mode `{mode:?}` should omit `{omitted}` in {names:?}"
+                );
+            }
+        }
     }
 }

@@ -31,7 +31,7 @@ fn expect_one_code_no_fix(label: &str, src: &str, code: Code, pos: (usize, usize
 }
 
 #[test]
-fn mixed_bitwise_operators_without_parentheses_should_report_e0192() {
+fn mixed_bitwise_operators_without_parentheses_should_report_e0195() {
     // GIVEN scalar integer bindings and an optional integer binding
     // WHEN `sisu check` reads mixed bitwise, arithmetic, shift, and `??` expressions
     // THEN each reports NeedsParentheses at the outer operator with expected secondary spans
@@ -65,7 +65,7 @@ fn mixed_bitwise_operators_without_parentheses_should_report_e0192() {
 }
 
 #[test]
-fn bitwise_operator_between_two_comparisons_should_report_e0192() {
+fn bitwise_operator_between_two_comparisons_should_report_e0195() {
     // GIVEN integer bindings
     // WHEN `sisu check` reads bitwise operators flanked by comparisons or valid forms
     // THEN bracketed operators report one NeedsParentheses and valid forms check clean
@@ -106,7 +106,7 @@ fn bitwise_operator_between_two_comparisons_should_report_e0192() {
 fn parenthesized_bitwise_and_comparison_boundaries_should_check() {
     // GIVEN integer and bool bindings
     // WHEN expressions wrap mixed subexpressions or comparison operands in parentheses
-    // THEN valid boundaries check clean and unparenthesized mixes inside parens still report E0192
+    // THEN valid boundaries check clean and unparenthesized mixes inside parens still report E0195
     let prefix =
         "fn main() {\n    let a = 1\n    let b = 2\n    let c = 3\n    let t = true\n    let _x = ";
     let valid = [
@@ -313,10 +313,10 @@ fn wrong_bitwise_operand_types_should_report_expected_codes() {
 }
 
 #[test]
-fn known_shift_amounts_out_of_range_should_report_e0193() {
+fn known_shift_amounts_out_of_range_should_report_e0196() {
     // GIVEN known shift amounts across widths, constants, conversions, and chars
     // WHEN `sisu check` checks each shift
-    // THEN out-of-range known amounts report E0193 and overflowed amounts do not double-report
+    // THEN out-of-range known amounts report E0196 and overflowed amounts do not double-report
     let rows: &[(&str, Code, (usize, usize))] = &[
         (
             "fn main() {\n    let x = 1\n    let _ = x << 64\n}\n",
@@ -565,10 +565,10 @@ fn composite_open_shift_operands_should_report_e0159_without_crashing() {
 }
 
 #[test]
-fn parenthesized_roots_should_report_one_e0192_and_catch_rhs_compare_bracket() {
+fn parenthesized_roots_should_report_one_e0195_and_catch_rhs_compare_bracket() {
     // GIVEN parenthesized mixed expressions and `t == 1 < 2 & b == 3`
     // WHEN parsed and checked
-    // THEN each reports exactly one E0192 and never falls through to E0024
+    // THEN each reports exactly one E0195 and never falls through to E0024
     let prefix =
         "fn main() {\n    let a = 1\n    let b = 2\n    let c = 3\n    let t = true\n    let _x = ";
     let cases = [

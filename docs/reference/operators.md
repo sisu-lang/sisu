@@ -49,7 +49,7 @@ This table lists the operators from the highest precedence to the lowest:
 - `a ?? b ?? c` is `a ?? (b ?? c)`.
 - A comparison and an equality do not group from left to right ([Comparison chains](#comparison-chains), [Equality](#equality)).
 - Bitwise operators apply before comparisons, so `x & 1 == 0` is `(x & 1) == 0`.
-- Mixing a bitwise operator with arithmetic, `??`, another bitwise operator, another shift, or two comparisons needs parentheses ([E0192](../diagnostics/E0192.md)).
+- Mixing a bitwise operator with arithmetic, `??`, another bitwise operator, another shift, or two comparisons needs parentheses ([E0195](../diagnostics/E0195.md)).
 
 ```sisu
 fn main() {
@@ -285,12 +285,12 @@ An amount below `0`, or at or above the bit width, is out of range:
 | `i32`, `u32` | 32 | 0 to 31 |
 | `i64`, `u64` | 64 | 0 to 63 |
 
-A known amount out of range is a build error. [E0193](../diagnostics/E0193.md)
+A known amount out of range is a build error. [E0196](../diagnostics/E0196.md)
 
 ```sisu
 fn main() {
     let x = 1
-    print(x << 64)               // error[E0193]
+    print(x << 64)               // error[E0196]
 }
 ```
 
@@ -324,7 +324,7 @@ fn main() {
 
 ### Parentheses
 
-Bitwise operators need parentheses where the grouping could be unclear. [E0192](../diagnostics/E0192.md)
+Bitwise operators need parentheses where the grouping could be unclear. [E0195](../diagnostics/E0195.md)
 
 - Next to `+`, `-`, `*`, `/`, `%` or `??`, in either order: `a + b << 2`, `o ?? a | b`.
 - Next to a different bitwise operator: `a & b | c`, `a << n & m`.
@@ -335,7 +335,7 @@ Bitwise operators need parentheses where the grouping could be unclear. [E0192](
 fn main() {
     let a = 1
     let b = 2
-    print(a + b << 2)            // error[E0192]
+    print(a + b << 2)            // error[E0195]
 }
 ```
 

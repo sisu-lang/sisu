@@ -1393,7 +1393,7 @@ impl Checker<'_> {
             .map(|step| match step {
                 PathStep::Field(index) => Step::Field(*index),
                 PathStep::Index(index) => self.index_step(index),
-                PathStep::Some => Step::Some,
+                PathStep::Some(_) => Step::Some,
             })
             .collect();
         MutPlaceKey { root, steps }
@@ -1523,6 +1523,7 @@ impl Checker<'_> {
                 let test = ExprKind::Compare {
                     operands: vec![(*index).clone(), len],
                     ops: vec![ast::CompareOp::Lt],
+                    cover: Vec::new(),
                 };
                 tir::Expr::new(test, Type::BOOL, at)
             })
@@ -1534,6 +1535,7 @@ impl Checker<'_> {
                 op: tir::BinaryOp::And,
                 lhs: Box::new(test),
                 rhs: Box::new(rest),
+                cover: None,
             };
             guard = tir::Expr::new(both, Type::BOOL, at);
         }
@@ -1581,6 +1583,7 @@ impl Checker<'_> {
         let mut pre_lets = Vec::new();
         let mut lets = Vec::new();
         let mut safe_place: Option<tir::Place> = None;
+        let mut safe_cover: Option<Box<tir::BranchCover>> = None;
         let mut root_parts: FxHashMap<LocalId, Vec<usize>> = FxHashMap::default();
         let mut root_order: Vec<LocalId> = Vec::new();
         let mut root_ok: FxHashMap<LocalId, bool> = FxHashMap::default();
@@ -1643,6 +1646,9 @@ impl Checker<'_> {
                 for index in operands {
                     bound.push(self.hide_index(index, &mut pre_lets, hide_locals));
                 }
+                safe_cover = shape
+                    .first_some_span()
+                    .map(|op| Box::new(super::place::optional_chain_cover(at, span, op)));
                 let place = build(shape.path(bound));
                 let read = local(temp, part_ty, at);
                 safe_place = Some(place);
@@ -1699,6 +1705,7 @@ impl Checker<'_> {
                 place,
                 value: local(temp, part_ty, at),
                 span: at,
+                cover: None,
             };
             back.push(match in_range {
                 None => store,
@@ -1712,6 +1719,7 @@ impl Checker<'_> {
                         cond: Box::new(cond),
                         then_block,
                         else_block: None,
+                        cover: None,
                     };
                     tir::Stmt::Expr(tir::Expr::new(guarded, Type::UNIT, at))
                 }
@@ -1782,6 +1790,7 @@ impl Checker<'_> {
                         ty: Type::UNIT,
                     },
                     plain: None,
+                    cover: safe_cover,
                 })),
             )
         } else {

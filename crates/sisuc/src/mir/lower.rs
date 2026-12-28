@@ -63,7 +63,15 @@ pub(crate) fn lower(program: &tir::Program, modes: &[Vec<bool>]) -> super::Progr
             .iter()
             .enumerate()
             .map(|(id, borrowed)| {
-                function(program, FuncId(id), borrowed, &mut written, Takes::On).0
+                function(
+                    program,
+                    FuncId(id),
+                    borrowed,
+                    &mut written,
+                    false,
+                    Takes::On,
+                )
+                .0
             })
             .collect(),
         main: None,
@@ -78,6 +86,7 @@ pub(super) fn function(
     id: FuncId,
     borrowed: &[bool],
     written: &mut Written,
+    verify: bool,
     takes: Takes,
 ) -> (Function, Vec<bool>, Vec<bool>) {
     let f = &program.functions[id.0];
@@ -86,7 +95,7 @@ pub(super) fn function(
         f.params.len(),
         "a function should have one flag per parameter"
     );
-    Lowering::function(program, f, borrowed, written, takes)
+    Lowering::function(program, f, borrowed, written, verify, takes)
 }
 
 /// What lowering an expression gave: `None` when it cannot fall through, and otherwise the
@@ -152,6 +161,8 @@ struct Lowering<'a> {
     guard: Vec<LocalId>,
     /// Whether each source local is on `guard`, so that a read asks in constant time.
     guarded: Vec<bool>,
+    /// Whether `assert` expressions emit `Statement::RecordAssert`.
+    verify: bool,
     /// The failure targets of the patterns lowered so far (`pattern.rs`).
     targets: Vec<pattern::Lazy>,
 }
@@ -242,6 +253,7 @@ impl<'a> Lowering<'a> {
         f: &'a tir::Function,
         borrowed: &'a [bool],
         written: &'a mut Written,
+        verify: bool,
         takes: Takes,
     ) -> (Function, Vec<bool>, Vec<bool>) {
         let locals = f
@@ -282,9 +294,13 @@ impl<'a> Lowering<'a> {
             owners: FxHashMap::default(),
             guard: Vec::new(),
             guarded: vec![false; f.locals.len()],
+            verify,
             targets: Vec::new(),
         };
         lowering.current = Some(lowering.new_block());
+        if verify && let Some(id) = f.cover_entry {
+            lowering.push(Statement::Cover(id));
+        }
         for (i, param) in f.params.iter().enumerate() {
             assert_eq!(param.0, i, "the checker should number the parameters first");
             if lowering.locals[i].counted {
@@ -313,6 +329,7 @@ impl<'a> Lowering<'a> {
             muts: f.params.iter().map(|p| f.locals[p.0].mutable).collect(),
             move_params: (0..f.params.len()).map(|i| f.is_move_param(i)).collect(),
             ret: f.ret,
+            is_test: f.test.is_some(),
             prelude: f.prelude,
             quiet: false,
             inlining: f.inlining,
@@ -702,11 +719,14 @@ impl<'a> Lowering<'a> {
                 _ => None,
             })
             .unwrap_or(call);
+        let cover = safe.cover.as_deref();
         let (root, steps, temp) = self.written_root(&safe.place, Some(marker))?;
         self.if_present_all(&root, &steps, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release(temp);
             write_none(lowering);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         let step2_mark = self.scope.len();
         for stmt in &safe.lets.stmts {
             if self.stmt(stmt).is_none() {
@@ -1833,27 +1853,40 @@ impl<'a> Lowering<'a> {
             Stmt::Assign {
                 place: place @ (Place::Index { .. } | Place::StructField { .. } | Place::Some(_)),
                 value,
+                cover,
                 ..
-            } => self.element_write(place, value)?,
-            Stmt::Append { place, value } => self.append(place, value)?,
-            Stmt::Push { place, value, span } => self.array_push(place, value, *span)?,
+            } => self.element_write(place, value, cover.as_deref())?,
+            Stmt::Append {
+                place,
+                value,
+                cover,
+            } => self.append(place, value, cover.as_deref())?,
+            Stmt::Push {
+                place,
+                value,
+                span,
+                cover,
+            } => self.array_push(place, value, *span, cover.as_deref())?,
             Stmt::Compound {
                 place,
                 op,
                 value,
                 span,
-            } => self.compound(place, *op, value, *span)?,
+                cover,
+            } => self.compound(place, *op, value, *span, cover.as_deref())?,
             Stmt::LetElse {
                 scrutinee,
                 test,
                 else_block,
-            } => self.let_else(scrutinee, test, else_block)?,
+                cover,
+            } => self.let_else(scrutinee, test, else_block, cover.as_deref())?,
             Stmt::ForArray {
                 item,
                 iterable,
                 body,
                 span,
-            } => self.for_array(*item, iterable, body, *span)?,
+                cover,
+            } => self.for_array(*item, iterable, body, *span, cover.as_deref())?,
             Stmt::Expr(e) => {
                 let value = self.into(e, None)?;
                 self.discard(value);
@@ -2463,6 +2496,14 @@ impl<'a> Lowering<'a> {
                 });
                 return None;
             }
+            ExprKind::Assert {
+                at,
+                text,
+                kind,
+                message,
+            } => {
+                return self.assert_expr(*at, text, kind, message.as_deref());
+            }
             ExprKind::ReadLine => Rvalue::ReadLine,
             ExprKind::ArrayLit(elements) => {
                 Rvalue::ArrayLit(self.placed_operands(&elements.iter().collect::<Vec<_>>())?)
@@ -2553,9 +2594,18 @@ impl<'a> Lowering<'a> {
             ExprKind::Pop { place, span } => {
                 return self.array_pop(place, e.ty, dest, *span).map(Some);
             }
-            ExprKind::Binary { op, lhs, rhs } => match op {
-                tir::BinaryOp::And => return self.short_circuit(true, lhs, rhs, dest),
-                tir::BinaryOp::Or => return self.short_circuit(false, lhs, rhs, dest),
+            ExprKind::Binary {
+                op,
+                lhs,
+                rhs,
+                cover,
+            } => match op {
+                tir::BinaryOp::And => {
+                    return self.short_circuit(true, lhs, rhs, cover.as_deref(), dest);
+                }
+                tir::BinaryOp::Or => {
+                    return self.short_circuit(false, lhs, rhs, cover.as_deref(), dest);
+                }
                 tir::BinaryOp::Add
                 | tir::BinaryOp::AddUnchecked
                 | tir::BinaryOp::Sub
@@ -2598,7 +2648,11 @@ impl<'a> Lowering<'a> {
                 let [lhs, rhs] = self.pair(lhs, rhs)?;
                 Rvalue::Concat { lhs, rhs }
             }
-            ExprKind::Compare { operands, ops } => return self.compare(operands, ops, dest),
+            ExprKind::Compare {
+                operands,
+                ops,
+                cover,
+            } => return self.compare(operands, ops, cover, dest),
             ExprKind::Equal { negated, lhs, rhs } => {
                 let negated = *negated;
                 // `x == None` tests presence and calls nothing.
@@ -2622,13 +2676,15 @@ impl<'a> Lowering<'a> {
                 cond,
                 then_block,
                 else_block,
+                cover,
             } => {
                 let cond = self.operand(cond)?;
                 return self.branches(
                     |then, else_| Terminator::Branch { cond, then, else_ },
                     None,
                     then_block,
-                    else_block.as_ref(),
+                    else_block.as_deref(),
+                    cover.as_deref(),
                     e.ty,
                     dest,
                 );
@@ -2638,13 +2694,15 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 then_block,
                 else_block,
+                cover,
                 ..
             } => {
                 return self.if_some(
                     *bind,
                     scrutinee,
                     then_block,
-                    else_block.as_ref(),
+                    else_block.as_deref(),
+                    cover.as_deref(),
                     e.ty,
                     dest,
                 );
@@ -2653,7 +2711,9 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 temp,
                 arms,
-            } => return self.match_expr(scrutinee, *temp, arms, e.ty, dest),
+                cover,
+                ..
+            } => return self.match_expr(scrutinee, *temp, arms, cover.as_deref(), e.ty, dest),
             ExprKind::Loop { body, .. } => return self.loop_expr(body, e.ty, dest),
             ExprKind::Break { depth, value } => {
                 let at = self.jump_target(*depth);
@@ -2736,6 +2796,15 @@ impl<'a> Lowering<'a> {
         Some(dest)
     }
 
+    /// Emits `Statement::Cover(id)` only in `Verify` mode when an ID was assigned.
+    fn cover(&mut self, id: Option<u32>) {
+        if self.verify
+            && let Some(id) = id
+        {
+            self.push(Statement::Cover(id));
+        }
+    }
+
     /// `lhs && rhs` (`and`) or `lhs || rhs`: `rhs` runs only when `lhs` does not decide the
     /// result. Both go to a fresh `bool` temporary, which no operand mentions.
     fn short_circuit(
@@ -2743,22 +2812,35 @@ impl<'a> Lowering<'a> {
         and: bool,
         lhs: &Expr,
         rhs: &Expr,
+        cover: Option<&tir::BranchCover>,
         dest: Option<LocalId>,
     ) -> Lowered {
         let result = self.temp(Type::BOOL);
         self.into(lhs, Some(result))?;
         let (rhs_block, join) = (self.new_block(), self.new_block());
-        let (then, else_) = if and {
-            (rhs_block, join)
+        let sc_id = if self.verify {
+            cover.and_then(|c| c.else_id)
         } else {
-            (join, rhs_block)
+            None
+        };
+        let sc_block = sc_id.map_or(join, |_| self.new_block());
+        let (then, else_) = if and {
+            (rhs_block, sc_block)
+        } else {
+            (sc_block, rhs_block)
         };
         self.terminate(Terminator::Branch {
             cond: Operand::Read(whole(result)),
             then,
             else_,
         });
+        if let Some(id) = sc_id {
+            self.current = Some(sc_block);
+            self.push(Statement::Cover(id));
+            self.goto(join);
+        }
         self.current = Some(rhs_block);
+        self.cover(cover.and_then(|c| c.then_id));
         if self.into(rhs, Some(result)).is_some() {
             self.goto(join);
         }
@@ -2773,9 +2855,179 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// A comparison chain `a < b <= c`: each step goes to one `bool` temporary, and a step
-    /// that fails skips the rest. Two strings compare as borrowed operands.
-    fn compare(&mut self, operands: &[Expr], ops: &[CompareOp], dest: Option<LocalId>) -> Lowered {
+    /// Lowers `assert(cond)` or `assert(cond, message)` with a cold failure block and lazy
+    /// message evaluation.
+    fn assert_expr(
+        &mut self,
+        at: Span,
+        text: &Arc<str>,
+        kind: &tir::AssertKind,
+        message: Option<&Expr>,
+    ) -> Lowered {
+        let mark = self.scope.len();
+        let (cond, sides) = match kind {
+            tir::AssertKind::Bool(cond_expr) => {
+                let cond = self.operand(cond_expr)?;
+                (cond, None)
+            }
+            tir::AssertKind::Compare {
+                op,
+                dispatch,
+                lhs,
+                rhs,
+            } => {
+                let l = self
+                    .into(lhs, None)?
+                    .unwrap_or_else(|| self.unit_temp(lhs.ty));
+                if self.locals[l.0].counted {
+                    self.scope.push((l, false));
+                }
+                let Some(r_opt) = self.into(rhs, None) else {
+                    self.scope.truncate(mark);
+                    return None;
+                };
+                let r = r_opt.unwrap_or_else(|| self.unit_temp(rhs.ty));
+                if self.locals[r.0].counted {
+                    self.scope.push((r, false));
+                }
+                let cond_local = self.eval_assert_compare(*op, *dispatch, lhs.ty, l, r, at);
+                (
+                    Operand::Read(whole(cond_local)),
+                    Some((Operand::Read(whole(l)), Operand::Read(whole(r)))),
+                )
+            }
+        };
+        let ok_bb = self.new_block();
+        let fail_bb = self.new_block();
+        if self.verify {
+            self.push(Statement::RecordAssert);
+        }
+        self.terminate(Terminator::Branch {
+            cond,
+            then: ok_bb,
+            else_: fail_bb,
+        });
+        self.current = Some(fail_bb);
+        let msg = match message {
+            Some(msg) => self.operand(msg).map(Some),
+            None => Some(None),
+        };
+        if let Some(msg) = msg {
+            self.terminate(Terminator::AssertPanic {
+                at,
+                text: Arc::clone(text),
+                message: msg,
+                sides,
+            });
+        }
+        self.current = Some(ok_bb);
+        self.release_scope(mark);
+        self.scope.truncate(mark);
+        Some(None)
+    }
+
+    /// Evaluates a 2-operand comparison inside `assert` from already-bound temporaries `l` and
+    /// `r`, leaving both owned for the cold failure block and hot-path drop.
+    fn eval_assert_compare(
+        &mut self,
+        op: tir::AssertCompareOp,
+        dispatch: tir::AssertCompareDispatch,
+        ty: Type,
+        l: LocalId,
+        r: LocalId,
+        at: Span,
+    ) -> LocalId {
+        let cond = self.temp(Type::BOOL);
+        match dispatch {
+            tir::AssertCompareDispatch::NonePresence {
+                negated,
+                none_on_left,
+            } => {
+                self.push(Statement::Assign {
+                    dest: Some(cond),
+                    value: Rvalue::Equal {
+                        negated,
+                        lhs: Operand::Read(whole(l)),
+                        rhs: Operand::Read(whole(r)),
+                        calls: false,
+                        none: Some(if none_on_left { Side::Lhs } else { Side::Rhs }),
+                    },
+                });
+            }
+            tir::AssertCompareDispatch::Generated => {
+                let value = match op {
+                    tir::AssertCompareOp::Eq | tir::AssertCompareOp::Ne => Rvalue::Equal {
+                        negated: op == tir::AssertCompareOp::Ne,
+                        lhs: Operand::Read(whole(l)),
+                        rhs: Operand::Read(whole(r)),
+                        calls: self.calls_eq(ty),
+                        none: None,
+                    },
+                    tir::AssertCompareOp::Lt
+                    | tir::AssertCompareOp::Le
+                    | tir::AssertCompareOp::Gt
+                    | tir::AssertCompareOp::Ge => Rvalue::Compare {
+                        op: match op {
+                            tir::AssertCompareOp::Lt => CompareOp::Lt,
+                            tir::AssertCompareOp::Le => CompareOp::Le,
+                            tir::AssertCompareOp::Gt => CompareOp::Gt,
+                            tir::AssertCompareOp::Ge => CompareOp::Ge,
+                            tir::AssertCompareOp::Eq | tir::AssertCompareOp::Ne => {
+                                unreachable!("equality ops should take the arm above")
+                            }
+                        },
+                        lhs: Operand::Read(whole(l)),
+                        rhs: Operand::Read(whole(r)),
+                    },
+                };
+                self.push(Statement::Assign {
+                    dest: Some(cond),
+                    value,
+                });
+            }
+            tir::AssertCompareDispatch::Method { func, .. } => {
+                let (first, second, negate) = match op {
+                    tir::AssertCompareOp::Eq | tir::AssertCompareOp::Lt => (l, r, false),
+                    tir::AssertCompareOp::Ne | tir::AssertCompareOp::Ge => (l, r, true),
+                    tir::AssertCompareOp::Gt => (r, l, false),
+                    tir::AssertCompareOp::Le => (r, l, true),
+                };
+                let args = vec![self.read(first), self.read(second)];
+                let call_dest = if negate { self.temp(Type::BOOL) } else { cond };
+                self.push(Statement::Assign {
+                    dest: Some(call_dest),
+                    value: Rvalue::Call {
+                        func,
+                        args,
+                        span: at,
+                        quiet: false,
+                        borrowed: vec![false; 2],
+                    },
+                });
+                if negate {
+                    self.push(Statement::Assign {
+                        dest: Some(cond),
+                        value: Rvalue::Unary {
+                            op: tir::UnaryOp::Not,
+                            operand: Operand::Read(whole(call_dest)),
+                            span: at,
+                        },
+                    });
+                }
+            }
+        }
+        cond
+    }
+
+    /// Lowers a comparison chain left to right; a link that fails skips the rest. Two strings
+    /// compare as borrowed operands.
+    fn compare(
+        &mut self,
+        operands: &[Expr],
+        ops: &[CompareOp],
+        cover: &[tir::BranchCover],
+        dest: Option<LocalId>,
+    ) -> Lowered {
         if operands[0].ty == Type::STRING {
             let ([lhs, rhs], [op]) = (operands, ops) else {
                 panic!("the checker should split a comparison chain of strings into pairs")
@@ -2806,12 +3058,25 @@ impl<'a> Lowering<'a> {
             if i + 1 < ops.len() {
                 let next = self.new_block();
                 let end = *join.get_or_insert_with(|| self.new_block());
+                let step_cover = cover.get(i);
+                let sc_id = if self.verify {
+                    step_cover.and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let sc_block = sc_id.map_or(end, |_| self.new_block());
                 self.terminate(Terminator::Branch {
                     cond: Operand::Read(whole(result)),
                     then: next,
-                    else_: end,
+                    else_: sc_block,
                 });
+                if let Some(id) = sc_id {
+                    self.current = Some(sc_block);
+                    self.push(Statement::Cover(id));
+                    self.goto(end);
+                }
                 self.current = Some(next);
+                self.cover(step_cover.and_then(|c| c.then_id));
             }
             lhs = rhs;
         }
@@ -2826,56 +3091,93 @@ impl<'a> Lowering<'a> {
     /// when an edge reaches it. Each `else` block that holds only an `if` iterates here, so every
     /// branch shares one `join` block and one `dest`. An `else` block with statements or an
     /// `else if let` stays on `self.arm` so its own scope and borrowed-optional `End` guard stay
-    /// intact. Without a final `else`, the false edge jumps straight to `join`. When `bind` is
-    /// present, it binds the unwrapped payload at the start of the `then` block; its third flag
-    /// marks a borrowed optional, which borrows the payload through the `then` block.
+    /// intact. Without a final `else`, the false edge jumps straight to `join` (or through a
+    /// coverage block in `Verify` mode). When `bind` is present, it binds the unwrapped payload at
+    /// the start of the `then` block; its third flag marks a borrowed optional, which borrows the
+    /// payload through the `then` block.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "adds optional coverage metadata beside existing branch lowering inputs"
+    )]
     fn branches(
         &mut self,
         term: impl FnOnce(BlockId, BlockId) -> Terminator,
         bind: Option<(LocalId, LocalId, bool)>,
         then_block: &Block,
         else_block: Option<&Block>,
+        cover: Option<&tir::BranchCover>,
         ty: Type,
         dest: Option<LocalId>,
     ) -> Lowered {
         let dest = valued(ty).then(|| dest.unwrap_or_else(|| self.temp(ty)));
         let (then, else_) = (self.new_block(), self.new_block());
         self.terminate(term(then, else_));
+        let mut join = if else_block.is_none() {
+            if self.verify
+                && let Some(else_id) = cover.and_then(|c| c.else_id)
+            {
+                let shared = self.new_block();
+                self.current = Some(else_);
+                self.push(Statement::Cover(else_id));
+                self.goto(shared);
+                Some(shared)
+            } else {
+                Some(else_)
+            }
+        } else {
+            None
+        };
         self.current = Some(then);
+        self.cover(cover.and_then(|c| c.then_id));
         let mark = self.scope.len();
         if let Some((bind, optional, borrowed)) = bind {
             self.bind_payload(bind, optional, borrowed);
         }
-        let mut join = else_block.is_none().then_some(else_);
         self.arm(mark, then_block, dest, &mut join);
         if let Some((bind, _, true)) = bind {
             self.guarded[bind.0] = false;
         }
         let mut next_else = else_block;
         let mut current_else = else_;
+        let mut current_cover = cover;
         while let Some(block) = next_else {
             self.current = Some(current_else);
+            self.cover(current_cover.and_then(|c| c.else_id));
             if block.stmts.is_empty()
                 && let Some(expr) = &block.value
                 && let ExprKind::If {
                     cond,
                     then_block,
                     else_block,
+                    cover: inner_cover,
                 } = &expr.kind
             {
                 let Some(cond) = self.operand(cond) else {
                     break;
                 };
                 let then = self.new_block();
-                let else_ = match else_block {
-                    Some(_) => self.new_block(),
-                    None => *join.get_or_insert_with(|| self.new_block()),
+                let inner_else_id = if self.verify && else_block.is_none() {
+                    inner_cover.as_deref().and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let else_ = match (else_block, inner_else_id) {
+                    (Some(_), _) | (None, Some(_)) => self.new_block(),
+                    (None, None) => *join.get_or_insert_with(|| self.new_block()),
                 };
                 self.terminate(Terminator::Branch { cond, then, else_ });
                 self.current = Some(then);
+                self.cover(inner_cover.as_deref().and_then(|c| c.then_id));
                 self.arm(self.scope.len(), then_block, dest, &mut join);
-                next_else = else_block.as_ref();
+                if let Some(id) = inner_else_id {
+                    self.current = Some(else_);
+                    self.push(Statement::Cover(id));
+                    let shared = *join.get_or_insert_with(|| self.new_block());
+                    self.goto(shared);
+                }
+                next_else = else_block.as_deref();
                 current_else = else_;
+                current_cover = inner_cover.as_deref();
                 continue;
             }
             self.arm(self.scope.len(), block, dest, &mut join);
@@ -2929,6 +3231,7 @@ impl<'a> Lowering<'a> {
         iterable: &Expr,
         body: &Block,
         span: Span,
+        cover: Option<&tir::LoopCover>,
     ) -> Option<()> {
         let is_move_only_place = self.is_move_only(iterable.ty) && is_place_expr(iterable);
         let pinned_iterable = if is_move_only_place {
@@ -3016,11 +3319,30 @@ impl<'a> Lowering<'a> {
         });
         let then_block = self.new_block();
         let exit_block = self.new_block();
-        self.terminate(Terminator::Branch {
-            cond: Operand::Read(whole(cond)),
-            then: then_block,
-            else_: exit_block,
-        });
+        let exit_id = if self.verify {
+            cover.and_then(|c| c.exit_id)
+        } else {
+            None
+        };
+        let else_target = if let Some(id) = exit_id {
+            let exhausted = self.new_block();
+            self.terminate(Terminator::Branch {
+                cond: Operand::Read(whole(cond)),
+                then: then_block,
+                else_: exhausted,
+            });
+            self.current = Some(exhausted);
+            self.push(Statement::Cover(id));
+            self.goto(exit_block);
+            Some(exhausted)
+        } else {
+            self.terminate(Terminator::Branch {
+                cond: Operand::Read(whole(cond)),
+                then: then_block,
+                else_: exit_block,
+            });
+            None
+        };
         self.frames.push(Frame {
             header,
             exit: Some(exit_block),
@@ -3029,6 +3351,7 @@ impl<'a> Lowering<'a> {
             dest: None,
         });
         self.current = Some(then_block);
+        self.cover(cover.and_then(|c| c.body_id));
         let item_mark = self.scope.len();
         let item_ty = self.locals[item.0].ty;
         let item_move_only = self.is_move_only(item_ty);
@@ -3110,7 +3433,9 @@ impl<'a> Lowering<'a> {
             .collect();
         self.loops[loop_index].blocks = (header.0..self.blocks.len())
             .map(BlockId)
-            .filter(|block| Some(*block) != exit && !outer_exits.contains(block))
+            .filter(|block| {
+                Some(*block) != exit && Some(*block) != else_target && !outer_exits.contains(block)
+            })
             .collect();
         self.current = exit;
         if array_temp.is_some() {
@@ -3334,7 +3659,12 @@ impl<'a> Lowering<'a> {
     /// `p[i]... = value` or `p.f... = value`: a field root's base, the indexes, the value, then
     /// the write-path `walk` (`check` and `make_unique`), then the store, then the release of the
     /// base. When the place holds a `Some`, tests each `Some` before and after `value`.
-    fn element_write(&mut self, place: &Place, value: &Expr) -> Option<()> {
+    fn element_write(
+        &mut self,
+        place: &Place,
+        value: &Expr,
+        cover: Option<&tir::BranchCover>,
+    ) -> Option<()> {
         let (root, steps, temp) = self.written_root(place, Some(value))?;
         let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
         if !has_some {
@@ -3346,9 +3676,11 @@ impl<'a> Lowering<'a> {
         }
         let join = self.new_block();
         self.if_present_all(&root, &steps, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release(temp);
             lowering.goto(join);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         let value_op = self.placed(value)?;
         let place = self.rewalk_optional_place(&root, &steps, |lowering| {
             lowering.discard_operand(&value_op);
@@ -3364,7 +3696,13 @@ impl<'a> Lowering<'a> {
 
     /// `p.push(value)`, in the order of an element write. When the place holds one or more `Some`
     /// steps, tests each before `value` and again after `value`.
-    fn array_push(&mut self, place: &Place, value: &Expr, at: Span) -> Option<()> {
+    fn array_push(
+        &mut self,
+        place: &Place,
+        value: &Expr,
+        at: Span,
+        cover: Option<&tir::BranchCover>,
+    ) -> Option<()> {
         let (root, steps, temp) = self.written_root(place, Some(value))?;
         let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
         if !has_some {
@@ -3378,9 +3716,11 @@ impl<'a> Lowering<'a> {
         // value runs. A push of an array that is not optional runs the value first.
         let join = self.new_block();
         self.if_present_all(&root, &steps, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release(temp);
             lowering.goto(join);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         // The checker rejects a value that never finishes (E0043), so the join stays reachable.
         let value = self.placed(value)?;
         let place = self.rewalk_optional_place(&root, &steps, |lowering| {
@@ -3671,7 +4011,12 @@ impl<'a> Lowering<'a> {
     /// `p += value` on a string field or element. Copies `p`, evaluates `value`, walks `p`,
     /// releases `p`'s own reference, concatenates, stores, and releases a field root's base.
     /// When `place` holds a `Some`, tests each `Some` before reading `p` and after `value`.
-    fn append(&mut self, place: &Place, value: &Expr) -> Option<()> {
+    fn append(
+        &mut self,
+        place: &Place,
+        value: &Expr,
+        cover: Option<&tir::BranchCover>,
+    ) -> Option<()> {
         let (root, steps, temp) = self.written_root(place, Some(value))?;
         let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
         if !has_some {
@@ -3696,9 +4041,11 @@ impl<'a> Lowering<'a> {
         }
         let join = self.new_block();
         self.if_present_all(&root, &steps, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release(temp);
             lowering.goto(join);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         let read = Self::indexed(&root, &steps);
         let old_text = self
             .assign(Type::STRING, None, Rvalue::Copy(read))
@@ -3740,13 +4087,16 @@ impl<'a> Lowering<'a> {
         op: tir::BinaryOp,
         value: &Expr,
         span: Span,
+        cover: Option<&tir::BranchCover>,
     ) -> Option<()> {
         let (root, steps, temp) = self.written_root(place, Some(value))?;
         let join = self.new_block();
         self.if_present_all(&root, &steps, |lowering| {
+            lowering.cover(cover.and_then(|c| c.else_id));
             lowering.release(temp);
             lowering.goto(join);
         });
+        self.cover(cover.and_then(|c| c.then_id));
         let read = Self::indexed(&root, &steps);
         let elem_ty = read
             .projections
@@ -3826,23 +4176,31 @@ fn reset_block_let_scopes(locals: &mut [Local], block: &Block, scope: BlockId) {
                 place: _,
                 value,
                 span: _,
+                cover: _,
             }
-            | Stmt::Append { place: _, value }
+            | Stmt::Append {
+                place: _,
+                value,
+                cover: _,
+            }
             | Stmt::Push {
                 place: _,
                 value,
                 span: _,
+                cover: _,
             }
             | Stmt::Compound {
                 place: _,
                 op: _,
                 value,
                 span: _,
+                cover: _,
             } => reset_expr_let_scopes(locals, value, scope),
             Stmt::LetElse {
                 scrutinee,
                 test: _,
                 else_block,
+                cover: _,
             } => {
                 reset_expr_let_scopes(locals, scrutinee, scope);
                 reset_block_let_scopes(locals, else_block, scope);
@@ -3852,6 +4210,7 @@ fn reset_block_let_scopes(locals: &mut [Local], block: &Block, scope: BlockId) {
                 iterable,
                 body,
                 span: _,
+                cover: _,
             } => {
                 locals[item.0].scope = scope;
                 reset_expr_let_scopes(locals, iterable, scope);
@@ -3871,6 +4230,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
             cond,
             then_block,
             else_block,
+            ..
         } => {
             reset_expr_let_scopes(locals, cond, scope);
             reset_block_let_scopes(locals, then_block, scope);
@@ -3903,6 +4263,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Print { .. }
         | ExprKind::Dbg { .. }
         | ExprKind::Panic(_)
+        | ExprKind::Assert { .. }
         | ExprKind::ReadLine
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
@@ -3959,6 +4320,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Print { .. }
         | ExprKind::Dbg { .. }
         | ExprKind::Panic(_)
+        | ExprKind::Assert { .. }
         | ExprKind::ReadLine
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
@@ -4191,6 +4553,18 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             ..
         }
         | ExprKind::Return(Some(operand)) => mentions(operand, found),
+        ExprKind::Assert { kind, message, .. } => {
+            match kind {
+                tir::AssertKind::Bool(cond) => mentions(cond, found),
+                tir::AssertKind::Compare { lhs, rhs, .. } => {
+                    mentions(lhs, found);
+                    mentions(rhs, found);
+                }
+            }
+            if let Some(message) = message {
+                mentions(message, found);
+            }
+        }
         ExprKind::Pop { place, .. } => place_mentions(place, found),
         ExprKind::Binary { lhs, rhs, .. }
         | ExprKind::Concat { lhs, rhs }
@@ -4210,6 +4584,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             cond: scrutinee,
             then_block,
             else_block,
+            ..
         }
         | ExprKind::IfSome {
             scrutinee,
@@ -4265,7 +4640,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
                             mentions(init, found);
                         }
                         Stmt::Assign { place, value, .. }
-                        | Stmt::Append { place, value }
+                        | Stmt::Append { place, value, .. }
                         | Stmt::Push { place, value, .. }
                         | Stmt::Compound { place, value, .. } => {
                             place_mentions(place, found);
@@ -4341,7 +4716,7 @@ fn block_mentions(block: &Block, found: &mut Mentions) {
                 mentions(init, found);
             }
             Stmt::Assign { place, value, .. }
-            | Stmt::Append { place, value }
+            | Stmt::Append { place, value, .. }
             | Stmt::Push { place, value, .. }
             | Stmt::Compound { place, value, .. } => {
                 place_mentions(place, found);

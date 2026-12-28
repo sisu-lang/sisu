@@ -27,6 +27,67 @@ pub(crate) struct StructId(pub(crate) usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct EnumId(pub(crate) usize);
 
+/// How the compiler runs on a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompileMode {
+    Check,
+    Program,
+    Test,
+    Verify,
+}
+
+/// Which source construct produced a [`BranchCover`] or [`LoopCover`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CoverOrigin {
+    If,
+    LetElse,
+    LogicalAnd,
+    LogicalOr,
+    Coalesce,
+    OptionalChain,
+    CompareChain,
+}
+
+/// Coverage metadata and assigned bitmap IDs for a two-outcome construct.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BranchCover {
+    pub(crate) origin: CoverOrigin,
+    /// Anchor span for the positive/first outcome.
+    pub(crate) then_span: Span,
+    /// Body span for the positive/first outcome, when present.
+    pub(crate) then_body: Option<Span>,
+    /// Anchor span for the negative/second outcome.
+    pub(crate) else_span: Span,
+    /// Body span for the negative/second outcome (`None` when omitted, such as implicit `else`).
+    pub(crate) else_body: Option<Span>,
+    /// Deciding header span used for diff overlap.
+    pub(crate) header_span: Option<Span>,
+    pub(crate) then_id: Option<u32>,
+    pub(crate) else_id: Option<u32>,
+}
+
+/// Coverage metadata and assigned bitmap IDs for a loop header (`while`, `while let`, `for`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LoopCover {
+    /// Anchor span (`while` or `for` keyword).
+    pub(crate) span: Span,
+    /// Loop header span.
+    pub(crate) header_span: Span,
+    /// Loop body block span.
+    pub(crate) body_span: Span,
+    pub(crate) body_id: Option<u32>,
+    pub(crate) exit_id: Option<u32>,
+}
+
+/// What a valid `@test` attribute carries on a function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestAttr {
+    pub(crate) attr: Span,
+    pub(crate) timeout_secs: Option<u32>,
+    pub(crate) panic: Option<Box<str>>,
+    pub(crate) skip: Option<Box<str>>,
+}
+
 /// How an attribute asks codegen to inline a function or method.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Inlining {
@@ -495,6 +556,10 @@ pub(crate) struct Function {
     /// as two hidden parameters, so its run-time panics name the caller's line.
     pub(crate) prelude: bool,
     pub(crate) inlining: Inlining,
+    pub(crate) test: Option<TestAttr>,
+    pub(crate) cover_entry: Option<u32>,
+    pub(crate) cover_header: Option<Span>,
+    pub(crate) cover_body: Option<Span>,
     pub(crate) params: Vec<LocalId>,
     pub(crate) ret: Type,
     pub(crate) locals: Vec<Local>,
@@ -540,15 +605,18 @@ pub(crate) enum Stmt {
         place: Place,
         value: Expr,
         span: Span,
+        cover: Option<Box<BranchCover>>,
     },
     Append {
         place: Place,
         value: Expr,
+        cover: Option<Box<BranchCover>>,
     },
     Push {
         place: Place,
         value: Expr,
         span: Span,
+        cover: Option<Box<BranchCover>>,
     },
     /// `place op= value` where `place` contains a `Some` step: reads the old value after the
     /// first `?.` test, evaluates `value`, re-tests each `?.`, and runs `op` only when present.
@@ -557,6 +625,7 @@ pub(crate) enum Stmt {
         op: BinaryOp,
         value: Expr,
         span: Span,
+        cover: Option<Box<BranchCover>>,
     },
     /// `let pattern = scrutinee else { else_block }`: when `test` fails, `else_block` runs, and it
     /// does not finish. When it passes, the locals that `test` binds are in scope to the end of
@@ -565,6 +634,7 @@ pub(crate) enum Stmt {
         scrutinee: Expr,
         test: LetElseTest,
         else_block: Block,
+        cover: Option<Box<BranchCover>>,
     },
     /// `for item in iterable { body }` over an array, preserved so `check::moves` and MIR see the
     /// iterable place directly.
@@ -573,6 +643,7 @@ pub(crate) enum Stmt {
         iterable: Expr,
         body: Block,
         span: Span,
+        cover: Option<Box<LoopCover>>,
     },
     Expr(Expr),
 }
@@ -782,6 +853,50 @@ impl fmt::Display for Format {
     }
 }
 
+/// A comparison operator in a 2-operand `assert` condition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssertCompareOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl AssertCompareOp {
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            AssertCompareOp::Eq => "==",
+            AssertCompareOp::Ne => "!=",
+            AssertCompareOp::Lt => "<",
+            AssertCompareOp::Le => "<=",
+            AssertCompareOp::Gt => ">",
+            AssertCompareOp::Ge => ">=",
+        }
+    }
+}
+
+/// How a 2-operand comparison inside `assert` is dispatched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssertCompareDispatch {
+    Generated,
+    NonePresence { negated: bool, none_on_left: bool },
+    Method { func: FuncId, types: TypeArgs },
+}
+
+/// The condition inside `ExprKind::Assert`.
+#[derive(Clone, Debug)]
+pub(crate) enum AssertKind {
+    Bool(Box<Expr>),
+    Compare {
+        op: AssertCompareOp,
+        dispatch: AssertCompareDispatch,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+}
+
 /// How `DynCall` passes each argument through an `any` table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DynArgMode {
@@ -876,6 +991,14 @@ pub(crate) enum ExprKind {
     },
     /// `panic(message)`, of type `never`; its span starts where the panic reports.
     Panic(Box<Expr>),
+    /// `assert(cond)` or `assert(cond, message)`, of type `unit`. `at` is the call span and
+    /// `text` is the normalized condition source.
+    Assert {
+        at: Span,
+        text: Arc<str>,
+        kind: AssertKind,
+        message: Option<Box<Expr>>,
+    },
     /// `read_line()`, of type `string?`.
     ReadLine,
     /// `[a, b]`.
@@ -930,6 +1053,7 @@ pub(crate) enum ExprKind {
         op: BinaryOp,
         lhs: Box<Expr>,
         rhs: Box<Expr>,
+        cover: Option<Box<BranchCover>>,
     },
     /// A string literal with interpolations: its text pieces as `Str`, and its expressions, in
     /// order, and the format of each part that has a spec, in part order.
@@ -945,6 +1069,7 @@ pub(crate) enum ExprKind {
     Compare {
         operands: Vec<Expr>,
         ops: Vec<CompareOp>,
+        cover: Vec<BranchCover>,
     },
     Equal {
         negated: bool,
@@ -954,7 +1079,8 @@ pub(crate) enum ExprKind {
     If {
         cond: Box<Expr>,
         then_block: Block,
-        else_block: Option<Block>,
+        else_block: Option<Box<Block>>,
+        cover: Option<Box<BranchCover>>,
     },
     /// `if let bind = scrutinee { then } else { else }`; `bind` is in scope in `then_block`.
     IfSome {
@@ -962,7 +1088,8 @@ pub(crate) enum ExprKind {
         bind: LocalId,
         scrutinee: Box<Expr>,
         then_block: Block,
-        else_block: Option<Block>,
+        else_block: Option<Box<Block>>,
+        cover: Option<Box<BranchCover>>,
     },
     /// `match scrutinee { arms }`: the scrutinee is evaluated once into `temp`, a local of its
     /// type that owns it, then the first arm whose pattern matches runs.
@@ -970,12 +1097,15 @@ pub(crate) enum ExprKind {
         scrutinee: Box<Expr>,
         temp: LocalId,
         arms: Vec<Arm>,
+        cover: Option<Box<BranchCover>>,
+        cover_header: Option<Span>,
     },
     /// `loop { body }`. `crossed` says that a `break` inside a nested loop ends this one: only
     /// then does a walk for its `break` values enter the nested loops. Only the checker reads it.
     Loop {
         body: Block,
         crossed: bool,
+        cover: Option<Box<LoopCover>>,
     },
     /// Leaves the loop `depth` loops out from the innermost one around it, giving it `value`.
     Break {
@@ -1028,6 +1158,8 @@ pub(crate) struct SafeReceiver {
     pub(crate) lets: Block,
     /// The local holding the copied receiver when `mono::plain_receiver` removes `muts[0]`.
     pub(crate) plain: Option<LocalId>,
+    /// Optional-chain coverage points for this `?.` `mut self` call.
+    pub(crate) cover: Option<Box<BranchCover>>,
 }
 
 /// One run-time index test between the `mut` parts at `first` and `second` in `MutCall::muts`.
@@ -1066,6 +1198,14 @@ pub(crate) struct Arm {
     /// True for the `_` arm that the checker makes for an `if let` on an enum without an `else`.
     /// Such an arm has no value, so the `match` gives no value to lift.
     pub(crate) made: bool,
+    #[expect(
+        clippy::struct_field_names,
+        reason = "matches the design spec carrier field name"
+    )]
+    pub(crate) cover_arm: Option<u32>,
+    pub(crate) cover_guard_false: Option<u32>,
+    pub(crate) cover_span: Option<Span>,
+    pub(crate) cover_guard_if: Option<Span>,
 }
 
 #[derive(Clone, Debug)]
@@ -1392,6 +1532,10 @@ fn node_fields<'a>(
 impl ExprKind {
     /// Whether a `Return`, `Break` or `Continue` sits anywhere inside, from the flags of the
     /// direct children.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over every `ExprKind` variant"
+    )]
     fn exits(&self) -> bool {
         match self {
             ExprKind::Int(_)
@@ -1431,6 +1575,13 @@ impl ExprKind {
             | ExprKind::Unary { operand, .. }
             | ExprKind::Move { operand } => operand.exits(),
             ExprKind::Pop { place, .. } => place.exits(),
+            ExprKind::Assert { kind, message, .. } => {
+                let cond_exits = match kind {
+                    AssertKind::Bool(cond) => cond.exits(),
+                    AssertKind::Compare { lhs, rhs, .. } => lhs.exits() || rhs.exits(),
+                };
+                cond_exits || message.as_ref().is_some_and(|m| m.exits())
+            }
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
@@ -1446,8 +1597,11 @@ impl ExprKind {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => {
-                cond.exits() || then_block.exits() || else_block.as_ref().is_some_and(Block::exits)
+                cond.exits()
+                    || then_block.exits()
+                    || else_block.as_deref().is_some_and(Block::exits)
             }
             ExprKind::IfSome {
                 scrutinee,
@@ -1457,7 +1611,7 @@ impl ExprKind {
             } => {
                 scrutinee.exits()
                     || then_block.exits()
-                    || else_block.as_ref().is_some_and(Block::exits)
+                    || else_block.as_deref().is_some_and(Block::exits)
             }
             ExprKind::Match {
                 scrutinee, arms, ..
@@ -1540,6 +1694,13 @@ impl ExprKind {
             | ExprKind::Dbg { operand, .. }
             | ExprKind::Panic(operand)
             | ExprKind::Unary { operand, .. } => operand.has_move,
+            ExprKind::Assert { kind, message, .. } => {
+                let cond = match kind {
+                    AssertKind::Bool(cond) => cond.has_move,
+                    AssertKind::Compare { lhs, rhs, .. } => lhs.has_move || rhs.has_move,
+                };
+                cond || message.as_ref().is_some_and(|m| m.has_move)
+            }
             ExprKind::Pop { place, .. } => place_has_move(place),
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
@@ -1556,10 +1717,11 @@ impl ExprKind {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => {
                 cond.has_move
                     || block_has_move_flag(then_block)
-                    || else_block.as_ref().is_some_and(block_has_move_flag)
+                    || else_block.as_deref().is_some_and(block_has_move_flag)
             }
             ExprKind::IfSome {
                 scrutinee,
@@ -1569,7 +1731,7 @@ impl ExprKind {
             } => {
                 scrutinee.has_move
                     || block_has_move_flag(then_block)
-                    || else_block.as_ref().is_some_and(block_has_move_flag)
+                    || else_block.as_deref().is_some_and(block_has_move_flag)
             }
             ExprKind::Match {
                 scrutinee, arms, ..
@@ -1617,7 +1779,7 @@ pub(crate) fn stmt_has_move(stmt: &Stmt) -> bool {
     match stmt {
         Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.has_move,
         Stmt::Assign { place, value, .. }
-        | Stmt::Append { place, value }
+        | Stmt::Append { place, value, .. }
         | Stmt::Push { place, value, .. }
         | Stmt::Compound { place, value, .. } => place_has_move(place) || value.has_move,
         Stmt::LetElse {
@@ -1699,6 +1861,18 @@ impl Expr {
             }
             | ExprKind::Return(Some(operand)) => mode.visit_expr(operand),
             ExprKind::Pop { place, .. } => place.each_expr_mut(&mut |e| mode.visit_expr(e)),
+            ExprKind::Assert { kind, message, .. } => {
+                match kind {
+                    AssertKind::Bool(cond) => mode.visit_expr(cond),
+                    AssertKind::Compare { lhs, rhs, .. } => {
+                        mode.visit_expr(lhs);
+                        mode.visit_expr(rhs);
+                    }
+                }
+                if let Some(message) = message {
+                    mode.visit_expr(message);
+                }
+            }
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
@@ -1717,6 +1891,7 @@ impl Expr {
                 cond: scrutinee,
                 then_block,
                 else_block,
+                ..
             }
             | ExprKind::IfSome {
                 scrutinee,
@@ -1766,7 +1941,7 @@ impl Expr {
                         match stmt {
                             Stmt::Let { init: e, .. } | Stmt::Expr(e) => mode.visit_expr(e),
                             Stmt::Assign { place, value, .. }
-                            | Stmt::Append { place, value }
+                            | Stmt::Append { place, value, .. }
                             | Stmt::Push { place, value, .. }
                             | Stmt::Compound { place, value, .. } => {
                                 place.each_expr_mut(&mut |e| mode.visit_expr(e));
@@ -1830,7 +2005,7 @@ impl Block {
             match stmt {
                 Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.each_stmt_mut(f),
                 Stmt::Assign { place, value, .. }
-                | Stmt::Append { place, value }
+                | Stmt::Append { place, value, .. }
                 | Stmt::Push { place, value, .. }
                 | Stmt::Compound { place, value, .. } => {
                     place.each_expr_mut(&mut |e| e.each_stmt_mut(f));
@@ -1861,7 +2036,7 @@ impl Block {
             match stmt {
                 Stmt::Let { init: e, .. } | Stmt::Expr(e) => f(e),
                 Stmt::Assign { place, value, .. }
-                | Stmt::Append { place, value }
+                | Stmt::Append { place, value, .. }
                 | Stmt::Push { place, value, .. }
                 | Stmt::Compound { place, value, .. } => {
                     place.each_expr_mut(f);
@@ -1929,6 +2104,15 @@ impl Expr {
                 each_args_type_mut(types, f);
             }
             ExprKind::DynCall { iargs, .. } => each_args_type_mut(iargs, f),
+            ExprKind::Assert { kind, .. } => {
+                if let AssertKind::Compare {
+                    dispatch: AssertCompareDispatch::Method { types, .. },
+                    ..
+                } = kind
+                {
+                    each_args_type_mut(types, f);
+                }
+            }
             ExprKind::If {
                 then_block,
                 else_block,
@@ -2053,7 +2237,7 @@ impl Stmt {
         match self {
             Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.exits(),
             Stmt::Assign { place, value, .. }
-            | Stmt::Append { place, value }
+            | Stmt::Append { place, value, .. }
             | Stmt::Push { place, value, .. }
             | Stmt::Compound { place, value, .. } => place.exits() || value.exits(),
             Stmt::LetElse {
@@ -2153,6 +2337,18 @@ impl Expr {
             | K::Move { operand: e }
             | K::Break { value: Some(e), .. }
             | K::Return(Some(e)) => e.visit_nodes(f),
+            K::Assert { kind, message, .. } => {
+                match kind {
+                    AssertKind::Bool(cond) => cond.visit_nodes(f),
+                    AssertKind::Compare { lhs, rhs, .. } => {
+                        lhs.visit_nodes(f);
+                        rhs.visit_nodes(f);
+                    }
+                }
+                if let Some(message) = message {
+                    message.visit_nodes(f);
+                }
+            }
             K::ArrayFill { value: a, len: b }
             | K::Index { base: a, index: b }
             | K::Binary { lhs: a, rhs: b, .. }
@@ -2165,6 +2361,7 @@ impl Expr {
                 cond: first,
                 then_block,
                 else_block,
+                ..
             }
             | K::IfSome {
                 scrutinee: first,
@@ -2232,7 +2429,7 @@ impl Stmt {
         match self {
             Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.visit_nodes(f),
             Stmt::Assign { place, value, .. }
-            | Stmt::Append { place, value }
+            | Stmt::Append { place, value, .. }
             | Stmt::Push { place, value, .. }
             | Stmt::Compound { place, value, .. } => {
                 place.visit_nodes(f);
@@ -2242,6 +2439,7 @@ impl Stmt {
                 scrutinee,
                 test,
                 else_block,
+                ..
             } => {
                 scrutinee.visit_nodes(f);
                 match test {
@@ -2400,7 +2598,7 @@ impl Printer<'_> {
                 f.write_str(")")
             }
             Stmt::Assign { place, value, .. } => self.write(f, "=", place, value),
-            Stmt::Append { place, value } => self.write(f, "append", place, value),
+            Stmt::Append { place, value, .. } => self.write(f, "append", place, value),
             Stmt::Push { place, value, .. } => self.write(f, "push", place, value),
             Stmt::Compound {
                 place, op, value, ..
@@ -2412,6 +2610,7 @@ impl Printer<'_> {
                 scrutinee,
                 test,
                 else_block,
+                ..
             } => {
                 match test {
                     LetElseTest::Some { bind } => {
@@ -2546,6 +2745,30 @@ impl Printer<'_> {
             ExprKind::Print { stream, operand } => self.unary(f, stream.name(), operand),
             ExprKind::Dbg { text, operand, .. } => self.unary(f, &format!("dbg {text:?}"), operand),
             ExprKind::Panic(message) => self.unary(f, "panic", message),
+            ExprKind::Assert {
+                text,
+                kind,
+                message,
+                ..
+            } => {
+                match kind {
+                    AssertKind::Bool(cond) => {
+                        write!(f, "(assert {text:?} ")?;
+                        self.expr(f, cond)?;
+                    }
+                    AssertKind::Compare { op, lhs, rhs, .. } => {
+                        write!(f, "(assert-cmp {} {text:?} ", op.text())?;
+                        self.expr(f, lhs)?;
+                        f.write_str(" ")?;
+                        self.expr(f, rhs)?;
+                    }
+                }
+                if let Some(message) = message {
+                    f.write_str(" ")?;
+                    self.expr(f, message)?;
+                }
+                f.write_str(")")
+            }
             ExprKind::ReadLine => f.write_str("(read_line)"),
             ExprKind::ArrayLit(elements) => self.list(f, format_args!("array"), elements),
             ExprKind::ArrayFill { value, len } => self.binary(f, "array-fill", value, len),
@@ -2583,10 +2806,10 @@ impl Printer<'_> {
                 self.place(f, place)?;
                 f.write_str(")")
             }
-            ExprKind::Binary { op, lhs, rhs } => self.binary(f, &op.to_string(), lhs, rhs),
+            ExprKind::Binary { op, lhs, rhs, .. } => self.binary(f, &op.to_string(), lhs, rhs),
             ExprKind::Interpolate { parts, formats } => self.interpolate(f, parts, formats),
             ExprKind::Concat { lhs, rhs } => self.binary(f, "concat", lhs, rhs),
-            ExprKind::Compare { operands, ops } => {
+            ExprKind::Compare { operands, ops, .. } => {
                 // `(< a b <= c)`: the first operator leads, the rest sit between operands.
                 write!(f, "({} ", ops[0])?;
                 self.expr(f, &operands[0])?;
@@ -2605,10 +2828,11 @@ impl Printer<'_> {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => {
                 f.write_str("(if ")?;
                 self.expr(f, cond)?;
-                self.branches(f, then_block, else_block.as_ref())
+                self.branches(f, then_block, else_block.as_deref())
             }
             ExprKind::IfSome {
                 bind,
@@ -2621,7 +2845,7 @@ impl Printer<'_> {
                 self.local(f, *bind)?;
                 f.write_str(" ")?;
                 self.expr(f, scrutinee)?;
-                self.branches(f, then_block, else_block.as_ref())
+                self.branches(f, then_block, else_block.as_deref())
             }
             ExprKind::Match {
                 scrutinee, arms, ..
@@ -3084,6 +3308,7 @@ mod tests {
                 ExprKind::Loop {
                     body: inner,
                     crossed: false,
+                    cover: None,
                 },
                 Type::NEVER,
             )),
@@ -3104,6 +3329,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![],
                 ret: Type::I64,
                 locals: vec![],
@@ -3115,6 +3344,7 @@ mod tests {
                         ExprKind::Loop {
                             body: outer,
                             crossed: true,
+                            cover: None,
                         },
                         Type::I64,
                     ))),
@@ -3144,6 +3374,7 @@ mod tests {
             ExprKind::Compare {
                 operands: vec![int(1), local(0), int(9)],
                 ops: vec![CompareOp::Lt, CompareOp::Le],
+                cover: Vec::new(),
             },
             Type::BOOL,
         );
@@ -3153,6 +3384,7 @@ mod tests {
                 cond: Box::new(x_ne_2),
                 then_block: block(vec![Stmt::Expr(print)]),
                 else_block: None,
+                cover: None,
             },
             Type::UNIT,
         );
@@ -3167,7 +3399,8 @@ mod tests {
             ExprKind::If {
                 cond: Box::new(expr(ExprKind::Bool(true), Type::BOOL)),
                 then_block: block(vec![Stmt::Expr(brk)]),
-                else_block: Some(block(vec![])),
+                else_block: Some(Box::new(block(vec![]))),
+                cover: None,
             },
             Type::UNIT,
         );
@@ -3175,6 +3408,7 @@ mod tests {
             ExprKind::Loop {
                 body: block(vec![Stmt::Expr(inner_if)]),
                 crossed: false,
+                cover: None,
             },
             Type::UNIT,
         );
@@ -3220,6 +3454,7 @@ mod tests {
                 op: BinaryOp::Add,
                 lhs: Box::new(local(1)),
                 rhs: Box::new(int(1)),
+                cover: None,
             },
             Type::I64,
         );
@@ -3237,6 +3472,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0)],
                 ret: Type::I64,
                 locals,
@@ -3252,6 +3491,7 @@ mod tests {
                             place: Place::Local(LocalId(1)),
                             value: x_plus_1,
                             span: Span::new(0, 0),
+                            cover: None,
                         },
                         Stmt::Let {
                             local: LocalId(2),
@@ -3296,6 +3536,10 @@ mod tests {
             },
             reachable: true,
             made: false,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
         };
         let arms = vec![
             arm(
@@ -3321,6 +3565,8 @@ mod tests {
                 scrutinee: Box::new(expr(ExprKind::Local(LocalId(0)), state)),
                 temp: LocalId(2),
                 arms,
+                cover: None,
+                cover_header: None,
             },
             Type::I64,
         );
@@ -3360,6 +3606,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0)],
                 ret: Type::I64,
                 locals: vec![
@@ -3424,6 +3674,10 @@ mod tests {
             },
             reachable: true,
             made: false,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
         };
         let wild = Pattern {
             kind: PatternKind::Wild,
@@ -3437,6 +3691,8 @@ mod tests {
                     arm(PatternKind::Some(Box::new(wild)), 1),
                     arm(PatternKind::None, 0),
                 ],
+                cover: None,
+                cover_header: None,
             },
             Type::I64,
         );
@@ -3451,6 +3707,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0)],
                 ret: Type::I64,
                 locals: vec![
@@ -3491,6 +3751,10 @@ mod tests {
     /// definition and in a call, and a method of the class itself prints none; a write that fails
     /// in any of them gives that error.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "constructs a synthetic program to test conformance method formatting"
+    )]
     fn print_should_name_a_conformance_method_with_its_interface() {
         use fmt::Write as _;
 
@@ -3505,6 +3769,10 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
+            cover_entry: None,
+            cover_header: None,
+            cover_body: None,
             params: vec![LocalId(0)],
             ret: Type::I64,
             locals: vec![param("self", owner)],
@@ -3538,6 +3806,10 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
+            cover_entry: None,
+            cover_header: None,
+            cover_body: None,
             params: vec![LocalId(0)],
             ret: Type::I64,
             locals: vec![param("c", owner)],
@@ -3603,6 +3875,7 @@ mod tests {
                 op,
                 lhs: Box::new(lhs),
                 rhs: Box::new(rhs),
+                cover: None,
             },
             Type::BOOL,
         )
@@ -3630,6 +3903,10 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
+            cover_entry: None,
+            cover_header: None,
+            cover_body: None,
             params: vec![],
             ret: Type::UNIT,
             locals: vec![],
@@ -3657,6 +3934,7 @@ mod tests {
             ExprKind::Compare {
                 operands: vec![local(0), int(4)],
                 ops: vec![CompareOp::Lt],
+                cover: Vec::new(),
             },
             Type::BOOL,
         );
@@ -3672,6 +3950,10 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
+            cover_entry: None,
+            cover_header: None,
+            cover_body: None,
             params: vec![LocalId(0), LocalId(1)],
             ret: Type::BOOL,
             locals: vec![param("a", Type::I64), param("ok", Type::BOOL)],
@@ -3736,6 +4018,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
@@ -3787,6 +4073,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("c", Type::CHAR)],
@@ -3824,6 +4114,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
@@ -3852,6 +4146,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
@@ -3881,6 +4179,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING)],
@@ -3918,6 +4220,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING)],
@@ -3961,6 +4267,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0), LocalId(1)],
                 ret: Type::UNIT,
                 locals: vec![param("s", Type::STRING), param("n", Type::I64)],
@@ -4028,6 +4338,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0), LocalId(1)],
                 ret: Type::UNIT,
                 locals: vec![param("n", Type::I64), param("x", Type::F64)],
@@ -4062,6 +4376,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![LocalId(0)],
                 ret: Type::UNIT,
                 locals: vec![
@@ -4101,6 +4419,7 @@ mod tests {
                 index: int(0),
             },
             value: expr(ExprKind::Str("x".into()), Type::STRING),
+            cover: None,
         };
         let program = Program {
             enums: vec![],
@@ -4114,6 +4433,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![Local {
@@ -4147,6 +4470,7 @@ mod tests {
             place: Place::Local(LocalId(0)),
             value: int(2),
             span: Span::new(0, 0),
+            cover: None,
         };
         let program = Program {
             enums: vec![],
@@ -4160,6 +4484,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![Local {
@@ -4202,6 +4530,10 @@ mod tests {
                 owner_params: 0,
                 prelude: false,
                 inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
                 params: vec![],
                 ret: Type::UNIT,
                 locals: vec![],
@@ -4457,6 +4789,10 @@ mod tests {
             body: valued(k),
             reachable: true,
             made: false,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
         };
         let place = Place::Index {
             base: Box::new(Place::StructField {
@@ -4476,15 +4812,18 @@ mod tests {
                     place,
                     value: int(4),
                     span: Span::new(0, 0),
+                    cover: None,
                 },
                 Stmt::Append {
                     place: Place::Local(LocalId(0)),
                     value: int(5),
+                    cover: None,
                 },
                 Stmt::LetElse {
                     scrutinee: int(6),
                     test: LetElseTest::Some { bind: LocalId(0) },
                     else_block: valued(7),
+                    cover: None,
                 },
             ],
             value: Some(n(8)),
@@ -4522,6 +4861,7 @@ mod tests {
                 ExprKind::Compare {
                     operands: ints([1, 2]),
                     ops: vec![CompareOp::Lt],
+                    cover: Vec::new(),
                 },
                 2,
             ),
@@ -4581,6 +4921,29 @@ mod tests {
             ),
             (ExprKind::Panic(n(1)), 1),
             (
+                ExprKind::Assert {
+                    at: Span::new(0, 0),
+                    text: "x".into(),
+                    kind: AssertKind::Bool(n(1)),
+                    message: None,
+                },
+                1,
+            ),
+            (
+                ExprKind::Assert {
+                    at: Span::new(0, 0),
+                    text: "x".into(),
+                    kind: AssertKind::Compare {
+                        op: AssertCompareOp::Eq,
+                        dispatch: AssertCompareDispatch::Generated,
+                        lhs: n(1),
+                        rhs: n(2),
+                    },
+                    message: Some(n(3)),
+                },
+                3,
+            ),
+            (
                 ExprKind::Unary {
                     op: UnaryOp::Neg,
                     operand: n(1),
@@ -4623,6 +4986,7 @@ mod tests {
                     op: BinaryOp::Add,
                     lhs: n(1),
                     rhs: n(2),
+                    cover: None,
                 },
                 2,
             ),
@@ -4638,6 +5002,7 @@ mod tests {
                         },
                         Type::I64,
                     )),
+                    cover: None,
                 },
                 1,
             ),
@@ -4674,7 +5039,8 @@ mod tests {
                 ExprKind::If {
                     cond: n(1),
                     then_block: valued(2),
-                    else_block: Some(valued(3)),
+                    else_block: Some(Box::new(valued(3))),
+                    cover: None,
                 },
                 3,
             ),
@@ -4684,7 +5050,8 @@ mod tests {
                     bind: LocalId(0),
                     scrutinee: n(1),
                     then_block: valued(2),
-                    else_block: Some(valued(3)),
+                    else_block: Some(Box::new(valued(3))),
+                    cover: None,
                 },
                 3,
             ),
@@ -4693,6 +5060,8 @@ mod tests {
                     scrutinee: n(1),
                     temp: LocalId(0),
                     arms: vec![arm(Some(int(2)), 3), arm(None, 4)],
+                    cover: None,
+                    cover_header: None,
                 },
                 4,
             ),
@@ -4700,6 +5069,7 @@ mod tests {
                 ExprKind::Loop {
                     body,
                     crossed: false,
+                    cover: None,
                 },
                 8,
             ),
@@ -4846,6 +5216,10 @@ mod tests {
             owner_params: 0,
             prelude: false,
             inlining: Inlining::Default,
+            test: None,
+            cover_entry: None,
+            cover_header: None,
+            cover_body: None,
             params: Vec::new(),
             move_params: Vec::new(),
             needs_move_check: false,

@@ -1,0 +1,6 @@
+// GIVEN `@test(panic: "a\nb")` with a line break above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at 4:14
+@test(panic: "a\nb")
+fn _t() {}
+fn main() {}

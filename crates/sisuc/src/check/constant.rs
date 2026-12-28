@@ -480,13 +480,15 @@ fn evaluate(
             op: BinaryOp::And,
             lhs,
             rhs,
+            ..
         } => Constant::Bool(evaluate(lhs, locals)?.bool() && evaluate(rhs, locals)?.bool()),
         tir::ExprKind::Binary {
             op: BinaryOp::Or,
             lhs,
             rhs,
+            ..
         } => Constant::Bool(evaluate(lhs, locals)?.bool() || evaluate(rhs, locals)?.bool()),
-        tir::ExprKind::Binary { op, lhs, rhs } if e.ty.is_float() => match e.ty.float_type() {
+        tir::ExprKind::Binary { op, lhs, rhs, .. } if e.ty.is_float() => match e.ty.float_type() {
             Some(FloatType::F64) => {
                 let l = evaluate(lhs, locals)?.float();
                 Constant::Float(
@@ -497,7 +499,7 @@ fn evaluate(
             Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
             None => unreachable!("is_float should return a FloatType"),
         },
-        tir::ExprKind::Binary { op, lhs, rhs } => {
+        tir::ExprKind::Binary { op, lhs, rhs, .. } => {
             let (l, r) = (evaluate(lhs, locals)?.int(), evaluate(rhs, locals)?.int());
             let int_ty =
                 e.ty.int_type()
@@ -567,7 +569,7 @@ fn evaluate(
                 }
             })?
         }
-        tir::ExprKind::Compare { operands, ops } => {
+        tir::ExprKind::Compare { operands, ops, .. } => {
             let mut lhs = evaluate(&operands[0], locals)?;
             for (op, operand) in ops.iter().zip(&operands[1..]) {
                 let rhs = evaluate(operand, locals)?;
@@ -821,6 +823,7 @@ mod tests {
                     op,
                     lhs: Box::new(tir::Expr::new(tir::ExprKind::Int(lhs), ty, span)),
                     rhs: Box::new(tir::Expr::new(tir::ExprKind::Int(rhs), ty, span)),
+                    cover: None,
                 },
                 ty,
                 span,

@@ -1,0 +1,125 @@
+// GIVEN a passing `assert` with a panicking message, a `unit` comparison, consuming `Eq` and
+// `Ord` methods, and counted comparison operands beside conditional early exits
+// WHEN the program runs
+// THEN it exits 0 without panicking and prints `ok`
+struct Tag: Eq, Ord {
+    text: string
+    fn eq(self, other: Tag) -> bool {
+        let pair = [self, other]
+        pair[0].text == pair[1].text
+    }
+    fn less(self, other: Tag) -> bool {
+        let pair = [self, other]
+        pair[0].text < pair[1].text
+    }
+}
+
+fn make(s: string) -> string {
+    s + "!"
+}
+
+fn exit_rhs_eq(flag: bool) -> i64 {
+    assert(make("a") == {
+        if flag {
+            return 42
+        }
+        make("a")
+    })
+    0
+}
+
+fn exit_rhs_lt(flag: bool) -> i64 {
+    assert(make("a") < {
+        if flag {
+            return 42
+        }
+        make("b")
+    })
+    0
+}
+
+fn exit_msg(flag: bool) -> i64 {
+    assert(make("a") == make("a"), {
+        if flag {
+            return 42
+        }
+        "msg"
+    })
+    0
+}
+
+fn exit_msg_bool(flag: bool) -> i64 {
+    assert(true, {
+        if flag {
+            return 42
+        }
+        "msg"
+    })
+    0
+}
+
+fn exit_loop_break_and_continue() -> i64 {
+    let mut i = 0
+    while i < 2 {
+        assert(make("a") == make("a"), {
+            if i == 0 {
+                i += 1
+                continue
+            }
+            if i == 1 {
+                break
+            }
+            "msg"
+        })
+        i += 1
+    }
+    i
+}
+
+fn exit_rhs_loop() -> i64 {
+    let mut i = 0
+    while i < 3 {
+        assert(make("a") == {
+            if i == 0 {
+                i += 1
+                continue
+            }
+            if i == 1 {
+                break
+            }
+            make("a")
+        })
+        i += 1
+    }
+    i
+}
+
+fn boom() -> string {
+    panic("evaluated")
+}
+
+fn nothing() {}
+
+fn main() {
+    assert(true, boom())
+    assert(nothing() == nothing())
+    let a = Tag(text: "alpha")
+    let b = Tag(text: "beta")
+    assert(a == Tag(text: "alpha"))
+    assert(a < b)
+    assert(b > a)
+    assert(a <= b)
+    assert(b >= a)
+    assert(a != b)
+    assert(exit_rhs_eq(true) == 42)
+    assert(exit_rhs_eq(false) == 0)
+    assert(exit_rhs_lt(true) == 42)
+    assert(exit_rhs_lt(false) == 0)
+    assert(exit_msg(true) == 0)
+    assert(exit_msg(false) == 0)
+    assert(exit_msg_bool(true) == 0)
+    assert(exit_msg_bool(false) == 0)
+    assert(exit_loop_break_and_continue() == 2)
+    assert(exit_rhs_loop() == 1)
+    print("ok")
+}

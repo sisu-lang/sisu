@@ -392,8 +392,9 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
 - Generics, interfaces, `extend` blocks, associated types, `any I` interface
   values, and type aliases
 - Exhaustive `match` with nested, alternative, guarded, and range patterns
-- `main(args)`, `read_line()`, `print`, `eprint`, `dbg`, `panic`, and the CLI
-  commands `run`, `build`, `check`, and `explain`
+- `main(args)`, `read_line()`, `print`, `eprint`, `dbg`, `panic`, `assert`,
+  `@test` functions, and the CLI commands `run`, `build`, `check`, `explain`,
+  `test`, and `verify` (with diff-scoped coverage)
 
 **Proof points:**
 
@@ -406,7 +407,7 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
   (0.27 s vs 0.16 s). Small programs built in about 50 to 60 ms.
 
 **Coming next:** closures, modules and a standard library, `Result` with `?`,
-`f32`, `sisu test`, and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
+`f32`, and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
 
 ## Start here
 

@@ -57,7 +57,7 @@ use crate::ast;
 use crate::conformance::{self, StuckChoices};
 use crate::diagnostic::{
     BuiltIn, Code, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
-    MismatchFix, Severity, UnknownForm, suggestion,
+    MismatchFix, Severity, TestForm, UnknownForm, suggestion,
 };
 use crate::front_end::PreludeProgram;
 use crate::payload_limit;
@@ -623,6 +623,41 @@ impl<'src> Source<'src> {
         Span::new(start, start + len)
     }
 
+    /// The span of the first token matching `needle` inside `gap`.
+    /// Skips whitespace and `//` line comments so comments cannot match a keyword or operator.
+    fn token_in_gap(&self, gap: Span, needle: &str) -> Span {
+        let text = self.text(gap);
+        let bytes = text.as_bytes();
+        let is_word = needle
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_whitespace() {
+                i += 1;
+                continue;
+            }
+            if text[i..].starts_with("//") {
+                i += text[i..].find('\n').map_or(text.len() - i, |n| n + 1);
+                continue;
+            }
+            if text[i..].starts_with(needle) {
+                let end = i + needle.len();
+                let boundary = !is_word
+                    || bytes
+                        .get(end)
+                        .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_');
+                if boundary {
+                    return Span::new(gap.start() + i, gap.start() + end);
+                }
+            }
+            let step = text[i..].chars().next().map_or(1, char::len_utf8);
+            i += step;
+        }
+        gap
+    }
+
     /// The text that `span` covers.
     fn text(&self, span: Span) -> &'src str {
         self.holding(span.start()).text(span)
@@ -973,9 +1008,9 @@ struct Checker<'src> {
     unranked_mut_self: FxHashSet<Symbol>,
     /// Whether a type argument was recorded: see `tir::Program::instantiates`.
     instantiates: bool,
-    /// Each `dbg` call: the body that holds it, if any, the type of its operand, and its span.
-    /// W0013 reads them: `dbg` shows a field, and that is not a read.
-    dbg_shown: Vec<(Option<Owner>, Type, Span)>,
+    /// Each `dbg` or `assert` call: the body that holds it, if any, the type of its operand, its
+    /// span, and which construct shows it. W0013 reads them: neither counts as a field read.
+    dbg_shown: Vec<(Option<Owner>, Type, Span, crate::diagnostic::ShownBy)>,
     /// Each place where generated code shows a value of a type with `Display` or `Eq`: the body
     /// that holds it, if any, the type, and the interface. W0013 reads them: a struct that is
     /// shown has each of its fields read.
@@ -1535,13 +1570,27 @@ fn parser_marked(program: &ast::Program, items: &[&ast::Item]) -> bool {
 /// it: `front_end` takes one that does for an internal error. `source` is the user's text, and
 /// `prelude` holds the prelude's. The prelude's `Option` is no item here: it defines the optional
 /// type, which has no enum.
-// `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) fn check<'src>(
     program: &'src ast::Program,
     prelude: &'src PreludeProgram,
     source: &'src str,
     parsed: &[Diagnostic],
+) -> (Option<tir::Program>, Vec<Diagnostic>) {
+    check_with_mode(program, prelude, source, parsed, tir::CompileMode::Program)
+}
+
+/// `check`, applying `mode` to `main` presence requirements.
+// `scripts/scaling.py` reads this function's instruction count.
+#[inline(never)]
+pub(crate) fn check_with_mode<'src>(
+    program: &'src ast::Program,
+    prelude: &'src PreludeProgram,
+    source: &'src str,
+    parsed: &[Diagnostic],
+    mode: tir::CompileMode,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
     let mut checker = Checker::new(program, source, &prelude.text);
     checker.parse_errors = error_spans(parsed);
@@ -1560,7 +1609,7 @@ pub(crate) fn check<'src>(
     if normalized {
         checker.holds_table = checker.holds_table();
     }
-    checker.check_main(&declared);
+    checker.check_main(&declared, &program.broken, mode);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let functions: Vec<_> = (declared.iter().enumerate())
         .map(|(i, &(f, owner))| checker.method_or_function(f, tir::FuncId(i), owner))
@@ -2861,6 +2910,11 @@ impl Checker<'_> {
             .and_then(|ty| self.shown_text(ty, uses))
             .filter(|_| ret.is_some_and(|ty| !ty.has_param()));
         self.keep_at(from..self.queued(), Slot::Ret(func));
+        if target == Target::Function
+            && let Some(test) = &facts.test
+        {
+            self.check_test_signature(f, ret, test.attr);
+        }
         let anys = self.signature_anys.take().unwrap_or_default();
         self.body.types.clear_type_params();
         let self_mode = f
@@ -2894,13 +2948,102 @@ impl Checker<'_> {
         });
     }
 
+    /// Validates a `@test` function's name, type parameters, parameters, and return type.
+    fn check_test_signature(&mut self, f: &ast::Function, ret: Option<Type>, attr: Span) {
+        if f.name.name.as_str() == "main" {
+            self.error(DiagnosticKind::TestOnMain {
+                at: f.name.span,
+                attr,
+            });
+            return;
+        }
+        if !f.type_params.is_empty() {
+            self.error(DiagnosticKind::TestSignature {
+                at: f.angles,
+                attr,
+                form: TestForm::TypeParams,
+            });
+        }
+        if !f.params.is_empty() {
+            let at = self.params_span(f);
+            self.error(DiagnosticKind::TestSignature {
+                at,
+                attr,
+                form: TestForm::Params,
+            });
+        }
+        if let Some(ret_expr) = &f.ret
+            && ret.is_some_and(|ty| ty != Type::UNIT)
+        {
+            self.error(DiagnosticKind::TestSignature {
+                at: ret_expr.span,
+                attr,
+                form: TestForm::ReturnType,
+            });
+        }
+    }
+
+    /// The `(...)` span of `f`'s non-empty parameter list, skipping whitespace and `//` comments.
+    fn params_span(&self, f: &ast::Function) -> Span {
+        let first = f
+            .params
+            .first()
+            .expect("caller should pass a non-empty parameter list");
+        let last = f
+            .params
+            .last()
+            .expect("caller should pass a non-empty parameter list");
+        let src = if f.angles.in_prelude() {
+            self.source.prelude
+        } else {
+            self.source.user
+        };
+        let skip_trivia = |mut at: usize| -> usize {
+            loop {
+                let rest = src.rest(at);
+                at += rest.bytes().take_while(u8::is_ascii_whitespace).count();
+                let rest = src.rest(at);
+                if rest.starts_with("//") {
+                    at += rest.find('\n').map_or(rest.len(), |n| n + 1);
+                } else {
+                    break;
+                }
+            }
+            at
+        };
+        let open = skip_trivia(f.angles.end());
+        if src.rest(open).starts_with('(') {
+            let at = skip_trivia(last.ty.span.end());
+            if src.rest(at).starts_with(')') {
+                return Span::new(open, at + 1);
+            }
+        }
+        first.name.span.to(last.ty.span)
+    }
+
     /// Reports a missing `main`, or one that takes anything but nothing or one `[string]`, or
     /// that returns a value. A `main` rejected as defined twice is not missing, and a type in
     /// its signature that did not resolve is not wrong: each error is reported already.
-    fn check_main(&mut self, declared: &[(&ast::Function, SelfType)]) {
+    fn check_main(
+        &mut self,
+        declared: &[(&ast::Function, SelfType)],
+        broken: &[ast::Broken],
+        mode: tir::CompileMode,
+    ) {
+        let has_test = self.signatures[..self.prelude.funcs]
+            .iter()
+            .any(|sig| sig.facts.test.is_some())
+            || broken.iter().any(|item| item.has_test);
         match self.names.function(Symbol::intern("main")) {
             None => {
-                self.error(DiagnosticKind::NoMain);
+                let needed = match mode {
+                    tir::CompileMode::Program => true,
+                    tir::CompileMode::Check => !has_test,
+                    tir::CompileMode::Test | tir::CompileMode::Verify => false,
+                };
+                if needed {
+                    self.error(DiagnosticKind::NoMain);
+                }
             }
             Some(Declared::Poisoned(_)) => {}
             Some(Declared::Known(id)) => {
@@ -3139,6 +3282,7 @@ impl Checker<'_> {
         let anys = sig.anys.clone();
         let (conformance, prelude) = (sig.conformance, sig.span.in_prelude());
         let inlining = sig.facts.inlining;
+        let test = sig.facts.test.clone();
         // The parameters of a method's owner: its class's, or its `extend` block's.
         let owner_params = sig.type_params.len() - sig.own;
         let ret_shown = sig.ret_shown.clone();
@@ -3326,6 +3470,12 @@ impl Checker<'_> {
             .iter()
             .map(Symbol::to_string)
             .collect();
+        let cover_header = (!prelude).then(|| {
+            let raw = Span::new(f.span.start(), f.body.span.start());
+            let trimmed = self.source.text(raw).trim_end().len();
+            Span::new(raw.start(), raw.start() + trimmed)
+        });
+        let cover_body = (!prelude).then_some(f.body.span);
         let body = body?;
         let needs_move_check = self_mode.is_move()
             || param_modes.iter().any(|m| m.is_move())
@@ -3347,6 +3497,10 @@ impl Checker<'_> {
             owner_params,
             prelude,
             inlining,
+            test,
+            cover_entry: None,
+            cover_header,
+            cover_body,
             params,
             ret: ret?,
             locals: state.state.locals,

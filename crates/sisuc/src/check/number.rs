@@ -690,6 +690,7 @@ impl Checker<'_> {
                 let d = DiagnosticKind::ArgumentCount {
                     name: self.method_name(ty, method.name.as_str()),
                     want: 1,
+                    want_max: None,
                     found: args.len(),
                     at: span,
                 };
@@ -707,6 +708,7 @@ impl Checker<'_> {
                         op,
                         lhs: Box::new(lhs),
                         rhs: Box::new(rhs),
+                        cover: None,
                     }
                 });
             return typed(span, ty, mismatched, kind);
@@ -738,6 +740,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, method.name.as_str()),
                 want: params,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };

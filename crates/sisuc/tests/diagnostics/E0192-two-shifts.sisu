@@ -1,9 +1,0 @@
-// GIVEN integer bindings a, b, and c
-// WHEN two shifts appear without parentheses
-// THEN it reports E0192 saying two shifts need parentheses
-fn main() {
-    let a = 1
-    let b = 2
-    let c = 3
-    print(a << b >> c)
-}

@@ -31,7 +31,16 @@ const LAYERS: &[&[&str]] = &[
     &["mir"],
     &["codegen"],
     &["link"],
-    &["crate", "front_end", "timings", "report", "run", "args"],
+    &[
+        "crate",
+        "front_end",
+        "coverage",
+        "timings",
+        "report",
+        "run",
+        "args",
+        "test_runner",
+    ],
     &["fuzz", "fuzz_program", "generate"],
 ];
 

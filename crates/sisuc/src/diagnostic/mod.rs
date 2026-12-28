@@ -22,9 +22,9 @@ pub(crate) use registry::{
     NoValueCause, NotAny, NotConformForm, NotInterface, NotMutForm, NotPlace, Operand,
     OverlapEarlier, Panic, ParamKind, Peel, Plain, PlainParamHelp, PowerFix, PrecisionHelp,
     RETIRED, RangeForm, RangePlace, RangePush, RangeTarget, RangeWrite, ReceiverArgument,
-    ReceiverForm, SelfTake, SliceOf, SpecForm, SpecLimit, Spelled, TypeReceiver, TypedLiteral,
-    Unbuilt, Ungenerated, UnknownAttributeHelp, UnknownForm, Unwrap, UnwrapHelp, UsedBy,
-    VariantFix, VariantLabels, WideKind, Written, copy_help, invisible,
+    ReceiverForm, SelfTake, ShownBy, SliceOf, SpecForm, SpecLimit, Spelled, TestForm, TypeReceiver,
+    TypedLiteral, Unbuilt, Ungenerated, UnknownAttributeHelp, UnknownForm, Unwrap, UnwrapHelp,
+    UsedBy, VariantFix, VariantLabels, WideKind, Written, copy_help, invisible,
 };
 #[cfg(test)]
 pub(crate) use registry::{NAME_STEPS, string_index_names};

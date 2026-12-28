@@ -56,20 +56,56 @@ pub(crate) fn front_end_timed(
     source: &str,
     timings: &mut Timings,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
-    let (program, mut diagnostics) = checked_timed(prelude, source, timings);
+    front_end_timed_with_mode(prelude, source, timings, tir::CompileMode::Program)
+}
+
+/// `front_end_timed`, compiling in `mode`.
+pub(crate) fn front_end_timed_with_mode(
+    prelude: &str,
+    source: &str,
+    timings: &mut Timings,
+    mode: tir::CompileMode,
+) -> (Option<tir::Program>, Vec<Diagnostic>) {
+    let (program, _coverage, diagnostics) = front_end_with_coverage(prelude, source, timings, mode);
+    (program, diagnostics)
+}
+
+/// `front_end_timed_with_mode`, returning the pre-`mono` coverage map in `Verify` mode.
+pub(crate) fn front_end_with_coverage(
+    prelude: &str,
+    source: &str,
+    timings: &mut Timings,
+    mode: tir::CompileMode,
+) -> (
+    Option<tir::Program>,
+    Option<crate::coverage::CoverageMap>,
+    Vec<Diagnostic>,
+) {
+    let (mut program, diagnostics) = checked_timed_with_mode(prelude, source, timings, mode);
+    let coverage = if mode == tir::CompileMode::Verify {
+        program.as_mut().map(crate::coverage::number_program)
+    } else {
+        None
+    };
     match program
-        .map(|p| timings.time(Stage::Mono, || mono::instantiate(p)))
+        .map(|p| timings.time(Stage::Mono, || mono::instantiate_with_mode(p, mode)))
         .transpose()
     {
-        Ok(program) => (program, diagnostics),
-        Err(found) => {
-            // The checker judged liveness on a program that fails, as it does not for an error.
-            diagnostics.retain(|d| !check::is_judged(d));
-            diagnostics.extend(found);
-            diagnostics.sort_by_key(|d| d.span().start());
-            (None, diagnostics)
-        }
+        Ok(program) => (program, coverage, diagnostics),
+        Err(found) => (None, None, merge_mono_errors(diagnostics, found)),
     }
+}
+
+/// Drops liveness warnings judged before `mono` failed, adds `found`, and sorts by span start.
+pub(crate) fn merge_mono_errors(
+    mut diagnostics: Vec<Diagnostic>,
+    found: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    // The checker judged liveness on a program that fails, as it does not for an error.
+    diagnostics.retain(|d| !check::is_judged(d));
+    diagnostics.extend(found);
+    diagnostics.sort_by_key(|d| d.span().start());
+    diagnostics
 }
 
 /// Lexes, parses and checks `source`, with `prelude` in place of `PRELUDE_SOURCE`, and records
@@ -83,6 +119,16 @@ pub(crate) fn checked_timed(
     prelude: &str,
     source: &str,
     timings: &mut Timings,
+) -> (Option<tir::Program>, Vec<Diagnostic>) {
+    checked_timed_with_mode(prelude, source, timings, tir::CompileMode::Check)
+}
+
+/// `checked_timed`, passing `mode` to the checker.
+pub(crate) fn checked_timed_with_mode(
+    prelude: &str,
+    source: &str,
+    timings: &mut Timings,
+    mode: tir::CompileMode,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
     let lexed = match timings.time(Stage::Lex, || lexer::lex(source)) {
         Ok(lexed) => lexed,
@@ -106,7 +152,7 @@ pub(crate) fn checked_timed(
         None => default_prelude(),
     };
     let (program, checked) = timings.time(Stage::Check, || {
-        check::check(&parsed.program, prelude, source, &parsed.diagnostics)
+        check::check_with_mode(&parsed.program, prelude, source, &parsed.diagnostics, mode)
     });
     if let Some(d) = checked.iter().find(|d| points_into_prelude(d)) {
         internal_error(d);
@@ -3995,6 +4041,36 @@ fn main() {
         assert_eq!(codes(src), [(Code::Expected, (3, 9))]);
         let src = "fn f() {}\nfn main(x: i64) -> i64 {\n    let = 1\n}\n";
         assert_eq!(codes(src), [(Code::Expected, (3, 9))]);
+    }
+
+    #[test]
+    fn broken_test_function_should_not_report_no_main_in_check_mode() {
+        let check_codes = |src: &str| -> Vec<(Code, (usize, usize))> {
+            checked_timed_with_mode(
+                PRELUDE_SOURCE,
+                src,
+                &mut Timings::off(),
+                tir::CompileMode::Check,
+            )
+            .1
+            .iter()
+            .map(|d| (d.code(), line_col(src, d.span().start())))
+            .collect()
+        };
+        let test_src = "fn add(a: i64, b: i64) -> i64 { a + b }\n@test\nfn adds() {\n    let x = = add(1, 2)\n}\n";
+        let got = check_codes(test_src);
+        assert!(
+            !got.iter().any(|(code, _)| *code == Code::NoMain),
+            "broken @test should not report E0028: {got:?}"
+        );
+        assert_eq!(got, [(Code::Expected, (4, 13))]);
+
+        let non_test_src = "fn add(a: i64, b: i64) -> i64 { a + b }\nfn bad() {\n    let = 1\n}\n";
+        let got = check_codes(non_test_src);
+        assert!(
+            got.iter().any(|(code, _)| *code == Code::NoMain),
+            "non-test file without main should still report E0028: {got:?}"
+        );
     }
 
     #[test]

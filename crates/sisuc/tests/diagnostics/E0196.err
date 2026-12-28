@@ -1,0 +1,8 @@
+error[E0196]: shift amount 64 is out of range for `i64`
+ --> E0196.sisu:6:16
+  |
+6 |     print(x << 64)
+  |                ^^ the amount must be from 0 to 63
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0196

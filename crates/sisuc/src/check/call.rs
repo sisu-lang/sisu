@@ -276,10 +276,15 @@ impl Checker<'_> {
         let at = names::Site::new(Position::Callee, false);
         let kind = self
             .wrong_kind(callee.name, callee.span, at, answer)
-            .unwrap_or_else(|| DiagnosticKind::FunctionNotFound {
-                name: callee.name.to_string(),
-                at: callee.span,
-                suggestion: self.function_suggestion(callee),
+            .unwrap_or_else(|| {
+                let skip_suggestion = matches!(callee.name.as_str(), "assert_eq" | "assert_ne");
+                DiagnosticKind::FunctionNotFound {
+                    name: callee.name.to_string(),
+                    at: callee.span,
+                    suggestion: (!skip_suggestion)
+                        .then(|| self.function_suggestion(callee))
+                        .flatten(),
+                }
             });
         let reported = self.error(kind);
         // No `labels`: the name may have meant a class, whose constructor takes them.
@@ -293,6 +298,12 @@ impl Checker<'_> {
         let name = callee.name.as_str();
         let at_start = self.starts_break_value(callee.span);
         let functions = (self.names.function_names())
+            .filter(|&sym| {
+                !matches!(
+                    self.names.function(sym),
+                    Some(Declared::Known(id)) if self.signatures[id.0].facts.test.is_some()
+                )
+            })
             .map(Symbol::as_str)
             .chain(PRELUDE.iter().copied())
             .chain(
@@ -1335,7 +1346,11 @@ impl Checker<'_> {
                         .expect("the place that `method_expr` kept should read as its path")
                 });
                 if is_opt {
-                    path.push_some();
+                    let op_span = self.source.token_in_gap(
+                        Span::new(receiver_expr.span.end(), method.span.start()),
+                        "?.",
+                    );
+                    path.push_some(op_span);
                 }
                 (path, true)
             }
@@ -1469,6 +1484,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, "to_string"),
                 want: 0,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
@@ -1495,10 +1511,6 @@ impl Checker<'_> {
     /// method of another name. The arguments are checked as for any method: one count, no label,
     /// and the call takes no type argument, and E0167 refuses a `mut` argument. The operator
     /// reads `parked`, the place of `receiver_expr` that `method_expr` kept.
-    #[expect(
-        clippy::result_large_err,
-        reason = "checker passes Checked directly without boxing on the error path"
-    )]
     fn generated_operator(
         &mut self,
         span: Span,
@@ -1539,6 +1551,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, method.name.as_str()),
                 want: 1,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
@@ -1569,6 +1582,7 @@ impl Checker<'_> {
                         tir::ExprKind::Compare {
                             operands: vec![lhs, rhs],
                             ops: vec![ast::CompareOp::Lt],
+                            cover: Vec::new(),
                         }
                     }
                 }))
@@ -1600,6 +1614,17 @@ impl Checker<'_> {
         args: &[ast::Arg],
         parts: MutParts,
     ) -> Checked {
+        if let Some(test) = &self.signatures[func.0].facts.test {
+            let name = self.signatures[func.0].name.clone();
+            let defined = test.attr;
+            let reported = self.error(DiagnosticKind::CallToTest {
+                name,
+                at: site.name.span,
+                defined,
+            });
+            self.stray(args);
+            return Err(Poisoned::untyped(reported));
+        }
         self.record(Used::Func(func), span);
         // A method that meets a requirement uses the interfaces that it meets.
         if let Some(interfaces) = self.meets.get(&func).cloned() {
@@ -1832,6 +1857,7 @@ impl Checker<'_> {
             None => self.error(DiagnosticKind::ArgumentCount {
                 name,
                 want,
+                want_max: None,
                 found: args.len(),
                 at: span,
             }),

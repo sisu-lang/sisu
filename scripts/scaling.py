@@ -45,10 +45,10 @@ from compile_speed import Deadline, Fail
 STAGES = [
     ("lex", "sisuc::lexer::lex"),
     ("parse", "sisuc::parser::parse"),
-    ("check", "sisuc::check::check"),
-    ("mono", "sisuc::mono::instantiate"),
-    ("mir", "sisuc::mir::build_with"),
-    ("codegen", "sisuc::codegen::compile"),
+    ("check", "sisuc::check::check_with_mode"),
+    ("mono", "sisuc::mono::instantiate_with_mode"),
+    ("mir", "sisuc::mir::build_for_mode_with"),
+    ("codegen", "sisuc::codegen::compile_unit"),
     # The LLVM stages count the LLVM C functions that `codegen::optimize` and `codegen::object_code`
     # call: a release build can inline those two functions, and their own work is small.
     ("optimize", "LLVMRunPasses"),
@@ -76,6 +76,7 @@ O2_SHAPES = (
     "string words",
     "struct writes",
     "struct ==",
+    "asserts",
     "mut take pairs",
     "any mut self",
     "safe chain depth",
@@ -1145,6 +1146,25 @@ def inline_chain(k: int) -> str:
     return "\n".join(parts)
 
 
+def asserts(k: int) -> str:
+    """Return a program whose `main` runs `k` comparison `assert` statements side by side."""
+    # Exercises comparison `assert` branches and cold failure formatting at -O2.
+    # `@noinline` `val` gives each check a distinct SSA value so LLVM's InstCombine
+    # `isKnownNonEqual` does not scan all earlier conditions on one shared value.
+    lines = "".join(f"    assert(val(n) != 1{tag(i)})\n" for i in range(k))
+    return (
+        "@noinline\n"
+        "fn val(x: i64) -> i64 {\n"
+        "    x\n"
+        "}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let n = val(args.len())\n"
+        f"{lines}"
+        '    print("{n}")\n'
+        "}\n"
+    )
+
+
 # The name of a shape, its `n` and the program at a size. The sizes are 0, n, 2n, 4n and 8n.
 SHAPES = {
     "functions": (250, functions),
@@ -1225,6 +1245,7 @@ SHAPES = {
     "inline chain": (300, inline_chain),
     "shift chain": (100, shift_chain),
     "shift bitset": (100, shift_bitset),
+    "asserts": (250, asserts),
 }
 
 

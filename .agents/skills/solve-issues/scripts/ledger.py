@@ -53,7 +53,7 @@ TEMPLATE = (
     "| --- | --- | --- | --- | --- | --- | --- |\n\n"
     "## Decisions\n\n"
     "## Tasks\n\n"
-    "| Group | Task | Issues | Base | Head | Mutation (commit, last line) "
+    "| Group | Task | Issues | Base | Head | Mutation (commit, last line, tally) "
     "| Review run | Rulings | Verdict |\n"
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n\n"
     "## After the merge\n\n"

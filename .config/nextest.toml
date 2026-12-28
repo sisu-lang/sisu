@@ -27,6 +27,15 @@ default-filter = 'not (binary(cases) & test(memory::))'
 fail-fast = false
 failure-output = "immediate-final"
 
+[profile.mutants]
+# `scripts/mutants.sh` runs under `nice -n 19`, sometimes beside a concurrent review.
+# Loosening the 1-2 s timing guards keeps load from failing the baseline or hiding a survivor.
+# `cargo-mutants` still kills real hangs with its own timeout.
+
+[[profile.mutants.overrides]]
+filter = '(test(many_panic_sites_should_compile_in_linear_time) | test(copies_should_finish_a_long_chain_in_linear_time) | test(=check::tests::patterns::variants_should_check_in_linear_time) | test(=check::tests::patterns::literal_arms_should_check_in_linear_time) | test(=check::tests::patterns::long_or_row_should_check_in_linear_time) | test(=check::tests::patterns::takers_should_check_in_linear_time) | test(=check::tests::patterns::match_on_many_variants_should_check_in_linear_time))'
+slow-timeout = { period = "10s", terminate-after = 3 }
+
 # Leaves are `test(=name)` or `test(substring)`; `scripts/nextest_filters.py` checks that each one
 # matches a test.
 
@@ -177,10 +186,10 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 filter = 'binary(reference) | binary(reference_checker)'
 slow-timeout = { period = "10s", terminate-after = 3 }
 
-# The program fuzzer's unit tests, the ASan test of the code generator, and the generator's test
-# that builds and runs long values, link the programs they build against target/debug's runtime.
+# The program fuzzer's unit tests, the ASan, test-mode, and coverage tests, and the
+# generator's test that builds and runs long values, link against target/debug's runtime.
 [[profile.default.scripts]]
-filter = "package(sisuc) & (kind(test) | test(fuzz_program::) | test(codegen::asan_tests::) | test(printed_should_bound_the_text_of_the_longest_values))"
+filter = "package(sisuc) & (kind(test) | test(fuzz_program::) | test(codegen::asan_tests::) | test(codegen::test_mode_tests::) | test(coverage::tests::) | test(printed_should_bound_the_text_of_the_longest_values))"
 setup = "build-runtime"
 
 # The Valgrind and ASan tests are the longest, so they start first. A Valgrind run of a case uses

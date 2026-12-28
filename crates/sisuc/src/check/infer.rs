@@ -6087,7 +6087,7 @@ impl Checker<'_> {
                     self.collect_nested_leaf_types(val, out, seen);
                 }
             }
-            ExprKind::Loop { body, crossed } => {
+            ExprKind::Loop { body, crossed, .. } => {
                 super::join::loop_break_values(body, *crossed, &mut |val| {
                     self.collect_nested_leaf_types(val, out, seen);
                 });
@@ -6180,7 +6180,8 @@ impl Checker<'_> {
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
-            | ExprKind::MutCall { .. } => {
+            | ExprKind::MutCall { .. }
+            | ExprKind::Assert { .. } => {
                 let resolved = self.table.resolve(expr.ty);
                 if seen.insert(resolved) {
                     out.push(resolved);

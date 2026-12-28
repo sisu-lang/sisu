@@ -1,0 +1,7 @@
+// GIVEN a u8 shift by known amount 8
+// WHEN checked
+// THEN it reports E0196 for u8
+fn main() {
+    let b: u8 = 1
+    print(b << 8)
+}

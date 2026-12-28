@@ -1,8 +1,12 @@
-error[E0193]: shift amount 64 is out of range for `i64`
- --> E0193.sisu:3:16
+error[E0193]: a `@test` function takes no parameters
+ --> E0193.sisu:2:15
   |
-3 |     print(x << 64)
-  |                ^^ the amount must be from 0 to 63
+1 | @test
+  | ----- marked as a test here
+2 | fn check_value(x: i64) {}
+  |               ^^^^^^^^ parameters not allowed
+  |
+  = help: remove the parameters or move the logic into a helper function
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0193

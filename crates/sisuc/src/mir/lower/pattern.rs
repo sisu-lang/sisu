@@ -215,12 +215,17 @@ impl Lowering<'_> {
     /// `if_present`. The `Some` edge moves the payload out into `bind`. A borrowed place is
     /// borrowed into the temporary instead, which is ended where the branches join and on each
     /// edge that leaves them, and `bind` borrows the payload.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "adds optional coverage metadata beside existing if_some inputs"
+    )]
     pub(super) fn if_some(
         &mut self,
         bind: LocalId,
         scrutinee: &Expr,
         then_block: &Block,
         else_block: Option<&Block>,
+        cover: Option<&crate::tir::BranchCover>,
         ty: Type,
         dest: Option<LocalId>,
     ) -> Lowered {
@@ -237,6 +242,7 @@ impl Lowering<'_> {
                     Some((bind, optional, false)),
                     then_block,
                     else_block,
+                    cover,
                     ty,
                     dest,
                 );
@@ -259,6 +265,7 @@ impl Lowering<'_> {
             Some((bind, optional, true)),
             then_block,
             else_block,
+            cover,
             ty,
             dest,
         );
@@ -309,14 +316,15 @@ impl Lowering<'_> {
         scrutinee: &Expr,
         test: &LetElseTest,
         else_block: &Block,
+        cover: Option<&crate::tir::BranchCover>,
     ) -> Option<()> {
         match test {
-            LetElseTest::Some { bind } => self.let_else_some(*bind, scrutinee, else_block),
+            LetElseTest::Some { bind } => self.let_else_some(*bind, scrutinee, else_block, cover),
             LetElseTest::Match {
                 temp,
                 pattern,
                 bindings,
-            } => self.let_else_match(scrutinee, *temp, pattern, bindings, else_block),
+            } => self.let_else_match(scrutinee, *temp, pattern, bindings, else_block, cover),
         }
     }
 
@@ -324,7 +332,13 @@ impl Lowering<'_> {
     /// is borrowed into a temporary, which stays on the scope stack, and `bind` borrows the
     /// payload. A `let mut` name, or any other scrutinee, is copied into an owned optional, whose
     /// payload `bind` takes.
-    fn let_else_some(&mut self, bind: LocalId, scrutinee: &Expr, else_block: &Block) -> Option<()> {
+    fn let_else_some(
+        &mut self,
+        bind: LocalId,
+        scrutinee: &Expr,
+        else_block: &Block,
+        cover: Option<&crate::tir::BranchCover>,
+    ) -> Option<()> {
         let place = if self.declared[bind.0].mutable {
             None
         } else {
@@ -354,8 +368,10 @@ impl Lowering<'_> {
         });
         // No name exists yet on the fail edge.
         self.current = Some(fail);
+        self.cover(cover.and_then(|c| c.else_id));
         self.else_edge(else_block);
         self.current = Some(pass);
+        self.cover(cover.and_then(|c| c.then_id));
         self.bind_payload(bind, optional, borrowed);
         Some(())
     }
@@ -371,6 +387,7 @@ impl Lowering<'_> {
         pattern: &Pattern,
         bindings: &[LocalId],
         else_block: &Block,
+        cover: Option<&crate::tir::BranchCover>,
     ) -> Option<()> {
         let borrowed = match self.borrowed_place(scrutinee) {
             BorrowedPlace::Diverged => return None,
@@ -409,6 +426,7 @@ impl Lowering<'_> {
             .stmts
             .extend(bindings.iter().map(|&binding| Statement::End(binding)));
         self.current = Some(fail);
+        self.cover(cover.and_then(|c| c.else_id));
         self.else_edge(else_block);
         self.current = Some(pass);
         let parts = if counted
@@ -429,6 +447,7 @@ impl Lowering<'_> {
         } else {
             self.commit(temp, counted, borrows, guards, bindings, parts);
         }
+        self.cover(cover.and_then(|c| c.then_id));
         Some(())
     }
 
@@ -457,6 +476,7 @@ impl Lowering<'_> {
         scrutinee: &Expr,
         temp: LocalId,
         arms: &[Arm],
+        cover: Option<&crate::tir::BranchCover>,
         ty: Type,
         dest: Option<LocalId>,
     ) -> Lowered {
@@ -492,7 +512,7 @@ impl Lowering<'_> {
         }
         let (outer, guards) = (self.scope.len(), self.guard.len());
         let mut join = None;
-        for arm in arms {
+        for (arm_index, arm) in arms.iter().enumerate() {
             if counted {
                 self.scope.push((temp, false));
             }
@@ -506,7 +526,7 @@ impl Lowering<'_> {
             let retry = self.test(&arm.pattern, &place, scrutinee.ty, fail, &mut or_tried);
             let passed = match &arm.guard {
                 None => true,
-                Some(guard) => self.guard_holds(guard, retry),
+                Some(guard) => self.guard_holds(guard, retry, arm.cover_guard_false),
             };
             if passed {
                 let parts = if counted
@@ -535,6 +555,13 @@ impl Lowering<'_> {
                 } else {
                     self.commit(temp, counted, borrows, guards, &arm.bindings, parts);
                 }
+                let arm_cover = match cover {
+                    Some(c) if arm_index == 0 => c.then_id,
+                    Some(c) if arm_index == 1 => c.else_id,
+                    Some(_) => None,
+                    None => arm.cover_arm,
+                };
+                self.cover(arm_cover);
                 let noted = match seed {
                     Some(_) => self.noted(&arm.pattern, &place, scrutinee.ty, &arm.bindings),
                     None => Vec::new(),
@@ -572,13 +599,20 @@ impl Lowering<'_> {
 
     /// Lowers `guard` and branches on it: on to the arm's commit when it holds, to `retry` when
     /// it does not. False when the guard cannot fall through, so the arm cannot commit.
-    fn guard_holds(&mut self, guard: &Expr, retry: Target) -> bool {
+    fn guard_holds(&mut self, guard: &Expr, retry: Target, guard_false: Option<u32>) -> bool {
         let Some(cond) = self.operand(guard) else {
             return false;
         };
         let then = self.new_block();
-        let else_ = self.realize(retry);
+        let retry_bb = self.realize(retry);
+        let guard_fail_id = if self.verify { guard_false } else { None };
+        let else_ = guard_fail_id.map_or(retry_bb, |_| self.new_block());
         self.terminate(Terminator::Branch { cond, then, else_ });
+        if let Some(id) = guard_fail_id {
+            self.current = Some(else_);
+            self.push(Statement::Cover(id));
+            self.goto(retry_bb);
+        }
         self.current = Some(then);
         true
     }

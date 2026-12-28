@@ -194,8 +194,11 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0189](E0189.md) | error | `move self` in an interface requirement |
 | [E0190](E0190.md) | error | `NoCopy` where it has no meaning |
 | [E0191](E0191.md) | error | move-only type without `Display` |
-| [E0192](E0192.md) | error | bitwise operator needs parentheses |
-| [E0193](E0193.md) | error | shift amount out of range |
+| [E0192](E0192.md) | error | `@test` on `main` |
+| [E0193](E0193.md) | error | invalid `@test` signature |
+| [E0194](E0194.md) | error | direct call to a `@test` function |
+| [E0195](E0195.md) | error | bitwise operator needs parentheses |
+| [E0196](E0196.md) | error | shift amount out of range |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |
@@ -237,15 +240,22 @@ leaves it out.
 
 ## JSON output
 
-`--format json` writes every line on stderr as one JSON object (JSON
-Lines). It works with `check`, `run` and `build` (with or without `--emit`);
-stdout is the same as in text, and stays empty when there is an error. A usage
-error is clap's text on stderr, with exit code 2, in either format.
+`--format json` writes one JSON object per line (JSON Lines). It works with
+`check`, `run`, `build` (with or without `--emit`), `test` and `verify`. A
+usage error is clap's text on stderr, with exit code 2, in either format.
+
+`check`, `run` and `build` write JSON Lines to stderr. Their stdout stays
+the same as in text, and stays empty when there is an error.
+
+`test` and `verify` write all JSON Lines to one stream on stdout. Their
+stderr stays empty. They omit `summary` and put `explanations` inside
+`test_summary` or `verify_summary`.
 
 Every object has `version`, which is `1` and is bumped on any breaking
-change, and `kind`, one of `diagnostic`, `tool_error` and `summary`. Keys
-come in the order shown. A new key is not a breaking change: a reader skips a
-key that it does not know.
+change, and `kind`. The kinds are `diagnostic`, `tool_error`, `summary`,
+`test_list`, `test_result`, `test_summary`, `coverage_miss` and
+`verify_summary`. Keys come in the order shown. A new key is not a breaking
+change: a reader skips a key that it does not know.
 
 A diagnostic about the source:
 
@@ -308,6 +318,52 @@ cannot be removed, or `sisu` cannot wait for it.
 
 Text output ends the same way, after at least one diagnostic: a line with
 the counts, then a line naming the codes seen.
+
+For `sisu test --list --format json`, each matching test emits one
+`test_list` object in declaration order:
+
+```json
+{"version":1,"kind":"test_list","name":"adds","file":"math.sisu","line":12,"skipped":false}
+```
+
+For `sisu test --format json` and `sisu verify --format json`, each test emits
+one `test_result` object in declaration order:
+
+```json
+{"version":1,"kind":"test_result","name":"adds","file":"math.sisu","line":12,"status":"pass","duration_ms":2,"assertions":3,"reason":null,"stdout":"","stderr":""}
+```
+
+- `status`: `"pass"`, `"fail"`, `"skip"` or `"timeout"`.
+- `assertions`: a count in `sisu verify` for completed tests, else `null`.
+
+`sisu test --format json` ends with one `test_summary` object. Timed-out
+tests increment `counts.failed`.
+
+```json
+{"version":1,"kind":"test_summary","passed":true,"counts":{"passed":2,"failed":0,"skipped":1,"filtered_out":0,"errors":0,"warnings":0},"explanations":{},"duration_ms":12}
+```
+
+`sisu verify --format json` emits one `coverage_miss` object per uncovered
+required coverage point, in source order:
+
+```json
+{"version":1,"kind":"coverage_miss","file":"math.sisu","line":24,"column":9,"coverage_kind":"if_else","snippet":"if x < 0 {"}
+```
+
+`sisu verify --format json` ends with one `verify_summary` object. Timed-out
+tests increment `counts.failed`.
+
+```json
+{"version":1,"kind":"verify_summary","passed":false,"config":{"min_coverage":100.0,"coverage_scope":"diff","since":"HEAD","asan":"enabled","rc_checks":true,"timeout_secs":10},"gates":{"check":"pass","tests_present":"pass","no_skipped":"pass","tests":"pass","assertions":"pass","coverage":"fail"},"counts":{"passed":3,"failed":0,"skipped":0,"covered_points":5,"required_points":6,"coverage_pct":83.33,"errors":0,"warnings":0},"explanations":{},"duration_ms":48}
+```
+
+- `config.asan`: `"enabled"`, `"disabled"` (`--no-asan`) or `"unsupported"`
+  (macOS).
+- `config.coverage_scope`: `"diff"`, `"file"`, or `null` when stopped before
+  coverage runs.
+- `config.since`: the base revision when `coverage_scope` is `"diff"`, else
+  `null`.
+- Each gate is `"pass"`, `"fail"` or `"skipped"`.
 
 ## Applying fixes
 
