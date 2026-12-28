@@ -1204,3 +1204,127 @@ fn panic_pass() {
         "{summary}"
     );
 }
+
+/// GIVEN an invalid UTF-8 file and a missing file path
+/// WHEN `sisu verify` runs in JSON and text modes
+/// THEN invalid UTF-8 reports `gates.check == "fail"` and `counts.errors == 1`
+/// AND the missing file prints `aborted before gates` and omits zero counts on skipped lines
+#[test]
+fn verify_should_fail_check_on_invalid_utf8_and_report_pre_check_abort() {
+    let dir = TempDir::new("pre_check_errors", &[]);
+    fs::write(dir.path().join("bad_utf8.sisu"), b"\xff\xfe\n").expect("writes invalid UTF-8");
+
+    let json_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "bad_utf8.sisu"],
+    );
+    assert_eq!(json_out.status.code(), Some(1), "{json_out:?}");
+    assert_eq!(String::from_utf8_lossy(&json_out.stderr), "");
+    let lines = parse_json_lines(&json_out.stdout);
+    let summary = lines.last().expect("terminal summary");
+    assert_eq!(summary["gates"]["check"], "fail", "{summary}");
+    assert_eq!(summary["counts"]["errors"], 1, "{summary}");
+    assert_eq!(summary["passed"], false, "{summary}");
+
+    let text_utf8 = run_sisu(dir.path(), &["verify", "--no-asan", "bad_utf8.sisu"]);
+    assert_eq!(text_utf8.status.code(), Some(1), "{text_utf8:?}");
+    let utf8_stdout = String::from_utf8_lossy(&text_utf8.stdout);
+    assert!(utf8_stdout.contains("check          FAIL"), "{utf8_stdout}");
+    assert!(!utf8_stdout.contains("0 gates failed"), "{utf8_stdout}");
+
+    let missing_out = run_sisu(dir.path(), &["verify", "--no-asan", "does_not_exist.sisu"]);
+    assert_eq!(missing_out.status.code(), Some(1), "{missing_out:?}");
+    let missing_stdout = String::from_utf8_lossy(&missing_out.stdout);
+    assert!(
+        missing_stdout.contains("aborted before gates"),
+        "{missing_stdout}"
+    );
+    assert!(
+        !missing_stdout.contains("0 gates failed"),
+        "{missing_stdout}"
+    );
+    assert!(
+        missing_stdout.contains("check          SKIP\n"),
+        "{missing_stdout}"
+    );
+}
+
+/// GIVEN a cyclic-class leak test run with `ASAN_OPTIONS=detect_leaks=0` and
+/// `LSAN_OPTIONS=exitcode=0`
+/// WHEN `sisu verify --format json` runs on Linux
+/// THEN the test fails with `reason == "sanitizer error"` and stderr contains `LeakSanitizer`
+#[cfg(target_os = "linux")]
+#[test]
+fn verify_should_override_caller_asan_and_remove_lsan_on_leaking_test() {
+    let src = "\
+class Node {
+    mut next: Node?
+}
+
+@test
+fn leaks() {
+    let a = Node(next: None)
+    a.next = a
+    assert(true)
+}
+";
+    let dir = TempDir::new("asan_hardened_leak", &[("leak.sisu", src)]);
+    let out = run_sisu_env(
+        dir.path(),
+        &["verify", "--format", "json", "leak.sisu"],
+        &[
+            ("ASAN_OPTIONS", "detect_leaks=0"),
+            ("LSAN_OPTIONS", "exitcode=0"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let lines = parse_json_lines(&out.stdout);
+    let result = lines
+        .iter()
+        .find(|v| v["kind"] == "test_result")
+        .expect("test_result");
+    assert_eq!(result["status"], "fail", "{result}");
+    assert_eq!(result["reason"], "sanitizer error", "{result}");
+    assert!(
+        result["stderr"]
+            .as_str()
+            .expect("stderr string")
+            .contains("LeakSanitizer"),
+        "{result}"
+    );
+}
+
+/// GIVEN an expected-panic test that leaks a cyclic class before calling `panic("boom")`
+/// WHEN `sisu verify --format json` runs on Linux with `ASAN_OPTIONS` and `LSAN_OPTIONS` unset
+/// THEN the test passes because leak detection is disabled for expected-panic tests
+#[cfg(target_os = "linux")]
+#[test]
+fn verify_should_disable_leak_detection_for_expected_panic_test() {
+    let src = "\
+class Node {
+    mut _next: Node?
+}
+
+@test(panic: \"boom\")
+fn panic_with_leak() {
+    let a = Node(_next: None)
+    a._next = a
+    panic(\"boom\")
+}
+";
+    let dir = TempDir::new("asan_panic_leak", &[("panic_leak.sisu", src)]);
+    let out = sisu_cmd()
+        .current_dir(dir.path())
+        .args(["verify", "--format", "json", "panic_leak.sisu"])
+        .env_remove("ASAN_OPTIONS")
+        .env_remove("LSAN_OPTIONS")
+        .output()
+        .expect("sisu starts");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let lines = parse_json_lines(&out.stdout);
+    let result = lines
+        .iter()
+        .find(|v| v["kind"] == "test_result")
+        .expect("test_result");
+    assert_eq!(result["status"], "pass", "{result}");
+}
