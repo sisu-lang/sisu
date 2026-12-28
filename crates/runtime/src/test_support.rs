@@ -75,7 +75,7 @@ unsafe fn parse_c_argv(
     if arg_count <= 0 || argv.is_null() {
         return Err("missing argv");
     }
-    let count = usize::try_from(arg_count).map_err(|_| "invalid arg count")?;
+    let count = usize::try_from(arg_count).expect("positive i32 arg count should fit in usize");
     let mut index: Option<i64> = None;
     let mut report_path: Option<PathBuf> = None;
     let mut i = 1;
@@ -107,6 +107,9 @@ unsafe fn parse_c_argv(
                 i += 1;
                 // SAFETY: `arg_count` and `argv` meet `read_c_arg`'s contract.
                 let val = unsafe { read_c_arg(argv, i, count) }?;
+                if val.is_empty() {
+                    return Err("empty value for --sisu-report-file");
+                }
                 report_path = Some(path_from_bytes(val));
             }
             _ => return Err("unknown test harness argument"),
@@ -137,11 +140,11 @@ pub(crate) fn finish_report(panic_bytes: &[u8]) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take();
+    let cov_ptr = COV_PTR.swap(std::ptr::null_mut(), Relaxed);
+    let cov_len = COV_LEN.swap(0, Relaxed);
     let Some(path) = path else {
         return;
     };
-    let cov_ptr = COV_PTR.load(Relaxed);
-    let cov_len = COV_LEN.load(Relaxed);
     let assert_count = ASSERT_COUNT.load(Relaxed);
     let cov_bytes = if cov_ptr.is_null() || cov_len == 0 {
         &[]
@@ -263,6 +266,8 @@ mod tests {
         let cov_len = COV_LEN.load(Relaxed);
         // SAFETY: `cov` is still live and `cov_ptr`/`cov_len` match it.
         let cov_slice = unsafe { std::slice::from_raw_parts(cov_ptr.cast_const(), cov_len) };
+        COV_PTR.store(std::ptr::null_mut(), Relaxed);
+        COV_LEN.store(0, Relaxed);
         let bytes = encode_report(ASSERT_COUNT.load(Relaxed), b"boom", cov_slice);
         assert_eq!(&bytes[..4], b"SSRT");
         assert_eq!(

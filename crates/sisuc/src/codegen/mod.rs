@@ -347,7 +347,12 @@ pub(crate) fn compile_unit<'ctx>(
             );
         }
     }
-    if mode == CompileMode::Verify && cov_len > 0 {
+    let cov_len = if mode == CompileMode::Verify {
+        cov_len
+    } else {
+        0
+    };
+    if cov_len > 0 {
         codegen.declare_cov_global(cov_len);
     }
     // Declare every function first so that calls can refer to functions defined later.
@@ -2041,6 +2046,10 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// Panics with `<path>:<line>:<col>: <message>`, for the start of `span`, when `fails`
     /// holds; see `panic_with`. In a prelude function the location is its caller's.
     fn panic_if(&self, fails: IntValue<'ctx>, span: Span, message: &str) {
+        debug_assert!(
+            !message.contains(": "),
+            "panic_if message `{message}` should not contain `: `"
+        );
         self.panic_with(fails, |codegen| {
             if let Some((at, at_len)) = codegen.caller.get() {
                 let (msg, len) = codegen.text(message);
