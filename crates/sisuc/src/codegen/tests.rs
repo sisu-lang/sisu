@@ -6483,6 +6483,8 @@ fn compiled_units_at<'ctx>(
                 &machine,
                 level,
                 false,
+                CompileMode::Program,
+                0,
             );
             if let Err(e) = module.verify() {
                 panic!("unit {}: {e}\n{}", unit.index, module.print_to_string());
@@ -8931,6 +8933,60 @@ fn i32_array_should_load_i32_with_four_byte_stride() {
         (gep.contains("[4 x i8],") || gep.contains("i32,"))
             && gep.ends_with(&format!(", i64 {index_param}")),
         "expected 4-byte stride GEP by `{index_param}`, got `{gep}`\n{body}"
+    );
+}
+
+#[test]
+fn assert_format_helper_should_stay_noinline_and_cold_at_o2() {
+    // GIVEN a program with a runtime comparison `assert` on `i64`
+    let src = "\
+fn main(args: [string]) {
+    let n = args.len()
+    assert(n != 10000)
+    print(n)
+}
+";
+    let context = Context::create();
+    let noinline = Attribute::get_named_enum_kind_id("noinline");
+    let cold = Attribute::get_named_enum_kind_id("cold");
+
+    // WHEN the module is compiled and optimized at -O2
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        let helper = module
+            .get_function("sisu_assert.format.i64")
+            .expect("the module should define `sisu_assert.format.i64`");
+        assert!(
+            helper
+                .get_enum_attribute(AttributeLoc::Function, noinline)
+                .is_some(),
+            "expected `noinline` on `sisu_assert.format.i64`"
+        );
+        assert!(
+            helper
+                .get_enum_attribute(AttributeLoc::Function, cold)
+                .is_some(),
+            "expected `cold` on `sisu_assert.format.i64`"
+        );
+    });
+    let ir = module.print_to_string().to_string();
+    let main_body = function_body(&ir, "@main(");
+
+    // THEN `@main` calls `@sisu_assert.format.i64` out of line from the cold failure block
+    let calls = main_body
+        .lines()
+        .filter(|line| line.contains("call ") && line.contains("@sisu_assert.format.i64("))
+        .count();
+    assert_eq!(
+        calls, 2,
+        "expected two calls to `@sisu_assert.format.i64` in:\n{main_body}"
+    );
+    assert!(
+        main_body.contains("call void @sisu_panic_assert_cmp("),
+        "expected `@sisu_panic_assert_cmp` call in:\n{main_body}"
+    );
+    assert!(
+        !main_body.contains("alloca [6 x i64]"),
+        "expected formatting sink allocas to stay out of line in:\n{main_body}"
     );
 }
 

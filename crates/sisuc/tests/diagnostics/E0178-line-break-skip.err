@@ -1,0 +1,10 @@
+error[E0178]: `skip` is more than one line
+ --> E0178-line-break-skip.sisu:4:13
+  |
+4 | @test(skip: "a\nb")
+  |             ^^^^^^ holds a line break
+  |
+  = help: keep it to one line
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

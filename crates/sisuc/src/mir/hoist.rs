@@ -241,7 +241,9 @@ fn level_0(stmt: &Statement) -> Option<LocalId> {
         | Statement::Check(_)
         | Statement::End(_)
         | Statement::TakeApart { .. }
-        | Statement::Free(_) => None,
+        | Statement::Free(_)
+        | Statement::RecordAssert
+        | Statement::Cover(_) => None,
     }
 }
 
@@ -281,7 +283,11 @@ impl Walk {
                     .extend(tokens.iter().chain(bindings).map(|&(local, _)| local));
             }
             Statement::MakeUnique { .. } => self.written.extend(level_0(stmt)),
-            Statement::ScopeRelease(_) | Statement::Check(_) | Statement::End(_) => {}
+            Statement::ScopeRelease(_)
+            | Statement::Check(_)
+            | Statement::End(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => {}
         }
     }
 
@@ -366,6 +372,15 @@ impl Walk {
             | Terminator::Panic {
                 message: operand, ..
             } => self.operand(operand),
+            Terminator::AssertPanic { message, sides, .. } => {
+                if let Some(op) = message {
+                    self.operand(op);
+                }
+                if let Some((lhs, rhs)) = sides {
+                    self.operand(lhs);
+                    self.operand(rhs);
+                }
+            }
             Terminator::Goto(_)
             | Terminator::IfPresent { .. }
             | Terminator::SwitchTag { .. }

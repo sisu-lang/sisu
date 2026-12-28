@@ -4,7 +4,7 @@ error[E0179]: cannot find attribute `@cold`
 4 | @cold
   |  ^^^^ no attribute has this name
   |
-  = help: the attributes are inline, noinline and deprecated
+  = help: the attributes are inline, noinline, deprecated and test
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0179

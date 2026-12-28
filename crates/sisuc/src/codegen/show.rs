@@ -166,6 +166,117 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.release(text, Type::STRING);
     }
 
+    /// Formats a value for an assertion failure using `quoted = true`, with 80-column pretty
+    /// layout when `prints_by_helper(ty)` holds.
+    fn format_assert_value(&self, ty: Type, value: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
+        let sink = self.buffer_sink();
+        if prints_by_helper(ty) {
+            let pretty = self.sink_slot();
+            self.show_call("sisu_show_pretty", &[pretty.into(), sink.into()]);
+            self.show_value(pretty, ty, value, true);
+            self.show_call("sisu_show_pretty_finish", &[pretty.into()]);
+        } else {
+            self.show_value(sink, ty, value, true);
+        }
+        self.finish_buffer_sink(sink)
+    }
+
+    /// Defines `@sisu_assert.format.<T>(value) -> string` out of line so comparison `assert`
+    /// cold blocks do not add formatting sink allocas and calls to the caller.
+    pub(super) fn define_assert_format(&self, function: FunctionValue<'ctx>, ty: Type) {
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+        let value = self.helper_params(function, 0, ty);
+        let value = if matches!(ty.kind(), TypeKind::Enum(..) | TypeKind::Struct(..)) {
+            self.load_value(ty, value.into_pointer_value())
+        } else {
+            value
+        };
+        let text = self.format_assert_value(ty, value);
+        self.builder.build_return(Some(&text)).expect(POSITIONED);
+    }
+
+    fn assert_side_text(
+        &self,
+        ty: Type,
+        value: BasicValueEnum<'ctx>,
+    ) -> (PointerValue<'ctx>, IntValue<'ctx>) {
+        if matches!(ty.kind(), TypeKind::Unit) {
+            return self.text("()");
+        }
+        let passed = if matches!(ty.kind(), TypeKind::Enum(..) | TypeKind::Struct(..)) {
+            self.value_slot(value).into()
+        } else {
+            value
+        };
+        let formatted = self
+            .builder
+            .build_call(
+                self.helper(Helper::AssertFormat, ty),
+                &self.helper_args(ty, passed),
+                "assert_text",
+            )
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("assert format helper should return a string value");
+        (self.value_data(formatted), self.value_len(formatted))
+    }
+
+    /// Emits a call to `sisu_panic_assert` or `sisu_panic_assert_cmp`, followed by `unreachable`.
+    pub(super) fn panic_assert(
+        &self,
+        at: Span,
+        text: &str,
+        message: Option<BasicValueEnum<'ctx>>,
+        sides: Option<((BasicValueEnum<'ctx>, Type), (BasicValueEnum<'ctx>, Type))>,
+    ) {
+        let (at_ptr, at_len) = self.report_site(at);
+        let (expr_ptr, expr_len) = self.text(text);
+        let (msg_ptr, msg_len) = match message {
+            Some(msg) => (self.value_data(msg), self.value_len(msg)),
+            None => (
+                self.context.ptr_type(AddressSpace::default()).const_null(),
+                self.context.i64_type().const_zero(),
+            ),
+        };
+        match sides {
+            None => {
+                self.call(
+                    self.runtime("sisu_panic_assert"),
+                    &[
+                        at_ptr.into(),
+                        at_len.into(),
+                        expr_ptr.into(),
+                        expr_len.into(),
+                        msg_ptr.into(),
+                        msg_len.into(),
+                    ],
+                );
+            }
+            Some(((lhs, lhs_ty), (rhs, rhs_ty))) => {
+                let (left_ptr, left_len) = self.assert_side_text(lhs_ty, lhs);
+                let (right_ptr, right_len) = self.assert_side_text(rhs_ty, rhs);
+                self.call(
+                    self.runtime("sisu_panic_assert_cmp"),
+                    &[
+                        at_ptr.into(),
+                        at_len.into(),
+                        expr_ptr.into(),
+                        expr_len.into(),
+                        msg_ptr.into(),
+                        msg_len.into(),
+                        left_ptr.into(),
+                        left_len.into(),
+                        right_ptr.into(),
+                        right_len.into(),
+                    ],
+                );
+            }
+        }
+        self.builder.build_unreachable().expect(POSITIONED);
+    }
+
     /// A slot in the frame for a sink.
     fn sink_slot(&self) -> PointerValue<'ctx> {
         self.entry_alloca(self.sink_type().into(), "sink")

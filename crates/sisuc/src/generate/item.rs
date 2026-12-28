@@ -844,6 +844,10 @@ impl Gen<'_> {
     /// Writes the program, and returns its cost (decision 5), its known sites (decision 3) and the
     /// lines that the marked statements of `shapes` print (`Generated::expected`). With
     /// `main_args`, `main` takes `gap_args` and prints its length (`MAIN_ARGS_GATE`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "orchestrates top-level program item generation in one sequence"
+    )]
     pub(crate) fn program(&mut self, main_args: bool) -> (u64, Vec<Known>, Vec<String>) {
         // Half the fuel is `main`'s, which the items before it would otherwise often spend.
         let reserve = self.fuel / 2;
@@ -877,6 +881,7 @@ impl Gen<'_> {
             items += 1;
         }
         self.mut_functions();
+        self.test_function();
         self.fuel += reserve;
         self.open_main(main_args);
         let sites: Vec<KnownSite> = (0..self.rewrite_pick(MAX_KNOWN + 1))
@@ -1254,6 +1259,30 @@ impl Gen<'_> {
         self.jumps = Jumps::default();
         self.jumps.ret = true;
         self.w.open();
+    }
+
+    /// Occasionally emits a `@test` function with no parameters and a `unit` body.
+    fn test_function(&mut self) {
+        let kind = self.unit_pick(5);
+        if kind == 0 {
+            return;
+        }
+        let name = self.scope.fresh("test");
+        let attr = match kind {
+            1 => "@test".to_string(),
+            2 => format!("@test(timeout: {})", self.unit_pick(60) + 1),
+            3 => "@test(panic: \"boom\")".to_string(),
+            _ => "@test(skip: \"generated\")".to_string(),
+        };
+        let body = if kind == 3 {
+            "panic(\"boom\")"
+        } else {
+            "assert(true)"
+        };
+        self.w.text(&attr);
+        self.w.line();
+        self.w.text(&format!("fn {name}() {{ {body} }}"));
+        self.w.line();
     }
 
     /// `fn f(depth: i64, params) -> R { if depth <= 0 { return default } ... value }`, or a
@@ -2102,6 +2131,17 @@ impl Gen<'_> {
             "let _ = Choice.One(rank_a) == Choice.One(rank_b)",
             "let _ = [rank_a].contains(rank_b)",
             "let _ = rank_a.eq(rank_b) || rank_a.less(rank_b)",
+            "assert(true)",
+            "assert(true, \"ok\")",
+            "assert(1 == 1)",
+            "assert(1 != 2)",
+            "assert(1 < 2)",
+            "assert(1 <= 1)",
+            "assert(2 > 1)",
+            "assert(2 >= 2)",
+            "assert(rank_m != None)",
+            "assert(rank_a == rank_a)",
+            "assert(rank_a < rank_b)",
         ] {
             calls.push(line);
         }

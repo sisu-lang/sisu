@@ -4272,14 +4272,16 @@ fn run_should_reject_the_output_flag() {
 /// WHEN `sisu check -O2` runs on it
 /// THEN the exit code is 2
 /// AND standard error says that `sisu check` does not take `-O`
-/// AND standard error names `sisu build` and `sisu run` as the commands that take it
+/// AND standard error names `sisu build`, `sisu run` and `sisu test` as the commands that take it
 #[test]
 fn check_should_reject_an_optimization_level() {
     let out = run_on("level_check", CLEAN, &["check", "-O2"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("`sisu check` does not take `-O`; `sisu build` and `sisu run` take it"),
+        stderr.contains(
+            "`sisu check` does not take `-O`; `sisu build`, `sisu run` and `sisu test` take it"
+        ),
         "{stderr}"
     );
 }
@@ -4313,7 +4315,8 @@ fn check_should_keep_clap_text_for_a_flag_after_the_double_dash() {
 /// WHEN `sisu explain --format json E0071` runs
 /// THEN the exit code is 2
 /// AND standard error says that `sisu explain` does not take `--format`
-/// AND standard error names `sisu build`, `sisu run` and `sisu check` as the commands that take it
+/// AND standard error names `sisu build`, `sisu run`, `sisu check`, `sisu test` and `sisu verify`
+/// as the commands that take it
 #[test]
 fn explain_should_name_every_command_that_takes_the_format_flag() {
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
@@ -4324,7 +4327,7 @@ fn explain_should_name_every_command_that_takes_the_format_flag() {
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(
         stderr.contains(
-            "`sisu explain` does not take `--format`; `sisu build`, `sisu run` and `sisu check` take it"
+            "`sisu explain` does not take `--format`; `sisu build`, `sisu run`, `sisu check`, `sisu test` and `sisu verify` take it"
         ),
         "{stderr}"
     );
@@ -4527,4 +4530,82 @@ fn build_should_warn_about_a_deprecated_call_and_run() {
     let run = Command::new(&bin).output().expect("binary starts");
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "42\n");
+}
+
+/// GIVEN a file with `fn main() {}` and a `@test` function containing a type error
+/// WHEN `sisu build` runs on it
+/// THEN it exits non-zero and reports E0032 inside the test function
+#[test]
+fn build_should_fail_when_test_function_has_type_error() {
+    let tmp = scratch_path::empty_dir("build_test_type_error");
+    let src = tmp.join("bad_test.sisu");
+    let bin = tmp.join("bad_test");
+    fs::write(
+        &src,
+        "fn main() {}\n@test\nfn t() { let _x: i64 = \"bad\" }\n",
+    )
+    .expect("writes source");
+    let build = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .arg("build")
+        .arg(&src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("sisu starts");
+    assert_eq!(build.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(stderr.contains("E0032"), "stderr: {stderr}");
+}
+
+/// GIVEN a file with a `@test` function and no `main` function
+/// WHEN `sisu build` runs on it
+/// THEN it exits non-zero and reports E0028
+#[test]
+fn build_should_require_main_on_test_only_file() {
+    let tmp = scratch_path::empty_dir("build_test_no_main");
+    let src = tmp.join("only_test.sisu");
+    let bin = tmp.join("only_test");
+    fs::write(&src, "@test\nfn t() { assert(true) }\n").expect("writes source");
+    let build = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .arg("build")
+        .arg(&src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("sisu starts");
+    assert_eq!(build.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(stderr.contains("E0028"), "stderr: {stderr}");
+}
+
+/// GIVEN a file with a `@test` function and an unused generic chain exceeding the mono limit
+/// WHEN `sisu build` runs on it
+/// THEN it exits non-zero and reports E0163
+#[test]
+fn adding_test_should_not_hide_mono_error_in_unused_function() {
+    let tmp = scratch_path::empty_dir("build_test_unused_mono_error");
+    let src = tmp.join("mono_err.sisu");
+    let bin = tmp.join("mono_err");
+    let mut source = String::from("@test\nfn t() {}\nfn g1<T>(x: i64) -> i64 { x + 1 }\n");
+    for k in 2..=17 {
+        use std::fmt::Write as _;
+        let prev = k - 1;
+        writeln!(
+            source,
+            "fn g{k}<T>(x: i64) -> i64 {{ g{prev}<[T]>(x) + g{prev}<T?>(x) }}"
+        )
+        .expect("writes source");
+    }
+    source.push_str("fn _unused() { print(g17<i64>(0)) }\nfn main() {}\n");
+    fs::write(&src, source).expect("writes source");
+    let build = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .arg("build")
+        .arg(&src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("sisu starts");
+    assert_eq!(build.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(stderr.contains("E0163"), "stderr: {stderr}");
 }

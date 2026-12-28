@@ -2349,6 +2349,10 @@ fn valueless_should_ignore_written_match_with_unit_type() {
             },
             reachable: true,
             made: false,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
         };
         let fallback_arm = tir::Arm {
             pattern: tir::Pattern {
@@ -2364,12 +2368,18 @@ fn valueless_should_ignore_written_match_with_unit_type() {
             },
             reachable: true,
             made,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
         };
         tir::Expr::new(
             tir::ExprKind::Match {
                 scrutinee: Box::new(tir::Expr::new(tir::ExprKind::Int(0), Type::I64, span)),
                 temp: tir::LocalId(0),
                 arms: vec![valued_arm, fallback_arm],
+                cover: None,
+                cover_header: None,
             },
             Type::UNIT,
             span,
@@ -2779,6 +2789,7 @@ fn main() {
                 ty: Type::I64,
             },
             else_block: None,
+            cover: None,
         },
         Type::UNIT,
         span,
@@ -2796,7 +2807,7 @@ fn main() {
                 ))),
                 ty: opt_unit,
             },
-            else_block: Some(tir::Block {
+            else_block: Some(Box::new(tir::Block {
                 stmts: Vec::new(),
                 value: Some(Box::new(tir::Expr::new(
                     tir::ExprKind::None,
@@ -2804,7 +2815,8 @@ fn main() {
                     span,
                 ))),
                 ty: opt_unit,
-            }),
+            })),
+            cover: None,
         },
         opt_unit,
         span,
@@ -2829,6 +2841,7 @@ fn array_branches_should_classify_open_valueless_and_clean_loops() {
                     ty: Type::UNIT,
                 },
                 crossed: false,
+                cover: None,
             },
             ty,
             span,
@@ -2888,6 +2901,7 @@ fn without_value_should_select_loop_branch_by_mode_and_keep_if_let_flag() {
                 ty: Type::UNIT,
             },
             crossed: false,
+            cover: None,
         },
         Type::UNIT,
         loop_span,
@@ -2914,6 +2928,7 @@ fn valueless_and_unlifted_should_check_array_literal_and_fill_elements() {
                     ty: then_ty,
                 },
                 else_block: None,
+                cover: None,
             },
             Type::UNIT,
             span,

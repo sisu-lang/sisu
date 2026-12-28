@@ -220,6 +220,7 @@ impl Checker<'_> {
             | ExprKind::Print { .. }
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
+            | ExprKind::Assert { .. }
             | ExprKind::ReadLine
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }
@@ -657,6 +658,7 @@ impl Checker<'_> {
             | ExprKind::Print { .. }
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
+            | ExprKind::Assert { .. }
             | ExprKind::ReadLine
             | ExprKind::Index { .. }
             | ExprKind::Slice { .. }

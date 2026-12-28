@@ -43,18 +43,20 @@ Ir                  file:function
 3,179,028 (26.73%)  ???:LLVMTargetMachineEmitToMemoryBuffer [/src/target/release/sisu]
 1,528,602 (12.85%)  ???:sisuc::codegen::optimize [/src/target/release/sisu]
 1,522,912 (12.80%)  ???:LLVMRunPasses [/src/target/release/sisu]
-  364,516 ( 3.06%)  ???:sisuc::check::check [/src/target/release/sisu]
-  311,015 ( 2.61%)  ???:sisuc::codegen::compile [/src/target/release/sisu]
+  364,516 ( 3.06%)  ???:sisuc::check::check_with_mode [/src/target/release/sisu]
+  311,015 ( 2.61%)  ???:sisuc::codegen::compile_unit [/src/target/release/sisu]
   258,486 ( 2.17%)  ???:sisuc::lexer::lex [/src/target/release/sisu]
   192,820 ( 1.62%)  ???:sisuc::parser::parse [/src/target/release/sisu]
    50,907 ( 0.43%)  ???:<clap_builder::parser::parser::Parser>::get_matches_with [/src/target/release/sisu]
-   43,557 ( 0.37%)  ???:sisuc::mir::build_with [/src/target/release/sisu]
-   11,406 ( 0.10%)  ???:sisuc::mono::instantiate [/src/target/release/sisu]
-    9,705 ( 0.08%)  ???:<core::iter::adapters::filter_map::FilterMap<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<core::option::Option<sisuc::tir::Function>>>, sisuc::check::check::{closure#3}> as core::iter::traits::iterator::Iterator>::next [/src/target/release/sisu]
+   43,557 ( 0.37%)  ???:sisuc::mir::build_for_mode_with [/src/target/release/sisu]
+   11,406 ( 0.10%)  ???:sisuc::mono::instantiate_with_mode [/src/target/release/sisu]
+    9,705 ( 0.08%)  ???:<core::iter::adapters::filter_map::FilterMap<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<core::option::Option<sisuc::tir::Function>>>, sisuc::check::check_with_mode::{closure#3}> as core::iter::traits::iterator::Iterator>::next [/src/target/release/sisu]
        80 ( 0.00%)  /home/mikko/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/convert/num.rs:sisuc::lexer::lex
 """
-MONO_LINE = "   11,406 ( 0.10%)  ???:sisuc::mono::instantiate [/src/target/release/sisu]\n"
-CHECK_LINE = "  364,516 ( 3.06%)  ???:sisuc::check::check [/src/target/release/sisu]\n"
+MONO_LINE = (
+    "   11,406 ( 0.10%)  ???:sisuc::mono::instantiate_with_mode [/src/target/release/sisu]\n"
+)
+CHECK_LINE = "  364,516 ( 3.06%)  ???:sisuc::check::check_with_mode [/src/target/release/sisu]\n"
 EXPECTED_COUNTS = {
     "lex": 258486,
     "parse": 192820,
@@ -548,22 +550,22 @@ class ScalingTest(unittest.TestCase):
             self.assertNotIn("--tool=callgrind", self.log())
 
     def test_stage_function_shown_twice_should_stop_the_sweep(self) -> None:
-        """GIVEN callgrind output with `sisuc::check::check` and `sisuc::check::check.llvm.123`
+        """GIVEN callgrind output with `sisuc::check::check_with_mode` and its `.llvm.123` clone
         AND output with the function from two source files, both with an object field
         WHEN `stage_counts` reads it
         THEN it raises Fail and names the function
         AND it names each match by its file and function
         """
-        clone = "   364,516 ( 3.06%)  ???:sisuc::check::check.llvm.123 [/src/target/release/sisu]\n"
-        with self.assertRaisesRegex(Fail, "sisuc::check::check .*2 times"):
+        clone = "   364,516 ( 3.06%)  ???:sisuc::check::check_with_mode.llvm.123 [/src/target/release/sisu]\n"
+        with self.assertRaisesRegex(Fail, "sisuc::check::check_with_mode .*2 times"):
             sc.stage_counts(ANNOTATE + clone)
         # The same function from two source files, as a build with debug information gives it.
-        one = "  100 ( 1.00%)  /src/a.rs:sisuc::check::check [/src/target/debug/sisu]\n"
-        two = "   50 ( 0.50%)  /src/b.rs:sisuc::check::check [/src/target/debug/sisu]\n"
+        one = "  100 ( 1.00%)  /src/a.rs:sisuc::check::check_with_mode [/src/target/debug/sisu]\n"
+        two = "   50 ( 0.50%)  /src/b.rs:sisuc::check::check_with_mode [/src/target/debug/sisu]\n"
         with self.assertRaises(Fail) as raised:
             sc.stage_counts(ANNOTATE.replace(CHECK_LINE, one + two))
-        self.assertIn("/src/a.rs:sisuc::check::check", str(raised.exception))
-        self.assertIn("/src/b.rs:sisuc::check::check", str(raised.exception))
+        self.assertIn("/src/a.rs:sisuc::check::check_with_mode", str(raised.exception))
+        self.assertIn("/src/b.rs:sisuc::check::check_with_mode", str(raised.exception))
 
     def test_known_row_of_a_shape_not_measured_should_be_skipped(self) -> None:
         """GIVEN a known row for the type depth shape
@@ -717,6 +719,7 @@ class ScalingTest(unittest.TestCase):
             ("field move", 100),
             ("string words", 50),
             ("inline chain", 300),
+            ("asserts", 250),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
 
@@ -824,6 +827,7 @@ class ScalingTest(unittest.TestCase):
             "field move": (lambda t: t.count("move a.next"), 1),
             "string words": (lambda t: t.count("s.words()"), 0),
             "inline chain": (lambda t: t.count("while i < 1"), 0),
+            "asserts": (lambda t: t.count("assert(val(n) != 1"), 0),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():
@@ -919,9 +923,11 @@ class ScalingTest(unittest.TestCase):
         """
         self.assertEqual(sc.stage_counts(ANNOTATE), EXPECTED_COUNTS)
         # A function with a longer name is no clone, and an LTO clone counts alone.
-        longer = "    1,000 ( 0.01%)  ???:sisuc::check::check_item [/src/target/release/sisu]\n"
+        longer = "    1,000 ( 0.01%)  ???:sisuc::check::check_with_mode_item [/src/target/release/sisu]\n"
         self.assertEqual(sc.stage_counts(ANNOTATE + longer), EXPECTED_COUNTS)
-        clone = ANNOTATE.replace("sisuc::check::check ", "sisuc::check::check.llvm.123 ")
+        clone = ANNOTATE.replace(
+            "sisuc::check::check_with_mode ", "sisuc::check::check_with_mode.llvm.123 "
+        )
         self.assertEqual(sc.stage_counts(clone), EXPECTED_COUNTS)
 
     def test_rule_should_find_issue_344_in_the_saved_counts(self) -> None:

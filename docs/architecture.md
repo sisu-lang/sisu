@@ -44,7 +44,10 @@ with `--no-take`. It runs each build and judges the runs
 stop the pipeline early, as
 [Developing Sisu](development.md#look-inside-the-compiler) lists.
 `--format json` switches the diagnostics to JSON Lines, and `sisu explain <code>`
-prints the explanation of a code and runs no stage.
+prints the explanation of a code and runs no stage. `lib.rs` builds one test
+binary and `test_runner.rs` runs each `@test` function in a child process for
+`sisu test` and `sisu verify`. `coverage.rs` numbers user coverage points before
+`mono` and computes git diff scope.
 `--timings` on `sisu build` and `sisu check` makes `timings.rs` record the
 wall time of each stage that runs, and `report.rs` prints it to stderr.
 
@@ -147,9 +150,9 @@ through the count-1 path of the join helper `@sisu_rc.concat.string`. A `push` o
 call keeps its optional receiver and deferred arguments on `MutCall::safe`.
 The checker emits `Place::Some` only where storage holds an optional. It folds
 each top-level `const` to a literal and replaces every use of its name with that literal. A call to one of the
-built-in prelude functions, `print`, `eprint`, `panic`, `read_line` and `dbg`,
-has its own rule, and `panic(msg)` and
-`todo` become a `Panic` node of type `never`. A format spec on a part becomes a padding and a precision, and a precision on a
+built-in prelude functions, `print`, `eprint`, `panic`, `read_line`, `dbg` and
+`assert`, has its own rule. `panic(msg)` and `todo` become a `Panic` node of
+type `never`, and `assert` becomes an `Assert` node of type `unit`. A format spec on a part becomes a padding and a precision. A precision on a
 value that is not an `f64` is an error. A method on an `f64`, such as
 `x.sqrt()` or `x.max(y)`, becomes a `Math` node, and a constant such as
 `f64.pi` becomes a literal. The prelude file may extend a built-in type, and a
@@ -306,8 +309,11 @@ argument must bind each parameter that the type names. Otherwise its result is u
 the checker still checks the code that uses a typed value. `check/attribute.rs`
 checks each declaration's attribute list against one table (`ATTRIBUTES`):
 unknown names, allowed declarations, duplicates, conflicts and arguments. It
-stores `@inline` and `@noinline` on the signature and warns with W0017 at each
-use of a `@deprecated` declaration. Deprecation does not reach `tir`. A program with
+stores `@inline`, `@noinline` and `@test` on the signature and warns with W0017
+at each use of a `@deprecated` declaration. Deprecation does not reach `tir`.
+In `CompileMode::Check`, `main` is optional when at least one `@test` exists.
+`CompileMode::Test` and `CompileMode::Verify` never require `main`. `unused_names.rs` roots live code at `main`, every `@test`
+function and `_`-prefixed items. A program with
 no errors comes out as the typed tree, `tir`, which `mir` is built from. A type
 in `tir` is a 4-byte `Type` handle into one table (`types.rs`), as a name is a
 `Symbol`; its `kind()` gives the structure, and equal structures get the same
@@ -343,8 +349,9 @@ The first line of `--emit tir` says whether `mono` took this fast path.
 A requirement can take `mut self` while the method that `mono` picks takes
 plain `self`. Then `mono` rewrites the call. The receiver is no `mut` part any
 more: its value is read before the call, and nothing is stored back.
-`mono` starts from the user's functions only. A prelude function joins the
-program when a function that the program has calls it. `--emit tir` prints the
+`mono` starts from the user's functions only. In `CompileMode::Program`, it
+omits `@test` bodies while keeping `FuncId`s remapped. In `Test` and `Verify`
+modes, it roots at `@test` functions. A prelude function joins the program when a function that the program has calls it. `--emit tir` prints the
 program after `mono`, with the prelude functions that it reaches.
 
 **mir** (`mir/`). The mid-level IR between `tir` and LLVM IR
@@ -404,22 +411,27 @@ A call through the table of an `any` value (`dyn_call`) has a fixed convention, 
 one: its receiver is borrowed and every other argument is owned, and the entry of the table adapts
 to the method's own flags. It may run any written method, so it is a clobber, as a call is. A
 conversion to `any` (`to_any`) consumes its operand.
-`tir` carries no moves. `--emit mir` prints the result.
+`tir` carries no moves. In `CompileMode::Verify`, `mir` emits
+`Statement::RecordAssert` for each `assert` and `Statement::Cover(id)` at each
+coverage block entry. `--emit mir` prints the result.
 
 **Codegen** (`codegen/`). Walks `mir` and builds an LLVM module through the
 [inkwell](https://github.com/TheDan64/inkwell) bindings. Each Sisu function
 becomes an LLVM function named `sisu.<name>`, and each method of a struct or an
 enum one named `sisu.<Type>.<method>`; an instantiation keeps the name `mono`
 gave it, as in `sisu.first<i64>`, `sisu.Stack<string>.peek` and
-`sisu.Celsius.Convert<Fahrenheit>.convert`. Codegen also emits a `main` with the C
-signature,
-which the C startup code calls and which runs `sisu.main`, passing it `args`,
-a `[string]` built from `argc` and `argv`, when `sisu.main` takes that
-parameter. Integer overflow
+`sisu.Celsius.Convert<Fahrenheit>.convert`. Codegen also emits a C `main` function. The C startup code calls it to run
+`sisu.main`, passing `args` (a `[string]` built from `argc` and `argv`) when
+`sisu.main` takes that parameter. In `CompileMode::Test` and `CompileMode::Verify`, unit 0 emits a C
+`main` that calls `sisu_test_init` and dispatches one `@test` function by index.
+In `CompileMode::Verify`, unit 0 defines `@__sisu_cov` with external linkage
+and hidden visibility, and every other unit declares it. Integer overflow
 and division by zero call `sisu_panic` instead of wrapping
 ([ADR 0003](adr/0003-arithmetic-panics.md)). A `Panic` node, which `panic`
 and `todo` lower to, calls `sisu_panic_message` with its location and
-message, then ends the block with `unreachable`. Codegen gives each prelude
+message, then ends the block with `unreachable`. A failing `assert` calls `sisu_panic_assert` or `sisu_panic_assert_cmp` from
+a cold block. Comparison formatting uses a `noinline`, `cold`
+`sisu_assert.format.<T>` helper per operand type. Codegen gives each prelude
 function two more last parameters, a pointer and a length: the source location
 of its caller. A panic in the function reports that location, so it names the
 user's call and not a line of the prelude. The helpers that call a written
@@ -638,7 +650,8 @@ program links one of them. Generated code calls it to print values, to read
 lines, to panic and to allocate and free boxes, arrays and strings:
 `sisu_print_int`, `sisu_print_u64`, `sisu_print_f64`, `sisu_print_bool`,
 `sisu_eprint_int`, `sisu_eprint_u64`, `sisu_eprint_f64`, `sisu_eprint_bool`,
-`sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`,
+`sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`, `sisu_panic_assert`,
+`sisu_panic_assert_cmp`,
 `sisu_alloc`, `sisu_realloc` and `sisu_free`. Each allocator archive also
 exports `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast` for the
 default fast path: `sisu-runtime-mimalloc` forwards them to `mi_malloc_small`,
@@ -676,9 +689,11 @@ it out over lines into that sink. The `sisu_print_*` functions write into a buff
 and `main` calls `sisu_flush_stdout` before it returns. The `sisu_eprint_*`
 functions write each value at once, in one write to standard error. The
 runtime counts the blocks that are allocated and not yet freed. A program
-built with `--rc-checks` calls `sisu_rc_fault` when a count check fails, and
-`sisu_rc_check_exit` at a normal exit, which fails when that number is not
-zero. Both exit with code 102.
+built with `--rc-checks` calls `sisu_rc_fault` when a count check fails. It
+calls `sisu_rc_check_exit` at a normal exit, which fails when that count is
+not zero. Both exit with code 102. `test_support.rs` holds `sisu_test_init`,
+`sisu_test_record_assert` and `sisu_test_finish_report`, which writes the
+child's report file on exit or panic.
 
 **Source positions** (`source.rs`). `Span` is a byte range of the source, kept
 as two `u32` offsets; `MAX_SOURCE`, 1 GiB, is the longest source that keeps
@@ -703,10 +718,11 @@ diagnostic still scans the line once for its checks (a `shortcut:` in
 `render.rs`). `diagnostic/json.rs` writes the same
 diagnostic as one JSON line, and `diagnostic/suggest.rs` finds the closest
 name for a did-you-mean fix. `report.rs` writes diagnostics and tool errors
-as text or JSON, counts them and ends with the summary. Before it writes one,
-`front_end::sound_fixes` drops any fix of a lexer or parser diagnostic whose
-result would lex or parse worse than the input, and makes unsafe any safe fix
-whose edits cover a comment or another lexer error, text no rule sees. Each
+as text or JSON, counts them and ends with the summary. `sisu test` and
+`sisu verify` write all JSON Lines to one stdout stream and embed
+`explanations` in `test_summary` or `verify_summary`. Before it writes one, `front_end::sound_fixes` drops any fix of a lexer or
+parser diagnostic that makes lexing or parsing worse. It also makes unsafe any
+safe fix whose edits cover a comment or another lexer error. Each
 judgement parses the source again, so it judges only the first 100 fixes and
 drops the rest. It judges a checker fix only at a line's end or around a
 dropped `;`, where the fix can change where a statement ends. Judging every one

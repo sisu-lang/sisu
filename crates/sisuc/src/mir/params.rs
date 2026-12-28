@@ -67,7 +67,11 @@ pub(super) fn assumed(program: &tir::Program) -> Vec<Vec<bool>> {
 
 /// Per function and parameter, whether the parameter is borrowed: counted, and not consumed.
 /// `functions` is lowered mir, before any pass, and `reuses` marks the parameters it seeds owned.
-pub(super) fn infer(functions: &[Function], main: FuncId, reuses: &[Vec<bool>]) -> Vec<Vec<bool>> {
+pub(super) fn infer(
+    functions: &[Function],
+    main: Option<FuncId>,
+    reuses: &[Vec<bool>],
+) -> Vec<Vec<bool>> {
     let mut first = Vec::with_capacity(functions.len());
     let mut nodes = 0;
     for function in functions {
@@ -81,8 +85,10 @@ pub(super) fn infer(functions: &[Function], main: FuncId, reuses: &[Vec<bool>]) 
         owned: vec![false; nodes],
         work: Vec::new(),
     };
-    for param in 0..functions[main.0].params {
-        graph.seed(first[main.0] + param);
+    if let Some(main) = main {
+        for param in 0..functions[main.0].params {
+            graph.seed(first[main.0] + param);
+        }
     }
     for (id, marks) in reuses.iter().enumerate() {
         for (param, _) in marks.iter().enumerate().filter(|&(_, &marked)| marked) {
@@ -498,6 +504,7 @@ fn exits_of(function: &Function) -> Vec<Exit> {
                 | Terminator::TestPresentChain { .. }
                 | Terminator::SwitchValue { .. }
                 | Terminator::Panic { .. }
+                | Terminator::AssertPanic { .. }
                 | Terminator::Unreachable => break Exit::Other,
             }
         };

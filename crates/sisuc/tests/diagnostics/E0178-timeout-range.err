@@ -1,0 +1,18 @@
+error[E0178]: `timeout` must be between 1 and 4294967295
+ --> E0178-timeout-range.sisu:4:16
+  |
+4 | @test(timeout: 0)
+  |                ^ out of range
+  |
+  = help: use a value from 1 to 4294967295
+
+error[E0178]: `timeout` must be between 1 and 4294967295
+ --> E0178-timeout-range.sisu:6:16
+  |
+6 | @test(timeout: 4294967296)
+  |                ^^^^^^^^^^ out of range
+  |
+  = help: use a value from 1 to 4294967295
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0178

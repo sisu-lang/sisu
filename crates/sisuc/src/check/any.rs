@@ -356,10 +356,6 @@ impl Checker<'_> {
     /// an interface that inherits `I` keeps its data, and any other value goes into a counted box
     /// (`mono` and `codegen` choose, by the type that a parameter stands for). An optional
     /// does not convert: unwrap it first. An optional `any` value is written `(any I)?`.
-    #[expect(
-        clippy::result_large_err,
-        reason = "checker passes Checked directly without boxing on the error path"
-    )]
     pub(super) fn any_conversion(
         &mut self,
         at: Span,

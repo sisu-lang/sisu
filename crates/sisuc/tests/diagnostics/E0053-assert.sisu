@@ -1,0 +1,6 @@
+// GIVEN a call to `assert` with zero arguments on line 5, column 5
+// WHEN `sisu check` runs on the file
+// THEN it reports E0053 saying `assert` takes 1 or 2 arguments
+fn main() {
+    assert()
+}

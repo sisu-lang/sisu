@@ -3190,7 +3190,8 @@ impl Checker<'_> {
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
-            | ExprKind::MutCall { .. } => None,
+            | ExprKind::MutCall { .. }
+            | ExprKind::Assert { .. } => None,
         }
     }
 
@@ -3478,7 +3479,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         ExprKind::ArrayFill { value, .. }
         | ExprKind::Wrap(value)
         | ExprKind::Dbg { operand: value, .. } => f(value),
-        ExprKind::Loop { body, crossed } => {
+        ExprKind::Loop { body, crossed, .. } => {
             let crossed = *crossed;
             each_loop_break_block_mut(
                 body,
@@ -3551,6 +3552,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::Concat { .. }
         | ExprKind::Compare { .. }
         | ExprKind::Equal { .. }
+        | ExprKind::Assert { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. }
         | ExprKind::Return(_)
@@ -3619,7 +3621,7 @@ pub(super) fn each_loop_break_block_mut(
                 each_loop_break_expr_mut(e, depth, crossed, on_before, on_after, on_for_array);
             }
             tir::Stmt::Assign { place, value, .. }
-            | tir::Stmt::Append { place, value }
+            | tir::Stmt::Append { place, value, .. }
             | tir::Stmt::Push { place, value, .. }
             | tir::Stmt::Compound { place, value, .. } => {
                 place.each_expr_mut(&mut |e| {
@@ -3698,6 +3700,7 @@ pub(super) fn each_loop_break_expr_mut(
             cond,
             then_block,
             else_block,
+            ..
         } = &mut e.kind
         {
             each_loop_break_expr_mut(cond, inner, crossed, on_before, on_after, on_for_array);
@@ -4086,7 +4089,8 @@ mod tests {
         let kind = ExprKind::If {
             cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
             then_block: block(then),
-            else_block: Some(block(other)),
+            else_block: Some(Box::new(block(other))),
+            cover: None,
         };
         tir::Expr::new(kind, ty, at(n))
     }
@@ -4107,6 +4111,7 @@ mod tests {
             cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
             then_block,
             else_block: None,
+            cover: None,
         };
         tir::Expr::new(kind, Type::UNIT, at(n))
     }

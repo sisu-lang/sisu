@@ -1,0 +1,13 @@
+error[E0194]: cannot call `@test` function `t`
+ --> E0194.sisu:6:13
+  |
+4 | @test
+  | ----- defined as a test here
+5 | fn t() {}
+6 | fn main() { t() }
+  |             ^ test function
+  |
+  = help: move the shared logic into a normal helper function
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0194

@@ -2022,12 +2022,18 @@ impl<'a> Parser<'a> {
         if self.lexer_in(header).next().is_some() {
             return None;
         }
+        let has_test = kind == BrokenKind::Function
+            && self
+                .attrs
+                .iter()
+                .any(|attr| attr.path.len() == 1 && attr.path[0].name.as_str() == "test");
         Some(Broken {
             name: Ident {
                 name: *name,
                 span: self.tokens[at].span,
             },
             kind,
+            has_test,
         })
     }
 
@@ -2284,6 +2290,7 @@ impl<'a> Parser<'a> {
                     let Some(Broken {
                         name,
                         kind: BrokenKind::Function,
+                        ..
                     }) = self.header(start)
                     else {
                         return Err(error);
@@ -12303,7 +12310,7 @@ mod tests {
             panic!("expected struct P alone, found {:?}", parsed.program.items);
         };
         assert_eq!(p.keyword, Span::new(0, 6));
-        let [Broken { name, kind }] = parsed.program.broken.as_slice() else {
+        let [Broken { name, kind, .. }] = parsed.program.broken.as_slice() else {
             panic!(
                 "expected one broken item, found {:?}",
                 parsed.program.broken

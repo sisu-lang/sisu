@@ -1,0 +1,10 @@
+error[E0178]: `panic` holds a control character
+ --> E0178-control-char-panic.sisu:4:14
+  |
+4 | @test(panic: "a\t")
+  |              ^^^^^ control character
+  |
+  = help: write only printable text
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

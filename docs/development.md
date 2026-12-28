@@ -1720,6 +1720,8 @@ These flags run the pipeline up to one stage and stop there.
 | `sisu build --timings file.sisu` | The time of each stage, one `timings:` line each, on stderr after the diagnostics. It also works with `--emit <output>`, which times only the stages that make it, and on `sisu check` |
 | `sisu build --codegen-units 1 file.sisu` | One LLVM module, optimized as a whole, as before codegen units; the default splits a large program into at most 8 units ([ADR 0045](adr/0045-codegen-units-split-by-default.md)). With `--emit ir` or `--emit ir-raw` and more than one unit, `sisu` prints each unit under a `; codegen unit` header; one unit prints with no header |
 | `sisu check file.sisu` | Only diagnostics; exits with code 1 if any is an error |
+| `sisu test [OPTIONS] file.sisu [FILTER]` | Builds one test binary and runs each matching `@test` function in its own child process (`--list`, `--filter`, `-j`, `--timeout`, `--nocapture`, `--format json`, `-e`) |
+| `sisu verify [OPTIONS] file.sisu` | Runs six verification gates with `--rc-checks`, ASan on Linux (`--no-asan` disables it), and diff-scoped coverage (`--since`, `--all-coverage`, `--min-coverage`, `-j`, `--timeout`, `--format json`, `-e`) |
 | `sisu explain E0001` | The explanation of a diagnostic code, in any case; unknown codes exit with code 1 |
 
 `--timings` does not stop the pipeline early: it only adds the `timings:` lines.
@@ -1752,9 +1754,10 @@ timings: total         2.8 ms  100.0%
 - `--timings` does not work with `--format json`, and `sisu run` does not take
   it.
 
-`--format json` writes diagnostics, tool errors and a closing summary to
-stderr as JSON Lines. `build`, `run` and `check` take it; `explain` does not.
-[Diagnostic codes](diagnostics/README.md#json-output) describes the objects.
+`--format json` writes JSON Lines. `build`, `run` and `check` write
+diagnostics, tool errors and a closing summary to stderr. `test` and `verify`
+write all JSON Lines to stdout and leave stderr empty. `explain` does not take
+it. [Diagnostic codes](diagnostics/README.md#json-output) describes the objects.
 
 `-O2` or `-O3` works with `--emit ir` and when building an executable:
 `sisu build -O2 file.sisu`.
