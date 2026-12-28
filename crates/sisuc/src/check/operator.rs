@@ -305,7 +305,7 @@ impl Checker<'_> {
             ty.is_some_and(|ty| {
                 matches!(ty.kind(), TypeKind::Infer(_))
                     && c.table.default_open(ty) == Type::I64
-                    && (target != Type::F64 || !c.table.closed_int(ty))
+                    && (!target.is_float() || !c.table.closed_int(ty))
             })
         };
         if let Some(Some(target)) = (types.iter().find(|ty| closed(ty))).or_else(|| types.first())

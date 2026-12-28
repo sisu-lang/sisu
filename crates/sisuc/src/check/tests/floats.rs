@@ -979,7 +979,7 @@ fn closed_int_beside_f32_should_report_e0032() {
         ),
         (
             "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(1 < n < x)\n}",
-            (4, 17),
+            (4, 13),
         ),
         (
             "fn main() {\n    let n = 5\n    let mut x: f32 = 2.0\n    x += n\n}",

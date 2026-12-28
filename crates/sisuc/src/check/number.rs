@@ -260,13 +260,7 @@ impl Checker<'_> {
                         .map(|&(_, v)| v),
                 };
                 let Some(x) = found else {
-                    let names: Vec<&str> = match float {
-                        FloatType::F32 => CONSTANTS_F32
-                            .iter()
-                            .map(|(constant, _)| *constant)
-                            .collect(),
-                        FloatType::F64 => CONSTANTS.iter().map(|(constant, _)| *constant).collect(),
-                    };
+                    let names = CONSTANTS.iter().map(|(constant, _)| *constant);
                     let d = no_member(Definition::Constant, ty.to_string(), member, names);
                     return Some(Err(Poisoned::untyped(self.diagnostics.error(d))));
                 };

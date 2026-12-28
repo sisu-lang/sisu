@@ -21,8 +21,12 @@ fn main() {
     print(u32(over_u32) ?? 99)
     let lo_i64: f32 = -9223372036854775808.0
     print(i64(lo_i64) ?? 99)
+    let hi_i64: f32 = 9223371487098961920.0
+    print(i64(hi_i64) ?? 99)
     let over_i64: f32 = 9223372036854775808.0
     print(i64(over_i64) ?? 99)
+    let hi_u64: f32 = 18446742974197923840.0
+    print(u64(hi_u64) ?? 99)
     let over_u64: f32 = 18446744073709551616.0
     print(u64(over_u64) ?? 99)
     let h1: f32 = 3.0

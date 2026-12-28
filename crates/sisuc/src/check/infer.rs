@@ -5939,17 +5939,19 @@ pub(super) trait WriteBack {
     }
 }
 
-/// Each `Int` node whose type is `f64` becomes a `Float`, as the checker makes it for a literal
-/// that the context types `f64`.
+/// Each `Int` node typed `f32` or `f64` becomes a `Float`. This matches direct literals.
 fn float_literals(e: &mut tir::Expr) {
     if let ExprKind::Int(value) = e.kind
-        && e.ty == Type::F64
+        && let Some(float) = e.ty.float_type()
     {
         #[expect(
             clippy::cast_precision_loss,
             reason = "E0104 has checked that the literal is exact when its variable settled"
         )]
-        let x = value as f64;
+        let x = match float {
+            FloatType::F32 => f64::from(value as f32),
+            FloatType::F64 => value as f64,
+        };
         e.kind = ExprKind::Float(x);
     }
     e.each_child_mut(&mut float_literals);

@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-/// The longest text of an `f32` from `{:?}` (with margin for exact decimal forms).
+/// The longest text of an `f32`: `-9999999000000000.0`.
 const FLOAT32_BYTES: usize = 19;
 
 /// The longest text of an `f64`: `-2.2250738585072014e-308`.
@@ -178,6 +178,7 @@ mod tests {
             (f32::MIN, "-3.4028235e38"),
             (-f32::MIN_POSITIVE, "-1.1754944e-38"),
             (1.4e-45_f32, "1e-45"),
+            (-9_999_999_000_000_000.0_f32, "-9999999000000000.0"),
             (f32::NAN, "nan"),
             (f32::INFINITY, "inf"),
             (f32::NEG_INFINITY, "-inf"),
@@ -194,6 +195,7 @@ mod tests {
             let len = end.addr() - out.as_ptr().addr();
             assert_eq!(&out[..len], want.as_bytes(), "{x}");
         }
+        assert_eq!("-9999999000000000.0".len(), FLOAT32_BYTES);
         let mut out = vec![0_u8; 41 + 30];
         // SAFETY: `out` has room for the tight `41 + 30` byte widened `f32` bound.
         #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
