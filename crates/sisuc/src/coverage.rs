@@ -501,7 +501,7 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
-    use crate::front_end::{PRELUDE_SOURCE, checked_timed_with_mode};
+    use crate::front_end::{checked_timed_with_mode, PRELUDE_SOURCE};
     use crate::source::line_col;
     use crate::timings::Timings;
 
@@ -879,11 +879,9 @@ fn t() {
                 tir::CompileMode::Program,
             );
             assert!(cov.is_none());
-            assert!(
-                diagnostics
-                    .iter()
-                    .all(|d| d.severity() != crate::diagnostic::Severity::Error)
-            );
+            assert!(diagnostics
+                .iter()
+                .all(|d| d.severity() != crate::diagnostic::Severity::Error));
             let program = program.expect("program should compile");
             let mir = crate::mir::build_for_mode(&program, tir::CompileMode::Program);
             mir.functions
@@ -1037,6 +1035,131 @@ fn t_two() {
                 (CoverageKind::IfElse, "2:16".to_owned(), 0),
                 (CoverageKind::FnEntry, "4:4".to_owned(), 1),
             ]
+        );
+    }
+
+    #[test]
+    fn verify_lowering_should_handle_implicit_else_variants_without_panicking() {
+        let src = "\
+enum E { A(i64); B }
+fn ret_if(b: bool) -> i64 {
+    if b { return 1 }
+    2
+}
+fn fall_if(b: bool) -> i64 {
+    let mut x = 1
+    if b { x = 2 }
+    x
+}
+fn ret_if_let_i64(o: i64?) -> i64 {
+    if let x = o { return x }
+    0
+}
+fn ret_if_let_str(o: string?) -> i64 {
+    if let s = o { return s.len() }
+    0
+}
+fn ret_if_let_enum(e: E) -> i64 {
+    if let A(x) = e { return x }
+    0
+}
+fn else_if_no_final(a: bool, b: bool) -> i64 {
+    if a { return 1 } else if b { return 2 }
+    3
+}
+@test
+fn t() {
+    assert(ret_if(true) == 1)
+    assert(fall_if(false) == 1)
+    assert(ret_if_let_i64(Some(5)) == 5)
+    assert(ret_if_let_str(Some(\"hi\")) == 2)
+    assert(ret_if_let_enum(E.A(3)) == 3)
+    assert(else_if_no_final(false, true) == 2)
+}
+";
+        let (program, cov_map, diagnostics) = crate::on_compiler_stack(|| {
+            crate::front_end::front_end_with_coverage(
+                PRELUDE_SOURCE,
+                src,
+                &mut Timings::off(),
+                tir::CompileMode::Verify,
+            )
+        });
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| d.severity() != crate::diagnostic::Severity::Error),
+            "unexpected errors: {diagnostics:?}"
+        );
+        let program = program.expect("program should compile");
+        let cov_map = cov_map.expect("verify mode should produce coverage map");
+        let mir = crate::mir::build_for_mode(&program, tir::CompileMode::Verify);
+        let cover_count = mir
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.stmts)
+            .filter(|s| matches!(s, crate::mir::Statement::Cover(_)))
+            .count();
+        assert!(cover_count >= cov_map.points.len());
+    }
+
+    #[test]
+    fn coverage_numbering_should_record_optional_push_and_full_chain_body_span() {
+        let src = "fn f(mut xs: [i64]?) { xs?.push(1) }";
+        let (_, map) = numbered(src);
+        let somes: Vec<_> = map
+            .points
+            .iter()
+            .filter(|p| p.kind == CoverageKind::OptionalChainSome)
+            .collect();
+        let nones: Vec<_> = map
+            .points
+            .iter()
+            .filter(|p| p.kind == CoverageKind::OptionalChainNone)
+            .collect();
+        assert_eq!(
+            somes.len(),
+            1,
+            "xs?.push(1) should emit optional_chain_some"
+        );
+        assert_eq!(
+            nones.len(),
+            1,
+            "xs?.push(1) should emit optional_chain_none"
+        );
+        assert_eq!(pos(src, nones[0].span), "1:26");
+        assert_eq!(slice(src, somes[0].body_span.unwrap()), "push(1)");
+
+        let src = "class C { mut xs: [i64]? }\nfn f(c: C?) {\n  c?.xs?.push(\n    1\n  )\n}";
+        let (_, map) = numbered(src);
+        let somes: Vec<_> = map
+            .points
+            .iter()
+            .filter(|p| p.kind == CoverageKind::OptionalChainSome)
+            .collect();
+        let nones: Vec<_> = map
+            .points
+            .iter()
+            .filter(|p| p.kind == CoverageKind::OptionalChainNone)
+            .collect();
+        assert_eq!(
+            somes.len(),
+            2,
+            "c?.xs?.push should emit two optional_chain_some points"
+        );
+        assert_eq!(
+            nones.len(),
+            2,
+            "c?.xs?.push should emit two optional_chain_none points"
+        );
+        let outer_some = somes
+            .iter()
+            .find(|p| pos(src, p.span) == "3:4")
+            .expect("outer ?. should be at 3:4");
+        assert_eq!(
+            slice(src, outer_some.body_span.unwrap()),
+            "xs?.push(\n    1\n  )"
         );
     }
 }
