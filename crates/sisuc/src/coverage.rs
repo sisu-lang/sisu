@@ -1730,7 +1730,7 @@ fn t() {
 
     fn write_and_commit(dir: &Path, name: &str, content: &str, msg: &str) {
         std::fs::write(dir.join(name), content).expect("source file should write");
-        run_git(dir, &["add", name]);
+        run_git(dir, &["--literal-pathspecs", "add", name]);
         run_git(dir, &["commit", "-m", msg]);
     }
 
@@ -2098,5 +2098,33 @@ fn b() -> i64 { 2 }
         assert_eq!(empty_report.required, 0);
         assert!((empty_report.pct - 100.0).abs() < f64::EPSILON);
         assert!(empty_report.passed);
+    }
+
+    #[test]
+    fn git_scope_should_treat_glob_filenames_literally() {
+        let repo = temp_dir("literal-pathspec");
+        init_repo(&repo.0);
+
+        // Untracked `b[1].sisu` beside dirty tracked `b1.sisu` must resolve to File.
+        let b1 = repo.0.join("b1.sisu");
+        let b_bracket = repo.0.join("b[1].sisu");
+        write_and_commit(&repo.0, "b1.sisu", "fn f() -> i64 { 1 }\n", "add b1");
+        std::fs::write(&b1, "fn f() -> i64 { 2 }\n").unwrap();
+        std::fs::write(&b_bracket, "fn g() -> i64 { 3 }\n").unwrap();
+        let res = resolve_git_scope(Some(&b_bracket), None, false)
+            .expect("untracked glob filename should resolve");
+        assert_eq!(res.scope, CoverageScope::File);
+        assert_eq!(res.since, None);
+
+        // Clean tracked `a[1].sisu` beside dirty tracked `a1.sisu` must resolve to File.
+        let a1 = repo.0.join("a1.sisu");
+        let a_bracket = repo.0.join("a[1].sisu");
+        write_and_commit(&repo.0, "a1.sisu", "fn h() -> i64 { 1 }\n", "add a1");
+        write_and_commit(&repo.0, "a[1].sisu", "fn k() -> i64 { 1 }\n", "add a[1]");
+        std::fs::write(&a1, "fn h() -> i64 { 2 }\n").unwrap();
+        let res = resolve_git_scope(Some(&a_bracket), None, false)
+            .expect("clean glob filename should resolve");
+        assert_eq!(res.scope, CoverageScope::File);
+        assert_eq!(res.since, None);
     }
 }
