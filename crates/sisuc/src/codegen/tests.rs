@@ -6,6 +6,7 @@ use crate::parser::parse_ok;
 use crate::payload_limit;
 use crate::tir::BinaryOp;
 use inkwell::GlobalVisibility;
+use inkwell::types::BasicMetadataTypeEnum;
 use inkwell::values::{AnyValue, CallSiteValue, InstructionOpcode, InstructionValue, Operand};
 use std::panic::{self, AssertUnwindSafe};
 
@@ -5243,8 +5244,7 @@ fn a_diamond_of_interfaces_should_build_one_table_for_each() {
     );
 }
 
-/// Runs `check` on the `Codegen` of `src`, which needs no layout for the drop decisions.
-fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
+fn with_codegen_opt(src: &str, lay_out: bool, check: impl FnOnce(&Codegen<'_, '_>)) {
     let context = Context::create();
     let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
@@ -5253,7 +5253,7 @@ fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
     let mir = mir::build(&program);
     let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
-    let codegen = Codegen::new(
+    let mut codegen = Codegen::new(
         &context,
         &program,
         &mir,
@@ -5265,7 +5265,15 @@ fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
         OptLevel::O0,
         false,
     );
+    if lay_out {
+        codegen.lay_out_types();
+    }
     check(&codegen);
+}
+
+/// Runs `check` on the `Codegen` of `src`, which needs no layout for the drop decisions.
+fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
+    with_codegen_opt(src, false, check);
 }
 
 /// GIVEN a leaf array, an array of a recursive enum, and boxes of a number and of a recursive enum
@@ -8924,4 +8932,106 @@ fn i32_array_should_load_i32_with_four_byte_stride() {
             && gep.ends_with(&format!(", i64 {index_param}")),
         "expected 4-byte stride GEP by `{index_param}`, got `{gep}`\n{body}"
     );
+}
+
+#[test]
+fn call_sig_should_place_all_five_parameter_zones_and_attributes_in_order() {
+    // GIVEN a struct larger than 256 bytes and a `CallSig` covering all five parameter zones
+    let fields = (0..33)
+        .map(|i| format!("    f{i}: i64"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src =
+        format!("struct Big {{\n{fields}\n}}\nfn keep(b: Big) -> i64 {{ b.f0 }}\nfn main() {{}}");
+    with_codegen_opt(&src, true, |codegen| {
+        let big_ty = codegen
+            .mir
+            .functions
+            .iter()
+            .find(|f| f.name == "keep")
+            .expect("`keep` should exist in MIR")
+            .locals[0]
+            .ty;
+        let sig = CallSig {
+            raw_receiver: true,
+            params: &[Type::STRING, big_ty],
+            muts: &[false, true],
+            prelude_site: true,
+            ret: Some(big_ty),
+        };
+
+        // WHEN the function is declared through `declare_fn`
+        let function = codegen.declare_fn("test.all_zones", &sig, Linkage::External);
+
+        // THEN all nine LLVM parameters are placed in order and only param 3 has length facts
+        assert_eq!(function.count_params(), 9);
+        let ir = function.print_to_string().to_string();
+        let decl = ir.trim();
+        assert_eq!(
+            decl,
+            "declare void @test.all_zones(ptr, ptr, ptr, i64 noundef range(i64 0, -9223372036854775808), ptr, ptr, ptr, i64, ptr)"
+        );
+    });
+}
+
+#[test]
+fn call_sig_should_unpack_entry_params_and_prelude_site_with_sret() {
+    // GIVEN a declared function with all five parameter zones including trailing `sret`
+    let fields = (0..33)
+        .map(|i| format!("    f{i}: i64"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src =
+        format!("struct Big {{\n{fields}\n}}\nfn keep(b: Big) -> i64 {{ b.f0 }}\nfn main() {{}}");
+    with_codegen_opt(&src, true, |codegen| {
+        let big_ty = codegen
+            .mir
+            .functions
+            .iter()
+            .find(|f| f.name == "keep")
+            .expect("`keep` should exist in MIR")
+            .locals[0]
+            .ty;
+        let sig = CallSig {
+            raw_receiver: true,
+            params: &[Type::STRING, big_ty],
+            muts: &[false, true],
+            prelude_site: true,
+            ret: Some(big_ty),
+        };
+        let function = codegen.declare_fn("test.unpack", &sig, Linkage::External);
+        let entry = codegen.context.append_basic_block(function, "entry");
+        codegen.builder.position_at_end(entry);
+
+        // WHEN `unpack_entry` decodes the entry parameters
+        let unpacked = codegen.unpack_entry(function, &sig);
+
+        // THEN value, out, and prelude zones align without shifting for trailing `sret` at param 8
+        assert_eq!(unpacked.values.len(), 2);
+        assert_eq!(
+            unpacked.out_ptrs,
+            vec![
+                None,
+                Some(
+                    function
+                        .get_nth_param(5)
+                        .expect("param 5 should be the out pointer")
+                        .into_pointer_value()
+                ),
+            ]
+        );
+        assert_eq!(
+            unpacked.prelude_site,
+            Some((
+                function
+                    .get_nth_param(6)
+                    .expect("param 6 should be the prelude location pointer")
+                    .into_pointer_value(),
+                function
+                    .get_nth_param(7)
+                    .expect("param 7 should be the prelude location length")
+                    .into_int_value(),
+            ))
+        );
+    });
 }

@@ -6,13 +6,16 @@
 use inkwell::AddressSpace;
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::context::{AsContextRef, ContextRef};
-use inkwell::module::Module;
+use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue};
+use inkwell::values::{
+    BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
+};
 
-use super::Codegen;
 use super::layout::three_words;
-use crate::tir::Type;
+use super::{Codegen, POSITIONED};
+use crate::mir;
+use crate::tir::{FuncId, Type};
 
 /// How a value crosses into the runtime. `Bool` and `U8` are passed `zeroext`, as the C
 /// ABI wants for integers narrower than 32 bits: the callee may read all 32 bits of the
@@ -634,6 +637,55 @@ pub(super) const RANGE_INCLUSIVE: u64 = 4;
 pub(super) const RANGE_HAS_END: u64 = 8;
 pub(super) const RANGE_STRING: u64 = 16;
 
+/// The ABI signature of a Sisu function, table entry, or indirect call.
+/// Parameters follow this order: optional raw receiver pointer, split value parameters,
+/// out pointers for `mut` parameters, optional prelude caller site, and optional `sret`.
+pub(super) struct CallSig<'a> {
+    /// When `true`, parameter 0 is an untyped `ptr` receiver.
+    pub(super) raw_receiver: bool,
+    /// The Sisu value parameters, excluding any raw receiver.
+    pub(super) params: &'a [Type],
+    /// One flag per entry in `params`; never includes `raw_receiver`.
+    pub(super) muts: &'a [bool],
+    /// When `true`, appends `(ptr, i64)` caller location after out pointers.
+    pub(super) prelude_site: bool,
+    /// `None` or `Some(Type::UNIT)` lowers to `void`; `by_memory` adds a trailing `sret` pointer.
+    pub(super) ret: Option<Type>,
+}
+
+impl<'a> CallSig<'a> {
+    /// Builds the signature of a direct Sisu function call or definition.
+    pub(super) fn for_function(f: &'a mir::Function, param_tys: &'a [Type]) -> Self {
+        Self {
+            raw_receiver: false,
+            params: param_tys,
+            muts: &f.muts,
+            prelude_site: f.prelude,
+            ret: Some(f.ret),
+        }
+    }
+}
+
+/// The unpacked entry parameters of a function matching a `CallSig`.
+pub(super) struct EntryParams<'ctx> {
+    pub(super) values: Vec<BasicValueEnum<'ctx>>,
+    pub(super) out_ptrs: Vec<Option<PointerValue<'ctx>>>,
+    pub(super) prelude_site: Option<(PointerValue<'ctx>, IntValue<'ctx>)>,
+}
+
+/// How a direct call supplies out pointers for `mut` parameters.
+#[derive(Clone, Copy)]
+pub(super) enum OutArgs {
+    None,
+    AllocSlots,
+}
+
+/// The return value and allocated out slots of an emitted direct call.
+pub(super) struct CallResult<'ctx> {
+    pub(super) value: Option<BasicValueEnum<'ctx>>,
+    pub(super) out_slots: Vec<Option<PointerValue<'ctx>>>,
+}
+
 /// How a Sisu value crosses a function boundary (ADR 0029). Every function type that takes a
 /// Sisu value, every call that passes one and every function entry that receives one goes
 /// through these three, so a change to the layout of a value is a change here. An array or a
@@ -644,6 +696,160 @@ pub(super) const RANGE_STRING: u64 = 16;
 /// and does not write. A result of that kind has no LLVM return value: the last parameter points
 /// to the place for it (`function_type`).
 impl<'ctx> Codegen<'ctx, '_> {
+    /// Builds the LLVM function type for `sig`.
+    pub(super) fn call_fn_type(&self, sig: &CallSig<'_>) -> FunctionType<'ctx> {
+        debug_assert_eq!(
+            sig.params.len(),
+            sig.muts.len(),
+            "each parameter in `CallSig` should have one `mut` flag"
+        );
+        let ptr = self.context.ptr_type(AddressSpace::default());
+        let mut params: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
+        if sig.raw_receiver {
+            params.push(ptr.into());
+        }
+        params.extend(sig.params.iter().flat_map(|&ty| self.param_types(ty)));
+        params.extend(self.out_param_types(sig.muts));
+        if sig.prelude_site {
+            params.push(ptr.into());
+            params.push(self.context.i64_type().into());
+        }
+        self.function_type(sig.ret, params)
+    }
+
+    /// Declares `name` with `sig` and `linkage`, and marks length parameter attributes.
+    pub(super) fn declare_fn(
+        &self,
+        name: &str,
+        sig: &CallSig<'_>,
+        linkage: Linkage,
+    ) -> FunctionValue<'ctx> {
+        let fn_type = self.call_fn_type(sig);
+        let function = self.module.add_function(name, fn_type, Some(linkage));
+        self.mark_len_params(function, u32::from(sig.raw_receiver), sig.params);
+        function
+    }
+
+    /// Unpacks the entry parameters of `function` according to `sig`.
+    pub(super) fn unpack_entry(
+        &self,
+        function: FunctionValue<'ctx>,
+        sig: &CallSig<'_>,
+    ) -> EntryParams<'ctx> {
+        debug_assert_eq!(
+            sig.params.len(),
+            sig.muts.len(),
+            "each parameter in `CallSig` should have one `mut` flag"
+        );
+        let first = usize::from(sig.raw_receiver);
+        let value_slots: usize = sig
+            .params
+            .iter()
+            .map(|&ty| self.param_types(ty).len())
+            .sum();
+        let out_start = first + value_slots;
+        let prelude_start = out_start + sig.muts.iter().filter(|&&m| m).count();
+        let values = self.joined_params(function, u32::from(sig.raw_receiver), sig.params);
+        let out_ptrs = Self::out_pointers(function, out_start, sig.muts);
+        let prelude_site = sig.prelude_site.then(|| {
+            let start = u32::try_from(prelude_start)
+                .expect("a function should have fewer than `u32::MAX` parameters");
+            let at = function
+                .get_nth_param(start)
+                .expect("a prelude function should have its location pointer")
+                .into_pointer_value();
+            let at_len = function
+                .get_nth_param(start + 1)
+                .expect("a prelude function should have its location length")
+                .into_int_value();
+            (at, at_len)
+        });
+        EntryParams {
+            values,
+            out_ptrs,
+            prelude_site,
+        }
+    }
+
+    /// Emits a direct call to `func` with `sig`, splitting `args` and appending out slots,
+    /// caller location, and `sret` when needed.
+    pub(super) fn emit_direct_call(
+        &self,
+        func: FuncId,
+        sig: &CallSig<'_>,
+        args: &[(BasicValueEnum<'ctx>, Type)],
+        outs: OutArgs,
+        site: Option<(PointerValue<'ctx>, IntValue<'ctx>)>,
+    ) -> CallResult<'ctx> {
+        debug_assert!(
+            !sig.raw_receiver,
+            "a direct call should not take a raw receiver"
+        );
+        debug_assert_eq!(
+            sig.params.len(),
+            sig.muts.len(),
+            "each parameter in `CallSig` should have one `mut` flag"
+        );
+        debug_assert_eq!(
+            args.len(),
+            sig.params.len(),
+            "a direct call should pass one argument per signature parameter"
+        );
+        debug_assert_eq!(
+            sig.prelude_site,
+            site.is_some(),
+            "a prelude site should be present only when `sig.prelude_site` is true"
+        );
+        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = args
+            .iter()
+            .flat_map(|&(value, ty)| self.split(ty, value))
+            .collect();
+        let out_slots = match outs {
+            OutArgs::None => {
+                debug_assert!(
+                    !sig.muts.contains(&true),
+                    "a call with `OutArgs::None` should not target a function with `mut` parameters"
+                );
+                Vec::new()
+            }
+            OutArgs::AllocSlots if !sig.muts.contains(&true) => Vec::new(),
+            OutArgs::AllocSlots => self.push_out_slots(sig.muts, |i| sig.params[i], &mut call_args),
+        };
+        if let Some((at, at_len)) = site {
+            call_args.push(at.into());
+            call_args.push(at_len.into());
+        }
+        let result_slot = sig.ret.and_then(|ret| self.result_slot(ret));
+        if let Some((slot, _)) = result_slot {
+            call_args.push(slot.into());
+        }
+        let callee = self.functions[func.0];
+        debug_assert_eq!(
+            call_args.len(),
+            callee.count_params() as usize,
+            "a call should pass every parameter; a prelude function takes its caller's location too"
+        );
+        debug_assert!(
+            self.refers_only_to_exported(func),
+            "`{}` is not defined in unit {} and is not exported, so the link would fail",
+            self.mir.functions[func.0].name,
+            self.unit.index
+        );
+        let call = self
+            .builder
+            .build_call(callee, &call_args, "call")
+            .expect(POSITIONED);
+        let value = if let Some((slot, ty)) = result_slot {
+            Some(self.in_memory(slot, ty))
+        } else {
+            call.try_as_basic_value().basic().inspect(|&result| {
+                if let Some(ret) = sig.ret {
+                    self.assume_len(ret, result);
+                }
+            })
+        };
+        CallResult { value, out_slots }
+    }
     /// The LLVM types of the parameters that one value of type `ty` takes, in order.
     pub(super) fn param_types(&self, ty: Type) -> Vec<BasicMetadataTypeEnum<'ctx>> {
         if three_words(ty) {

@@ -37,13 +37,14 @@ use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetData, TargetMachine,
 };
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType};
+use inkwell::types::{BasicType, BasicTypeEnum, IntType};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
     InstructionOpcode, IntValue, MetadataValue, PointerValue,
 };
 use inkwell::{AddressSpace, GlobalVisibility, IntPredicate, OptimizationLevel};
 
+use self::abi::{CallSig, OutArgs};
 use self::array::element_of;
 use self::enums::{Component, EnumLayout, boxed_type};
 use self::layout::{Niche, tbaa_tag};
@@ -747,15 +748,17 @@ impl<'ctx> Codegen<'ctx, '_> {
     fn call_written(
         &self,
         func: FuncId,
-        args: &[BasicMetadataValueEnum<'ctx>],
+        args: &[(BasicValueEnum<'ctx>, Type)],
     ) -> Option<BasicValueEnum<'ctx>> {
-        let mut args = args.to_vec();
-        if self.mir.functions[func.0].prelude {
-            let (at, at_len) = self.text("<prelude>");
-            args.push(at.into());
-            args.push(at_len.into());
-        }
-        self.call_value(func, &args)
+        let callee = &self.mir.functions[func.0];
+        let param_tys: Vec<Type> = callee.locals[..callee.params]
+            .iter()
+            .map(|p| p.ty)
+            .collect();
+        let sig = CallSig::for_function(callee, &param_tys);
+        let site = callee.prelude.then(|| self.text("<prelude>"));
+        self.emit_direct_call(func, &sig, args, OutArgs::None, site)
+            .value
     }
 
     /// `-x` or `!x` on an evaluated operand of type `ty`; negating an `i64` panics at `span` on
@@ -793,18 +796,8 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// Declares function `index`, `f`; a `Copy` of the unit gets an `internal` body when
     /// `f` is `@inline`, or an `available_externally` body for the optimizer otherwise.
     fn declare(&self, index: usize, f: &mir::Function) -> FunctionValue<'ctx> {
-        let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let mut params: Vec<BasicMetadataTypeEnum<'_>> = f.locals[..f.params]
-            .iter()
-            .flat_map(|p| self.param_types(p.ty))
-            .collect();
-        params.extend(self.out_param_types(&f.muts));
-        // A prelude function takes its caller's location: a pointer and a length.
-        if f.prelude {
-            params.push(ptr_type.into());
-            params.push(self.context.i64_type().into());
-        }
-        let fn_type = self.function_type(Some(f.ret), params);
+        let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
+        let sig = CallSig::for_function(f, &tys);
         // `mono` names a method of a conformance block with its interface (`C.Label.name`), so
         // two blocks that each hold `name` get two symbols.
         let placement = self.unit.placement[index];
@@ -821,9 +814,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Placement::Copy => Linkage::AvailableExternally,
             Placement::Own | Placement::Other => Linkage::External,
         };
-        let function =
-            self.module
-                .add_function(&format!("sisu.{}", f.name), fn_type, Some(linkage));
+        let function = self.declare_fn(&format!("sisu.{}", f.name), &sig, linkage);
         // A hidden declaration is a symbol that the object file lists as undefined, even when
         // nothing uses it, so only an exported function gets one: its owner defines it.
         if self.unit.is_split()
@@ -853,8 +844,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 function.add_attribute(AttributeLoc::Function, enum_attr);
             }
         }
-        let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
-        self.mark_len_params(function, 0, &tys);
         function
     }
 
@@ -908,29 +897,13 @@ impl<'ctx> Codegen<'ctx, '_> {
             })
             .collect();
         let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
-        for (local, param) in (0..f.params)
-            .map(LocalId)
-            .zip(self.joined_params(function, 0, &tys))
-        {
+        let sig = CallSig::for_function(f, &tys);
+        let entry = self.unpack_entry(function, &sig);
+        for (local, param) in (0..f.params).map(LocalId).zip(entry.values) {
             self.store(self.slot(local).0, param);
         }
-        let values: usize = tys.iter().map(|&ty| self.param_types(ty).len()).sum();
-        self.outs = Self::out_pointers(function, values, &f.muts);
-        self.caller.set(f.prelude.then(|| {
-            // The location follows the Sisu parameters, so it is the last two before a pointer
-            // to the result, when the result stays in memory.
-            let after = u32::from(self.llvm_type(f.ret).is_some_and(|ty| self.by_memory(ty)));
-            let hidden =
-                |from_end| function.get_nth_param(function.count_params() - after - from_end);
-            (
-                hidden(2)
-                    .expect("a prelude function should have its location pointer")
-                    .into_pointer_value(),
-                hidden(1)
-                    .expect("a prelude function should have its location length")
-                    .into_int_value(),
-            )
-        }));
+        self.outs = entry.out_ptrs;
+        self.caller.set(entry.prelude_site);
         let ends = empty_goto_ends(f);
         for (&block, data) in self.blocks.iter().zip(&f.blocks) {
             // The blocks an emitter adds go to the end of the function: moving each mir block
@@ -1160,25 +1133,21 @@ impl<'ctx> Codegen<'ctx, '_> {
             Rvalue::Call {
                 func, args, span, ..
             } => {
-                let mut args: Vec<BasicMetadataValueEnum<'_>> = (args.iter())
-                    .flat_map(|arg| {
-                        let (value, ty) = self.operand(arg);
-                        self.split(ty, value)
-                    })
-                    .collect();
+                let eval_args: Vec<_> = args.iter().map(|arg| self.operand(arg)).collect();
                 let callee = &self.mir.functions[func.0];
-                if callee.muts.contains(&true) {
-                    *self.last_outs.borrow_mut() =
-                        self.push_out_slots(&callee.muts, |i| callee.locals[i].ty, &mut args);
+                let param_tys: Vec<Type> = callee.locals[..callee.params]
+                    .iter()
+                    .map(|p| p.ty)
+                    .collect();
+                let sig = CallSig::for_function(callee, &param_tys);
+                // The caller's own location when the caller is the prelude's too, and the
+                // call's when it is the user's.
+                let site = callee.prelude.then(|| self.report_site(*span));
+                let res = self.emit_direct_call(*func, &sig, &eval_args, OutArgs::AllocSlots, site);
+                if !res.out_slots.is_empty() {
+                    *self.last_outs.borrow_mut() = res.out_slots;
                 }
-                if callee.prelude {
-                    // The caller's own location when the caller is the prelude's too, and the
-                    // call's when it is the user's.
-                    let (at, at_len) = self.report_site(*span);
-                    args.push(at.into());
-                    args.push(at_len.into());
-                }
-                return self.call_value(*func, &args);
+                return res.value;
             }
             Rvalue::Struct { id, args } => self.struct_value(*id, &self.values(args)),
             Rvalue::Variant {
@@ -1675,22 +1644,25 @@ impl<'ctx> Codegen<'ctx, '_> {
             param
         });
         let args_type = Type::intern(TypeKind::Array(Type::STRING));
-        let mut passed = if sisu_main.count_params() == 0 {
+        let main_id = self
+            .functions
+            .iter()
+            .position(|&f| f == sisu_main)
+            .map(FuncId)
+            .expect("`sisu.main` should be one of the program's functions");
+        let entry = &self.mir.functions[main_id.0];
+        let param_tys: Vec<Type> = entry.locals[..entry.params].iter().map(|p| p.ty).collect();
+        let sig = CallSig::for_function(entry, &param_tys);
+        let passed = if param_tys.is_empty() {
             Vec::new()
         } else {
             let args = self.args(count.into_int_value(), strings.into_pointer_value());
-            self.split(args_type, args)
+            vec![(args, args_type)]
         };
         // A `mut` parameter of `main` has an out slot too. Nothing reads the final value, so it
         // is released after the call.
-        let entry = (self.functions.iter().position(|&f| f == sisu_main))
-            .map(|id| &self.mir.functions[id])
-            .expect("`sisu.main` should be one of the program's functions");
-        let slots = self.push_out_slots(&entry.muts, |i| entry.locals[i].ty, &mut passed);
-        self.builder
-            .build_call(sisu_main, &passed, "")
-            .expect(POSITIONED);
-        for slot in slots.into_iter().flatten() {
+        let res = self.emit_direct_call(main_id, &sig, &passed, OutArgs::AllocSlots, None);
+        for slot in res.out_slots.into_iter().flatten() {
             let ty = (self.llvm_type(args_type))
                 .expect("the arguments of `main` should have a value type");
             self.release(self.load(ty, slot), args_type);

@@ -476,10 +476,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.retain(*value, ty);
             }
         }
-        let args: Vec<_> = values
-            .iter()
-            .flat_map(|&value| self.split(ty, value))
-            .collect();
+        let args = values.map(|value| (value, ty));
         self.call_written(method, &args)
             .expect("a written `eq` should return a `bool`")
             .into_int_value()

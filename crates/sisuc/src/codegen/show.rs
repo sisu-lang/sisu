@@ -515,7 +515,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.retain(receiver, ty);
         }
         let text = self
-            .call_written(method, &self.split(ty, receiver))
+            .call_written(method, &[(receiver, ty)])
             .expect("a written `to_string` should return a `string`");
         self.show_call(
             "sisu_show_str",
