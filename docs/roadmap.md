@@ -781,7 +781,7 @@ Bug fixes run continuously alongside feature work.
 | --- | --- | --- |
 | 9 | Function types (plain, `mut`, `move`), closures that capture by copy, interface extensions, associated type bindings, `Iterator`/`Iterable`/`for`, `Range<T>` values, and lazy/eager iterator methods (`map`, `filter`, `take`, `take_while`, `filter_some`, `count`, `any`, `all`, `find`, `fold`, `to_array`, `sum`) | `closures.sisu` passes (including move-only parameters and `for line in move lines`), `words.filter(w => w.len() > 3).count()` runs, and the lazy pipeline runs within 10% of the hand-written loop |
 | 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks |
-| Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return |
+| Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return |
 | 10 | Named arguments, default parameters, tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, tuples, newtypes, and update syntax run cleanly |
 | Core completeness | `where` associated-type constraints, default interface methods, raw/multiline strings (`"""..."""`), byte literals (`b"..."`), checked/saturating integer ops, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | `Iterator.sum()` writes cleanly in Sisu with `where Item == i64`, and binary/text helpers compile |
 | 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map`, `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, and Advent of Code style word/graph tools read like Python |
@@ -1821,11 +1821,12 @@ on real systems software and self-hosting:
   A panic ends only its task, unwinds its frames to run `NoCopy` `drop`
   blocks, and returns a failure to `join`. The exact stackful unwinding
   mechanics wait for the concurrency spec.
-- **User drop code.** Decided 2026-12-29 for Horizon 1 (right after milestone
-  12). Only low-level move-only `NoCopy` structs
-  ([ADR 0057](adr/0057-move-only-structs.md)) write `drop { ... }` blocks.
-  Callers and composite structs get implicit automatic cleanup in `mir` on
-  scope exit, overwrite, and early return, with no `defer` keyword.
+- **User drop code.** Proposed in
+  [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md) for Horizon 1
+  (right after milestone 12). Any move-only `NoCopy` struct
+  ([ADR 0057](adr/0057-move-only-structs.md)) can declare one `drop { ... }`
+  block. Callers and composite structs get automatic cleanup in `mir` on scope
+  exit, overwrite, and early return, with no `defer` keyword.
 - **Nested optionals.** Resolved in milestone 8
   ([ADR 0024](adr/0024-optionals-nest.md)): optionals nest, `??` and `if let`
   peel one layer, and `?.` flattens one.
