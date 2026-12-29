@@ -475,7 +475,7 @@ impl Checker<'_> {
                 init,
             } => {
                 let uses = self.aliases.uses;
-                let declared = ty.as_ref().map(|ty| self.resolve(ty));
+                let declared = ty.as_ref().map(|ty| self.resolve(ty).ok());
                 let shown = ty.as_ref().and_then(|ty| self.shown_text(ty, uses));
                 let init_expr = init;
                 let outer_open_let = self.table_state.open_let_span;

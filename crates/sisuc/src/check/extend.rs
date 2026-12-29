@@ -431,7 +431,7 @@ impl<'a> Checker<'_> {
         }
         let uses = self.aliases.uses;
         self.extend_head = Some(ty.span.start());
-        let resolved = self.resolve(ty);
+        let resolved = self.resolve(ty).ok();
         self.extend_head = None;
         let resolved = resolved?;
         let form = match resolved.kind() {

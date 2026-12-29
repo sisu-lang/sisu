@@ -9,6 +9,7 @@ use rustc_hash::FxHashMap;
 use super::attribute::Target;
 use super::infer::Table;
 use super::interface::Bound;
+use super::reports::Reported;
 use super::{Checker, Definition, DiagnosticKind, Holder, Symbol, built_in_type};
 use crate::ast;
 use crate::conformance::{
@@ -226,7 +227,7 @@ impl Checker<'_> {
         let mut resolved = Vec::new();
         for choice in choices {
             self.attributes(&choice.attrs, Target::Choice, &choice.name);
-            let ty = self.resolve(&choice.ty);
+            let ty = self.resolve(&choice.ty).ok();
             if self.first_definition(&mut first, Definition::Type, Some(owner), &choice.name) {
                 resolved.push(Choice {
                     name: choice.name.clone(),
@@ -312,38 +313,36 @@ impl Checker<'_> {
 
     /// The type `base.name`, written as `ty`: the associated type `name` of the type parameter or
     /// associated type `base` names, through the one interface of its bounds that declares it.
-    /// `None`, reported, for a base that is no type parameter, a base with no such associated
+    /// `Err`, reported, for a base that is no type parameter, a base with no such associated
     /// type, and a base with two.
     pub(super) fn member_type(
         &mut self,
         ty: &ast::TypeExpr,
         base: &ast::TypeExpr,
         name: &ast::Ident,
-    ) -> Option<Type> {
+    ) -> Result<Type, Reported> {
         let base_ty = self.resolve(base)?;
         if !matches!(base_ty.kind(), TypeKind::Param(..) | TypeKind::Assoc(..)) {
             let own = matches!(base.kind, ast::TypeKind::SelfType)
                 && self.body.types.assoc.get(name.name).is_some();
-            self.error(DiagnosticKind::UnknownType {
+            return Err(self.error(DiagnosticKind::UnknownType {
                 name: name.name.to_string(),
                 at: ty.bare,
                 form: UnknownForm::ConcreteBase { own },
-            });
-            return None;
+            }));
         }
         if self.body.types.alias.is_some() {
             // The bounds of an associated type are not known when the aliases resolve, so the
             // body writes no associated type of one.
             if matches!(base_ty.kind(), TypeKind::Assoc(..)) {
-                self.error(DiagnosticKind::UnknownType {
+                return Err(self.error(DiagnosticKind::UnknownType {
                     name: name.name.to_string(),
                     at: ty.bare,
                     form: UnknownForm::OfAssociatedInAlias {
                         written: self.source.type_text(ty.bare).into_owned(),
                         base: self.source.type_text(base.span).into_owned(),
                     },
-                });
-                return None;
+                }));
             }
             // The parameter of an alias takes no bound: no closure says which interface it means.
             return self.alias_assoc(ty, base, base_ty, name);
@@ -358,14 +357,13 @@ impl Checker<'_> {
                 if self.ensure_assoc_bounds(iface, k as usize, Some(name.name), self_read) {
                     self.interfaces[iface.0].assoc[k as usize].bounds.failed = true;
                     self.body.types.unknown_assoc.insert(base_ty);
-                    self.error(DiagnosticKind::UnknownType {
+                    return Err(self.error(DiagnosticKind::UnknownType {
                         name: name.name.to_string(),
                         at: name.span,
                         form: UnknownForm::BoundsLoop {
                             base: self.type_name(base_ty),
                         },
-                    });
-                    return None;
+                    }));
                 }
             }
             TypeKind::Param(_, place) if self.pass1b.is_some() => {
@@ -383,14 +381,13 @@ impl Checker<'_> {
                                 if !self.body.types.unknown.contains(&place) {
                                     self.body.types.unknown.push(place);
                                 }
-                                self.error(DiagnosticKind::UnknownType {
+                                return Err(self.error(DiagnosticKind::UnknownType {
                                     name: name.name.to_string(),
                                     at: name.span,
                                     form: UnknownForm::BoundsLoop {
                                         base: self.type_name(base_ty),
                                     },
-                                });
-                                return None;
+                                }));
                             }
                             let closure = self.closure_len(base_ty);
                             let found = self.lookup_assoc_in_closure(base_ty, closure, name.name);
@@ -398,7 +395,7 @@ impl Checker<'_> {
                                 return self.finish_member_lookup(base_ty, name, &found);
                             }
                             if self.is_unknown(base_ty) {
-                                return None;
+                                return Err(self.proof(ty.bare)); // proof: unknown state
                             }
                             return self.finish_member_lookup(base_ty, name, &found);
                         }
@@ -411,7 +408,7 @@ impl Checker<'_> {
         // A base whose bounds went past the limit, or whose bound failed, is reported already, and
         // unknown.
         if self.is_unknown(base_ty) {
-            return None;
+            return Err(self.proof(ty.bare)); // proof: unknown state
         }
         let found = self.lookup_assoc_in_closure(base_ty, closure, name.name);
         self.finish_member_lookup(base_ty, name, &found)
@@ -472,39 +469,35 @@ impl Checker<'_> {
         base_ty: Type,
         name: &ast::Ident,
         found: &[(InterfaceId, TypeArgs, usize)],
-    ) -> Option<Type> {
+    ) -> Result<Type, Reported> {
         match found[..] {
             [(interface, args, k)] => {
                 let k = u32::try_from(k).expect("an interface should have fewer than 2^32 types");
-                Some(Type::intern(TypeKind::Assoc(base_ty, interface, args, k)))
+                Ok(Type::intern(TypeKind::Assoc(base_ty, interface, args, k)))
             }
             [] => {
                 let add = match self.declaring_assoc.get(&name.name).map(Vec::as_slice) {
                     Some(&[(only, _)]) => self.add_bound(base_ty, only),
                     _ => None,
                 };
-                self.error(DiagnosticKind::UnknownType {
+                Err(self.error(DiagnosticKind::UnknownType {
                     name: name.name.to_string(),
                     at: name.span,
                     form: UnknownForm::NoAssociated {
                         base: self.type_name(base_ty),
                         add,
                     },
-                });
-                None
+                }))
             }
-            _ => {
-                self.error(DiagnosticKind::Ambiguous {
-                    method: name.name.to_string(),
-                    receiver: self.type_name(base_ty),
-                    interfaces: (found.iter())
-                        .map(|&(interface, args, _)| self.bound_text(interface, args))
-                        .collect(),
-                    at: name.span,
-                    help: None,
-                });
-                None
-            }
+            _ => Err(self.error(DiagnosticKind::Ambiguous {
+                method: name.name.to_string(),
+                receiver: self.type_name(base_ty),
+                interfaces: (found.iter())
+                    .map(|&(interface, args, _)| self.bound_text(interface, args))
+                    .collect(),
+                at: name.span,
+                help: None,
+            })),
         }
     }
 

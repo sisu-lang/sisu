@@ -871,7 +871,7 @@ impl Checker<'_> {
             let mut queued = Vec::new();
             for param in &requirement.params {
                 let from = self.queued();
-                let ty = self.resolve(&param.ty);
+                let ty = self.resolve(&param.ty).ok();
                 queued.push(from..self.queued());
                 params.push(ty);
                 self.declare(&param.name, ty, BindingKind::Param, None);
@@ -881,7 +881,7 @@ impl Checker<'_> {
             let ret = requirement
                 .ret
                 .as_ref()
-                .map_or(Some(Type::UNIT), |ret| self.resolve(ret));
+                .map_or(Some(Type::UNIT), |ret| self.resolve(ret).ok());
             let ret_queued = from..self.queued();
             self.body.types.truncate_type_params(scope);
             if requirement.mut_self.is_some() {
@@ -2238,7 +2238,7 @@ impl Checker<'_> {
         }
         // Not an interface: `resolve` reports a name that is unknown or misused, and the rest is
         // a type that is no interface.
-        let resolved = self.resolve(ty)?;
+        let resolved = self.resolve(ty).ok()?;
         let kind = match resolved.kind() {
             TypeKind::Struct(..) => NotInterface::Struct,
             TypeKind::Enum(..) => NotInterface::Enum,

@@ -8402,7 +8402,7 @@ impl Checker<'_> {
             return Some(Vec::new());
         }
         let mark = self.diagnostics.mark();
-        let resolved = self.written_types(types);
+        let resolved = self.written_types(types).ok();
         self.diagnostics.drop_since(mark);
         resolved
     }
@@ -8941,9 +8941,7 @@ impl Checker<'_> {
                 at: arg.span,
             }));
         }
-        // `resolve` reported the error of the written type, or its declaration did, but it gives
-        // no token.
-        self.resolve(arg).ok_or_else(|| self.proof(arg.span)) // proof: declaration
+        self.resolve(arg)
     }
 
     /// Reports `main`, which has type parameters. The fix removes them, unless a comment is

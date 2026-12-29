@@ -1177,12 +1177,7 @@ impl Checker<'_> {
         if site.written.is_empty() {
             return Ok(Vec::new());
         }
-        match self.written_types(site.written) {
-            Some(types) => Ok(types),
-            // `resolve` reported the error of the written type, or its declaration did, but it
-            // gives no token.
-            None => Err(self.proof(site.angles)), // proof: declaration
-        }
+        self.written_types(site.written)
     }
 
     /// Finds the candidate of `site` at `span`, on a receiver of type `ty`, whose result in `rets`
@@ -1285,12 +1280,16 @@ impl Checker<'_> {
     }
 
     /// The types `written`, resolved as a call's type arguments are, without a report: the call
-    /// reports them when it checks its arguments. `None` when one does not resolve; then its
+    /// reports them when it checks its arguments. `Err` when one does not resolve; then its
     /// reports stay, as no later step makes them.
-    pub(super) fn written_types(&mut self, written: &[ast::TypeExpr]) -> Option<Vec<Type>> {
+    pub(super) fn written_types(
+        &mut self,
+        written: &[ast::TypeExpr],
+    ) -> Result<Vec<Type>, Reported> {
         let before = self.diagnostics.mark();
-        let types: Option<Vec<Type>> = written.iter().map(|ty| self.resolve(ty)).collect();
-        if types.is_some() {
+        let types: Result<Vec<Type>, Reported> =
+            written.iter().map(|ty| self.resolve(ty)).collect();
+        if types.is_ok() {
             // The types hold no poisoned value, so no value outlives the reports that are cut.
             self.diagnostics.drop_since(before);
         }

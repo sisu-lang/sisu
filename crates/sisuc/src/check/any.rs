@@ -79,16 +79,17 @@ pub(super) fn any_target(want: Type) -> Option<(Type, usize)> {
 impl Checker<'_> {
     /// The type `any I` that `interface`, written as `written`, makes. The interface and its
     /// arguments resolve as a bound does. The check that the interface can be `any` waits for
-    /// every interface, as a bound check does. The result is `None`, reported, when `written`
+    /// every interface, as a bound check does. The result is `Err`, reported, when `written`
     /// names no interface or the interface cannot be `any`.
-    pub(super) fn resolve_any(&mut self, written: &ast::TypeExpr) -> Option<Type> {
-        let bound = self.bound(written, None)?;
+    pub(super) fn resolve_any(&mut self, written: &ast::TypeExpr) -> Result<Type, Reported> {
+        let bound = self
+            .bound(written, None)
+            .ok_or_else(|| self.proof(written.bare))?; // proof: declaration
         if self.is_no_copy(bound.interface) {
-            self.error(DiagnosticKind::NoCopyNotAllowed {
+            return Err(self.error(DiagnosticKind::NoCopyNotAllowed {
                 at: bound.at,
                 reason: NoCopyReason::Any,
-            });
-            return None;
+            }));
         }
         let any = Type::intern(TypeKind::Any(bound.interface, bound.args));
         // A program that names an `any` type needs the layout of its table, which only `mono`
@@ -105,7 +106,7 @@ impl Checker<'_> {
             }
         }
         self.record(Used::Interface(bound.interface), bound.at);
-        self.check_or_wait(Check::Any { bound }).ok().map(|()| any)
+        self.check_or_wait(Check::Any { bound }).map(|()| any)
     }
 
     /// Reports that the interface `name`, written as the type `ty` at `at`, is no type. The help
@@ -118,7 +119,7 @@ impl Checker<'_> {
         name: String,
         ty: &ast::TypeExpr,
         at: Span,
-    ) {
+    ) -> Reported {
         let written = self.source.type_text(ty.bare).into_owned();
         let alias = self.body.types.alias.is_some();
         self.report_as_type(DeferredAsType {
@@ -128,12 +129,12 @@ impl Checker<'_> {
             at,
             layers: usize::from(ty.optional),
             alias,
-        });
+        })
     }
 
     /// `interface_as_type` for the name as written and the `?` after it, which a held report
     /// keeps.
-    fn report_as_type(&mut self, held: DeferredAsType) {
+    fn report_as_type(&mut self, held: DeferredAsType) -> Reported {
         if self.interfaces_resolved {
             let any =
                 held.interface != self.lang.no_copy && self.why_not_any(held.interface).is_none();
@@ -144,16 +145,18 @@ impl Checker<'_> {
                 any,
                 layers: held.layers,
                 alias: held.alias,
-            });
+            })
         } else {
+            let at = held.at;
             self.deferred_as_type.push(held);
+            self.proof(at) // proof: held misfit
         }
     }
 
     /// Makes the reports that `interface_as_type` held back.
     pub(super) fn report_deferred_as_type(&mut self) {
         for held in std::mem::take(&mut self.deferred_as_type) {
-            self.report_as_type(held);
+            let _ = self.report_as_type(held);
         }
     }
 
