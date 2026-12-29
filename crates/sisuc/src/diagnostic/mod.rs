@@ -275,32 +275,6 @@ fn is_sorted_edits(edits: &[Edit]) -> bool {
     true
 }
 
-/// Sorts `edits` stably by `start_key` in linear time with a 4-pass byte radix sort.
-fn radix_sort_edits(edits: &mut Vec<&Edit>) {
-    if edits.len() <= 1 {
-        return;
-    }
-    let mut scratch = vec![edits[0]; edits.len()];
-    for pass in 0..4 {
-        let mut counts = [0usize; 256];
-        for &edit in edits.iter() {
-            counts[usize::from(start_key(edit).to_le_bytes()[pass])] += 1;
-        }
-        let mut sum = 0usize;
-        for count in &mut counts {
-            let c = *count;
-            *count = sum;
-            sum += c;
-        }
-        for &edit in edits.iter() {
-            let bucket = usize::from(start_key(edit).to_le_bytes()[pass]);
-            scratch[counts[bucket]] = edit;
-            counts[bucket] += 1;
-        }
-        std::mem::swap(edits, &mut scratch);
-    }
-}
-
 fn apply_sorted<'a>(source: &str, edits: impl IntoIterator<Item = &'a Edit> + Clone) -> String {
     let mut removed = 0usize;
     let mut inserted = 0usize;
@@ -332,7 +306,7 @@ impl Fix {
             return apply_sorted(source, self.edits.iter());
         }
         let mut edits: Vec<&Edit> = self.edits.iter().collect();
-        radix_sort_edits(&mut edits);
+        crate::source::radix_sort_u32(&mut edits, start_key, || {});
         apply_sorted(source, edits.iter().copied())
     }
 
@@ -600,66 +574,6 @@ mod tests {
             assert!(bytes > 0, "write_slice should copy output bytes");
             bytes
         });
-    }
-
-    #[test]
-    fn radix_sort_edits_should_sort_stably_across_all_four_key_bytes() {
-        let mut empty: Vec<&Edit> = Vec::new();
-        radix_sort_edits(&mut empty);
-        assert_eq!(empty, Vec::<&Edit>::new());
-
-        let one = Edit {
-            span: Span::new(5, 5),
-            replacement: "only".to_string(),
-        };
-        let mut single = vec![&one];
-        radix_sort_edits(&mut single);
-        assert_eq!(single, vec![&one]);
-
-        // Pairs differ in each individual u32 byte and include equal starts for stability.
-        let owned: Vec<Edit> = [
-            (0xC000_0000, "hi-c"),
-            (0x0200_0000, "b3-hi"),
-            (0x0100_0000, "b3-lo-1"),
-            (0x0002_0000, "b2-hi"),
-            (0x0001_0000, "b2-lo-1"),
-            (0x0000_0200, "b1-hi"),
-            (0x0000_0100, "b1-lo"),
-            (0x0000_0002, "b0-hi"),
-            (0x0000_0001, "b0-lo"),
-            (0x0100_0000, "b3-lo-2"),
-            (0x0001_0000, "b2-lo-2"),
-            (0x7FFF_FFFF, "hi-7f"),
-        ]
-        .into_iter()
-        .map(|(start, tag)| Edit {
-            span: Span::new(start, start),
-            replacement: tag.to_string(),
-        })
-        .collect();
-        let mut refs: Vec<&Edit> = owned.iter().collect();
-        radix_sort_edits(&mut refs);
-        let actual: Vec<(usize, &str)> = refs
-            .into_iter()
-            .map(|e| (e.span.start(), e.replacement.as_str()))
-            .collect();
-        assert_eq!(
-            actual,
-            vec![
-                (0x0000_0001, "b0-lo"),
-                (0x0000_0002, "b0-hi"),
-                (0x0000_0100, "b1-lo"),
-                (0x0000_0200, "b1-hi"),
-                (0x0001_0000, "b2-lo-1"),
-                (0x0001_0000, "b2-lo-2"),
-                (0x0002_0000, "b2-hi"),
-                (0x0100_0000, "b3-lo-1"),
-                (0x0100_0000, "b3-lo-2"),
-                (0x0200_0000, "b3-hi"),
-                (0x7FFF_FFFF, "hi-7f"),
-                (0xC000_0000, "hi-c"),
-            ]
-        );
     }
 
     #[cfg(debug_assertions)]

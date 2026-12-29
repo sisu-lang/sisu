@@ -5946,48 +5946,21 @@ fn span_u32(offset: usize) -> u32 {
     u32::try_from(offset).expect("a span offset is stored as u32, so it should fit in u32")
 }
 
-/// Sorts `items` stably in ascending `key` order in linear time with a 4-pass byte radix sort.
-fn radix_sort_u32<T: Copy>(items: &mut Vec<T>, key: impl Fn(T) -> u32, mut on_step: impl FnMut()) {
-    if items.len() <= 1 {
-        return;
-    }
-    let mut scratch = vec![items[0]; items.len()];
-    for pass in 0..4 {
-        let mut counts = [0usize; 256];
-        for &item in items.iter() {
-            counts[usize::from(key(item).to_le_bytes()[pass])] += 1;
-            on_step();
-        }
-        let mut sum = 0usize;
-        for count in &mut counts {
-            let c = *count;
-            *count = sum;
-            sum += c;
-        }
-        for &item in items.iter() {
-            let bucket = usize::from(key(item).to_le_bytes()[pass]);
-            scratch[counts[bucket]] = item;
-            counts[bucket] += 1;
-        }
-        std::mem::swap(items, &mut scratch);
-    }
-}
-
 /// Sorts unsettled entries in source order and keeps one entry per span.
 pub(super) fn dedup_unsettled(unsettled: &mut Vec<Unsettled>) {
     let mut tick = || {
         #[cfg(test)]
         DEDUP_UNSETTLED_STEPS.set(DEDUP_UNSETTLED_STEPS.get() + 1);
     };
-    radix_sort_u32(unsettled, |u| span_u32(u.origin.end()), &mut tick);
-    radix_sort_u32(unsettled, |u| span_u32(u.origin.start()), &mut tick);
+    crate::source::radix_sort_u32(unsettled, |u| span_u32(u.origin.end()), &mut tick);
+    crate::source::radix_sort_u32(unsettled, |u| span_u32(u.origin.start()), &mut tick);
     unsettled.dedup_by_key(|u| u.origin);
 }
 
 /// Sorts `work` in ascending `origin.span.start()` order in linear time with a 4-pass
 /// byte radix sort so `flush_pending_literal_origins` stays O(n).
 fn sort_work_by_origin_start(work: &mut Vec<(Type, LiteralOrigin)>) {
-    radix_sort_u32(
+    crate::source::radix_sort_u32(
         work,
         |(_, origin)| span_u32(origin.span.start()),
         || {

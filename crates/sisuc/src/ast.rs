@@ -1855,4 +1855,10 @@ mod tests {
              (fn g () unit (block))"
         );
     }
+
+    #[test]
+    fn expr_should_fit_within_192_bytes() {
+        let size = size_of::<Expr>();
+        assert!(size <= 192, "ast::Expr grew to {size} bytes (limit 192)");
+    }
 }

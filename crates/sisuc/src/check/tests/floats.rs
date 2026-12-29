@@ -870,6 +870,11 @@ fn multiline_help_should_not_contain_raw_newlines() {
             true,
         ),
         (
+            "fn id(b: u8) -> u8 { b }\nfn f(b: u8, n: i64) {\n    let _ = id({\n        let t = b\n        t\n    }) + n\n}\nfn main() {}",
+            Code::Mismatch,
+            false,
+        ),
+        (
             "fn f(b: u8, n: i64) {\n    let _ = {\n        let t = b\n        t\n    } + n\n}\nfn main() {}",
             Code::Mismatch,
             true,

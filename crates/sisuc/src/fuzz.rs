@@ -199,8 +199,8 @@ fn assert_fixes_keep_syntax(source: &str, diagnostics: &[Diagnostic]) {
     }
 }
 
-/// Edit `a`, listed before edit `b` in one fix, conflicts with it: they overlap, or `b` inserts at
-/// the start of a non-empty `a`, where `Fix::apply` would let `a` replace the insertion.
+/// Reports whether edit `a`, listed before `b`, conflicts with `b`. They overlap, or `b` inserts
+/// at the start of a non-empty `a`, where `Fix::apply` panics because `cursor > start`.
 fn conflict(a: Span, b: Span) -> bool {
     (a.start() < b.end() && b.start() < a.end())
         || (b.start() == b.end() && b.start() == a.start() && a.start() < a.end())

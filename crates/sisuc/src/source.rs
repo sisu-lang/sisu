@@ -285,6 +285,38 @@ impl LineIndex {
     }
 }
 
+/// Sorts `items` stably in ascending `key` order in linear time with a 4-pass byte radix sort.
+/// Calls `on_step` once per item in each pass's counting loop when `items.len() > 1`.
+pub(crate) fn radix_sort_u32<T: Copy>(
+    items: &mut Vec<T>,
+    key: impl Fn(T) -> u32,
+    mut on_step: impl FnMut(),
+) {
+    if items.len() <= 1 {
+        return;
+    }
+    let mut scratch = vec![items[0]; items.len()];
+    for pass in 0..4 {
+        let mut counts = [0usize; 256];
+        for &item in items.iter() {
+            counts[usize::from(key(item).to_le_bytes()[pass])] += 1;
+            on_step();
+        }
+        let mut sum = 0usize;
+        for count in &mut counts {
+            let c = *count;
+            *count = sum;
+            sum += c;
+        }
+        for &item in items.iter() {
+            let bucket = usize::from(key(item).to_le_bytes()[pass]);
+            scratch[counts[bucket]] = item;
+            counts[bucket] += 1;
+        }
+        std::mem::swap(items, &mut scratch);
+    }
+}
+
 /// The 1-based line and column of byte `offset`; the column counts chars, not bytes.
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -549,5 +581,55 @@ mod tests {
         assert_eq!(ws.line_text(Span::new(0, 5), &[], &[]), "a");
         let comment = Source::new("a\n// tail", 0);
         assert_eq!(comment.line_text(Span::new(0, 9), &[2], &[]), "a");
+    }
+
+    #[test]
+    fn radix_sort_u32_should_sort_stably_across_all_four_key_bytes() {
+        let mut steps = 0usize;
+        let mut empty: Vec<(u32, &str)> = Vec::new();
+        radix_sort_u32(&mut empty, |(k, _)| k, || steps += 1);
+        assert_eq!(empty, Vec::new());
+        assert_eq!(steps, 0);
+
+        let mut single = vec![(5u32, "only")];
+        radix_sort_u32(&mut single, |(k, _)| k, || steps += 1);
+        assert_eq!(single, vec![(5, "only")]);
+        assert_eq!(steps, 0);
+
+        // Pairs differ in each individual u32 byte and include equal keys for stability.
+        let mut items = vec![
+            (0xC000_0000, "hi-c"),
+            (0x0200_0000, "b3-hi"),
+            (0x0100_0000, "b3-lo-1"),
+            (0x0002_0000, "b2-hi"),
+            (0x0001_0000, "b2-lo-1"),
+            (0x0000_0200, "b1-hi"),
+            (0x0000_0100, "b1-lo"),
+            (0x0000_0002, "b0-hi"),
+            (0x0000_0001, "b0-lo"),
+            (0x0100_0000, "b3-lo-2"),
+            (0x0001_0000, "b2-lo-2"),
+            (0x7FFF_FFFF, "hi-7f"),
+        ];
+        let expected_steps = 4 * items.len();
+        radix_sort_u32(&mut items, |(k, _)| k, || steps += 1);
+        assert_eq!(steps, expected_steps);
+        assert_eq!(
+            items,
+            vec![
+                (0x0000_0001, "b0-lo"),
+                (0x0000_0002, "b0-hi"),
+                (0x0000_0100, "b1-lo"),
+                (0x0000_0200, "b1-hi"),
+                (0x0001_0000, "b2-lo-1"),
+                (0x0001_0000, "b2-lo-2"),
+                (0x0002_0000, "b2-hi"),
+                (0x0100_0000, "b3-lo-1"),
+                (0x0100_0000, "b3-lo-2"),
+                (0x0200_0000, "b3-hi"),
+                (0x7FFF_FFFF, "hi-7f"),
+                (0xC000_0000, "hi-c"),
+            ]
+        );
     }
 }
