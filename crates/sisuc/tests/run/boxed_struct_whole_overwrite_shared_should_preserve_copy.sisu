@@ -13,8 +13,8 @@ struct B {
     label: string
 }
 
-fn heap_label(prefix: string, n: i64) -> string {
-    prefix + "-" + n.to_string()
+fn heap_label(seed: string, prefix: string, n: i64) -> string {
+    seed + "-" + prefix + "-" + n.to_string()
 }
 
 fn pp_label(pp: B??) -> string {
@@ -25,15 +25,16 @@ fn pp_label(pp: B??) -> string {
 }
 
 fn main() {
+    let seed = read_line() ?? "ok"
     let mut s = A(
-        p: B(_a: None, label: heap_label("old", 1)),
-        _p: Some(B(_a: None, label: heap_label("opt", 2))),
-        _pp: Some(Some(B(_a: None, label: heap_label("nest", 3))))
+        p: B(_a: None, label: heap_label(seed, "old", 1)),
+        _p: Some(B(_a: None, label: heap_label(seed, "opt", 2))),
+        _pp: Some(Some(B(_a: None, label: heap_label(seed, "nest", 3))))
     )
     let saved = s
-    s.p = B(_a: None, label: heap_label("new", 10))
-    s._p = Some(B(_a: None, label: heap_label("new-opt", 20)))
-    s._pp = Some(Some(B(_a: None, label: heap_label("new-nest", 30))))
+    s.p = B(_a: None, label: heap_label(seed, "new", 10))
+    s._p = Some(B(_a: None, label: heap_label(seed, "new-opt", 20)))
+    s._pp = Some(Some(B(_a: None, label: heap_label(seed, "new-nest", 30))))
 
     print(saved.p.label)
     print(saved._p?.label ?? "none")

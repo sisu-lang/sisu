@@ -5,5 +5,5 @@ mix-s 9 39 30 31
 opt-none -1 12 -1 13 -1
 pp 2 3 -1 -1 4
 arr 6 7 8
-move mv-0 mv-1
-self sr-0+1 41 41
+move ok-mv-0 ok-mv-1
+self ok-sr-0+1 41 41

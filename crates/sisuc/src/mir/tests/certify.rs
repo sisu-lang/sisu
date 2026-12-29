@@ -6173,3 +6173,25 @@ fn take_guard_should_walk_past_empty_test_present_chain() {
     b.block(vec![Statement::Release(opt), Statement::Release(xs)], ret());
     assert_eq!(certify(&b.finish()), Ok(()));
 }
+
+/// GIVEN an uncounted store carrying a reuse token without a preceding `Take`
+/// WHEN `certify` checks the function
+/// THEN Rule 6 rejects the store with `Rule::Take`
+#[test]
+fn store_with_reuse_token_without_take_should_be_rejected() {
+    let mut b = Builder::new("f");
+    let a = b.param("a", Type::array(Type::I64));
+    let tok = token(&mut b);
+    b.block(
+        vec![
+            Statement::Store {
+                place: first(a),
+                value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: Some(tok),
+            },
+            Statement::Release(a),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, a, Rule::Take);
+}

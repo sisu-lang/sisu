@@ -5371,45 +5371,41 @@ fn no_take_switch_should_change_no_output() {
     ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
 )]
 fn whole_field_boxed_struct_overwrite_should_reuse_unique_box() {
-    let opt_src = "fn iterations() -> i64 { if (read_line() ?? \"\") == \"go\" { 1000 } else { 0 } }\n\
-                   struct A {\n    _p: B?\n}\n\
-                   struct B {\n    _a: A?\n    n: i64\n}\n\
-                   fn main() {\n\
-                       let mut s = A(_p: Some(B(_a: None, n: 0)))\n\
-                       for i in 0..iterations() {\n\
+    let src = "struct A {\n    p: B\n    _p: B?\n}\n\
+               struct B {\n    _a: A?\n    n: i64\n}\n\
+               fn main() {\n\
+                   let mode = read_line() ?? \"\"\n\
+                   let mut s = A(p: B(_a: None, n: 0), _p: Some(B(_a: None, n: 0)))\n\
+                   if mode == \"opt\" {\n\
+                       for i in 0..1000 {\n\
                            s._p = Some(B(_a: None, n: i))\n\
                        }\n\
                        print(s._p?.n ?? -1)\n\
-                   }\n";
-    let plain_src = "fn iterations() -> i64 { if (read_line() ?? \"\") == \"go\" { 1000 } else { 0 } }\n\
-                     struct A {\n    p: B\n}\n\
-                     struct B {\n    _a: A?\n    n: i64\n}\n\
-                     fn main() {\n\
-                         let mut s = A(p: B(_a: None, n: 0))\n\
-                         for i in 0..iterations() {\n\
-                             s.p = B(_a: None, n: i)\n\
-                         }\n\
-                         print(s.p.n)\n\
-                     }\n";
+                   } else if mode == \"plain\" {\n\
+                       for i in 0..1000 {\n\
+                           s.p = B(_a: None, n: i)\n\
+                       }\n\
+                       print(s.p.n)\n\
+                   } else {\n\
+                       print(s.p.n)\n\
+                   }\n\
+               }\n";
     for o2 in [false, true] {
-        let opt_exe = compile_tmp_for_valgrind("boxed_opt_overwrite_k", opt_src, o2);
-        let (go_out, go_allocs) = heap_allocs(&opt_exe, b"go\n");
-        let (no_out, no_allocs) = heap_allocs(&opt_exe, b"no\n");
-        assert_eq!((go_out.as_str(), no_out.as_str()), ("999\n", "0\n"));
+        let exe = compile_tmp_for_valgrind("boxed_overwrite_k", src, o2);
+        let (no_out, no_allocs) = heap_allocs(&exe, b"no\n");
+        let (opt_out, opt_allocs) = heap_allocs(&exe, b"opt\n");
+        let (plain_out, plain_allocs) = heap_allocs(&exe, b"plain\n");
+        assert_eq!(no_out, "0\n");
+        assert_eq!(opt_out, "999\n");
+        assert_eq!(plain_out, "999\n");
+        let base = i64::try_from(no_allocs).expect("count fits i64");
         assert_eq!(
-            i64::try_from(go_allocs).expect("count fits i64")
-                - i64::try_from(no_allocs).expect("count fits i64"),
+            i64::try_from(opt_allocs).expect("count fits i64") - base,
             0,
             "s._p = Some(new_b) should allocate 0 boxes per iteration (o2={o2})"
         );
-
-        let plain_exe = compile_tmp_for_valgrind("boxed_plain_overwrite_k", plain_src, o2);
-        let (go_out, go_allocs) = heap_allocs(&plain_exe, b"go\n");
-        let (no_out, no_allocs) = heap_allocs(&plain_exe, b"no\n");
-        assert_eq!((go_out.as_str(), no_out.as_str()), ("999\n", "0\n"));
         assert_eq!(
-            i64::try_from(go_allocs).expect("count fits i64")
-                - i64::try_from(no_allocs).expect("count fits i64"),
+            i64::try_from(plain_allocs).expect("count fits i64") - base,
             0,
             "s.p = new_b should allocate 0 boxes per iteration (o2={o2})"
         );

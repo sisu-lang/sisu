@@ -9416,25 +9416,26 @@ fn main() {}\n";
     );
 }
 
+/// GIVEN a struct with a boxed field holding a heap string, copied before overwrite
+/// WHEN compiled to LLVM IR at -O0 and -O2 with `@noinline` on `overwrite`
+/// THEN -O0 calls `drop_box` without `unique_box`, and -O2 omits `unique_box`, `retain`,
+/// and count bumps
 #[test]
 fn shared_whole_field_boxed_overwrite_should_call_drop_box_without_unique_box() {
-    // GIVEN a struct with a boxed field holding a heap string, copied before overwrite
-    // WHEN compiled to LLVM IR at -O0 and -O2
-    // THEN -O0 calls drop_box without unique_box, and -O2 omits unique_box and retain
     let src = "struct A {\n    p: B\n}\n\
                struct B {\n    _a: A?\n    label: string\n}\n\
-               fn overwrite(mut a: A, label: string) -> A {\n\
+               @noinline\n\
+               fn overwrite(mut a: A, label: string) {\n\
                    a.p = B(_a: None, label: label)\n\
-                   a\n\
                }\n\
                fn main() {\n\
                    let seed = read_line() ?? \"old\"\n\
                    let next = read_line() ?? \"new\"\n\
                    let mut s = A(p: B(_a: None, label: seed))\n\
                    let copy = s\n\
-                   let updated = overwrite(mut s, next)\n\
+                   overwrite(mut s, next)\n\
                    print(copy.p.label)\n\
-                   print(updated.p.label)\n\
+                   print(s.p.label)\n\
                }\n";
     let context = Context::create();
     let module_o0 = compiled(&context, src);
@@ -9452,17 +9453,19 @@ fn shared_whole_field_boxed_overwrite_should_call_drop_box_without_unique_box() 
     let opt_context = Context::create();
     let module_o2 = optimized_at(&opt_context, src, OptLevel::O2);
     let ir_o2 = module_o2.print_to_string().to_string();
-    let body_o2 = if ir_o2.contains("define ") && ir_o2.contains("@sisu.overwrite(") {
-        function_body(&ir_o2, "@sisu.overwrite(")
-    } else {
-        function_body(&ir_o2, "@main(")
-    };
+    let body_o2 = function_body(&ir_o2, "@sisu.overwrite(");
     assert!(
         !body_o2.contains("@sisu_rc.unique_box."),
-        "O2 overwrite path should omit @sisu_rc.unique_box.:\n{body_o2}"
+        "O2 overwrite should omit @sisu_rc.unique_box.:\n{body_o2}"
     );
     assert!(
         !body_o2.contains("@sisu_rc.retain."),
-        "O2 overwrite path should omit @sisu_rc.retain.:\n{body_o2}"
+        "O2 overwrite should omit @sisu_rc.retain.:\n{body_o2}"
+    );
+    assert!(
+        !body_o2
+            .lines()
+            .any(|l| l.contains("add nuw i64") && l.ends_with(", 1")),
+        "O2 overwrite should omit count increments:\n{body_o2}"
     );
 }
