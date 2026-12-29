@@ -278,13 +278,14 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// Gives a helper that takes a value of the type `ty` the facts of a value's length, and
     /// `noinline`. The helpers are `@sisu_rc.trim.[T]`, `@sisu_rc.trim.string`,
     /// `@sisu_rc.concat.string`, `@sisu_words`, `@sisu_rc.fill.[T]`, and
-    /// `@sisu_assert.format.<T>`. The trim point tests the common case itself, so the optimizer
-    /// keeps this call out of line there: the size tests and the copy would be repeated at each
-    /// point. The join helper inlined at each `+` would chain its `phi` nodes through the joins of
-    /// a function again (#633). Keeping `@sisu_words` out of line stops recursive callers from
-    /// absorbing its 256-byte stack span buffer. The fill helper keeps its loop and sharing
-    /// branches out of functions with many fills. Keeping `@sisu_assert.format.<T>` out of line
-    /// moves cold failure formatting out of callers.
+    /// `@sisu_assert.format.<T>`. The trim point tests the whole-block and over-a-quarter fast
+    /// paths itself, so the optimizer keeps this call out of line: the small-block check, static
+    /// string check, and copy stay in one helper per type. The join helper inlined at each `+`
+    /// would chain its `phi` nodes through the joins of a function again (#633). Keeping
+    /// `@sisu_words` out of line stops recursive callers from absorbing its 256-byte stack span
+    /// buffer. The fill helper keeps its loop and sharing branches out of functions with many
+    /// fills. Keeping `@sisu_assert.format.<T>` out of line moves cold failure formatting out of
+    /// callers.
     fn mark_out_of_line(&self, function: FunctionValue<'ctx>, ty: Type) {
         self.mark_len_params(function, 0, &[ty]);
         self.mark_noinline(function);

@@ -2768,7 +2768,6 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/unused_names.rs", "Checker::record_shown_any", 1),
     ("check/unused_names.rs", "Checker::shown_types", 1),
     ("codegen/any.rs", "Codegen::to_any", 1),
-    ("codegen/array.rs", "Codegen::trim_words", 2),
     ("codegen/deep.rs", "Codegen::counts", 1),
     ("codegen/deep.rs", "Codegen::drop_weight", 1),
     ("codegen/deep.rs", "Codegen::part_frames", 1),

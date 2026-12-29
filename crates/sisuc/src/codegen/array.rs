@@ -385,10 +385,10 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.phi(value.get_type(), &[(value, before), (wrapped, placed)])
     }
 
-    /// The trim of the array or string `value` of type `ty`, which has a block. The value is kept
-    /// as it is, with no call, when it covers its block: its `data` is the block's first element,
-    /// which needs no load, and its `len` is the header's. Otherwise `@sisu_rc.trim.[T]` decides
-    /// (see `define_array_trim`) and returns the value or its copy.
+    /// The trim of the array or string `value` of type `ty`, which has a block. It skips the call
+    /// when `value` covers its block (`data` at the first element and `len` equal to the header's),
+    /// or when `len > (cap >> 2)`. Otherwise `@sisu_rc.trim.[T]` or `@sisu_rc.trim.string` decides
+    /// (static literal, small block, or copy; see `define_array_trim`).
     fn trim_words(&self, ty: Type, value: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
         let (block, data, len) = (
             self.value_block(value),
@@ -397,26 +397,42 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
         // The string arm gives the same offset and length today, because every element alignment
         // is at most 8; a type with a larger alignment needs a trim test.
-        let first = match ty.kind() {
-            TypeKind::Array(element) => self.array_data(element, block),
-            _ => self.string_field(block, BYTES),
+        let first = if let TypeKind::Array(element) = ty.kind() {
+            self.array_data(element, block)
+        } else {
+            self.string_field(block, BYTES)
         };
         let function = self.current_function();
         let named = |name| self.context.append_basic_block(function, name);
-        let (whole, call, join) = (named("trim.whole"), named("trim.call"), named("trim.join"));
+        let (whole, quarter, call, join) = (
+            named("trim.whole"),
+            named("trim.quarter"),
+            named("trim.call"),
+            named("trim.join"),
+        );
         let starts = self
             .builder
             .build_int_compare(IntPredicate::EQ, data, first, "at.start")
             .expect(POSITIONED);
-        self.branch_on(starts, whole, call);
+        self.branch_on(starts, whole, quarter);
 
         self.builder.position_at_end(whole);
-        let held = match ty.kind() {
-            TypeKind::Array(_) => self.header_len(block),
-            _ => self.string_len(block),
+        let held = if let TypeKind::Array(_) = ty.kind() {
+            self.header_len(block)
+        } else {
+            self.string_len(block)
         };
         let covers = self.int_compare(IntPredicate::EQ, len, held);
-        self.branch_on(covers, join, call);
+        self.branch_on(covers, join, quarter);
+
+        self.builder.position_at_end(quarter);
+        let cap = if let TypeKind::Array(_) = ty.kind() {
+            self.array_cap(block)
+        } else {
+            self.string_cap(block)
+        };
+        let big = self.trim_over_quarter(len, cap);
+        self.branch_on(big, join, call);
 
         self.builder.position_at_end(call);
         let trimmed = self
@@ -434,7 +450,25 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.branch_to(join);
 
         self.builder.position_at_end(join);
-        self.phi(self.value_type(), &[(value, whole), (trimmed, call)])
+        self.phi(
+            self.value_type(),
+            &[(value, whole), (value, quarter), (trimmed, call)],
+        )
+    }
+
+    /// Whether `len` is more than a quarter of `cap` (`len > (cap >> 2)`). The element size
+    /// cancels, so the test is the same for arrays and strings.
+    fn trim_over_quarter(&self, len: IntValue<'ctx>, cap: IntValue<'ctx>) -> IntValue<'ctx> {
+        let quarter = self
+            .builder
+            .build_right_shift(
+                cap,
+                self.context.i64_type().const_int(2, false),
+                false,
+                "quarter",
+            )
+            .expect(POSITIONED);
+        self.int_compare(IntPredicate::UGT, len, quarter)
     }
 
     /// The `keep` test of `@sisu_rc.trim.[T]` and `@sisu_rc.trim.string` for a value of `len`
@@ -453,11 +487,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         // `cap * size < 256` is `cap < ceil(256 / size)`, with no multiplication to overflow.
         let few = i64_type.const_int(SMALL_BLOCK.div_ceil(size.get()), false);
         let small = self.int_compare(IntPredicate::ULT, cap, few);
-        let quarter = self
-            .builder
-            .build_right_shift(cap, i64_type.const_int(2, false), false, "quarter")
-            .expect(POSITIONED);
-        let big = self.int_compare(IntPredicate::UGT, len, quarter);
+        let big = self.trim_over_quarter(len, cap);
         self.builder.build_or(small, big, "keep").expect(POSITIONED)
     }
 

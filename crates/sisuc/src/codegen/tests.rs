@@ -1020,8 +1020,9 @@ fn array_drop_should_free_the_size_of_its_capacity() {
 /// GIVEN a constructor and two field stores of an `[i64]`, and a constructor and one field store
 /// of a `string`
 /// WHEN the module is compiled
-/// THEN every trim point calls the trim function of its type (3 calls and 2). The module defines
-/// each once at `-O2`, as `noinline`, and keeps the size tests only in them.
+/// THEN each trim point tests `len > (cap >> 2)` inline before calling its trim helper (3 and 2
+/// calls). Each helper is defined once at `-O2` as `noinline`, keeping the small-block check and
+/// copy out of line.
 #[test]
 fn trim_should_call_one_function_per_type() {
     const FUNCTIONS: [(&str, usize); 2] =
@@ -1042,6 +1043,11 @@ fn trim_should_call_one_function_per_type() {
                     "calls of {symbol} in\n{ir}"
                 );
             }
+            // Each trim point tests `len > (cap >> 2)` inline before calling the helper.
+            assert!(
+                ir.lines().filter(|l| l.contains("lshr i64")).count() >= 5,
+                "expected inline quarter tests before trim helper calls in\n{ir}"
+            );
         },
     );
     let ir = module.print_to_string().to_string();
@@ -1074,8 +1080,8 @@ fn trim_should_call_one_function_per_type() {
         assert!(attributes.contains("noinline"), "{symbol}: {attributes}");
     }
     assert!(
-        !outside.contains("lshr i64"),
-        "a size test outside the functions in\n{outside}"
+        !outside.contains("icmp ult i64") || !outside.contains(", 256"),
+        "small-block test leaked outside trim helpers in\n{outside}"
     );
 }
 

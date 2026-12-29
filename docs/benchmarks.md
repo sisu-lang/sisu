@@ -720,6 +720,7 @@ This table lists each feature or path and the benchmark that measures it:
 | Writes to an array with one holder, passed and returned | quicksort |
 | Copy-on-write of an array with a live copy, and `push` onto an array and onto one with a live copy | shared_arrays |
 | A small slice of each of many large arrays kept in a struct field, where the trim pays; slices taken and dropped in a loop, where no trim runs | slice_keep, slice_loop |
+| A generic `StrSplit` cursor finding `"needle"` tokens in a heap haystack, both local and returned from a helper, exercising inline quarter trim checks | str_split |
 | String `==` on array elements and struct fields that stay live | compare |
 | `f64` arithmetic | nbody, mandelbrot |
 | Short loops over small arrays | fannkuch_redux |

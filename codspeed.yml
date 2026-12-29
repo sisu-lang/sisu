@@ -37,6 +37,9 @@ benchmarks:
   - name: slice_loop
     id: slice_loop
     exec: target/codspeed/slice_loop/main
+  - name: str_split
+    id: str_split
+    exec: target/codspeed/str_split/main
   - name: compare
     id: compare
     exec: target/codspeed/compare/main
