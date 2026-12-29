@@ -635,8 +635,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             .builder
             .build_int_nuw_mul(cap, i64_type.const_int(2, false), "double")
             .expect(POSITIONED);
-        let doubled = self.unsigned_extreme("llvm.umin", double, largest);
-        let new_cap = self.unsigned_extreme("llvm.umax", doubled, needed);
+        let doubled = self.int_extreme("llvm.umin", double, largest);
+        let new_cap = self.int_extreme("llvm.umax", doubled, needed);
         let (old_size, align) = self.heap_size(&HeapBlock::Array {
             layout: &layout,
             cap,
@@ -687,8 +687,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             .builder
             .build_int_nuw_mul(needed, i64_type.const_int(2, false), "double")
             .expect(POSITIONED);
-        let doubled = self.unsigned_extreme("llvm.umin", double, largest);
-        let roomy = self.unsigned_extreme("llvm.umax", doubled, needed);
+        let doubled = self.int_extreme("llvm.umin", double, largest);
+        let roomy = self.int_extreme("llvm.umax", doubled, needed);
         let room = self
             .builder
             .build_select(covers, needed, roomy, "room")
@@ -858,23 +858,18 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
     }
 
-    /// `intrinsic` (`llvm.umin` or `llvm.umax`) of the `i64`s `a` and `b`.
-    fn unsigned_extreme(
-        &self,
-        intrinsic: &str,
-        a: IntValue<'ctx>,
-        b: IntValue<'ctx>,
-    ) -> IntValue<'ctx> {
+    /// `intrinsic` (`llvm.umin`, `llvm.umax`, or `llvm.smax`) of the `i64`s `a` and `b`.
+    fn int_extreme(&self, intrinsic: &str, a: IntValue<'ctx>, b: IntValue<'ctx>) -> IntValue<'ctx> {
         let function = Intrinsic::find(intrinsic)
-            .expect("LLVM should provide the `llvm.umin` and `llvm.umax` intrinsics by name")
+            .expect("LLVM should provide `llvm.umin`, `llvm.umax`, and `llvm.smax` by name")
             .get_declaration(&self.module, &[a.get_type().into()])
-            .expect("the `umin` and `umax` intrinsics should be overloaded on any integer width");
+            .expect("the integer extreme intrinsics should be overloaded on any integer width");
         self.builder
             .build_call(function, &[a.into(), b.into()], "extreme")
             .expect(POSITIONED)
             .try_as_basic_value()
             .basic()
-            .expect("`umin` and `umax` should return an integer")
+            .expect("the integer extreme intrinsics should return an integer")
             .into_int_value()
     }
 
@@ -899,10 +894,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.make_value(array, data, len)
     }
 
-    /// `[filler; count]` of type `ty`; a negative or oversized `count` panics at `span`. A
-    /// counted element calls the out-of-line `@sisu_rc.fill.[T]` helper so repeated fills stay
-    /// linear at `-O2`. An uncounted `bool` filler is stored as a byte, so that `-O2` makes the
-    /// loop a `memset`: LLVM's loop-idiom pass does not do that for an `i1` store.
+    /// `[filler; count]` of type `ty`; a negative or oversized `count` panics at `span`. Every
+    /// element type calls the out-of-line `@sisu_rc.fill.[T]` helper so repeated fills stay linear
+    /// at `-O2`.
     pub(super) fn array_fill(
         &self,
         filler: BasicValueEnum<'ctx>,
@@ -911,49 +905,29 @@ impl<'ctx> Codegen<'ctx, '_> {
         span: Span,
     ) -> BasicValueEnum<'ctx> {
         let element = element_of(ty);
-        if element.is_counted(&self.program.enums, &self.program.structs) {
-            let (at, at_len) = self.report_site(span);
-            let mut args = self.split(element, filler);
-            args.push(count.into());
-            args.push(at.into());
-            args.push(at_len.into());
-            let result = self
-                .builder
-                .build_call(self.helper(Helper::Fill, ty), &args, "filled")
-                .expect(POSITIONED)
-                .try_as_basic_value()
-                .basic()
-                .expect("`@sisu_rc.fill.[T]` should return the value, as `helper` declares it");
-            self.assume_len(ty, result);
-            return result;
-        }
-        let array = self.alloc_array(element, count, Some(span));
-        let data = self.array_data(element, array);
-        if self.element_size(element) == 0 {
-            return self.make_value(array, data, count);
-        }
-        let stored = if element == Type::BOOL {
-            self.builder
-                .build_int_z_extend(filler.into_int_value(), self.context.i8_type(), "fill.byte")
-                .expect(POSITIONED)
-                .into()
-        } else {
-            filler
-        };
-        self.count_loop(count, |index| {
-            self.store_tagged(
-                self.element_ptr(element, data, index),
-                stored,
-                self.element_tag,
-            );
-        });
-        self.make_value(array, data, count)
+        let (at, at_len) = self.report_site(span);
+        let mut args = self.split(element, filler);
+        args.push(count.into());
+        args.push(at.into());
+        args.push(at_len.into());
+        let result = self
+            .builder
+            .build_call(self.helper(Helper::Fill, ty), &args, "filled")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`@sisu_rc.fill.[T]` should return the value, as `helper` declares it");
+        // Clamp `count` at zero so the returned length stays linked to `count` and non-negative
+        // without `llvm.assume`. `@sisu_rc.fill.[T]` panics on a negative count.
+        let len = self.int_extreme("llvm.smax", count, self.context.i64_type().const_zero());
+        self.make_value(self.value_block(result), self.value_data(result), len)
     }
 
     /// `@sisu_rc.fill.[T](filler, count, at, at_len)`: allocates and fills an array of `count`
-    /// copies of a counted `filler`. A counted pointer `filler` gains `count - 1` references in
-    /// one step, or loses its one when `count` is 0. Any other counted `filler` is retained once
-    /// per slot, then released.
+    /// copies of `filler`. Zero-sized elements skip the loop, and `bool` stores a byte so `-O2`
+    /// turns the loop into `memset`. A counted pointer `filler` gains `count - 1` references in
+    /// one step, or releases its one when `count` is 0. Any other counted `filler` is retained
+    /// once per slot, then released.
     fn define_array_fill(&self, element: Type, function: FunctionValue<'ctx>) {
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
@@ -977,18 +951,34 @@ impl<'ctx> Codegen<'ctx, '_> {
         let array = self.alloc_array(element, count, Some(Span::new(0, 0)));
         self.caller.set(None);
         let data = self.array_data(element, array);
+        if self.element_size(element) == 0 {
+            let value = self.make_value(array, data, count);
+            self.builder.build_return(Some(&value)).expect(POSITIONED);
+            return;
+        }
+        // LLVM's loop-idiom pass turns a byte store loop into `memset`, not an `i1` store loop.
+        let stored = if element == Type::BOOL {
+            self.builder
+                .build_int_z_extend(filler.into_int_value(), self.context.i8_type(), "fill.byte")
+                .expect(POSITIONED)
+                .into()
+        } else {
+            filler
+        };
         self.count_loop(count, |index| {
             self.store_tagged(
                 self.element_ptr(element, data, index),
-                filler,
+                stored,
                 self.element_tag,
             );
         });
-        if counted_core(element).is_some() {
-            self.share_filler(filler, element, count);
-        } else {
-            self.count_loop(count, |_| self.retain(filler, element));
-            self.release(filler, element);
+        if element.is_counted(&self.program.enums, &self.program.structs) {
+            if counted_core(element).is_some() {
+                self.share_filler(filler, element, count);
+            } else {
+                self.count_loop(count, |_| self.retain(filler, element));
+                self.release(filler, element);
+            }
         }
         let value = self.make_value(array, data, count);
         self.builder.build_return(Some(&value)).expect(POSITIONED);

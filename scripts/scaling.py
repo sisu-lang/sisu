@@ -73,6 +73,7 @@ O2_SHAPES = (
     "string left",
     "string statements",
     "string fills",
+    "int fills",
     "string words",
     "struct writes",
     "struct ==",
@@ -252,6 +253,23 @@ def string_fills(k: int) -> str:
         '    let s = "{n}"\n'
         "    let mut total = 0\n"
         "    total += n + s.len()\n"
+        f"{lines}"
+        '    print("{total}")\n'
+        "}\n"
+    )
+
+
+def int_fills(k: int) -> str:
+    """Return a program whose `main` builds `k` integer array fills side by side."""
+    # Exercises `@sisu_rc.fill.[i64]` and `@sisu_rc.drop.[i64]` at -O0 and -O2.
+    # A runtime count keeps LLVM from folding each fill into a constant.
+    # Reading element 0 avoids chaining `k` copies of `total += n` in `IPSCCP`.
+    lines = "".join(f"    let a{tag(i)} = [1; n]\n    total += a{tag(i)}[0]\n" for i in range(k))
+    return (
+        "fn main(args: [string]) {\n"
+        "    let n = args.len() + 2\n"
+        "    let mut total = 0\n"
+        "    total += n\n"
         f"{lines}"
         '    print("{total}")\n'
         "}\n"
@@ -1316,6 +1334,7 @@ SHAPES = {
     "local array chain": (24, local_array_chain),
     "open lets then closes": (250, open_lets_then_closes),
     "string fills": (50, string_fills),
+    "int fills": (50, int_fills),
     "any mut self": (250, any_mut_self),
     "safe chain depth": (15, safe_chain_depth),
     "safe chain writes": (50, safe_chain_writes),
