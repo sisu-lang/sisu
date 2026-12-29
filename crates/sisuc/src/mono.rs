@@ -6425,6 +6425,7 @@ mod tests {
                 src,
                 &[],
                 CompileMode::Program,
+                false,
             );
             assert!(ds.is_empty(), "row `{row}`: {ds:?}");
             let program = program.expect("program should check");
@@ -6444,7 +6445,7 @@ fn main_helper() -> string { id(\"only main\") }\n\
 fn main() { print(main_helper()) }\n";
         for mode in [CompileMode::Test, CompileMode::Verify] {
             let (program, ds) =
-                crate::check::check_with_mode(&parse_ok(src), &prelude, src, &[], mode);
+                crate::check::check_with_mode(&parse_ok(src), &prelude, src, &[], mode, false);
             assert!(ds.is_empty(), "mode `{mode:?}`: {ds:?}");
             let program = program.expect("program should check");
             let lowered = instantiate_with_mode(program, mode)

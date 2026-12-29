@@ -1791,6 +1791,58 @@ fn safe_fix_liveness_should_reject_later_uses_and_reorders() {
 }
 
 #[test]
+fn safe_fix_liveness_should_track_later_reads_inside_assert_expressions() {
+    let setup = "struct File: NoCopy {\n    name: string\n    fn size(self) -> i64 { self.name.len() }\n    fn close(move self) -> i64 { self.name.len() }\n}\nstruct Conn: NoCopy { f: File }\nfn open_conn() -> Conn { Conn(f: File(name: \"f\")) }\nfn g(move f: File) { print(f.close()) }\nfn check_bool(f: File) -> bool { f.size() > 0 }";
+    let cases = [
+        (
+            "assert bool reads moved field",
+            format!(
+                "{setup}\nfn main() {{ let c = open_conn(); g(c.f); assert(check_bool(c.f)) }}"
+            ),
+            false,
+        ),
+        (
+            "assert compare lhs reads moved field",
+            format!(
+                "{setup}\nfn main() {{ let c = open_conn(); g(c.f); assert(c.f.size() == 1) }}"
+            ),
+            false,
+        ),
+        (
+            "assert compare rhs reads moved field",
+            format!(
+                "{setup}\nfn main() {{ let c = open_conn(); g(c.f); assert(1 == c.f.size()) }}"
+            ),
+            false,
+        ),
+        (
+            "assert message reads moved field",
+            format!(
+                "{setup}\nfn main() {{ let c = open_conn(); g(c.f); assert(true, \"{{c.f.size()}}\") }}"
+            ),
+            false,
+        ),
+        (
+            "assert without later read stays safe",
+            format!("{setup}\nfn main() {{ let c = open_conn(); g(c.f); assert(1 == 1, \"ok\") }}"),
+            true,
+        ),
+    ];
+    for (name, src, expect_safe) in cases {
+        let ds = checked(&src).1;
+        let req = ds
+            .iter()
+            .find(|d| d.code() == MoveRequired)
+            .unwrap_or_else(|| panic!("{name}: expected MoveRequired, got {ds:?}"));
+        assert_eq!(
+            req.fixes().iter().any(Fix::safe),
+            expect_safe,
+            "{name}: safe fix mismatch in {req:?}"
+        );
+    }
+}
+
+#[test]
 fn compound_and_append_writes_should_check_held_overlap() {
     let src = "struct File: NoCopy { name: string; fn size(self) -> i64 { self.name.len() } }\nstruct Row: NoCopy { o: File?; s: string }\nfn main() { let mut xs = [Row(o: File(name: \"a\"), s: \"a\")]; if let Some(f) = xs[0].o { xs[0].s += \"b\"; print(f.size()) } }";
     let ds = checked(src).1;

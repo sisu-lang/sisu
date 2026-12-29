@@ -1579,7 +1579,14 @@ pub(crate) fn check<'src>(
     source: &'src str,
     parsed: &[Diagnostic],
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
-    check_with_mode(program, prelude, source, parsed, tir::CompileMode::Program)
+    check_with_mode(
+        program,
+        prelude,
+        source,
+        parsed,
+        tir::CompileMode::Program,
+        false,
+    )
 }
 
 /// `check`, applying `mode` to `main` presence requirements.
@@ -1591,6 +1598,7 @@ pub(crate) fn check_with_mode<'src>(
     source: &'src str,
     parsed: &[Diagnostic],
     mode: tir::CompileMode,
+    has_broken_test_attr: bool,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
     let mut checker = Checker::new(program, source, &prelude.text);
     checker.parse_errors = error_spans(parsed);
@@ -1609,7 +1617,7 @@ pub(crate) fn check_with_mode<'src>(
     if normalized {
         checker.holds_table = checker.holds_table();
     }
-    checker.check_main(&declared, &program.broken, mode);
+    checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let functions: Vec<_> = (declared.iter().enumerate())
         .map(|(i, &(f, owner))| checker.method_or_function(f, tir::FuncId(i), owner))
@@ -3029,11 +3037,13 @@ impl Checker<'_> {
         declared: &[(&ast::Function, SelfType)],
         broken: &[ast::Broken],
         mode: tir::CompileMode,
+        has_broken_test_attr: bool,
     ) {
         let has_test = self.signatures[..self.prelude.funcs]
             .iter()
             .any(|sig| sig.facts.test.is_some())
-            || broken.iter().any(|item| item.has_test);
+            || broken.iter().any(|item| item.has_test)
+            || has_broken_test_attr;
         match self.names.function(Symbol::intern("main")) {
             None => {
                 let needed = match mode {
