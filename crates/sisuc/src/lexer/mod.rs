@@ -2410,8 +2410,15 @@ mod tests {
         assert_eq!(kinds("100_000"), [int(100_000), TokenKind::Eof]);
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "test helper constructs a Float token from an f64 literal"
+    )]
     fn float(value: f64) -> TokenKind {
-        TokenKind::Float(Float(value))
+        TokenKind::Float(Float {
+            f64: value,
+            f32: value as f32,
+        })
     }
 
     /// Each literal is the nearest `f64` to its text; the expected values are Rust literals.

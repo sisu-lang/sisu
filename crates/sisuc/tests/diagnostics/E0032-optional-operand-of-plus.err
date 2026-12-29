@@ -1,4 +1,4 @@
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f64` or `string`, found `i64?`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `i64?`
  --> E0032-optional-operand-of-plus.sisu:4:13
   |
 4 |     let d = Some(1) + Some(2)

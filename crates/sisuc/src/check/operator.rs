@@ -95,6 +95,8 @@ impl Checker<'_> {
                         self.table.negation(ty, span);
                     }
                     ty
+                } else if !open_assoc && self.table.default_open(ty) == Type::F64 {
+                    ty
                 } else if self.table.holds_local(ty) {
                     self.table_state.deferred_ops.push(DeferredOp::Neg {
                         op_span: span,
@@ -270,19 +272,31 @@ impl Checker<'_> {
         {
             return self.valued(values, *first);
         }
-        // Operands of one closed number type and open `Int`s, as `i + 1`, join as they unify. A
-        // literal that does not fit reports when its variable settles, as in the join.
+        // Operands of one closed number type, open `Int`s, and open `Float`s join as they unify.
+        // Never mix a Rule-J closed `Kind::Integer` with a float target or an open `Kind::Float`.
         let closed = |ty: &Option<Type>| ty.is_some_and(Type::is_number);
-        let int = |c: &Self, ty: &Option<Type>, target: Type| {
-            ty.is_some_and(|ty| {
-                matches!(ty.kind(), TypeKind::Infer(_))
-                    && c.table.default_open(ty) == Type::I64
-                    && (target != Type::F64 || !c.table.closed_int(ty))
-            })
+        let is_open_int = |c: &Self, ty: &Option<Type>| {
+            ty.is_some_and(|ty| c.table.is_open_var(ty) && c.table.default_open(ty) == Type::I64)
         };
-        if let Some(Some(target)) = (types.iter().find(|ty| closed(ty))).or_else(|| types.first())
-            && (types.iter())
-                .all(|ty| (*ty == Some(*target) && closed(ty)) || int(self, ty, *target))
+        let is_open_float =
+            |c: &Self, ty: &Option<Type>| ty.is_some_and(|ty| c.table.is_open_float(ty));
+        let has_float = types
+            .iter()
+            .any(|ty| ty.is_some_and(Type::is_float) || is_open_float(self, ty));
+        let has_closed_int = has_float
+            && types.iter().any(|ty| {
+                ty.is_some_and(|ty| {
+                    !ty.is_number() && !self.table.is_open_float(ty) && self.table.closed_int(ty)
+                })
+            });
+        if !(has_float && has_closed_int)
+            && let Some(Some(target)) =
+                (types.iter().find(|ty| closed(ty))).or_else(|| types.first())
+            && (types.iter()).all(|ty| {
+                (*ty == Some(*target) && closed(ty))
+                    || is_open_int(self, ty)
+                    || (is_open_float(self, ty) && !target.is_int())
+            })
         {
             let target_span = types
                 .iter()
@@ -295,7 +309,10 @@ impl Checker<'_> {
                     continue;
                 }
                 let unified = self.unify_use(ty, *target, target_span).is_ok();
-                debug_assert!(unified, "an `Int` should unify with a number or an `Int`");
+                debug_assert!(
+                    unified,
+                    "a numeric variable should unify with a compatible number or numeric variable"
+                );
             }
             return self.valued(values, self.table.resolve(*target));
         }
@@ -786,7 +803,14 @@ impl Checker<'_> {
                 joined = (self.join_operands(form, head, (&es, &mut values), None, |_, _, _| None))
                     .ok()
                     .map(|ty| self.table.resolve(ty))
-                    .filter(|ty| !ty.holds_infer() && typed.iter().any(|&i| own[i].is_some()));
+                    .filter(|ty| {
+                        (!ty.holds_infer() || self.table.is_open_float(*ty))
+                            && typed.iter().enumerate().any(|(pos, &i)| {
+                                own[i].is_some()
+                                    || type_of(&values[pos])
+                                        .is_some_and(|t| self.table.is_open_float(t))
+                            })
+                    });
                 for (&i, value) in typed.iter().zip(values) {
                     checked[i] = value;
                 }
@@ -812,7 +836,9 @@ impl Checker<'_> {
                 }
                 return (fail_all(checked, reported), None, none_failed);
             }
-            if let Some(ty) = joined.filter(|ty| operator.takes().contains(ty)) {
+            if let Some(ty) =
+                joined.filter(|ty| operator.takes().contains(&self.table.default_open(*ty)))
+            {
                 return (checked, Some(ty), false);
             }
             return (fail_all(checked, reported), None, none_failed);
@@ -955,7 +981,7 @@ impl Checker<'_> {
         let ty = if arithmetic
             && (open_assoc
                 || (matches!(ty.kind(), TypeKind::Infer(_))
-                    && self.table.default_open(ty) != Type::I64))
+                    && !self.table.default_open(ty).is_number()))
         {
             if self.table.holds_local(ty) {
                 self.table_state.deferred_ops.push(DeferredOp::Binary {
@@ -1041,7 +1067,7 @@ impl Checker<'_> {
             .or_else(|| (0..pre_pick.len()).find(|&i| pre_pick[i] == Some(ty_open)))
             .unwrap_or(0);
         let ord = self.lang.ord;
-        let d = self.missing_operator(operands[at].span, ty, op(at), ord);
+        let d = self.missing_operator(operands[at].span, ty_open, op(at), ord);
         let reported = self.diagnostics.error(d);
         checked[at] = Err(Poisoned::untyped(reported));
         (checked, None, true)
@@ -2872,6 +2898,20 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// Poisons `open` and reports `NoOperator` for `op` against an open float's default type.
+    fn reject_open_float(&mut self, ty: Type, op: String, at: Span, open: &[Checked]) -> Reported {
+        let closed = self.normalize_concrete(self.table.default_open(ty));
+        self.poison_open(open);
+        self.error(DiagnosticKind::NoOperator {
+            ty: self.type_name(closed),
+            op,
+            at,
+            leaf: None,
+            form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+            needs: None,
+        })
+    }
+
     /// Checks unary bitwise `~`.
     pub(super) fn bit_not(
         &mut self,
@@ -2911,6 +2951,14 @@ impl Checker<'_> {
             let open_assoc = self.is_open_local_assoc(ty);
             if self.table.first_conflict_in(ty).is_some() {
                 return Err(Poisoned::untyped(self.proof(span)));
+            }
+            if self.table.is_open_float(ty) {
+                return Err(Poisoned::untyped(self.reject_open_float(
+                    ty,
+                    "~".to_string(),
+                    operand.span,
+                    &[checked],
+                )));
             }
             let target = expected
                 .ty()
@@ -3129,6 +3177,10 @@ impl Checker<'_> {
             self.table.is_open_var(pre[0]) && self.table.default_open(pre[0]) == Type::I64,
             self.table.is_open_var(pre[1]) && self.table.default_open(pre[1]) == Type::I64,
         ];
+        let pre_is_open_float: [bool; 2] = [
+            self.table.is_open_float(pre[0]),
+            self.table.is_open_float(pre[1]),
+        ];
         if let Some(bool_span) = if pre[0] == Type::BOOL
             && (pre[1] == Type::BOOL || pre[1].is_int() || pre_is_open_int[1])
         {
@@ -3195,6 +3247,18 @@ impl Checker<'_> {
         };
         let open_assoc = self.is_open_local_assoc(ty);
         let ty = if open_assoc || self.table.is_open_var(ty) {
+            if self.table.is_open_float(ty) {
+                let bad_span = if pre_is_open_float[0] {
+                    lhs.span
+                } else if pre_is_open_float[1] {
+                    rhs.span
+                } else {
+                    lhs.span
+                };
+                return Err(Poisoned::untyped(
+                    self.reject_open_float(ty, shown_op, bad_span, &checked),
+                ));
+            }
             if !open_assoc && self.table.default_open(ty) == Type::I64 {
                 self.table.narrow_to_integer(ty);
                 ty
@@ -3307,12 +3371,20 @@ impl Checker<'_> {
                     self.param_lacks(lhs.span, l_ty, &shown_op),
                 ));
             }
-            if !self.table.is_open_var(l_ty)
+            if (!self.table.is_open_var(l_ty)
                 && !self.is_open_local_assoc(l_ty)
-                && l_ty.int_type().is_none()
+                && l_ty.int_type().is_none())
+                || self.table.is_open_float(l_ty)
             {
-                let l = self.close_open(l, Expectation::None);
-                let closed_ty = type_of(&l).unwrap_or(l_ty);
+                let closed_ty = if self.table.is_open_float(l_ty) {
+                    self.poison_open(std::slice::from_ref(&l));
+                    self.normalize_concrete(self.table.default_open(l_ty))
+                } else {
+                    let l_closed = self.close_open(l, Expectation::None);
+                    let closed_ty = type_of(&l_closed).unwrap_or(l_ty);
+                    l = l_closed;
+                    closed_ty
+                };
                 let r = self.value(rhs, Expectation::Poisoned);
                 let r = self.refuse_unit(rhs, r);
                 if let Err(ref failed) = r

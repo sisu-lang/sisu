@@ -8164,3 +8164,33 @@ fn prelude_call_broken_display_multiline_write_dbg_empty_enum_and_holds_fold_sho
     )];
     error_rows(&rows);
 }
+
+/// GIVEN open float literals, closed `Int` locals, and boxing/arithmetic uses
+/// WHEN checked
+/// THEN E0103 and E0032 report at the expected positions
+#[test]
+fn open_float_inference_errors_should_match_spec() {
+    let rows = vec![
+        (
+            "overflow float literal settled to f32",
+            "fn main() {\n    let x = 1e39\n    let y: f32 = x\n    print(y)\n}\n".to_string(),
+            vec![(Code::FloatOutOfRange, (2, 13))],
+        ),
+        (
+            "closed integer local assigned to f32",
+            "fn main() {\n    let n = 1\n    let y: f32 = n\n    print(y)\n}\n".to_string(),
+            vec![(Code::Mismatch, (3, 18))],
+        ),
+        (
+            "boxing open float to any Display settles to f64",
+            "fn main() {\n    let x = 0.5\n    let _: any Display = x\n    let y: f32 = x\n    print(y)\n}\n".to_string(),
+            vec![(Code::Mismatch, (4, 18))],
+        ),
+        (
+            "closed integer local added to open float",
+            "fn main() {\n    let n = 1\n    let z = n + 0.5\n    print(z)\n}\n".to_string(),
+            vec![(Code::Mismatch, (3, 15))],
+        ),
+    ];
+    error_rows(&rows);
+}

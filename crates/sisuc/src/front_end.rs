@@ -958,6 +958,7 @@ mod tests {
                 "[u16].sum",
                 "[u32].sum",
                 "[u64].sum",
+                "[f32].sum",
                 "[f64].sum",
                 "[T].contains",
                 "[T].first",

@@ -158,8 +158,8 @@ notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"]
 
 [[area.feature]]
 text = "<code>f32</code> floating-point type"
-state = "planned"
-notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"], ["Roadmap: gaps before production", "docs/roadmap.md#gaps-before-production"]]
+state = "works"
+notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"], ["Reference: types", "docs/reference/types.md"]]
 
 [[area.feature]]
 text = "Concurrency"

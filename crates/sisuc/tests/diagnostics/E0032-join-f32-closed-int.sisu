@@ -1,0 +1,8 @@
+// GIVEN a closed integer local `n = 5` added to an `f32` value
+// WHEN `sisu check` runs on the program
+// THEN E0032 reports at `+` with an unsafe `5.0` suggestion for `f32`
+fn main() {
+    let n = 5
+    let x: f32 = 2.0
+    print(x + n)
+}

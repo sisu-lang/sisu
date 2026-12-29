@@ -31,7 +31,8 @@ fn main() {
 
 - A `let` always has a value. Without a type name, the binding gets the type of its value.
 - When the value leaves a part open, such as `None`, `[]`, or an integer literal, later uses settle it ([Types](types.md#type-names)).
-- An integer literal at a `let` without a type name stays an integer. A later use can settle it to any integer type, never an `f64`.
+- An integer literal at a `let` without a type name stays an integer. A later use can settle it to any integer type, never an `f32` or `f64`.
+- A float literal at a `let` without a type name stays a float. A later use can settle it to `f32` or `f64`.
 - With a type name, the value must have that type. [E0032](../diagnostics/E0032.md)
 - When the type name is a `T?`, a `T` value becomes a `T?` ([Types](types.md#optionals)).
 - The value must be an expression that has a value. [Expressions](expressions.md#expressions-as-statements) lists the expressions without one. [E0043](../diagnostics/E0043.md)
@@ -361,8 +362,8 @@ fn main() {
 
 **The type and the value**
 
-- A constant is any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f64`, `bool`, `char` or `string`. [E0085](../diagnostics/E0085.md)
-- The value can use literals, operators, conversions returning a plain type, the [constants of integer types and `f64`](types.md#constants) and the constants above it. [E0086](../diagnostics/E0086.md)
+- A constant is any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f32`, `f64`, `bool`, `char` or `string`. [E0085](../diagnostics/E0085.md)
+- The value can use literals, operators, conversions returning a plain type, the [constants of integer types, `f32` and `f64`](types.md#constants) and the constants above it. [E0086](../diagnostics/E0086.md)
 - A call, a binding, an array, an `if`, a block or an interpolation in the value is an error. This applies also to a side of `&&` or `||` that the program would skip. [E0086](../diagnostics/E0086.md)
 - A constant can use only the constants that are declared above it, and not itself. [E0087](../diagnostics/E0087.md)
 - A value that would panic, such as an integer overflow, is an error when the program builds ([Operators](operators.md#arithmetic-in-a-constant)).

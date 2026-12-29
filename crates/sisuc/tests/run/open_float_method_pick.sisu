@@ -1,0 +1,31 @@
+// GIVEN an open float local or array element guiding a method pick
+// WHEN `M(a: 1.5).to()` is assigned, pushed, or passed beside the open float
+// THEN the open float defaults to `f64` for the pick instead of reporting E0156
+interface To<T> {
+    fn to(self) -> T
+}
+
+struct M {
+    a: f64
+}
+
+extend M: To<f64> {
+    fn to(self) -> f64 { self.a }
+}
+
+extend M: To<string> {
+    fn to(self) -> string { "m" }
+}
+
+fn p<T>(_a: T, b: T) -> T { b }
+
+fn main() {
+    let mut a = 0.5
+    a = M(a: 1.5).to()
+    print(a)
+    let mut xs = [0.5]
+    xs.push(M(a: 1.5).to())
+    print(xs)
+    let b = 0.5
+    print(p(b, M(a: 1.5).to()))
+}

@@ -1,0 +1,18 @@
+error[E0032]: the two sides of `+` have different types
+ --> E0032-join-f32-closed-int.sisu:7:13
+  |
+5 |     let n = 5
+  |             - this is an integer
+6 |     let x: f32 = 2.0
+7 |     print(x + n)
+  |           - ^ - `i64`
+  |           |
+  |           `f32`
+  |
+help: if this should be an `f32`, write `5.0`
+  |
+5 |     let n = 5.0
+  |              ++
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

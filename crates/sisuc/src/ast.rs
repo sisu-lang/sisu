@@ -1730,8 +1730,17 @@ mod tests {
     }
 
     #[test]
-    fn display_float() {
-        let float = |x| expr(ExprKind::Float(Float(x)));
+    fn float_should_display_shortest_f64_text() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "test helper builds both rounded fields from a literal"
+        )]
+        let float = |x: f64| {
+            expr(ExprKind::Float(Float {
+                f64: x,
+                f32: x as f32,
+            }))
+        };
         assert_eq!(float(1.5).to_string(), "1.5");
         assert_eq!(float(1e16).to_string(), "1e16");
         assert_eq!(float(0.1).to_string(), "0.1");

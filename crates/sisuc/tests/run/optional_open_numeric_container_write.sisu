@@ -1,0 +1,18 @@
+// GIVEN containers holding optional open float or integer values
+// WHEN a bare float or integer value is written in a replacement container
+// THEN the bare value wraps to the optional open numeric type instead of reporting E0032
+struct Box<T> {
+    v: T
+}
+
+fn main() {
+    let mut a = [None, 0.5]
+    a = [1.5]
+    print(a)
+    let mut b = Box(v: Some(0.5))
+    b = Box(v: 1.5)
+    print(b)
+    let mut c = [None, 5]
+    c = [1]
+    print(c)
+}

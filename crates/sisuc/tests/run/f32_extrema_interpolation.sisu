@@ -1,0 +1,21 @@
+// GIVEN extreme `f32` values (`-f32.max`, `f32.min_positive`, `-0.0`, `f32.nan`, `f32.infinity`)
+// and the 19-byte shortest-form value `-9999999000000000.0`
+// WHEN interpolated with shortest and `.30` precision formats
+// THEN every formatted string fits the tight `f32` buffer bounds cleanly under ASan
+fn main() {
+    let neg_max: f32 = -f32.max
+    let min_pos: f32 = f32.min_positive
+    let neg_zero: f32 = -0.0
+    let longest: f32 = -9999999000000000.0
+    let nan: f32 = f32.nan
+    let inf: f32 = f32.infinity
+    print("{neg_max} {min_pos} {neg_zero} {longest} {nan} {inf}")
+    print("{neg_max:.30}")
+    print("{min_pos:.30}")
+    print("{neg_zero:.30}")
+    print("{nan:.30}")
+    print("{inf:.30}")
+    let xs: [f32] = [1.0, 2.0]
+    let x: f32 = 2.675
+    print("{xs} {x:.2} {x:8.1} {neg_max:.30}")
+}

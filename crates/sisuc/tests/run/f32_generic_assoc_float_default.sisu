@@ -1,0 +1,26 @@
+// GIVEN an associated-type conformance on `Box<f64>` and an open float field value
+// WHEN a generic call constrains the associated type against another open float literal
+// THEN both open floats default to `f64` and run cleanly
+interface Item {
+    type Out
+    fn get(self) -> Self.Out
+}
+
+struct Box<T> {
+    v: T
+}
+
+extend Box<f64>: Item {
+    type Out = f64
+    fn get(self) -> f64 { self.v }
+}
+
+fn two<T: Item>(b: T, x: T.Out) -> T.Out {
+    print(b.get())
+    x
+}
+
+fn main() {
+    let b = Box(v: 0.5)
+    print(two(b, 2.5))
+}

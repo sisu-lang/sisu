@@ -64,13 +64,12 @@ pub(crate) struct Want {
 }
 
 impl Place {
-    /// Whether the place reads an index that needs a guard: an element of an array field, a field
-    /// of an element of an array local, or an element of a 2D array local.
-    fn indexes_struct(&self) -> bool {
+    /// Whether the place reads an array index, which `Lets::pure` treats as an effect.
+    fn indexes(&self) -> bool {
         match &self.kind {
-            Kind::PathElement(_) | Kind::ElementOfElement => true,
+            Kind::Element | Kind::PathElement(_) | Kind::ElementOfElement => true,
             Kind::Path(path) => path.element,
-            _ => false,
+            Kind::Local => false,
         }
     }
 
@@ -810,7 +809,7 @@ impl Gen<'_> {
         } else {
             let place = places[swaps[self.pick(swaps.len())]].clone();
             let guard = self.element_guard(std::slice::from_ref(&place));
-            self.ctx.effect |= place.indexes_struct();
+            self.ctx.effect |= place.indexes();
             self.guarded(guard, |g| {
                 g.w.text("let _ = exchange(mut ");
                 g.write_place(&place, &mut locals);

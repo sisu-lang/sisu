@@ -1,0 +1,17 @@
+// GIVEN `f32` operand pairs for division by zero, `0.0 / 0.0`, overflow, and rounding
+// WHEN arithmetic runs on them
+// THEN results follow IEEE 754 `f32` rules and exit with code 0
+fn main() {
+    let a1: f32 = 1.0
+    let b1: f32 = 0.0
+    print(a1 / b1)
+    let a2: f32 = 0.0
+    let b2: f32 = 0.0
+    print(a2 / b2)
+    let a3: f32 = 3e38
+    let b3: f32 = 10.0
+    print(a3 * b3)
+    let a4: f32 = 0.1
+    let b4: f32 = 0.2
+    print(a4 + b4)
+}

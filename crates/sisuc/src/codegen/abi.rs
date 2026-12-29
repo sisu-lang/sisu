@@ -28,6 +28,7 @@ pub(super) enum Abi {
     I32,
     U8,
     Bool,
+    F32,
     F64,
     Ptr,
 }
@@ -39,6 +40,7 @@ impl Abi {
             Abi::I32 => context.i32_type().into(),
             Abi::U8 => context.i8_type().into(),
             Abi::Bool => context.bool_type().into(),
+            Abi::F32 => context.f32_type().into(),
             Abi::F64 => context.f64_type().into(),
             Abi::Ptr => context.ptr_type(AddressSpace::default()).into(),
         }
@@ -257,6 +259,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
     },
     // float.rs
     RuntimeFn {
+        name: "sisu_write_f32",
+        params: &[Abi::F32, Abi::Ptr],
+        ret: Some(Abi::Ptr),
+        attrs: willreturn(nounwind_memory(WRITES_ARGS)),
+    },
+    RuntimeFn {
         name: "sisu_write_f64",
         params: &[Abi::F64, Abi::Ptr],
         ret: Some(Abi::Ptr),
@@ -278,6 +286,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
     RuntimeFn {
         name: "sisu_eprint_bool",
         params: &[Abi::Bool],
+        ret: None,
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
+    },
+    RuntimeFn {
+        name: "sisu_eprint_f32",
+        params: &[Abi::F32],
         ret: None,
         attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
@@ -371,6 +385,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
+        name: "sisu_print_f32",
+        params: &[Abi::F32],
+        ret: None,
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
+    },
+    RuntimeFn {
         name: "sisu_print_f64",
         params: &[Abi::F64],
         ret: None,
@@ -431,6 +451,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
     RuntimeFn {
         name: "sisu_show_close",
         params: &[Abi::Ptr, Abi::Ptr, Abi::I64],
+        ret: None,
+        attrs: NOUNWIND,
+    },
+    RuntimeFn {
+        name: "sisu_show_f32",
+        params: &[Abi::Ptr, Abi::F32],
         ret: None,
         attrs: NOUNWIND,
     },
@@ -1359,6 +1385,7 @@ mod tests {
                 "i32" | "u32" => Some(Abi::I32),
                 "u8" => Some(Abi::U8),
                 "bool" => Some(Abi::Bool),
+                "f32" => Some(Abi::F32),
                 "f64" => Some(Abi::F64),
                 _ => None,
             },
@@ -1587,6 +1614,7 @@ mod tests {
         for name in [
             "sisu_write_int",
             "sisu_write_bool",
+            "sisu_write_f32",
             "sisu_write_f64",
             "sisu_write_f64_fixed",
             "sisu_write_char",
@@ -1604,6 +1632,7 @@ mod tests {
         for name in [
             "sisu_write_int",
             "sisu_write_bool",
+            "sisu_write_f32",
             "sisu_write_f64",
             "sisu_write_f64_fixed",
         ] {

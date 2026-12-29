@@ -1204,18 +1204,31 @@ mod tests {
                 );
             }
         }
-        // AND a seed that finishes without a random arithmetic panic passes the let-struct check
-        let run = candidates
-            .iter()
-            .map(o0_run)
-            .find(|run| run.exit == Exit::Code(0))
-            .expect("some seed without shapes should exit 0");
-        assert!(
-            String::from_utf8_lossy(&run.stdout).contains("@b0 "),
-            "stdout missing @b0:\n{}",
-            String::from_utf8_lossy(&run.stdout)
-        );
-        judge_let_struct(&[run]).expect("let struct bytes should stay identical across calls");
+        // AND the first seed that does not panic exits 0, prints `@b0`, and passes the check at O0
+        // (an earlier seed may panic with `Exit::Code(101)`, for example on integer overflow)
+        let mut saw_zero = false;
+        for g in &candidates {
+            let run = o0_run(g);
+            assert!(
+                matches!(run.exit, Exit::Code(0 | 101)),
+                "unexpected exit {:?} for:\n{}",
+                run.exit,
+                g.program
+            );
+            let exit = run.exit;
+            let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+            judge_let_struct(&[run]).expect("let struct bytes should stay identical across calls");
+            if exit == Exit::Code(0) {
+                assert!(
+                    stdout.contains("@b0 "),
+                    "stdout missing @b0:\n{stdout}\nprogram:\n{}",
+                    g.program
+                );
+                saw_zero = true;
+                break;
+            }
+        }
+        assert!(saw_zero, "some seed skipping shapes should exit 0");
     }
 
     #[test]

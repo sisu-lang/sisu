@@ -1,8 +1,8 @@
-// GIVEN a value of each scalar type, all eight integer types, `f64`, `bool`, `char` and `string`,
+// GIVEN a value of each scalar type, all eight integer types, `f32`, `f64`, `bool`, `char` and `string`,
 // and a string of 100 characters
 // WHEN the program writes each value with `{x:#}` and with `{x}`
 // THEN the two texts are equal, also for the string that does not fit in 80 columns
-// r[verify strings.flag.scalars@11cd]
+// r[verify strings.flag.scalars@ef5a]
 fn main() {
     let n8: i8 = -128
     let n16: i16 = -32768
@@ -12,6 +12,7 @@ fn main() {
     let u16v: u16 = 65535
     let u32v: u32 = 4_294_967_295
     let u64v: u64 = 18_446_744_073_709_551_615
+    let f: f32 = 1.5e-7
     let x = 1.5e-7
     let t = true
     let c = 'ä'
@@ -27,6 +28,7 @@ fn main() {
     print("{u16v:#}")                // 65535
     print("{u32v:#}")                // 4294967295
     print("{u64v:#}")                // 18446744073709551615
+    print("{f:#}")                   // 1.5e-7
     print("{x:#}")                   // 1.5e-7
     print("{t:#}")                   // true
     print("{c:#}")                   // ä
@@ -39,6 +41,7 @@ fn main() {
     print("{u16v:#}" == "{u16v}")    // true
     print("{u32v:#}" == "{u32v}")    // true
     print("{u64v:#}" == "{u64v}")    // true
+    print("{f:#}" == "{f}")          // true
     print("{x:#}" == "{x}")          // true
     print("{t:#}" == "{t}")          // true
     print("{c:#}" == "{c}")          // true

@@ -1,0 +1,7 @@
+// GIVEN an integer literal that `f32` cannot hold exactly
+// WHEN `sisu check` runs on the program
+// THEN E0104 reports with a safe fix writing the nearest `f32`
+fn main() {
+    let x: f32 = 16777217
+    print(x)
+}

@@ -776,6 +776,21 @@ pub unsafe extern "C" fn sisu_show_u64(sink: *mut Sink, value: u64) {
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_show_f32(sink: *mut Sink, x: f32) {
+    // SAFETY: the caller promises that `sink` is started.
+    unsafe { sink_at(sink) }.put(float::shortest_f32(x, &mut [0; 19]));
+}
+
+/// Writes `x` as `print` writes it.
+///
+/// # Safety
+///
+/// `sink` is a started sink.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
+)]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sisu_show_f64(sink: *mut Sink, x: f64) {
     // SAFETY: the caller promises that `sink` is started.
     unsafe { sink_at(sink) }.put(float::shortest(x, &mut [0; 24]));
@@ -1054,6 +1069,8 @@ mod tests {
             // SAFETY: as above.
             let uint = |value| unsafe { sisu_show_u64(s, value) };
             // SAFETY: as above.
+            let float32 = |x| unsafe { sisu_show_f32(s, x) };
+            // SAFETY: as above.
             let float = |x| unsafe { sisu_show_f64(s, x) };
             // SAFETY: as above, and 2 is below the largest precision.
             let fixed = |x, precision| unsafe { sisu_show_f64_fixed(s, x, precision) };
@@ -1064,6 +1081,12 @@ mod tests {
             uint(0);
             sep(s);
             uint(u64::MAX);
+            sep(s);
+            float32(0.1_f32);
+            sep(s);
+            float32(-0.0_f32);
+            sep(s);
+            float32(f32::NAN);
             sep(s);
             float(0.5);
             sep(s);
@@ -1077,7 +1100,7 @@ mod tests {
         });
         assert_eq!(
             text,
-            "-9223372036854775808, 0, 18446744073709551615, 0.5, nan, 2.00, true, false"
+            "-9223372036854775808, 0, 18446744073709551615, 0.1, -0.0, nan, 0.5, nan, 2.00, true, false"
         );
     }
 

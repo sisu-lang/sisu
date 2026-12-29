@@ -51,7 +51,6 @@ crates/runtime/src/text.rs::utf8_encode_bytes
 crates/runtime/src/text.rs::word_next_without_a_word_is_the_end
 crates/runtime/src/text.rs::words_agree_with_split_whitespace_for_every_char
 crates/runtime/src/text.rs::words_split_on_white_space
-crates/sisuc/src/ast.rs::display_float
 crates/sisuc/src/check/string.rs::a_match_is_one_term_only_in_parentheses
 crates/sisuc/src/check/tests/arrays.rs::array_of_t_is_not_array_of_optional_t
 crates/sisuc/src/check/tests/arrays.rs::declared_len_is_called
@@ -533,7 +532,6 @@ crates/sisuc/src/generate/coverage.rs::a_constant_string_stays_within_its_most
 crates/sisuc/src/generate/coverage.rs::a_fill_counts_each_copy
 crates/sisuc/src/generate/coverage.rs::a_generated_panic_is_rare
 crates/sisuc/src/generate/coverage.rs::a_panicking_index_builds_its_array_within_the_cap
-crates/sisuc/src/generate/coverage.rs::a_part_whose_spec_does_not_fit_is_written_without_it
 crates/sisuc/src/generate/coverage.rs::a_return_gives_a_value_where_its_function_returns_one
 crates/sisuc/src/generate/coverage.rs::a_string_appends_itself_only_within_its_room
 crates/sisuc/src/generate/coverage.rs::a_string_at_half_the_cap_does_not_double
@@ -565,7 +563,6 @@ crates/sisuc/src/generate/coverage.rs::the_costliest_statement_fits_the_reserve
 crates/sisuc/src/generate/coverage.rs::the_walker_bounds_a_while_let_only_on_a_chain_it_steps_down
 crates/sisuc/src/generate/coverage.rs::the_walker_marks_both_readings_of_break_x_minus_1_by_spelling
 crates/sisuc/src/generate/coverage.rs::the_walker_reports_unbounded_loops_and_stray_indexes
-crates/sisuc/src/generate/expr.rs::float_negation_and_arithmetic_are_pure
 crates/sisuc/src/lexer/mod.rs::a_cut_interpolation_leaves_no_semicolon_count
 crates/sisuc/src/lexer/mod.rs::a_float_error_leaves_a_placeholder
 crates/sisuc/src/lexer/mod.rs::a_line_ending_in_a_pipe_continues

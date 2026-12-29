@@ -609,6 +609,9 @@ impl Gen<'_> {
                     .collect();
                 Ty::Int(ints[self.pick(ints.len())])
             }
+            _ if !self.cu.is_empty() && self.cu.choose_index(3) == Ok(0) => {
+                Ty::Float(self.pick_float())
+            }
             _ => Ty::Int(IntType::I64),
         };
         let use_kind = self.pick_open_use(&ty);
@@ -1340,7 +1343,9 @@ impl Gen<'_> {
                     self.ctx.effect = true;
                 }
                 self.w.text(&text);
-                if matches!(ty, Ty::Int(_) | Ty::F64) && self.pick(3) != 0 {
+                if matches!(ty, Ty::Int(_) | Ty::Float(_)) && self.pick(3) != 0 {
+                    // The checker reads the element before the right operand, which may panic.
+                    self.ctx.effect |= path.element;
                     self.compound_by(&ty);
                 } else {
                     self.w.text(" = ");
@@ -2225,8 +2230,8 @@ fn has_elements(var: &Var) -> bool {
 /// it: a number, or a `string`.
 fn compoundable(ty: &Ty) -> bool {
     match ty {
-        Ty::Array(element) => matches!(**element, Ty::Int(_) | Ty::F64 | Ty::String),
-        _ => matches!(ty, Ty::Int(_) | Ty::F64 | Ty::String),
+        Ty::Array(element) => matches!(**element, Ty::Int(_) | Ty::Float(_) | Ty::String),
+        _ => matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::String),
     }
 }
 

@@ -383,7 +383,7 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
 
 **Works today:**
 
-- Eight integer types (`i8`..`i64`, `u8`..`u64`), `f64`, `bool`, `char`, UTF-8
+- Eight integer types (`i8`..`i64`, `u8`..`u64`), `f32`, `f64`, `bool`, `char`, UTF-8
   `string`, and `unit`
 - Value structs with methods, `mut` parameters, move-only `NoCopy` structs with
   `move`, optionals (`T?`), and recursive enums with payloads
@@ -407,7 +407,7 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
   (0.27 s vs 0.16 s). Small programs built in about 50 to 60 ms.
 
 **Coming next:** closures, modules and a standard library, `Result` with `?`,
-`f32`, and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
+and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
 
 ## Start here
 

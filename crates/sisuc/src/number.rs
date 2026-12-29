@@ -197,7 +197,7 @@ impl NumberType {
     /// Total number of integer and floating-point widths.
     pub(crate) const COUNT: usize = 10;
 
-    /// The numeric types enabled in Part 2: all eight integer widths plus `f64`.
+    /// All ten numeric types: the eight integer widths plus `f32` and `f64`.
     pub(crate) const ACTIVE: &[NumberType] = &[
         NumberType::Int(IntType::I8),
         NumberType::Int(IntType::I16),
@@ -207,6 +207,7 @@ impl NumberType {
         NumberType::Int(IntType::U16),
         NumberType::Int(IntType::U32),
         NumberType::Int(IntType::U64),
+        NumberType::Float(FloatType::F32),
         NumberType::Float(FloatType::F64),
     ];
 
@@ -526,12 +527,12 @@ mod tests {
         clippy::too_many_lines,
         reason = "the conversion table assertions read together in one test"
     )]
-    fn conversion_tables_should_match_part_two_rules() {
-        // GIVEN all eight integer widths plus f64 active in Part 2
+    fn conversion_tables_should_match_all_ten_number_types() {
+        // GIVEN all eight integer widths plus f32 and f64 active
         let active_numbers: Vec<Type> = ALL_INTS
             .into_iter()
             .map(IntType::ty)
-            .chain([Type::F64])
+            .chain([Type::F32, Type::F64])
             .collect();
 
         // WHEN the conversion table and helper functions are queried
@@ -544,8 +545,8 @@ mod tests {
                 int.name()
             );
         }
+        assert_eq!(active_by_name("f32"), Some(Type::F32), "f32 active");
         assert_eq!(active_by_name("f64"), Some(Type::F64), "f64 active");
-        assert_eq!(active_by_name("f32"), None, "f32 inactive in Part 2");
 
         let mut expected_count = 0;
         for &from in &active_numbers {
@@ -566,6 +567,7 @@ mod tests {
         }
         // Plus `char -> i64` and `i64 -> char`.
         expected_count += 2;
+        assert_eq!(expected_count, 92, "10 * 9 number pairs plus 2 char pairs");
         assert_eq!(CONVERSIONS.len(), expected_count, "CONVERSIONS length");
         for (from, to, fallible) in [
             (Type::I8, Type::I16, false),
@@ -583,6 +585,12 @@ mod tests {
             (Type::I64, Type::I32, true),
             (Type::I64, Type::U64, true),
             (Type::U64, Type::I64, true),
+            (Type::I8, Type::F32, false),
+            (Type::U64, Type::F32, false),
+            (Type::F32, Type::I8, true),
+            (Type::F32, Type::U64, true),
+            (Type::F32, Type::F64, false),
+            (Type::F64, Type::F32, false),
             (Type::I8, Type::F64, false),
             (Type::U64, Type::F64, false),
             (Type::F64, Type::I8, true),
@@ -601,7 +609,8 @@ mod tests {
         assert!(can_fail_to(Type::U8), "i64 -> u8 is fallible");
         assert!(can_fail_to(Type::U64), "i64 -> u64 is fallible");
         assert!(can_fail_to(Type::CHAR), "i64 -> char is fallible");
-        assert!(!can_fail_to(Type::F64), "int -> f64 is infallible");
+        assert!(!can_fail_to(Type::F32), "int/f64 -> f32 is infallible");
+        assert!(!can_fail_to(Type::F64), "int/f32 -> f64 is infallible");
 
         for (from, to, exact) in [
             (Type::I8, Type::I16, true),
@@ -642,6 +651,12 @@ mod tests {
             (Type::I64, Type::I32, Some("i64"), "i32 to i64"),
             (Type::U32, Type::U16, Some("u32"), "u16 to u32"),
             (Type::I64, Type::U32, Some("i64"), "u32 to i64"),
+            (Type::F32, Type::U8, Some("f32"), "u8 to f32 direct"),
+            (Type::F32, Type::I16, Some("f32"), "i16 to f32 direct"),
+            (Type::F32, Type::U16, Some("f32"), "u16 to f32 direct"),
+            (Type::F32, Type::I32, None, "i32 to f32 is excluded"),
+            (Type::F32, Type::F64, None, "f64 to f32 is excluded"),
+            (Type::F64, Type::F32, Some("f64"), "f32 to f64 direct"),
             (Type::F64, Type::U8, Some("f64"), "u8 to f64 direct"),
             (Type::F64, Type::I32, Some("f64"), "i32 to f64 direct"),
             (Type::F64, Type::U32, Some("f64"), "u32 to f64 direct"),

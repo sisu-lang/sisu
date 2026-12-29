@@ -26,6 +26,7 @@ These are the built-in types:
 | `u16` | The integers from 0 to 65535 |
 | `u32` | The integers from 0 to 4294967295 |
 | `u64` | The integers from 0 to 18446744073709551615 |
+| `f32` | 32-bit floating-point numbers, as IEEE 754 defines them |
 | `f64` | 64-bit floating-point numbers, as IEEE 754 defines them |
 | `bool` | `true` and `false` |
 | `char` | One Unicode scalar value |
@@ -60,9 +61,9 @@ The forms of a type name:
 
 A name that is not a type is an error ([E0030](../diagnostics/E0030.md)).
 
-When a `let` has no type name, the binding gets the type of its value. When the value leaves a part open, such as `None`, `[]`, or an integer literal, later uses settle that part. A use settles it when it requires a type, writes to the binding, or passes it as `mut`. A pattern that names a type (not a binding or `_`) settles it too. So can a method call, a join, or a conversion of an open integer to `any`.
+When a `let` has no type name, the binding gets the type of its value. When the value leaves a part open, such as `None`, `[]`, an integer literal or a float literal, later uses settle that part. A use settles it when it requires a type, writes to the binding, or passes it as `mut`. A pattern that names a type (not a binding or `_`) settles it too. So can a method call, a join, or a conversion of an open integer or float to `any`.
 
-An integer literal with no expected type or join stays an integer. A later use never turns it into an `f64`. An equality comparison (`==` or `!=`) whose sides leave a non-integer type open needs the type at once ([E0050](../diagnostics/E0050.md)). Converting an open non-integer value to `any` needs the type at once too. A use that needs the type before any settling use is an error there ([E0050](../diagnostics/E0050.md)). Uses that give different types are reported together ([E0032](../diagnostics/E0032.md)). When no use settles a `None` or a `[]`, the `let` needs a type name ([E0050](../diagnostics/E0050.md)).
+An integer literal with no expected type or join stays an integer. A later use never turns it into an `f32` or `f64`. A float literal with no expected type or join stays a float. A later use can settle it to `f32` or `f64`. An equality comparison (`==` or `!=`) whose sides leave a non-number type open needs the type at once ([E0050](../diagnostics/E0050.md)). Converting an open non-number value to `any` needs the type at once too. A use that needs the type before any settling use is an error there ([E0050](../diagnostics/E0050.md)). Uses that give different types are reported together ([E0032](../diagnostics/E0032.md)). When no use settles a `None` or a `[]`, the `let` needs a type name ([E0050](../diagnostics/E0050.md)).
 
 ```sisu
 fn main() {
@@ -82,7 +83,7 @@ fn main() {
 
 Sisu has four signed integer types (`i8`, `i16`, `i32`, `i64`) and four unsigned integer types (`u8`, `u16`, `u32`, `u64`). The number in the name is the bit width. A value takes that many bits in memory, in locals, arrays, structs, classes, enums, results and `any` boxes.
 
-An integer literal defaults to `i64`. Its context or a later use can settle it to any integer type or to `f64` ([Literals](literals.md#the-type-of-an-integer-literal)).
+An integer literal defaults to `i64`. Its context or a later use can settle it to any integer type, `f32` or `f64` ([Literals](literals.md#the-type-of-an-integer-literal)).
 
 ```sisu
 fn main() {
@@ -115,7 +116,7 @@ fn main() {
 
 ## Floating-point numbers
 
-An `f64` is a 64-bit floating-point number. Its arithmetic follows IEEE 754 and never panics. A division by zero gives an infinity or NaN ("not a number"), and a result that is too large gives an infinity.
+Sisu has two floating-point types: `f32` (32-bit) and `f64` (64-bit). Their arithmetic follows IEEE 754 and never panics. A division by zero gives an infinity or NaN ("not a number"), and a result that is too large gives an infinity. A float literal defaults to `f64`.
 
 ```sisu
 fn main() {
@@ -131,37 +132,39 @@ fn main() {
 **NaN**
 
 - NaN is not equal to any value, also not to itself. To test for NaN, use `x.is_nan()`.
-- `x == f64.nan` is always false, and `x != f64.nan` is always true. Both build with a warning. [W0005](../diagnostics/W0005.md)
+- `x == f32.nan` and `x == f64.nan` are always false. `x != f32.nan` and `x != f64.nan` are always true. All four build with a warning. [W0005](../diagnostics/W0005.md)
 - `<`, `<=`, `>` and `>=` with NaN are always false.
 
 **Other rules**
 
 - `-0.0 == 0.0` is true, but `print` shows the sign: `-0.0`.
-- An `f64` and an integer do not mix in one operation. Convert one of them first ([Conversions](#conversions)).
+- `f32`, `f64` and integers do not mix in one operation. Convert one of them first ([Conversions](#conversions)).
 
 ```sisu
 fn main() {
     let x = f64.nan
+    let y = f32.nan
     print(x == x)              // false
     print(x.is_nan())          // true
+    print(y.is_nan())          // true
     print(-0.0 == 0.0)         // true
 }
 ```
 
 ### Constants
 
-`f64` has these constants. Write them after the type name, such as `f64.pi`.
+`f32` and `f64` have these constants. Write them after the type name, such as `f32.pi` or `f64.pi`.
 
-| Constant | Value |
-| --- | --- |
-| `f64.pi` | π, 3.141592653589793 |
-| `f64.tau` | 2π, 6.283185307179586 |
-| `f64.e` | e, 2.718281828459045 |
-| `f64.infinity` | Positive infinity. `-f64.infinity` is negative infinity |
-| `f64.nan` | NaN |
-| `f64.max` | The largest finite `f64`, 1.7976931348623157e308 |
-| `f64.min_positive` | The smallest positive normal `f64`, 2.2250738585072014e-308 |
-| `f64.epsilon` | The difference between 1.0 and the next larger `f64`, 2.220446049250313e-16 |
+| Constant | `f32` value | `f64` value |
+| --- | --- | --- |
+| `pi` | π, 3.1415927 | π, 3.141592653589793 |
+| `tau` | 2π, 6.2831855 | 2π, 6.283185307179586 |
+| `e` | e, 2.7182817 | e, 2.718281828459045 |
+| `infinity` | Positive infinity. `-f32.infinity` is negative infinity | Positive infinity. `-f64.infinity` is negative infinity |
+| `nan` | NaN | NaN |
+| `max` | 3.4028235e38 | 1.7976931348623157e308 |
+| `min_positive` | 1.1754944e-38 | 2.2250738585072014e-308 |
+| `epsilon` | 1.1920929e-7 | 2.220446049250313e-16 |
 
 Every integer type has `min` and `max` constants:
 
@@ -180,14 +183,14 @@ Write them after the type name, such as `i32.min` or `u64.max`. They work in con
 
 ## Methods on numbers
 
-Every integer type and `f64` have methods. Each parameter has the type of the receiver, except the amount `n` of shifts and rotations, which is `i64`.
+Every integer type, `f32` and `f64` have methods. Each parameter has the type of the receiver, except the amount `n` of shifts and rotations, which is `i64`.
 
 | Method | Receivers | Result |
 | --- | --- | --- |
-| `x.min(y)` | every integer type, `f64` | The smaller of `x` and `y` |
-| `x.max(y)` | every integer type, `f64` | The larger of `x` and `y` |
-| `x.clamp(lo, hi)` | every integer type, `f64` | `x.max(lo).min(hi)`: `x` moved into the range from `lo` to `hi` |
-| `x.abs()` | `i8`, `i16`, `i32`, `i64`, `f64` | The absolute value |
+| `x.min(y)` | every integer type, `f32`, `f64` | The smaller of `x` and `y` |
+| `x.max(y)` | every integer type, `f32`, `f64` | The larger of `x` and `y` |
+| `x.clamp(lo, hi)` | every integer type, `f32`, `f64` | `x.max(lo).min(hi)`: `x` moved into the range from `lo` to `hi` |
+| `x.abs()` | `i8`, `i16`, `i32`, `i64`, `f32`, `f64` | The absolute value |
 | `x.count_ones()` | every integer type | `i64`: the number of set bits |
 | `x.leading_zeros()` | every integer type | `i64`: zeros above the highest set bit; the bit width for `0` |
 | `x.trailing_zeros()` | every integer type | `i64`: zeros below the lowest set bit; the bit width for `0` |
@@ -197,24 +200,24 @@ Every integer type and `f64` have methods. Each parameter has the type of the re
 | `x.wrapping_sub(other)` | every integer type | type of `x`: `x - other`, kept to the low bits |
 | `x.wrapping_mul(other)` | every integer type | type of `x`: `x * other`, kept to the low bits |
 | `x.shift_right_zero(n)` | `i8`, `i16`, `i32`, `i64` | type of `x`: `>>` with zeros filled in from the top |
-| `x.sqrt()` | `f64` | The square root |
-| `x.pow(y)` | `f64` | `x` to the power `y` |
-| `x.exp()` | `f64` | e to the power `x` |
-| `x.ln()`, `x.log10()`, `x.log2()` | `f64` | The logarithm to the base e, 10 or 2 |
-| `x.floor()`, `x.ceil()` | `f64` | The nearest whole number below or above `x` |
-| `x.trunc()` | `f64` | `x` without its fraction |
-| `x.round()` | `f64` | The nearest whole number. A half goes away from zero |
-| `x.sin()`, `x.cos()`, `x.tan()` | `f64` | The sine, cosine or tangent of `x` radians |
-| `x.asin()`, `x.acos()`, `x.atan()` | `f64` | The inverse sine, cosine or tangent, in radians |
-| `y.atan2(x)` | `f64` | The angle in radians of the point (`x`, `y`) |
-| `x.hypot(y)` | `f64` | The square root of `x * x + y * y` |
-| `x.is_nan()` | `f64` | `true` when `x` is NaN |
-| `x.is_finite()` | `f64` | `true` when `x` is not an infinity and not NaN |
-| `x.is_infinite()` | `f64` | `true` when `x` is an infinity |
+| `x.sqrt()` | `f32`, `f64` | The square root |
+| `x.pow(y)` | `f32`, `f64` | `x` to the power `y` |
+| `x.exp()` | `f32`, `f64` | e to the power `x` |
+| `x.ln()`, `x.log10()`, `x.log2()` | `f32`, `f64` | The logarithm to the base e, 10 or 2 |
+| `x.floor()`, `x.ceil()` | `f32`, `f64` | The nearest whole number below or above `x` |
+| `x.trunc()` | `f32`, `f64` | `x` without its fraction |
+| `x.round()` | `f32`, `f64` | The nearest whole number. A half goes away from zero |
+| `x.sin()`, `x.cos()`, `x.tan()` | `f32`, `f64` | The sine, cosine or tangent of `x` radians |
+| `x.asin()`, `x.acos()`, `x.atan()` | `f32`, `f64` | The inverse sine, cosine or tangent, in radians |
+| `y.atan2(x)` | `f32`, `f64` | The angle in radians of the point (`x`, `y`) |
+| `x.hypot(y)` | `f32`, `f64` | The square root of `x * x + y * y` |
+| `x.is_nan()` | `f32`, `f64` | `true` when `x` is NaN |
+| `x.is_finite()` | `f32`, `f64` | `true` when `x` is not an infinity and not NaN |
+| `x.is_infinite()` | `f32`, `f64` | `true` when `x` is an infinity |
 
-The `f64` methods return an `f64`, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp`, `abs`, rotations, wrapping methods and `shift_right_zero` return the type of the receiver. `count_ones`, `leading_zeros` and `trailing_zeros` return `i64`.
+The `f32` and `f64` methods return the receiver's type, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp`, `abs`, rotations, wrapping methods and `shift_right_zero` return the type of the receiver. `count_ones`, `leading_zeros` and `trailing_zeros` return `i64`.
 
-The prelude writes `min`, `max`, `clamp` and signed `abs` in Sisu. Calling `abs()` or `shift_right_zero` on an unsigned integer is an error ([E0063](../diagnostics/E0063.md)). Unsigned types use `>>` for logical right shift. Calling `abs()` on a signed type's minimum value panics with `integer overflow` at the caller's line. The compiler writes the `f64` methods and the integer bit and wrapping methods. A program cannot write an `extend` block for a built-in number type.
+The prelude writes `min`, `max`, `clamp` and signed `abs` in Sisu. Calling `abs()` or `shift_right_zero` on an unsigned integer is an error ([E0063](../diagnostics/E0063.md)). Unsigned types use `>>` for logical right shift. Calling `abs()` on a signed type's minimum value panics with `integer overflow` at the caller's line. The compiler writes the `f32` and `f64` methods and the integer bit and wrapping methods. A program cannot write an `extend` block for a built-in number type.
 
 ```sisu
 fn main() {
@@ -235,8 +238,8 @@ fn main() {
 **Rules**
 
 - When `lo` is larger than `hi`, `clamp` gives `hi`.
-- On `f64`, `min`, `max` and `clamp` order `-0.0` below `0.0`.
-- On `f64`, when one operand of `min` or `max` is NaN, they give the other operand.
+- On `f32` and `f64`, `min`, `max` and `clamp` order `-0.0` below `0.0`.
+- On `f32` and `f64`, when one operand of `min` or `max` is NaN, they give the other operand.
 - `rotate_left` and `rotate_right` take `n` modulo the bit width, rounded down, and never panic.
 - `shift_right_zero` follows the [shift-amount rules](operators.md#shift-amounts) of `>>`.
 - Calling a bit or wrapping method on an open integer literal or untyped local settles it to `i64`.
@@ -552,13 +555,15 @@ fn main() {
 
 ## Conversions
 
-A *conversion* is a call written with the name of a type, such as `f64(n)`. Sisu never converts a value to another type without one, except an integer literal ([Literals](literals.md#the-type-of-an-integer-literal)) and a `T` that becomes a `T?`.
+A *conversion* is a call written with the name of a type, such as `f64(n)`. Sisu never converts a value to another type without one, except a number literal ([Literals](literals.md#the-type-of-an-integer-literal)) and a `T` that becomes a `T?`.
 
 ```sisu
 fn main() {
     let n = 7
     let x = 2.5
+    let f: f32 = 0.1
     print(f64(n) * x)              // 17.5
+    print(f64(f))                  // 0.10000000149011612
     print(u8(n) ?? 0)              // 7
     print(i64(x) ?? 0)             // 0
 }
@@ -568,15 +573,17 @@ fn main() {
 | --- | --- | --- | --- |
 | an integer type | an integer type that holds all its values | `To` | Never |
 | an integer type | any other integer type | `To?` | The value is outside `To`'s range |
-| an integer type | `f64` | `f64` | Never. Rounds to nearest, ties to even |
-| `f64` | an integer type | `To?` | Not a whole number, NaN, infinity, or outside `To`'s range |
+| an integer type | a float type | `To` | Never. Rounds to nearest, ties to even |
+| a float type | an integer type | `To?` | Not a whole number, NaN, infinity, or outside `To`'s range |
+| `f32` | `f64` | `f64` | Never. Exact |
+| `f64` | `f32` | `f32` | Never. Rounds to nearest; overflow becomes infinity |
 | `char` | `i64` | `i64` | Never. The result is the code point |
 | `i64` | `char` | `char?` | The value is not a Unicode scalar value |
 | `[char]` | `string` | `string` | Never |
 
 Every pair of number types converts directly. Only `char` converts through `i64`, such as `u32(i64(c))`.
 
-A conversion that can fail returns an optional. It never panics. To round an `f64` to an integer, round it first, for example `i64(x.round())`.
+A conversion that can fail returns an optional. It never panics. To round an `f32` or `f64` to an integer, round it first, for example `i64(x.round())`.
 
 A wrapping conversion `T(wrapping: x)` works between any two integer types. It reads `x` with sign extension for signed types and zero extension for unsigned types. It keeps the low bits for `T`, never fails, and returns plain `T`. It works in constants too, such as `const M: u8 = u8(wrapping: 300)`. Its argument has no expected type, so a literal argument is an `i64`.
 
@@ -597,7 +604,7 @@ fn main() {
 **What a conversion takes**
 
 - A conversion takes only the types in its row of the table. A `char` converts to another integer type through `i64`, such as `u32(i64(c))`.
-- A plain number conversion with a direct literal argument gives that literal the target type and returns the plain type: `u8(200)` is `u8`, `i8(-128)` is `i8`, and `i64(5)` is `i64`. Parentheses around the whole literal are allowed (`i8((-128))`), but `i8(-(128))` and `f64(-(2.5))` are not literal arguments. A float literal never becomes an integer, so `i64(2.5)` stays `i64?`.
+- A plain number conversion with a direct literal argument gives that literal the target type and returns the plain type. For example, `u8(200)` is `u8`, `i8(-128)` is `i8`, `i64(5)` is `i64` and `f32(0.1)` is `f32`. `f32(0.1)` rounds once from its decimal text, never through `f64`. Parentheses around the whole literal are allowed (`i8((-128))`). Forms like `i8(-(128))` and `f64(-(2.5))` are not literal arguments. A float literal never becomes an integer, so `i64(2.5)` stays `i64?`.
 - A wrapping conversion `T(wrapping: x)` between two integer types keeps the low bits of `x`, never fails, and expects no type on its argument.
 - `T(wrapping: x)` when `x` already has type `T` is an error ([E0054](../diagnostics/E0054.md)).
 - A `wrapping:` label on a non-integer conversion is an error ([E0055](../diagnostics/E0055.md)).

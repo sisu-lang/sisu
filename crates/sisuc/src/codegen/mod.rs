@@ -369,14 +369,15 @@ pub(crate) fn compile_unit<'ctx>(
 struct Printers<'ctx> {
     int: FunctionValue<'ctx>,
     u64: FunctionValue<'ctx>,
+    f32: FunctionValue<'ctx>,
     f64: FunctionValue<'ctx>,
     bool: FunctionValue<'ctx>,
     char: FunctionValue<'ctx>,
     str: FunctionValue<'ctx>,
 }
 
-/// Declares `<prefix>_int`, `_u64`, `_f64`, `_bool`, `_char` and `_str`, each from its row of
-/// `abi::RUNTIME`.
+/// Declares `<prefix>_int`, `_u64`, `_f32`, `_f64`, `_bool`, `_char` and `_str`, each from its row
+/// of `abi::RUNTIME`.
 fn declare_printers<'ctx>(module: &Module<'ctx>, prefix: &str) -> Printers<'ctx> {
     let declare = |kind: &str| abi::declare(module, abi::row(&format!("{prefix}_{kind}")));
     // `bool` first: `--emit ir-raw` lists the declarations in the order they were added.
@@ -388,6 +389,7 @@ fn declare_printers<'ctx>(module: &Module<'ctx>, prefix: &str) -> Printers<'ctx>
         char: declare("char"),
         str: declare("str"),
         u64: declare("u64"),
+        f32: declare("f32"),
     }
 }
 
@@ -1862,17 +1864,16 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.print_string(stream, value);
                 return;
             }
-            TypeKind::Float(float) => match float {
-                number::FloatType::F64 => {
-                    self.builder
-                        .build_call(printers.f64, &[value.into_float_value().into()], "")
-                        .expect(POSITIONED);
-                    return;
-                }
-                number::FloatType::F32 => {
-                    unreachable!("f32 printing lands in part 3")
-                }
-            },
+            TypeKind::Float(float) => {
+                let callee = match float {
+                    number::FloatType::F32 => printers.f32,
+                    number::FloatType::F64 => printers.f64,
+                };
+                self.builder
+                    .build_call(callee, &[value.into_float_value().into()], "")
+                    .expect(POSITIONED);
+                return;
+            }
             TypeKind::Int(int) => {
                 let (unsigned, arg) = self.int_print_arg(int, value.into_int_value());
                 let callee = if unsigned { printers.u64 } else { printers.int };

@@ -5825,8 +5825,10 @@ impl Checker<'_> {
             .get(&(scrutinee.span, false))
             .and_then(|&index| match &self.body.memos.ahead[index].1 {
                 Some(Ahead::Receiver(checked)) => {
-                    let ty =
-                        type_of(checked).filter(|&ty| matchable(ty) || self.table.is_open_var(ty));
+                    let ty = type_of(checked).filter(|&ty| {
+                        matchable(ty)
+                            || (self.table.is_open_var(ty) && !self.table.is_open_float(ty))
+                    });
                     let raw_ty = checked.as_ref().ok().and_then(|e| self.raw_expr_type(e));
                     Some((ty, raw_ty))
                 }
@@ -7665,6 +7667,7 @@ impl Checker<'_> {
                 ..Ranked::WAITS
             },
             _ if self.int_literal(e) => Ranked::LITERAL,
+            K::Float(_) => Ranked::LITERAL,
             K::ArrayLit(elements) => {
                 let found = combine(elements.iter().map(|e| self.rank_value(e, fit)));
                 Ranked {
@@ -7763,7 +7766,6 @@ impl Checker<'_> {
             },
             K::Todo { .. } => Ranked::NEVER,
             K::Int { .. }
-            | K::Float(_)
             | K::Bool(_)
             | K::Char(_)
             | K::Str(_)

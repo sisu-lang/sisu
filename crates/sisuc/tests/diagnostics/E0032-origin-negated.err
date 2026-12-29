@@ -1,4 +1,4 @@
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
   --> E0032-origin-negated.sisu:10:16
    |
 10 |         break -"x"
@@ -39,7 +39,7 @@ error[E0032]: expected `i64`, found `string`
 27 |     -"x"
    |      ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
   --> E0032-origin-negated.sisu:30:21
    |
 30 |     let b: i64 = -(-"x")
@@ -121,31 +121,31 @@ warning[W0015]: `b` can be `None`, and then this writes the word "None"
    |
    = help: use `if let`, give a default with `??`, or call `b.to_string()` to write "None" on purpose
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
   --> E0032-origin-negated.sisu:72:19
    |
 72 |     let xs = [1, -"x"]
    |                   ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
   --> E0032-origin-negated.sisu:76:19
    |
 76 |     let b: f64 = -"x"
    |                   ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
   --> E0032-origin-negated.sisu:80:18
    |
 80 |     let b: u8 = -"x"
    |                  ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
   --> E0032-origin-negated.sisu:84:33
    |
 84 |     let _a = if c { 1 } else { -"x" }
    |                                 ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
   --> E0032-origin-negated.sisu:87:37
    |
 87 |     let a = match k { 0 => 1; _ => -"x" }

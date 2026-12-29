@@ -84,7 +84,7 @@ fn patch_deferred_formats(expr: &mut tir::Expr, updates: &DeferredFormatUpdates)
                 pad.by_type = by_type;
             }
             fmt.pretty = pretty && makes_group(resolved);
-            if fmt.precision.is_some() && resolved != Type::F64 {
+            if fmt.precision.is_some() && !resolved.is_float() {
                 fmt.precision = None;
             }
         }
@@ -709,10 +709,12 @@ impl Checker<'_> {
                 .into(),
             },
             _ if fails && self.body.state.in_constant.is_some() => {
-                let fix = self.body.state.in_constant.as_ref().and_then(|site| {
-                    let arg = checked.as_ref().ok()?;
-                    site.literal(span, to, arg)
-                });
+                let fix = self
+                    .body
+                    .state
+                    .in_constant
+                    .as_ref()
+                    .and_then(|site| site.literal(span, to, checked.ok()?, &self.table));
                 let reported = self.error(DiagnosticKind::ConversionInConstant {
                     to: self.type_name(to),
                     at: span,

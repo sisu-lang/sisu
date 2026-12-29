@@ -1,0 +1,7 @@
+// GIVEN a decimal integer literal above the `f32` maximum where `f32` is expected
+// WHEN `sisu check` runs on the program
+// THEN E0009 reports with no float conversion help
+fn main() {
+    let x: f32 = 1000000000000000000000000000000000000000
+    print(x)
+}

@@ -1,0 +1,8 @@
+// GIVEN a `u8` value and an `f32` value added together
+// WHEN `sisu check` runs on the program
+// THEN E0032 reports at `+` with prose help `f32(a) + b` and no autofix
+fn main() {
+    let a: u8 = 5
+    let b: f32 = 10.0
+    print(a + b)
+}

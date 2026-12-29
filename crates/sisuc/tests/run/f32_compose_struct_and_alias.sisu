@@ -1,0 +1,16 @@
+// GIVEN a struct with `i16` and `f32` fields and a type alias `type F = f32`
+// WHEN values, constants, and typed literal conversions use them
+// THEN layout, formatting, and alias lookups work for `f32`
+struct Pair {
+    a: i16
+    b: f32
+}
+
+type F = f32
+
+fn main() {
+    let p = Pair(a: -5, b: 0.1)
+    print(p)
+    print(F.pi)
+    print(F(0.1))
+}

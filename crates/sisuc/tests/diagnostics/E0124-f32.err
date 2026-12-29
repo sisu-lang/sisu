@@ -1,0 +1,10 @@
+error[E0124]: cannot `match` on `f32`
+ --> E0124-f32.sisu:6:11
+  |
+6 |     match x { _ => 1 }
+  |           ^
+  |
+  = help: `match` takes enums, optionals, integers, `bool`, `char` and `string`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0124

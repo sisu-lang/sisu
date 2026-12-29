@@ -101,10 +101,12 @@ thread_local! {
 /// What a variable stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// An integer literal: it settles to `i64`, `u8` or `f64`.
+    /// An integer literal: it settles to any integer or float type.
     Int,
-    /// A closed `Int` (rule J): it settles to `i64` or `u8`, not `f64`.
+    /// A closed `Int` (rule J): it settles to an integer type, not a float type.
     Integer,
+    /// A float literal: it settles to `f32` or `f64`.
+    Float,
     /// An unknown type: the payload of `None`, the element of `[]`, a type parameter of a call.
     Any,
 }
@@ -1015,6 +1017,7 @@ pub(super) struct ObligationId(pub(super) usize);
 enum LiteralEntry {
     Literal(LiteralCheck),
     Negation(Span),
+    Float { span: Span, f32_bits: u32 },
 }
 
 /// A check that was waiting for a type, and can run now.
@@ -1030,6 +1033,14 @@ pub(super) enum Waiting {
     /// Unary `-` at `at` on a non-literal open `Int` that settled to `ty`.
     Negation {
         at: Span,
+        ty: Type,
+        /// Later use that settled an open local to `ty`, if any.
+        use_at: Option<Span>,
+    },
+    /// A float literal at `span` with single-rounded `f32` bits that settled to `ty`.
+    FloatLiteral {
+        span: Span,
+        f32_bits: u32,
         ty: Type,
         /// Later use that settled an open local to `ty`, if any.
         use_at: Option<Span>,
@@ -1322,6 +1333,8 @@ pub(super) struct Table {
     final_added: Vec<usize>,
     /// `(small, big)` root merges recorded while `track_final` is true.
     final_unions: Vec<(u32, u32)>,
+    /// Single-rounded `f32` values recorded for open float literals by span.
+    open_f32_values: FxHashMap<Span, f32>,
 }
 
 /// The memo of `Table::rebuilt`, and the entries that it held before each write inside a snapshot,
@@ -1510,7 +1523,7 @@ impl Table {
                             self.set_owner(root, owner);
                         }
                         if let Some(at) = int_use
-                            && matches!(known.kind, Kind::Int | Kind::Integer)
+                            && matches!(known.kind, Kind::Int | Kind::Integer | Kind::Float)
                         {
                             self.set_int_use(root, at);
                         }
@@ -1660,6 +1673,14 @@ impl Table {
         matches!(
             self.shallow(ty).kind(),
             TypeKind::Infer(id) if self.sets.root(id.0).kind == Kind::Any
+        )
+    }
+
+    /// Whether `ty` resolves directly to an open `Float` variable (`Kind::Float`).
+    pub(super) fn is_open_float(&self, ty: Type) -> bool {
+        matches!(
+            self.shallow(ty).kind(),
+            TypeKind::Infer(id) if self.sets.root(id.0).kind == Kind::Float
         )
     }
 
@@ -2123,10 +2144,27 @@ impl Table {
     }
 
     /// Whether `root` resolves to an unbound `Kind::Int` or `Kind::Integer` root.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn is_open_int(&self, root: u32) -> bool {
         let root = self.find(root);
         let known = self.sets.root(root);
         known.bound.is_none() && matches!(known.kind, Kind::Int | Kind::Integer)
+    }
+
+    /// Default concrete numeric type for an unbound `Kind::Int`, `Kind::Integer`, or `Kind::Float`
+    /// root.
+    pub(super) fn default_numeric_ty(&self, root: u32) -> Option<Type> {
+        let root = self.find(root);
+        let known = self.sets.root(root);
+        if known.bound.is_some() {
+            return None;
+        }
+        match known.kind {
+            Kind::Int | Kind::Integer => Some(Type::I64),
+            Kind::Float => Some(Type::F64),
+            Kind::Any => None,
+        }
     }
 
     /// Returns the union-find root of `id`.
@@ -2217,7 +2255,8 @@ impl Table {
         })
     }
 
-    /// `resolve`, with each closed `Int` read as `i64` and each other open root kept.
+    /// `resolve`, with each closed `Int` read as `i64`, each open `Float` read as `f64`, and each
+    /// other open root kept.
     pub(super) fn pick_type(&self, ty: Type) -> Type {
         self.rebuild(ty, Open::Pick)
     }
@@ -2565,6 +2604,33 @@ impl Table {
             .literals
             .push(LiteralEntry::Negation(at));
         self.record(Undo::Literal { at: root });
+    }
+
+    /// Keeps the single-rounded `f32` value for the open `Float` literal at `span`.
+    pub(super) fn float_literal(&mut self, var: Type, span: Span, f32_val: f32) {
+        // Each span maps to one immutable literal, so overwrites are idempotent without `Undo`.
+        self.open_f32_values.insert(span, f32_val);
+        let TypeKind::Infer(id) = var.kind() else {
+            debug_assert!(false, "a float literal check should wait for a variable");
+            return;
+        };
+        let root = self.find(id.0);
+        debug_assert!(
+            self.sets.root(root).bound.is_none(),
+            "a float literal check should wait for a variable with no type"
+        );
+        self.slots[id.0 as usize]
+            .literals
+            .push(LiteralEntry::Float {
+                span,
+                f32_bits: f32_val.to_bits(),
+            });
+        self.record(Undo::Literal { at: id.0 });
+    }
+
+    /// Returns the single-rounded `f32` value recorded for an open float literal at `span`.
+    pub(super) fn open_f32(&self, span: Span) -> Option<f32> {
+        self.open_f32_values.get(&span).copied()
     }
 
     /// Keeps the obligation `id`, which needs `ty` to hold no open variable: it is ready when the
@@ -3219,7 +3285,7 @@ impl Table {
         Some((done, used_default_roots))
     }
 
-    /// Defaults open integer arguments inside param-rooted symbolic associated types.
+    /// Defaults open numeric arguments inside param-rooted symbolic associated types.
     fn default_symbolic_assoc_ints(&self, ty: Type, used_default_roots: &mut Vec<u32>) -> Type {
         let mut memo = FxHashMap::default();
         let mut seen_roots = FxHashSet::default();
@@ -3273,7 +3339,7 @@ impl Table {
                     );
                     if base_param_rooted && !arg_open_assoc && arg_out.holds_infer() {
                         for root in self.open_roots_in(arg_out, seen_roots) {
-                            if self.is_open_int(root) {
+                            if self.default_numeric_ty(root).is_some() {
                                 used_default_roots.push(root);
                             }
                         }
@@ -3383,8 +3449,8 @@ impl Table {
             for ty in std::iter::once(target).chain(args.get().iter().copied()) {
                 for root in self.open_roots_in(ty, &mut seen) {
                     debug_assert!(
-                        self.is_open_int(root),
-                        "defaulted target and args hold no open variables, so every open root should be an int"
+                        self.default_numeric_ty(root).is_some(),
+                        "defaulted target and args hold no open variables, so every open root should be numeric"
                     );
                     used_default_roots.push(root);
                 }
@@ -3492,7 +3558,7 @@ impl Table {
                 };
             }
             if let TypeKind::Infer(id) = got.kind() {
-                if pat == Type::I64 && self.is_open_int(id.0) {
+                if self.default_numeric_ty(id.0) == Some(pat) {
                     state.used.push(self.find(id.0));
                     return true;
                 }
@@ -3544,18 +3610,26 @@ impl Table {
             return true;
         }
         ensure_stack(|| match (a.kind(), b.kind()) {
+            (TypeKind::Infer(id_a), TypeKind::Infer(id_b))
+                if let Some(da) = self.default_numeric_ty(id_a.0)
+                    && self.default_numeric_ty(id_b.0) == Some(da) =>
+            {
+                state.used.push(self.find(id_a.0));
+                state.used.push(self.find(id_b.0));
+                true
+            }
             (TypeKind::Infer(id), TypeKind::Int(IntType::I64))
             | (TypeKind::Int(IntType::I64), TypeKind::Infer(id))
-                if self.is_open_int(id.0) =>
+                if self.default_numeric_ty(id.0) == Some(Type::I64) =>
             {
                 state.used.push(self.find(id.0));
                 true
             }
-            (TypeKind::Infer(id_a), TypeKind::Infer(id_b))
-                if self.is_open_int(id_a.0) && self.is_open_int(id_b.0) =>
+            (TypeKind::Infer(id), TypeKind::Float(FloatType::F64))
+            | (TypeKind::Float(FloatType::F64), TypeKind::Infer(id))
+                if self.default_numeric_ty(id.0) == Some(Type::F64) =>
             {
-                state.used.push(self.find(id_a.0));
-                state.used.push(self.find(id_b.0));
+                state.used.push(self.find(id.0));
                 true
             }
             (TypeKind::Array(pa), TypeKind::Array(pb))
@@ -4102,6 +4176,10 @@ impl Table {
 
     /// `rebuild`, with the types it has met, so that each distinct type is rebuilt once while the
     /// variables that it reads do not change. It also gives the ids of the roots that it read.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive match over Open/Kind and TypeKind keeps memoized rebuild in one place"
+    )]
     fn rebuild_in(
         &self,
         ty: Type,
@@ -4134,8 +4212,15 @@ impl Table {
                             | (Open::Pick | Open::DefaultAs(NumberType::Float(_)), Kind::Integer) => {
                                 (Type::I64, None)
                             }
+                            (
+                                Open::Default | Open::Pick | Open::DefaultAs(NumberType::Int(_)),
+                                Kind::Float,
+                            ) => (Type::F64, None),
                             (Open::DefaultAs(NumberType::Int(int)), Kind::Integer) => {
                                 (int.ty(), None)
+                            }
+                            (Open::DefaultAs(NumberType::Float(ft)), Kind::Float) => {
+                                (ft.ty(), None)
                             }
                             (Open::DefaultAs(alt), Kind::Int) => (alt.ty(), None),
                             (Open::DefaultNonLocal, Kind::Int | Kind::Integer)
@@ -4143,11 +4228,17 @@ impl Table {
                             {
                                 (Type::I64, None)
                             }
+                            (Open::DefaultNonLocal, Kind::Float) if !known.of_local => {
+                                (Type::F64, None)
+                            }
                             (Open::Key, Kind::Int) => {
                                 (Type::intern(TypeKind::Infer(InferId(u32::MAX))), None)
                             }
                             (Open::Key, Kind::Integer) => {
                                 (Type::intern(TypeKind::Infer(InferId(u32::MAX - 2))), None)
+                            }
+                            (Open::Key, Kind::Float) => {
+                                (Type::intern(TypeKind::Infer(InferId(u32::MAX - 3))), None)
                             }
                             (Open::Key, Kind::Any) => {
                                 (Type::intern(TypeKind::Infer(InferId(u32::MAX - 1))), None)
@@ -4702,6 +4793,13 @@ impl Table {
                 if yk.conflict.is_some() && xk.kind != Kind::Any {
                     return Err(UnifyStop::Conflict(Some(ConflictHint { var: y, ty: left })));
                 }
+                if matches!(
+                    (xk.kind, yk.kind),
+                    (Kind::Integer, Kind::Float) | (Kind::Float, Kind::Integer)
+                ) {
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    return Err(UnifyStop::Conflict(self.pick_conflict(outer, local)));
+                }
                 self.union(x.0, y.0, at);
             }
             (TypeKind::Infer(var), _) => {
@@ -4819,8 +4917,8 @@ impl Table {
         }
     }
 
-    /// Puts the open roots `x` and `y` in one set. A closed `Int` wins over `Int`, and `Int` wins
-    /// over `Any`.
+    /// Puts the open roots `x` and `y` in one set. `Integer` and `Float` win over `Int`, and
+    /// numeric kinds win over `Any`.
     fn union(&mut self, x: u32, y: u32, at: Span) {
         let (big, small) = if self.sets.root(x).size >= self.sets.root(y).size {
             (x, y)
@@ -4830,8 +4928,14 @@ impl Table {
         let (was, other) = (self.sets.root(big), self.sets.root(small));
         let child_stamp = self.sets.link(small, big);
         let kind = match (was.kind, other.kind) {
-            (Kind::Integer, _) | (_, Kind::Integer) => Kind::Integer,
-            (Kind::Int, _) | (_, Kind::Int) => Kind::Int,
+            (Kind::Integer, Kind::Float) | (Kind::Float, Kind::Integer) => {
+                unreachable!("unify_work_item should reject Integer/Float union")
+            }
+            (Kind::Float, Kind::Float | Kind::Int | Kind::Any)
+            | (Kind::Int | Kind::Any, Kind::Float) => Kind::Float,
+            (Kind::Integer, Kind::Integer | Kind::Int | Kind::Any)
+            | (Kind::Int | Kind::Any, Kind::Integer) => Kind::Integer,
+            (Kind::Int, Kind::Int | Kind::Any) | (Kind::Any, Kind::Int) => Kind::Int,
             (Kind::Any, Kind::Any) => Kind::Any,
         };
         let root_stamp = self.sets.set_root(
@@ -4962,8 +5066,11 @@ impl Table {
             Kind::Integer if !ty.is_int() => {
                 return false;
             }
+            Kind::Float if !ty.is_float() => {
+                return false;
+            }
             Kind::Any if self.occurs(root, ty) => return false,
-            Kind::Int | Kind::Integer | Kind::Any => {}
+            Kind::Int | Kind::Integer | Kind::Float | Kind::Any => {}
         }
         self.bind_raw(root, ty);
         if speculative {
@@ -5015,6 +5122,15 @@ impl Table {
                                 use_at,
                             });
                         }
+                        LiteralEntry::Float { span, f32_bits } => {
+                            let use_at = use_at.filter(|&u| !spans_overlap(u, span));
+                            self.ready.push(Waiting::FloatLiteral {
+                                span,
+                                f32_bits,
+                                ty,
+                                use_at,
+                            });
+                        }
                     }
                 }
             }
@@ -5050,7 +5166,7 @@ impl Table {
                     was_int,
                     was_dirty,
                 });
-                if self.track_final && self.is_open_int(next) {
+                if self.track_final && self.default_numeric_ty(next).is_some() {
                     self.int_woken.push(obligation);
                 }
             } else {
@@ -5133,12 +5249,12 @@ impl Table {
         let known = self.sets.root(root);
         let slot = &self.slots[root as usize];
         if let Some(bound) = known.bound {
-            if bound == Type::I64 {
+            if bound == Type::I64 || bound == Type::F64 {
                 slot.int_use.or(slot.bound_use)
             } else {
                 slot.bound_use.or(slot.int_use)
             }
-        } else if matches!(known.kind, Kind::Int | Kind::Integer) {
+        } else if matches!(known.kind, Kind::Int | Kind::Integer | Kind::Float) {
             slot.int_use
         } else {
             None
@@ -5229,6 +5345,8 @@ impl Table {
                     self.substitute_root_in(bound, replace, with, memo)
                 } else if matches!(known.kind, Kind::Int | Kind::Integer) {
                     Type::I64
+                } else if known.kind == Kind::Float {
+                    Type::F64
                 } else {
                     Type::intern(TypeKind::Infer(InferId(root)))
                 }
@@ -5476,7 +5594,7 @@ impl Table {
         if known.of_local
             && self.slots[root as usize].owner.is_some()
             && self.root_first_use(root).is_some()
-            && matches!(known.kind, Kind::Int | Kind::Integer)
+            && matches!(known.kind, Kind::Int | Kind::Integer | Kind::Float)
             && self.default_open(Type::intern(TypeKind::Infer(InferId(root)))) != other_shown
         {
             return Some((root, other_shown));
@@ -5753,9 +5871,9 @@ pub(super) struct Written {
 }
 
 impl Written {
-    /// Gives each open `Int` in `ty` the type `i64` and queues its literal checks once. It notes
-    /// the first origin in the source of each open `Any` set that no earlier type has reported:
-    /// E0050. A set that a poisoned value or a failed use reached reports nothing.
+    /// Defaults each open `Int` or `Integer` to `i64` and each open `Float` to `f64`. Queues
+    /// attached literal checks once. Reports the first origin of each unsettled `Any` set (E0050)
+    /// unless a poisoned value or failed use reached it.
     fn settle(&mut self, table: &mut Table, ty: Type) {
         if !ty.holds_infer() {
             return;
@@ -5763,8 +5881,13 @@ impl Written {
         for root in table.open_roots_in(ty, &mut self.seen) {
             let known = table.sets.root(root);
             match known.kind {
-                Kind::Int | Kind::Integer => {
-                    table.bind_raw(root, Type::I64);
+                Kind::Int | Kind::Integer | Kind::Float => {
+                    let default_ty = if known.kind == Kind::Float {
+                        Type::F64
+                    } else {
+                        Type::I64
+                    };
+                    table.bind_raw(root, default_ty);
                     if !known.poisoned {
                         let mut node = root;
                         loop {
@@ -5772,7 +5895,7 @@ impl Written {
                                 if let LiteralEntry::Literal(check) = entry {
                                     self.waiting.push(Waiting::Literal {
                                         check,
-                                        ty: Type::I64,
+                                        ty: default_ty,
                                         use_at: None,
                                     });
                                 }
@@ -5898,7 +6021,7 @@ pub(super) trait WriteBack {
             }
             self.each_type_mut(&mut |ty| each(ty));
         });
-        self.each_root_mut(&mut float_literals);
+        self.each_root_mut(&mut |e| float_literals(e, table));
         written
     }
 
@@ -5914,20 +6037,36 @@ pub(super) trait WriteBack {
     }
 }
 
-/// Each `Int` node whose type is `f64` becomes a `Float`, as the checker makes it for a literal
-/// that the context types `f64`.
-fn float_literals(e: &mut tir::Expr) {
+/// Each `Int` node typed `f32` or `f64` becomes a `Float`, and each settled open `f32` float
+/// literal uses its single-rounded value recorded on `table`.
+pub(super) fn float_literals(e: &mut tir::Expr, table: &Table) {
     if let ExprKind::Int(value) = e.kind
-        && e.ty == Type::F64
+        && let Some(float) = e.ty.float_type()
     {
         #[expect(
             clippy::cast_precision_loss,
             reason = "E0104 has checked that the literal is exact when its variable settled"
         )]
-        let x = value as f64;
+        let x = match float {
+            FloatType::F32 => f64::from(value as f32),
+            FloatType::F64 => value as f64,
+        };
         e.kind = ExprKind::Float(x);
+    } else if matches!(e.kind, ExprKind::Float(_))
+        && e.ty == Type::F32
+        && let Some(f32_val) = table.open_f32(e.span)
+    {
+        e.kind = ExprKind::Float(f64::from(f32_val));
     }
-    e.each_child_mut(&mut float_literals);
+    e.each_child_mut(&mut |child| float_literals(child, table));
+    if let ExprKind::Unary {
+        op: crate::ast::UnaryOp::Neg,
+        operand,
+    } = &e.kind
+        && let ExprKind::Float(x) = operand.kind
+    {
+        e.kind = ExprKind::Float(-x);
+    }
 }
 
 impl WriteBack for tir::Expr {
@@ -6575,6 +6714,21 @@ impl Checker<'_> {
                 }
                 return;
             }
+            Waiting::FloatLiteral {
+                span,
+                f32_bits,
+                ty,
+                use_at,
+            } => {
+                if ty == Type::F32 && !f32::from_bits(f32_bits).is_finite() {
+                    self.error(DiagnosticKind::FloatOutOfRange {
+                        ty: "f32",
+                        at: span,
+                        use_at,
+                    });
+                }
+                return;
+            }
             Waiting::Obligation { id, .. } => {
                 self.report_obligation(id);
                 return;
@@ -6630,6 +6784,7 @@ impl Checker<'_> {
             self.error(DiagnosticKind::NotExactlyF64 {
                 text: self.source.text(literal).to_string(),
                 nearest,
+                ty: float.name(),
                 at: literal,
             });
         }
@@ -6788,20 +6943,22 @@ impl Checker<'_> {
         self.table_state.draining_waiting = false;
     }
 
-    /// Commits each open `Kind::Int` or `Kind::Integer` root in `ty` to `i64`.
+    /// Commits each open `Kind::Int` or `Kind::Integer` root to `i64`, and each `Kind::Float` to
+    /// `f64`.
     pub(super) fn commit_default_ints(&mut self, ty: Type) -> bool {
         let resolved = self.table.resolve(ty);
         let roots = self.table.open_roots(resolved);
         self.commit_default_int_roots(&roots)
     }
 
-    /// Commits each listed open `Kind::Int` or `Kind::Integer` root to `i64`.
+    /// Commits each listed open `Kind::Int`, `Kind::Integer`, or `Kind::Float` root to its default
+    /// numeric type (`i64` or `f64`).
     pub(super) fn commit_default_int_roots(&mut self, roots: &[u32]) -> bool {
         let mut bound = false;
         for &root in roots {
-            if self.table.is_open_int(root) {
+            if let Some(default_ty) = self.table.default_numeric_ty(root) {
                 let var = Type::intern(TypeKind::Infer(InferId(root)));
-                if self.unify(var, Type::I64) {
+                if self.unify(var, default_ty) {
                     bound = true;
                 }
             }
@@ -6911,7 +7068,9 @@ impl Checker<'_> {
     pub(super) fn ready_bounds_hold(&mut self, snapshot: Snapshot) -> bool {
         (self.table.ready_since(snapshot).into_iter()).all(|waiting| match waiting {
             Waiting::Obligation { id, .. } => !self.obligation_breaks(id),
-            Waiting::Literal { .. } | Waiting::Negation { .. } => true,
+            Waiting::Literal { .. } | Waiting::Negation { .. } | Waiting::FloatLiteral { .. } => {
+                true
+            }
         })
     }
 
@@ -8370,10 +8529,14 @@ mod tests {
                     .map(Diagnostic::code)
                     .collect::<Vec<_>>()
             );
-            assert_eq!(c.table.resolve(any_v), Type::F64);
-            assert_eq!(c.table.resolve(any_a), Type::F64);
-            assert_eq!(c.table.resolve(any_v2), Type::F64);
-            assert_eq!(c.table.resolve(any_o), Type::F64);
+            assert_eq!(c.table.default_open(any_v), Type::F64);
+            assert_eq!(c.table.default_open(any_a), Type::F64);
+            assert_eq!(c.table.resolve(any_v), c.table.resolve(any_a));
+            assert_eq!(c.table.default_open(any_v2), Type::F64);
+            assert_eq!(c.table.default_open(any_o), Type::F64);
+            assert_eq!(c.table.resolve(any_v2), c.table.resolve(any_o));
+            assert!(c.table.is_open_float(any_v));
+            assert!(c.table.is_open_float(any_v2));
             assert_eq!(c.table.touched, Vec::<u32>::new());
         });
     }
@@ -8508,7 +8671,8 @@ mod tests {
                     .map(Diagnostic::code)
                     .collect::<Vec<_>>()
             );
-            assert_eq!(c.table.resolve(any_v1), Type::F64);
+            assert_eq!(c.table.default_open(any_v1), Type::F64);
+            assert!(c.table.is_open_float(any_v1));
 
             // Second loop uses an open `Required` target so `close_join` keeps `Int` open, and
             // fails if `push_touched` is deleted from `loop_expr`.
@@ -8606,6 +8770,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "table-driven cases cover every compound open join shape in one test"
+    )]
     fn joins_under_compound_open_required_types_should_keep_local_ints_open() {
         let rows = [
             (
@@ -8701,8 +8869,14 @@ mod tests {
                 drop(c.block(&main.body, Expectation::None));
                 let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
                 assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
-                assert_eq!(c.table.resolve(any_v), Type::F64, "{label}");
-                assert_eq!(c.table.resolve(any_target), Type::F64, "{label}");
+                assert_eq!(c.table.default_open(any_v), Type::F64, "{label}");
+                assert_eq!(c.table.default_open(any_target), Type::F64, "{label}");
+                assert_eq!(
+                    c.table.resolve(any_v),
+                    c.table.resolve(any_target),
+                    "{label}"
+                );
+                assert!(c.table.is_open_float(any_v), "{label}");
                 assert_eq!(c.table.touched, Vec::<u32>::new(), "{label}");
             });
         }
@@ -12894,6 +13068,67 @@ mod tests {
     }
 
     #[test]
+    fn kind_float_lattice_should_enforce_numeric_rules() {
+        // GIVEN fresh `Int`, `Integer`, `Float`, and `Any` variables
+        let mut table = Table::default();
+        let v_int = table.fresh(Kind::Int, at(1));
+        let v_float = table.fresh(Kind::Float, at(2));
+        let v_any = table.fresh(Kind::Any, at(3));
+        let v_closed = table.fresh(Kind::Integer, at(4));
+
+        // WHEN checking `Open` modes and `Open::Key` distinctness
+        // THEN each slot returns distinct keys and defaults `Kind::Float` to `f64`
+        assert_eq!(table.default_open(v_float), Type::F64);
+        assert_eq!(table.default_non_local(v_float), Type::F64);
+        assert_eq!(table.pick_type(v_float), Type::F64);
+        assert_eq!(
+            table.default_open_as(v_float, NumberType::Float(FloatType::F32)),
+            Type::F32
+        );
+        assert_eq!(
+            table.default_open_as(v_float, NumberType::Int(IntType::I32)),
+            Type::F64
+        );
+        assert_eq!(
+            table.key(v_float),
+            Type::intern(TypeKind::Infer(InferId(u32::MAX - 3)))
+        );
+        assert_ne!(table.key(v_float), table.key(v_int));
+        assert_ne!(table.key(v_float), table.key(v_closed));
+        assert_ne!(table.key(v_float), table.key(v_any));
+
+        // WHEN unifying `Float + Any` and `Int + Float`
+        // THEN both narrow to `Kind::Float`
+        assert!(table.unify(v_float, v_any).is_some());
+        assert!(table.unify(v_int, v_float).is_some());
+        assert_eq!(table.default_open(v_int), Type::F64);
+        assert_eq!(table.default_open(v_any), Type::F64);
+        assert_eq!(
+            table.default_open_as(v_int, NumberType::Float(FloatType::F32)),
+            Type::F32
+        );
+
+        // WHEN unifying `Integer + Float`
+        // THEN unification fails without merging the roots
+        assert!(table.unify(v_closed, v_float).is_none());
+
+        // WHEN `Written::settle` defaults a `Kind::Float` with an attached `Int` literal check
+        // THEN the literal check is drained with `Type::F64`
+        let mut table2 = Table::default();
+        let i_var = table2.fresh(Kind::Int, at(10));
+        table2.literal(i_var, literal(at(10), 9_007_199_254_740_993));
+        let f_var = table2.fresh(Kind::Float, at(11));
+        assert!(table2.unify(i_var, f_var).is_some());
+        let mut target = f_var;
+        let written = Written::walk_types(&mut table2, &mut |each| each(&mut target));
+        assert_eq!(target, Type::F64);
+        assert!(written.waiting.iter().any(|w| matches!(
+            w,
+            Waiting::Literal { ty, .. } if *ty == Type::F64
+        )));
+    }
+
+    #[test]
     fn table_queries_should_handle_concrete_poisoned_and_snapshot_states() {
         let mut table = Table::default();
         assert!(!table.closed_int(Type::I64));
@@ -13890,8 +14125,13 @@ mod tests {
         let int_a = table.fresh(Kind::Int, at(1));
         let int_b = table.fresh(Kind::Int, at(2));
         let any_a = table.fresh(Kind::Any, at(3));
+        let float_a = table.fresh(Kind::Float, at(4));
+        let float_b = table.fresh(Kind::Float, at(5));
+        let closed_int = table.fresh(Kind::Integer, at(6));
         let r_a = table.open_roots(int_a)[0];
         let r_b = table.open_roots(int_b)[0];
+        let root_float_a = table.open_roots(float_a)[0];
+        let root_float_b = table.open_roots(float_b)[0];
 
         // Nested equal child (`a == b`) matches while sibling open ints default.
         let (norm, used) = table
@@ -13937,6 +14177,47 @@ mod tests {
         );
         assert_eq!(
             table.normalize_open_defaulting(&all, &loops, pair_item(any_a, int_a)),
+            None
+        );
+
+        // `(Infer(float), f64)` and `(f64, Infer(float))` default the float root; `f32`, `i64`,
+        // and `Kind::Integer` vs `f64` reject.
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(float_a, Type::F64))
+            .expect("open float should match f64");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![root_float_a]);
+
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(Type::F64, float_b))
+            .expect("f64 should match open float");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![root_float_b]);
+
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(float_a, Type::F32)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(float_a, Type::I64)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(closed_int, Type::F64)),
+            None
+        );
+        // Directly cover `match_defaulting_type` matching open float to `f64` and rejecting
+        // open float against `f32` and open closed integer against `f64`.
+        assert_eq!(
+            table.matches_defaulting(Type::F64, TypeArgs::NONE, 0, float_a, TypeArgs::NONE),
+            Some((TypeArgs::NONE, vec![root_float_a]))
+        );
+        assert_eq!(
+            table.matches_defaulting(Type::F32, TypeArgs::NONE, 0, float_a, TypeArgs::NONE),
+            None
+        );
+        assert_eq!(
+            table.matches_defaulting(Type::F64, TypeArgs::NONE, 0, closed_int, TypeArgs::NONE),
             None
         );
 

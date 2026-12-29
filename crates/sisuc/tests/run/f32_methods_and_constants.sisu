@@ -1,0 +1,13 @@
+// GIVEN an `f32` value `2.0`
+// WHEN `f32` methods and constants are evaluated
+// THEN each returns the `f32`-precision result
+fn main() {
+    let x: f32 = 2.0
+    print(x.sqrt())
+    print(f32.pi)
+    print(f32.max)
+    print(f32.min_positive)
+    print(f32.epsilon)
+    print(x.max(f32.nan))
+    print(x.is_finite())
+}

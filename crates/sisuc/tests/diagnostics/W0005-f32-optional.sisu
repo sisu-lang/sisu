@@ -1,0 +1,7 @@
+// GIVEN an optional `f32?` value `o` compared against `f32.nan`
+// WHEN `==` is checked
+// THEN W0005 warns with no `is_nan()` autofix
+fn main() {
+    let o: f32? = 0.5
+    print(o == f32.nan)
+}

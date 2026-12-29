@@ -67,7 +67,7 @@ A `..` or `..=` range is not an operator. It binds looser than every operator, s
 
 ## Arithmetic
 
-`+`, `-`, `*`, `/` and `%` take two numbers of one type: any of the eight integer types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`) or `f64`. The result has that type. `+` also joins two `string`s.
+`+`, `-`, `*`, `/` and `%` take two numbers of one type: any of the eight integer types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f32` or `f64`. The result has that type. `+` also joins two `string`s.
 
 ```sisu
 fn main() {
@@ -86,7 +86,7 @@ fn main() {
 - Arithmetic does not apply to a `char`. [E0094](../diagnostics/E0094.md)
 - Arithmetic does not apply to a `bool`, an optional or an array. [E0032](../diagnostics/E0032.md)
 - A `+` with a `string` and another type is an error. Use interpolation, such as `"n = {n}"`. [E0032](../diagnostics/E0032.md)
-- Sisu has no `**` operator. For a power, use the `f64` method `pow` ([Types](types.md#methods-on-numbers)). [E0107](../diagnostics/E0107.md)
+- Sisu has no `**` operator. For a power, use the `f32` or `f64` method `pow` ([Types](types.md#methods-on-numbers)). [E0107](../diagnostics/E0107.md)
 
 ```sisu
 fn main() {
@@ -110,7 +110,7 @@ fn main() {
 }
 ```
 
-On `f64`, `/` is the IEEE 754 division. `%` gives the remainder of a division that rounds toward zero, with the sign of the left operand.
+On `f32` and `f64`, `/` is the IEEE 754 division. `%` gives the remainder of a division that rounds toward zero, with the sign of the left operand.
 
 ```sisu
 fn main() {
@@ -152,7 +152,7 @@ fn main() {
 sisu: panic at example.sisu:4:11: integer overflow
 ```
 
-`f64` arithmetic never panics. A result that is too large is an infinity ([Types](types.md#floating-point-numbers)).
+`f32` and `f64` arithmetic never panics. A result that is too large is an infinity ([Types](types.md#floating-point-numbers)).
 
 ### Division by zero
 
@@ -169,7 +169,7 @@ fn main() {
 sisu: panic at example.sisu:3:11: division by zero
 ```
 
-On `f64`, a division by zero does not panic. It gives an infinity or NaN.
+On `f32` and `f64`, a division by zero does not panic. It gives an infinity or NaN.
 
 ```sisu
 fn main() {
@@ -204,7 +204,7 @@ fn main() {
 
 ## Unary operators
 
-A unary `-` changes the sign of a signed integer (`i8`, `i16`, `i32`, `i64`) or an `f64`. `!` gives the opposite of a `bool`. `~` inverts each bit of any integer type.
+A unary `-` changes the sign of a signed integer (`i8`, `i16`, `i32`, `i64`), an `f32` or an `f64`. `!` gives the opposite of a `bool`. `~` inverts each bit of any integer type.
 
 ```sisu
 fn main() {
@@ -345,7 +345,7 @@ For `count_ones`, `leading_zeros`, `trailing_zeros`, rotations, wrapping arithme
 
 ## Comparison
 
-`<`, `<=`, `>` and `>=` compare two values of one type and give a `bool`. The built-in types are the eight integer types, `f64`, `char` and `string`.
+`<`, `<=`, `>` and `>=` compare two values of one type and give a `bool`. The built-in types are the eight integer types, `f32`, `f64`, `char` and `string`.
 
 ```sisu
 fn main() {
@@ -360,7 +360,7 @@ fn main() {
 
 - A `char` compares by its code point.
 - A `string` compares byte by byte, which is the order of the code points. So the ASCII upper case letters come before the ASCII lower case letters, and a prefix comes before the longer string.
-- An `f64` comparison follows IEEE 754: a comparison with NaN is false.
+- An `f32` or `f64` comparison follows IEEE 754: a comparison with NaN is false.
 
 **Errors**
 
@@ -411,7 +411,7 @@ fn main() {
 - Two [enum](enums.md#enum-values) values are equal when they are the same variant and their payloads are equal.
 - A `T` beside a `T?` becomes a `T?`. Two optionals are equal when both are `None`, or both hold equal values.
 - `x == None` and `x != None` test whether the optional `x` holds a value.
-- An `f64` follows IEEE 754: NaN is not equal to itself, and `-0.0 == 0.0` is true. So an array that holds NaN is not equal to itself.
+- An `f32` or `f64` follows IEEE 754: NaN is not equal to itself, and `-0.0 == 0.0` is true. So an array that holds NaN is not equal to itself.
 
 **Errors**
 

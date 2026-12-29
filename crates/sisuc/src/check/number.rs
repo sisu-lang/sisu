@@ -11,7 +11,7 @@ use super::reports::Reported;
 use super::{Checked, Checker, Expectation, Origin, Poisoned};
 use crate::ast;
 use crate::diagnostic::{Definition, DiagnosticKind, MathFix, NanFix};
-use crate::number::{IntType, NumberType};
+use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, MathOp, Type, TypeKind};
 
@@ -301,6 +301,18 @@ const METHODS: &[(MathOp, ReceiverClass, usize, ParamType, ResultType)] = &[
     ),
 ];
 
+/// The constants on `f32`: `f32.pi` is `f32::consts::PI`.
+const CONSTANTS_F32: &[(&str, f32)] = &[
+    ("pi", std::f32::consts::PI),
+    ("tau", std::f32::consts::TAU),
+    ("e", std::f32::consts::E),
+    ("infinity", f32::INFINITY),
+    ("nan", f32::NAN),
+    ("max", f32::MAX),
+    ("min_positive", f32::MIN_POSITIVE),
+    ("epsilon", f32::EPSILON),
+];
+
 const SHIFT_RIGHT_ZERO: &str = "shift_right_zero";
 
 fn is_shift_right_zero(ty: Type, name: &str) -> bool {
@@ -507,13 +519,19 @@ impl Checker<'_> {
                 };
                 tir::Expr::new(tir::ExprKind::Int(value), int.ty(), span)
             }
-            Some(NumberType::Float(_)) => {
-                let constants: &[(&str, f64)] = if ty == Type::F64 { CONSTANTS } else { &[] };
-                let Some(&(_, x)) = constants
-                    .iter()
-                    .find(|(constant, _)| *constant == member.name.as_str())
-                else {
-                    let names = constants.iter().map(|(constant, _)| *constant);
+            Some(NumberType::Float(float)) => {
+                let found = match float {
+                    FloatType::F32 => CONSTANTS_F32
+                        .iter()
+                        .find(|(constant, _)| *constant == member.name.as_str())
+                        .map(|&(_, v)| f64::from(v)),
+                    FloatType::F64 => CONSTANTS
+                        .iter()
+                        .find(|(constant, _)| *constant == member.name.as_str())
+                        .map(|&(_, v)| v),
+                };
+                let Some(x) = found else {
+                    let names = CONSTANTS.iter().map(|(constant, _)| *constant);
                     let d = no_member(Definition::Constant, ty.to_string(), member, names);
                     return Some(Err(Poisoned::untyped(self.diagnostics.error(d))));
                 };
@@ -584,10 +602,11 @@ impl Checker<'_> {
         };
         let receiver = self.expr(&first.value, Expectation::Poisoned);
         let Some((ty, params)) = receiver.ok().and_then(|r| {
-            if target.is_some_and(|want| r.ty != want) {
+            let ty = self.table.default_open(r.ty);
+            if target.is_some_and(|want| ty != want) {
                 return None;
             }
-            Some((r.ty, self.built_in_arity(r.ty, name)?))
+            Some((ty, self.built_in_arity(ty, name)?))
         }) else {
             self.stray(rest);
             return None;
@@ -630,53 +649,67 @@ impl Checker<'_> {
             .map(|arg| self.expr(&arg.value, Expectation::Required(want, Origin::None)))
             .collect();
         rest.len() == params
-            && checked
-                .iter()
-                .all(|checked| checked.as_ref().is_ok_and(|checked| checked.ty == want))
+            && checked.iter().all(|checked| {
+                checked
+                    .as_ref()
+                    .is_ok_and(|checked| self.table.default_open(checked.ty) == want)
+            })
     }
 
-    /// Warns about `lhs == rhs`, or `!=` when `negated`, when a side is `f64.nan`: no number
-    /// equals it, so the answer is fixed. Each side is its source and its checked form. An
-    /// `f64` on the other side is tested with `is_nan()`; an `f64?` is not, as the call would
-    /// not check it. A side that failed, or has another type, is reported elsewhere.
+    /// Warns about `lhs == rhs`, or `!=` when `negated`, when a side is `f32.nan` or `f64.nan`:
+    /// no number equals it, so the answer is fixed. Each side is its source and its checked form.
+    /// A float on the other side is tested with `is_nan()`; an optional float is not, as the call
+    /// would not check it. A side that failed, or has another type, is reported elsewhere.
     pub(super) fn nan_comparison(
         &mut self,
         negated: bool,
         lhs: (&ast::Expr, &Checked),
         rhs: (&ast::Expr, &Checked),
     ) {
-        // `f64.nan` is the only member that checks to a `nan`. Beside an `f64?` the join wraps it.
-        let is_nan = |(e, checked): (&ast::Expr, &Checked)| {
-            let value = checked.as_ref().ok().map(|checked| match &checked.kind {
-                tir::ExprKind::Wrap(inner) => &inner.kind,
-                kind => kind,
-            });
-            matches!(e.kind, ast::ExprKind::Field { .. })
-                && matches!(value, Some(tir::ExprKind::Float(x)) if x.is_nan())
+        // `f32.nan` and `f64.nan` are the only members that check to a `nan`. Beside an optional
+        // float the join wraps it.
+        let nan_float = |(e, checked): (&ast::Expr, &Checked)| -> Option<FloatType> {
+            if !matches!(e.kind, ast::ExprKind::Field { .. }) {
+                return None;
+            }
+            let checked = checked.as_ref().ok()?;
+            let (kind, ty) = match &checked.kind {
+                tir::ExprKind::Wrap(inner) => (&inner.kind, inner.ty),
+                kind => (kind, checked.ty),
+            };
+            matches!(kind, tir::ExprKind::Float(x) if x.is_nan())
+                .then_some(ty.float_type())
+                .flatten()
         };
-        let other = if is_nan(lhs) {
-            rhs
-        } else if is_nan(rhs) {
-            lhs
+        let (nan_ty, other) = if let Some(ty) = nan_float(lhs) {
+            (ty, rhs)
+        } else if let Some(ty) = nan_float(rhs) {
+            (ty, lhs)
         } else {
             return;
         };
         let fix = match other.1.as_ref().ok().map(|checked| checked.ty) {
-            Some(Type::F64) => Some(NanFix {
+            Some(ty) if ty.float_type() == Some(nan_ty) => Some(NanFix {
                 other: other.0.span,
                 wrap: !postfix(other.0),
             }),
-            Some(ty) if matches!(ty.kind(), TypeKind::Optional(Type::F64)) => None,
+            Some(ty) if matches!(ty.kind(), TypeKind::Optional(inner) if inner.float_type() == Some(nan_ty)) => {
+                None
+            }
             _ => return,
         };
         let at = lhs.0.span.to(rhs.0.span);
         self.body.state.nans += 1;
-        self.diagnostics
-            .warn(DiagnosticKind::NanComparison { at, negated, fix });
+        self.diagnostics.warn(DiagnosticKind::NanComparison {
+            ty: nan_ty.name(),
+            at,
+            negated,
+            fix,
+        });
     }
 
-    /// `receiver.method(args)` on a float or integer type that the prelude gives no method of that
-    /// name.
+    /// `receiver.method(args)` on an `f32` or `f64`, or on an integer type that the prelude gives
+    /// no method of that name.
     pub(super) fn number_method(
         &mut self,
         span: Span,

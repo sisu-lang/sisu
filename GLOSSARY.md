@@ -169,7 +169,7 @@ in the prelude file, `crates/sisuc/src/prelude.sisu`, which the compiler checks
 and builds into every program.
 The file declares `Option` and `Result`. It also extends built-in types.
 All eight integer types have `min`, `max` and `clamp`. Signed integers also
-have `abs`. Arrays of any integer type or of `f64` have `sum`, and `[T]` has
+have `abs`. Arrays of any number type have `sum`, and `[T]` has
 `contains` when `T: Eq`. A user's file may not extend a built-in type (E0155).
 A panic in a function of the prelude names the call in the user's file.
 The names `print`, `eprint`, `panic`, `read_line`, `dbg` and `assert` stay built in: the

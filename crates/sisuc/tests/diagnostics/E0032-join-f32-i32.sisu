@@ -1,0 +1,8 @@
+// GIVEN an `i32` value and an `f32` value added together
+// WHEN `sisu check` runs on the program
+// THEN E0032 reports at `+` with no conversion help and no autofix
+fn main() {
+    let a: i32 = 5
+    let b: f32 = 10.0
+    print(a + b)
+}

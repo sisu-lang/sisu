@@ -245,7 +245,9 @@ impl Checker<'_> {
     fn element_expectation(&self, expected: Expectation) -> Expectation {
         match expected {
             Expectation::Required(..) => match expected_element(expected.ty()) {
-                Some(element) if !self.bare_variable(element) => {
+                Some(element)
+                    if !self.bare_variable(element) || self.optional_open_number(element) =>
+                {
                     Expectation::Required(element, expected.origin())
                 }
                 _ => Expectation::None,

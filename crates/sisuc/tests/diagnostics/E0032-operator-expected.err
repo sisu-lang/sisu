@@ -1,22 +1,22 @@
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f64` or `string`, found `bool`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `bool`
  --> E0032-operator-expected.sisu:3:18
   |
 3 |     let x: i64 = p + p
   |                  ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f64` or `string`, found `bool`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `bool`
  --> E0032-operator-expected.sisu:4:18
   |
 4 |     let y: f64 = p + p
   |                  ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `bool`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `bool`
  --> E0032-operator-expected.sisu:5:19
   |
 5 |     let z: f64 = -p
   |                   ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f64` or `string`, found `bool`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `bool`
  --> E0032-operator-expected.sisu:7:5
   |
 7 |     q += true
