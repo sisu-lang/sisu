@@ -922,11 +922,16 @@ impl<'ctx> Codegen<'ctx, '_> {
             .try_as_basic_value()
             .basic()
             .expect("`@sisu_rc.fill.[T]` should return the value, as `helper` declares it");
-        // Keep the caller's `count` as the length. Otherwise `IPSCCP` proves `result.len >= 0`
-        // from `@sisu_rc.fill`, folds `assume` to `true`, and drops the range fact.
-        let value = self.make_value(self.value_block(result), self.value_data(result), count);
-        self.assume_len(ty, value);
-        value
+        // Keep a non-negative constant `count` so `-O2` sees fixed lengths in loops. For a
+        // dynamic count, `header_len` carries `!range [0, 2^63)` without `assume_len` (which
+        // `IPSCCP` folds) or `SCCP` range chaining across fills.
+        let block = self.value_block(result);
+        let len = if count.get_sign_extended_constant().is_some_and(|n| n >= 0) {
+            count
+        } else {
+            self.header_len(block)
+        };
+        self.make_value(block, self.value_data(result), len)
     }
 
     /// `@sisu_rc.fill.[T](filler, count, at, at_len)`: allocates and fills an array of `count`
