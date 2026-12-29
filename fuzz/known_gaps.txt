@@ -141,6 +141,7 @@ check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
 check/mut_args.rs	<sisuc::check::mut_args::DeferredMutArg>::from_site
 check/operator.rs	<sisuc::check::Checker>::apply_deferred_equal_align
+check/operator.rs	<sisuc::check::Checker>::can_eager_unify_deferred_pair
 check/operator.rs	<sisuc::check::Checker>::defer_binary_op
 check/operator.rs	<sisuc::check::Checker>::defer_compare
 check/operator.rs	<sisuc::check::Checker>::defer_equal
