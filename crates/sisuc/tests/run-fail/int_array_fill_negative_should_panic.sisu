@@ -1,0 +1,7 @@
+// GIVEN an integer filler `1`
+// WHEN `main` fills an array of `i64` with length `-1`
+// THEN it panics at the negative count with "array length is negative"
+fn main() {
+    let a = [1; -1]
+    print(a.len())
+}

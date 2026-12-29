@@ -8028,6 +8028,99 @@ fn main(args: [string]) {
     assert!(attributes.contains("noinline"), "{HELPER}: {attributes}");
 }
 
+/// Uncounted array fills call `noinline` `@sisu_rc.fill.[T]` helpers at `-O2`, so repeated fills
+/// stay linear. Zero-sized fills omit element loops, and `bool` fills lower to `memset`.
+#[test]
+fn uncounted_array_fill_should_stay_noinline_at_o2() {
+    use std::fmt::Write;
+
+    let context = Context::create();
+    // 40 `i64` fields (320 bytes > 256 bytes) keep `Wide` in memory across calls.
+    let (mut wide_fields, mut wide_init) = (String::new(), String::new());
+    for i in 0..40 {
+        let _ = writeln!(wide_fields, "    f{i}: i64");
+        let _ = write!(wide_init, "{}f{i}: {i}", if i > 0 { ", " } else { "" });
+    }
+    let src = format!(
+        "struct E {{}}\nstruct Wide {{\n{wide_fields}}}\n\
+         fn fills(n: i64, b: bool, w: Wide) -> i64 {{\n\
+             let a = [1; n]\n    let a2 = [2; n]\n\
+             let bs = [true; n]\n    let bs2 = [b; n]\n\
+             let es = [E(); n]\n    let ws = [w; n]\n\
+             a.len() + a2.len() + bs.len() + bs2.len() + es.len() + ws.len()\n\
+         }}\n\
+         fn main(args: [string]) {{\n\
+             let n = args.len() + 2\n\
+             print(fills(n, n > 2, Wide({wide_init})))\n\
+         }}\n"
+    );
+    let helpers = [
+        ("sisu_rc.fill.[i64]", 2),
+        ("sisu_rc.fill.[bool]", 2),
+        ("sisu_rc.fill.[E]", 1),
+        ("sisu_rc.fill.[Wide]", 1),
+    ];
+    let noinline = Attribute::get_named_enum_kind_id("noinline");
+    let module = optimized_after(&context, &src, OptLevel::O2, |module| {
+        keep_functions(module, "fills");
+        for (symbol, _) in helpers {
+            let function = module
+                .get_function(symbol)
+                .unwrap_or_else(|| panic!("{symbol} is not in the module"));
+            assert!(
+                function
+                    .get_enum_attribute(AttributeLoc::Function, noinline)
+                    .is_some(),
+                "{symbol} should carry `noinline`"
+            );
+        }
+    });
+    let ir = module.print_to_string().to_string();
+    let fills = function_body(&ir, "@sisu.fills(");
+    assert!(!fills.contains("array.head:"), "inline fill loop:\n{fills}");
+    for (symbol, expected_calls) in helpers {
+        let helper_ref = format!("@\"{symbol}\"");
+        let calls = fills
+            .lines()
+            .filter(|line| line.contains("call ") && line.contains(&format!("{helper_ref}(")))
+            .count();
+        assert_eq!(calls, expected_calls, "calls of {helper_ref} in\n{fills}");
+        let mut headers = ir
+            .lines()
+            .filter(|line| line.starts_with("define ") && line.contains(&format!("{helper_ref}(")));
+        let header = headers
+            .next()
+            .unwrap_or_else(|| panic!("{helper_ref} is not defined in\n{ir}"));
+        assert!(
+            headers.next().is_none(),
+            "{helper_ref} defined twice:\n{ir}"
+        );
+        let (_, group) = header
+            .trim_end_matches(" {")
+            .rsplit_once(" #")
+            .unwrap_or_else(|| panic!("{helper_ref} has no attribute group in\n{ir}"));
+        let attrs = ir
+            .lines()
+            .find(|line| line.starts_with(&format!("attributes #{group} =")))
+            .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
+        assert!(attrs.contains("noinline"), "{helper_ref}: {attrs}");
+    }
+    let def_body = |symbol: &str| {
+        let header = ir
+            .lines()
+            .find(|line| line.starts_with("define ") && line.contains(&format!("@\"{symbol}\"(")))
+            .unwrap_or_else(|| panic!("no @\"{symbol}\" definition in\n{ir}"));
+        function_body(&ir, header)
+    };
+    let zero_fill = def_body("sisu_rc.fill.[E]");
+    assert!(!zero_fill.contains("array.head:"), "loop in\n{zero_fill}");
+    let bool_fill = def_body("sisu_rc.fill.[bool]");
+    assert!(
+        bool_fill.contains("@llvm.memset"),
+        "no memset:\n{bool_fill}"
+    );
+}
+
 /// Runtime `n` keeps the loop live while `xs` never leaves `total`.
 #[test]
 fn short_lived_counted_array_literal_should_elide_allocations_at_o2() {
