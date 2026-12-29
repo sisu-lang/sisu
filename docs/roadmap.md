@@ -31,6 +31,12 @@ before milestone 9.
   immutable bindings, `let mut` for variables, and inferred types
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - functions and recursion
+- function types `(T1, T2) -> R` with optional `mut` or `move` parameter modes.
+  Declared user and prelude functions work as values, and non-`fn` built-ins
+  stay `E0105`. Optional function types need parentheses, as in `(() -> unit)?`.
+  Indirect calls take `mut` and `move` arguments. Function values have no `==`
+  (`E0159`) and print as `<(T1, T2) -> R>`. A parameter can be named `_`. In a
+  call, the innermost binding hides a function (`E0052` names it)
 - statements, fields, variants and arms that end at a line break, or at a `;`
   before the next one on the same line; an unnecessary `;` warns (`W0007`)
 - `if` as an expression, `while`, `break`, `continue` and `return`; a

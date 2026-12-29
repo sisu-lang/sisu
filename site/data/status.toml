@@ -167,10 +167,15 @@ state = "works"
 notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"], ["Reference: types", "docs/reference/types.md"]]
 
 [[area.feature]]
-text = "Closures and function types"
+text = "Function types and named functions as values"
+state = "works"
+notes = [["Reference: functions", "docs/reference/functions.md#functions-as-values"], ["Reference: closures", "docs/reference/closures.md#function-types"]]
+
+[[area.feature]]
+text = "Closures"
 state = "next"
 horizon = "horizon-1"
-notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["Reference: closures", "docs/reference/closures.md"]]
+notes = [["ADR 0061", "docs/adr/0061-closures-capture-by-copy.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["Reference: closures", "docs/reference/closures.md"]]
 
 [[area.feature]]
 text = "Lazy iterator methods, such as <code>map</code> and <code>filter</code>"

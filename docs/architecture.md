@@ -61,7 +61,9 @@ starters that make a `;` before it unnecessary
 a line's end ends the statement when it closes a type annotation, as in
 `b: Box<i64>`, or the type that `type Item = Box<T>` chooses. Any other `>`
 there lets the line go on: a comparison, a header's type parameters, or a
-call's type arguments. A `??` at a line's end follows the same rule: it ends
+call's type arguments. Function-type parameter lists stay open across newlines,
+and a leading `->` continues a header or annotation. After a `)`, an identifier
+does not continue a parameter list. A `??` at a line's end follows the same rule: it ends
 the statement in `b: i64??`, and otherwise the line goes on to the operand of
 `??`. The lexer decodes a `char` literal and its escapes into one scalar value, and a string
 literal into its text, so later stages never see the escape text. An integer
@@ -114,9 +116,12 @@ associated type, `type Item = i64`. An `extend` block,
 an optional interface and its methods; a broken one keeps the name of its
 target. A `type Name<A, B> = T` item, a type alias, parses into its name, its
 parameter names, which take no bounds, and the type it names; it ends at its
-line, as a `const` does. In a type, `Self` is the conforming type, `S.Item`
-is an associated type, `any` before an interface name makes an interface value
-type, `any Shape`, and a type may stand in parentheses, `(any Shape)?`. `any` is
+line, as a `const` does. In a type, `Self` is the conforming type, and `S.Item` is an associated type.
+`any` before an interface name makes an interface value type, `any Shape`. A
+type may stand in parentheses, `(any Shape)?`. A
+function type is `(T1, T2) -> R`, with optional `mut` or `move` parameter
+modes. `->` groups to the right, and an optional function type needs
+parentheses: `(() -> unit)?`. A parameter can be named `_`. `any` is
 a keyword only there, so `xs.any(...)` still names a method; `any Shape?` and
 `any A & B` are E0165. In an expression, a `<` after a name starts type
 arguments only when the tokens up to its `>` read as types and a `(` or `.`
@@ -175,7 +180,9 @@ enum's own field, not on one inside a generic type it names. Building a variant,
 `check/names.rs` owns the maps from a top-level name to its item. Each position asks it one
 question: what the name means here. The positions are a value, a callee, a type, a bound, a
 pattern, a path and a path call. Each has an order of its own for the meanings, and a path and
-a path call share one. The module also poisons a rejected or broken item, so a use of it gives
+a path call share one. In a call, the innermost binding wins, so a local hides a function and
+reports `E0052` with the local's type and the hidden function. Declared user and prelude
+functions can be used as values (`TypeKind::Function`); non-`fn` built-ins stay `E0105`. The module also poisons a rejected or broken item, so a use of it gives
 no error of its own
 ([ADR 0049](adr/0049-one-name-resolver-and-one-poison-rule.md)).
 `check/expectation.rs` holds `Expectation`, what the context expects of a value: nothing, a
@@ -369,7 +376,14 @@ integer literals and branch guards on the edge into the take block. Parameter in
 [ADR 0029](adr/0029-parameters-are-borrowed-unless-consumed.md)) then finds
 counted parameters that their functions only read. It marks them borrowed and
 passes those arguments in place. A function that tests an owned parameter with
-`match` or `if let` is lowered again. The call graph's strongly connected components come from
+`match` or `if let` is lowered again. After `params::rewrite`, `mir/adapt.rs` builds fixed-ABI wrappers.
+Function-value thunks (`<name>.value`, or `<name>.value.<k>` for prelude
+functions) take an opaque `env` pointer. Each thunk releases copyable plain
+parameters that the wrapped function borrows, and never releases move-only
+plain parameters. `mir/adapt.rs` also builds borrowing adapters (`<name>.borrow`)
+for written `Display.to_string` and `Eq.eq` methods whose counted parameters are
+owned. `Function::references` records both direct calls and `Rvalue::FuncRef`
+so split builds export referenced targets. The call graph's strongly connected components come from
 `graph.rs`, which the checker's search for recursive enums shares. The reuse
 pass (`reuse.rs`, [ADR 0030](adr/0030-match-takes-its-scrutinee-apart.md)) runs
 next, before the ownership pass, and builds each box of a construction into the
@@ -421,7 +435,10 @@ that nothing writes or changes what a borrow reads.
 A call through the table of an `any` value (`dyn_call`) has a fixed convention, not an inferred
 one: its receiver is borrowed and every other argument is owned, and the entry of the table adapts
 to the method's own flags. It may run any written method, so it is a clobber, as a call is. A
-conversion to `any` (`to_any`) consumes its operand.
+conversion to `any` (`to_any`) consumes its operand. A call through a function
+value (`Rvalue::CallValue`) uses a fixed convention too: copyable plain
+parameters are owned, move-only plain parameters are borrowed as a read, `mut`
+parameters use copy-in/copy-out or take, and `move` parameters are owned.
 `tir` carries no moves. In `CompileMode::Verify`, `mir` emits
 `Statement::RecordAssert` for each `assert` and `Statement::Cover(id)` at each
 coverage block entry. `--emit mir` prints the result.
@@ -533,6 +550,13 @@ indirectly and adapts to the concrete method's flags. For a `mut self` call
 `@sisu_any.unique` before the entry call. That helper copies a shared box and
 keeps an unshared box. `(any I)?` stores `None` as a null data pointer.
 
+A function value (`codegen/closure.rs`) is `{ ptr code, ptr env }`. Named
+functions store a null `env` and allocate nothing. Optional function types store
+`None` as a null `code` pointer. Indirect calls use `CallSig::emit_call` with
+`raw_receiver` set, and release calls `sisu_rc.release.fn`, which checks for a
+non-null `env`. `codegen/show.rs` prints a function value as `<(T1, T2) -> R>`,
+and `show_written` and `call_written_eq` call the MIR borrowing adapters.
+
 `mir/lower/pattern.rs` lowers a `match`. It evaluates the scrutinee once into
 a temporary that the `match` owns, then tests the arms' patterns against it in
 order, reading a boxed field through its box. An arm with alternatives tries
@@ -631,7 +655,9 @@ another unit that it calls. At every level, a unit also gets an `internal` copy 
 exporting the owner's link. Codegen declares each `@inline` function
 after its `@inline` callers, except in a cycle, so `always-inline` stays
 linear at `-O0`. A function is external, with hidden visibility,
-only when another unit refers to it; all others are internal. The units are
+only when another unit refers to it (`Function::references` includes
+`Rvalue::FuncRef`); all others are internal. Split builds also pin MIR
+borrowing adapters (`mir.adapters()`). The units are
 named and linked in unit order, so the executable does not depend on the
 threads.
 

@@ -1,6 +1,6 @@
 # Closures and iterators
 
-This page describes a planned feature. `sisu` does not build these examples yet.
+Function types and named functions as values work today. Closures and iterators are planned, so their examples do not build yet.
 
 A *closure* is a function without a name. A program writes it where it needs it, and the closure can use the names around it.
 
