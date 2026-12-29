@@ -86,6 +86,7 @@ Create a new timestamped file in git-excluded `<main checkout>/.kaizen/`:
 python3 .agents/skills/kaizen/scripts/kaizen_store.py create <slug> --branch <branch>
 ```
 
+Write the answers under the headings of the file that the command prints.
 Each run writes a new file with `status: not-done`. Never overwrite an earlier run.
 Save each lesson of kind 4 as a memory, and name it to the user. An agent with no
 memories proposes it as a line in `AGENTS.md`.
@@ -99,6 +100,6 @@ A picked memory change needs no branch: make it in the memory directory.
 
 List pending retros with `python3 .agents/skills/kaizen/scripts/kaizen_store.py list --status not-done`.
 When a retro lands, mark it done with
-`python3 .agents/skills/kaizen/scripts/kaizen_store.py mark-done <file> --pr #<N>`.
+`python3 .agents/skills/kaizen/scripts/kaizen_store.py mark-done <file> --pr '#<N>'`.
 
 The step is done when each lesson of question 3 is a proposal or a memory.

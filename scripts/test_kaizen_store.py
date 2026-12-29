@@ -179,14 +179,49 @@ class KaizenStoreTest(unittest.TestCase):
             updated = record.read_text(encoding="utf-8")
             self.assertEqual(
                 updated,
-                f"---\ndate: 2026-12-29T15:00\nbranch: main\nstatus: done\npr: #1005\n---{body}",
+                f'---\ndate: 2026-12-29T15:00\nbranch: main\nstatus: done\npr: "#1005"\n---{body}',
             )
+
+            for bad_pr in ("#1005\ninjected: true", "#1005\r\ninjected: true"):
+                bad_pr_res = _run("mark-done", str(record), "--pr", bad_pr)
+                self.assertEqual(bad_pr_res.returncode, 1)
+                self.assertIn("single line", bad_pr_res.stderr)
+                self.assertEqual(record.read_text(encoding="utf-8"), updated)
 
             no_frontmatter = Path(repo) / "plain.md"
             no_frontmatter.write_text("# No frontmatter\nstatus: not-done\n", encoding="utf-8")
             bad = _run("mark-done", str(no_frontmatter))
             self.assertEqual(bad.returncode, 1)
             self.assertIn("frontmatter", bad.stderr)
+
+    def test_list_should_warn_on_unreadable_file_and_unquote_frontmatter(self) -> None:
+        with git_fixture.repo({"README.md": "hi\n"}) as repo:
+            valid = Path(
+                _run(
+                    "create",
+                    "good",
+                    "--branch",
+                    "feat/x",
+                    "--repo",
+                    repo,
+                    "--now",
+                    "2026-12-29-1600",
+                ).stdout.strip()
+            )
+            valid.write_text(
+                '---\ndate: "2026-12-29T16:00"\nbranch: "feat/x"\nstatus: "done"\npr: "#1005"\n---\n',
+                encoding="utf-8",
+            )
+            bad_file = Path(repo) / ".kaizen" / "bad.md"
+            bad_file.write_bytes(b"\xff\xfe\x00invalid")
+
+            res = _run("list", "--status", "done", "--repo", repo)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("bad.md", res.stderr)
+            self.assertEqual(
+                res.stdout.splitlines(),
+                [f"2026-12-29T16:00\tdone\tfeat/x\t{valid}"],
+            )
 
 
 if __name__ == "__main__":

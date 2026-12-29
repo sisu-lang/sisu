@@ -128,7 +128,7 @@ Scenario Outline: S5. Only a statement that always leaves makes the next line un
 - **Use exact math for thresholds.** Use single-rounding or integer arithmetic for decimal thresholds and floored percentages.
 - **Audit sibling `?.` lowering paths.** When you change `?.` lowering in `mir/lower.rs`, audit every sibling `?.` lowering path there.
 - **Reuse `mir/certify.rs` helpers directly.** `mir` passes that mirror a certify invariant reuse `mir/certify.rs` helpers (`tree::Tree`, statement, or terminator helpers) instead of weaker approximations.
-- **Quote multiline snippets in diagnostic help.** Use `check::Source::quote` (`crates/sisuc/src/check/mod.rs`) instead of raw `source.slice` when you render code snippets in `= help:` prose.
+- **Quote snippets on one line.** Use `check::Source::quote` (`crates/sisuc/src/check/mod.rs`) instead of raw `source.slice` when you render code snippets in `= help:` prose.
 
 ## Python
 
@@ -152,7 +152,7 @@ Scenario Outline: S5. Only a statement that always leaves makes the next line un
   - **Cap distinct keys before building a combination index.** Before you build an index over member combinations (such as join pairs), cap the distinct keys that can succeed. Pin that cap with a step counter (Tests).
   - **Test per-argument `join_order` walks on both paths.** Test any per-argument walk called in `join_order` on a single `k`-parameter nested place. Run both its fast path and its fallback path.
   - **Gate demotion-only fix checks on `fix.safe()`.** Per-diagnostic helpers over fixes, such as `front_end::moved`, scale across diagnostic count `n` and fix edit count `m`.
-  - **Prove `BASE` vs `HEAD` before adding a `KNOWN` scaling row.** Run `make scaling` on both `BASE` and `HEAD` first. If `BASE` was linear, treat the new cost as a regression. Ask the user and file its own issue.
+  - **Prove `BASE` vs `HEAD` before adding a `KNOWN` scaling row.** Run `make scaling` on both `BASE` and `HEAD` first. If `BASE` was linear, the new cost is a regression: fix it. Add a row with its own issue only when the user agrees.
   - **Bound transitive callees and cyclic reachability walks.** When a budgeted or speculative helper caps a walk, bound every recursive walk and substitution it calls. Do not cache provisional `false` on an active DFS stack for cyclic reachability. Use iterative reverse BFS or SCC instead.
 - **The IR that codegen writes keeps LLVM linear in the program.** LLVM's passes and its back end follow chains of values. A long chain of `phi` nodes, or many branches in one function that a pass cannot remove, makes them superlinear, as in #632 and #633. The proof is a scaling shape at `-O2` (`O2_SHAPES` in `scripts/scaling.py`) that repeats the construct many times in one function: in a chain when the result of each one is an input of the next, and side by side when it is not.
   - **An operation whose result is the input of the next one keeps its branches out of line.** The result of some operations is often an input of the next one, as the left side of a string `+` is. Codegen writes the branches of such an operation in a helper function and calls it. The result of the call ends the chain of `phi` nodes (#633).

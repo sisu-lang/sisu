@@ -11,6 +11,7 @@ import re
 import sys
 from pathlib import Path
 
+from nextest_filters import find_matching_brace
 from registry_debug_format import TESTS
 
 TOP_LEVEL_TEST = re.compile(r"^#\[test\](?:\s|$)", re.MULTILINE)
@@ -213,21 +214,6 @@ def check_instant_now(path: str, text: str) -> int:
     return bad
 
 
-def _find_body_end(code: str, open_brace: int) -> int:
-    """Return the index after the `}` that matches `code[open_brace]`."""
-    depth = 1
-    i = open_brace + 1
-    end = len(code)
-    while i < end and depth > 0:
-        char = code[i]
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-        i += 1
-    return i
-
-
 def check_certify_rejects(
     path: str,
     text: str,
@@ -240,7 +226,8 @@ def check_certify_rejects(
     for match in TEST_FN.finditer(code):
         name = match.group(1)
         brace = match.end() - 1
-        body = code[brace : _find_body_end(code, brace)]
+        end = find_matching_brace(code, brace)
+        body = code[brace : end + 1]
         if REJECTS.search(body) and "Ok(())" not in body and "certifies(" not in body:
             missing[name] = 1 + code.count("\n", 0, match.start())
     for name, lineno in sorted(missing.items(), key=lambda item: item[1]):

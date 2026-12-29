@@ -58,7 +58,7 @@ def _ensure_store(repo: Path) -> Path:
 
 def _validate_slug(slug: str) -> None:
     """Reject empty, traversal, or unsafe slug names."""
-    if not SLUG_RE.fullmatch(slug) or ".." in slug or "/" in slug or "\\" in slug:
+    if not SLUG_RE.fullmatch(slug) or ".." in slug:
         raise ValueError(f"invalid slug {slug!r}: use [A-Za-z0-9._-] without '..' or slashes")
 
 
@@ -113,6 +113,25 @@ def _write_unique_record(kaizen_dir: Path, stamp: str, slug: str, content: str) 
         return target
 
 
+def _unquote_yaml(value: str) -> str:
+    """Strip one pair of matching outer single or double quotes."""
+    if len(value) > 1 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        return value[1:-1]
+    return value
+
+
+def _format_pr(pr_ref: str) -> str:
+    """Validate and YAML-quote a `pr:` frontmatter value."""
+    if "\n" in pr_ref or "\r" in pr_ref:
+        raise ValueError(f"invalid --pr {pr_ref!r}: must be a single line")
+    if pr_ref.startswith("#"):
+        if '"' in pr_ref:
+            escaped = pr_ref.replace("'", "''")
+            return f"'{escaped}'"
+        return f'"{pr_ref}"'
+    return pr_ref
+
+
 def _parse_frontmatter(text: str) -> dict[str, str]:
     """Parse key-value pairs from the leading `--- ... ---` block only."""
     lines = text.splitlines()
@@ -124,7 +143,7 @@ def _parse_frontmatter(text: str) -> dict[str, str]:
             return fields
         key, sep, value = line.partition(":")
         if sep:
-            fields[key.strip()] = value.strip()
+            fields[key.strip()] = _unquote_yaml(value.strip())
     return {}
 
 
@@ -156,6 +175,7 @@ def _update_frontmatter(path: Path, pr_ref: str | None) -> str:
     has_pr = False
     updated_header: list[str] = []
 
+    formatted_pr = _format_pr(pr_ref) if pr_ref is not None else None
     for line in header:
         content, eol = _split_eol(line)
         key, sep, _ = content.partition(":")
@@ -163,16 +183,16 @@ def _update_frontmatter(path: Path, pr_ref: str | None) -> str:
         if name == "status":
             updated_header.append(f"status: done{eol or header_eol}")
             has_status = True
-        elif name == "pr" and pr_ref is not None:
-            updated_header.append(f"pr: {pr_ref}{eol or header_eol}")
+        elif name == "pr" and formatted_pr is not None:
+            updated_header.append(f"pr: {formatted_pr}{eol or header_eol}")
             has_pr = True
         else:
             updated_header.append(line)
 
     if not has_status:
         raise ValueError(f"{path}: missing status field in frontmatter")
-    if pr_ref is not None and not has_pr:
-        updated_header.append(f"pr: {pr_ref}{header_eol}")
+    if formatted_pr is not None and not has_pr:
+        updated_header.append(f"pr: {formatted_pr}{header_eol}")
 
     return lines[0] + "".join(updated_header) + "".join(lines[closing_idx:])
 
@@ -204,7 +224,12 @@ def _cmd_list(args: argparse.Namespace) -> int:
     for path in kaizen_dir.glob("*.md"):
         if not path.is_file():
             continue
-        fields = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"warning: skipping unreadable record {path}: {exc}", file=sys.stderr)
+            continue
+        fields = _parse_frontmatter(text)
         status = fields.get("status", "")
         if args.status not in {"all", status}:
             continue

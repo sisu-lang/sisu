@@ -485,8 +485,9 @@ local `make coverage` measures branches. To change the nightly toolchain, edit
 `git add -N` them, so the diff sees them. Before the report, the output has a
 line `coverage: measured (HEAD <sha>)`. It adds `with uncommitted changes` when the
 tree is not clean or HEAD changes during the run. An untracked file makes the tree not clean. The review
-script (`diff_brief.py --coverage`) refuses coverage of another commit or of
-uncommitted changes.
+script (`diff_brief.py --coverage`) refuses coverage of uncommitted changes. It
+accepts an earlier commit of the range only when later commits touch no
+coverage-relevant file.
 
 The run uses the nextest `ci` profile, unless `NEXTEST_PROFILE` names another
 one. The kills of the `ci` profile in `.config/nextest.toml` are sized for
