@@ -44,6 +44,8 @@ A change whose tests are in `scripts/test_*.py` has no separate test commit, bec
    worst-case cost on N items and shared DAGs. Pin each non-trivial walk with a step counter. A fix that adds or changes a walk names a counter test for each shape of `SHAPES`
    (`scripts/scaling.py`) that reaches it. Use shapes such as "else-if chain with a result type"
    or "alias chain", not only n copies of one statement.
+   Each new CLI flag or mode gets an observable negative-mode or revert-sensitive assertion, not only a happy-path run.
+   Before you commit a coverage fix, grep the regenerated `coverage-<round>.txt` for each named `path:line` to confirm the gap is gone.
 
 Report, do not add: when a check (a hook, a lint, a test table) seems to need a new exemption,
 report the hit and the reason, and add nothing. The controller rules on it.

@@ -140,6 +140,8 @@ match their files. The number before each path is its code block's position:
 block `k` is `n==2k-1`. Fix the numbers if a code block is added or moved. Run
 each other tour example in `README.md` with `sisu` when you touch it.
 
+- Run every new shell command example in `docs/reference/*.md` verbatim under `/bin/sh`.
+
 ## 6. Report and commit
 
 Report, in this order:

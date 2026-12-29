@@ -244,6 +244,7 @@ right after the `Verdict:` line.
   and Tier 1 regressions (ADR 0054). Ignore code swaps or text tweaks on
   already-invalid rare shapes. `--apply` checks each changed safe fix and
   prints `new broken fix` when it leaves its report or adds a syntax error.
+- A compiled `selfhost/lexer.sisu` binary reads from standard input (`< <file>`), never a positional path argument.
 - When the diff re-blesses expected files by a fixed rewording, run
   `python3 <repository root>/scripts/golden_diff.py -C <repository root> <base>..<head> OLD NEW [OLD NEW]...`
   and sample a few files rather than read them all. It fails on any

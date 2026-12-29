@@ -1008,6 +1008,15 @@ The check has three limits:
   and multi-unit builds reach is outside the check, and every run of the
   program target still reaches it.
 
+### Add a new expression operator
+
+When you add a new expression operator, check these four sites:
+
+- `Expectation::Member` propagation in `join_operands` (`crates/sisuc/src/check/operator.rs`).
+- Composite `holds_infer()` rejection.
+- E0156 walks in `mentions_ambiguous_method` (`crates/sisuc/src/check/generic.rs`).
+- `Lets::value` in `crates/sisuc/src/generate/coverage.rs`.
+
 ### Add a rule for a new language feature
 
 A language feature is an AST, `tir` or type variant, an operator, a prelude
