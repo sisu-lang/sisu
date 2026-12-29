@@ -613,9 +613,9 @@ selector and register allocator slow down on a long block. Also without `-O`,
 `mem2reg` skips a function whose entry-block allocas times its blocks are more
 than 5,000,000: the function is `optnone`. The `==` helper of an array 8 or
 more layers deep is `noinline`. So `-O2` does not inline a deep chain of
-helpers into one loop nest. The fill helper (`sisu_rc.fill.[T]`) of an array of
-counted elements is `noinline`. This keeps `-O2` build time linear, at the cost
-of skipping allocation elision on short-lived counted fills.
+helpers into one loop nest. The fill helper (`sisu_rc.fill.[T]`) of an array is
+`noinline`. This keeps `-O2` build time linear, at the cost of skipping
+allocation elision on short-lived fills.
 
 **Codegen units** (`codegen/units.rs`, [ADR 0045](adr/0045-codegen-units-split-by-default.md)).
 A large program splits into codegen units: one LLVM module each, which codegen,

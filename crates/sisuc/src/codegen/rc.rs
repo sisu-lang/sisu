@@ -68,7 +68,7 @@ pub(super) enum Helper {
     /// `@sisu_rc.pop.[T](slot, dest)`: pops the last element of the array at `slot` into `dest`.
     Pop,
     /// `@sisu_rc.fill.[T](filler, count, at, at_len) -> value`: allocates and fills an array of
-    /// `count` copies of a counted `filler`. Panics at `(at, at_len)` on a bad count.
+    /// `count` copies of `filler`. Panics at `(at, at_len)` on a bad count.
     Fill,
     /// `@sisu_rc.walk.<F>(value, heads)`: releases a value's counted parts, listing its boxes.
     Walk,

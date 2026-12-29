@@ -1409,7 +1409,15 @@ fn alloc_array_should_set_the_capacity_to_the_length() {
     )
     .print_to_string()
     .to_string();
-    let body = function_body(&ir, "define internal { ptr, ptr, i64 } @sisu.make(i64");
+    let make = function_body(&ir, "define internal { ptr, ptr, i64 } @sisu.make(i64");
+    assert!(
+        make.contains("call { ptr, ptr, i64 } @\"sisu_rc.fill.[i64]\"("),
+        "{make}"
+    );
+    let body = function_body(
+        &ir,
+        "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[i64]\"(",
+    );
     // The pointer that the one allocation returns.
     let block = body
         .lines()
@@ -4694,9 +4702,15 @@ fn a_bool_fill_should_be_a_memset_at_o2() {
         |module| keep_functions(module, "f,g"),
     );
     let ir = module.print_to_string().to_string();
+    let fill_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@\"sisu_rc.fill.[bool]\"("))
+        .unwrap_or_else(|| panic!("no @\"sisu_rc.fill.[bool]\" definition in\n{ir}"));
+    let fill = function_body(&ir, fill_header);
+    assert!(fill.contains("@llvm.memset"), "{fill}");
     for name in ["f", "g"] {
         let body = function_body(&ir, &format!("@sisu.{name}("));
-        assert!(body.contains("@llvm.memset"), "{body}");
+        assert!(body.contains("@\"sisu_rc.fill.[bool]\"("), "{body}");
     }
 }
 
@@ -7459,12 +7473,28 @@ fn zero_sized_array_fill_and_equality_should_emit_no_element_loop() {
     let unit_fill = "fn noop() {}\nfn main() {\n    let a = [noop(); 9223372036854775807]\n    print(a.len())\n}\n";
     let struct_fill =
         "struct E {}\nfn main() {\n    let a = [E(); 9223372036854775807]\n    print(a.len())\n}\n";
-    for (label, src) in [("unit fill", unit_fill), ("struct fill", struct_fill)] {
+    for (label, src, helper) in [
+        (
+            "unit fill",
+            unit_fill,
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[unit]\"(",
+        ),
+        (
+            "struct fill",
+            struct_fill,
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[E]\"(",
+        ),
+    ] {
         let ir = compiled(&context, src).print_to_string().to_string();
         let main = function_body(&ir, "@sisu.main(");
         assert!(
             !main.contains("array.head:"),
             "{label}: unexpected `array.head:` loop in\n{main}"
+        );
+        let fill = function_body(&ir, helper);
+        assert!(
+            !fill.contains("array.head:"),
+            "{label}: unexpected `array.head:` loop in\n{fill}"
         );
     }
 
@@ -7493,10 +7523,13 @@ fn zero_sized_array_fill_and_equality_should_emit_no_element_loop() {
     // Regression guards: sized elements and unreflexive zero-sized structs keep loops, unchanged.
     let sized_fill = "fn main() {\n    let a = [1; 10]\n    print(a.len())\n}\n";
     let sized_ir = compiled(&context, sized_fill).print_to_string().to_string();
-    let sized_main = function_body(&sized_ir, "@sisu.main(");
+    let sized_fill_body = function_body(
+        &sized_ir,
+        "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[i64]\"(",
+    );
     assert!(
-        sized_main.contains("array.head:"),
-        "[1; 10] (unchanged): expected `array.head:` loop in\n{sized_main}"
+        sized_fill_body.contains("array.head:"),
+        "[1; 10] (unchanged): expected `array.head:` loop in\n{sized_fill_body}"
     );
 
     let written_eq = "\
@@ -7955,12 +7988,10 @@ fn main() { print(pick((read_line() ?? \"\").len())) }
     );
 }
 
-/// The fill helper of an array of counted elements carries `noinline`, so `-O2` keeps its loop out
-/// of functions with several fills. An uncounted fill stays inline, and array drops omit
-/// `noinline`.
+/// The fill helper of every array carries `noinline`, so `-O2` keeps its loop out of functions
+/// with several fills. Array drops omit `noinline`.
 #[test]
 fn counted_array_fill_should_stay_noinline_at_o2() {
-    const HELPER: &str = "@\"sisu_rc.fill.[string]\"";
     let context = Context::create();
     // Runtime `n` keeps each fill live while literals skip `trim` so jump threading keeps exact
     // call counts; `nums` exercises an uncounted array fill.
@@ -7979,12 +8010,9 @@ fn main(args: [string]) {
     let noinline = Attribute::get_named_enum_kind_id("noinline");
     let module = optimized_after(&context, src, OptLevel::O2, |module| {
         keep_functions(module, "fills");
-        assert!(
-            module.get_function("sisu_rc.fill.[i64]").is_none(),
-            "uncounted array fill should stay inline"
-        );
         for (symbol, expected) in [
             ("sisu_rc.fill.[string]", true),
+            ("sisu_rc.fill.[i64]", true),
             ("sisu_rc.drop.[string]", false),
             ("sisu_rc.drop.[i64]", false),
         ] {
@@ -8002,30 +8030,35 @@ fn main(args: [string]) {
     });
     let ir = module.print_to_string().to_string();
     let fills = function_body(&ir, "@sisu.fills(");
-    let calls = fills
-        .lines()
-        .filter(|line| line.contains("call ") && line.contains(&format!("{HELPER}(")))
-        .count();
-    assert_eq!(calls, 3, "calls of {HELPER} in\n{fills}");
-    let mut headers = ir
-        .lines()
-        .filter(|line| line.starts_with("define ") && line.contains(&format!("{HELPER}(")));
-    let header = headers
-        .next()
-        .unwrap_or_else(|| panic!("{HELPER} is not defined in\n{ir}"));
-    assert!(
-        headers.next().is_none(),
-        "{HELPER} is defined twice in\n{ir}"
-    );
-    let (_, group) = header
-        .trim_end_matches(" {")
-        .rsplit_once(" #")
-        .unwrap_or_else(|| panic!("{HELPER} has no attribute group in\n{ir}"));
-    let attributes = ir
-        .lines()
-        .find(|line| line.starts_with(&format!("attributes #{group} =")))
-        .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
-    assert!(attributes.contains("noinline"), "{HELPER}: {attributes}");
+    for (helper, expected_calls) in [
+        ("@\"sisu_rc.fill.[string]\"", 3),
+        ("@\"sisu_rc.fill.[i64]\"", 1),
+    ] {
+        let calls = fills
+            .lines()
+            .filter(|line| line.contains("call ") && line.contains(&format!("{helper}(")))
+            .count();
+        assert_eq!(calls, expected_calls, "calls of {helper} in\n{fills}");
+        let mut headers = ir
+            .lines()
+            .filter(|line| line.starts_with("define ") && line.contains(&format!("{helper}(")));
+        let header = headers
+            .next()
+            .unwrap_or_else(|| panic!("{helper} is not defined in\n{ir}"));
+        assert!(
+            headers.next().is_none(),
+            "{helper} is defined twice in\n{ir}"
+        );
+        let (_, group) = header
+            .trim_end_matches(" {")
+            .rsplit_once(" #")
+            .unwrap_or_else(|| panic!("{helper} has no attribute group in\n{ir}"));
+        let attributes = ir
+            .lines()
+            .find(|line| line.starts_with(&format!("attributes #{group} =")))
+            .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
+        assert!(attributes.contains("noinline"), "{helper}: {attributes}");
+    }
 }
 
 /// Uncounted array fills call `noinline` `@sisu_rc.fill.[T]` helpers at `-O2`, so repeated fills
@@ -8268,7 +8301,15 @@ fn fast_alloc_should_pick_small_for_bounded_constants_and_fast_for_large_or_dyna
         "{ir}"
     );
     assert!(
-        function_body(&ir, "@sisu.make_dyn(").contains("call ptr @sisu_alloc_fast("),
+        function_body(&ir, "@sisu.make_dyn(").contains("@\"sisu_rc.fill.[i64]\"("),
+        "{ir}"
+    );
+    assert!(
+        function_body(
+            &ir,
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[i64]\"("
+        )
+        .contains("call ptr @sisu_alloc_fast("),
         "{ir}"
     );
 
