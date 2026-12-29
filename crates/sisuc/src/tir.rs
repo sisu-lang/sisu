@@ -5341,4 +5341,63 @@ mod tests {
         );
         assert_eq!(show(ExprKind::Float(f64::NAN), Type::F32), "nan");
     }
+
+    #[test]
+    fn function_type_and_call_value_should_print() {
+        // GIVEN an optional multi-parameter function type with all modes and a CallValue expr
+        let fn_ty = Type::function(
+            &[Type::I64, Type::BOOL, Type::STRING],
+            Type::UNIT,
+            &[
+                crate::ast::ParamMode::Plain,
+                crate::ast::ParamMode::Mut,
+                crate::ast::ParamMode::Move,
+            ],
+        );
+        let opt_fn_ty = Type::optional(fn_ty);
+        let program = Program::default();
+        let function = Function {
+            name: "f".into(),
+            span: Span::new(0, 0),
+            owner: None,
+            conformance: None,
+            method: None,
+            type_params: Vec::new(),
+            owner_params: 0,
+            prelude: false,
+            inlining: Inlining::Default,
+            test: None,
+            cover_entry: None,
+            cover_header: None,
+            cover_body: None,
+            params: Vec::new(),
+            move_params: Vec::new(),
+            needs_move_check: false,
+            ret: Type::UNIT,
+            locals: vec![Local {
+                name: Some("cb".to_owned()),
+                ty: fn_ty,
+                mutable: false,
+            }],
+            body: block(Vec::new()),
+        };
+        let printer = Printer {
+            program: &program,
+            function: &function,
+        };
+        let call_val = expr(
+            ExprKind::CallValue {
+                callee: Box::new(expr(ExprKind::Local(LocalId(0)), fn_ty)),
+                args: vec![expr(ExprKind::Int(1), Type::I64)],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::UNIT,
+        );
+        // WHEN printed
+        let shown_ty = opt_fn_ty.to_string();
+        let shown_expr = format!("{}", fmt::from_fn(|f| printer.expr(f, &call_val)));
+        // THEN optional parens, parameter modes, and call-value shape are shown
+        assert_eq!(shown_ty, "((i64, mut bool, move string) -> unit)?");
+        assert!(shown_expr.starts_with("(call-value "), "{shown_expr}");
+    }
 }

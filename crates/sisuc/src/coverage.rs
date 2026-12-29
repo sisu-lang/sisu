@@ -2463,4 +2463,56 @@ fn set_str(mut a: [Box?]) {
         assert!(eval(1, 3, 33.3).passed);
         assert!(eval(2, 3, 66.6).passed);
     }
+
+    #[test]
+    fn walk_expr_should_instrument_call_value_callee_and_args() {
+        // GIVEN a `CallValue` whose callee and argument contain `if` expressions
+        let if_expr = || {
+            tir::Expr::new(
+                tir::ExprKind::If {
+                    cond: Box::new(tir::Expr::new(
+                        tir::ExprKind::Bool(true),
+                        crate::types::Type::BOOL,
+                        Span::new(0, 0),
+                    )),
+                    then_block: tir::Block {
+                        stmts: Vec::new(),
+                        value: None,
+                        ty: crate::types::Type::UNIT,
+                    },
+                    else_block: Some(Box::new(tir::Block {
+                        stmts: Vec::new(),
+                        value: None,
+                        ty: crate::types::Type::UNIT,
+                    })),
+                    cover: Some(Box::new(tir::BranchCover {
+                        origin: tir::CoverOrigin::If,
+                        then_span: Span::new(0, 0),
+                        then_body: None,
+                        else_span: Span::new(0, 0),
+                        else_body: None,
+                        header_span: None,
+                        then_id: None,
+                        else_id: None,
+                    })),
+                },
+                crate::types::Type::UNIT,
+                Span::new(0, 0),
+            )
+        };
+        let mut call = tir::Expr::new(
+            tir::ExprKind::CallValue {
+                callee: Box::new(if_expr()),
+                args: vec![if_expr()],
+                modes: vec![tir::DynArgMode::Owned],
+            },
+            crate::types::Type::UNIT,
+            Span::new(0, 0),
+        );
+        let mut map = CoverageMap::default();
+        // WHEN walked by coverage instrumentation
+        walk_expr(&mut map, &mut call);
+        // THEN branches in both callee and argument are instrumented
+        assert!(map.points.len() >= 4, "{:?}", map.points);
+    }
 }

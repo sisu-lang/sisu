@@ -16268,4 +16268,159 @@ mod tests {
         assert!(!leaf_fits_exact(place, bad_mode));
         assert!(!leaf_fits_exact(place, bad_arity));
     }
+
+    #[test]
+    fn function_types_should_work_in_infer_rewrite_and_assoc_helpers() {
+        use crate::ast::ParamMode;
+        use crate::tir::InterfaceId;
+        use crate::types::HOLE_INDEX;
+        // GIVEN function types holding params, infer vars, optionals, and associated types
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(0));
+        let b = table.fresh(Kind::Any, at(1));
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let hole = Type::intern(TypeKind::Param(Symbol::intern("_"), HOLE_INDEX));
+        let assoc_a = Type::intern(TypeKind::Assoc(a, InterfaceId(0), TypeArgs::NONE, 0));
+        let assoc_b = Type::intern(TypeKind::Assoc(b, InterfaceId(0), TypeArgs::NONE, 0));
+        let fn_p = Type::function(&[p0], p0, &[ParamMode::Plain]);
+        let fn_i64 = Type::function(&[Type::I64], Type::I64, &[ParamMode::Plain]);
+        let fn_mut = Type::function(&[Type::I64], Type::I64, &[ParamMode::Mut]);
+        let fn_opt = Type::function(&[Type::optional(a)], b, &[ParamMode::Plain]);
+        let fn_infer = Type::function(&[a], b, &[ParamMode::Plain]);
+        let fn_assoc = Type::function(&[assoc_a], assoc_b, &[ParamMode::Plain]);
+
+        // WHEN rewritten through substitution, optional stripping, masking, and assoc walks
+        let mut bindings = FxHashMap::default();
+        bindings.insert(0, Type::I64);
+        assert_eq!(
+            subst_sparse_in(fn_p, &bindings, &mut FxHashMap::default()),
+            fn_i64
+        );
+        assert_eq!(
+            strip_optionals(fn_opt, Some(Type::I64), &mut FxHashMap::default()),
+            fn_i64
+        );
+        assert_eq!(
+            open_infer_mask(fn_infer, hole, &mut FxHashMap::default()),
+            Type::function(&[hole], hole, &[ParamMode::Plain])
+        );
+        assert!(can_fill_clash(
+            &table,
+            fn_infer,
+            fn_i64,
+            hole,
+            &mut FxHashMap::default()
+        ));
+        assert!(!can_fill_clash(
+            &table,
+            fn_infer,
+            fn_mut,
+            hole,
+            &mut FxHashMap::default()
+        ));
+        let mut fallback = None;
+        assert_eq!(
+            table.open_assoc_walk(fn_assoc, &mut FxHashSet::default(), &mut fallback),
+            Some(assoc_a)
+        );
+        let mut watches = PendingWatches::default();
+        table.collect_open_assocs_in(
+            fn_assoc,
+            &mut FxHashSet::default(),
+            &mut FxHashSet::default(),
+            &mut watches,
+        );
+        assert!(watches.take_next(&table).is_some());
+        assert_eq!(
+            Table::open_all_assocs_in(fn_assoc, &mut FxHashMap::default()),
+            Type::function(
+                &[Type::assoc_wild()],
+                Type::assoc_wild(),
+                &[ParamMode::Plain]
+            )
+        );
+        let mut opened = Vec::new();
+        let _ = table.open_open_assocs_in(fn_assoc, at(0), &mut opened, &mut FxHashMap::default());
+        assert_eq!(opened.len(), 2);
+    }
+
+    #[test]
+    fn function_types_should_work_in_infer_matching_and_trie_helpers() {
+        use crate::ast::ParamMode;
+        use crate::tir::InterfaceId;
+        // GIVEN function types holding params, infer vars, and associated types
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(0));
+        let b = table.fresh(Kind::Any, at(1));
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let assoc_a = Type::intern(TypeKind::Assoc(a, InterfaceId(0), TypeArgs::NONE, 0));
+        let assoc_b = Type::intern(TypeKind::Assoc(b, InterfaceId(0), TypeArgs::NONE, 0));
+        let fn_p = Type::function(&[p0], p0, &[ParamMode::Plain]);
+        let fn_i64 = Type::function(&[Type::I64], Type::I64, &[ParamMode::Plain]);
+        let fn_bool = Type::function(&[Type::BOOL], Type::BOOL, &[ParamMode::Plain]);
+        let fn_infer = Type::function(&[a], b, &[ParamMode::Plain]);
+        let fn_assoc = Type::function(&[assoc_a], assoc_b, &[ParamMode::Plain]);
+
+        // WHEN queried for assoc roots, defaulting matches, mismatch/occurs, and trie lookup
+        let mut inside = FxHashSet::default();
+        let mut outside = Vec::new();
+        table.walk_assoc_roots(
+            fn_assoc,
+            false,
+            &mut FxHashSet::default(),
+            &mut inside,
+            &mut outside,
+        );
+        assert_eq!(inside.len(), 2);
+        let mut used_roots = Vec::new();
+        let (_, _, has_open) = table.default_symbolic_assoc_ints_in(
+            fn_assoc,
+            &mut used_roots,
+            &mut FxHashMap::default(),
+            &mut FxHashSet::default(),
+        );
+        assert!(has_open);
+        let mut state = DefaultMatchState {
+            slots: vec![None; 1],
+            used: Vec::new(),
+            seen_pat: FxHashSet::default(),
+            seen_eq: FxHashSet::default(),
+        };
+        assert!(table.match_defaulting_type(fn_p, fn_i64, &mut state));
+        assert!(!table.match_defaulting_type(fn_p, Type::I64, &mut state));
+        assert!(table.types_match_defaulting(fn_i64, fn_i64, &mut state));
+        assert!(!table.types_match_defaulting(fn_i64, fn_bool, &mut state));
+        let root_a = match a.kind() {
+            TypeKind::Infer(id) => id.0,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            table.substitute_root_in(fn_infer, root_a, Type::I64, &mut FxHashMap::default()),
+            Type::function(&[Type::I64], b, &[ParamMode::Plain])
+        );
+        let fn_i64_bool = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
+        let fn_a_a = Type::function(&[a], a, &[ParamMode::Plain]);
+        assert!(
+            table
+                .find_mismatch_var_in(fn_a_a, fn_i64_bool, &mut FxHashSet::default())
+                .is_none()
+        );
+        assert!(
+            table
+                .find_mismatch_var_in(
+                    Type::function(&[a], Type::BOOL, &[ParamMode::Plain]),
+                    fn_i64,
+                    &mut FxHashSet::default()
+                )
+                .is_none()
+        );
+        let rec_fn = Type::function(&[a], Type::I64, &[ParamMode::Plain]);
+        let _ = table.find_occurs_var_in(a, rec_fn, &mut FxHashSet::default());
+        let mut trie = GenericPatTrie::default();
+        trie.insert(fn_i64, TypeArgs::NONE, 0);
+        let mut hits = Vec::new();
+        let mut pending = vec![fn_i64];
+        trie.query(&mut pending, &mut |k| hits.push(k));
+        assert_eq!(hits, [0]);
+    }
 }

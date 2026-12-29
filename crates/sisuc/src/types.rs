@@ -2399,4 +2399,23 @@ mod tests {
         assert!(cut, "{out}");
         assert!(!out.ends_with(") -> "), "{out}");
     }
+
+    #[test]
+    fn mode_list_debug_and_empty_modes_write_type_should_format() {
+        // GIVEN a `ModeList` and a function type constructed with an empty mode list
+        let modes = ModeList::intern(&[ParamMode::Plain, ParamMode::Mut, ParamMode::Move]);
+        let fn_ty = Type::intern(TypeKind::Function(
+            TypeArgs::intern(&[Type::I64, Type::BOOL]),
+            Type::UNIT,
+            ModeList::NONE,
+        ));
+        // WHEN formatted via Debug and `write_type`
+        let dbg = format!("{modes:?}");
+        let mut out = String::new();
+        let cut = write_type(&mut out, fn_ty, |_| "X");
+        // THEN both produce valid output without panicking
+        assert_eq!(dbg, "[Plain, Mut, Move]");
+        assert!(!cut);
+        assert_eq!(out, "(i64, bool) -> unit");
+    }
 }

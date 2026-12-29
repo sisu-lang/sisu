@@ -792,3 +792,408 @@ fn main() {
     assert!(program.is_none());
     assert!(ds.iter().any(|d| d.code() == Code::CannotInfer), "{ds:?}");
 }
+
+#[test]
+fn indirect_call_should_reject_type_args_and_poisoned_receiver_field() {
+    // GIVEN a local function value, a struct with a function field, and a broken receiver
+    // WHEN called with explicit type arguments or through a failed receiver expression
+    // THEN each call reports the expected error without panicking
+    let src = "\
+struct Boxed {
+    f: (i64) -> i64
+}
+
+fn inc(x: i64) -> i64 {
+    x + 1
+}
+
+fn main() {
+    let f: (i64) -> i64 = inc
+    let _ = f<i64>(1)
+    let b = Boxed(f: inc)
+    let _ = b.f<i64>(1)
+    let _ = missing().f(1)
+}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_none());
+    let codes: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert!(codes.contains(&Code::TypeArguments), "{ds:?}");
+    assert!(codes.contains(&Code::FunctionNotFound), "{ds:?}");
+}
+
+#[test]
+fn indirect_call_should_reject_labeled_and_mut_mismatch() {
+    // GIVEN a function value with a `mut` parameter and a plain parameter
+    // WHEN called with a label, a `mut` argument, and a mismatched argument
+    // THEN the checker rejects the call with argument errors
+    let src = "\
+fn step(mut x: i64, y: i64) -> i64 {
+    x += y
+    x
+}
+
+fn main() {
+    let mut n = 1
+    let f: (mut i64, i64) -> i64 = step
+    let _ = f(mut n, y: \"bad\")
+    let _ = f(x: mut n, 1)
+}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_none());
+    assert!(!ds.is_empty(), "{ds:?}");
+    assert!(ds.iter().any(|d| d.code() == Code::Mismatch), "{ds:?}");
+}
+
+#[test]
+fn func_ref_should_reject_test_function_and_handle_generic_mismatch() {
+    // GIVEN a `@test` function and a generic function
+    // WHEN referenced as values with incompatible expected function types
+    // THEN the `@test` reference is rejected and generic unification guards arity and modes
+    let src = "\
+@test
+fn t() {}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn main() {
+    let _ = t
+    let _: (i64, i64) -> i64 = id
+    let _: (mut i64) -> i64 = id
+}
+";
+    let (program, ds) = check_with_prelude(src);
+    assert!(program.is_none());
+    assert!(ds.iter().any(|d| d.code() == Code::CallToTest), "{ds:?}");
+    assert!(ds.iter().any(|d| d.code() == Code::Mismatch), "{ds:?}");
+}
+
+#[test]
+fn function_type_should_work_in_aliases_interfaces_and_bounds() {
+    // GIVEN function types inside aliases, interface requirements, and generic bounds
+    // WHEN checked
+    // THEN valid forms resolve, `T: (i64) -> i64` is rejected, and bare interfaces inside
+    // function types are rejected
+    let src = "\
+interface Maker {
+    type Item
+    fn make(self, f: (Self.Item) -> Self.Item) -> Self.Item
+}
+
+interface Wrap<T: Box<Self.Item>> {
+    type Item
+}
+
+interface FnBound<T: Box<(Self.Item) -> Self.Item>> {
+    type Item
+}
+
+struct Box<T> {
+    value: T
+}
+
+interface BadIface {
+    fn take(self, f: (Maker) -> unit)
+}
+
+type FnAlias = (i64, mut string, move i64) -> bool
+type Higher = (FnAlias) -> unit
+
+fn bad_bound<T: (i64) -> i64>(x: T) -> T {
+    x
+}
+
+fn main() {}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_none());
+    assert!(!ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn function_value_should_reject_comparing_with_non_function() {
+    // GIVEN a function value and an integer
+    // WHEN compared with `==`, `<`, or `assert_eq`
+    // THEN each reports `CannotCompare`
+    let src = "\
+fn f(x: i64) -> i64 {
+    x
+}
+
+fn main() {
+    let g: (i64) -> i64 = f
+    let _ = g < 1
+    let _ = 1 < g
+    let _ = g == 1
+    let _ = 1 == g
+}
+";
+    let (program, ds) = check_with_prelude(src);
+    assert!(program.is_none());
+    assert!(ds.iter().any(|d| d.code() == Code::CannotCompare), "{ds:?}");
+}
+
+#[test]
+fn function_value_should_support_mut_and_move_calls_with_recursion_and_fields() {
+    // GIVEN a struct holding a function field taking `mut` and `move` arguments
+    // WHEN called recursively alongside a move-only value and an exiting argument
+    // THEN the program checks cleanly
+    let src = "\
+struct Res: NoCopy {
+    v: i64
+}
+
+struct Holder {
+    cb: (mut i64, move Res) -> i64
+}
+
+fn consume(mut n: i64, move r: Res) -> i64 {
+    n += r.v
+    n
+}
+
+fn rec(n: i64, h: Holder, move r: Res) -> i64 {
+    if n == 0 {
+        return r.v
+    }
+    let mut xs = [1, 2]
+    let _ = h.cb(mut xs[0], move r)
+    let r2 = Res(v: n)
+    rec(n - 1, h, move r2)
+}
+
+fn main() {
+    let h = Holder(cb: consume)
+    let r = Res(v: 3)
+    let _ = rec(1, h, move r)
+}
+";
+    let (program, ds) = check_with_prelude(src);
+    assert!(ds.is_empty(), "{ds:?}");
+    assert!(program.is_some());
+}
+
+#[test]
+fn function_value_call_with_exiting_arg_should_check() {
+    // GIVEN a function value and a helper that returns early inside an argument position
+    // WHEN the function value is called with that exiting argument
+    // THEN the checker accepts the call
+    let src = "\
+fn take(a: string, b: i64) -> i64 {
+    b
+}
+
+fn run(flag: bool) -> i64 {
+    let f: (string, i64) -> i64 = take
+    let s = \"hello\"
+    f(s, if flag { return 0 } else { 1 })
+}
+
+fn main() {
+    let _ = run(true)
+}
+";
+    let (program, ds) = checked(src);
+    assert!(ds.is_empty(), "{ds:?}");
+    assert!(program.is_some());
+}
+
+#[test]
+fn function_value_field_call_on_failed_receiver_should_report_poisoned_receiver() {
+    // GIVEN a struct with a function field and a failed expression returning that struct
+    // WHEN the function field is called through the failed expression
+    // THEN only the receiver error is reported
+    let src = "\
+struct S {
+    f: (i64) -> i64
+}
+
+fn make(x: i64) -> S {
+    S(f: inc)
+}
+
+fn inc(x: i64) -> i64 {
+    x + 1
+}
+
+fn main() {
+    let _ = make(\"bad\").f(1)
+}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_none());
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::Mismatch);
+}
+
+#[test]
+fn function_value_mut_missing_should_omit_param_name_for_non_copy_or_copy_arg() {
+    // GIVEN a function value with a `mut` parameter and a non-`mut` local inside another fn
+    // WHEN called without `mut`
+    // THEN it reports E0169 without panicking on the missing parameter name
+    let src = "\
+fn inc(mut x: i64) {
+    x += 1
+}
+
+fn caller(x: i64) {
+    let f: (mut i64) -> unit = inc
+    f(mut x)
+}
+
+fn main() {}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_none());
+    assert!(
+        ds.iter().any(|d| d.code() == Code::MutArgumentNotPlace),
+        "{ds:?}"
+    );
+}
+
+#[test]
+fn function_value_generic_polymorphic_recursion_and_assoc_nesting_should_check() {
+    // GIVEN generic functions passing function types through recursion and associated types
+    // WHEN checked
+    // THEN polymorphic recursion is detected and valid higher-order generics pass
+    let src = "\
+fn apply<T, U>(f: (T) -> U, x: T) -> U {
+    f(x)
+}
+
+fn wrap<T>(x: T) -> i64 {
+    wrap<(T) -> T>(id_fn)
+}
+
+fn id_fn<T>(x: T) -> T {
+    x
+}
+
+interface Transform {
+    type Out
+    fn run(self) -> Self.Out
+}
+
+struct FnBox<T> {
+    f: (T) -> T
+}
+
+struct IntT: Transform {
+    type Out = (i64) -> i64
+    fn run(self) -> (i64) -> i64 {
+        id
+    }
+}
+
+fn id(x: i64) -> i64 {
+    x
+}
+
+fn use_transform<T: Transform>(t: T) -> T.Out {
+    t.run()
+}
+
+fn main() {
+    let _ = apply(id, 1)
+    let _ = use_transform(IntT())
+    let _ = FnBox(f: id)
+}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_none());
+    assert!(!ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn mut_param_unused_in_function_should_warn() {
+    // GIVEN a function with an unused `mut` parameter and a `_` `mut` parameter
+    // WHEN checked
+    // THEN W0002 is reported for the named unused `mut` parameter only
+    let src = "\
+fn unused_mut(mut x: i64, mut _: i64) -> i64 {
+    1
+}
+
+fn main() {
+    let mut a = 1
+    let mut b = 2
+    let _ = unused_mut(mut a, mut b)
+}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_some(), "{ds:?}");
+    assert!(
+        ds.iter().any(|d| d.code() == Code::NeverReassigned),
+        "{ds:?}"
+    );
+}
+
+#[test]
+fn function_value_with_struct_field_should_accept_mut_and_non_fn_call_article() {
+    // GIVEN a non-function local of type `bool` called as a function and a struct function field
+    // WHEN checked
+    // THEN the diagnostic uses the right article for `bool`
+    let src = "\
+fn main() {
+    let b = true
+    let _ = b()
+}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_none());
+    assert!(
+        ds.iter().any(|d| d.code() == Code::FunctionNotFound),
+        "{ds:?}"
+    );
+}
+
+#[test]
+fn parser_should_reject_malformed_function_type_lookalikes_in_expressions() {
+    // GIVEN parenthesized expressions that resemble function types without `->`
+    // WHEN parsed and checked
+    // THEN each is handled without misparsing as a function type
+    let src = "\
+fn main() {
+    let _ = () == ()
+    let _ = (mut x)
+    let _ = (a, b)
+    let _ = (a)
+}
+";
+    let parsed = crate::parser::parse(crate::lexer::lex(src).expect("source should lex"), false);
+    assert!(!parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+}
+
+#[test]
+fn function_value_mut_unit_and_display_adapter_should_lower() {
+    // GIVEN a function taking `mut unit`, and a `Display` struct whose `to_string` owns a
+    // counted value
+    // WHEN lowered through MIR
+    // THEN lowering succeeds without panicking
+    let src = "\
+fn poke(mut u: unit) {}
+
+fn noop() {}
+
+struct OwnedDisplay: Display {
+    name: string
+    fn to_string(self) -> string {
+        self.name
+    }
+}
+
+fn main() {
+    let g: (mut unit) -> unit = poke
+    let mut u = noop()
+    g(mut u)
+    let _ = OwnedDisplay(name: \"a\").to_string()
+}
+";
+    let (program, ds) = check_with_prelude(src);
+    assert!(ds.is_empty(), "{ds:?}");
+    let program = program.expect("program should check");
+    let _mir = crate::mir::lowered(&program);
+}

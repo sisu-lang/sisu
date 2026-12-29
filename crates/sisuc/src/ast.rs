@@ -1903,4 +1903,77 @@ mod tests {
              (fn g () unit (block))"
         );
     }
+
+    #[test]
+    fn function_type_should_walk_member_queries_and_display() {
+        // GIVEN a function type with plain, mut, and move parameters referencing `Self.Item`
+        let member = |name: &str| TypeExpr {
+            kind: TypeKind::Member {
+                base: Box::new(TypeExpr {
+                    kind: TypeKind::SelfType,
+                    optional: 0,
+                    span: Span::new(0, 0),
+                    bare: Span::new(0, 0),
+                }),
+                name: ident(name),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let named_member = |root: &str, name: &str| TypeExpr {
+            kind: TypeKind::Member {
+                base: Box::new(ty(root)),
+                name: ident(name),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let fn_ty = TypeExpr {
+            kind: TypeKind::Function {
+                params: vec![
+                    FnParamType {
+                        mode: ParamMode::Plain,
+                        ty: ty("i64"),
+                    },
+                    FnParamType {
+                        mode: ParamMode::Mut,
+                        ty: member("A"),
+                    },
+                    FnParamType {
+                        mode: ParamMode::Move,
+                        ty: ty("bool"),
+                    },
+                ],
+                ret: Box::new(member("B")),
+            },
+            optional: 1,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let named_fn_ty = TypeExpr {
+            kind: TypeKind::Function {
+                params: vec![FnParamType {
+                    mode: ParamMode::Plain,
+                    ty: named_member("S", "A"),
+                }],
+                ret: Box::new(named_member("R", "B")),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        // WHEN queried for member roots, membership, local membership, and Display
+        let mut roots = Vec::new();
+        named_fn_ty.member_roots(&mut roots);
+        // THEN parameter and return members are found and formatted
+        assert_eq!(roots.len(), 2);
+        assert!(fn_ty.names_member());
+        assert!(fn_ty.names_local_member(&|_| false));
+        assert_eq!(
+            fn_ty.to_string(),
+            "((i64, mut Self.A, move bool) -> Self.B)?"
+        );
+    }
 }

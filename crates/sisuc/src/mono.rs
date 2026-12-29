@@ -6529,4 +6529,17 @@ fn main() { print(main_helper()) }\n";
             }
         }
     }
+
+    #[test]
+    fn concrete_should_check_function_params_and_return() {
+        // GIVEN function types with concrete and non-concrete parameter or return types
+        let p = Type::intern(TypeKind::Param(crate::symbol::Symbol::intern("T"), 0));
+        let good = Type::function(&[Type::I64], Type::BOOL, &[crate::ast::ParamMode::Plain]);
+        let bad_param = Type::function(&[p], Type::BOOL, &[crate::ast::ParamMode::Plain]);
+        let bad_ret = Type::function(&[Type::I64], p, &[crate::ast::ParamMode::Plain]);
+        // THEN `concrete` returns true only when every parameter and return type is concrete
+        assert!(concrete(good));
+        assert!(!concrete(bad_param));
+        assert!(!concrete(bad_ret));
+    }
 }

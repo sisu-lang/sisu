@@ -7253,4 +7253,17 @@ fn main() {
         assert!(program.is_none());
         assert_eq!(error_codes(&ds), vec![Code::NotConform]);
     }
+
+    #[test]
+    fn function_types_should_work_in_join_seed_and_clash_helpers() {
+        use crate::ast::ParamMode;
+        use crate::tir::InterfaceId;
+        // GIVEN function types holding an `any` interface type
+        let any_i = Type::intern(TypeKind::Any(InterfaceId(0), TypeArgs::NONE));
+        let fn_any = Type::function(&[any_i], any_i, &[ParamMode::Plain]);
+        // WHEN turned into seed keys
+        let seed = any_seed_key_memo(fn_any, &mut FxHashMap::default());
+        // THEN the function shape is preserved
+        assert!(matches!(seed.kind(), TypeKind::Function(..)));
+    }
 }

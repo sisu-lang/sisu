@@ -9621,4 +9621,75 @@ mod tests {
             assert_eq!(bindings.found, [None], "{kind}");
         }
     }
+
+    #[test]
+    fn function_types_should_work_in_generic_helpers() {
+        use crate::ast::ParamMode;
+        use crate::types::HOLE_INDEX;
+        // GIVEN function types holding type parameters, holes, and associated types
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("U"), 1));
+        let hole = Type::intern(TypeKind::Param(Symbol::intern("_"), HOLE_INDEX));
+        let assoc = Type::intern(TypeKind::Assoc(p0, InterfaceId(0), TypeArgs::NONE, 0));
+        let fn_pat = Type::function(&[p0], p1, &[ParamMode::Plain]);
+        let fn_val = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
+        let fn_hole = Type::function(&[hole], Type::BOOL, &[ParamMode::Plain]);
+        let fn_assoc = Type::function(&[p0], assoc, &[ParamMode::Plain]);
+        let fn_opt = Type::function(&[Type::optional(p0)], p1, &[ParamMode::Plain]);
+        // WHEN queried by generic helper walkers
+        let mut named = [false; 2];
+        mark_params(fn_pat, &mut named, &mut WalkMemo::default());
+        assert_eq!(named, [true, true]);
+        assert!(names_outside_in(fn_pat, 0, &mut WalkMemo::default()));
+        assert!(names_outside_in(fn_pat, 1, &mut WalkMemo::default()));
+        assert!(!names_outside_in(fn_assoc, 1, &mut WalkMemo::default()));
+        let mut inside = [false; 2];
+        let mut outside = [false; 2];
+        mark_by_assoc(
+            fn_assoc,
+            false,
+            &mut inside,
+            &mut outside,
+            &mut WalkMemo::default(),
+        );
+        assert!(inside[0] && outside[0]);
+        assert!(holds_param(fn_pat, p0, &mut WalkMemo::default()));
+        assert!(holds_param(fn_pat, p1, &mut WalkMemo::default()));
+        assert!(!holds_param(fn_val, p0, &mut WalkMemo::default()));
+        assert!(names_marked_in(
+            fn_opt,
+            |i| i == 0,
+            true,
+            &mut WalkMemo::default()
+        ));
+        assert!(!names_marked_in(
+            fn_opt,
+            |i| i == 0,
+            false,
+            &mut WalkMemo::default()
+        ));
+        let mut param_args = [0u64, 0u64];
+        let mut found = false;
+        mark_carried_params(
+            fn_pat,
+            &[true, true],
+            1,
+            &mut param_args,
+            &mut WalkMemo::default(),
+            &mut found,
+        );
+        assert!(found);
+        assert_eq!(fill_holes(fn_hole, fn_val), fn_val);
+        let mut bindings = Bindings::new(2, &[]);
+        assert!(bindings.unify(fn_pat, fn_val));
+        assert_eq!(bindings.found, [Some(Type::I64), Some(Type::BOOL)]);
+        assert_eq!(bindings.unknown_in(fn_pat, &mut WalkMemo::default()), None);
+        assert_eq!(
+            bindings.resolve(fn_pat, Unbound::Fail, &mut WalkMemo::default()),
+            Some(fn_val)
+        );
+        let mut parts = FxHashMap::default();
+        walk_parts(fn_pat, fn_val, &mut parts, &mut FxHashSet::default());
+        assert!(!parts.is_empty());
+    }
 }
