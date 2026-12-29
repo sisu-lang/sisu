@@ -9024,6 +9024,11 @@ fn multi_argument_and_wrapped_late_nested_join_should_settle_cleanly() {
             "(call id<i64??> ",
         ),
         (
+            "id over dbg of if with plain and Some branch binds optional",
+            "let _r: i64? = [id(dbg(if c { s.val() } else { Some(2) }))][0]",
+            "(call id<i64?> ",
+        ),
+        (
             "id over nested Some Some if binds triple optional",
             "let _r: i64??? = [id(Some(Some(if c { s.val() } else { Some(2) })))][0]",
             "(call id<i64???> ",
@@ -9200,4 +9205,9 @@ fn multi_argument_and_optional_number_join_controls_should_stay_unchanged() {
         .map(|&(row, body, expected)| (row, multi_late_program(body), expected))
         .collect();
     assert_pick_clean_rows(&built);
+    codes_row(
+        "bounded generic call with loop argument reports E0154 at call span, unchanged",
+        "interface Nm {\n    fn nm(self) -> string\n}\nstruct Lone {\n    n: i64\n}\nfn named<T: Nm>(a: T) -> T {\n    a\n}\nfn main() {\n    let a: Lone = named(loop { break Lone(n: 1) })\n    print(a.n)\n}\n",
+        &[(Code::NotConform, (11, 19))],
+    );
 }

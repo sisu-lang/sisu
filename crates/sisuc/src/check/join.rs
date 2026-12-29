@@ -1913,17 +1913,10 @@ impl Checker<'_> {
     /// Whether `e` is an unsettled nested join whose open `Any` placeholder should be skipped.
     /// Uses `shallow` to stay linear on open structs.
     fn open_join_placeholder(&self, hole: Option<Symbol>, at: Place, e: &tir::Expr) -> bool {
-        if self.settled_coalesce(e) {
+        if self.settled_coalesce(e) || (hole.is_some() && !matches!(at, Place::Part { .. })) {
             return false;
         }
-        let top = self.table.shallow(e.ty);
-        if hole.is_some()
-            && !matches!(at, Place::Part { .. })
-            && !matches!(top.kind(), TypeKind::Optional(_))
-        {
-            return false;
-        }
-        let mut ty = top;
+        let mut ty = self.table.shallow(e.ty);
         while let TypeKind::Optional(inner) = ty.kind() {
             ty = self.table.shallow(inner);
         }

@@ -3409,7 +3409,7 @@ impl Checker<'_> {
                         Expectation::Required(want, origin),
                         None,
                     ) {
-                        Ok(_) if self.bare_variable(want) && !self.optional_open_number(want) => {
+                        Ok(_) if self.bare_variable(want) => {
                             if let Some(slot) = call.slots[i].take() {
                                 let (closed, _) = self.close(
                                     &args[i].value,
