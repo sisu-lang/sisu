@@ -1,0 +1,187 @@
+// GIVEN functions with open local associated types in comparisons and equality
+// WHEN `sisu check` runs on them
+// THEN it reports E0032 at 95:30, 101:19, and 109:13, E0047 at 117:13 and 161:13, E0044 at 123:13
+// AND it reports E0159 at 129:13 and 137:13, E0139 at 145:13 and 153:13, and W0005 at 169:13
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "hi" }
+}
+extend Clash<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
+struct OptClash<T> {
+    v: T
+}
+extend OptClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend OptClash<u8>: Source {
+    type Item = i64?
+    fn get(self) -> i64? { Some(1) }
+}
+
+struct NoOrd {
+    _f: i64
+}
+struct NoOrdClash<T> {
+    v: T
+}
+extend NoOrdClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend NoOrdClash<u8>: Source {
+    type Item = NoOrd
+    fn get(self) -> NoOrd { NoOrd(_f: 1) }
+}
+
+struct NoEq {
+    _d: any Display
+}
+struct NoEqClash<T> {
+    v: T
+}
+extend NoEqClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend NoEqClash<u8>: Source {
+    type Item = NoEq
+    fn get(self) -> NoEq { NoEq(_d: 1) }
+}
+
+struct GenClash<T, U> {
+    v: T
+    p: U
+}
+extend<U> GenClash<i64, U>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend<U> GenClash<u8, U>: Source {
+    type Item = U
+    fn get(self) -> U { self.p }
+}
+
+struct F64Clash<T> {
+    v: T
+}
+extend F64Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "no" }
+}
+extend F64Clash<u8>: Source {
+    type Item = f64
+    fn get(self) -> f64 { 1.5 }
+}
+
+fn get<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn default_compare_mismatch() {
+    let n = 5
+    let a = get(Clash(v: n)) < 1
+    print(a)
+}
+
+fn settled_char_vs_number() {
+    let n = 5
+    let a = 'a' < get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn settled_beyond_one_layer() {
+    let n = 5
+    let a = get(Clash(v: n)) == Some(Some(42))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn default_equal_mismatch() {
+    let n = 5
+    let a = get(Clash(v: n)) == 1
+    print(a)
+}
+
+fn default_never_none() {
+    let n = 5
+    let a = get(OptClash(v: n)) == None
+    print(a)
+}
+
+fn settled_no_ord() {
+    let n = 5
+    let a = get(NoOrdClash(v: n)) < get(NoOrdClash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn settled_no_eq() {
+    let n = 5
+    let a = get(NoEqClash(v: n)) == get(NoEqClash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn settled_param_missing_ord<U>(u: U) {
+    let n = 5
+    let a = get(GenClash(v: n, p: u)) < u
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn settled_param_missing_eq<U>(u: U) {
+    let n = 5
+    let a = get(GenClash(v: n, p: u)) == u
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn settled_param_vs_i64<U>(u: U) {
+    let n = 5
+    let a = get(GenClash(v: n, p: u)) < 1
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn settled_f64_nan() {
+    let n = 5
+    let a = get(F64Clash(v: n)) == f64.nan
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn main() {
+    default_compare_mismatch()
+    settled_char_vs_number()
+    settled_beyond_one_layer()
+    default_equal_mismatch()
+    default_never_none()
+    settled_no_ord()
+    settled_no_eq()
+    settled_param_missing_ord(1)
+    settled_param_missing_eq(1)
+    settled_param_vs_i64(1)
+    settled_f64_nan()
+}

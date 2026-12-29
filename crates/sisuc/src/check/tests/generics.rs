@@ -21973,3 +21973,691 @@ fn report_deferred_check_should_dispatch_binary_op_and_report_mismatch() {
     checker.report_deferred_check(id);
     assert_eq!(checker.diagnostics.errors(), 1);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of settled valid comparison and equality shapes for open local associated types"
+)]
+fn open_assoc_compare_equal_should_accept_settled_shapes() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<(&str, String)> = vec![
+        (
+            "lt_assoc_before_lit",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) < 1\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+        ),
+        (
+            "lt_lit_before_assoc",
+            main_src(
+                "    let n = 5\n    let a = 1 < get(Clash(v: n))\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+        ),
+        (
+            "eq_assoc_before_lit",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) == 1\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+        ),
+        (
+            "eq_lit_before_assoc",
+            main_src(
+                "    let n = 5\n    let a = 1 == get(Clash(v: n))\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+        ),
+        (
+            "ne_assoc_lit",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) != 1\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+        ),
+        (
+            "lt_same_assoc",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) < get(Clash(v: n))\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+        ),
+        (
+            "eq_same_assoc",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) == get(Clash(v: n))\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+        ),
+        (
+            "lt_same_assoc_default_string",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) < get(Clash(v: n))\n    print(a)",
+            ),
+        ),
+        (
+            "lt_three_operand_chain",
+            main_src(
+                "    let n = 5\n    let a = 0 < get(Clash(v: n)) < 100\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+        ),
+        (
+            "lt_three_operand_string_chain",
+            main_src(
+                "    let n = 5\n    let a = \"a\" < get(Clash(v: n)) < \"z\"\n    let b = get(Clash(v: n)) <= get(Clash(v: n)) <= get(Clash(v: n))\n    print(a)\n    print(b)",
+            ),
+        ),
+        (
+            "lt_custom_ord_and_eq",
+            format!(
+                "{COMMON}\
+struct Custom {{ v: i64 }}\n\
+extend Custom: Eq {{ fn eq(self, other: Custom) -> bool {{ self.v == other.v }} }}\n\
+extend Custom: Ord {{ fn less(self, other: Custom) -> bool {{ self.v < other.v }} }}\n\
+struct CustomClash<T> {{ v: T }}\n\
+extend CustomClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend CustomClash<u8>: Source {{ type Item = Custom; fn get(self) -> Custom {{ Custom(v: 7) }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = get(CustomClash(v: n)) < get(CustomClash(v: n))\n\
+    let b = get(CustomClash(v: n)) == get(CustomClash(v: n))\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(b)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+        ),
+        (
+            "lt_move_only_ord_and_eq",
+            format!(
+                "{COMMON}\
+struct MoveBox<T>: NoCopy {{ v: T }}\n\
+extend<T: Eq> MoveBox<T>: Eq {{ fn eq(self, other: MoveBox<T>) -> bool {{ self.v == other.v }} }}\n\
+extend<T: Ord> MoveBox<T>: Ord {{ fn less(self, other: MoveBox<T>) -> bool {{ self.v < other.v }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = MoveBox(v: get(Clash(v: n))) < MoveBox(v: 100)\n\
+    let b = MoveBox(v: get(Clash(v: n))) == MoveBox(v: 42)\n\
+    assert(MoveBox(v: get(Clash(v: n))) < MoveBox(v: 100))\n\
+    assert(MoveBox(v: get(Clash(v: n))) == MoveBox(v: 42))\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(b)\n\
+    print(x)\n\
+}}\n"
+            ),
+        ),
+        (
+            "assert_cmp_and_eq",
+            format!(
+                "{COMMON}\
+struct OptClash<T> {{ v: T }}\n\
+extend OptClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend OptClash<u8>: Source {{ type Item = i64?; fn get(self) -> i64? {{ None }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    assert(get(Clash(v: n)) < 100)\n\
+    assert(get(Clash(v: n)) == 42)\n\
+    assert(get(OptClash(v: n)) == None)\n\
+    let x: u8 = n\n\
+    print(x)\n\
+}}\n"
+            ),
+        ),
+        (
+            "eq_optional_none",
+            format!(
+                "{COMMON}\
+struct OptClash<T> {{ v: T }}\n\
+extend OptClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend OptClash<u8>: Source {{ type Item = i64?; fn get(self) -> i64? {{ Some(1) }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = get(OptClash(v: n)) == None\n\
+    let b = None == get(OptClash(v: n))\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(b)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+        ),
+        (
+            "eq_optional_none_no_eq_payload",
+            format!(
+                "{COMMON}\
+struct NoEq {{ _d: any Display }}\n\
+struct OptNoEq<T> {{ v: T }}\n\
+extend OptNoEq<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend OptNoEq<u8>: Source {{ type Item = NoEq?; fn get(self) -> NoEq? {{ Some(NoEq(_d: 1)) }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = get(OptNoEq(v: n)) == None\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+        ),
+        (
+            "eq_optional_one_layer_wrap",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) == Some(42)\n    let b = Some(42) == get(Clash(v: n))\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(x)",
+            ),
+        ),
+        (
+            "eq_nested_optional_and_array",
+            main_src(
+                "    let n = 5\n    let a = Some(get(Clash(v: n))) == Some(42)\n    let b = [get(Clash(v: n))] == [42]\n    let c = Some(get(Clash(v: n))) == Some(get(Clash(v: n)))\n    let d = [get(Clash(v: n))] == [get(Clash(v: n))]\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(c)\n    print(d)\n    print(x)",
+            ),
+        ),
+        (
+            "lt_nested_box_ord",
+            format!(
+                "{COMMON}\
+struct Box<T> {{ v: T }}\n\
+extend<T: Ord> Box<T>: Ord {{ fn less(self, other: Box<T>) -> bool {{ self.v < other.v }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = Box(v: get(Clash(v: n))) < Box(v: 100)\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n"
+            ),
+        ),
+        (
+            "lt_unit_and_char",
+            format!(
+                "{COMMON}\
+struct UnitClash<T> {{ v: T }}\n\
+extend UnitClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend UnitClash<u8>: Source {{ type Item = unit; fn get(self) {{}} }}\n\
+struct CharClash<T> {{ v: T }}\n\
+extend CharClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend CharClash<u8>: Source {{ type Item = char; fn get(self) -> char {{ 'z' }} }}\n\
+fn make_unit() {{}}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let m = 6\n\
+    let a = make_unit() < get(UnitClash(v: n))\n\
+    let b = 'a' < get(CharClash(v: m))\n\
+    let x: u8 = n\n\
+    let y: u8 = m\n\
+    print(a)\n\
+    print(b)\n\
+    print(x)\n\
+    print(y)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+        ),
+        (
+            "lt_f64_int_literal",
+            format!(
+                "{COMMON}\
+struct F64Clash<T> {{ v: T }}\n\
+extend F64Clash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend F64Clash<u8>: Source {{ type Item = f64; fn get(self) -> f64 {{ 1.5 }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = get(F64Clash(v: n)) < 1\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+        ),
+        (
+            "eq_open_any_local_partner",
+            format!(
+                "{COMMON}\
+fn mk<T>() -> T {{ panic(\"mk\") }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let y = mk()\n\
+    let a = get(Clash(v: n)) == y\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n"
+            ),
+        ),
+        (
+            "lt_and_eq_chained_with_deferred_add",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let a = get(Clash(v: n)) + 1 < 50\n    let b = get(Clash(v: m)) + \"!\" == \"hi!\"\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(x)",
+            ),
+        ),
+        (
+            "eq_early_exit_spill",
+            format!(
+                "{COMMON}\
+struct DynStr<T> {{ v: T }}\n\
+extend DynStr<i64>: Source {{ type Item = string; fn get(self) -> string {{ let a = \"h\"; a + \"i\" }} }}\n\
+extend DynStr<u8>: Source {{ type Item = i64; fn get(self) -> i64 {{ 42 }} }}\n\
+fn check_early(flag: bool) {{\n\
+    let n = 5\n\
+    let a = get(DynStr(v: n)) == (if flag {{ return }} else {{ \"hi\" }})\n\
+    print(a)\n\
+}}\n\
+fn main() {{\n\
+    check_early(true)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+        ),
+        (
+            "lt_default_param_i64_clean",
+            format!(
+                "{COMMON}\
+struct GenClash<T, U> {{ v: T; _p: U }}\n\
+extend<U> GenClash<i64, U>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend<U> GenClash<u8, U>: Source {{ type Item = U; fn get(self) -> U {{ self._p }} }}\n\
+fn f<U>(u: U) {{\n\
+    let n = 5\n\
+    let a = get(GenClash(v: n, _p: u)) < 1\n\
+    print(a)\n\
+}}\n\
+fn main() {{\n\
+    f(1)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+        ),
+    ];
+    for (row, src) in rows {
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of settled comparison and equality diagnostics for open local associated types"
+)]
+fn open_assoc_compare_equal_should_report_settled_errors() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
+        (
+            "lt_u8_literal_overflow",
+            format!(
+                "{COMMON}\
+struct U8Clash<T> {{ v: T }}\n\
+extend U8Clash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend U8Clash<u8>: Source {{ type Item = u8; fn get(self) -> u8 {{ 10 }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = get(U8Clash(v: n)) < 256\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::IntegerDoesNotFit, (base + 5, 30))],
+        ),
+        (
+            "eq_f64_nan_warning",
+            format!(
+                "{COMMON}\
+struct F64Clash<T> {{ v: T }}\n\
+extend F64Clash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend F64Clash<u8>: Source {{ type Item = f64; fn get(self) -> f64 {{ 1.5 }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = get(F64Clash(v: n)) == f64.nan\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::NanComparison, (base + 5, 9))],
+        ),
+        (
+            "lt_unsettled_any_local",
+            format!(
+                "{COMMON}\
+fn mk<T>() -> T {{ panic(\"mk\") }}\n\
+fn main() {{\n\
+    let n = mk()\n\
+    let a = get(Clash(v: n)) < 1\n\
+    print(a)\n\
+}}\n"
+            ),
+            vec![(Code::CannotInfer, (base + 2, 9))],
+        ),
+        (
+            "eq_beyond_one_layer_settled",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) == Some(Some(42))\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "eq_settled_no_eq",
+            format!(
+                "{COMMON}\
+struct NoEq {{ _d: any Display }}\n\
+struct NoEqClash<T> {{ v: T }}\n\
+extend NoEqClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend NoEqClash<u8>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq(_d: 1) }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = get(NoEqClash(v: n)) == get(NoEqClash(v: n))\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::NoOperator, (base + 6, 9))],
+        ),
+        (
+            "lt_settled_param_missing_ord",
+            format!(
+                "{COMMON}\
+struct GenClash<T, U> {{ v: T; p: U }}\n\
+extend<U> GenClash<i64, U>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend<U> GenClash<u8, U>: Source {{ type Item = U; fn get(self) -> U {{ self.p }} }}\n\
+fn cmp_param<U>(u: U) {{\n\
+    let n = 5\n\
+    let a = get(GenClash(v: n, p: u)) < u\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n\
+fn main() {{\n\
+    cmp_param(1)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::ParamLacks, (base + 5, 9))],
+        ),
+        (
+            "eq_settled_param_missing_eq",
+            format!(
+                "{COMMON}\
+struct GenClash<T, U> {{ v: T; p: U }}\n\
+extend<U> GenClash<i64, U>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend<U> GenClash<u8, U>: Source {{ type Item = U; fn get(self) -> U {{ self.p }} }}\n\
+fn eq_param<U>(u: U) {{\n\
+    let n = 5\n\
+    let a = get(GenClash(v: n, p: u)) == u\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n\
+fn main() {{\n\
+    eq_param(1)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::ParamLacks, (base + 5, 9))],
+        ),
+        (
+            "eq_settled_number_mismatch",
+            main_src(
+                "    let n = 5\n    let k: u8 = 1\n    let a = get(Clash(v: n)) == k\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 30))],
+        ),
+        (
+            "lt_optional_settled_mismatch",
+            main_src(
+                "    let n = 5\n    let a = Some(get(Clash(v: n))) < Some(1)\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "lt_own_join_conflict",
+            main_src(
+                "    let n = 5\n    let a = (if true { 1 } else { \"a\" }) < get(Clash(v: n))\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 14))],
+        ),
+        (
+            "eq_own_join_conflict",
+            main_src(
+                "    let n = 5\n    let a = (if true { 1 } else { \"a\" }) == get(Clash(v: n))\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 14))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, &src, &expected);
+    }
+}
+
+#[test]
+fn open_assoc_compare_equal_controls_should_keep_existing_behavior() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    clean_row(
+        "nonlocal_compare_and_eq_valid, unchanged",
+        &main_src(
+            "    let a = get(Clash(v: 5)) < get(Clash(v: 5))\n    let b = get(Clash(v: 5)) == get(Clash(v: 5))\n    print(a)\n    print(b)",
+        ),
+    );
+    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
+        (
+            "nonlocal_compare_mismatch, unchanged",
+            main_src("    let a = get(Clash(v: 5)) < 1\n    print(a)"),
+            vec![(Code::Mismatch, (base + 1, 30))],
+        ),
+        (
+            "eq_default_never_none, unchanged",
+            format!(
+                "{COMMON}\
+struct OptClash<T> {{ v: T }}\n\
+extend OptClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend OptClash<u8>: Source {{ type Item = i64?; fn get(self) -> i64? {{ Some(1) }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = get(OptClash(v: n)) == None\n\
+    print(a)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::NeverNone, (base + 5, 9))],
+        ),
+        (
+            "lt_unit_vs_number_settled, unchanged",
+            format!(
+                "{COMMON}\
+fn make_unit() {{}}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = make_unit() < get(Clash(v: n))\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n"
+            ),
+            vec![(Code::NoValue, (base + 3, 9))],
+        ),
+        (
+            "arith_compound_assoc_still_eager, unchanged",
+            main_src(
+                "    let n = 5\n    let a = [get(Clash(v: n))] + [get(Clash(v: n))]\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "lt_settled_param_vs_i64, unchanged",
+            format!(
+                "{COMMON}\
+struct GenClash<T, U> {{ v: T; p: U }}\n\
+extend<U> GenClash<i64, U>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend<U> GenClash<u8, U>: Source {{ type Item = U; fn get(self) -> U {{ self.p }} }}\n\
+fn cmp_param<U>(u: U) {{\n\
+    let n = 5\n\
+    let a = get(GenClash(v: n, p: u)) < 1\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n\
+fn main() {{\n\
+    cmp_param(1)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::CannotCompare, (base + 5, 9))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, &src, &expected);
+    }
+}
+
+#[test]
+fn open_assoc_compare_equal_should_scale_linearly() {
+    use std::fmt::Write;
+
+    use crate::check::mut_args::DEFERRED_CHECK_STEPS;
+
+    const DECLS: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+
+    // Base 16 checks n = 16, 32, and 48, 8x above the 2-local base case for FinalKahn fallback.
+    let measure_independent = |n: usize| {
+        let mut src = format!("{DECLS}fn main() {{\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let k{i} = 5");
+            let _ = writeln!(src, "    let a{i} = get(Clash(v: k{i})) < \"z\"");
+            let _ = writeln!(src, "    let b{i} = get(Clash(v: k{i})) == \"hi\"");
+            let _ = writeln!(src, "    print(a{i})");
+            let _ = writeln!(src, "    print(b{i})");
+        }
+        src.push_str("}\n");
+        DEFERRED_CHECK_STEPS.set(0);
+        clean(&src);
+        DEFERRED_CHECK_STEPS.get()
+    };
+    assert!(
+        measure_independent(16) > 0,
+        "independent deferred comparisons should tick DEFERRED_CHECK_STEPS"
+    );
+    assert_near_linear_for_at(
+        "independent deferred compare/equal DEFERRED_CHECK_STEPS: ",
+        16,
+        measure_independent,
+    );
+
+    // Base 16 checks n = 16, 32, and 48, 8x above the 2-operand chain base case.
+    let measure_chain = |n: usize| {
+        let mut src = format!("{DECLS}fn main() {{\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let k{i} = 5");
+        }
+        src.push_str("    let r = ");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(" <= ");
+            }
+            let _ = write!(src, "get(Clash(v: k{i}))");
+        }
+        src.push('\n');
+        for i in 0..n {
+            let _ = writeln!(src, "    let u{i}: u8 = k{i}");
+            let _ = writeln!(src, "    print(u{i})");
+        }
+        src.push_str("    print(r)\n}\n");
+        DEFERRED_CHECK_STEPS.set(0);
+        clean(&src);
+        DEFERRED_CHECK_STEPS.get()
+    };
+    assert!(
+        measure_chain(16) > 0,
+        "deferred comparison chain should tick DEFERRED_CHECK_STEPS"
+    );
+    assert_near_linear_for_at(
+        "deferred comparison chain DEFERRED_CHECK_STEPS: ",
+        16,
+        measure_chain,
+    );
+}
+
+#[test]
+fn open_assoc_compare_equal_should_not_overflow_small_stack() {
+    use std::fmt::Write;
+
+    // 120 nested deferred ifs (240 TIR levels) overflow a 64 KiB stack without `ensure_stack`.
+    const DEPTH: usize = 120;
+    let mut src = String::from(
+        "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let r = ",
+    );
+    for _ in 0..DEPTH {
+        src.push_str("if get(Clash(v: n)) < 100 { ");
+    }
+    src.push_str("get(Clash(v: n)) == 42");
+    for _ in 0..DEPTH {
+        src.push_str(" } else { false }");
+    }
+    let _ = writeln!(src, "\n    let x: u8 = n\n    print(r)\n    print(x)\n}}");
+    // Parse on the main thread because the parser uses more than 64 KiB at depth 180.
+    let program = parse_ok(&src);
+    let handle = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let prelude = prelude_program("");
+            let (_, mut ds) = check(&program, &prelude, &src, &[]);
+            ds.retain(|d| !is_judged(d));
+            assert!(ds.is_empty(), "{ds:?}");
+        })
+        .expect("small-stack test thread should spawn");
+    handle
+        .join()
+        .expect("deeply nested deferred comparisons should not overflow a 64 KiB stack");
+}
