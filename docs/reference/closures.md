@@ -1,6 +1,6 @@
 # Closures and iterators
 
-This page describes a planned feature. `sisu` does not build these examples yet.
+Function types and named functions as values work today. Closures and iterators are planned, so their examples do not build yet.
 
 A *closure* is a function without a name. A program writes it where it needs it, and the closure can use the names around it.
 
@@ -58,7 +58,7 @@ fn main() {
 - To use a named function that does not fit, wrap it in a closure: `x => f(x)`.
 - A function value has no `==`. `f == g` is an error.
 
-```sisu pending
+```sisu
 struct Button {
     on_click: (() -> unit)?
 }
@@ -81,6 +81,7 @@ fn main() {
     if let Command.Run(f) = c {
         f()                            // hello
     }
+    let _quit = Command.Quit
 }
 ```
 

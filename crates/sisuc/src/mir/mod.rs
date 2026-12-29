@@ -71,6 +71,7 @@ use crate::tir::TypeKind;
 use crate::tir::{self, BinaryOp, CompareOp, EnumId, Format, FuncId, MathOp, Stream, StructId};
 pub(crate) use crate::tir::{LocalId, Type, UnaryOp};
 
+mod adapt;
 mod certify;
 mod drops;
 mod elaborate;
@@ -99,15 +100,46 @@ pub(crate) fn lowered(program: &tir::Program) -> Program {
     lower(program, &params::assumed(program))
 }
 
-/// A program's functions, in `tir`'s order.
+/// A program's functions, in `tir`'s order, followed by generated thunks and borrowing adapters.
 #[derive(Debug)]
 pub(crate) struct Program {
     pub(crate) functions: Vec<Function>,
     /// The id of the entry function, `main`. `None` in a test lowering that does not look for it.
     pub(crate) main: Option<usize>,
+    /// Borrowing adapters keyed by written `Display.to_string` method.
+    pub(crate) display_adapters: FxHashMap<FuncId, FuncId>,
+    /// Borrowing adapters keyed by written `Eq.eq` method.
+    pub(crate) eq_adapters: FxHashMap<FuncId, FuncId>,
+}
+
+impl Program {
+    /// Returns the borrowing adapter for a written `Display.to_string` method, or `method` itself.
+    pub(crate) fn display_adapter(&self, method: FuncId) -> FuncId {
+        self.display_adapters
+            .get(&method)
+            .copied()
+            .unwrap_or(method)
+    }
+
+    /// Returns the borrowing adapter for a written `Eq.eq` method, or `method` itself.
+    pub(crate) fn eq_adapter(&self, method: FuncId) -> FuncId {
+        self.eq_adapters.get(&method).copied().unwrap_or(method)
+    }
+
+    /// Returns every generated borrowing adapter ID so split builds pin them for helpers.
+    pub(crate) fn adapters(&self) -> impl Iterator<Item = FuncId> + '_ {
+        self.display_adapters
+            .values()
+            .chain(self.eq_adapters.values())
+            .copied()
+    }
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag tracks an independent ABI or lowering property"
+)]
 pub(crate) struct Function {
     pub(crate) name: String,
     /// `locals[..params]` are the parameters.
@@ -132,6 +164,10 @@ pub(crate) struct Function {
     /// of its body is a clobber (see `Statement::clobbers`), a call of a quiet function aside.
     /// Only a prelude function is quiet; `params::quiet` decides it.
     pub(crate) quiet: bool,
+    /// Whether this function is a compiler-generated wrapper whose ABI must not be changed.
+    pub(crate) fixed: bool,
+    /// Whether parameter 0 in LLVM IR is an untyped opaque `env` pointer (`CallSig::raw_receiver`).
+    pub(crate) raw_receiver: bool,
     /// How an attribute asks codegen to inline the function.
     pub(crate) inlining: tir::Inlining,
     /// The parameters, then `tir`'s locals with `tir`'s ids, then the temporaries.
@@ -147,8 +183,8 @@ pub(crate) struct Function {
 
 impl Function {
     /// The functions this one calls directly, in the order of its call sites, with a repeat for
-    /// each call. A call through a table (`DynCall`) names no function. This is the one place
-    /// that lists the functions that a function calls.
+    /// each call. A call through a table (`DynCall`) or a function value (`CallValue`) names no
+    /// function. This is the one place that lists the functions that a function calls.
     pub(crate) fn callees(&self) -> Vec<usize> {
         let mut called = Vec::new();
         for block in &self.blocks {
@@ -163,6 +199,23 @@ impl Function {
             }
         }
         called
+    }
+
+    /// The functions this one calls directly or references via `FuncRef`, in order.
+    pub(crate) fn references(&self) -> Vec<usize> {
+        let mut referenced = Vec::new();
+        for block in &self.blocks {
+            for stmt in &block.stmts {
+                if let Statement::Assign {
+                    value: Rvalue::Call { func, .. } | Rvalue::FuncRef { func, .. },
+                    ..
+                } = stmt
+                {
+                    referenced.push(func.0);
+                }
+            }
+        }
+        referenced
     }
 }
 
@@ -316,6 +369,19 @@ pub(crate) enum Rvalue {
     Copy(Place),
     /// An owned value backed by a read-only string literal global, with no count write.
     CopyStr(Arc<str>),
+    /// A named function value `{ @sisu.<thunk>, null }`. `adapt::build` rewrites `func` to its
+    /// thunk and uses `span` for per-site prelude thunks.
+    FuncRef {
+        func: FuncId,
+        span: Span,
+    },
+    /// An indirect call through a function value `{ code, env }`. `callee` is a held read at
+    /// position 0; `modes` has one entry per argument in `args`.
+    CallValue {
+        callee: Operand,
+        args: Vec<Operand>,
+        modes: Vec<tir::DynArgMode>,
+    },
     /// A read of a place in place, with no count: a `match` binding's, or a copy that pair
     /// removal turned into one.
     Borrow(Place),
@@ -490,8 +556,8 @@ impl Rvalue {
     fn may_call_written(&self) -> bool {
         match self {
             Rvalue::Call { quiet, .. } => !*quiet,
-            // The table of an `any` value may hold any written method of the type inside.
-            Rvalue::DynCall { .. } => true,
+            // The table of an `any` value or a function value may hold any written code.
+            Rvalue::DynCall { .. } | Rvalue::CallValue { .. } => true,
             Rvalue::Equal { calls, .. }
             | Rvalue::Print { calls, .. }
             | Rvalue::Dbg { calls, .. }
@@ -499,6 +565,7 @@ impl Rvalue {
             Rvalue::Use(_)
             | Rvalue::Copy(_)
             | Rvalue::CopyStr(_)
+            | Rvalue::FuncRef { .. }
             | Rvalue::Borrow(_)
             | Rvalue::Unwrap(_)
             | Rvalue::Struct { .. }
@@ -801,8 +868,14 @@ pub(crate) fn build_for_mode_with(
     if cfg!(debug_assertions) {
         modes_checked(&functions);
     }
+    let (display_adapters, eq_adapters) = adapt::build(&mut functions, program);
     finish(&mut functions, program);
-    Program { functions, main }
+    Program {
+        functions,
+        main,
+        display_adapters,
+        eq_adapters,
+    }
 }
 
 /// The passes that follow `params::rewrite`. The first four add clobbers, so they run for every
@@ -810,6 +883,9 @@ pub(crate) fn build_for_mode_with(
 /// Pair removal and the certifier run last, for they read each call's `quiet`.
 fn finish(functions: &mut [Function], program: &tir::Program) {
     for function in &mut *functions {
+        if function.fixed {
+            continue;
+        }
         reuse::reuse(function, program);
         ownership::place(function);
         hoist::hoist(function);
@@ -821,6 +897,9 @@ fn finish(functions: &mut [Function], program: &tir::Program) {
         quiet_checked(functions);
     }
     for function in &mut *functions {
+        if function.fixed {
+            continue;
+        }
         pairs::remove_pairs(function);
     }
     if cfg!(debug_assertions) {

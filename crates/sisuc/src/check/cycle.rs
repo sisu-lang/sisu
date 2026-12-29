@@ -608,6 +608,7 @@ impl Graph {
                 };
                 (Some(base), args.get(), growth)
             }
+            TypeKind::Function(params, ret, _) => (Some(ret), params.get(), 1),
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -849,6 +850,11 @@ impl Graph {
                     stack.extend(args.get());
                     continue;
                 }
+                TypeKind::Function(params, ret, _) => {
+                    stack.push(ret);
+                    stack.extend(params.get());
+                    continue;
+                }
                 _ => continue,
             };
             let mark = spans.get(&ty).copied().unwrap_or(site);
@@ -987,6 +993,11 @@ fn named(
             }
             TypeKind::Any(_, args) => {
                 stack.extend(args.get());
+                continue;
+            }
+            TypeKind::Function(params, ret, _) => {
+                stack.push(ret);
+                stack.extend(params.get());
                 continue;
             }
             _ => continue,
@@ -1264,6 +1275,10 @@ impl Checker<'_> {
                     walk.extend(args.get().iter().rev());
                 }
                 TypeKind::Array(inner) | TypeKind::Optional(inner) => walk.push(inner),
+                TypeKind::Function(params, ret, _) => {
+                    walk.push(ret);
+                    walk.extend(params.get().iter().rev());
+                }
                 _ => {}
             }
         }
@@ -1458,7 +1473,8 @@ impl Checker<'_> {
             function.body.exprs(&mut exprs);
             for e in &exprs {
                 match e.kind {
-                    tir::ExprKind::Call { func, types, .. } => {
+                    tir::ExprKind::Call { func, types, .. }
+                    | tir::ExprKind::FuncRef { func, types } => {
                         // An operator that the checker lowered to a call is labeled as written.
                         let spelling = match self.spellings.get(&e.span) {
                             Some(&Lowered::Operator(interface, op)) => {
@@ -2352,6 +2368,10 @@ fn depths_and_assoc(ty: Type, count: usize) -> (Vec<Option<i64>>, Vec<AssocUse>)
             TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push((inner, depth + 1)),
             TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                 stack.extend(args.get().iter().map(|&a| (a, depth + 1)));
+            }
+            TypeKind::Function(params, ret, _) => {
+                stack.push((ret, depth + 1));
+                stack.extend(params.get().iter().map(|&a| (a, depth + 1)));
             }
             TypeKind::Assoc(..) => {
                 let (mut root, mut chain) = (ty, Vec::new());

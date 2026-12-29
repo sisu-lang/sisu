@@ -524,6 +524,16 @@ impl Mono {
                     *mode = DynArgMode::Owned;
                 }
             }
+        } else if let ExprKind::CallValue { args, modes, .. } = &mut expr.kind {
+            for (arg, mode) in args.iter().zip(modes.iter_mut()) {
+                if *mode == DynArgMode::MoveOnlyRead
+                    && !arg
+                        .ty
+                        .is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only)
+                {
+                    *mode = DynArgMode::Owned;
+                }
+            }
         }
         expr.each_child_mut(&mut |child| Self::finalize_dyn_expr(child, structs, enums));
     }
@@ -797,6 +807,17 @@ impl Mono {
                         stack.extend(slice);
                     }
                 }
+                TypeKind::Function(params, ret, _) => {
+                    let slice = params.get();
+                    if !slice.is_empty() {
+                        self.charge_expansion(slice.len());
+                        if self.over_limit() {
+                            return;
+                        }
+                        stack.extend(slice);
+                    }
+                    stack.push(ret);
+                }
                 TypeKind::Infer(_) => {
                     unreachable!("the checker's write_back should leave no inference variable")
                 }
@@ -1005,6 +1026,10 @@ impl Mono {
 
     /// The output's type for the concrete checked type `ty`: each class, enum and struct by its
     /// output id, with no arguments. Reaching a class's instantiation puts it on the worklist.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive TypeKind match keeps memoized monomorphization together"
+    )]
     fn output(&mut self, ty: Type) -> Type {
         #[cfg(test)]
         OUTPUT_STEPS.set(OUTPUT_STEPS.get() + 1);
@@ -1065,6 +1090,24 @@ impl Mono {
                 }
                 (
                     Type::intern(TypeKind::Any(interface, TypeArgs::intern(&mapped))),
+                    None,
+                )
+            }
+            TypeKind::Function(params, ret, modes) => {
+                let slice = params.get();
+                let mut mapped = Vec::with_capacity(slice.len());
+                for &param in slice {
+                    if self.over_limit() {
+                        return (Type::I64, None);
+                    }
+                    mapped.push(self.output(param));
+                }
+                if self.over_limit() {
+                    return (Type::I64, None);
+                }
+                let ret = self.output(ret);
+                (
+                    Type::intern(TypeKind::Function(TypeArgs::intern(&mapped), ret, modes)),
                     None,
                 )
             }
@@ -1309,6 +1352,7 @@ impl Mono {
             TypeKind::Enum(..)
             | TypeKind::Struct(..)
             | TypeKind::Any(..)
+            | TypeKind::Function(..)
             | TypeKind::Array(_)
             | TypeKind::Optional(_)
             | TypeKind::Int(_)
@@ -1988,6 +2032,22 @@ impl Mono {
                 }
                 self.exprs(operands, args);
             }
+            K::FuncRef { func, types } => {
+                let call_args = self.subst_args(*types, args);
+                if self.failed() {
+                    return;
+                }
+                *func = self.function_id(*func, call_args);
+                *types = TypeArgs::NONE;
+            }
+            K::CallValue {
+                callee,
+                args: operands,
+                ..
+            } => {
+                self.expr(callee, args);
+                self.exprs(operands, args);
+            }
             K::InterfaceCall {
                 interface,
                 iargs,
@@ -2445,6 +2505,7 @@ impl Mono {
                 TypeKind::Enum(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Any(..)
+                | TypeKind::Function(..)
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
                 | TypeKind::Int(_)
@@ -2709,6 +2770,9 @@ fn concrete(ty: Type) -> bool {
         TypeKind::Param(..) | TypeKind::Assoc(..) => false,
         TypeKind::Enum(_, args) | TypeKind::Struct(_, args) => args == TypeArgs::NONE,
         TypeKind::Any(_, args) => args.get().iter().all(|&arg| concrete(arg)),
+        TypeKind::Function(params, ret, _) => {
+            params.get().iter().all(|&arg| concrete(arg)) && concrete(ret)
+        }
         TypeKind::Array(inner) | TypeKind::Optional(inner) => concrete(inner),
         TypeKind::Int(_)
         | TypeKind::Float(_)
@@ -6464,5 +6528,18 @@ fn main() { print(main_helper()) }\n";
                 );
             }
         }
+    }
+
+    #[test]
+    fn concrete_should_check_function_params_and_return() {
+        // GIVEN function types with concrete and non-concrete parameter or return types
+        let p = Type::intern(TypeKind::Param(crate::symbol::Symbol::intern("T"), 0));
+        let good = Type::function(&[Type::I64], Type::BOOL, &[crate::ast::ParamMode::Plain]);
+        let bad_param = Type::function(&[p], Type::BOOL, &[crate::ast::ParamMode::Plain]);
+        let bad_ret = Type::function(&[Type::I64], p, &[crate::ast::ParamMode::Plain]);
+        // THEN `concrete` returns true only when every parameter and return type is concrete
+        assert!(concrete(good));
+        assert!(!concrete(bad_param));
+        assert!(!concrete(bad_ret));
     }
 }

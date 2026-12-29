@@ -996,13 +996,8 @@ struct Checker<'src> {
     uses: Vec<Use>,
     /// Each binding of a function or a method that nothing reads, in check order.
     pending: Vec<Pending>,
-    /// Each `mut self` that W0002 warns about: its method and the method's name, the span of
-    /// `self`, and what the fix removes. The calls of the method are in other bodies, so
-    /// `unused_mut_selves` reports it when every body is checked.
-    unused_mut_self: Vec<(tir::FuncId, Symbol, Span, Span)>,
-    /// The `mut self` methods that a call needs as they are: the call has a diagnostic that
-    /// exists only because the method takes `mut self`. The W0002 fix of one is unsafe.
-    needs_mut_self: FxHashSet<tir::FuncId>,
+    /// Deferred W0002 warnings and function-value usage tracked across bodies.
+    unused_mut: UnusedMut,
     /// The `mut self` names of the calls that `call_shape` did not rank: the context of such a
     /// call gives it no type, which can be E0050. The W0002 fix of a method of the name is unsafe.
     unranked_mut_self: FxHashSet<Symbol>,
@@ -1020,6 +1015,19 @@ struct Checker<'src> {
     /// By the span of an expression, how the program wrote it when the typed tree does not say
     /// so (`Lowered`): the cycle check reads it for its labels.
     spellings: FxHashMap<Span, Lowered>,
+}
+
+/// Deferred W0002 state collected while checking bodies and emitted after all bodies finish.
+#[derive(Default)]
+struct UnusedMut {
+    /// Each `mut self` that W0002 warns about: method, name, span of `self`, and fix span.
+    selves: Vec<(tir::FuncId, Symbol, Span, Span)>,
+    /// Methods whose W0002 fix would hide a call error or W0014.
+    needs_mut_self: FxHashSet<tir::FuncId>,
+    /// Functions referenced as values anywhere in the program; W0002 skips their `mut` params.
+    used_as_value: FxHashSet<tir::FuncId>,
+    /// Deferred W0002 warnings for `mut` parameters until every body has checked.
+    params: Vec<(tir::FuncId, Diagnostic)>,
 }
 
 /// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
@@ -1617,6 +1625,10 @@ pub(crate) fn check<'src>(
 /// `check`, applying `mode` to `main` presence requirements.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "runs each check pass and gathers deferred diagnostics in one place"
+)]
 pub(crate) fn check_with_mode<'src>(
     program: &'src ast::Program,
     prelude: &'src PreludeProgram,
@@ -1700,6 +1712,7 @@ pub(crate) fn check_with_mode<'src>(
     }
     // The pass above marks each method whose W0002 fix would take a W0014 away.
     diagnostics.extend(checker.unused_mut_selves());
+    diagnostics.extend(checker.unused_mut_params());
     diagnostics.sort_by_key(order);
     let interfaces = checker.lowered_interfaces();
     let (enums, structs) = (checker.lowered_enums, checker.lowered_structs);
@@ -1905,8 +1918,7 @@ impl<'src> Checker<'src> {
             extend_head: None,
             uses: Vec::new(),
             pending: Vec::new(),
-            unused_mut_self: Vec::new(),
-            needs_mut_self: FxHashSet::default(),
+            unused_mut: UnusedMut::default(),
             unranked_mut_self: FxHashSet::default(),
             instantiates: false,
             dbg_shown: Vec::new(),
@@ -3135,6 +3147,16 @@ impl Checker<'_> {
             },
             ast::TypeKind::Member { base, name } => self.member_type(ty, base, name)?,
             ast::TypeKind::Any(interface) => self.resolve_any(interface)?,
+            ast::TypeKind::Function { params, ret } => {
+                let mut param_tys = Vec::with_capacity(params.len());
+                let mut modes = Vec::with_capacity(params.len());
+                for param in params {
+                    param_tys.push(self.resolve(&param.ty)?);
+                    modes.push(param.mode);
+                }
+                let ret_ty = self.resolve(ret)?;
+                Type::function(&param_tys, ret_ty, &modes)
+            }
         };
         // Only an applied name can be an instance that grows: a plain name has no arguments.
         // Arguments on a parameter or a built-in type are E0137, and no instance has that type.

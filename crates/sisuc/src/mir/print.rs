@@ -22,6 +22,7 @@ pub(crate) fn print(mir: &Program, tir: &tir::Program) -> String {
         Printer {
             out: &mut out,
             tir,
+            functions: &mir.functions,
             function,
         }
         .function();
@@ -46,6 +47,7 @@ pub(super) fn local_name(function: &Function, id: LocalId) -> String {
 struct Printer<'a> {
     out: &'a mut String,
     tir: &'a tir::Program,
+    functions: &'a [Function],
     function: &'a Function,
 }
 
@@ -173,8 +175,15 @@ impl Printer<'_> {
             Rvalue::Borrow(place) => format!("borrow {}", self.place(place)),
             Rvalue::Unwrap(operand) => format!("unwrap {}", self.operand(operand)),
             Rvalue::Call { func, args, .. } => {
-                let name = &self.tir.functions[func.0].name;
+                let name = &self.functions[func.0].name;
                 format!("call {name}({})", self.list(args))
+            }
+            Rvalue::FuncRef { func, .. } => {
+                let name = &self.functions[func.0].name;
+                format!("func_ref {name}")
+            }
+            Rvalue::CallValue { callee, args, .. } => {
+                format!("call_value {}({})", self.operand(callee), self.list(args))
             }
             Rvalue::Struct { id, args, reuse } => {
                 let name = &self.tir.structs[id.0].name;

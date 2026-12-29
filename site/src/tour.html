@@ -51,7 +51,7 @@ A tour of the Sisu language as it works today, one small program at a time.
       <!-- source: docs/adr/0011-let-mut-marks-what-can-change.md, docs/roadmap.md ("What works today"); diagnostics are real sisu output -->
 
       <h2 id="functions">Functions and if</h2>
-      <p>A function names the type of each parameter and of its result. The last expression in a body is its value. <code>if</code> is an expression too, so it can be a function's result or the right side of a <code>let</code>.</p>
+      <p>A function names the type of each parameter and of its result. The last expression in a body is its value. <code>if</code> is an expression too, so it can be a function's result or the right side of a <code>let</code>. A parameter can be named <code>_</code> when the body ignores it, and declared functions can be passed as values of a <a href="reference/closures.html#function-types">function type</a>.</p>
       <figure class="code"><figcaption class="cap">functions.sisu</figcaption><pre data-lang="sisu">
 {{text programs/run/functions.sisu}}</pre></figure>
       <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
@@ -224,7 +224,7 @@ sisu verify: PASSED (94 ms)</pre></figure>
       <h2 id="not-yet">What is not here yet</h2>
       <p>Sisu is early, and much of an everyday language is still missing. Some of what is planned:</p>
       <ul>
-        <li>Closures and function types <span class="soon">next</span></li>
+        <li>Closures <span class="soon">next</span></li>
         <li>Iterator methods, such as <code>map</code> and <code>filter</code> <span class="soon">planned</span></li>
         <li>Named arguments and default arguments <span class="soon">planned</span></li>
         <li>Modules <span class="soon">planned</span></li>

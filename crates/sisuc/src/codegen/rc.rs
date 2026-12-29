@@ -461,15 +461,11 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// `@sisu_rc.eq.<T>(a, b)` for a class, an enum or a struct `ty` whose `Eq` is written: a call
-    /// of its `eq`, with each part passed as the method's final `borrowed` flags say. A parameter
-    /// that is not borrowed is owned by the callee, which releases it, so the helper retains the
-    /// part first. A class tests for `null` first, as the generated helper does; there is no look
-    /// at the same pointer, since a written `eq` need not be reflexive.
+    /// through the MIR borrowing adapter when a parameter is owned by `eq`.
     fn define_written_eq(&self, function: FunctionValue<'ctx>, ty: Type) {
         let method = self
             .written_eq(ty)
             .expect("a type with a written `eq` should have a record");
-        let borrowed = &self.mir.functions[method.0].borrowed;
         let parameter = |n| {
             function
                 .get_nth_param(n)
@@ -479,19 +475,16 @@ impl<'ctx> Codegen<'ctx, '_> {
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
         let (a, b) = (parameter(0), parameter(1));
-        let result = self.call_written_eq(method, ty, [a, b], borrowed);
+        let result = self.call_written_eq(method, ty, [a, b]);
         self.builder.build_return(Some(&result)).expect(POSITIONED);
     }
 
-    /// A call of the written `eq` `method` on the values of type `ty` at `places`: a class is the
-    /// pointer itself, and an enum or a struct is read by address. A part is retained first when
-    /// the method owns its parameter.
+    /// Calls the borrowing adapter for written `eq` `method` on the values at `places`.
     pub(super) fn call_written_eq(
         &self,
         method: FuncId,
         ty: Type,
         places: [PointerValue<'ctx>; 2],
-        borrowed: &[bool],
     ) -> IntValue<'ctx> {
         let values = places.map(|place| {
             if let TypeKind::Enum(..) | TypeKind::Struct(..) = ty.kind() {
@@ -500,13 +493,9 @@ impl<'ctx> Codegen<'ctx, '_> {
                 place.into()
             }
         });
-        for (value, &keeps) in values.iter().zip(borrowed) {
-            if !keeps {
-                self.retain(*value, ty);
-            }
-        }
         let args = values.map(|value| (value, ty));
-        self.call_written(method, &args)
+        let target = self.mir.eq_adapter(method);
+        self.call_written(target, &args)
             .expect("a written `eq` should return a `bool`")
             .into_int_value()
     }
@@ -963,6 +952,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             TypeKind::Any(..) if kind == Helper::Retain => self.retain_any(value),
             TypeKind::Any(..) => self.release_any(value),
+            TypeKind::Function(..) if kind == Helper::Retain => self.retain_fn(value),
+            TypeKind::Function(..) => self.release_fn(value),
             TypeKind::Optional(payload) => {
                 let function = self.current_function();
                 let some = self.context.append_basic_block(function, "some");

@@ -45,6 +45,3 @@ receiver comes:
   to its count first, as a caller does with a borrowed local today.
 - A `mut self` method on a record (ADR 0011) borrows its receiver the same
   way.
-- When closures arrive (milestone 9), a closure that captures a `let mut`
-  local can change it during a call, so a receiver held in such a local must
-  be counted like a `mut` field.

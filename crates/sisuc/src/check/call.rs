@@ -89,6 +89,36 @@ impl Checker<'_> {
                 self.deprecated_use(callee.span, super::attribute::DeprecatedDecl::Struct(id));
                 self.construct_class(span, FieldOwner::Struct(id), site, args, None)
             }
+            Resolved::Local { local, ty, .. } => {
+                if let Some(ty) = ty {
+                    let resolved = self.resolved(ty);
+                    if let TypeKind::Function(params, ret, modes) = resolved.kind() {
+                        if let Some(b) = self.lookup(callee.name) {
+                            b.read = true;
+                        }
+                        let callee_expr =
+                            tir::Expr::new(tir::ExprKind::Local(local), resolved, callee.span);
+                        let name = callee.name.to_string();
+                        return self.call_value(
+                            span,
+                            callee_expr,
+                            &name,
+                            (params, ret, modes),
+                            site,
+                            args,
+                        );
+                    }
+                    if self.table.is_open_var(resolved)
+                        && self.table.default_open(resolved).holds_infer()
+                    {
+                        let reported = self.report_open_use(callee.span, resolved);
+                        self.labels(args);
+                        self.stray(args);
+                        return Err(Poisoned::untyped(reported));
+                    }
+                }
+                self.unknown_call(site, args, answer)
+            }
             Resolved::Item(ItemId::Function(func)) => {
                 self.deprecated_use(callee.span, super::attribute::DeprecatedDecl::Func(func));
                 self.invoke(span, func, None, site, args, MutParts::default())
@@ -1110,21 +1140,23 @@ impl Checker<'_> {
                 // method or a single unambiguous generic conformance answers directly.
                 let has_open_method =
                     matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
-                        && (self.own_method(ty, method.name).is_some() || {
-                            self.conforming_methods(ty, method.name);
-                            let open_count = self.candidates.len();
-                            if open_count == 1 && self.failed_block.is_none() {
-                                let closed = self.table.default_open(ty);
-                                if closed != ty && !closed.holds_infer() {
-                                    self.conforming_methods(closed, method.name);
-                                    self.candidates.len() == 1 && self.failed_block.is_none()
+                        && (self.own_method(ty, method.name).is_some()
+                            || self.function_field(ty, method.name).is_some()
+                            || {
+                                self.conforming_methods(ty, method.name);
+                                let open_count = self.candidates.len();
+                                if open_count == 1 && self.failed_block.is_none() {
+                                    let closed = self.table.default_open(ty);
+                                    if closed != ty && !closed.holds_infer() {
+                                        self.conforming_methods(closed, method.name);
+                                        self.candidates.len() == 1 && self.failed_block.is_none()
+                                    } else {
+                                        true
+                                    }
                                 } else {
-                                    true
+                                    false
                                 }
-                            } else {
-                                false
-                            }
-                        });
+                            });
                 if !has_open_method {
                     let closed = self.table.default_open(ty);
                     if closed.holds_infer() {
@@ -1143,7 +1175,8 @@ impl Checker<'_> {
                 }
             }
             let ty = type_of(&receiver);
-            let found = self.find_method(&receiver, site, (span, args.is_empty()));
+            let found =
+                self.find_method(&receiver, receiver_expr.span, site, (span, args.is_empty()));
             if let Some((orig, closed)) = defaulted {
                 if found.is_ok() {
                     let _ = self.unify_use(orig, closed, span);
@@ -1170,6 +1203,43 @@ impl Checker<'_> {
             return match found {
                 Ok(Found::Func(func)) => {
                     self.invoke(span, func, Some(receiver), site, args, MutParts::default())
+                }
+                Ok(Found::FuncField {
+                    owner,
+                    index,
+                    field_ty,
+                    params,
+                    ret,
+                    modes,
+                }) => {
+                    self.record(owner.used(index), span);
+                    let base_ty = ty.expect("a function field lookup should have a receiver type");
+                    let callee_name = format!("{}.{}", self.type_name(base_ty), method.name);
+                    match receiver {
+                        Ok(base) => {
+                            let callee_expr = tir::Expr::new(
+                                tir::ExprKind::StructField {
+                                    base: Box::new(base),
+                                    index,
+                                },
+                                field_ty,
+                                receiver_expr.span.to(method.span),
+                            );
+                            self.call_value(
+                                span,
+                                callee_expr,
+                                &callee_name,
+                                (params, ret, modes),
+                                site,
+                                args,
+                            )
+                        }
+                        Err(failed) => {
+                            self.labels(args);
+                            self.stray(args);
+                            Err(Poisoned::new(Some(ret), failed.reported()))
+                        }
+                    }
                 }
                 Ok(Found::GeneratedDisplay { listed }) => {
                     self.generated_display(span, receiver, site, args, listed)
@@ -1331,7 +1401,7 @@ impl Checker<'_> {
         if let Some(func) = func
             && self.diagnostics.errors() != errors
         {
-            self.needs_mut_self.insert(func);
+            self.unused_mut.needs_mut_self.insert(func);
         }
         let read = match receiver {
             Ok(read) if reported.is_none() => read,
@@ -1601,6 +1671,118 @@ impl Checker<'_> {
 
     /// A call of `func`, which `site` writes. `receiver` is a method's `self`; `args` match the
     /// other parameters.
+    /// Calls a function value `callee` of type `(params) -> ret` with `modes`.
+    fn call_value(
+        &mut self,
+        span: Span,
+        callee: tir::Expr,
+        callee_name: &str,
+        (params, ret, modes): (TypeArgs, Type, crate::types::ModeList),
+        site: Site<'_>,
+        args: &[ast::Arg],
+    ) -> Checked {
+        self.instantiates = true;
+        let labeled = self.labels(args);
+        let param_list = params.get();
+        let mode_list = modes.get();
+        Checker::stamp_mut_params(args, mode_list, &mut self.body.memos.mut_values);
+        let (muts, _) = site_of(mode_list, &[], args);
+        let mut_site = MutSite {
+            callee: callee_name,
+            muts: &muts,
+            names: &[],
+        };
+        let mut parts = MutParts::default();
+        if param_list.len() != args.len() {
+            return self.wrong_count(
+                span,
+                callee_name.to_string(),
+                param_list.len(),
+                args,
+                Some(ret),
+            );
+        }
+        let params_opt: Vec<Option<Type>> = param_list.iter().copied().map(Some).collect();
+        let checked: Vec<Checked> = args
+            .iter()
+            .zip(param_list)
+            .enumerate()
+            .map(|(i, (arg, &param))| {
+                if muts.get(i) == Some(&true)
+                    && let Some(checked) =
+                        self.mut_argument(arg, i, Some(param), (&mut_site, &mut parts))
+                {
+                    return checked;
+                }
+                let origin = Origin::None;
+                mark(self.operand(&arg.value, Expectation::Required(param, origin)))
+            })
+            .collect();
+        let result = (site.expected.ty(), Some(ret));
+        self.marks(
+            args,
+            &mut parts,
+            &mut_site,
+            (&params_opt, Some(TypeArgs::NONE)),
+            result,
+        );
+        let parts = self.mut_overlaps(parts);
+        let failed = labeled.is_some() || checked.iter().any(mismatched);
+        let parted = (labeled.is_some() && args.iter().any(|a| a.mut_keyword.is_some()))
+            || checked.iter().any(Result::is_err);
+        let dyn_modes: Vec<tir::DynArgMode> = mode_list
+            .iter()
+            .map(|m| match m {
+                ast::ParamMode::Plain => tir::DynArgMode::MoveOnlyRead,
+                ast::ParamMode::Mut => tir::DynArgMode::Mut,
+                ast::ParamMode::Move => tir::DynArgMode::Owned,
+            })
+            .collect();
+        match checked.into_iter().collect::<Result<Vec<_>, Poisoned>>() {
+            Ok(args) if !failed && parts.is_empty() => {
+                let mut operands = Vec::with_capacity(args.len() + 1);
+                operands.push(callee);
+                operands.extend(args);
+                Ok(self.spilled(span, ret, operands, |mut operands| {
+                    let callee = operands.remove(0);
+                    tir::ExprKind::CallValue {
+                        callee: Box::new(callee),
+                        args: operands,
+                        modes: dyn_modes,
+                    }
+                }))
+            }
+            Ok(args) if !failed => {
+                let call = tir::Expr::new(
+                    tir::ExprKind::CallValue {
+                        callee: Box::new(callee),
+                        args,
+                        modes: dyn_modes,
+                    },
+                    ret,
+                    span,
+                );
+                Ok(self.mut_call(call, parts))
+            }
+            Err(failed) => {
+                let reported = labeled.unwrap_or_else(|| failed.reported());
+                Err(if parted {
+                    Poisoned::untyped(reported)
+                } else {
+                    Poisoned::typed(ret, reported)
+                })
+            }
+            Ok(_) => {
+                let reported = labeled.unwrap_or_else(|| self.proof(span)); // proof: held misfit
+                Err(if parted {
+                    Poisoned::untyped(reported)
+                } else {
+                    Poisoned::typed(ret, reported)
+                })
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "the steps share the call's signature, receiver and `mut` parts; a split passes each one"

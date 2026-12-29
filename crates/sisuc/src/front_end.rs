@@ -3473,7 +3473,10 @@ fn main() {
             (
                 "intact fn read",
                 "fn f(x: i64) {}\nfn main() { let p = f }\n",
-                &[(AsValue, (2, 21))],
+                &[
+                    (Code::UnusedVariable, (1, 6)),
+                    (Code::UnusedVariable, (2, 17)),
+                ],
             ),
             (
                 "intact struct assigned",

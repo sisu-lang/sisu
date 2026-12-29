@@ -939,6 +939,14 @@ fn build_and_run_tests<W: Write>(
                 .collect(),
         );
     }
+    let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Test) {
+        Ok(p) => p,
+        Err(found) => {
+            let merged = front_end::merge_mono_errors(diagnostics, found);
+            reporter.diagnostics(name, text, &merged);
+            return None;
+        }
+    };
     let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
         |runtime| {
             check_temp_dir()?;
@@ -950,21 +958,11 @@ fn build_and_run_tests<W: Write>(
         Err(message) => {
             reporter.diagnostics(name, text, &diagnostics);
             reporter.tool_error(&message);
-            release(program);
+            release(mono_program);
             return None;
         }
     };
-    let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Test) {
-        Ok(p) => {
-            reporter.diagnostics(name, text, &diagnostics);
-            p
-        }
-        Err(found) => {
-            let merged = front_end::merge_mono_errors(diagnostics, found);
-            reporter.diagnostics(name, text, &merged);
-            return None;
-        }
-    };
+    reporter.diagnostics(name, text, &diagnostics);
     let dir = match run::private_dir(&std::env::temp_dir(), fresh_names("")) {
         Ok(dir) => test_runner::TempDirGuard(dir),
         Err(message) => {
@@ -1576,28 +1574,8 @@ fn run_verify_with<W: Write>(
     };
 
     let cov_map = coverage::number_program(&mut program);
-    let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
-        |runtime| {
-            check_temp_dir()?;
-            link::probe_linker(args.backend.linker.as_deref())?;
-            Ok(runtime)
-        },
-    ) {
-        Ok(runtime) => runtime,
-        Err(message) => {
-            reporter.diagnostics(&name, &text, &diagnostics);
-            reporter.tool_error(&message);
-            release(program);
-            let outcome = build_failure_outcome();
-            return finish_verify(reporter, args, json_mode, start, &outcome);
-        }
-    };
-
     let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Verify) {
-        Ok(p) => {
-            reporter.diagnostics(&name, &text, &diagnostics);
-            p
-        }
+        Ok(p) => p,
         Err(found) => {
             let merged = front_end::merge_mono_errors(diagnostics, found);
             let (err_cnt, warn_cnt, todo_cnt) = count_diagnostics(&merged);
@@ -1610,6 +1588,23 @@ fn run_verify_with<W: Write>(
             return finish_verify(reporter, args, json_mode, start, &outcome);
         }
     };
+    let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
+        |runtime| {
+            check_temp_dir()?;
+            link::probe_linker(args.backend.linker.as_deref())?;
+            Ok(runtime)
+        },
+    ) {
+        Ok(runtime) => runtime,
+        Err(message) => {
+            reporter.diagnostics(&name, &text, &diagnostics);
+            reporter.tool_error(&message);
+            release(mono_program);
+            let outcome = build_failure_outcome();
+            return finish_verify(reporter, args, json_mode, start, &outcome);
+        }
+    };
+    reporter.diagnostics(&name, &text, &diagnostics);
 
     let dir = match run::private_dir(&std::env::temp_dir(), fresh_names("")) {
         Ok(dir) => test_runner::TempDirGuard(dir),

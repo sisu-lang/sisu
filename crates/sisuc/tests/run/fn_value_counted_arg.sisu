@@ -1,0 +1,36 @@
+// GIVEN a non-generic program with a counted copyable `string` and plain `(string) -> i64`
+// function values whose targets borrow or own the argument
+// WHEN `main` calls both function values through a `@noinline` helper and then prints the string
+// THEN it prints the lengths and string cleanly with no double-free, and `-O2` keeps both indirect calls
+// o2-calls: main call_both 1
+// o2-indirect-calls: call_one 1
+
+fn borrow_len(s: string) -> i64 {
+    s.len()
+}
+
+fn own_len(s: string) -> i64 {
+    let kept = s
+    kept.len()
+}
+
+@noinline
+fn call_one(cb: (string) -> i64, s: string) -> i64 {
+    cb(s)
+}
+
+@noinline
+fn call_both(borrowed_fn: (string) -> i64, owned_fn: (string) -> i64, s: string) {
+    print(call_one(borrowed_fn, s)) // 2
+    print(call_one(owned_fn, s)) // 2
+    print(s) // xy
+}
+
+fn main() {
+    let seed = read_line() ?? "x"
+    let a = seed + "y"
+    let real = seed.len() > 0
+    let borrowed_fn: (string) -> i64 = if real { borrow_len } else { own_len }
+    let owned_fn: (string) -> i64 = if real { own_len } else { borrow_len }
+    call_both(borrowed_fn, owned_fn, a)
+}

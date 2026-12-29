@@ -1,0 +1,40 @@
+error[E0034]: function `p` is defined twice
+ --> E0052-hides-fn.sisu:9:4
+  |
+8 | fn p() {}
+  |    - first defined here
+9 | fn p() {}
+  |    ^
+
+error[E0052]: `f` is an `i64`, not a function
+  --> E0052-hides-fn.sisu:13:13
+   |
+13 |     let _ = f(1)
+   |             ^
+   |
+  ::: E0052-hides-fn.sisu:4:4
+   |
+ 4 | fn f(x: i64) -> i64 {
+   |    - this function is hidden by the local
+   |
+   = help: rename the local
+
+error[E0052]: `print` is an `i64`, not a function
+  --> E0052-hides-fn.sisu:15:5
+   |
+15 |     print(1)
+   |     ^^^^^
+   |
+   = note: a prelude function named `print` exists
+   = help: rename the local
+
+error[E0052]: `p` is an `i64`, not a function
+  --> E0052-hides-fn.sisu:17:5
+   |
+17 |     p()
+   |     ^
+   |
+   = help: rename the local
+
+sisu: 4 errors
+sisu: for more on a code, run `sisu explain <code>`: E0034, E0052

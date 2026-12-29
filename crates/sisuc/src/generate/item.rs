@@ -1863,6 +1863,7 @@ impl Gen<'_> {
         self.any_mut_self(&mut calls);
         self.safe_chain_values(&mut calls);
         self.move_only_values(&mut calls);
+        self.function_values(&mut calls);
         self.any_values(&mut calls);
         self.gap_forms(&mut calls);
         calls.extend(self.associated_cycle());
@@ -2525,6 +2526,234 @@ impl Gen<'_> {
             if is_uam_site {
                 calls.move_mistake = Some((calls.lines.len(), col..col + "mv_b".len()));
             }
+            match printed {
+                Some(value) => {
+                    let n = take(&mut calls.marks);
+                    calls.push(format!("print(\"@d{n} {line}\")"));
+                    calls.expected.push(format!("@d{n} {value}"));
+                }
+                None => calls.push(line),
+            }
+        }
+    }
+
+    /// Declares named functions, a generic identity, optional/enum/array/struct storage, and
+    /// `@noinline` helpers across plain, `mut`, and `move` modes.
+    /// Exercises `ast::TypeKind::Function`, `types::TypeKind::Function`, `tir::ExprKind::FuncRef`,
+    /// and `tir::ExprKind::CallValue`. Draws no byte.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each statement of the function-value shape list stays in one place"
+    )]
+    fn function_values(&mut self, calls: &mut Calls) {
+        self.w.text(
+            r"struct FnFile: NoCopy {
+    fd: i64
+    tag: string
+}
+struct FnButton {
+    on_click: (() -> i64)?
+}
+struct FnTarget {
+    on_click: () -> i64
+}
+enum FnCmd {
+    Run(() -> i64)
+    Quit
+}
+struct FnHolder {
+    base: i64
+    cb: (mut FnHolder) -> i64
+}
+fn fv_set_first(mut xs: [i64]) {
+    if xs.len() > 0 {
+        xs[0] = 9
+    }
+}
+fn fv_id<T>(x: T) -> T {
+    x
+}
+fn fv_inc(x: i64) -> i64 {
+    x + 1
+}
+fn fv_dbl(x: i64) -> i64 {
+    x * 2
+}
+fn fv_ping() -> i64 {
+    7
+}
+fn fv_replace_self(mut h: FnHolder) -> i64 {
+    h.cb = fv_alt_cb
+    h.base + 1
+}
+fn fv_alt_cb(mut h: FnHolder) -> i64 {
+    h.base + 100
+}
+fn fv_pick(flag: bool) -> (i64) -> i64 {
+    if flag {
+        return fv_inc
+    }
+    fv_dbl
+}
+fn fv_read(f: FnFile) -> i64 {
+    f.fd + f.tag.len()
+}
+fn fv_alt_read(f: FnFile) -> i64 {
+    f.fd
+}
+fn fv_bump(mut f: FnFile) -> i64 {
+    f.fd += 10
+    f.fd
+}
+fn fv_alt_bump(mut f: FnFile) -> i64 {
+    f.fd
+}
+fn fv_close(move f: FnFile) -> i64 {
+    f.fd + f.tag.len()
+}
+fn fv_alt_close(move f: FnFile) -> i64 {
+    f.fd
+}
+fn fv_take_i(move n: i64) -> i64 {
+    n * 3
+}
+fn fv_alt_take_i(move n: i64) -> i64 {
+    n
+}
+fn fv_borrow_len(s: string) -> i64 {
+    s.len()
+}
+fn fv_own_len(s: string) -> i64 {
+    let kept = s
+    kept.len()
+}
+@noinline
+fn fv_call_read(cb: (FnFile) -> i64, f: FnFile) -> i64 {
+    cb(f)
+}
+@noinline
+fn fv_call_bump(cb: (mut FnFile) -> i64, mut f: FnFile) -> i64 {
+    cb(mut f)
+}
+@noinline
+fn fv_call_close(cb: (move FnFile) -> i64, move f: FnFile) -> i64 {
+    cb(move f)
+}
+@noinline
+fn fv_call_take_i(cb: (move i64) -> i64, n: i64) -> i64 {
+    cb(n)
+}
+@noinline
+fn fv_call_str(cb: (string) -> i64, s: string) -> i64 {
+    cb(s)
+}",
+        );
+        self.w.line();
+        for (line, printed) in [
+            ("let fv_real = [1].len() == 1", None),
+            ("let fv_tag = if fv_real { \"c\" } else { \"d\" }", None),
+            ("let mut fv_xs = [1, 2]", None),
+            ("let fv_setter: (mut [i64]) -> unit = fv_set_first", None),
+            ("fv_setter(mut fv_xs)", None),
+            ("{fv_xs} {fv_setter}", Some("[9, 2] <(mut [i64]) -> unit>")),
+            ("let fv_gi: (i64) -> i64 = fv_id", None),
+            ("{fv_gi(41)} {fv_gi}", Some("41 <(i64) -> i64>")),
+            ("let fv_ops: [(i64) -> i64] = [fv_inc, fv_dbl]", None),
+            ("let fv_f0 = fv_ops[0]", None),
+            ("let fv_f1 = fv_ops[1]", None),
+            ("{fv_f0(10)} {fv_f1(10)}", Some("11 20")),
+            ("let fv_btn = FnButton(on_click: fv_ping)", None),
+            ("let fv_none_btn = FnButton(on_click: None)", None),
+            ("let fv_opt_on: (() -> i64)? = fv_btn.on_click", None),
+            ("let fv_opt_off: (() -> i64)? = fv_none_btn.on_click", None),
+            (
+                "let fv_opt_hit = if let fv_click = fv_btn.on_click { fv_click() } else { 0 }",
+                None,
+            ),
+            (
+                "{fv_opt_on == None} {fv_opt_on != None} {fv_opt_off == None} {fv_opt_hit}",
+                Some("false true true 7"),
+            ),
+            (
+                "let fv_target: FnTarget? = FnTarget(on_click: fv_ping)",
+                None,
+            ),
+            ("let fv_empty_target: FnTarget? = None", None),
+            ("let fv_chain_hit = fv_target?.on_click() ?? 0", None),
+            ("let fv_chain_miss = fv_empty_target?.on_click() ?? 0", None),
+            ("let fv_cmd = FnCmd.Run(fv_ping)", None),
+            (
+                "let fv_cmd_val = if let FnCmd.Run(fv_run) = fv_cmd { fv_run() } else { 0 }",
+                None,
+            ),
+            ("let _ = FnCmd.Quit", None),
+            ("{fv_chain_hit} {fv_chain_miss} {fv_cmd_val}", Some("7 0 7")),
+            ("let mut fv_cur = fv_pick(fv_real)", None),
+            (
+                "let fv_cur_a = fv_cur({\n        fv_cur = fv_dbl\n        5\n    })",
+                None,
+            ),
+            ("let fv_cur_b = fv_cur(5)", None),
+            ("{fv_cur_a} {fv_cur_b}", Some("6 10")),
+            (
+                "let mut fv_h = FnHolder(base: 7, cb: fv_replace_self)",
+                None,
+            ),
+            ("let fv_h1 = fv_h.cb(mut fv_h)", None),
+            ("let fv_h2 = fv_h.cb(mut fv_h)", None),
+            ("{fv_h1} {fv_h2}", Some("8 107")),
+            ("let mut fv_f = FnFile(fd: 5, tag: \"ab\" + fv_tag)", None),
+            (
+                "let fv_read_cb: (FnFile) -> i64 = if fv_real { fv_read } else { fv_alt_read }",
+                None,
+            ),
+            (
+                "let fv_read_sum = fv_call_read(fv_read_cb, fv_f) + fv_call_read(fv_read_cb, fv_f)",
+                None,
+            ),
+            (
+                "let fv_bump_cb: (mut FnFile) -> i64 = if fv_real { fv_bump } else { fv_alt_bump }",
+                None,
+            ),
+            ("let fv_bump_res = fv_call_bump(fv_bump_cb, mut fv_f)", None),
+            ("let fv_fd_after = fv_f.fd", None),
+            (
+                "let fv_close_cb: (move FnFile) -> i64 = if fv_real { fv_close } else { fv_alt_close }",
+                None,
+            ),
+            (
+                "let fv_close_a = fv_call_close(fv_close_cb, move fv_f)",
+                None,
+            ),
+            (
+                "let fv_close_b = fv_call_close(fv_close_cb, FnFile(fd: 3, tag: \"x\" + fv_tag))",
+                None,
+            ),
+            (
+                "{fv_read_sum} {fv_bump_res} {fv_fd_after} {fv_close_a} {fv_close_b}",
+                Some("16 15 15 18 5"),
+            ),
+            (
+                "let fv_take_cb: (move i64) -> i64 = if fv_real { fv_take_i } else { fv_alt_take_i }",
+                None,
+            ),
+            ("let fv_n = 10", None),
+            ("let fv_ti_a = fv_call_take_i(fv_take_cb, fv_n)", None),
+            ("let fv_ti_b = fv_call_take_i(fv_take_cb, move fv_n)", None),
+            ("{fv_ti_a} {fv_ti_b}", Some("30 30")),
+            ("let fv_str = fv_tag + \"y\"", None),
+            (
+                "let fv_borrow_cb: (string) -> i64 = if fv_real { fv_borrow_len } else { fv_own_len }",
+                None,
+            ),
+            (
+                "let fv_own_cb: (string) -> i64 = if fv_real { fv_own_len } else { fv_borrow_len }",
+                None,
+            ),
+            ("let fv_str_a = fv_call_str(fv_borrow_cb, fv_str)", None),
+            ("let fv_str_b = fv_call_str(fv_own_cb, fv_str)", None),
+            ("{fv_str_a} {fv_str_b} {fv_str}", Some("2 2 cy")),
+        ] {
             match printed {
                 Some(value) => {
                     let n = take(&mut calls.marks);

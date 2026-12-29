@@ -1,0 +1,12 @@
+// GIVEN a function value `f` with a `mut i64` parameter
+// WHEN `f(mut s)` passes a `mut string` place
+// THEN it reports E0170 in positional form at `s` with no declaration span
+fn bump(mut x: i64) {
+    x += 1
+}
+
+fn main() {
+    let mut s = "hi"
+    let f: (mut i64) -> unit = bump
+    f(mut s)
+}

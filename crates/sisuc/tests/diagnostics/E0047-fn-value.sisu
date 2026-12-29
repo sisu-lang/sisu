@@ -1,0 +1,12 @@
+// GIVEN two function values `f` and `g`
+// WHEN comparing `f == g`
+// THEN it reports E0047 saying functions cannot be compared
+fn id(x: i64) -> i64 {
+    x
+}
+
+fn main() {
+    let f: (i64) -> i64 = id
+    let g: (i64) -> i64 = id
+    print(f == g)
+}

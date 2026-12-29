@@ -458,7 +458,8 @@ fn type_shape(ty: Type) -> TypeShape {
         | TypeKind::Infer(_)
         | TypeKind::Param(..)
         | TypeKind::Assoc(..)
-        | TypeKind::Any(..) => TypeShape::Leaf,
+        | TypeKind::Any(..)
+        | TypeKind::Function(..) => TypeShape::Leaf,
     }
 }
 
@@ -1186,6 +1187,14 @@ impl Normalizer<'_> {
                 TypeKind::Any(id, args) => self
                     .all(args)?
                     .map(|args| Type::intern(TypeKind::Any(id, args))),
+                TypeKind::Function(params, ret, modes) => {
+                    match (self.all(params)?, self.walk(ret)?) {
+                        (Some(params), Some(ret)) => {
+                            Some(Type::intern(TypeKind::Function(params, ret, modes)))
+                        }
+                        _ => None,
+                    }
+                }
                 TypeKind::Assoc(base, interface, args, k) => {
                     match (self.assoc(base, interface, args, k)?, self.failed) {
                         (Some(done), _) => Some(done),
@@ -1408,6 +1417,14 @@ fn matches_budgeted(
         (TypeKind::Any(a, p), TypeKind::Any(b, t)) if a == b => {
             matches_all_budgeted(p, t, slots, budget)
         }
+        (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm))
+            if am == bm && ap.get().len() == bp.get().len() =>
+        {
+            if matches_all_budgeted(ap, bp, slots, budget)?.is_none() {
+                return Ok(None);
+            }
+            matches_budgeted(ar, br, slots, budget)
+        }
         (
             TypeKind::Int(_)
             | TypeKind::Float(_)
@@ -1419,6 +1436,7 @@ fn matches_budgeted(
             | TypeKind::Infer(_)
             | TypeKind::Array(_)
             | TypeKind::Optional(_)
+            | TypeKind::Function(..)
             | TypeKind::Enum(..)
             | TypeKind::Struct(..)
             | TypeKind::Assoc(..)
@@ -1612,6 +1630,11 @@ impl Unifier {
                     Type::intern(TypeKind::Enum(id, self.resolve_all(args)?))
                 }
                 TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.resolve_all(args)?)),
+                TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+                    self.resolve_all(params)?,
+                    self.resolve(ret)?,
+                    modes,
+                )),
                 // An associated type is opaque here, as it is to `unify`.
                 TypeKind::Int(_)
                 | TypeKind::Float(_)
@@ -1673,6 +1696,11 @@ impl Unifier {
                 };
                 self.join(left, right) || self.unify_all(l, r)
             }
+            (TypeKind::Function(lp, lr, lm), TypeKind::Function(rp, rr, rm)) => {
+                lm == rm
+                    && lp.get().len() == rp.get().len()
+                    && (self.join(left, right) || (self.unify_all(lp, rp) && self.unify(lr, rr)))
+            }
             (
                 TypeKind::Int(_)
                 | TypeKind::Float(_)
@@ -1687,7 +1715,8 @@ impl Unifier {
                 | TypeKind::Enum(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Assoc(..)
-                | TypeKind::Any(..),
+                | TypeKind::Any(..)
+                | TypeKind::Function(..),
                 _,
             ) => false,
         })
@@ -3713,5 +3742,53 @@ mod tests {
             );
             assert_eq!(rem, 0);
         }
+    }
+
+    #[test]
+    fn function_types_should_normalize_match_resolve_and_unify() {
+        // GIVEN function types containing associated types and type parameters
+        let iface = InterfaceId(0);
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let box_item = assoc(boxed(Type::I64));
+        let fn_with_assoc = Type::function(&[box_item], Type::I64, &[crate::ast::ParamMode::Plain]);
+        let fn_ret_assoc = Type::function(&[Type::I64], box_item, &[crate::ast::ParamMode::Plain]);
+        let all = Conformances::default();
+        let mut stuck = Vec::new();
+        // WHEN normalized with an exhausted budget, matched, resolved, and unified
+        let mut rem = 1;
+        assert_eq!(
+            normalize_failing_budgeted(&all, fn_with_assoc, None, &mut stuck, &mut Some(&mut rem)),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(
+            normalize_failing_budgeted(&all, fn_ret_assoc, None, &mut stuck, &mut Some(&mut rem)),
+            Err(BudgetExhausted),
+        );
+        let p0 = param(0);
+        let pat = Type::function(&[p0], p0, &[crate::ast::ParamMode::Plain]);
+        let val = Type::function(&[Type::I64], Type::I64, &[crate::ast::ParamMode::Plain]);
+        let bad = Type::function(&[Type::I64], Type::BOOL, &[crate::ast::ParamMode::Plain]);
+        let mut slots = [None; 1];
+        let mut budget = 16;
+        assert!(
+            matches_budgeted(pat, val, &mut slots, &mut Some(&mut budget))
+                .unwrap()
+                .is_some()
+        );
+        let mut slots2 = [None; 1];
+        assert!(
+            matches_budgeted(pat, bad, &mut slots2, &mut Some(&mut budget))
+                .unwrap()
+                .is_none()
+        );
+        let mut u = Unifier::new(1);
+        assert!(u.unify(pat, val));
+        let resolved = u.resolve(pat);
+        assert_eq!(resolved, Some(val));
+        let mut u2 = Unifier::new(1);
+        assert!(!u2.unify(pat, bad));
+        let mut u3 = Unifier::new(0);
+        let fn_mut = Type::function(&[Type::I64], Type::I64, &[crate::ast::ParamMode::Mut]);
+        assert!(!u3.unify(val, fn_mut));
     }
 }

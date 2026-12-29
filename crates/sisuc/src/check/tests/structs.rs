@@ -1161,6 +1161,11 @@ fn struct_cycle_should_need_a_way_out() {
             "enum W<T> {\n    A(x: T)\n}\nstruct S { w: W<S> }\nfn main() {}".to_string(),
             vec![(NeverConstructed, (4, 8))],
         ),
+        (
+            "a function type ends it",
+            "struct Node { next: () -> Node }\nfn main() {}".to_string(),
+            vec![],
+        ),
     ];
     error_rows(&rows);
 }

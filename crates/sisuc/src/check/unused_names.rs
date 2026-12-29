@@ -555,7 +555,7 @@ impl Checker<'_> {
         for p in pending {
             let live = reached.live[p.func.0];
             if live {
-                self.needs_mut_self.extend(&p.needs);
+                self.unused_mut.needs_mut_self.extend(&p.needs);
             }
             found.extend(p.judged(live, self.source));
         }

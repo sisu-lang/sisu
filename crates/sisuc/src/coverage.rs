@@ -638,7 +638,9 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
         | tir::ExprKind::None
         | tir::ExprKind::Unit
         | tir::ExprKind::Local(_)
+        | tir::ExprKind::FuncRef { func: _, types: _ }
         | tir::ExprKind::Call { .. }
+        | tir::ExprKind::CallValue { .. }
         | tir::ExprKind::InterfaceCall { .. }
         | tir::ExprKind::Variant { .. }
         | tir::ExprKind::Struct { .. }
@@ -701,12 +703,23 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
         | tir::ExprKind::Unit
         | tir::ExprKind::ReadLine
         | tir::ExprKind::Local(_)
+        | tir::ExprKind::FuncRef { func: _, types: _ }
         | tir::ExprKind::Continue { depth: _ }
         | tir::ExprKind::Break {
             depth: _,
             value: None,
         }
         | tir::ExprKind::Return(None) => {}
+        tir::ExprKind::CallValue {
+            callee,
+            args,
+            modes: _,
+        } => {
+            walk_expr(map, callee);
+            for arg in args {
+                walk_expr(map, arg);
+            }
+        }
         tir::ExprKind::Call {
             func: _,
             types: _,
@@ -2449,5 +2462,57 @@ fn set_str(mut a: [Box?]) {
         assert_eq!(eval(0, 3, 0.0).pct.to_bits(), 0.0_f64.to_bits());
         assert!(eval(1, 3, 33.3).passed);
         assert!(eval(2, 3, 66.6).passed);
+    }
+
+    #[test]
+    fn walk_expr_should_instrument_call_value_callee_and_args() {
+        // GIVEN a `CallValue` whose callee and argument contain `if` expressions
+        let if_expr = || {
+            tir::Expr::new(
+                tir::ExprKind::If {
+                    cond: Box::new(tir::Expr::new(
+                        tir::ExprKind::Bool(true),
+                        crate::types::Type::BOOL,
+                        Span::new(0, 0),
+                    )),
+                    then_block: tir::Block {
+                        stmts: Vec::new(),
+                        value: None,
+                        ty: crate::types::Type::UNIT,
+                    },
+                    else_block: Some(Box::new(tir::Block {
+                        stmts: Vec::new(),
+                        value: None,
+                        ty: crate::types::Type::UNIT,
+                    })),
+                    cover: Some(Box::new(tir::BranchCover {
+                        origin: tir::CoverOrigin::If,
+                        then_span: Span::new(0, 0),
+                        then_body: None,
+                        else_span: Span::new(0, 0),
+                        else_body: None,
+                        header_span: None,
+                        then_id: None,
+                        else_id: None,
+                    })),
+                },
+                crate::types::Type::UNIT,
+                Span::new(0, 0),
+            )
+        };
+        let mut call = tir::Expr::new(
+            tir::ExprKind::CallValue {
+                callee: Box::new(if_expr()),
+                args: vec![if_expr()],
+                modes: vec![tir::DynArgMode::Owned],
+            },
+            crate::types::Type::UNIT,
+            Span::new(0, 0),
+        );
+        let mut map = CoverageMap::default();
+        // WHEN walked by coverage instrumentation
+        walk_expr(&mut map, &mut call);
+        // THEN branches in both callee and argument are instrumented
+        assert!(map.points.len() >= 4, "{:?}", map.points);
     }
 }

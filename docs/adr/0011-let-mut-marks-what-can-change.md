@@ -12,6 +12,9 @@ too: the call copies in and out. The decisions below stay as written.
 class rules and the question "which to use". The variable decides for every
 value.
 
+[ADR 0061](0061-closures-capture-by-copy.md) changes the closure rule below:
+a closure inside a `mut self` method captures `self` by copy.
+
 One word, `mut`, marks everything that can change, wherever it is written:
 
 - **Bindings**: `let x` cannot be reassigned, `let mut x` can. `var` is gone.
@@ -114,7 +117,8 @@ bindings, the point of ADR 0002.
   must not reach `obj.pos` another way during the call. That needs an
   exclusivity rule, the same one that handing an array field to a call needs
   (roadmap, "Open decisions").
-- A closure inside a `mut self` method cannot capture `self` (milestone 9).
+- A closure inside a `mut self` method captures `self` by copy
+  ([ADR 0061](0061-closures-capture-by-copy.md)).
 - The error for a record that contains itself covers cycles made of records
   alone. A cycle that runs through an enum gets a box on the enum's field
   instead ([ADR 0019](0019-enums-are-values-named-through-their-enum.md)).

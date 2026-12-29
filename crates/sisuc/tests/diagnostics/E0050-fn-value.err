@@ -1,0 +1,8 @@
+error[E0050]: cannot infer the type of `id` here
+ --> E0050-fn-value.sisu:9:14
+  |
+9 |     let _f = id
+  |              ^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0050

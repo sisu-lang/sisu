@@ -257,7 +257,7 @@ pub(crate) struct Function {
 }
 
 /// How a parameter or `self` receives its value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum ParamMode {
     #[default]
     Plain,
@@ -317,6 +317,13 @@ pub(crate) struct Param {
     pub(crate) mode: ParamMode,
 }
 
+/// A parameter type in a function type, such as `mut [i64]` or `move File`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FnParamType {
+    pub(crate) mode: ParamMode,
+    pub(crate) ty: TypeExpr,
+}
+
 /// A type as written, and how many `?` follow it: each is one optional layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TypeExpr {
@@ -343,6 +350,12 @@ impl TypeExpr {
                 }
             }
             TypeKind::Array(element) | TypeKind::Any(element) => element.member_roots(out),
+            TypeKind::Function { params, ret } => {
+                for param in params {
+                    param.ty.member_roots(out);
+                }
+                ret.member_roots(out);
+            }
             TypeKind::Name(_) | TypeKind::SelfType => {}
         }
     }
@@ -354,6 +367,9 @@ impl TypeExpr {
             TypeKind::Member { .. } => true,
             TypeKind::Applied(applied) => applied.args.iter().any(TypeExpr::names_member),
             TypeKind::Array(element) | TypeKind::Any(element) => element.names_member(),
+            TypeKind::Function { params, ret } => {
+                params.iter().any(|param| param.ty.names_member()) || ret.names_member()
+            }
             TypeKind::Name(_) | TypeKind::SelfType => false,
         }
     }
@@ -377,6 +393,12 @@ impl TypeExpr {
                 applied.args.iter().any(|arg| arg.names_local_member(local))
             }
             TypeKind::Array(element) | TypeKind::Any(element) => element.names_local_member(local),
+            TypeKind::Function { params, ret } => {
+                params
+                    .iter()
+                    .any(|param| param.ty.names_local_member(local))
+                    || ret.names_local_member(local)
+            }
             TypeKind::Name(_) | TypeKind::SelfType => false,
         }
     }
@@ -399,6 +421,11 @@ pub(crate) enum TypeKind {
     /// `any I` or `any I<A>`, a value of any type that conforms to the interface. The inner type
     /// is the interface, a `Name` or an `Applied`, with no `?`.
     Any(Box<TypeExpr>),
+    /// `(T1, T2) -> R`, with a `ParamMode` on each parameter type.
+    Function {
+        params: Vec<FnParamType>,
+        ret: Box<TypeExpr>,
+    },
 }
 
 /// `Name<A, B>`; at least one argument. `angles` is `<` through `>`.
@@ -942,6 +969,27 @@ impl fmt::Display for TypeExpr {
             // Parentheses only where a `?` follows: `any I?` is not written.
             TypeKind::Any(interface) if self.optional > 0 => write!(f, "(any {interface})")?,
             TypeKind::Any(interface) => write!(f, "any {interface}")?,
+            TypeKind::Function { params, ret } => {
+                if self.optional > 0 {
+                    f.write_str("(")?;
+                }
+                f.write_str("(")?;
+                for (i, param) in params.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    match param.mode {
+                        ParamMode::Plain => {}
+                        ParamMode::Mut => f.write_str("mut ")?,
+                        ParamMode::Move => f.write_str("move ")?,
+                    }
+                    write!(f, "{}", param.ty)?;
+                }
+                write!(f, ") -> {ret}")?;
+                if self.optional > 0 {
+                    f.write_str(")")?;
+                }
+            }
         }
         for _ in 0..self.optional {
             f.write_str("?")?;
@@ -1853,6 +1901,79 @@ mod tests {
              (if (! true) (block (return)) (block (return (< a b <= c))))))\n\
              (enum Shape Dot (Rect (w i64) i64) (fn area () unit (block)))\n\
              (fn g () unit (block))"
+        );
+    }
+
+    #[test]
+    fn function_type_should_walk_member_queries_and_display() {
+        // GIVEN a function type with plain, mut, and move parameters referencing `Self.Item`
+        let member = |name: &str| TypeExpr {
+            kind: TypeKind::Member {
+                base: Box::new(TypeExpr {
+                    kind: TypeKind::SelfType,
+                    optional: 0,
+                    span: Span::new(0, 0),
+                    bare: Span::new(0, 0),
+                }),
+                name: ident(name),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let named_member = |root: &str, name: &str| TypeExpr {
+            kind: TypeKind::Member {
+                base: Box::new(ty(root)),
+                name: ident(name),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let fn_ty = TypeExpr {
+            kind: TypeKind::Function {
+                params: vec![
+                    FnParamType {
+                        mode: ParamMode::Plain,
+                        ty: ty("i64"),
+                    },
+                    FnParamType {
+                        mode: ParamMode::Mut,
+                        ty: member("A"),
+                    },
+                    FnParamType {
+                        mode: ParamMode::Move,
+                        ty: ty("bool"),
+                    },
+                ],
+                ret: Box::new(member("B")),
+            },
+            optional: 1,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let named_fn_ty = TypeExpr {
+            kind: TypeKind::Function {
+                params: vec![FnParamType {
+                    mode: ParamMode::Plain,
+                    ty: named_member("S", "A"),
+                }],
+                ret: Box::new(named_member("R", "B")),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        // WHEN queried for member roots, membership, local membership, and Display
+        let mut roots = Vec::new();
+        named_fn_ty.member_roots(&mut roots);
+        // THEN parameter and return members are found and formatted
+        assert_eq!(roots.len(), 2);
+        assert!(fn_ty.names_member());
+        assert!(fn_ty.names_local_member(&|_| false));
+        assert_eq!(
+            fn_ty.to_string(),
+            "((i64, mut Self.A, move bool) -> Self.B)?"
         );
     }
 }
