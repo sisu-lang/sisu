@@ -651,6 +651,10 @@ fn mentions_self(ty: Type) -> bool {
                 stack.push(base);
                 stack.extend_from_slice(args.get());
             }
+            TypeKind::Function(params, ret, _) => {
+                stack.push(ret);
+                stack.extend_from_slice(params.get());
+            }
             _ => {}
         }
     }

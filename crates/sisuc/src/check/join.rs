@@ -3847,6 +3847,11 @@ fn fill_in(place: Type, hole: Symbol, with: Type, memo: &mut FxHashMap<Type, Typ
                 let base = fill_in(base, hole, with, memo);
                 Type::intern(TypeKind::Assoc(base, interface, args(list, memo), k))
             }
+            TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+                args(params, memo),
+                fill_in(ret, hole, with, memo),
+                modes,
+            )),
             _ => place,
         }
     });
@@ -3957,6 +3962,14 @@ fn part_in(
             (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Enum(a, ours), TypeKind::Enum(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Any(a, ours), TypeKind::Any(b, theirs)) if a == b => (ours, theirs),
+            (TypeKind::Function(op, or, om), TypeKind::Function(tp, tr, tm))
+                if om == tm && op.get().len() == tp.get().len() =>
+            {
+                if let Some(found) = part_in(or, hole, tr, misses) {
+                    return Some(found);
+                }
+                (op, tp)
+            }
             _ => return None,
         };
         (lists.0.get().iter().zip(lists.1.get()))

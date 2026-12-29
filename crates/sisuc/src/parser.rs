@@ -1929,6 +1929,63 @@ impl<'a> Parser<'a> {
             && matches!(self.scanned(at + 1), TokenKind::Ident(_))
     }
 
+    /// Scans a `(...)` type after its opening `(`, handling `() -> R`, `(mode? T, ...) -> R`,
+    /// `(any I)`, and `(T)?` while rejecting plain `(expr)` comparisons.
+    fn scan_paren_type(&self, cursor: &mut ScanCursor, depth: usize) -> bool {
+        let any = self.scans_any(cursor.at + 1);
+        cursor.at += 1;
+        if *self.scanned_kind(*cursor) == TokenKind::RParen {
+            cursor.at += 1;
+            if *self.scanned_kind(*cursor) != TokenKind::Arrow {
+                return false;
+            }
+            cursor.at += 1;
+            return self.scan_type(cursor, depth + 1);
+        }
+        let mut_or_move = matches!(self.scanned_kind(*cursor), TokenKind::Mut | TokenKind::Move);
+        if mut_or_move {
+            cursor.at += 1;
+        }
+        if !self.scan_type(cursor, depth + 1) {
+            return false;
+        }
+        if mut_or_move || *self.scanned_kind(*cursor) == TokenKind::Comma {
+            while *self.scanned_kind(*cursor) == TokenKind::Comma {
+                cursor.at += 1;
+                if *self.scanned_kind(*cursor) == TokenKind::RParen {
+                    break;
+                }
+                if matches!(self.scanned_kind(*cursor), TokenKind::Mut | TokenKind::Move) {
+                    cursor.at += 1;
+                }
+                if !self.scan_type(cursor, depth + 1) {
+                    return false;
+                }
+            }
+            if *self.scanned_kind(*cursor) != TokenKind::RParen {
+                return false;
+            }
+            cursor.at += 1;
+            if *self.scanned_kind(*cursor) != TokenKind::Arrow {
+                return false;
+            }
+            cursor.at += 1;
+            return self.scan_type(cursor, depth + 1);
+        }
+        if *self.scanned_kind(*cursor) != TokenKind::RParen {
+            return false;
+        }
+        cursor.at += 1;
+        if *self.scanned_kind(*cursor) == TokenKind::Arrow {
+            cursor.at += 1;
+            return self.scan_type(cursor, depth + 1);
+        }
+        any || matches!(
+            self.scanned_kind(*cursor),
+            TokenKind::Question | TokenKind::QuestionQuestion
+        )
+    }
+
     /// Scans a type: a name or `Self` and its list and `.Name`s, `any` and a name and its list,
     /// or `[type]`, then its `?` layers, each one level deep. A type in parentheses is one in an
     /// expression only when it starts with `any` or a `?` follows its `)`, since the other
@@ -1950,21 +2007,17 @@ impl<'a> Parser<'a> {
                 cursor.at += 1;
             }
             TokenKind::LParen => {
-                let any = self.scans_any(cursor.at + 1);
-                cursor.at += 1;
-                if !self.scan_type(cursor, depth + 1)
-                    || *self.scanned_kind(*cursor) != TokenKind::RParen
-                {
+                if !self.scan_paren_type(cursor, depth) {
                     return false;
                 }
-                cursor.at += 1;
-                if !any
-                    && !matches!(
-                        self.scanned_kind(*cursor),
-                        TokenKind::Question | TokenKind::QuestionQuestion
-                    )
+                // `() -> R` and `(T) -> R` consume `R`'s own `?`; only grouped `(T)`/`(any I)`
+                // continues into the caller's `?` loop.
+                if *self.scanned_kind(*cursor) == TokenKind::Question
+                    || *self.scanned_kind(*cursor) == TokenKind::QuestionQuestion
                 {
-                    return false;
+                    // Fall through to the `?` loop below for grouped optional types.
+                } else {
+                    return true;
                 }
             }
             TokenKind::Ident(_) | TokenKind::SelfType => {

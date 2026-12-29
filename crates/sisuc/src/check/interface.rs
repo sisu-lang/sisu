@@ -2227,6 +2227,7 @@ impl Checker<'_> {
         let shape = match &ty.kind {
             _ if ty.optional > 0 => Some(NotInterface::Optional),
             ast::TypeKind::Array(_) => Some(NotInterface::Array),
+            ast::TypeKind::Function { .. } => Some(NotInterface::Function),
             _ => None,
         };
         if let Some(kind) = shape
@@ -2246,6 +2247,7 @@ impl Checker<'_> {
             TypeKind::Array(..) => NotInterface::Array,
             TypeKind::Any(..) => NotInterface::Any,
             TypeKind::Assoc(..) => NotInterface::Assoc,
+            TypeKind::Function(..) => NotInterface::Function,
             _ => NotInterface::BuiltIn,
         };
         self.not_an_interface(ty, kind);
@@ -2274,6 +2276,10 @@ impl Checker<'_> {
     fn names_interface(&self, ty: &ast::TypeExpr) -> bool {
         let name = match &ty.kind {
             ast::TypeKind::Array(element) => return self.names_interface(element),
+            ast::TypeKind::Function { params, ret } => {
+                return params.iter().any(|p| self.names_interface(&p.ty))
+                    || self.names_interface(ret);
+            }
             ast::TypeKind::Name(name) => *name,
             ast::TypeKind::Applied(applied) => applied.name,
             _ => return false,
@@ -4439,6 +4445,18 @@ fn nesting(ty: Type, limit: usize, depths: &mut FxHashMap<Type, usize>) -> Optio
             &one
         }
         TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => args.get(),
+        TypeKind::Function(params, ret, _) => {
+            let Some(&depth) = depths.get(&ty) else {
+                let below = limit.checked_sub(1)?;
+                let mut deepest = nesting(ret, below, depths)?;
+                for &t in params.get() {
+                    deepest = deepest.max(nesting(t, below, depths)?);
+                }
+                depths.insert(ty, deepest + 1);
+                return Some(deepest + 1);
+            };
+            return (depth <= limit).then_some(depth);
+        }
         // A normalized type with no type parameter holds no associated type.
         _ => &[],
     };

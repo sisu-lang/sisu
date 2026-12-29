@@ -334,6 +334,7 @@ struct GenericPatTrie {
     array: Option<Box<Self>>,
     optional: Option<Box<Self>>,
     nominal: FxHashMap<(Nominal, usize), Box<Self>>,
+    func: FxHashMap<(crate::types::ModeList, usize), Box<Self>>,
     leaves: Vec<usize>,
 }
 
@@ -375,8 +376,13 @@ impl GenericPatTrie {
                     pending.extend(args.get().iter().rev().copied());
                     node = node.nominal.entry((head, args.get().len())).or_default();
                 }
+                TypeKind::Function(params, ret, modes) => {
+                    budget -= 1;
+                    pending.push(ret);
+                    pending.extend(params.get().iter().rev().copied());
+                    node = node.func.entry((modes, params.get().len())).or_default();
+                }
                 TypeKind::Assoc(..)
-                | TypeKind::Function(..)
                 | TypeKind::Int(_)
                 | TypeKind::Float(_)
                 | TypeKind::Bool
@@ -432,6 +438,15 @@ impl GenericPatTrie {
                         pending.truncate(saved);
                     }
                 }
+                TypeKind::Function(params, ret, modes) => {
+                    if let Some(child) = self.func.get(&(modes, params.get().len())) {
+                        let saved = pending.len();
+                        pending.push(ret);
+                        pending.extend(params.get().iter().rev().copied());
+                        child.query(pending, visit);
+                        pending.truncate(saved);
+                    }
+                }
                 TypeKind::Int(_)
                 | TypeKind::Float(_)
                 | TypeKind::Bool
@@ -441,8 +456,7 @@ impl GenericPatTrie {
                 | TypeKind::Never
                 | TypeKind::Param(..)
                 | TypeKind::Infer(_)
-                | TypeKind::Assoc(..)
-                | TypeKind::Function(..) => {}
+                | TypeKind::Assoc(..) => {}
             }
         });
         pending.push(got);
@@ -799,6 +813,13 @@ fn leaf_fits_exact(place: Type, ty: Type) -> bool {
         TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
             .zip(nominal(ty))
             .is_some_and(|((p, _), (t, _))| p == t),
+        TypeKind::Function(op, or, om) => {
+            matches!(ty.kind(), TypeKind::Function(tp, tr, tm)
+                if om == tm
+                    && op.get().len() == tp.get().len()
+                    && op.get().iter().zip(tp.get()).all(|(&p, &t)| leaf_fits_exact(p, t))
+                    && leaf_fits_exact(or, tr))
+        }
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -806,7 +827,6 @@ fn leaf_fits_exact(place: Type, ty: Type) -> bool {
         | TypeKind::String
         | TypeKind::Unit
         | TypeKind::Never
-        | TypeKind::Function(..)
         | TypeKind::Infer(_) => false,
     })
 }
@@ -861,6 +881,13 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
         TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
             .zip(nominal(ty))
             .is_some_and(|((p, _), (t, _))| p == t),
+        TypeKind::Function(op, or, om) => {
+            matches!(ty.kind(), TypeKind::Function(tp, tr, tm)
+                if om == tm
+                    && op.get().len() == tp.get().len()
+                    && op.get().iter().zip(tp.get()).all(|(&p, &t)| leaf_fits(p, t, depth - 1))
+                    && leaf_fits(or, tr, depth - 1))
+        }
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -868,7 +895,6 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
         | TypeKind::String
         | TypeKind::Unit
         | TypeKind::Never
-        | TypeKind::Function(..)
         | TypeKind::Infer(_) => false,
     })
 }
@@ -5070,6 +5096,18 @@ impl Table {
                 let local = self.conflict_pair(raw_left, raw_right, left, right);
                 let next = self.pick_conflict(outer, local);
                 pair_args(&mut state.work, ours, theirs, next);
+            }
+            (TypeKind::Function(op, or, om), TypeKind::Function(tp, tr, tm))
+                if om == tm && op.get().len() == tp.get().len() =>
+            {
+                state.spend(1 + op.get().len())?;
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                state.work.push(WorkItem {
+                    pair: (or, tr, next),
+                    slot: None,
+                });
+                pair_args(&mut state.work, op, tp, next);
             }
             _ => {
                 let local = self.conflict_pair(raw_left, raw_right, left, right);

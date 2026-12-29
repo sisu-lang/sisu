@@ -3143,26 +3143,38 @@ impl Printer<'_> {
 
 impl Program {
     /// The span of the first `TypeKind::Function` in this program, used by the staging gate.
+    /// Prefers user-authored spans over prelude-tagged spans so rendering never panics.
     pub(crate) fn first_function_type(&self) -> Option<Span> {
+        let mut saw_any = false;
         for s in &self.structs {
-            for field in &s.fields {
-                if field.ty.holds_function() {
+            if s.fields.iter().any(|field| field.ty.holds_function()) {
+                if !s.span.in_prelude() {
                     return Some(s.span);
                 }
+                saw_any = true;
             }
         }
         for e in &self.enums {
-            for variant in &e.variants {
-                for field in &variant.fields {
-                    if field.ty.holds_function() {
-                        return Some(e.span);
-                    }
+            let has_fn = e
+                .variants
+                .iter()
+                .flat_map(|v| &v.fields)
+                .any(|field| field.ty.holds_function());
+            if has_fn {
+                if !e.span.in_prelude() {
+                    return Some(e.span);
                 }
+                saw_any = true;
             }
         }
         for f in &self.functions {
-            if f.ret.holds_function() || f.locals.iter().any(|l| l.ty.holds_function()) {
-                return Some(f.span);
+            let sig_or_local =
+                f.ret.holds_function() || f.locals.iter().any(|l| l.ty.holds_function());
+            if sig_or_local {
+                if !f.span.in_prelude() {
+                    return Some(f.span);
+                }
+                saw_any = true;
             }
             let mut found = None;
             f.body.visit_nodes(&mut |node| {
@@ -3170,14 +3182,18 @@ impl Program {
                     && let Node::Expr(e) = node
                     && e.ty.holds_function()
                 {
-                    found = Some(e.span);
+                    if e.span.in_prelude() {
+                        saw_any = true;
+                    } else {
+                        found = Some(e.span);
+                    }
                 }
             });
             if found.is_some() {
                 return found;
             }
         }
-        None
+        saw_any.then_some(Span::new(0, 0))
     }
 
     /// A type as `--emit tir` prints it: a class or an enum by its name.

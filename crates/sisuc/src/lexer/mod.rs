@@ -1414,6 +1414,7 @@ fn continues_params(source: &str, code: &str, tokens: &[Token], brackets: &mut B
                 | TokenKind::Gt
                 | TokenKind::Shr
                 | TokenKind::RBracket
+                | TokenKind::RParen
                 | TokenKind::Question
                 | TokenKind::QuestionQuestion
                 | TokenKind::SelfType,

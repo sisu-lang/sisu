@@ -608,6 +608,7 @@ impl Graph {
                 };
                 (Some(base), args.get(), growth)
             }
+            TypeKind::Function(params, ret, _) => (Some(ret), params.get(), 1),
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -616,8 +617,7 @@ impl Graph {
             | TypeKind::Unit
             | TypeKind::Never
             | TypeKind::Infer(_)
-            | TypeKind::Param(..)
-            | TypeKind::Function(..) => (None, &[][..], 1),
+            | TypeKind::Param(..) => (None, &[][..], 1),
         };
         (inner.into_iter().chain(args.iter().copied()))
             .filter(|part| part.has_param())
@@ -850,6 +850,11 @@ impl Graph {
                     stack.extend(args.get());
                     continue;
                 }
+                TypeKind::Function(params, ret, _) => {
+                    stack.push(ret);
+                    stack.extend(params.get());
+                    continue;
+                }
                 _ => continue,
             };
             let mark = spans.get(&ty).copied().unwrap_or(site);
@@ -988,6 +993,11 @@ fn named(
             }
             TypeKind::Any(_, args) => {
                 stack.extend(args.get());
+                continue;
+            }
+            TypeKind::Function(params, ret, _) => {
+                stack.push(ret);
+                stack.extend(params.get());
                 continue;
             }
             _ => continue,
@@ -1265,6 +1275,10 @@ impl Checker<'_> {
                     walk.extend(args.get().iter().rev());
                 }
                 TypeKind::Array(inner) | TypeKind::Optional(inner) => walk.push(inner),
+                TypeKind::Function(params, ret, _) => {
+                    walk.push(ret);
+                    walk.extend(params.get().iter().rev());
+                }
                 _ => {}
             }
         }
@@ -2353,6 +2367,10 @@ fn depths_and_assoc(ty: Type, count: usize) -> (Vec<Option<i64>>, Vec<AssocUse>)
             TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push((inner, depth + 1)),
             TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                 stack.extend(args.get().iter().map(|&a| (a, depth + 1)));
+            }
+            TypeKind::Function(params, ret, _) => {
+                stack.push((ret, depth + 1));
+                stack.extend(params.get().iter().map(|&a| (a, depth + 1)));
             }
             TypeKind::Assoc(..) => {
                 let (mut root, mut chain) = (ty, Vec::new());

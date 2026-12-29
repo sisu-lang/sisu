@@ -22009,7 +22009,7 @@ fn function_type_unification_object_safety_and_cycles_should_be_sound() {
         (
             "any interface rejects Self in function type",
             "interface Bad { fn run(self, f: () -> Self) }\nfn takes(x: any Bad) {}\nfn main() {}\n".to_string(),
-            vec![(Code::CannotBeAny, (2, 13))],
+            vec![(Code::CannotBeAny, (2, 17))],
         ),
         (
             "infinite instantiation through function type",

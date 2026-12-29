@@ -400,7 +400,7 @@ fn declares(kind: Kind) -> bool {
 // Whether a line break may follow a token of this kind inside an open bound list.
 fn ends_in_list(kind: Kind) -> bool {
     match kind {
-        Ident | Gt | Shr | RBracket | Question | QuestionQuestion | SelfType => true
+        Ident | Gt | Shr | RBracket | RParen | Question | QuestionQuestion | SelfType => true
         _ => false
     }
 }

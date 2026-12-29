@@ -825,12 +825,13 @@ fn run_test_with<W: Write>(
     let Some((name, text)) = read_source(&mut reporter, &args.source) else {
         return finish_test_empty(reporter, json_mode, false, 0, start);
     };
-    let (program, diagnostics) = front_end::checked_timed_with_mode(
+    let (mut program, mut diagnostics) = front_end::checked_timed_with_mode(
         front_end::PRELUDE_SOURCE,
         &text,
         &mut Timings::off(),
         tir::CompileMode::Test,
     );
+    gate_function_types(&mut program, &mut diagnostics);
     let Some(program) = program else {
         reporter.diagnostics(&name, &text, &diagnostics);
         return finish_test_empty(reporter, json_mode, false, 0, start);
@@ -1481,12 +1482,13 @@ fn run_verify_with<W: Write>(
             }
         };
 
-    let (program, diagnostics) = front_end::checked_timed_with_mode(
+    let (mut program, mut diagnostics) = front_end::checked_timed_with_mode(
         front_end::PRELUDE_SOURCE,
         &text,
         &mut Timings::off(),
         tir::CompileMode::Verify,
     );
+    gate_function_types(&mut program, &mut diagnostics);
     let (error_count, warning_count, todo_count) = count_diagnostics(&diagnostics);
     let Some(mut program) = program else {
         reporter.diagnostics(&name, &text, &diagnostics);

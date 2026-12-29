@@ -100,27 +100,19 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
     (
         "ast::TypeKind::Function",
-        "function types are gated until Task 3 wires lowering and codegen",
+        "function types are gated until Task 4 adds fuzzer rules",
     ),
     (
         "types::TypeKind::Function",
-        "function types are gated until Task 3 wires lowering and codegen",
+        "function types are gated until Task 4 adds fuzzer rules",
     ),
     (
         "types::Step::FnRest",
-        "private printer step for function types, gated until Task 3",
+        "private printer step for function types, gated until Task 4",
     ),
     (
-        "types::WalkMode::ValueHolders",
-        "a private traversal mode of `Type::walk_parts`",
-    ),
-    (
-        "types::WalkMode::AnyOnly",
-        "a private traversal mode of `Type::walk_parts`",
-    ),
-    (
-        "types::WalkMode::All",
-        "a private traversal mode of `Type::walk_parts`",
+        "types::Step::Arrow",
+        "private printer step for function types, gated until Task 4",
     ),
     (
         "tir::CompileMode::Check",

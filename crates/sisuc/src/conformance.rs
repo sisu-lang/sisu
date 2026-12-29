@@ -1187,6 +1187,14 @@ impl Normalizer<'_> {
                 TypeKind::Any(id, args) => self
                     .all(args)?
                     .map(|args| Type::intern(TypeKind::Any(id, args))),
+                TypeKind::Function(params, ret, modes) => {
+                    match (self.all(params)?, self.walk(ret)?) {
+                        (Some(params), Some(ret)) => {
+                            Some(Type::intern(TypeKind::Function(params, ret, modes)))
+                        }
+                        _ => None,
+                    }
+                }
                 TypeKind::Assoc(base, interface, args, k) => {
                     match (self.assoc(base, interface, args, k)?, self.failed) {
                         (Some(done), _) => Some(done),
