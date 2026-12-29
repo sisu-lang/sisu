@@ -938,7 +938,7 @@ fn rvalue<'a>(
                 }
             }
         }
-        Rvalue::Variant { args, reuse, .. } => {
+        Rvalue::Variant { args, reuse, .. } | Rvalue::Struct { args, reuse, .. } => {
             for op in args {
                 consumed(op, lowered, f);
             }
@@ -946,7 +946,7 @@ fn rvalue<'a>(
                 f(*token, Effect::Reuse, None);
             }
         }
-        Rvalue::Struct { args, .. } | Rvalue::ArrayLit(args) => {
+        Rvalue::ArrayLit(args) => {
             for op in args {
                 consumed(op, lowered, f);
             }

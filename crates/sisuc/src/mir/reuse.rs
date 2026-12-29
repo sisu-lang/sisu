@@ -13,8 +13,8 @@
 //! takes. Dropping a token costs reuse, never soundness, and bounds the walk by the blocks times
 //! `MAX_OPEN`, however deep the arms nest.
 
-use super::{BlockId, Function, Local, LocalId, Rvalue, Statement};
-use crate::tir::{self, EnumId, TypeKind};
+use super::{BlockId, Const, Function, Local, LocalId, Operand, Rvalue, Statement};
+use crate::tir::{self, TypeKind};
 
 /// The most tokens a set holds.
 pub(super) const MAX_OPEN: usize = 16;
@@ -25,19 +25,32 @@ pub(super) fn reuse(function: &mut Function, program: &tir::Program) {
     let Function { blocks, locals, .. } = function;
     for (block, mut set) in blocks.iter_mut().zip(available) {
         for stmt in &mut block.stmts {
-            if let Statement::Assign {
-                value:
-                    Rvalue::Variant {
-                        id, variant, reuse, ..
-                    },
-                ..
-            } = stmt
-            {
-                take(&mut set, locals, program, *id, *variant, |field, token| {
-                    reuse[field] = Some(token);
-                });
-            } else {
-                step(&mut set, stmt, locals, program);
+            match stmt {
+                Statement::Assign {
+                    value:
+                        Rvalue::Variant {
+                            id,
+                            variant,
+                            args,
+                            reuse,
+                        },
+                    ..
+                } => {
+                    let fields = &program.enums[id.0].variants[*variant].fields;
+                    take_fields(&mut set, locals, fields, args, |field, token| {
+                        reuse[field] = Some(token);
+                    });
+                }
+                Statement::Assign {
+                    value: Rvalue::Struct { id, args, reuse },
+                    ..
+                } => {
+                    let fields = &program.structs[id.0].fields;
+                    take_fields(&mut set, locals, fields, args, |field, token| {
+                        reuse[field] = Some(token);
+                    });
+                }
+                _ => step(&mut set, stmt, locals, program),
             }
         }
     }
@@ -83,9 +96,21 @@ pub(super) fn available(function: &Function, program: &tir::Program) -> Vec<Vec<
 fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &tir::Program) {
     match stmt {
         Statement::Assign {
-            value: Rvalue::Variant { id, variant, .. },
+            value: Rvalue::Variant {
+                id, variant, args, ..
+            },
             ..
-        } => take(set, locals, program, *id, *variant, |_, _| {}),
+        } => {
+            let fields = &program.enums[id.0].variants[*variant].fields;
+            take_fields(set, locals, fields, args, |_, _| {});
+        }
+        Statement::Assign {
+            value: Rvalue::Struct { id, args, .. },
+            ..
+        } => {
+            let fields = &program.structs[id.0].fields;
+            take_fields(set, locals, fields, args, |_, _| {});
+        }
         Statement::TakeApart { tokens, .. } => {
             set.extend(tokens.iter().map(|(token, _)| *token));
             set.sort_unstable_by_key(|token| token.0);
@@ -109,26 +134,33 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
     }
 }
 
-/// Removes from `set` the token each field of variant `variant` of enum `id` takes, and passes
-/// `put` the field's index and the token: a boxed `F` field takes the token of `F` with the
-/// lowest id. A field held inline and a boxed `F?` take none.
-fn take(
+/// Removes from `set` the token each boxed field takes, and passes `put` the field index and
+/// token. Non-optional boxed fields claim tokens before optional boxed fields, so a dynamic
+/// `None` never steals a token from a non-optional sibling. Literal `None` takes none.
+fn take_fields(
     set: &mut Vec<LocalId>,
     locals: &[Local],
-    program: &tir::Program,
-    id: EnumId,
-    variant: usize,
+    fields: &[tir::Payload],
+    args: &[Operand],
     mut put: impl FnMut(usize, LocalId),
 ) {
-    for (at, field) in program.enums[id.0].variants[variant]
-        .fields
-        .iter()
-        .enumerate()
-    {
-        if !field.boxed || !matches!(field.ty.kind(), TypeKind::Enum(..)) {
+    for (at, field) in fields.iter().enumerate() {
+        if !field.boxed || matches!(field.ty.kind(), TypeKind::Optional(..)) {
             continue;
         }
         if let Some(i) = set.iter().position(|token| locals[token.0].ty == field.ty) {
+            put(at, set.remove(i));
+        }
+    }
+    for (at, (field, arg)) in fields.iter().zip(args).enumerate() {
+        if !field.boxed
+            || !matches!(field.ty.kind(), TypeKind::Optional(..))
+            || matches!(arg, Operand::Const(Const::None { .. }))
+        {
+            continue;
+        }
+        let target = field.ty.without_optionals();
+        if let Some(i) = set.iter().position(|token| locals[token.0].ty == target) {
             put(at, set.remove(i));
         }
     }

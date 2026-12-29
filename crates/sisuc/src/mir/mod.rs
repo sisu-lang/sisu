@@ -85,7 +85,7 @@ mod reuse;
 
 pub(crate) use elaborate::flagged;
 #[cfg(test)]
-pub(crate) use lower::{COPIED_UNDER, lower};
+pub(crate) use lower::lower;
 #[cfg(test)]
 pub(crate) use params::TAIL_ARGUMENTS;
 pub(crate) use params::cleanup;
@@ -332,10 +332,12 @@ pub(crate) enum Rvalue {
         span: Span,
         quiet: bool,
     },
-    /// A struct value, which consumes its fields.
+    /// A struct value, which consumes its fields. `reuse` holds one entry per field: `Some(tok)`
+    /// at a boxed `F` or `F?` field builds its box into the token `tok` of `F`.
     Struct {
         id: StructId,
         args: Vec<Operand>,
+        reuse: Vec<Option<LocalId>>,
     },
     /// `reuse` holds one entry per field: `Some(tok)` at a boxed `F` field builds its box into
     /// the token `tok` of `F`, which the reuse pass gave it.

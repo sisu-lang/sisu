@@ -556,6 +556,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
                 Rvalue::Struct {
                     id: StructId(0),
                     args: Vec::new(),
+                    reuse: Vec::new(),
                 },
             ),
             false,

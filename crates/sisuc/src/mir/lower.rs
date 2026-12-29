@@ -29,8 +29,6 @@
 //! the `if let`'s optional. Copyable locals and reuse tokens are dropped by `mir::drops`.
 
 mod pattern;
-#[cfg(test)]
-pub(crate) use pattern::COPIED_UNDER;
 
 use std::iter::once;
 use std::ptr;
@@ -132,10 +130,9 @@ struct Lowering<'a> {
     /// apart in the owned form, and whose body builds a `Variant` with a boxed `F` field. Only a
     /// `match` that holds the parameter's last mention and is in no loop counts.
     reuses: Vec<bool>,
-    /// Per enum looked at so far, the `Variant` constructions lowered with a boxed field of that
-    /// enum, and the stamp of the last construction or arm that looked at it, so that one counts
-    /// an enum once however many of its fields hold it. A missing enum has count zero.
-    built: FxHashMap<tir::EnumId, (usize, usize)>,
+    /// Per enum or struct seen so far, constructions with a non-`None` boxed field of that type,
+    /// paired with the last construction or arm stamp. Missing entries have count zero.
+    built: FxHashMap<tir::Inline, (usize, usize)>,
     /// The stamp of the last construction or arm that looked at `built`.
     stamp: usize,
     locals: Vec<Local>,
@@ -382,30 +379,31 @@ impl<'a> Lowering<'a> {
         )
     }
 
-    /// Counts a construction of variant `variant` of enum `id` once for each enum `F` it has a
-    /// boxed `F` field of, the fields the reuse pass gives a token.
-    fn count_built(&mut self, id: tir::EnumId, variant: usize) {
+    /// Counts a construction once per enum or struct `F` in its boxed `F`, `F?`, or `F??` fields.
+    /// Skips literal `None` arguments.
+    fn count_built_fields(&mut self, fields: &[tir::Payload], args: &[Expr]) {
         self.stamp += 1;
-        let program = self.program;
-        for field in &program.enums[id.0].variants[variant].fields {
-            if let TypeKind::Enum(f, _) = field.ty.kind()
-                && field.boxed
-            {
+        for (field, arg) in fields.iter().zip(args) {
+            if !field.boxed || matches!(arg.kind, ExprKind::None) {
+                continue;
+            }
+            let Some(f) = field.ty.inline_type() else {
+                continue;
+            };
+            #[cfg(test)]
+            DEDUPED.set(DEDUPED.get() + 1);
+            let (count, stamp) = self.built.entry(f).or_default();
+            if *stamp != self.stamp {
+                *stamp = self.stamp;
+                *count += 1;
                 #[cfg(test)]
-                DEDUPED.set(DEDUPED.get() + 1);
-                let (count, stamp) = self.built.entry(f).or_default();
-                if *stamp != self.stamp {
-                    *stamp = self.stamp;
-                    *count += 1;
-                    #[cfg(test)]
-                    SEEDED.set(SEEDED.get() + 1);
-                }
+                SEEDED.set(SEEDED.get() + 1);
             }
         }
     }
 
-    /// How many constructions with a boxed field of enum `f` lowering has counted.
-    fn built_of(&self, f: tir::EnumId) -> usize {
+    /// How many constructions with a boxed field of enum or struct `f` lowering has counted.
+    fn built_of(&self, f: tir::Inline) -> usize {
         self.built.get(&f).map_or(0, |&(count, _)| count)
     }
 
@@ -2433,22 +2431,29 @@ impl<'a> Lowering<'a> {
                 }
                 return Some(dest);
             }
-            ExprKind::Struct { id, args } => Rvalue::Struct {
-                id: *id,
-                args: self.placed_operands(&args.iter().collect::<Vec<_>>())?,
-            },
+            ExprKind::Struct { id, args } => {
+                let operands = self.placed_operands(&args.iter().collect::<Vec<_>>())?;
+                let program = self.program;
+                self.count_built_fields(&program.structs[id.0].fields, args);
+                Rvalue::Struct {
+                    id: *id,
+                    reuse: vec![None; operands.len()],
+                    args: operands,
+                }
+            }
             ExprKind::StructField { .. } => {
                 let (place, temp) = self.base(e, true)?;
                 return Some(self.read_place(e.ty, place, temp, dest));
             }
             ExprKind::Variant { id, variant, args } => {
-                let args = self.placed_operands(&args.iter().collect::<Vec<_>>())?;
-                self.count_built(*id, *variant);
+                let operands = self.placed_operands(&args.iter().collect::<Vec<_>>())?;
+                let program = self.program;
+                self.count_built_fields(&program.enums[id.0].variants[*variant].fields, args);
                 Rvalue::Variant {
                     id: *id,
                     variant: *variant,
-                    reuse: vec![None; args.len()],
-                    args,
+                    reuse: vec![None; operands.len()],
+                    args: operands,
                 }
             }
             ExprKind::Wrap(operand) => Rvalue::Wrap(self.operand(operand)?),

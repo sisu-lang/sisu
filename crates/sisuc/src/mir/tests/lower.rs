@@ -1225,9 +1225,9 @@ fn a_pattern_under_a_boxed_optional_field_should_test_presence_then_the_tag() {
     );
 }
 
-/// Under a boxed `T?` field the box stays in the rest: each counted binding under it is
-/// copied once, though two alternatives bind it, and an uncounted one is not copied. The arm
-/// consumes `s` with a `+`, which copies a binding that the `match` borrows.
+/// GIVEN an arm with a counted `|` pattern under a boxed `T?` field
+/// WHEN `mir::build` runs on it
+/// THEN it falls back to the copying commit with 0 tokens, no `take_apart`, and 1 copy of `s`
 #[test]
 fn a_binding_under_a_boxed_optional_field_should_be_copied_once() {
     let printed = built(
@@ -1237,7 +1237,7 @@ fn a_binding_under_a_boxed_optional_field_should_be_copied_once() {
     assert_eq!(f.matches(" = copy s#").count(), 1, "{f}");
     assert!(!f.contains(" = copy n#"), "a copy of `n` in\n{f}");
     assert!(!f.contains("token"), "a token in\n{f}");
-    has(&printed, "f", &["take_apart _: rest _"]);
+    assert!(!f.contains("take_apart"), "a `take_apart` in\n{f}");
 }
 
 /// An interpolation reads a binding that the `match` borrows in place: it takes no copy of it.

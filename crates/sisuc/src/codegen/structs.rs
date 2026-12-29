@@ -8,6 +8,7 @@ use inkwell::types::StructType;
 use inkwell::values::{BasicValueEnum, PointerValue};
 
 use super::Codegen;
+use crate::mir::LocalId;
 use crate::tir::{Inline, StructId};
 
 /// A struct's LLVM types.
@@ -40,11 +41,13 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// A value of struct `id` whose fields, in declaration order, hold `values`. The slot is zeroed
     /// first, as `variant` does, so a boxed `F?` field given `None` keeps its zero storage. A boxed
-    /// field's value moves into a new box with count 1 (`store_boxed`).
+    /// field's value moves into a new box with count 1 (`store_boxed`), reusing `reuse[index]`
+    /// when present.
     pub(super) fn struct_value(
         &self,
         id: StructId,
         values: &[BasicValueEnum<'ctx>],
+        reuse: &[Option<LocalId>],
     ) -> BasicValueEnum<'ctx> {
         let ty = self.structs[id.0].ty;
         let slot = self.entry_alloca(ty.into(), "struct");
@@ -52,10 +55,10 @@ impl<'ctx> Codegen<'ctx, '_> {
         if fields.iter().any(|field| field.boxed) {
             self.store_zero(slot, ty.into());
         }
-        for (index, (&value, field)) in values.iter().zip(fields).enumerate() {
+        for (index, ((&value, field), &token)) in values.iter().zip(fields).zip(reuse).enumerate() {
             let place = self.field_slot(slot, Inline::Struct(id), 0, index);
             if field.boxed {
-                self.store_boxed(place, value, field.ty, None);
+                self.store_boxed(place, value, field.ty, token);
             } else {
                 self.store(place, value);
             }

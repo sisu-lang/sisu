@@ -7,9 +7,8 @@
 //! place, and `p` tests the value inside through `Projection::Some`. The first arm whose pattern
 //! and guard hold commits. When `temp` is a counted enum and the arm binds a counted name or tests
 //! a box, the commit takes `temp` apart. An `|` that binds or tests stops it. Each binding moves
-//! its part out. A binding of a boxed `F?`, whose box may be `null`, or of a boxed struct copies
-//! its part. Each box the pattern tests becomes a reuse token. The parts nothing moved are
-//! released. Otherwise each counted binding copies its value and `temp` is released. Only
+//! its part out. Each boxed field (`F`, `F?`, or `F??`) becomes a reuse token. The parts nothing
+//! moved are released. Otherwise each counted binding copies its value and `temp` is released. Only
 //! move-only non-token locals leave or join the scope stack; `mir::drops` releases copyable
 //! bindings and temporaries and frees tokens at their last live points. Each edge that leaves a
 //! test or a guard before the commit ends the arm's bindings; the edges out of a committed body
@@ -52,17 +51,9 @@ use super::{DEDUPED, SEEDED};
 use super::{Lowered, Lowering, valued, whole};
 use crate::mir::{BlockId, Const, Operand, Place, Projection, Rvalue, Statement, Terminator};
 use crate::tir::{
-    Arm, BinaryOp, Block, CompareOp, EnumId, Expr, ExprKind, LetElseTest, LocalId, Pattern,
+    Arm, BinaryOp, Block, CompareOp, Expr, ExprKind, Inline, LetElseTest, LocalId, Pattern,
     PatternKind, Type, TypeKind,
 };
-
-#[cfg(test)]
-thread_local! {
-    /// How many times `copied_under` has run on this thread. It runs in a `match` or `if let` that
-    /// takes its value apart: once for a `Some` pattern at a boxed `F?` field, and once for each
-    /// pattern under it. The payload type does not matter.
-    pub(crate) static COPIED_UNDER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 /// An index into `Lowering::targets`: a failure target that has no block until an edge needs it.
 #[derive(Clone, Copy)]
@@ -910,22 +901,22 @@ impl Lowering<'_> {
         }
     }
 
-    /// Each enum a box of which the owned form's commit of `pattern` takes apart, with its count
-    /// in `built`. It builds the whole `Parts` to read its tokens, as the owned form's commit does.
+    /// Each enum or struct whose box the owned form's commit of `pattern` takes apart, with its
+    /// count in `built`. It builds the whole `Parts` to read its tokens, as the commit does.
     fn noted(
         &mut self,
         pattern: &Pattern,
         place: &Place,
         ty: Type,
         bindings: &[LocalId],
-    ) -> Vec<(EnumId, usize)> {
+    ) -> Vec<(Inline, usize)> {
         self.stamp += 1;
-        let mut noted: Vec<(EnumId, usize)> = Vec::new();
+        let mut noted: Vec<(Inline, usize)> = Vec::new();
         let tokens = self
             .parts(pattern, place, ty, bindings)
             .map(|parts| parts.tokens);
         for (token, _) in tokens.into_iter().flatten() {
-            let TypeKind::Enum(f, _) = token.kind() else {
+            let Some(f) = token.inline_type() else {
                 continue;
             };
             #[cfg(test)]
@@ -943,12 +934,6 @@ impl Lowering<'_> {
 
     /// The take-apart commit of `parts` on `temp`, whose arm binds `bindings`.
     fn take_apart(&mut self, temp: LocalId, bindings: &[LocalId], parts: Parts) {
-        for &binding in &parts.copied {
-            self.push(Statement::Assign {
-                dest: Some(binding),
-                value: Rvalue::Copy(whole(binding)),
-            });
-        }
         // The certifier applies `temp`'s kill before the statement's own effects, so a binding
         // still borrowing from it there would break rule 3.
         for &(binding, _) in &parts.moved {
@@ -995,7 +980,6 @@ impl Lowering<'_> {
         let mut parts = Parts {
             tokens: Vec::new(),
             moved: Vec::new(),
-            copied: Vec::new(),
             rest: vec![place.clone()],
             kept: vec![false],
         };
@@ -1020,24 +1004,10 @@ impl Lowering<'_> {
     ) -> Option<()> {
         match &pattern.kind {
             PatternKind::Bind(binding) if self.locals[binding.0].counted => {
-                if boxed && !matches!(ty.kind(), TypeKind::Enum(..)) {
-                    if self.is_move_only(ty) && matches!(ty.kind(), TypeKind::Struct(..)) {
-                        parts.token(ty, place);
-                        parts.moved.push((*binding, place.clone()));
-                    } else if self.is_move_only(ty) && matches!(ty.kind(), TypeKind::Optional(..)) {
-                        parts.moved.push((*binding, place.clone()));
-                    } else {
-                        // A boxed `F?` is never tested: its box may be `null`. Only the box of an
-                        // enum is a token, so the binding of a boxed struct copies it too.
-                        parts.copied.push(*binding);
-                        parts.kept[value] = true;
-                    }
-                } else {
-                    if boxed {
-                        parts.token(ty, place);
-                    }
-                    parts.moved.push((*binding, place.clone()));
+                if boxed {
+                    parts.token(ty.without_optionals(), place);
                 }
+                parts.moved.push((*binding, place.clone()));
             }
             PatternKind::Variant { variant, fields } => {
                 let TypeKind::Enum(id, _) = ty.kind() else {
@@ -1060,28 +1030,19 @@ impl Lowering<'_> {
                 }
                 parts.kept[value] |= self.counted(ty);
             }
-            // The box of a boxed `F?` stays in its value for copyable types. For a move-only `F?`,
-            // `Some` already proved the box is non-null, so unbox it as a token and move out.
+            // `Some` proved the current layer is present: keep walking optional layers, or unbox
+            // the leaf box as a reuse token with its trailing `Projection::Some`.
             PatternKind::Some(inner) if boxed => {
-                if self.is_move_only(ty) {
-                    let TypeKind::Optional(payload) = ty.kind() else {
-                        unreachable!(
-                            "the checker should allow a `Some` pattern only at an optional"
-                        )
-                    };
-                    if matches!(payload.kind(), TypeKind::Optional(..)) {
-                        let mut at = place.clone();
-                        at.projections.push(Projection::Some);
-                        return self.walk_parts(inner, &at, payload, true, value, parts);
-                    }
-                    let value = parts.token(payload, place);
-                    let mut at = place.clone();
-                    at.projections.push(Projection::Some);
-                    self.walk_parts(inner, &at, payload, false, value, parts)?;
-                } else {
-                    self.copied_under(pattern, &mut FxHashSet::default(), &mut parts.copied);
-                    parts.kept[value] = true;
+                let TypeKind::Optional(payload) = ty.kind() else {
+                    unreachable!("the checker should allow a `Some` pattern only at an optional")
+                };
+                let mut at = place.clone();
+                at.projections.push(Projection::Some);
+                if matches!(payload.kind(), TypeKind::Optional(..)) {
+                    return self.walk_parts(inner, &at, payload, true, value, parts);
                 }
+                let value = parts.token(payload, &at);
+                self.walk_parts(inner, &at, payload, false, value, parts)?;
             }
             // An inline optional's value is a step of the path, as a payload is.
             PatternKind::Some(inner) => {
@@ -1102,36 +1063,6 @@ impl Lowering<'_> {
             | PatternKind::Str(_) => parts.kept[value] |= self.counted(ty),
         }
         Some(())
-    }
-
-    /// Adds each counted binding in `pattern` to `copied`, once, in order: `seen` holds those
-    /// added, as each alternative of an `|` binds the same names.
-    fn copied_under(
-        &self,
-        pattern: &Pattern,
-        seen: &mut FxHashSet<LocalId>,
-        copied: &mut Vec<LocalId>,
-    ) {
-        #[cfg(test)]
-        COPIED_UNDER.set(COPIED_UNDER.get() + 1);
-        match &pattern.kind {
-            PatternKind::Bind(binding) => {
-                if self.locals[binding.0].counted && seen.insert(*binding) {
-                    copied.push(*binding);
-                }
-            }
-            PatternKind::Variant { fields: subs, .. } | PatternKind::Or(subs) => {
-                for sub in subs {
-                    self.copied_under(sub, seen, copied);
-                }
-            }
-            PatternKind::Some(sub) => self.copied_under(sub, seen, copied),
-            PatternKind::Wild
-            | PatternKind::None
-            | PatternKind::Bool(_)
-            | PatternKind::Range { .. }
-            | PatternKind::Str(_) => {}
-        }
     }
 
     /// Whether `pattern`, of type `ty`, an alternative of an `|` or a part of one, binds a
@@ -1405,16 +1336,14 @@ fn bound(n: i128, ty: Type) -> Const {
     }
 }
 
-/// What a take-apart commit moves, copies and frees; see `Lowering::parts`.
+/// What a take-apart commit moves and frees; see `Lowering::parts`.
 struct Parts {
-    /// Each tested box, outermost first: the enum it holds and its field's place.
+    /// Each tested or boxed place, outermost first: the inner type it holds and its place.
     tokens: Vec<(Type, Place)>,
     /// Each counted binding that moves out of its place, with the place.
     moved: Vec<(LocalId, Place)>,
-    /// Each counted binding of a boxed `F?` or a boxed struct, which the commit copies.
-    copied: Vec<LocalId>,
-    /// The scrutinee's place, then each tested box's, and whether that value keeps a counted
-    /// part nothing moves or tests.
+    /// The scrutinee's place, then each token's, and whether that value keeps a counted part
+    /// nothing moves or tests.
     rest: Vec<Place>,
     kept: Vec<bool>,
 }

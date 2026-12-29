@@ -1102,7 +1102,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
                 return res.value;
             }
-            Rvalue::Struct { id, args } => self.struct_value(*id, &self.values(args)),
+            Rvalue::Struct { id, args, reuse } => self.struct_value(*id, &self.values(args), reuse),
             Rvalue::Variant {
                 id,
                 variant,

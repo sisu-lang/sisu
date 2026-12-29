@@ -219,3 +219,87 @@ fn token_used_on_one_branch_should_free_on_the_other() {
     );
     assert_eq!(function(&printed, "flip").matches("free").count(), 2);
 }
+
+#[test]
+fn literal_none_and_optional_sibling_should_yield_to_non_optional_boxed_field() {
+    // GIVEN an enum `T` with an optional boxed field and a non-optional boxed field, plus a
+    // second function whose only boxed construction passes literal `None`.
+    // WHEN `mir::build` runs on both `T` functions and on `only_none`.
+    // Literal `None` and dynamic `opt` sit beside a non-optional boxed sibling.
+    let program = checked(
+        "enum T {\n    Leaf\n    Node(T?, T)\n}\n\
+         enum O {\n    Leaf\n    One(O?)\n}\n\
+         fn lit_none(t: T) -> T {\n    match t {\n        Node(_, r) => T.Node(None, r)\n        Leaf => T.Leaf\n    }\n}\n\
+         fn dyn_opt(t: T, opt: T?) -> T {\n    match t {\n        Node(_, r) => T.Node(opt, r)\n        Leaf => T.Leaf\n    }\n}\n\
+         fn only_none(o: O) -> O {\n    match o {\n        One(_) => O.One(None)\n        Leaf => O.Leaf\n    }\n}\n",
+    );
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+    // THEN the non-optional sibling takes the token in both `T` functions, and `only_none`
+    // keeps its parameter borrowed because literal `None` never seeds reuse.
+    for name in ["lit_none", "dyn_opt"] {
+        let f = raw(&printed, name);
+        let [tok] = tokens(f)[..] else {
+            panic!("one token in\n{f}");
+        };
+        assert!(f.contains(&format!("into [-, {tok}]")), "{f}");
+    }
+    assert!(
+        raw(&printed, "only_none").starts_with("fn only_none(o#0: borrow O)"),
+        "{printed}"
+    );
+    for func in &mir.functions {
+        assert_eq!(crate::mir::certify::certify(func), Ok(()));
+    }
+}
+
+#[test]
+fn enum_held_boxed_struct_should_seed_owned_and_reuse_struct_box() {
+    // GIVEN a mutually recursive struct `S` held boxed in `E.A.s`.
+    let src = "struct S {\n    e: E\n    k: [string]\n}\n\
+        enum E {\n    A(s: S, t: string)\n    B\n}\n\
+        fn rebuild(e: E) -> E {\n    match e {\n        E.A(s, t) => E.A(s: s, t: t)\n        E.B => E.B\n    }\n}\n";
+    // WHEN `mir::build` runs on `rebuild`.
+    let program = checked(src);
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+    let f = raw(&printed, "rebuild");
+    // THEN `e` is seeded owned, `take_apart` emits an `S` token with no copy of `s`, and `E.A`
+    // consumes that token in `into [tok, -]`.
+    assert!(f.starts_with("fn rebuild(e#0: E)"), "{f}");
+    let [tok] = tokens(f)[..] else {
+        panic!("one token in\n{f}");
+    };
+    assert!(!f.contains(" = copy s#"), "copy of `s` in\n{f}");
+    assert!(f.contains(&format!("into [{tok}, -]")), "{f}");
+    assert!(!f.contains("free "), "{f}");
+    for func in &mir.functions {
+        assert_eq!(crate::mir::certify::certify(func), Ok(()));
+    }
+}
+
+#[test]
+fn struct_construction_should_reuse_boxed_field_tokens_and_seed_owned() {
+    // GIVEN mutually recursive `Expr` and `Pair` with boxed fields.
+    let src = "enum Expr {\n    Lit(i64)\n    Wrap(Pair)\n    Neg(Expr)\n}\n\
+        struct Pair {\n    head: Expr\n    tail: Expr?\n}\n\
+        fn to_pair(e: Expr) -> Pair {\n    match e {\n        Expr.Neg(inner) => Pair(head: inner, tail: None)\n        other => Pair(head: other, tail: None)\n    }\n}\n";
+    // WHEN `mir::build` runs on `to_pair`.
+    let program = checked(src);
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+    let f = raw(&printed, "to_pair");
+    // THEN `e` is seeded owned, `struct Pair(...)` consumes the `Expr` token, and `certify`
+    // passes.
+    assert!(f.starts_with("fn to_pair(e#0: Expr)"), "{f}");
+    let [tok] = tokens(f)[..] else {
+        panic!("one token in\n{f}");
+    };
+    assert!(
+        f.contains(&format!("struct Pair(move inner#1, None) into [{tok}, -]")),
+        "{f}"
+    );
+    for func in &mir.functions {
+        assert_eq!(crate::mir::certify::certify(func), Ok(()));
+    }
+}

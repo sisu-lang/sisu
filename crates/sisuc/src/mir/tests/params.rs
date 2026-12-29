@@ -597,12 +597,11 @@ fn seed_counts(src: &str) -> (usize, usize, usize, Vec<bool>) {
     })
 }
 
-/// Each construction writes one counter and each arm on a parameter reads one twice, so `n`
-/// nested arms, each open around all `n` constructions, cost `n + 2 × n`, not `n × n`. Unrelated
-/// enum declarations add no counter. A construction and an arm over `n` distinct boxed enums
-/// each ask once per enum whether they have seen it, not once per pair.
+/// GIVEN nested `match` arms, wide boxed enum, struct, and optional fields
+/// WHEN lowering counts reuse seeds
+/// THEN seeding and deduplication scale linearly in the number of fields and arms
 #[test]
-fn seed_bookkeeping_is_linear() {
+fn reuse_seeding_should_scale_linearly() {
     let n = 40;
     let params: Vec<String> = (0..n).map(|i| format!("e{i}: Expr")).collect();
     let mut lets = String::new();
@@ -641,6 +640,42 @@ fn seed_bookkeeping_is_linear() {
         nils.join(", ")
     );
     let (_, deduped, counters, reuses) = seed_counts(&wide);
+    assert_eq!((deduped, counters), (2 * n, n));
+    assert_eq!(reuses, vec![true]);
+
+    let (mut structs, mut struct_fields, mut struct_args) = (String::new(), Vec::new(), Vec::new());
+    for i in 0..n {
+        writeln!(structs, "struct S{i} {{\n    back: Root\n}}")
+            .expect("writing to a `String` should not fail");
+        struct_fields.push(format!("s{i}: S{i}"));
+        struct_args.push(format!("s{i}: a{i}"));
+    }
+    let struct_wide = format!(
+        "enum Root {{\n    Nil\n    All({})\n    Wrap(Holder)\n}}\n{structs}\
+         struct Holder {{\n    {}\n}}\n\
+         fn f(r: Root) -> Holder {{\n    match r {{\n        All({}) => Holder({})\n        _ => panic(\"x\")\n    }}\n}}",
+        (0..n)
+            .map(|i| format!("S{i}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        struct_fields.join("\n    "),
+        bindings.join(", "),
+        struct_args.join(", "),
+    );
+    let (_, deduped, counters, reuses) = seed_counts(&struct_wide);
+    assert_eq!((deduped, counters), (2 * n, n));
+    assert_eq!(reuses, vec![true]);
+
+    let opt_fields: Vec<String> = (0..n).map(|i| format!("F{i}?")).collect();
+    let opt_args: Vec<String> = (0..n).map(|i| format!("Some(F{i}.Nil)")).collect();
+    let opt_wide = format!(
+        "enum Root {{\n    Nil\n    All({})\n}}\n{enums}\
+         fn f(r: Root) -> Root {{\n    match r {{\n        All({}) => Root.All({})\n        Nil => Root.Nil\n    }}\n}}",
+        opt_fields.join(", "),
+        bindings.join(", "),
+        opt_args.join(", "),
+    );
+    let (_, deduped, counters, reuses) = seed_counts(&opt_wide);
     assert_eq!((deduped, counters), (2 * n, n));
     assert_eq!(reuses, vec![true]);
 }

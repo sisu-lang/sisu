@@ -30,7 +30,7 @@ use crate::conformance::RESOLVE_ALL_CALLS;
 use crate::diagnostic::Severity;
 use crate::front_end::{PRELUDE_SOURCE, front_end, prelude_program};
 use crate::lang::STRING_CHAIN_LINKS;
-use crate::mir::{COPIED_UNDER, TAIL_ARGUMENTS};
+use crate::mir::TAIL_ARGUMENTS;
 use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::types::{Type, TypeKind};
@@ -8753,7 +8753,6 @@ const LOWERING_POINTS: &[&str] = &[
     "words count",
     "string chain",
     "tail argument",
-    "copied under",
 ];
 
 /// The key that marks `point` of `LOWERING_POINTS`.
@@ -8768,7 +8767,6 @@ fn lowering_key(point: &str) -> String {
 fn lowered(source: &str) -> FxHashSet<&'static str> {
     STRING_CHAIN_LINKS.set(0);
     TAIL_ARGUMENTS.set(0);
-    COPIED_UNDER.set(0);
     LEN_WORDS.set(0);
     let (program, diagnostics) = crate::front_end::checked(source);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}\n{source}"));
@@ -8806,7 +8804,6 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
         ("words count", LEN_WORDS.get() > 0),
         ("string chain", STRING_CHAIN_LINKS.get() > 0),
         ("tail argument", TAIL_ARGUMENTS.get() > 0),
-        ("copied under", COPIED_UNDER.get() > 0),
     ] {
         if hit {
             marked.insert(point);
@@ -9048,7 +9045,7 @@ fn gap_cells(l: GapRun) -> i64 {
 }
 fn main() { print(gap_cells(GapRun.Cell("x", Some(GapRun.Cell("y", None))))) }"#
                 .to_string(),
-            &["copied under"],
+            &[],
         ),
         (
             "a consuming match binds under an inline optional",

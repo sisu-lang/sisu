@@ -855,7 +855,6 @@ crates/sisuc/src/mir/tests/params.rs::parameter_whose_box_is_reused_stays_owned
 crates/sisuc/src/mir/tests/params.rs::pinned_parameter_in_a_tail_call_stays_borrowed
 crates/sisuc/src/mir/tests/params.rs::read_only_parameter_is_borrowed
 crates/sisuc/src/mir/tests/params.rs::returned_parameter_is_owned
-crates/sisuc/src/mir/tests/params.rs::seed_bookkeeping_is_linear
 crates/sisuc/src/mir/tests/params.rs::stored_in_a_variant_parameter_is_owned
 crates/sisuc/src/mir/tests/params.rs::tail_call_beside_a_closed_loop_keeps_the_tail_rule
 crates/sisuc/src/mir/tests/params.rs::tail_call_from_an_owned_root_hands_a_borrowed_binding_over
@@ -877,7 +876,6 @@ crates/sisuc/src/mir/tests/pattern.rs::ifsome_moves_the_payload
 crates/sisuc/src/mir/tests/pattern.rs::literals_switch_on_the_value
 crates/sisuc/src/mir/tests/pattern.rs::match_on_a_borrowed_parameter_counts_nothing
 crates/sisuc/src/mir/tests/pattern.rs::nested_pattern_tests_the_inner_box
-crates/sisuc/src/mir/tests/pattern.rs::optional_box_binding_is_copied
 crates/sisuc/src/mir/tests/pattern.rs::optional_read_in_both_arms_stays_borrowed
 crates/sisuc/src/mir/tests/pattern.rs::or_arm_keeps_the_copying_commit
 crates/sisuc/src/mir/tests/pattern.rs::or_below_a_variant_keeps_the_copying_commit
