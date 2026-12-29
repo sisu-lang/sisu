@@ -818,6 +818,15 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             false,
         ),
         (
+            "store of scalar const with reuse token",
+            Statement::Store {
+                place: whole(plain),
+                value: one(),
+                reuse: Some(token),
+            },
+            true,
+        ),
+        (
             "store of use operand",
             Statement::Store {
                 place: whole(counted),
