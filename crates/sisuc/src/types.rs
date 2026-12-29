@@ -421,7 +421,7 @@ pub(crate) enum Nominal {
     Any(InterfaceId),
 }
 
-/// Decomposes `ty` into its nominal head and type arguments when `ty` is nominal.
+/// Returns the nominal head and type arguments of `ty` when `ty` is nominal.
 pub(crate) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
     match ty.kind() {
         TypeKind::Struct(id, args) => Some((Nominal::Struct(id), args)),
@@ -441,6 +441,14 @@ pub(crate) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
         | TypeKind::Function(..)
         | TypeKind::Assoc(..) => None,
     }
+}
+
+/// Extracts the nominal head and type arguments of a matched nominal type.
+pub(crate) fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
+    let Some(parts) = nominal(ty) else {
+        unreachable!("nominal should decompose every nominal type matched by callers");
+    };
+    parts
 }
 
 /// Interns a nominal type from its head and type arguments.
@@ -1378,9 +1386,7 @@ impl Type {
             TypeKind::Array(element) => Type::array(element.subst_in(args, memo)),
             TypeKind::Optional(payload) => Type::optional(payload.subst_in(args, memo)),
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
-                let Some((head, list)) = nominal(self) else {
-                    unreachable!("nominal should decompose every nominal type");
-                };
+                let (head, list) = nominal_of(self);
                 intern_nominal(head, list.subst_in(args, memo))
             }
             TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
@@ -2466,10 +2472,6 @@ mod tests {
         assert_eq!(out, "(i64, bool) -> unit");
     }
 
-    /// GIVEN nominal (`Struct`, `Enum`, `Any`) and non-nominal types
-    /// WHEN `nominal` and `intern_nominal` run on each type
-    /// THEN `nominal` decomposes nominal types and rejects non-nominal types, and
-    /// `intern_nominal` round-trips every nominal head
     #[test]
     fn nominal_should_decompose_and_intern_struct_enum_and_any_and_reject_non_nominal() {
         let args = TypeArgs::intern(&[Type::I64]);
@@ -2505,9 +2507,6 @@ mod tests {
         }
     }
 
-    /// GIVEN pairs of nominal types with matching and mismatching heads
-    /// WHEN `same_nominal` compares them
-    /// THEN it returns argument pairs only when both sides share the same nominal head
     #[test]
     fn same_nominal_should_pair_args_only_for_matching_heads() {
         let a = TypeArgs::intern(&[Type::I64]);

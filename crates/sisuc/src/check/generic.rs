@@ -36,7 +36,8 @@ use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 use crate::types::{
-    HOLE_INDEX, MARK_INDEX, Nominal, REJECTED_INDEX, intern_nominal, nominal, same_nominal,
+    HOLE_INDEX, MARK_INDEX, Nominal, REJECTED_INDEX, intern_nominal, nominal, nominal_of,
+    same_nominal,
 };
 
 /// How many visits a walk makes before its `WalkMemo` keeps answers. The types of a normal call
@@ -1179,9 +1180,7 @@ impl Bindings {
             TypeKind::Array(element) => Type::array(self.resolve(element, unbound, seen)?),
             TypeKind::Optional(payload) => Type::optional(self.resolve(payload, unbound, seen)?),
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
-                let Some((head, args)) = nominal(ty) else {
-                    unreachable!("nominal should decompose every nominal type");
-                };
+                let (head, args) = nominal_of(ty);
                 intern_nominal(head, self.resolve_all(args, unbound, seen)?)
             }
             TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(

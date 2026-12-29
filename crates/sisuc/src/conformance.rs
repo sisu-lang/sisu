@@ -1211,9 +1211,7 @@ impl Normalizer<'_> {
                 TypeKind::Array(element) => self.walk(element)?.map(Type::array),
                 TypeKind::Optional(payload) => self.walk(payload)?.map(Type::optional),
                 TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
-                    let Some((head, args)) = types::nominal(ty) else {
-                        unreachable!("nominal should decompose every nominal type");
-                    };
+                    let (head, args) = types::nominal_of(ty);
                     self.all(args)?
                         .map(|args| types::intern_nominal(head, args))
                 }
@@ -1639,9 +1637,7 @@ impl Unifier {
                 TypeKind::Array(element) => Type::array(self.resolve(element)?),
                 TypeKind::Optional(payload) => Type::optional(self.resolve(payload)?),
                 TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
-                    let Some((head, args)) = types::nominal(ty) else {
-                        unreachable!("nominal should decompose every nominal type");
-                    };
+                    let (head, args) = types::nominal_of(ty);
                     types::intern_nominal(head, self.resolve_all(args)?)
                 }
                 TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(

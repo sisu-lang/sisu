@@ -23,7 +23,7 @@ use crate::conformance::ensure_stack;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
-use crate::types::{HOLE_INDEX, MARK_INDEX, intern_nominal, nominal, same_nominal};
+use crate::types::{HOLE_INDEX, MARK_INDEX, intern_nominal, nominal, nominal_of, same_nominal};
 
 #[cfg(test)]
 thread_local! {
@@ -4507,9 +4507,7 @@ fn fill_in(place: Type, hole: Symbol, with: Type, memo: &mut FxHashMap<Type, Typ
             TypeKind::Array(inner) => Type::array(fill_in(inner, hole, with, memo)),
             TypeKind::Optional(inner) => Type::optional(fill_in(inner, hole, with, memo)),
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
-                let Some((head, list)) = nominal(place) else {
-                    unreachable!("nominal should decompose every nominal type");
-                };
+                let (head, list) = nominal_of(place);
                 intern_nominal(head, args(list, memo))
             }
             TypeKind::Assoc(base, interface, list, k) => {

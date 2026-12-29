@@ -10,15 +10,7 @@ use super::{KahnRootKey, Kind, Table};
 use crate::conformance::ensure_stack;
 use crate::symbol::Symbol;
 use crate::tir::{Type, TypeArgs, TypeKind};
-use crate::types::{MARK_INDEX, Nominal, intern_nominal, nominal};
-
-/// Extracts the nominal head and type arguments of a matched nominal type.
-pub(super) fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
-    let Some(parts) = nominal(ty) else {
-        unreachable!("nominal should decompose every nominal type matched by callers");
-    };
-    parts
-}
+use crate::types::{MARK_INDEX, intern_nominal, nominal, nominal_of};
 
 pub(super) fn push_outside_roots(
     seen_out: &mut FxHashSet<KahnRootKey>,

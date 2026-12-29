@@ -1036,8 +1036,8 @@ fn check_infer_matches(found: &BTreeMap<String, usize>, allowed: &[(&str, usize)
         if now > limit {
             wrong.push(format!(
                 "`{file}` has {now} `TypeKind::Infer`, the row says {limit}: resolve a body type \
-                 in `resolve_local` or `close`, or use `types::nominal` inside `check/` to \
-                 match a nominal head, instead of matching it here"
+                 in `resolve_local` or `close`, or use `types::nominal` to match a nominal head, \
+                 instead of matching it here"
             ));
         } else if now == 0 {
             wrong.push(format!("`{file}` has no `TypeKind::Infer`: remove its row"));
@@ -2584,14 +2584,10 @@ fn check_wildcards(
         let now = found_view.get(&(file, fn_key)).copied().unwrap_or(0);
         if now > limit {
             if target == WildcardTarget::TypeKind {
-                let hint = if file.starts_with("check/") {
-                    "list each `TypeKind` variant explicitly or use `types::nominal`"
-                } else {
-                    "list each `TypeKind` variant explicitly"
-                };
                 wrong.push(format!(
                     "`{file}` (`{fn_key}`) has {now} wildcard `TypeKind` match arm(s), the row \
-                     says {limit}: {hint} (CODING_STANDARDS.md)"
+                     says {limit}: list each `TypeKind` variant explicitly or use \
+                     `types::nominal` (CODING_STANDARDS.md)"
                 ));
             } else {
                 wrong.push(format!(
@@ -3618,8 +3614,8 @@ fn type_kind_wildcard_guard_should_key_by_file_and_function() {
     let codegen_errors = check_type_kind_wildcards(&codegen_found, &[], &[]);
     assert_eq!(codegen_errors.len(), 1, "expected one codegen error");
     assert!(
-        codegen_errors[0].contains("list each `TypeKind` variant explicitly")
-            && !codegen_errors[0].contains("types::nominal"),
+        codegen_errors[0]
+            .contains("list each `TypeKind` variant explicitly or use `types::nominal`"),
         "unexpected codegen hint: {}",
         codegen_errors[0]
     );
