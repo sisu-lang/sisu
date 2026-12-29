@@ -75,8 +75,8 @@ code matters more than typing fewer words. Sisu takes Python's readable syntax,
 Rust's strict checks, and Swift's value semantics and reference counting
 ([ADR 0004](docs/adr/0004-python-syntax-rust-semantics-swift-memory-model.md)).
 
-Sisu's long-term target is fast, small, reliable native software above the OS
-kernel. Version 1.0 targets command-line tools, scripts, and small services
+Sisu's target is fast, small, reliable native software above the OS kernel.
+The roadmap grows through four capability horizons before any stability freeze
 ([ADR 0027](docs/adr/0027-what-sisu-is-for.md)). *Sisu* is Finnish for grit.
 
 ## Values and core features

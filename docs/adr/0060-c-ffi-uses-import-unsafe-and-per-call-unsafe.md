@@ -65,7 +65,7 @@ extern "C" fn sqlite3_close(db: CPtr<Sqlite3>) -> i32
 pub struct Db: NoCopy {
     raw: CPtr<Sqlite3>
 
-    // Milestone 12 drop block releases `self.raw` via `unsafe sqlite3_close(self.raw)`.
+    // Horizon 1 drop block releases `self.raw` via `unsafe sqlite3_close(self.raw)`.
 }
 ```
 
@@ -145,7 +145,7 @@ pub struct Db: NoCopy {
   `sisu-runtime`, while C FFI serves external libraries.
 - [ADR 0055](0055-attributes.md) stays unchanged: C struct layout uses
   `extern struct`, not an attribute.
-- [docs/roadmap.md](../roadmap.md) points its C FFI stretch goal here.
+- [docs/roadmap.md](../roadmap.md) places C FFI in Horizon 2.
 - Exact spelling of C ABI width types, marshalling helpers, and `sisu-bindgen`
   flags waits for the C FFI implementation spec.
 

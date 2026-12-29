@@ -64,8 +64,21 @@ COLOURED = [
 
 PAGE = "<!doctype html><html><head></head><body><h1>Page</h1>{}</body></html>"
 
-# Two areas: the first has a note, a counted directive, and two links, one with an anchor.
+# Two areas and two horizons: the first has a note, a counted directive, and two links.
 STATUS = """
+[[horizon]]
+id = "horizon-1"
+label = "Horizon 1"
+name = "Core"
+intro = "First <code>h</code>."
+proofs = ["First proof."]
+
+[[horizon]]
+id = "horizon-2"
+label = "Horizon 2"
+name = "Systems"
+intro = "Systems work."
+
 [[area]]
 id = "one"
 name = "One"
@@ -82,6 +95,7 @@ notes = []
 [[area.feature]]
 text = "Gamma"
 state = "next"
+horizon = "horizon-1"
 notes = [["Roadmap", "docs/roadmap.md"]]
 
 [[area]]
@@ -96,6 +110,7 @@ notes = [["Roadmap", "docs/roadmap.md"]]
 [[area.feature]]
 text = "Epsilon"
 state = "planned"
+horizon = "horizon-2"
 notes = [["Roadmap", "docs/roadmap.md"]]
 """
 
@@ -496,7 +511,10 @@ class Build(unittest.TestCase):
             files["_redirects"],
             "/ /index.html 200\n"
             "/reference/ /reference/index.html 200\n"
-            "/reference /reference/index.html 301\n",
+            "/reference /reference/index.html 301\n"
+            "/status.html /roadmap.html 301\n"
+            "/status /roadmap.html 301\n"
+            "/roadmap /roadmap.html 301\n",
         )
         everything, fonts = files["_headers"].split("\n\n")
         self.assertTrue(everything.startswith("/*\n"))
@@ -862,46 +880,60 @@ class Build(unittest.TestCase):
         self.assertIn("<li>Alpha for 1 codes</li>", board)
         self.assertRegex(board, r'<h3>Coming next</h3><ul class="nx"><li>Gamma')
 
-    def test_status_tables(self) -> None:
+    def test_roadmap_sections_should_render_horizons_next_and_works(self) -> None:
         fake_site(self, {}, {"site/data/status.toml": STATUS, "docs/diagnostics/E0001.md": ""})
-        tables = build.expand("{{status-tables}}", {})
+        overview = build.expand("{{roadmap-overview}}", {})
+        self.assertIn('href="#horizon-1"', overview)
+        self.assertIn("1 item · 1 next", overview)
+        self.assertIn("First <code>h</code>.", overview)
+        next_html = build.expand("{{roadmap-next}}", {})
+        self.assertIn("Gamma", next_html)
+        self.assertNotIn("Epsilon", next_html)
+        horizons = build.expand("{{roadmap-horizons}}", {})
         self.assertEqual(
-            re.findall(r'<h2 id="(\w+)">(\w+)</h2>\s*<p>(.*?)</p>', tables),
-            [("one", "One", "Intro <code>x</code>"), ("two", "Two", "Second.")],
+            re.findall(r'<h2 id="([^"]+)">([^<]+)</h2>', horizons),
+            [("horizon-1", "Horizon 1 — Core"), ("horizon-2", "Horizon 2 — Systems")],
         )
+        self.assertIn("<h3>Bring-up proof programs</h3>", horizons)
+        self.assertIn("<li>First proof.</li>", horizons)
         rows = re.findall(
-            r'<tr><td>(.*?)</td><td><span class="st (\w+)">(.*?)</span></td><td>(.*?)</td></tr>',
-            tables,
+            r'<tr><td>(.*?)</td><td><span class="area-tag">(.*?)</span></td>'
+            r'<td><span class="st (\w+)">(.*?)</span></td><td>(.*?)</td></tr>',
+            horizons,
         )
         self.assertEqual(
-            [row[:3] for row in rows],
-            [
-                ("Alpha for 1 codes", "ok", "Works today"),
-                ("Beta", "ok", "Works today"),
-                ("Gamma", "next", "Coming next"),
-                ("Delta", "ok", "Works today"),
-                ("Epsilon", "plan", "Planned"),
-            ],
+            [row[:4] for row in rows],
+            [("Gamma", "One", "next", "Coming next"), ("Epsilon", "Two", "plan", "Planned")],
         )
-        self.assertEqual(
-            [re.findall(r'<a href="(.*?)">(.*?)</a>', row[3]) for row in rows[:3]],
-            [
-                [
-                    (build.BLOB + "docs/adr/0001-first.md", "ADR 1"),
-                    (build.BLOB + "docs/roadmap.md#what-works-today", "Roadmap: here"),
-                ],
-                [],
-                [(build.BLOB + "docs/roadmap.md", "Roadmap")],
-            ],
-        )
+        works = build.expand("{{roadmap-works}}", {})
+        self.assertIn('<span class="wg-name">One</span>', works)
+        self.assertIn("2 features", works)
+        self.assertIn("1 feature", works)
+        self.assertIn("Alpha for 1 codes", works)
+        self.assertIn(build.BLOB + "docs/roadmap.md#what-works-today", works)
+        self.assertNotIn("Gamma", works)
 
     def test_status_state_must_be_known(self) -> None:
         fake_site(self, {}, {"site/data/status.toml": STATUS.replace('"next"', '"soon"', 1)})
         with self.assertRaisesRegex(build.BuildError, "soon"):
-            build.expand("{{status-tables}}", {})
+            build.expand("{{roadmap-horizons}}", {})
+
+    def test_status_horizon_must_be_valid(self) -> None:
+        bad_missing = STATUS.replace('horizon = "horizon-2"\n', "", 1)
+        fake_site(self, {}, {"site/data/status.toml": bad_missing})
+        with self.assertRaisesRegex(build.BuildError, "unknown or missing horizon"):
+            build.expand("{{roadmap-horizons}}", {})
+        bad_works = STATUS.replace(
+            'state = "works"\n', 'state = "works"\nhorizon = "horizon-1"\n', 1
+        )
+        fake_site(self, {}, {"site/data/status.toml": bad_works})
+        with self.assertRaisesRegex(build.BuildError, "must not set horizon"):
+            build.expand("{{roadmap-horizons}}", {})
 
     def test_status_data_must_be_complete(self) -> None:
         cases = [
+            ("horizon id", 'id = "horizon-1"\n', "horizon 1"),
+            ("horizon label", 'label = "Horizon 1"\n', "'horizon-1'"),
             ("area id", 'id = "one"\n', "area 1"),
             ("area name", 'name = "One"\n', "'one'"),
             ("area intro", 'intro = "Second."\n', "'two'"),
@@ -914,7 +946,7 @@ class Build(unittest.TestCase):
             with self.subTest(name):
                 fake_site(self, {}, {"site/data/status.toml": STATUS.replace(line, "", 1)})
                 with self.assertRaisesRegex(build.BuildError, rf"status\.toml.*{where}"):
-                    build.expand("{{status-tables}}", {})
+                    build.expand("{{roadmap-horizons}}", {})
         fake_site(
             self,
             {},
@@ -926,7 +958,10 @@ class Build(unittest.TestCase):
             build.expand("{{status-board}}", {})
 
     def test_status_note_paths_are_checked(self) -> None:
-        page = "Status\n\n<h1>Status</h1>\n{{status-tables}}\n"
+        page = (
+            "Roadmap\n\n<h1>Roadmap</h1>\n{{roadmap-horizons}}\n{{roadmap-works}}\n"
+            '<svg><symbol id="chev"></symbol></svg>\n'
+        )
         cases = [
             ("docs/roadmap.md#what-works-today", True),
             ("docs/nope.md", False),
@@ -937,7 +972,7 @@ class Build(unittest.TestCase):
                 toml = STATUS.replace("docs/roadmap.md#what-works-today", path)
                 site = fake_site(
                     self,
-                    {"status.html": page},
+                    {"roadmap.html": page},
                     {
                         "site/data/status.toml": toml,
                         "docs/adr/0001-first.md": "",

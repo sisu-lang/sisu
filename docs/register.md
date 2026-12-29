@@ -36,18 +36,17 @@ are GitHub issues.
 
 | Ruling | Decided | Committed text that says otherwise | Built by |
 | --- | --- | --- | --- |
-| Tests use the `@test` attribute, not `test` blocks. | 2026-10-26 | `docs/roadmap.md` ("What can start now", "Recovering from a panic"); ADR 0027; the lexer reserves `test` (E0083) | The attributes work |
-| The fixed-size inline array is `FixedArray<T, N>`. | 2026-10-17 | none; the roadmap's "fixed-size inline array" bullet points here | Milestone 9 part 1, Task 0 (roadmap) |
+| The fixed-size inline array is `FixedArray<T, N>`. | 2026-10-17 | none; the roadmap's Horizon 2 section points here | Horizon 2 (Systems data and performance) |
 | A bare variant `V` means `E.V` when the expected type is the enum `E`. A name that is also a local is an error. | 2026-10-31 | ADR 0019 (bare `Num(2)`, the reserved `.Variant` form); `docs/roadmap.md` ("Names and namespaces" keeps Swift's `.circle` open, with a note) | After slices: a new ADR |
-| `sisu check` builds the mir. Copies show as the loop-copy warning only, with no run-time copy report. | 2026-10-26 | `docs/architecture.md` (check stops after the checker; the mir is built on the build path only); `GLOSSARY.md` (Front end); ADR 0023 and E0030 (a chain that mono stops passes `sisu check`) | The loop-copy warning |
+| `sisu check` builds the mir. Copies show as the loop-copy warning by default. `--report-copies` lists them on request (Horizon 3). There is no run-time copy report. | 2026-10-26 | `docs/architecture.md` (check stops after the checker; the mir is built on the build path only); `GLOSSARY.md` (Front end); ADR 0023 and E0030 (a chain that mono stops passes `sisu check`) | The loop-copy warning; Horizon 3 (`--report-copies`) |
 | When projects arrive, `sisu.toml` gets a setting for the codegen unit count, and a setting for LTO once LTO exists. No environment variable sets the count. | 2026-11-02 | none | The `sisu.toml` work |
 | `--sanitize address` works on macOS through compiler-rt: `sisu` runs the pass and links `libclang_rt.asan` itself, and does not leave the link to `cc`. Today the flag is a usage error on macOS, because the link of Apple's `cc` stops at `Undefined symbols: ___asan_version_mismatch_check_v8`. | 2026-11-09 | none; `docs/development.md` says the flag works only on Linux, which stays true until this is built | A follow-up to `--sanitize address` |
 | `T \| E` is `Result<T, E: Error>`; the parser keeps the chain, the checker rejects a second error type (ADR 0051). | 2026-11-14 | none | Milestone 12 stage 2 |
 | `read_file` and `write_file` return results, while the standard streams still panic (ADR 0051, and the note in ADR 0009). | 2026-11-14 | none | Milestone 12 stage 4 |
-| `sisu verify` adds a `determinism` gate (`--repeat`, `--seed`) once the runtime gains a non-deterministic input such as file I/O, clock, env or randomness (ADR 0058). | 2026-12-27 | none | First non-deterministic runtime feature (Milestone 12) |
+| `sisu verify` adds a `determinism` gate (`--repeat`, `--seed`) once Horizon 2 adds injectable `time` and `rand` (ADR 0058). | 2026-12-27 | none | Horizon 3 (after injectable `time` and `rand`) |
 | `Result.context` has one form: `string` before closures exist, replaced by `() -> string` once closures land (ADR 0051). | 2026-12-28 | none | Milestone 9 (or Milestone 12 stage 5 if closures land first) |
 | A newtype is a single-field struct, such as `struct UserId(i64)`. It supports opt-in forwarding for `Ord`, `Hash`, and fixed arithmetic operators. | 2026-12-28 | none | Milestone 10 |
-| A struct can declare a `where` invariant. Constant arguments check at compile time, and dynamic inputs return `T?` or `T \| E`. Raw field writes are rejected, with no SMT solver and no implicit subtyping. | 2026-12-28 | none | After Milestone 12 (`T \| E` and `const` eval) |
+| A struct can declare a `where` invariant. Constant arguments check at compile time, and dynamic inputs return `T?` or `T \| E`. Raw field writes are rejected, with no SMT solver and no implicit subtyping. | 2026-12-28 | none | Horizon 3 (after Milestone 12 and `const fn`) |
 
 ## Debt
 

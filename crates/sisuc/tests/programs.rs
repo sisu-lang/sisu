@@ -2865,6 +2865,129 @@ fn linker_check_should_report_a_cc_that_cannot_run_before_the_front_end() {
 }
 
 /// GIVEN the `loops` case of `tests/run`
+/// AND a `PATH` with no `cc`
+/// WHEN `sisu build --timings` runs without `--linker`
+/// THEN it exits 1 and stderr says that `cc` cannot run
+/// AND no front-end stage runs and the output directory stays empty
+#[test]
+fn build_without_linker_should_report_missing_cc_before_the_front_end() {
+    let empty = empty_dir("no_linker_no_cc_before_front_end");
+    let out = support::sisu(
+        Path::new(RUN),
+        "loops.sisu",
+        &empty.join("loops"),
+        &["--timings"],
+    )
+    .env("PATH", empty_dir("no_linker_no_cc_before_front_end_path"))
+    .env_remove("COMPILER_PATH")
+    .output()
+    .expect("sisu starts");
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.lines().next(),
+        Some("sisu: cannot run cc: No such file or directory (os error 2)")
+    );
+    assert!(
+        !stderr.lines().any(|line| line.starts_with("timings: lex")),
+        "the front end ran: {stderr}"
+    );
+    assert_empty(&empty);
+}
+
+/// GIVEN the `loops` case of `tests/run`
+/// AND a `PATH` with a non-executable `cc` file
+/// WHEN `sisu build --timings` runs without `--linker`
+/// THEN it exits 1 and stderr reports permission denied for `cc`
+/// AND no front-end stage runs and the output directory stays empty
+#[test]
+fn build_without_linker_should_report_non_executable_cc_before_the_front_end() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let empty = empty_dir("no_linker_non_exec_cc_before_front_end");
+    let bin = empty_dir("no_linker_non_exec_cc_before_front_end_path");
+    let cc = bin.join("cc");
+    fs::write(&cc, "#!/bin/sh\nexit 0\n").expect("writes cc");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o644)).expect("sets mode 0644 on cc");
+    let out = support::sisu(
+        Path::new(RUN),
+        "loops.sisu",
+        &empty.join("loops"),
+        &["--timings"],
+    )
+    .env("PATH", &bin)
+    .env_remove("COMPILER_PATH")
+    .output()
+    .expect("sisu starts");
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.lines().next(),
+        Some("sisu: cannot run cc: Permission denied (os error 13)")
+    );
+    assert!(
+        !stderr.lines().any(|line| line.starts_with("timings: lex")),
+        "the front end ran: {stderr}"
+    );
+    assert_empty(&empty);
+}
+
+/// GIVEN the `loops` case of `tests/run`
+/// AND an empty `PATH` in an empty working directory
+/// WHEN `sisu build --timings` runs without `--linker`
+/// THEN it exits 1 and stderr says that `cc` cannot run
+/// AND no front-end stage runs and the output directory stays empty
+#[test]
+fn build_without_linker_should_report_missing_cc_when_path_is_empty() {
+    let empty = empty_dir("no_linker_empty_path_before_front_end");
+    let out = support::sisu(
+        &empty,
+        &format!("{RUN}/loops.sisu"),
+        &empty.join("loops"),
+        &["--timings"],
+    )
+    .env("PATH", "")
+    .env_remove("COMPILER_PATH")
+    .output()
+    .expect("sisu starts");
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.lines().next(),
+        Some("sisu: cannot run cc: No such file or directory (os error 2)")
+    );
+    assert!(
+        !stderr.lines().any(|line| line.starts_with("timings: lex")),
+        "the front end ran: {stderr}"
+    );
+    assert_empty(&empty);
+}
+
+/// GIVEN the `loops` case of `tests/run`
+/// AND an unset `PATH`
+/// WHEN `sisu build --timings` runs without `--linker`
+/// THEN stderr contains a `timings: lex` line because the early `cc` probe skips an unset `PATH`
+#[test]
+fn build_without_linker_should_skip_cc_probe_when_path_is_unset() {
+    let out_dir = empty_dir("no_linker_unset_path_cc_probe");
+    let out = support::sisu(
+        Path::new(RUN),
+        "loops.sisu",
+        &out_dir.join("loops"),
+        &["--timings"],
+    )
+    .env_remove("PATH")
+    .env_remove("COMPILER_PATH")
+    .output()
+    .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.lines().any(|line| line.starts_with("timings: lex")),
+        "the front end should run when PATH is unset: {stderr}"
+    );
+}
+
+/// GIVEN the `loops` case of `tests/run`
 /// AND a `PATH` whose `cc` writes two lines to stderr and exits 1, as a `cc` that is not gcc does
 /// WHEN it is built with `--linker mold --timings`
 /// THEN it exits 1, stderr names the linker and then holds both lines of `cc`
