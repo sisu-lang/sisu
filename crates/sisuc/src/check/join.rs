@@ -316,10 +316,11 @@ impl Checker<'_> {
             hole,
             fixed,
         };
-        // A required type that is a bare variable, as the element of a `[]` beside the join, is no
-        // candidate: the members join by themselves, and the context gives the variable their type.
+        // A required type that is an open join target, as the element of a `[]` beside the join,
+        // is no candidate: the members join by themselves, and the context gives the variable
+        // their type.
         let required = match expected {
-            Expectation::Required(ty, _) if self.bare_variable(ty) => None,
+            Expectation::Required(ty, _) if self.open_join_target(ty) => None,
             Expectation::Required(ty, origin) => Some((ty, origin)),
             Expectation::None | Expectation::Poisoned | Expectation::Member => None,
         };
@@ -1902,6 +1903,26 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether `e` is an unsettled nested join whose open `Any` placeholder should be skipped.
+    /// Uses `shallow` to stay linear on open structs.
+    fn open_join_placeholder(&self, hole: Option<Symbol>, at: Place, e: &tir::Expr) -> bool {
+        if self.settled_coalesce(e) {
+            return false;
+        }
+        let top = self.table.shallow(e.ty);
+        if hole.is_some()
+            && !matches!(at, Place::Part { .. })
+            && !matches!(top.kind(), TypeKind::Optional(_))
+        {
+            return false;
+        }
+        let mut ty = top;
+        while let TypeKind::Optional(inner) = ty.kind() {
+            ty = self.table.shallow(inner);
+        }
+        self.table.is_open_any(ty) && self.enter(e, e.ty).is_some()
+    }
+
     /// The first candidate of `candidates`: the top of the first member that takes part, found
     /// without the leaves inside it. `None` when that top gives no candidate.
     fn first_candidate(
@@ -1911,11 +1932,8 @@ impl Checker<'_> {
         hole: Option<Symbol>,
     ) -> Option<Type> {
         let member = &members[*taking.first()?];
-        if matches!(member.at, Place::Part { .. })
-            && let Ok(e) = &*member.value
-            && !self.settled_coalesce(e)
-            && self.table.is_open_any(e.ty)
-            && self.enter(e, e.ty).is_some()
+        if let Ok(e) = &*member.value
+            && self.open_join_placeholder(hole, member.at, e)
         {
             return None;
         }
@@ -1998,7 +2016,7 @@ impl Checker<'_> {
                 ));
                 continue;
             }
-            let (leaves, has_top) = self.candidate_leaves(member);
+            let (leaves, has_top) = self.candidate_leaves(member, hole);
             let at = member.at;
             for (k, leaf) in leaves.into_iter().enumerate() {
                 let is_top = has_top && k == 0;
@@ -2169,23 +2187,20 @@ impl Checker<'_> {
     }
 
     /// Collects the candidate leaves of `member` and whether index 0 is the member's own top.
-    /// An unsettled nested join at a `Part` place holds a placeholder `Any` variable at its top;
-    /// when a leaf holds an open variable, candidates come from the leaves so it is not shadowed.
-    fn candidate_leaves(&self, member: &mut JoinMember<'_>) -> (Vec<Leaf>, bool) {
+    /// An unsettled nested join holds an open `Any` placeholder at its top, so candidates come
+    /// from its leaves unless it has no value leaves.
+    fn candidate_leaves(
+        &self,
+        member: &mut JoinMember<'_>,
+        hole: Option<Symbol>,
+    ) -> (Vec<Leaf>, bool) {
         let mut leaves = Vec::new();
         let mut has_top = true;
         match &mut *member.value {
             Ok(e) => {
-                if matches!(member.at, Place::Part { .. })
-                    && !self.settled_coalesce(e)
-                    && self.table.is_open_any(e.ty)
-                {
+                if self.open_join_placeholder(hole, member.at, e) {
                     nested_leaves(e, &mut leaves);
-                    if leaves.is_empty()
-                        || !leaves
-                            .iter()
-                            .any(|leaf| self.table.resolve(leaf.around).holds_infer())
-                    {
+                    if leaves.is_empty() {
                         leaves.insert(0, Leaf::of(e));
                     } else {
                         has_top = false;

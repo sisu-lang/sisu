@@ -3409,7 +3409,7 @@ impl Checker<'_> {
                         Expectation::Required(want, origin),
                         None,
                     ) {
-                        Ok(_) if self.bare_variable(want) => {
+                        Ok(_) if self.open_join_target(want) => {
                             if let Some(slot) = call.slots[i].take() {
                                 let (closed, _) = self.close(
                                     &args[i].value,
@@ -3526,18 +3526,23 @@ impl Checker<'_> {
                 continue;
             }
             if joins(i) {
-                if self.nested_join(&arg.value) {
-                    late_joins.push((i, param));
-                }
+                let mut arg_late_member = false;
                 let checked = self.with_pick_guide(guided_arg, |c| {
                     c.late_argument(
                         &call,
                         i,
                         &arg.value,
                         (param, expected),
-                        (&mut deferred_tied[i], &mut late_wrapped[i]),
+                        (
+                            &mut deferred_tied[i],
+                            &mut late_wrapped[i],
+                            &mut arg_late_member,
+                        ),
                     )
                 });
+                if arg_late_member && self.nested_join(&arg.value) {
+                    late_joins.push((i, param));
+                }
                 // A poisoned argument decides nothing, and its report is the call's. A parameter
                 // that it leaves open is poisoned, so a later argument there reports only its own
                 // mistakes, as on `main`.
@@ -3599,12 +3604,10 @@ impl Checker<'_> {
         }
         let mut failed = failed.or(call.failed);
         if failed.is_none() {
+            let mut closed_by_target = vec![false; sig.declared.len()];
             for &(i, param) in &late_joins {
                 let target = self.table.resolve(param.subst(&listed_all(&call)));
                 let target = self.normalize_open(target).unwrap_or(target);
-                if !self.table.holds_open_any(target) {
-                    continue;
-                }
                 let at = args[i].value.span;
                 let (form, head) = self
                     .own_join(&args[i].value)
@@ -3635,13 +3638,18 @@ impl Checker<'_> {
                 match self.join_form(form, heading, &mut member, join_expected, None) {
                     Ok(settled) => {
                         let _ = self.unify(target, settled);
-                        if expected == Expectation::Member
-                            && !needs_target
+                        if needs_target {
+                            for t in index.decided_at(i) {
+                                closed_by_target[t] = true;
+                            }
+                            openable.retain(|&(k, _, _)| !closed_by_target[k]);
+                        } else if expected == Expectation::Member
                             && !late_wrapped[i]
                             && let Some(ret) = sig.ret
                         {
                             for t in index.decided_at(i) {
-                                if names_outside_assoc(ret, t)
+                                if !closed_by_target[t]
+                                    && names_outside_assoc(ret, t)
                                     && !openable.iter().any(|&(k, _, _)| k == t)
                                 {
                                     openable.push((t, sig.declared[t], index.members[t].clone()));
@@ -3861,29 +3869,6 @@ impl Checker<'_> {
             keep
         });
         openable.retain(|(_, _, of)| !of.iter().any(|&i| exact_dep[i]));
-        for (i, param) in late_joins {
-            if params_named(param, Reach::Everywhere)
-                .into_iter()
-                .any(|t| openable.iter().any(|&(k, _, _)| k == t))
-            {
-                continue;
-            }
-            let target = self.table.resolve(param.subst(list.get()));
-            let target = self.normalize_open(target).unwrap_or(target);
-            if !target.holds_infer() {
-                let Some(Ok(expr)) = call.slots[i].as_mut() else {
-                    unreachable!("a late-join argument of a non-failed call should be checked");
-                };
-                if let Err(reported) = self.settle_nested_open_assoc(
-                    expr,
-                    target,
-                    call.declarer.origin(i),
-                    args[i].value.span,
-                ) {
-                    return Err(Poisoned::untyped(reported));
-                }
-            }
-        }
         if !openable.is_empty()
             && let Some(ret) = sig.ret
             && !call.has_failed_slot()
@@ -4460,7 +4445,7 @@ impl Checker<'_> {
         i: usize,
         e: &ast::Expr,
         (param, expected): (Type, Expectation),
-        (deferred, late_wrapped): (&mut bool, &mut bool),
+        (deferred, late_wrapped, late_member): (&mut bool, &mut bool, &mut bool),
     ) -> Checked {
         let with: Vec<Type> = (call.bindings.found.iter())
             .map(|&ty| ty.unwrap_or(NO_BINDING))
@@ -4544,6 +4529,7 @@ impl Checker<'_> {
             let checked = mark(self.operand(e, Expectation::Required(filled, origin)));
             return self.refuse_valueless(read_jump(checked));
         }
+        *late_member = member;
         let context = if member {
             Expectation::Member
         } else {

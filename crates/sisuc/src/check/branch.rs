@@ -373,18 +373,33 @@ impl Checker<'_> {
         })
     }
 
-    /// What the branches of a join under `expected` take. A required type that is a bare variable
-    /// or holds an open local variable is no type to meet member by member: the branches are
-    /// members, and the join gives the variable their type (see `join_blocks`).
+    /// What the branches of a join under `expected` take. A required type that is an open join
+    /// target or holds an open local variable is no type to meet member by member: the branches
+    /// are members, and the join gives the variable their type (see `join_blocks`).
     pub(super) fn branches_expect(&self, expected: Expectation) -> Expectation {
         match expected {
             Expectation::Required(want, _)
-                if self.bare_variable(want) || self.table.holds_local(want) =>
+                if self.open_join_target(want) || self.table.holds_local(want) =>
             {
                 Expectation::None
             }
             _ => expected,
         }
+    }
+
+    /// Whether `ty` is an open variable whose optional depth is not fixed, so a join or array
+    /// literal infers its own type first. An `Optional` around a non-local number variable
+    /// (`?Int?`, `?Float?`) has fixed optional depth because number variables never unify with
+    /// `Optional`.
+    pub(super) fn open_join_target(&self, ty: Type) -> bool {
+        let resolved = self.table.resolve(ty);
+        if matches!(resolved.kind(), TypeKind::Optional(_))
+            && !self.table.holds_open_any(resolved)
+            && !self.table.holds_local(resolved)
+        {
+            return false;
+        }
+        self.bare_variable(resolved)
     }
 
     /// Whether `ty` is an inference variable with no type yet, or an optional of one.
@@ -521,7 +536,7 @@ impl Checker<'_> {
             let expected = match expected {
                 Expectation::Required(want, _)
                     if whole
-                        && (self.bare_variable(want)
+                        && (self.open_join_target(want)
                             || self.open_array_local(want)
                             || self.lifted_whole(&members, want)
                             || self.agreed_whole(&members, want)

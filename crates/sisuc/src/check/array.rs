@@ -239,13 +239,13 @@ impl Checker<'_> {
     }
 
     /// What each element of an array under `expected` takes: the element `E` of an expected
-    /// `[E]` or `[E]?`, required, from the origin of `expected`. A type that is no array, or a bare
-    /// variable as from a `[]` beside the array, is no type to meet. Then the elements join, and
-    /// the context meets their type.
+    /// `[E]` or `[E]?`, required, from the origin of `expected`. A type that is no array, or an
+    /// open join target as from a `[]` beside the array, is no type to meet. Then the elements
+    /// join, and the context meets their type.
     fn element_expectation(&self, expected: Expectation) -> Expectation {
         match expected {
             Expectation::Required(..) => match expected_element(expected.ty()) {
-                Some(element) if !self.bare_variable(element) => {
+                Some(element) if !self.open_join_target(element) => {
                     Expectation::Required(element, expected.origin())
                 }
                 _ => Expectation::None,

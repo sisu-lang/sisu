@@ -9127,3 +9127,77 @@ fn optional_number_target_should_keep_required_expectation_in_joins() {
         .collect();
     assert_pick_clean_rows(&built);
 }
+
+#[test]
+fn multi_argument_and_optional_number_join_controls_should_stay_unchanged() {
+    with_prelude();
+    let body_line = multi_late_program("").lines().count() - 1;
+    let reject_rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "two_arr_b closed by target rejects double-wrap in outer array join, unchanged",
+            "let _ = [two_arr_b([take_i64(s.val()), Some(2)], [take_i64(s.val()), 1]), [Some(Some(3))]][0]",
+            &[(Code::Mismatch, (body_line, 13))],
+        ),
+        (
+            "three_arr_c closed by target does not repush openable parameter, unchanged",
+            "let _ = [three_arr_c([take_i64(s.val()), Some(2)], [take_i64(s.val()), 1], [take_i64(s.val()), Some(3)]), [Some(Some(4))]][0]",
+            &[(Code::Mismatch, (body_line, 13))],
+        ),
+        (
+            "pair_late closed first parameter rejects double-wrap in outer array join, unchanged",
+            "let _ = [pair_late(Some(if c { take_i64(s.val()) } else { Some(2) }), Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_i64(s.val()) } else { 3 })), Pair(x: Some(Some(Some(4))), y: Some(Some(5)))][0]",
+            &[(Code::Mismatch, (body_line, 13))],
+        ),
+        (
+            "local optional int array keeps bare assignment mismatch, unchanged",
+            "let n = 1\nlet mut xs = [Some(n)]\nxs = [2, 3]",
+            &[(Code::Mismatch, (body_line + 2, 10))],
+        ),
+    ];
+    for &(row, body, expected) in reject_rows {
+        codes_row(row, &multi_late_program(body), expected);
+    }
+
+    let clean_rows: &[(&str, &str, &str)] = &[
+        (
+            "two_arr_b with two openable arguments opens both in outer join, unchanged",
+            "let _r: [i64?] = [two_arr_b([s.val(), 1], [s.val(), 2]), [Some(3)]][0]",
+            "(call two_arr_b<i64?> ",
+        ),
+        (
+            "three_arr_c with three openable arguments opens all in outer join, unchanged",
+            "let _r: [i64?] = [three_arr_c([s.val(), 1], [s.val(), 2], [s.val(), 3]), [Some(4)]][0]",
+            "(call three_arr_c<i64?> ",
+        ),
+        (
+            "first over None array and mixed optional array keeps open Any target, unchanged",
+            "let _r: [i64??] = first(Some([None]), Some([Some(1), Some(Some(2))])) ?? []",
+            "(call first<[i64??]?> ",
+        ),
+        (
+            "first over None and mixed optional if keeps open Any target, unchanged",
+            "let _r: i64?? = first(Some(None), Some(if c { Some(1) } else { Some(Some(2)) })) ?? None",
+            "(call first<i64???> ",
+        ),
+        (
+            "local int inside optional array stays open for later u8 assignment, unchanged",
+            "let mut n = 1\nlet _xs = second(Some([Some(n)]), Some([2, 3])) ?? []\nlet u2: u8 = 3\nn = u2",
+            "(call second<[u8?]?> ",
+        ),
+        (
+            "second over optional f64 array wraps elements, unchanged",
+            "let _r: [f64?] = second(Some([Some(1.0)]), Some([s.fval(), 1.0])) ?? []",
+            "(array (wrap (call S.FValA.fval s#0)) (wrap 1.0))",
+        ),
+        (
+            "second over optional i64 match wraps arms, unchanged",
+            "let _r: i64? = second(Some(Some(1)), Some(match k { 0 => s.val(); _ => 1 })) ?? None",
+            "(block (wrap (call S.A.val s#0)))",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = clean_rows
+        .iter()
+        .map(|&(row, body, expected)| (row, multi_late_program(body), expected))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
