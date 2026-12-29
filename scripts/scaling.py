@@ -82,6 +82,7 @@ O2_SHAPES = (
     "asserts",
     "mut take pairs",
     "any mut self",
+    "call value chain",
     "safe chain depth",
     "safe chain writes",
     "safe chain mut self",
@@ -683,6 +684,25 @@ def mut_self_chain(k: int) -> str:
         "        0\n    }\n}\n\n"
         f"fn main() {{\n    let mut xs = [Item(n: 0)]\n    let d = {chain}\n"
         '    print("{d} {xs[0].n}")\n}\n'
+    )
+
+
+def call_value_chain(k: int) -> str:
+    """Return a program with `k + 1` sequential indirect `CallValue` calls."""
+    # `pick` chooses between `@noinline` functions from runtime input, so `-O2` keeps all `k + 1`
+    # indirect calls (inlined into `@main`). MIR emits `k + 2` function `release` statements in
+    # `main` (plus 1 for `args`). All `env` pointers are `null`, so LLVM IPSCCP elides
+    # `@sisu_rc.release.fn` at `-O2`.
+    calls = "".join("    x = f({ f = pick(x); x })\n" for _ in range(k + 1))
+    return (
+        "@noinline\nfn inc(n: i64) -> i64 {\n    n + 1\n}\n\n"
+        "@noinline\nfn dec(n: i64) -> i64 {\n    n - 1\n}\n\n"
+        "@noinline\nfn pick(n: i64) -> (i64) -> i64 {\n"
+        "    if n % 2 == 0 { inc } else { dec }\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let mut x = args.len()\n"
+        "    let mut f = pick(x)\n"
+        f"{calls}    print(x)\n}}\n"
     )
 
 
@@ -1338,6 +1358,7 @@ SHAPES = {
     "string fills": (50, string_fills),
     "int fills": (50, int_fills),
     "any mut self": (250, any_mut_self),
+    "call value chain": (250, call_value_chain),
     "safe chain depth": (15, safe_chain_depth),
     "safe chain writes": (50, safe_chain_writes),
     "safe chain mut self": (50, safe_chain_mut_self),

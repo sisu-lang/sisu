@@ -41,7 +41,7 @@ fn double(n: i64) -> i64 {
 - A function cannot take the name of a built-in type, such as `i64`, or `Option`, `Result`, `Some`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
 - A function cannot take the name `print`, `eprint`, `panic`, `read_line`, `dbg`, `exchange` or `assert` ([Input and output](io.md), [Testing and verification](testing.md)). The section [Files](errors.md#files) is in development, and it changes this rule. [E0034](../diagnostics/E0034.md)
 - A function cannot be named `_`. [E0080](../diagnostics/E0080.md)
-- A binding or a parameter can take the name of a function or a struct. A call still finds the function or the struct, because a binding is never called ([Shadowing](statements.md#shadowing)).
+- A binding or a parameter can take the name of a function or a struct. In a call, the innermost binding hides the function or the struct ([Shadowing](statements.md#shadowing)).
 
 **Where a function goes**
 
@@ -134,7 +134,7 @@ fn main() {
 
 A parameter can be named `_`. It binds nothing, and a parameter list can have `_` more than once. Use it for a parameter that the function does not need.
 
-```sisu pending
+```sisu
 fn first(x: i64, _: i64) -> i64 {
     x
 }
@@ -527,7 +527,7 @@ sisu: panic at example.sisu:2:5: not yet implemented: read the file
 
 A function is a value of a function type, such as `(i64) -> i64`. A program can pass it, store it and return it ([Function types](closures.md#function-types)).
 
-```sisu pending
+```sisu
 fn double(n: i64) -> i64 {
     n * 2
 }

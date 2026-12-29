@@ -6,6 +6,7 @@ mod abi;
 mod any;
 mod arith;
 mod array;
+mod closure;
 mod deep;
 mod enums;
 mod io;
@@ -1071,6 +1072,16 @@ impl<'ctx> Codegen<'ctx, '_> {
                 value
             }
             Rvalue::CopyStr(text) => self.string_const(text),
+            Rvalue::FuncRef { func, .. } => self.func_ref(*func),
+            Rvalue::CallValue {
+                callee,
+                args,
+                modes,
+            } => {
+                let (callee, _) = self.operand(callee);
+                let eval_args: Vec<_> = args.iter().map(|arg| self.operand(arg)).collect();
+                return self.call_value(callee, &eval_args, modes, dest_ty);
+            }
             Rvalue::Borrow(place) => self.read(place, true).0,
             Rvalue::Unwrap(op) => {
                 let (value, ty) = self.operand(op);
@@ -1933,6 +1944,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             | TypeKind::Enum(..)
             | TypeKind::Optional(_)
             | TypeKind::Any(..)
+            | TypeKind::Function(..)
             | TypeKind::Param(..)
             | TypeKind::Assoc(..) => {
                 self.print_compound(stream, ty, value);

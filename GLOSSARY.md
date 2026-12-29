@@ -584,6 +584,10 @@ An outer local, parameter or `self` that a closure's body names. A capture is
 a copy made when the closure is created, and the closure cannot change it.
 _Avoid_: upvalue, closed-over variable
 
+**Environment**:
+The counted heap block that holds the copied captures of a closure. A named
+function or capture-free closure uses a null environment pointer.
+
 ## Iterators
 
 Milestone 9 adds these.

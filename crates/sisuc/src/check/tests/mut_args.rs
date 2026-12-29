@@ -1329,22 +1329,23 @@ fn context_literal_temporary_should_be_reported_as_no_place_beside_an_unrelated_
 fn function_as_a_mut_argument_should_be_reported_as_a_value() {
     let decls = "fn bump(mut x: i64) {\n    x = 1\n}\nfn answer() -> i64 {\n    42\n}\n";
     let marked = format!("{decls}fn main() {{\n    bump(mut answer)\n}}");
-    assert_eq!(found_codes(&marked), [Code::TypeAsValue]);
+    assert_eq!(found_codes(&marked), [Code::MutArgumentNotPlace]);
     let unmarked = format!("{decls}fn main() {{\n    bump(answer)\n}}");
-    assert_eq!(
-        found_codes(&unmarked),
-        [Code::TypeAsValue, Code::MutMarkerMissing]
-    );
-    // A place whose root is a function is a value too.
-    for place in ["answer[0]", "answer.n"] {
+    assert_eq!(found_codes(&unmarked), [Code::MutMarkerMissing]);
+    // A place whose root is a function is a value too (not AssignToFunction or TypeAsValue).
+    for (place, err) in [
+        ("answer[0]", Code::CannotIndex),
+        ("answer.n", Code::NoMember),
+    ] {
         let marked = format!("{decls}fn main() {{\n    bump(mut {place})\n}}");
         let found = found_codes(&marked);
         assert!(
             !found.contains(&Code::AssignToFunction),
             "`mut {place}`: {found:?}"
         );
+        assert!(found.contains(&err), "`mut {place}`: {found:?}");
         assert!(
-            found.contains(&Code::TypeAsValue),
+            found.contains(&Code::MutArgumentNotPlace),
             "`mut {place}`: {found:?}"
         );
         let unmarked = format!("{decls}fn main() {{\n    bump({place})\n}}");
@@ -1353,7 +1354,7 @@ fn function_as_a_mut_argument_should_be_reported_as_a_value() {
             !found.contains(&Code::AssignToFunction),
             "`{place}`: {found:?}"
         );
-        assert!(found.contains(&Code::TypeAsValue), "`{place}`: {found:?}");
+        assert!(found.contains(&err), "`{place}`: {found:?}");
     }
 }
 
@@ -2413,13 +2414,17 @@ fn mut_argument_beside_an_earlier_error_should_keep_its_reports() {
             "fnval: a function",
             "",
             "set(mut num)",
-            &[(E30, "Nope"), (Code::TypeAsValue, "num")],
+            &[(E30, "Nope"), (Code::MutArgumentNotPlace, "num")],
         ),
         (
             "fnfield: a field of a function",
             "",
             "set(mut num.v)",
-            &[(E30, "Nope"), (Code::TypeAsValue, "num")],
+            &[
+                (E30, "Nope"),
+                (Code::MutArgumentNotPlace, "num.v"),
+                (Code::NoMember, "v"),
+            ],
         ),
         (
             "selfv: a field of `self` outside a method",

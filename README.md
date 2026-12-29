@@ -393,7 +393,8 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
 - Eight integer types (`i8`..`i64`, `u8`..`u64`), `f32`, `f64`, `bool`, `char`, UTF-8
   `string`, and `unit`
 - Value structs with methods, `mut` parameters, move-only `NoCopy` structs with
-  `move`, optionals (`T?`), and recursive enums with payloads
+  `move`, function types with named functions as values, optionals (`T?`), and
+  recursive enums with payloads
 - Arrays, copy-on-write slices (`xs[a..b]`), comparison chains, string
   interpolation, and format specs
 - Generics, interfaces, `extend` blocks, associated types, `any I` interface

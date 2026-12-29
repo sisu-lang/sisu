@@ -1,0 +1,110 @@
+// GIVEN named and generic functions, optional and enum function storage, and an array of functions.
+// Also a struct whose `mut` callback replaces its own field.
+// WHEN `main` calls each value, uses `?.`, tests `== None`, prints types, and reassigns a callee.
+// THEN every call prints the expected value cleanly.
+
+fn set_first(mut xs: [i64]) {
+    xs[0] = 9
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn inc(x: i64) -> i64 {
+    x + 1
+}
+
+fn dbl(x: i64) -> i64 {
+    x * 2
+}
+
+fn ping() {
+    print("ping")
+}
+
+struct Button {
+    on_click: (() -> unit)?
+}
+
+struct Target {
+    on_click: () -> unit
+}
+
+enum Command {
+    Run(() -> unit)
+    Quit
+}
+
+fn replace_self(mut h: Holder) -> i64 {
+    h.cb = alt_cb
+    h.base + 1
+}
+
+fn alt_cb(mut h: Holder) -> i64 {
+    h.base + 100
+}
+
+struct Holder {
+    base: i64
+    cb: (mut Holder) -> i64
+}
+
+fn pick_flag(flag: bool) -> (i64) -> i64 {
+    if flag {
+        return inc
+    }
+    dbl
+}
+
+fn main() {
+    let seed = (read_line() ?? "ok").len()
+    let mut xs = [1, seed]
+    let setter: (mut [i64]) -> unit = set_first
+    setter(mut xs)
+    print(xs) // [9, 2]
+    print(setter) // <(mut [i64]) -> unit>
+
+    let gi: (i64) -> i64 = id
+    print(gi(41)) // 41
+    print(gi) // <(i64) -> i64>
+
+    let ops: [(i64) -> i64] = [inc, dbl]
+    let f0 = ops[0]
+    let f1 = ops[1]
+    print(f0(10)) // 11
+    print(f1(10)) // 20
+
+    let btn = Button(on_click: ping)
+    let none_btn = Button(on_click: None)
+    let opt_on: (() -> unit)? = btn.on_click
+    let opt_off: (() -> unit)? = none_btn.on_click
+    print(opt_on == None) // false
+    print(opt_on != None) // true
+    print(opt_off == None) // true
+    if let click = btn.on_click {
+        click() // ping
+    }
+
+    let target: Target? = Target(on_click: ping)
+    let empty_target: Target? = None
+    target?.on_click() // ping
+    empty_target?.on_click()
+
+    let cmd = Command.Run(ping)
+    if let Command.Run(run) = cmd {
+        run() // ping
+    }
+    let _quit = Command.Quit
+
+    let mut cur = pick_flag(seed > 0)
+    print(cur({
+        cur = dbl
+        5
+    })) // 6
+    print(cur(5)) // 10
+
+    let mut h = Holder(base: 7, cb: replace_self)
+    print(h.cb(mut h)) // 8
+    print(h.cb(mut h)) // 107
+}

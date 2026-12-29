@@ -1,0 +1,16 @@
+// GIVEN a move-only struct `File` and a function value `cb: (move File) -> i64`
+// WHEN `cb(f)` passes the variable without `move`
+// THEN it reports E0183 at `f`
+struct File: NoCopy {
+    fd: i64
+}
+
+fn close(move f: File) -> i64 {
+    f.fd
+}
+
+fn main() {
+    let f = File(fd: 1)
+    let cb: (move File) -> i64 = close
+    print(cb(f))
+}

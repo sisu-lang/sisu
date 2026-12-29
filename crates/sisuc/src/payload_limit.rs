@@ -135,8 +135,8 @@ fn layout_of(ty: Type, known: &Known, enums: usize) -> Option<Layout> {
                 payload.align,
             ))
         }
-        // The pointer to the data and the pointer to the table.
-        TypeKind::Any(..) => Some(Layout::new(2 * WORD, WORD)),
+        // The pointer to the data and the pointer to the table (or code and env for functions).
+        TypeKind::Any(..) | TypeKind::Function(..) => Some(Layout::new(2 * WORD, WORD)),
         TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Infer(_) => None,
     }
 }

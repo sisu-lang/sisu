@@ -298,6 +298,7 @@ impl Walk {
             }
             Rvalue::Copy(_)
             | Rvalue::CopyStr(_)
+            | Rvalue::FuncRef { .. }
             | Rvalue::Borrow(_)
             | Rvalue::ReadLine
             | Rvalue::Out { .. } => {}
@@ -317,6 +318,16 @@ impl Walk {
             | Rvalue::Unary { operand, .. }
             | Rvalue::Print { operand, .. }
             | Rvalue::Dbg { operand, .. } => self.operand(operand),
+            Rvalue::CallValue {
+                callee,
+                args: operands,
+                ..
+            } => {
+                self.operand(callee);
+                for operand in operands {
+                    self.operand(operand);
+                }
+            }
             Rvalue::Call { args: operands, .. }
             | Rvalue::DynCall { args: operands, .. }
             | Rvalue::Struct { args: operands, .. }

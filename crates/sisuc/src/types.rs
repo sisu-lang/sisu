@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt;
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use crate::ast::ParamMode;
 use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::tir::{EnumId, InterfaceId, StructId};
@@ -60,6 +61,8 @@ pub(crate) enum TypeKind {
     /// `any I`: a value of any type that conforms to the interface `I`, with the arguments of a
     /// generic interface (`TypeArgs::NONE` when it takes none, and without `Self`).
     Any(InterfaceId, TypeArgs),
+    /// A function value: parameter types, return type, and parameter modes.
+    Function(TypeArgs, Type, ModeList),
     /// An inference variable of the table of the function being checked (`check::infer`). It never
     /// leaves the checker: `write_back` puts its type in its place.
     Infer(InferId),
@@ -90,40 +93,49 @@ pub(crate) const MARK_INDEX: u32 = u32::MAX - 2;
 pub(crate) const ASSOC_WILD_INDEX: u32 = u32::MAX - 3;
 
 /// What a type names, anywhere inside it. Each interned type and list holds its own, so a read
-/// does not walk the type.
+/// does not walk the type. Packed into `flags: u16` so `without_optionals` stays in `Entry`'s
+/// padding.
 #[derive(Clone, Copy, Debug, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate fact that a different query asks of a type"
-)]
 struct Names {
-    /// A type parameter.
-    param: bool,
-    /// `HOLE_INDEX`.
-    open: bool,
-    /// `REJECTED_INDEX`.
-    rejected: bool,
-    /// `ASSOC_WILD_INDEX`.
-    assoc_wild: bool,
-    /// An associated type.
-    assoc: bool,
-    /// An `any` type.
-    any: bool,
-    /// An inference variable.
-    infer: bool,
-    /// The least and the largest id of the inference variables, when `infer` is true.
+    flags: u16,
+    /// The least and the largest id of the inference variables, when `FLAG_INFER` is set.
     infer_lo: u32,
     infer_hi: u32,
-    /// An optional, other than under an associated type.
-    optional: bool,
     /// How many levels of types nest in it: 0 for a type with no part. A list holds the most of
     /// its elements'.
     depth: u32,
 }
 
+const FLAG_PARAM: u16 = 1 << 0;
+const FLAG_OPEN: u16 = 1 << 1;
+const FLAG_REJECTED: u16 = 1 << 2;
+const FLAG_ASSOC_WILD: u16 = 1 << 3;
+const FLAG_ASSOC: u16 = 1 << 4;
+const FLAG_ANY: u16 = 1 << 5;
+const FLAG_INFER: u16 = 1 << 7;
+const FLAG_OPTIONAL: u16 = 1 << 8;
+
 impl Names {
+    fn has(self, flag: u16) -> bool {
+        (self.flags & flag) != 0
+    }
+
+    fn with(self, flag: u16) -> Names {
+        Names {
+            flags: self.flags | flag,
+            ..self
+        }
+    }
+
+    fn without(self, flag: u16) -> Names {
+        Names {
+            flags: self.flags & !flag,
+            ..self
+        }
+    }
+
     fn or(self, other: Names) -> Names {
-        let (infer_lo, infer_hi) = match (self.infer, other.infer) {
+        let (infer_lo, infer_hi) = match (self.has(FLAG_INFER), other.has(FLAG_INFER)) {
             (true, true) => (
                 self.infer_lo.min(other.infer_lo),
                 self.infer_hi.max(other.infer_hi),
@@ -132,16 +144,9 @@ impl Names {
             (false, _) => (other.infer_lo, other.infer_hi),
         };
         Names {
-            param: self.param || other.param,
-            open: self.open || other.open,
-            rejected: self.rejected || other.rejected,
-            assoc_wild: self.assoc_wild || other.assoc_wild,
-            assoc: self.assoc || other.assoc,
-            any: self.any || other.any,
-            infer: self.infer || other.infer,
+            flags: self.flags | other.flags,
             infer_lo,
             infer_hi,
-            optional: self.optional || other.optional,
             depth: self.depth.max(other.depth),
         }
     }
@@ -166,36 +171,44 @@ impl TypeKind {
         NAMED.set(NAMED.get() + 1);
         match self {
             TypeKind::Infer(id) => Names {
-                infer: true,
+                flags: FLAG_INFER,
                 infer_lo: id.0,
                 infer_hi: id.0,
                 ..Names::default()
             },
-            TypeKind::Param(_, i) => Names {
-                param: true,
-                open: i == HOLE_INDEX,
-                rejected: i == REJECTED_INDEX,
-                assoc_wild: i == ASSOC_WILD_INDEX,
-                ..Names::default()
-            },
+            TypeKind::Param(_, i) => {
+                let mut flags = FLAG_PARAM;
+                if i == HOLE_INDEX {
+                    flags |= FLAG_OPEN;
+                }
+                if i == REJECTED_INDEX {
+                    flags |= FLAG_REJECTED;
+                }
+                if i == ASSOC_WILD_INDEX {
+                    flags |= FLAG_ASSOC_WILD;
+                }
+                Names {
+                    flags,
+                    ..Names::default()
+                }
+            }
             TypeKind::Array(ty) => ty.names().deeper(),
-            TypeKind::Optional(ty) => Names {
-                optional: true,
-                ..ty.names().deeper()
-            },
-            TypeKind::Assoc(base, _, args, _) => Names {
-                assoc: true,
-                optional: false,
-                ..base.names().or(args.names()).deeper()
-            },
-            TypeKind::Any(_, args) => Names {
-                any: true,
-                ..if args == TypeArgs::NONE {
+            TypeKind::Optional(ty) => ty.names().deeper().with(FLAG_OPTIONAL),
+            TypeKind::Assoc(base, _, args, _) => base
+                .names()
+                .or(args.names())
+                .deeper()
+                .with(FLAG_ASSOC)
+                .without(FLAG_OPTIONAL),
+            TypeKind::Any(_, args) => {
+                let inner = if args == TypeArgs::NONE {
                     Names::default()
                 } else {
                     args.names().deeper()
-                }
-            },
+                };
+                inner.with(FLAG_ANY)
+            }
+            TypeKind::Function(params, ret, _) => params.names().or(ret.names()).deeper(),
             TypeKind::Struct(_, args) | TypeKind::Enum(_, args) if args == TypeArgs::NONE => {
                 Names::default()
             }
@@ -269,12 +282,12 @@ impl TypeArgs {
 
     /// Whether an element holds an associated type, anywhere inside it.
     pub(crate) fn has_assoc(self) -> bool {
-        self.names().assoc
+        self.names().has(FLAG_ASSOC)
     }
 
     /// Whether an element holds an inference variable, anywhere inside it.
     pub(crate) fn holds_infer(self) -> bool {
-        self.names().infer
+        self.names().has(FLAG_INFER)
     }
 
     /// The list with `Type::subst` applied to each element. A list without a parameter comes
@@ -302,7 +315,7 @@ impl TypeArgs {
 
     /// `subst`, sharing `memo` with the walk that called it.
     fn subst_in(self, with: &[Type], memo: &mut impl Memo) -> TypeArgs {
-        if !self.names().param {
+        if !self.names().has(FLAG_PARAM) {
             return self;
         }
         let slice = self.get();
@@ -328,6 +341,60 @@ impl TypeArgs {
 
 /// As the slice, so a failing test names the types, not a table index.
 impl fmt::Debug for TypeArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.get(), f)
+    }
+}
+
+/// A list of parameter modes, interned: two lists are equal exactly when their elements are.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ModeList(u32);
+
+#[derive(Default)]
+struct ModesInterner {
+    ids: FxHashMap<&'static [ParamMode], ModeList>,
+    lists: Vec<&'static [ParamMode]>,
+}
+
+/// Every mode list interned in this process, with the empty list at index 0.
+static MODES: LazyLock<Mutex<ModesInterner>> = LazyLock::new(|| {
+    Mutex::new(ModesInterner {
+        ids: FxHashMap::from_iter([(&[][..], ModeList(0))]),
+        lists: vec![&[]],
+    })
+});
+
+fn modes() -> MutexGuard<'static, ModesInterner> {
+    MODES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ModeList {
+    pub(crate) const NONE: ModeList = ModeList(0);
+
+    pub(crate) fn intern(list: &[ParamMode]) -> ModeList {
+        if list.is_empty() {
+            return Self::NONE;
+        }
+        let mut modes = modes();
+        if let Some(&interned) = modes.ids.get(list) {
+            return interned;
+        }
+        let interned = ModeList(
+            u32::try_from(modes.lists.len())
+                .expect("a process should intern fewer than 2^32 mode lists"),
+        );
+        let list: &'static [ParamMode] = Box::leak(list.into());
+        modes.lists.push(list);
+        modes.ids.insert(list, interned);
+        interned
+    }
+
+    pub(crate) fn get(self) -> &'static [ParamMode] {
+        modes().lists[self.0 as usize]
+    }
+}
+
+impl fmt::Debug for ModeList {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self.get(), f)
     }
@@ -500,7 +567,9 @@ impl Memo for Budgeted<'_> {
 enum Step<'a> {
     Type(Type),
     Close(&'static str),
+    Arrow,
     Rest(&'a [Type]),
+    FnRest(&'a [Type], &'a [ParamMode]),
     Assoc(InterfaceId, u32),
 }
 
@@ -609,8 +678,10 @@ fn write_steps<'n>(
                 out.push_str(text);
                 continue;
             }
-            Step::Rest([]) => continue,
-            Step::Type(_) | Step::Rest(_) if out.len() + owed >= NAME_LIMIT => {
+            Step::Rest([]) | Step::FnRest([], _) => continue,
+            Step::Type(_) | Step::Rest(_) | Step::FnRest(_, _) | Step::Arrow
+                if out.len() + owed >= NAME_LIMIT =>
+            {
                 // The cut elides only what has not begun: a type or the rest of a list. A type
                 // that has begun gets its end, each closer and each associated type name, so a
                 // name that ends in `.Item` or `]` still names what it began to name.
@@ -624,10 +695,14 @@ fn write_steps<'n>(
                             out.push('.');
                             out.push_str(head(Head::Assoc(*interface, *k)));
                         }
-                        Step::Type(_) | Step::Rest(_) => {}
+                        Step::Type(_) | Step::Rest(_) | Step::FnRest(_, _) | Step::Arrow => {}
                     }
                 }
                 return true;
+            }
+            Step::Arrow => {
+                out.push_str(" -> ");
+                continue;
             }
             Step::Assoc(interface, k) => {
                 out.push('.');
@@ -637,6 +712,17 @@ fn write_steps<'n>(
             Step::Rest([ty, rest @ ..]) => {
                 out.push_str(", ");
                 steps.extend([Step::Rest(rest), Step::Type(*ty)]);
+                continue;
+            }
+            Step::FnRest([ty, rest @ ..], [mode, rest_modes @ ..]) => {
+                out.push_str(", ");
+                push_mode(out, *mode);
+                steps.extend([Step::FnRest(rest, rest_modes), Step::Type(*ty)]);
+                continue;
+            }
+            Step::FnRest([ty, rest @ ..], []) => {
+                out.push_str(", ");
+                steps.extend([Step::FnRest(rest, &[]), Step::Type(*ty)]);
                 continue;
             }
             Step::Type(ty) => ty,
@@ -673,14 +759,44 @@ fn write_steps<'n>(
                 continue;
             }
             TypeKind::Optional(payload) => {
-                // `any I?` is not a type: the interface value is grouped.
-                if matches!(payload.kind(), TypeKind::Any(..)) {
+                // `any I?` and `() -> unit?` do not mean optional interface or function values.
+                if matches!(payload.kind(), TypeKind::Any(..) | TypeKind::Function(..)) {
                     out.push('(');
                     owed += 2;
                     steps.extend([Step::Close(")?"), Step::Type(payload)]);
                 } else {
                     owed += 1;
                     steps.extend([Step::Close("?"), Step::Type(payload)]);
+                }
+                continue;
+            }
+            TypeKind::Function(params, ret, modes) => {
+                let param_slice = params.get();
+                let mode_slice = modes.get();
+                if let Some((&first, rest)) = param_slice.split_first() {
+                    out.push('(');
+                    if let Some((&first_mode, rest_modes)) = mode_slice.split_first() {
+                        push_mode(out, first_mode);
+                        steps.extend([
+                            Step::Type(ret),
+                            Step::Arrow,
+                            Step::Close(")"),
+                            Step::FnRest(rest, rest_modes),
+                            Step::Type(first),
+                        ]);
+                    } else {
+                        steps.extend([
+                            Step::Type(ret),
+                            Step::Arrow,
+                            Step::Close(")"),
+                            Step::FnRest(rest, &[]),
+                            Step::Type(first),
+                        ]);
+                    }
+                    owed += 1;
+                } else {
+                    out.push_str("() -> ");
+                    steps.push(Step::Type(ret));
                 }
                 continue;
             }
@@ -706,6 +822,15 @@ fn write_steps<'n>(
         "all owed closers should be popped before returning"
     );
     cut
+}
+
+/// Writes the prefix for a parameter mode in a function type.
+fn push_mode(out: &mut String, mode: ParamMode) {
+    match mode {
+        ParamMode::Plain => {}
+        ParamMode::Mut => out.push_str("mut "),
+        ParamMode::Move => out.push_str("move "),
+    }
 }
 
 /// Writes `<` for a nonempty `args` to `out`, and pushes `<a, b>` onto `steps` with `a` on top.
@@ -782,9 +907,10 @@ struct Entry {
     without_optionals: Type,
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(
-    size_of::<Entry>() == size_of::<(TypeKind, Names)>(),
-    "storing without_optionals should fit in Entry's padding"
+    size_of::<Entry>() == 48,
+    "Entry should stay 48 bytes on 64-bit targets"
 );
 
 /// The entry of each interned handle past `SEEDS`: its kind, what it names, and
@@ -899,13 +1025,13 @@ impl Type {
 
     /// Whether the type names a type parameter, anywhere inside it.
     pub(crate) fn has_param(self) -> bool {
-        self.names().param
+        self.names().has(FLAG_PARAM)
     }
 
     /// Whether the type names a hole (`HOLE_INDEX` or `REJECTED_INDEX`), anywhere inside it.
     pub(crate) fn holds_hole(self) -> bool {
         let names = self.names();
-        names.open || names.rejected
+        names.has(FLAG_OPEN) || names.has(FLAG_REJECTED)
     }
 
     /// Returns the non-binding associated-type wildcard marker.
@@ -922,35 +1048,37 @@ impl Type {
 
     /// Whether the type holds the associated-type wildcard marker, anywhere inside it.
     pub(crate) fn holds_assoc_wild(self) -> bool {
-        self.names().assoc_wild
+        self.names().has(FLAG_ASSOC_WILD)
     }
 
     /// Whether the type holds an associated type, anywhere inside it.
     pub(crate) fn has_assoc(self) -> bool {
-        self.names().assoc
+        self.names().has(FLAG_ASSOC)
     }
 
     /// Whether the type holds an inference variable, anywhere inside it. A cache that outlives a
     /// function's table must not keep a key for which this is true: ids start at 0 in each table.
     pub(crate) fn holds_infer(self) -> bool {
-        self.names().infer
+        self.names().has(FLAG_INFER)
     }
 
     /// The least and the largest id of the inference variables in the type, or `None` when it
     /// holds none.
     pub(crate) fn infer_range(self) -> Option<(u32, u32)> {
         let names = self.names();
-        names.infer.then_some((names.infer_lo, names.infer_hi))
+        names
+            .has(FLAG_INFER)
+            .then_some((names.infer_lo, names.infer_hi))
     }
 
     /// Whether the type is an optional, or holds one, other than under an associated type.
     pub(crate) fn holds_optional(self) -> bool {
-        self.names().optional
+        self.names().has(FLAG_OPTIONAL)
     }
 
     /// Whether the type holds an `any` type, anywhere inside it.
     pub(crate) fn holds_any(self) -> bool {
-        self.names().any
+        self.names().has(FLAG_ANY)
     }
 
     /// Each interface of an `any` type inside the type, also inside the arguments of another, once
@@ -990,7 +1118,8 @@ impl Type {
     }
 
     /// Shared iterative descent over `self`: when `any_only` is true, skips subtrees without
-    /// `any` and enters associated types; otherwise skips `any` and associated types.
+    /// `any` and enters associated types and function types; otherwise skips `any`, associated
+    /// types, and function types.
     fn walk_parts(
         self,
         any_only: bool,
@@ -1007,7 +1136,7 @@ impl Type {
                 names,
                 without_optionals,
             } = ty.entry();
-            if (any_only && !names.any) || !seen.insert(ty) {
+            if (any_only && !names.has(FLAG_ANY)) || !seen.insert(ty) {
                 continue;
             }
             match kind {
@@ -1025,7 +1154,12 @@ impl Type {
                     visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Assoc(..)
+                TypeKind::Function(params, ret, _) if any_only => {
+                    stack.push(ret);
+                    stack.extend(params.get());
+                }
+                TypeKind::Function(..)
+                | TypeKind::Assoc(..)
                 | TypeKind::Any(..)
                 | TypeKind::Int(_)
                 | TypeKind::Float(_)
@@ -1154,12 +1288,12 @@ impl Type {
     /// asks this, and not `has_assoc` of the result, which is a second look.
     pub(crate) fn subst_noting_assoc(self, args: &[Type]) -> (Type, bool) {
         let names = self.names();
-        if !names.param {
-            return (self, names.assoc);
+        if !names.has(FLAG_PARAM) {
+            return (self, names.has(FLAG_ASSOC));
         }
         (
             self.subst_walk(args, &mut FxHashMap::<Type, Type>::default()),
-            names.assoc,
+            names.has(FLAG_ASSOC),
         )
     }
 
@@ -1202,6 +1336,11 @@ impl Type {
             }
             TypeKind::Enum(id, list) => Type::intern(TypeKind::Enum(id, list.subst_in(args, memo))),
             TypeKind::Any(id, list) => Type::intern(TypeKind::Any(id, list.subst_in(args, memo))),
+            TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+                params.subst_in(args, memo),
+                ret.subst_in(args, memo),
+                modes,
+            )),
             TypeKind::Assoc(base, interface, list, k) => Type::intern(TypeKind::Assoc(
                 base.subst_in(args, memo),
                 interface,
@@ -1233,6 +1372,20 @@ impl Type {
     /// `payload?`.
     pub(crate) fn optional(payload: Type) -> Type {
         Type::intern(TypeKind::Optional(payload))
+    }
+
+    /// `(params) -> ret` with the parameter modes in `modes`.
+    pub(crate) fn function(params: &[Type], ret: Type, modes: &[ParamMode]) -> Type {
+        debug_assert_eq!(
+            params.len(),
+            modes.len(),
+            "function parameter types and modes should have the same length"
+        );
+        Type::intern(TypeKind::Function(
+            TypeArgs::intern(params),
+            ret,
+            ModeList::intern(modes),
+        ))
     }
 }
 
@@ -1384,7 +1537,7 @@ mod tests {
     #[test]
     fn seed_kinds_should_name_no_parameter() {
         for kind in SEEDS {
-            assert!(!kind.names().param, "{kind:?}");
+            assert!(!kind.names().has(FLAG_PARAM), "{kind:?}");
         }
     }
 
@@ -2150,5 +2303,119 @@ mod tests {
             Some(expected_pair)
         );
         assert_eq!((rem, substituted()), (0, 3));
+    }
+
+    #[test]
+    fn function_types_should_intern_modes_format_and_hold_no_value_inline() {
+        // GIVEN plain, `mut`, and `move` variants of `([i64]) -> unit`
+        let arr_i64 = Type::array(Type::I64);
+        let plain = Type::function(&[arr_i64], Type::UNIT, &[ParamMode::Plain]);
+        let mut_fn = Type::function(&[arr_i64], Type::UNIT, &[ParamMode::Mut]);
+        let move_fn = Type::function(&[arr_i64], Type::UNIT, &[ParamMode::Move]);
+        // WHEN compared and formatted
+        // THEN each mode combination interns to a distinct handle and prints consistently
+        assert_eq!(
+            plain,
+            Type::function(&[arr_i64], Type::UNIT, &[ParamMode::Plain])
+        );
+        assert_ne!(plain, mut_fn);
+        assert_ne!(plain, move_fn);
+        assert_ne!(mut_fn, move_fn);
+        let show = |ty: Type| {
+            let mut out = String::new();
+            let cut = write_type(&mut out, ty, |_| "File");
+            assert!(!cut, "{out}");
+            out
+        };
+        let file = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
+        let mixed = Type::function(
+            &[arr_i64, file],
+            Type::UNIT,
+            &[ParamMode::Mut, ParamMode::Move],
+        );
+        assert_eq!(show(plain), "([i64]) -> unit");
+        assert_eq!(show(mut_fn), "(mut [i64]) -> unit");
+        assert_eq!(show(move_fn), "(move [i64]) -> unit");
+        assert_eq!(show(mixed), "(mut [i64], move File) -> unit");
+        let unit_fn = Type::function(&[], Type::UNIT, &[]);
+        assert_eq!(show(unit_fn), "() -> unit");
+        assert_eq!(show(Type::optional(unit_fn)), "(() -> unit)?");
+        assert_eq!(
+            show(Type::function(&[], Type::optional(Type::UNIT), &[])),
+            "() -> unit?"
+        );
+        assert!(!mixed.is_move_only(|_| true, |_| true));
+        let any_i = Type::intern(TypeKind::Any(InterfaceId(3), TypeArgs::NONE));
+        assert_eq!(
+            Type::function(&[any_i], Type::UNIT, &[ParamMode::Plain]).anys(),
+            [InterfaceId(3)]
+        );
+        // `subst` preserves parameter modes.
+        let t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let poly = Type::function(&[t], t, &[ParamMode::Mut]);
+        assert_eq!(
+            poly.subst(&[Type::I64]),
+            Type::function(&[Type::I64], Type::I64, &[ParamMode::Mut])
+        );
+    }
+
+    #[test]
+    fn function_types_should_implement_display_without_eq_or_ord() {
+        // GIVEN a function type and language interfaces
+        let lang = crate::tir::LangInterfaces {
+            display: InterfaceId(0),
+            eq: InterfaceId(1),
+            ord: InterfaceId(2),
+            no_copy: InterfaceId(3),
+        };
+        let fn_ty = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
+        // WHEN checking generated conformances
+        // THEN Display holds while Eq and Ord fail
+        assert_eq!(
+            crate::conformance::generated(lang, fn_ty, lang.display),
+            crate::conformance::Generated::Holds
+        );
+        assert_eq!(
+            crate::conformance::generated(lang, fn_ty, lang.eq),
+            crate::conformance::Generated::Fails
+        );
+        assert_eq!(
+            crate::conformance::generated(lang, fn_ty, lang.ord),
+            crate::conformance::Generated::Fails
+        );
+    }
+
+    #[test]
+    fn truncated_fn_should_not_dangle_arrow() {
+        // GIVEN a 7-parameter function type of long struct names exceeding NAME_LIMIT inside
+        // `Step::FnRest`
+        let long_name = "VeryLongStructNameForTruncatedFunctionTypeTest";
+        let s = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
+        let long_fn = Type::function(&[s, s, s, s, s, s, s], Type::I64, &[ParamMode::Plain; 7]);
+        // WHEN formatted with `write_type`
+        let mut out = String::new();
+        let cut = write_type(&mut out, long_fn, |_| long_name);
+        // THEN truncation does not leave a dangling `) -> `
+        assert!(cut, "{out}");
+        assert!(!out.ends_with(") -> "), "{out}");
+    }
+
+    #[test]
+    fn mode_list_debug_and_empty_modes_write_type_should_format() {
+        // GIVEN a `ModeList` and a function type constructed with an empty mode list
+        let modes = ModeList::intern(&[ParamMode::Plain, ParamMode::Mut, ParamMode::Move]);
+        let fn_ty = Type::intern(TypeKind::Function(
+            TypeArgs::intern(&[Type::I64, Type::BOOL]),
+            Type::UNIT,
+            ModeList::NONE,
+        ));
+        // WHEN formatted via Debug and `write_type`
+        let dbg = format!("{modes:?}");
+        let mut out = String::new();
+        let cut = write_type(&mut out, fn_ty, |_| "X");
+        // THEN both produce valid output without panicking
+        assert_eq!(dbg, "[Plain, Mut, Move]");
+        assert!(!cut);
+        assert_eq!(out, "(i64, bool) -> unit");
     }
 }

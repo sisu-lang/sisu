@@ -400,7 +400,7 @@ fn declares(kind: Kind) -> bool {
 // Whether a line break may follow a token of this kind inside an open bound list.
 fn ends_in_list(kind: Kind) -> bool {
     match kind {
-        Ident | Gt | Shr | RBracket | Question | QuestionQuestion | SelfType => true
+        Ident | Gt | Shr | RBracket | RParen | Question | QuestionQuestion | SelfType => true
         _ => false
     }
 }
@@ -445,8 +445,8 @@ struct Statement {
     fn keep_list_open(mut self, kind: Kind) -> bool {
         let opened = self.params
         let stays = match kind {
-            Ident | Comma | Colon | Amp | Lt | LBracket | RBracket | Dot | Question |
-            QuestionQuestion | SelfType => true
+            Ident | Comma | Colon | Amp | Lt | LBracket | RBracket | LParen | RParen | Arrow |
+            Mut | Move | Dot | Question | QuestionQuestion | SelfType => true
             Gt => self.nested > 0
             Shr => self.nested > 1
             _ => false
@@ -606,6 +606,10 @@ struct Pending {
     col: i64
     // Whether an open bound list lets the line go on with a name, `,`, `:`, `&`, `>`, `]` or `?`.
     params: bool
+    // Whether the line ended on `)`, which continues a bound list only with punctuation.
+    rparen: bool
+    // Whether a `->` on the next line continues this header or type annotation.
+    arrow: bool
 }
 
 // Skips the rest of an escape after its `\`: the char after it, and for `\u{...}` the digits
@@ -680,7 +684,8 @@ struct Lexer {
         if let p = self.pending {
             self.pending = None
             let goes_on = kind == Kind.Dot || kind == Kind.QuestionDot ||
-                p.params && goes_on_in_list(kind)
+                p.params && goes_on_in_list(kind) && (!p.rparen || kind != Kind.Ident) ||
+                p.arrow && kind == Kind.Arrow
             if !goes_on {
                 self.put(Kind.Newline, p.line, p.col, "")
             }
@@ -765,9 +770,12 @@ struct Lexer {
         }
         if self.pending == None && self.ends_statement() {
             let n = self.tokens.len()
-            let in_list = self.trailing == 0 && ends_in_list(self.tokens[n - 1].kind)
+            let last = self.tokens[n - 1].kind
+            let in_list = self.trailing == 0 && ends_in_list(last)
             let params = in_list && self.tracker.current.params
-            self.pending = Pending(line: text.line, col: text.cs.len() + 1, params: params)
+            let rparen = self.trailing == 0 && last == Kind.RParen
+            let arrow = self.trailing == 0 && (self.tracker.current.head == Head.Declaration || self.tracker.current.annotation != None)
+            self.pending = Pending(line: text.line, col: text.cs.len() + 1, params: params, rparen: rparen, arrow: arrow)
         }
     }
 

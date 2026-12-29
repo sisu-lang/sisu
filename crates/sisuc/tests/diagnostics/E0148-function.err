@@ -1,0 +1,26 @@
+error[E0148]: `() -> unit` is a function type, not an interface
+ --> E0148-function.sisu:7:11
+  |
+7 | struct S: () -> unit {
+  |           ^^^^^^^^^^
+
+error[E0148]: `() -> unit` is a function type, not an interface
+  --> E0148-function.sisu:11:13
+   |
+11 | fn _call<T: () -> unit>(_cb: T) {
+   |             ^^^^^^^^^^
+
+error[E0148]: `() -> unit` is a function type, not an interface
+  --> E0148-function.sisu:15:16
+   |
+15 | interface Sub: () -> unit {
+   |                ^^^^^^^^^^
+
+error[E0148]: `Callback` is a function type, not an interface
+  --> E0148-function.sisu:19:14
+   |
+19 | fn _alias<T: Callback>(_cb: T) {
+   |              ^^^^^^^^
+
+sisu: 4 errors
+sisu: for more on a code, run `sisu explain <code>`: E0148

@@ -489,6 +489,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.call(self.helper(Helper::Show, ty), &args);
             }
             TypeKind::Any(..) => self.show_any(sink, ty, value, quoted),
+            TypeKind::Function(..) => {
+                let shown = format!("<{}>", self.program.type_name(ty));
+                self.show_text("sisu_show_str", sink, &shown);
+            }
             TypeKind::Unit => self.show_text("sisu_show_str", sink, "()"),
             _ => unreachable!("only a type with a value should be written, never `never`"),
         }
@@ -622,7 +626,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// Writes the text that the written `to_string` `method` returns for `receiver`.
-    /// Retains `receiver` first when `method` owns it, then releases the returned string.
+    /// Calls the MIR borrowing adapter when `method` owns its receiver.
     fn show_written(
         &self,
         sink: PointerValue<'ctx>,
@@ -630,12 +634,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         ty: Type,
         receiver: BasicValueEnum<'ctx>,
     ) {
-        let owned = !self.mir.functions[method.0].borrowed[0];
-        if owned {
-            self.retain(receiver, ty);
-        }
+        let target = self.mir.display_adapter(method);
         let text = self
-            .call_written(method, &[(receiver, ty)])
+            .call_written(target, &[(receiver, ty)])
             .expect("a written `to_string` should return a `string`");
         self.show_call(
             "sisu_show_str",

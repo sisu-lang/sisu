@@ -285,7 +285,6 @@ crates/sisuc/src/check/tests/mod.rs::return_value_in_main_still_warns_about_dead
 crates/sisuc/src/check/tests/mod.rs::return_value_in_unit_fn
 crates/sisuc/src/check/tests/mod.rs::return_value_type
 crates/sisuc/src/check/tests/mod.rs::self_outside_method
-crates/sisuc/src/check/tests/mod.rs::separate_namespaces
 crates/sisuc/src/check/tests/mod.rs::shadow_in_block
 crates/sisuc/src/check/tests/mod.rs::shadowing_makes_two_locals
 crates/sisuc/src/check/tests/mod.rs::spills_call_argument

@@ -1,0 +1,17 @@
+// GIVEN a struct with optional function fields `(() -> unit)?` and `(() -> unit)??`
+// WHEN those fields are called directly with `()`
+// THEN E0058 gives no fix and suggests `if let` unwrapping
+struct Button {
+    on_click: (() -> unit)?
+    double_click: (() -> unit)??
+}
+
+fn hi() {
+    print("hi")
+}
+
+fn main() {
+    let b = Button(on_click: hi, double_click: Some(hi))
+    b.on_click()
+    b.double_click()
+}

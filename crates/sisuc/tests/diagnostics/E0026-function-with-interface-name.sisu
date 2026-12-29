@@ -1,0 +1,5 @@
+// GIVEN a user function named `Eq`, which is a built-in language interface
+// WHEN `sisu check` checks the program
+// THEN it reports E0026 on `Eq` and poisons uses of `Eq`
+fn Eq() {}
+fn main() { let _a = Eq }

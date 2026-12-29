@@ -332,8 +332,16 @@ def reference_dir(
 def built_site(
     test: unittest.TestCase, pages: Mapping[str, str], listed: list[str] | None = None
 ) -> Path:
-    """The real site built with `pages` and the page that the tour names as its reference."""
-    reference_dir(test, {**pages, "testing": "# Testing\n\nText.\n"}, listed)
+    """The real site built with `pages` and the pages that the tour names as its references."""
+    reference_dir(
+        test,
+        {
+            **pages,
+            "closures": "# Closures\n\n## Function types\n\nText.\n",
+            "testing": "# Testing\n\nText.\n",
+        },
+        listed,
+    )
     tmp = tempfile.TemporaryDirectory()
     test.addCleanup(tmp.cleanup)
     out = Path(tmp.name) / "site"
@@ -1984,7 +1992,7 @@ class Build(unittest.TestCase):
         built_site(self, REF_PAGES)
         self.assertEqual(
             sorted(call.args[1].stem for call in render.call_args_list),
-            sorted([*REF_PAGES, "testing"]),
+            sorted([*REF_PAGES, "closures", "testing"]),
         )
 
     def test_reference_links_should_become_site_links(self) -> None:

@@ -1,0 +1,10 @@
+error[E0170]: argument 1 of `f` has type `i64`, but its `mut` argument has type `string`
+  --> E0170-fn-value.sisu:11:11
+   |
+11 |     f(mut s)
+   |           ^ has type `string`
+   |
+   = help: a `mut` argument must have exactly the parameter's type: the callee stores an `i64` back into the place
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0170

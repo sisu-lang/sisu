@@ -1,0 +1,10 @@
+// GIVEN a generic function `id<T>(x: T) -> T` used as a value with no context
+// WHEN `let f = id` is never given a type
+// THEN it reports E0050 at `id`
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn main() {
+    let _f = id
+}

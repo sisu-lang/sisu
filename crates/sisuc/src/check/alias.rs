@@ -226,6 +226,15 @@ impl Checker<'_> {
                 self.alias_refs(element, params, out);
             }
             ast::TypeKind::Member { base, .. } => self.alias_refs(base, params, out),
+            ast::TypeKind::Function {
+                params: fn_params,
+                ret,
+            } => {
+                for param in fn_params {
+                    self.alias_refs(&param.ty, params, out);
+                }
+                self.alias_refs(ret, params, out);
+            }
             ast::TypeKind::SelfType => {}
         }
     }

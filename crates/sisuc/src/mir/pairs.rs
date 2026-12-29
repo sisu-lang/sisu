@@ -349,9 +349,11 @@ fn borrowed(stmt: Statement) -> Statement {
                 },
                 Rvalue::Use(_)
                 | Rvalue::CopyStr(_)
+                | Rvalue::FuncRef { .. }
                 | Rvalue::Borrow(_)
                 | Rvalue::Unwrap(_)
                 | Rvalue::Call { .. }
+                | Rvalue::CallValue { .. }
                 | Rvalue::DynCall { .. }
                 | Rvalue::ToAny(_)
                 | Rvalue::Trim(_)

@@ -854,7 +854,8 @@ impl Statement {
     /// list also stays open through arrays, optionals, `Self` and member types.
     fn keep_list_open(&mut self, kind: &TokenKind) -> bool {
         use TokenKind::{
-            Colon, Comma, Dot, Gt, Ident, LBracket, Lt, QuestionQuestion, RBracket, Shr,
+            Arrow, Colon, Comma, Dot, Gt, Ident, LBracket, LParen, Lt, Move, Mut, QuestionQuestion,
+            RBracket, RParen, Shr,
         };
         let opened = self.params;
         self.params = opened
@@ -866,6 +867,11 @@ impl Statement {
                 | Lt
                 | LBracket
                 | RBracket
+                | LParen
+                | RParen
+                | Arrow
+                | Mut
+                | Move
                 | Dot
                 | TokenKind::Question
                 | QuestionQuestion
@@ -1347,7 +1353,12 @@ fn continues_line(
     let code = &rest[gap..];
     // `..` starts a range, not a continuation.
     let dot = code.starts_with('.') && !code.starts_with("..") || code.starts_with("?.");
-    (dot || continues_params(source, code, tokens, brackets)).then_some(gap)
+    let arrow = code.starts_with("->") && brackets.trailing_semicolons == 0 && {
+        let s = brackets.statements.read(source, tokens, tokens.len());
+        matches!(brackets.statements.attr, Attr::None | Attr::Args(_))
+            && (s.header == Some(true) || s.annotation.is_some())
+    };
+    (dot || arrow || continues_params(source, code, tokens, brackets)).then_some(gap)
 }
 
 /// The last token that is not a `Newline`, nor, in a block, a `;` that separates statements: the
@@ -1397,28 +1408,31 @@ fn ends_statement(source: &str, tokens: &[Token], brackets: &mut Brackets) -> bo
 /// a name, or in the `>`, `]`, `?` or `Self` of a bound's arguments, so a line that ends in
 /// anything else, a `;` too, stops the check before it reads the word or the statement.
 fn continues_params(source: &str, code: &str, tokens: &[Token], brackets: &mut Brackets) -> bool {
+    let Some(last) = tokens.last() else {
+        return false;
+    };
     if !matches!(
-        tokens.last(),
-        Some(Token {
-            kind: TokenKind::Ident(_)
-                | TokenKind::Gt
-                | TokenKind::Shr
-                | TokenKind::RBracket
-                | TokenKind::Question
-                | TokenKind::QuestionQuestion
-                | TokenKind::SelfType,
-            ..
-        })
+        last.kind,
+        TokenKind::Ident(_)
+            | TokenKind::Gt
+            | TokenKind::Shr
+            | TokenKind::RBracket
+            | TokenKind::RParen
+            | TokenKind::Question
+            | TokenKind::QuestionQuestion
+            | TokenKind::SelfType
     ) {
         return false;
     }
+    let after_rparen = last.kind == TokenKind::RParen;
     let word = &code[..code
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(code.len())];
     let listed = code.starts_with([',', ':', ']', '?'])
         || code.starts_with('&') && !code.starts_with("&&") && !code.starts_with("&=")
         || code.starts_with('>') && !code.starts_with(">=") && !code.starts_with(">>=")
-        || word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !after_rparen
+            && word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && keyword(word).is_none();
     listed
         && brackets
@@ -5560,6 +5574,42 @@ mod tests {
         // THEN each returns its exact backticked operator spelling
         for (kind, expected) in cases {
             assert_eq!(kind.describe(), format!("`{expected}`"));
+        }
+    }
+
+    #[test]
+    fn function_type_and_fat_arrow_layout_should_continue_cleanly() {
+        // GIVEN multiline function-type parameters, arrow continuations, `=>` continuations,
+        // and ADR 0055 attributes before generic headers that hold function types
+        let cases = [
+            ("fn f(g: (\n    i64,\n    mut [i64]\n) -> unit) {}\n", 1),
+            (
+                "@inline\nfn f(g: (\n    i64,\n    mut [i64]\n) -> unit) {}\n",
+                2,
+            ),
+            ("fn f<T: Convert<(i64) -> unit\n>>(x: T) {}\n", 1),
+            (
+                "fn f<T: Convert<(\n    i64,\n    mut [i64]\n) -> unit\n>>(x: T) {}\n",
+                1,
+            ),
+            ("fn f<T: Convert<(i64)\n    -> unit>>(x: T) {}\n", 1),
+            ("fn f<T: Convert<(i64) -> (unit)\n>>(x: T) {}\n", 1),
+            ("@test\nfn _f<T: Convert<(i64) -> Box<i64>\n>>() {}\n", 1),
+            ("type F = (i64)\n    -> unit\n", 1),
+            ("type F = (i64)\n    -> (i64)\n    -> i64\n", 1),
+            ("fn main() {\n    let f = x =>\n        x + 1\n}\n", 2),
+        ];
+        // WHEN each source is lexed
+        // THEN no line break splits the function type, bound list, or `=>` body
+        for (src, expected) in cases {
+            let lexed = lex(src).expect("the lexer should accept the source");
+            assert_eq!(lexed.diagnostics, [], "{src}");
+            let breaks = lexed
+                .tokens
+                .iter()
+                .filter(|t| t.kind == TokenKind::Newline)
+                .count();
+            assert_eq!(breaks, expected, "{src}: {:?}", lexed.tokens);
         }
     }
 }

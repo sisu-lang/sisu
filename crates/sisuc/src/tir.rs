@@ -958,6 +958,18 @@ pub(crate) enum ExprKind {
     /// A value of an object type, or of an `any` of another interface, where the `any` type of
     /// the node is expected.
     ToAny(Box<Expr>),
+    /// A named user or prelude function used as a value, with its type arguments.
+    FuncRef {
+        func: FuncId,
+        types: TypeArgs,
+    },
+    /// An indirect call of the function value `callee` with `args`. `modes` says, for each of
+    /// `args`, how the call passes it.
+    CallValue {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        modes: Vec<DynArgMode>,
+    },
     /// A call through the table of the receiver, an `any` value that `args` hold first, of the
     /// requirement `method` of `interface` with the arguments `iargs`. `mono` makes it from an
     /// `InterfaceCall` whose receiver is an `any` value. `modes` says, for each of `args`, how
@@ -1247,7 +1259,11 @@ impl Type {
         match self.kind() {
             // An `any` is counted through its data pointer, an object or a box. A variable may be
             // counted: the checker asks before `write_back` puts its type in its place.
-            TypeKind::String | TypeKind::Array(_) | TypeKind::Any(..) | TypeKind::Infer(_) => true,
+            TypeKind::String
+            | TypeKind::Array(_)
+            | TypeKind::Any(..)
+            | TypeKind::Function(..)
+            | TypeKind::Infer(_) => true,
             TypeKind::Enum(id, _) => enums[id.0].counted,
             TypeKind::Struct(id, _) => structs[id.0].counted,
             TypeKind::Optional(_) => self.without_optionals().is_counted(enums, structs),
@@ -1546,8 +1562,12 @@ impl ExprKind {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
-            | ExprKind::Local(_) => false,
+            | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. } => false,
             ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_) => true,
+            ExprKind::CallValue { callee, args, .. } => {
+                callee.exits() || args.iter().any(Expr::exits)
+            }
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
@@ -1665,10 +1685,14 @@ impl ExprKind {
             | ExprKind::Unit
             | ExprKind::ReadLine
             | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
             | ExprKind::Continue { .. } => false,
             ExprKind::Move { .. } => true,
             ExprKind::Break { value, .. } | ExprKind::Return(value) => {
                 value.as_ref().is_some_and(|v| v.has_move)
+            }
+            ExprKind::CallValue { callee, args, .. } => {
+                callee.has_move || args.iter().any(Expr::has_move)
             }
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
@@ -1825,9 +1849,16 @@ impl Expr {
             | ExprKind::Unit
             | ExprKind::ReadLine
             | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Break { value: None, .. }
             | ExprKind::Return(None) => {}
+            ExprKind::CallValue { callee, args, .. } => {
+                mode.visit_expr(callee);
+                for e in args.iter_mut() {
+                    mode.visit_expr(e);
+                }
+            }
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
@@ -2098,7 +2129,9 @@ impl Expr {
     pub(crate) fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
         f(&mut self.ty);
         match &mut self.kind {
-            ExprKind::Call { types, .. } => each_args_type_mut(types, f),
+            ExprKind::Call { types, .. } | ExprKind::FuncRef { types, .. } => {
+                each_args_type_mut(types, f);
+            }
             ExprKind::InterfaceCall { iargs, types, .. } => {
                 each_args_type_mut(iargs, f);
                 each_args_type_mut(types, f);
@@ -2180,6 +2213,7 @@ impl Expr {
             | ExprKind::Equal { .. }
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
+            | ExprKind::CallValue { .. }
             | ExprKind::Return(_) => {}
         }
         self.each_child_mut(&mut |child| child.each_type_mut(f));
@@ -2308,10 +2342,17 @@ impl Expr {
             | K::None
             | K::Unit
             | K::Local(_)
+            | K::FuncRef { .. }
             | K::ReadLine
             | K::Break { value: None, .. }
             | K::Continue { .. }
             | K::Return(None) => {}
+            K::CallValue { callee, args, .. } => {
+                callee.visit_nodes(f);
+                for arg in args {
+                    arg.visit_nodes(f);
+                }
+            }
             K::Call { args, .. }
             | K::InterfaceCall { args, .. }
             | K::DynCall { args, .. }
@@ -2527,7 +2568,25 @@ impl fmt::Display for Type {
             TypeKind::Enum(id, _) => return write!(f, "enum#{}", id.0),
             TypeKind::Any(id, _) => return write!(f, "any#{}", id.0),
             TypeKind::Array(element) => return write!(f, "[{element}]"),
+            TypeKind::Optional(payload) if matches!(payload.kind(), TypeKind::Function(..)) => {
+                return write!(f, "({payload})?");
+            }
             TypeKind::Optional(payload) => return write!(f, "{payload}?"),
+            TypeKind::Function(params, ret, modes) => {
+                f.write_str("(")?;
+                for (i, (param, &mode)) in params.get().iter().zip(modes.get()).enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    match mode {
+                        crate::ast::ParamMode::Plain => {}
+                        crate::ast::ParamMode::Mut => f.write_str("mut ")?,
+                        crate::ast::ParamMode::Move => f.write_str("move ")?,
+                    }
+                    write!(f, "{param}")?;
+                }
+                return write!(f, ") -> {ret}");
+            }
         })
     }
 }
@@ -2716,6 +2775,20 @@ impl Printer<'_> {
                 f.write_str("(. ")?;
                 self.expr(f, base)?;
                 write!(f, " {})", self.program.struct_field(base.ty, *index))
+            }
+            ExprKind::FuncRef { func, types } => {
+                let name = &self.program.functions[func.0].name;
+                let types = self.program.args_name(types.get());
+                write!(f, "(func-ref {name}{types})")
+            }
+            ExprKind::CallValue { callee, args, .. } => {
+                f.write_str("(call-value ")?;
+                self.expr(f, callee)?;
+                for arg in args {
+                    f.write_str(" ")?;
+                    self.expr(f, arg)?;
+                }
+                f.write_str(")")
             }
             ExprKind::DynCall {
                 interface,
@@ -4898,6 +4971,21 @@ mod tests {
                 2,
             ),
             (
+                ExprKind::FuncRef {
+                    func: FuncId(0),
+                    types: TypeArgs::NONE,
+                },
+                0,
+            ),
+            (
+                ExprKind::CallValue {
+                    callee: n(1),
+                    args: ints([2, 3]),
+                    modes: vec![DynArgMode::Owned; 2],
+                },
+                3,
+            ),
+            (
                 ExprKind::Convert {
                     operand: n(1),
                     wrapping: false,
@@ -5252,5 +5340,64 @@ mod tests {
             "0.1f32"
         );
         assert_eq!(show(ExprKind::Float(f64::NAN), Type::F32), "nan");
+    }
+
+    #[test]
+    fn function_type_and_call_value_should_print() {
+        // GIVEN an optional multi-parameter function type with all modes and a CallValue expr
+        let fn_ty = Type::function(
+            &[Type::I64, Type::BOOL, Type::STRING],
+            Type::UNIT,
+            &[
+                crate::ast::ParamMode::Plain,
+                crate::ast::ParamMode::Mut,
+                crate::ast::ParamMode::Move,
+            ],
+        );
+        let opt_fn_ty = Type::optional(fn_ty);
+        let program = Program::default();
+        let function = Function {
+            name: "f".into(),
+            span: Span::new(0, 0),
+            owner: None,
+            conformance: None,
+            method: None,
+            type_params: Vec::new(),
+            owner_params: 0,
+            prelude: false,
+            inlining: Inlining::Default,
+            test: None,
+            cover_entry: None,
+            cover_header: None,
+            cover_body: None,
+            params: Vec::new(),
+            move_params: Vec::new(),
+            needs_move_check: false,
+            ret: Type::UNIT,
+            locals: vec![Local {
+                name: Some("cb".to_owned()),
+                ty: fn_ty,
+                mutable: false,
+            }],
+            body: block(Vec::new()),
+        };
+        let printer = Printer {
+            program: &program,
+            function: &function,
+        };
+        let call_val = expr(
+            ExprKind::CallValue {
+                callee: Box::new(expr(ExprKind::Local(LocalId(0)), fn_ty)),
+                args: vec![expr(ExprKind::Int(1), Type::I64)],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::UNIT,
+        );
+        // WHEN printed
+        let shown_ty = opt_fn_ty.to_string();
+        let shown_expr = format!("{}", fmt::from_fn(|f| printer.expr(f, &call_val)));
+        // THEN optional parens, parameter modes, and call-value shape are shown
+        assert_eq!(shown_ty, "((i64, mut bool, move string) -> unit)?");
+        assert!(shown_expr.starts_with("(call-value "), "{shown_expr}");
     }
 }

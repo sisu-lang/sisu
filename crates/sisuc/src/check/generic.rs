@@ -130,6 +130,12 @@ fn mark_params(ty: Type, named: &mut [bool], seen: &mut WalkMemo<Type, ()>) {
                 mark_params(arg, named, seen);
             }
         }
+        TypeKind::Function(params, ret, _) => {
+            for &param in params.get() {
+                mark_params(param, named, seen);
+            }
+            mark_params(ret, named, seen);
+        }
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -183,6 +189,12 @@ pub(super) fn params_named(ty: Type, reach: Reach) -> Vec<usize> {
                     }
                 }
             }
+            TypeKind::Function(params, ret, _) => {
+                for &param in params.get() {
+                    walk(param, reach, found, seen);
+                }
+                walk(ret, reach, found, seen);
+            }
             _ => unreachable!("only a kind with a child can name a parameter"),
         }
         seen.put(ty, ());
@@ -231,6 +243,10 @@ fn names_outside_in(ty: Type, param: usize, seen: &mut WalkMemo<Type, ()>) -> bo
         TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             (args.get().iter()).any(|&arg| names_outside_in(arg, param, seen))
         }
+        TypeKind::Function(params, ret, _) => {
+            (params.get().iter()).any(|&arg| names_outside_in(arg, param, seen))
+                || names_outside_in(ret, param, seen)
+        }
         TypeKind::Assoc(..) => false,
         _ => unreachable!("only a kind with a child can name a parameter"),
     };
@@ -278,6 +294,12 @@ fn mark_by_assoc(
             for &arg in args.get() {
                 mark_by_assoc(arg, true, inside, outside, seen);
             }
+        }
+        TypeKind::Function(params, ret, _) => {
+            for &arg in params.get() {
+                mark_by_assoc(arg, under, inside, outside, seen);
+            }
+            mark_by_assoc(ret, under, inside, outside, seen);
         }
         _ => unreachable!("only a kind with a child can name a parameter"),
     }
@@ -618,6 +640,11 @@ fn holds_param(ty: Type, param: Type, seen: &mut WalkMemo<Type, ()>) -> bool {
         TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             (args.get().iter()).any(|&arg| arg == param || holds_param(arg, param, seen))
         }
+        TypeKind::Function(params, ret, _) => {
+            (params.get().iter()).any(|&arg| arg == param || holds_param(arg, param, seen))
+                || ret == param
+                || holds_param(ret, param, seen)
+        }
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -665,6 +692,10 @@ fn names_marked_in(
         TypeKind::Optional(inner) => optionals && names_marked_in(inner, marked, optionals, seen),
         TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             (args.get().iter()).any(|&arg| names_marked_in(arg, marked, optionals, seen))
+        }
+        TypeKind::Function(params, ret, _) => {
+            (params.get().iter()).any(|&arg| names_marked_in(arg, marked, optionals, seen))
+                || names_marked_in(ret, marked, optionals, seen)
         }
         TypeKind::Assoc(..) => false,
         _ => unreachable!("only a kind with a child can name a parameter"),
@@ -716,6 +747,11 @@ fn mark_carried_params(
         }
     } else if let TypeKind::Array(inner) | TypeKind::Optional(inner) = ty.kind() {
         mark_carried_params(inner, marked, bit, param_args, seen, found);
+    } else if let TypeKind::Function(params, ret, _) = ty.kind() {
+        for &arg in params.get() {
+            mark_carried_params(arg, marked, bit, param_args, seen, found);
+        }
+        mark_carried_params(ret, marked, bit, param_args, seen, found);
     }
     seen.put(ty, ());
 }
@@ -833,6 +869,15 @@ fn fill_holes(ty: Type, want: Type) -> Type {
         (TypeKind::Enum(a, ta), TypeKind::Enum(b, wa)) if a == b => {
             Type::intern(TypeKind::Enum(a, fill_args(ta, wa)))
         }
+        (TypeKind::Function(tp, tr, tm), TypeKind::Function(wp, wr, wm))
+            if tm == wm && tp.get().len() == wp.get().len() =>
+        {
+            Type::intern(TypeKind::Function(
+                fill_args(tp, wp),
+                fill_holes(tr, wr),
+                tm,
+            ))
+        }
         _ => ty,
     })
 }
@@ -860,7 +905,7 @@ static REJECTED: LazyLock<Type> =
 fn has_type_args(kind: TypeKind) -> bool {
     matches!(
         kind,
-        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..)
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) | TypeKind::Function(..)
     )
 }
 
@@ -979,6 +1024,11 @@ impl Bindings {
             (TypeKind::Struct(a, p), TypeKind::Struct(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Enum(a, p), TypeKind::Enum(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Any(a, p), TypeKind::Any(b, v)) if a == b => self.bind_all(p, v),
+            (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm))
+                if am == bm && ap.get().len() == bp.get().len() =>
+            {
+                self.bind_all(ap, bp) && self.bind(ar, br)
+            }
             // An associated type binds nothing: the type it stands for is known once its base is
             // bound, and the argument is then checked against it (see `Checker::known`).
             (TypeKind::Assoc(..), _) => true,
@@ -995,7 +1045,8 @@ impl Bindings {
                 | TypeKind::Optional(_)
                 | TypeKind::Enum(..)
                 | TypeKind::Struct(..)
-                | TypeKind::Any(..),
+                | TypeKind::Any(..)
+                | TypeKind::Function(..),
                 _,
             ) => false,
         }
@@ -1048,6 +1099,11 @@ impl Bindings {
                     .iter()
                     .find_map(|&arg| self.unknown_in(arg, seen))
             }),
+            TypeKind::Function(params, ret, _) => params
+                .get()
+                .iter()
+                .find_map(|&arg| self.unknown_in(arg, seen))
+                .or_else(|| self.unknown_in(ret, seen)),
             _ => unreachable!("only a kind with a child can name a parameter"),
         };
         if unknown.is_none() {
@@ -1127,6 +1183,11 @@ impl Bindings {
             TypeKind::Any(id, args) => {
                 Type::intern(TypeKind::Any(id, self.resolve_all(args, unbound, seen)?))
             }
+            TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+                self.resolve_all(params, unbound, seen)?,
+                self.resolve(ret, unbound, seen)?,
+                modes,
+            )),
             TypeKind::Assoc(base, interface, args, k) => {
                 let base = self.resolve(base, unbound, seen)?;
                 // A hole stands for the whole type, which its base fixes.
@@ -4377,6 +4438,12 @@ impl Checker<'_> {
                     list(&mut pairs, r, w);
                 }
                 (TypeKind::Enum(a, r), TypeKind::Enum(b, w)) if a == b => list(&mut pairs, r, w),
+                (TypeKind::Function(rp, rr, rm), TypeKind::Function(wp, wr, wm))
+                    if rm == wm && rp.get().len() == wp.get().len() =>
+                {
+                    list(&mut pairs, rp, wp);
+                    pairs.push((rr, wr));
+                }
                 _ => {}
             }
         }
@@ -4428,6 +4495,12 @@ impl Checker<'_> {
                 }
                 (TypeKind::Enum(a, ga), TypeKind::Enum(b, wa)) if a == b => {
                     self.meet_args(ga, wa);
+                }
+                (TypeKind::Function(gp, gr, gm), TypeKind::Function(wp, wr, wm))
+                    if gm == wm && gp.get().len() == wp.get().len() =>
+                {
+                    self.meet_args(gp, wp);
+                    self.meet_parts(gr, wr);
                 }
                 _ => {}
             }
@@ -5131,7 +5204,9 @@ impl Checker<'_> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
+            | tir::ExprKind::FuncRef { .. }
             | tir::ExprKind::Call { .. }
+            | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::Variant { .. }
             | tir::ExprKind::Struct { .. }
@@ -6259,7 +6334,9 @@ impl Checker<'_> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
+            | tir::ExprKind::FuncRef { .. }
             | tir::ExprKind::Call { .. }
+            | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::Variant { .. }
             | tir::ExprKind::Struct { .. }
@@ -8978,6 +9055,16 @@ impl Checker<'_> {
     ) -> Option<Poisoned> {
         let first = types.first()?;
         let n = name.name;
+        if let Some(binding) = self.lookup(n) {
+            let hides = binding.hides_name;
+            let ty = binding.ty;
+            if !hides
+                && ty.is_some_and(|t| matches!(self.resolved(t).kind(), TypeKind::Function(..)))
+            {
+                self.not_generic(n, angles);
+                return None;
+            }
+        }
         let params = match (
             self.names.function(n),
             self.names.enum_id(n),
@@ -9186,6 +9273,12 @@ fn walk_parts(
             (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Enum(a, ours), TypeKind::Enum(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Any(a, ours), TypeKind::Any(b, theirs)) if a == b => (ours, theirs),
+            (TypeKind::Function(op, or, om), TypeKind::Function(tp, tr, tm))
+                if om == tm && op.get().len() == tp.get().len() =>
+            {
+                walk_parts(or, tr, parts, seen);
+                (op, tp)
+            }
             _ => return,
         };
         for (&ours, &theirs) in lists.0.get().iter().zip(lists.1.get()) {
@@ -9537,5 +9630,76 @@ mod tests {
             assert!(!bindings.unify(pattern, value), "{kind}");
             assert_eq!(bindings.found, [None], "{kind}");
         }
+    }
+
+    #[test]
+    fn function_types_should_work_in_generic_helpers() {
+        use crate::ast::ParamMode;
+        use crate::types::HOLE_INDEX;
+        // GIVEN function types holding type parameters, holes, and associated types
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("U"), 1));
+        let hole = Type::intern(TypeKind::Param(Symbol::intern("_"), HOLE_INDEX));
+        let assoc = Type::intern(TypeKind::Assoc(p0, InterfaceId(0), TypeArgs::NONE, 0));
+        let fn_pat = Type::function(&[p0], p1, &[ParamMode::Plain]);
+        let fn_val = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
+        let fn_hole = Type::function(&[hole], Type::BOOL, &[ParamMode::Plain]);
+        let fn_assoc = Type::function(&[p0], assoc, &[ParamMode::Plain]);
+        let fn_opt = Type::function(&[Type::optional(p0)], p1, &[ParamMode::Plain]);
+        // WHEN queried by generic helper walkers
+        let mut named = [false; 2];
+        mark_params(fn_pat, &mut named, &mut WalkMemo::default());
+        assert_eq!(named, [true, true]);
+        assert!(names_outside_in(fn_pat, 0, &mut WalkMemo::default()));
+        assert!(names_outside_in(fn_pat, 1, &mut WalkMemo::default()));
+        assert!(!names_outside_in(fn_assoc, 1, &mut WalkMemo::default()));
+        let mut inside = [false; 2];
+        let mut outside = [false; 2];
+        mark_by_assoc(
+            fn_assoc,
+            false,
+            &mut inside,
+            &mut outside,
+            &mut WalkMemo::default(),
+        );
+        assert!(inside[0] && outside[0]);
+        assert!(holds_param(fn_pat, p0, &mut WalkMemo::default()));
+        assert!(holds_param(fn_pat, p1, &mut WalkMemo::default()));
+        assert!(!holds_param(fn_val, p0, &mut WalkMemo::default()));
+        assert!(names_marked_in(
+            fn_opt,
+            |i| i == 0,
+            true,
+            &mut WalkMemo::default()
+        ));
+        assert!(!names_marked_in(
+            fn_opt,
+            |i| i == 0,
+            false,
+            &mut WalkMemo::default()
+        ));
+        let mut param_args = [0u64, 0u64];
+        let mut found = false;
+        mark_carried_params(
+            fn_pat,
+            &[true, true],
+            1,
+            &mut param_args,
+            &mut WalkMemo::default(),
+            &mut found,
+        );
+        assert!(found);
+        assert_eq!(fill_holes(fn_hole, fn_val), fn_val);
+        let mut bindings = Bindings::new(2, &[]);
+        assert!(bindings.unify(fn_pat, fn_val));
+        assert_eq!(bindings.found, [Some(Type::I64), Some(Type::BOOL)]);
+        assert_eq!(bindings.unknown_in(fn_pat, &mut WalkMemo::default()), None);
+        assert_eq!(
+            bindings.resolve(fn_pat, Unbound::Fail, &mut WalkMemo::default()),
+            Some(fn_val)
+        );
+        let mut parts = FxHashMap::default();
+        walk_parts(fn_pat, fn_val, &mut parts, &mut FxHashSet::default());
+        assert!(!parts.is_empty());
     }
 }

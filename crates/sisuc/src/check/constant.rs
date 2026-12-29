@@ -341,6 +341,13 @@ impl Checker<'_> {
             // `f64.pi` and `i64.max`; `f64.PI` passes too, and the checker reports it.
             ExprKind::Field { base, .. } if self.names_built_in(base) => true,
             ExprKind::Name(name) => {
+                if matches!(self.names.function(*name), Some(Declared::Known(_))) {
+                    self.error(DiagnosticKind::ConstantNotKnown {
+                        at: e.span,
+                        interpolation: false,
+                    });
+                    return false;
+                }
                 let declared = if *name == user.name {
                     user.span
                 } else {
