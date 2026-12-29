@@ -183,25 +183,57 @@ def diagnostic_count() -> str:
     return str(len(explanation_codes()))
 
 
-def status_areas() -> list[dict[str, Any]]:
-    """Return the areas of data/status.toml, each with its features."""
+def _validate_feature(where: str, feature: dict[str, Any], horizon_ids: set[str]) -> None:
+    """Check one feature table of data/status.toml against its required keys and horizons."""
+    where_feature = f"{where}, feature {feature.get('text', 'without text')!r}"
+    if missing := {"text", "state", "notes"} - feature.keys():
+        raise BuildError(f"{where_feature} lacks {sorted(missing)}")
+    if feature["state"] not in STATES:
+        raise BuildError(
+            f"{where_feature} has state {feature['state']!r}, not works, next or planned"
+        )
+    if not horizon_ids:
+        return
+    h_id = feature.get("horizon")
+    if feature["state"] == "works" and h_id is not None:
+        raise BuildError(f"{where_feature} works today and must not set horizon")
+    if feature["state"] != "works" and h_id not in horizon_ids:
+        raise BuildError(f"{where_feature} has unknown or missing horizon {h_id!r}")
+
+
+def status_data() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return the validated areas and horizons of data/status.toml."""
     try:
-        areas = tomllib.loads(read("data/status.toml"))["area"]
+        raw = tomllib.loads(read("data/status.toml"))
+        areas = raw["area"]
     except (tomllib.TOMLDecodeError, KeyError) as e:
         raise BuildError(f"data/status.toml: {e!r}") from e
+    horizons = raw.get("horizon", [])
+    horizon_ids: set[str] = set()
+    for i, horizon in enumerate(horizons, 1):
+        where = f"data/status.toml: horizon {horizon.get('id', i)!r}"
+        if missing := {"id", "label", "name", "intro"} - horizon.keys():
+            raise BuildError(f"{where} lacks {sorted(missing)}")
+        horizon_ids.add(horizon["id"])
     for i, area in enumerate(areas, 1):
         where = f"data/status.toml: area {area.get('id', i)!r}"
         if missing := {"id", "name", "intro", "note", "feature"} - area.keys():
             raise BuildError(f"{where} lacks {sorted(missing)}")
         for feature in area["feature"]:
-            where_feature = f"{where}, feature {feature.get('text', 'without text')!r}"
-            if missing := {"text", "state", "notes"} - feature.keys():
-                raise BuildError(f"{where_feature} lacks {sorted(missing)}")
-            if feature["state"] not in STATES:
-                raise BuildError(
-                    f"{where_feature} has state {feature['state']!r}, not works, next or planned"
-                )
-    return areas
+            _validate_feature(where, feature, horizon_ids)
+    return areas, horizons
+
+
+def status_areas() -> list[dict[str, Any]]:
+    """Return the areas of data/status.toml, each with its features."""
+    return status_data()[0]
+
+
+def note_links(notes: list[list[str]]) -> str:
+    """Return the comma-separated GitHub links for a feature's design notes."""
+    return ", ".join(
+        f'<a href="{BLOB}{html.escape(path)}">{escape(text)}</a>' for text, path in notes
+    )
 
 
 def status_bar(groups: list[tuple[str, int]]) -> str:
@@ -257,31 +289,121 @@ def status_board() -> str:
     return "\n".join(out)
 
 
-def status_tables() -> str:
-    """Return the Status page's sections: a heading, an introduction and a table for each area."""
-    out = []
-    for area in status_areas():
-        rows = []
+def roadmap_overview() -> str:
+    """Return the four-horizon overview cards for the Roadmap page."""
+    areas, horizons = status_data()
+    by_horizon: dict[str, list[dict[str, Any]]] = {h["id"]: [] for h in horizons}
+    for area in areas:
+        for feature in area["feature"]:
+            if h_id := feature.get("horizon"):
+                by_horizon[h_id].append(feature)
+    cards = []
+    for h in horizons:
+        items = by_horizon[h["id"]]
+        soon = sum(1 for f in items if f["state"] == "next")
+        count = f"{len(items)} items" if len(items) != 1 else "1 item"
+        if soon:
+            count = f"{count} · {soon} next"
+        cards.append(
+            f'<li><a href="#{html.escape(h["id"])}">'
+            f'<span class="h-k"><span>{escape(h["label"])}</span><span>{count}</span></span>'
+            f"<b>{escape(h['name'])}</b>"
+            f'<span class="h-d">{expand(h["intro"], {})}</span></a></li>'
+        )
+    return f'<ol class="h-grid">\n  {"\n  ".join(cards)}\n</ol>'
+
+
+def roadmap_next() -> str:
+    """Return the table of features actively coming next."""
+    areas, _ = status_data()
+    rows = []
+    for area in areas:
+        tag = f'<span class="area-tag">{escape(area["name"])}</span>'
         for f in area["feature"]:
-            cls, label = STATES[f["state"]]
-            links = ", ".join(
-                f'<a href="{BLOB}{html.escape(path)}">{escape(text)}</a>'
-                for text, path in f["notes"]
-            )
+            if f["state"] != "next":
+                continue
             rows.append(
                 f"<tr><td>{expand(f['text'], {})}</td>"
-                f'<td><span class="st {cls}">{label}</span></td><td>{links}</td></tr>'
+                f"<td>{tag}</td><td>{note_links(f['notes'])}</td></tr>"
             )
-        body = "\n          ".join(rows)
-        out.append(f'''<h2 id="{area["id"]}">{escape(area["name"])}</h2>
-<p>{expand(area["intro"], {})}</p>
-<div class="tbl-wrap"><table class="tbl">
-  <thead><tr><th>Feature</th><th>State</th><th>Design notes</th></tr></thead>
+    body = "\n          ".join(rows)
+    return f"""<div class="tbl-wrap"><table class="tbl">
+  <thead><tr><th>Feature</th><th>Area</th><th>Design notes</th></tr></thead>
   <tbody>
     {body}
   </tbody>
-</table></div>''')
-    return "\n\n".join(out)
+</table></div>"""
+
+
+def roadmap_horizons() -> str:
+    """Return the horizon sections for the Roadmap page."""
+    areas, horizons = status_data()
+    by_horizon: dict[str, list[tuple[str, dict[str, Any]]]] = {h["id"]: [] for h in horizons}
+    for area in areas:
+        for feature in area["feature"]:
+            if h_id := feature.get("horizon"):
+                by_horizon[h_id].append((area["name"], feature))
+    sections = []
+    for h in horizons:
+        rows = []
+        for area_name, f in by_horizon[h["id"]]:
+            cls, label = STATES[f["state"]]
+            tag = f'<span class="area-tag">{escape(area_name)}</span>'
+            rows.append(
+                f"<tr><td>{expand(f['text'], {})}</td><td>{tag}</td>"
+                f'<td><span class="st {cls}">{label}</span></td>'
+                f"<td>{note_links(f['notes'])}</td></tr>"
+            )
+        proofs_html = ""
+        if proofs := h.get("proofs"):
+            items = "\n      ".join(f"<li>{expand(p, {})}</li>" for p in proofs)
+            proofs_html = (
+                '\n<div class="proofs"><h3>Bring-up proof programs</h3><ol>\n'
+                f"      {items}\n</ol></div>"
+            )
+        body = "\n          ".join(rows)
+        sections.append(
+            f'<h2 id="{html.escape(h["id"])}">{escape(h["label"])} — {escape(h["name"])}</h2>\n'
+            f"<p>{expand(h['intro'], {})}</p>{proofs_html}\n"
+            '<div class="tbl-wrap"><table class="tbl">\n'
+            "  <thead><tr><th>Feature</th><th>Area</th><th>State</th>"
+            "<th>Design notes</th></tr></thead>\n"
+            "  <tbody>\n"
+            f"    {body}\n"
+            "  </tbody>\n"
+            "</table></div>"
+        )
+    return "\n\n".join(sections)
+
+
+def roadmap_works() -> str:
+    """Return collapsible area groups of features that work today."""
+    areas, _ = status_data()
+    groups = []
+    for area in areas:
+        working = [f for f in area["feature"] if f["state"] == "works"]
+        if not working:
+            continue
+        rows = [
+            f"<tr><td>{expand(f['text'], {})}</td><td>{note_links(f['notes'])}</td></tr>"
+            for f in working
+        ]
+        count = f"{len(working)} feature" if len(working) == 1 else f"{len(working)} features"
+        body = "\n          ".join(rows)
+        groups.append(
+            '<details class="works-group"><summary>'
+            f'<span class="wg-name">{escape(area["name"])}</span>'
+            f'<span class="wg-meta"><span>{count}</span>'
+            '<svg class="chev" aria-hidden="true"><use href="#chev"/></svg></span>'
+            "</summary>\n"
+            '<div class="tbl-wrap"><table class="tbl">\n'
+            "  <thead><tr><th>Feature</th><th>Design notes</th></tr></thead>\n"
+            "  <tbody>\n"
+            f"    {body}\n"
+            "  </tbody>\n"
+            "</table></div></details>"
+        )
+    return "\n".join(groups)
 
 
 def code_fence(
@@ -1235,7 +1357,10 @@ DIRECTIVES: dict[str, Callable[..., str]] = {
     "diag-fix": diag_fix,
     "help": help_line,
     "status-board": status_board,
-    "status-tables": status_tables,
+    "roadmap-overview": roadmap_overview,
+    "roadmap-next": roadmap_next,
+    "roadmap-horizons": roadmap_horizons,
+    "roadmap-works": roadmap_works,
     "adr-count": lambda: str(len(adr_files())),
     "diagnostic-count": diagnostic_count,
     "diagnostics-index": diagnostics_index,
@@ -1436,6 +1561,9 @@ HOST_FILES = {
         "/ /index.html 200\n"
         "/reference/ /reference/index.html 200\n"
         "/reference /reference/index.html 301\n"
+        "/status.html /roadmap.html 301\n"
+        "/status /roadmap.html 301\n"
+        "/roadmap /roadmap.html 301\n"
     ),
     ".assetsignore": f"{MARKER}\n",
     "robots.txt": f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}sitemap.xml\n",
