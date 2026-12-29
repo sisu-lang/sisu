@@ -136,6 +136,14 @@ An integer type or a float type.
 The number of bits of a number type (8 for `i8`, 32 for `f32`, 64 for `u64`).
 _Avoid_: width alone
 
+**Bitwise operator**:
+`&`, `|`, `^`, `~`, `<<` or `>>`, working on the bits of an **Integer type**.
+`~` is the unary one.
+
+**Shift amount**:
+The right operand of `<<` or `>>`, or the argument of `shift_right_zero`. It is
+always an `i64`.
+
 **Exact conversion**:
 A conversion between number types whose target holds every source value with no
 rounding or loss. That covers wider same-sign integers, unsigned to wider

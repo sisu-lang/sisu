@@ -2297,6 +2297,25 @@ impl Table {
         }
     }
 
+    /// Narrows an unbound `Kind::Int` variable `ty` to `Kind::Integer`.
+    pub(super) fn narrow_to_integer(&mut self, ty: Type) {
+        let TypeKind::Infer(id) = self.resolve(ty).kind() else {
+            return;
+        };
+        let root = self.find(id.0);
+        let known = self.sets.root(root);
+        if known.bound.is_none() && known.kind == Kind::Int {
+            let stamp = self.sets.set_root(
+                root,
+                Root {
+                    kind: Kind::Integer,
+                    ..known
+                },
+            );
+            self.record(Undo::Close { root, stamp });
+        }
+    }
+
     /// Removes and returns the touched roots added since `mark`, to carry across a `break`.
     pub(super) fn take_touched(&mut self, mark: CloseMark) -> Vec<u32> {
         debug_assert!(

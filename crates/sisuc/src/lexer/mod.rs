@@ -85,10 +85,19 @@ pub(crate) enum TokenKind {
     Le,
     Gt,
     Ge,
+    Shl,
+    Shr,
     AndAnd,
-    /// A lone `&`, which only a bound's interface list reads.
+    /// Bitwise and (`&`), and the separator of a bound's interface list.
     Amp,
     OrOr,
+    Caret,
+    Tilde,
+    AmpEq,
+    PipeEq,
+    CaretEq,
+    ShlEq,
+    ShrEq,
     Bang,
     Eq,
     LParen,
@@ -190,9 +199,18 @@ impl TokenKind {
             TokenKind::Le => "Le",
             TokenKind::Gt => "Gt",
             TokenKind::Ge => "Ge",
+            TokenKind::Shl => "Shl",
+            TokenKind::Shr => "Shr",
             TokenKind::AndAnd => "AndAnd",
             TokenKind::Amp => "Amp",
             TokenKind::OrOr => "OrOr",
+            TokenKind::Caret => "Caret",
+            TokenKind::Tilde => "Tilde",
+            TokenKind::AmpEq => "AmpEq",
+            TokenKind::PipeEq => "PipeEq",
+            TokenKind::CaretEq => "CaretEq",
+            TokenKind::ShlEq => "ShlEq",
+            TokenKind::ShrEq => "ShrEq",
             TokenKind::Bang => "Bang",
             TokenKind::Eq => "Eq",
             TokenKind::LParen => "LParen",
@@ -275,9 +293,18 @@ impl TokenKind {
             TokenKind::Le => "<=",
             TokenKind::Gt => ">",
             TokenKind::Ge => ">=",
+            TokenKind::Shl => "<<",
+            TokenKind::Shr => ">>",
             TokenKind::AndAnd => "&&",
             TokenKind::Amp => "&",
             TokenKind::OrOr => "||",
+            TokenKind::Caret => "^",
+            TokenKind::Tilde => "~",
+            TokenKind::AmpEq => "&=",
+            TokenKind::PipeEq => "|=",
+            TokenKind::CaretEq => "^=",
+            TokenKind::ShlEq => "<<=",
+            TokenKind::ShrEq => ">>=",
             TokenKind::Bang => "!",
             TokenKind::Eq => "=",
             TokenKind::LParen => "(",
@@ -458,7 +485,7 @@ pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
             first_on_line = separator;
         }
         match track_closer(&mut brackets, &kind, span, &diagnostics, &mut tokens) {
-            Err(d) => return Err(brackets.stopped(source, &tokens, diagnostics, d)),
+            Err(d) => return Err(first_or(diagnostics, d)),
             Ok(false) => continue,
             Ok(true) => {}
         }
@@ -468,7 +495,7 @@ pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
     brackets.end_line(source.len(), true, &mut tokens, &mut diagnostics);
     if let Some((bracket, at)) = unclosed_at_end(&brackets.open, &diagnostics) {
         let unclosed = DiagnosticKind::UnclosedBracket { bracket, at };
-        return Err(brackets.stopped(source, &tokens, diagnostics, unclosed.into()));
+        return Err(first_or(diagnostics, unclosed.into()));
     }
     if ends_statement(source, &tokens, &mut brackets) {
         tokens.push(newline(Span::new(source.len(), source.len())));
@@ -564,7 +591,7 @@ fn judge(
 ) -> Judgement {
     use TokenKind::{
         At, Const, Dot, Else, Enum, Extend, Fn, Gt, Interface, LBrace, Newline, QuestionDot,
-        QuestionQuestion, RBrace, Struct, Type,
+        QuestionQuestion, RBrace, Shr, Struct, Type,
     };
     let (i, end) = (run.start, run.end);
     let (prev, next) = (i.checked_sub(1).map(|p| &tokens[p]), tokens.get(end));
@@ -580,7 +607,7 @@ fn judge(
     // The last token of a whole attribute ends a statement for `;` only.
     let ends = separator.after_attr
         || can_end_statement(prev)
-        || prev.is_some_and(|p| matches!(p.kind, Gt | QuestionQuestion))
+        || prev.is_some_and(|p| matches!(p.kind, Gt | Shr | QuestionQuestion))
             && statements.annotates_type(source, &tokens[..i]);
     if matches!(next, Some(Dot | QuestionDot)) {
         // Without the `;`, the line break before the `.` would continue the line.
@@ -790,9 +817,6 @@ struct Statements {
     enclosing: Vec<Statement>,
     current: Statement,
     attr: Attr,
-    /// Where the first `&` stands, among the tokens read, that no header's list holds: no bound
-    /// reads it, so it is an unexpected character.
-    stray: Option<usize>,
 }
 
 /// What a statement's tokens so far, outside its closed brackets, show.
@@ -816,10 +840,6 @@ struct Statement {
     params: bool,
     /// How many `<` of a bound's arguments are open inside the list.
     nested: usize,
-    /// Whether the parameter that the open list is at has its `:`, so a `&` is a bound's
-    /// separator. A `,` outside a bound's arguments starts the next parameter. A `type Item:`
-    /// has a list that its `:` opens.
-    bounded: bool,
     /// Where its first token stands among the tokens. A bracket other than `{` keeps the
     /// statement around it going, so it shares that statement's start.
     start: usize,
@@ -833,7 +853,9 @@ impl Statement {
     /// before it. A bound is a type, and the checker reports a bound that is no interface, so the
     /// list also stays open through arrays, optionals, `Self` and member types.
     fn keep_list_open(&mut self, kind: &TokenKind) -> bool {
-        use TokenKind::{Colon, Comma, Dot, Gt, Ident, LBracket, Lt, QuestionQuestion, RBracket};
+        use TokenKind::{
+            Colon, Comma, Dot, Gt, Ident, LBracket, Lt, QuestionQuestion, RBracket, Shr,
+        };
         let opened = self.params;
         self.params = opened
             && match kind {
@@ -850,32 +872,34 @@ impl Statement {
                 | TokenKind::SelfType => true,
                 // The `>` that closes the list is not one of a bound's arguments.
                 Gt => self.nested > 0,
+                Shr => self.nested > 1,
                 _ => false,
             };
         opened
     }
 
-    /// Reads the `:` at `tokens[i]`: it starts the bounds of the parameter of an open list, or the
-    /// bounds of a `type Item:`, whose list it opens.
+    /// Reads the `:` at `tokens[i]`: it starts the bounds of a `type Item:`, whose list it opens.
     fn open_bounds(&mut self, tokens: &[Token], i: usize, in_list: bool) {
-        if in_list && self.nested == 0 {
-            self.bounded = true;
-        } else if self.tokens == 3
+        if !(in_list && self.nested == 0)
+            && self.tokens == 3
             && matches!(tokens[i - 1].kind, TokenKind::Ident(_))
             && tokens[self.start].kind == TokenKind::Type
         {
             self.params = true;
-            self.bounded = true;
         }
     }
 }
 
 impl Statements {
     /// The innermost statement after reading the tokens before `end`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single token-dispatch loop over statement layout transitions"
+    )]
     fn read(&mut self, source: &str, tokens: &[Token], end: usize) -> Statement {
         use TokenKind::{
-            Arrow, Colon, Comma, Eq, Ge, Gt, Ident, LBrace, LBracket, LParen, Loop, Lt, Newline,
-            RBrace, RBracket, RParen, Semicolon, StrHead, StrTail,
+            Arrow, Colon, Eq, Ge, Gt, Ident, LBrace, LBracket, LParen, Loop, Lt, Newline, RBrace,
+            RBracket, RParen, Semicolon, Shr, ShrEq, StrHead, StrTail,
         };
         for (i, t) in tokens.iter().enumerate().take(end).skip(self.read) {
             #[cfg(test)]
@@ -942,15 +966,9 @@ impl Statements {
                         s.open_bounds(tokens, i, opened_list);
                     }
                 }
-                Comma if opened_list && s.nested == 0 => s.bounded = false,
-                // A `&` is a bound's separator after the `:` of its parameter, so a `&` anywhere
-                // else is in no list.
-                TokenKind::Amp if !(s.params && s.bounded) => {
-                    self.stray.get_or_insert(i);
-                }
                 // A `>=` after a type annotation closes it and starts its value. So does a loop
                 // keyword: it follows a loop label's `:`, which is no annotation.
-                Eq | Ge | TokenKind::While | TokenKind::For | Loop => {
+                Eq | Ge | ShrEq | TokenKind::While | TokenKind::For | Loop => {
                     // The first `=` of `type Item = ...` or `type P<T> = ...` starts the type of
                     // an associated type's choice or of an alias, as a `:` starts a type
                     // annotation. Without it, `type P<T> = Box<T>` would not end its line at `>`.
@@ -962,7 +980,13 @@ impl Statements {
                 Gt => {
                     s.annotation = s.annotation.map(|a| a + 1);
                     if s.params {
-                        s.nested -= 1;
+                        s.nested = s.nested.saturating_sub(1);
+                    }
+                }
+                Shr => {
+                    s.annotation = s.annotation.map(|a| a + 2);
+                    if s.params {
+                        s.nested = s.nested.saturating_sub(2);
                     }
                 }
                 Lt => {
@@ -976,7 +1000,6 @@ impl Statements {
                                 TokenKind::Extend => s.tokens == 2,
                                 _ => false,
                             };
-                        s.bounded = false;
                     }
                 }
                 _ => {}
@@ -1029,27 +1052,6 @@ fn statement_end(tokens: &[Token]) -> usize {
 }
 
 impl Brackets {
-    /// `first_or`, where a `&` that no bound list holds counts as a skipped character: the parser
-    /// reads it as one, but a bracket error stops the lexer before the parser runs.
-    fn stopped(
-        &mut self,
-        source: &str,
-        tokens: &[Token],
-        mut diagnostics: Vec<Diagnostic>,
-        bracket: Diagnostic,
-    ) -> Diagnostic {
-        self.statements.read(source, tokens, tokens.len());
-        if let Some(i) = self.statements.stray {
-            let at = tokens[i].span.start();
-            // No lexer diagnostic starts at a `&`, so `<` and `<=` are the same here. The parser
-            // never runs, so the position of the `&` is unknown and the report has no fix.
-            if diagnostics.first().is_none_or(|d| at < d.span().start()) {
-                diagnostics.insert(0, unexpected('&', at));
-            }
-        }
-        first_or(diagnostics, bracket)
-    }
-
     /// Whether the innermost open bracket is a block's `{`, or there is none: a `;` here
     /// separates statements. An interpolation's `{` is not a block.
     fn in_block(&self) -> bool {
@@ -1379,10 +1381,14 @@ fn ends_statement(source: &str, tokens: &[Token], brackets: &mut Brackets) -> bo
     let last = before_semicolons(tokens, trailing);
     brackets.open.last().is_none_or(|&(c, _)| c == '{')
         && (can_end_statement(last)
-            || last.is_some_and(|t| matches!(t.kind, TokenKind::Gt | TokenKind::QuestionQuestion))
-                && brackets
-                    .statements
-                    .annotates_type(source, &tokens[..tokens.len() - trailing]))
+            || last.is_some_and(|t| {
+                matches!(
+                    t.kind,
+                    TokenKind::Gt | TokenKind::Shr | TokenKind::QuestionQuestion
+                )
+            }) && brackets
+                .statements
+                .annotates_type(source, &tokens[..tokens.len() - trailing]))
 }
 
 /// Whether `code`, after a line break, goes on with the bound list open before it: a header's
@@ -1396,6 +1402,7 @@ fn continues_params(source: &str, code: &str, tokens: &[Token], brackets: &mut B
         Some(Token {
             kind: TokenKind::Ident(_)
                 | TokenKind::Gt
+                | TokenKind::Shr
                 | TokenKind::RBracket
                 | TokenKind::Question
                 | TokenKind::QuestionQuestion
@@ -1409,8 +1416,8 @@ fn continues_params(source: &str, code: &str, tokens: &[Token], brackets: &mut B
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(code.len())];
     let listed = code.starts_with([',', ':', ']', '?'])
-        || code.starts_with('&') && !code.starts_with("&&")
-        || code.starts_with('>') && !code.starts_with(">=")
+        || code.starts_with('&') && !code.starts_with("&&") && !code.starts_with("&=")
+        || code.starts_with('>') && !code.starts_with(">=") && !code.starts_with(">>=")
         || word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && keyword(word).is_none();
     listed
@@ -1486,7 +1493,7 @@ fn check_line_start(
                 Some(code)
                     if can_end_statement(Some(code))
                         || matches!(code.kind, TokenKind::Else | TokenKind::Loop)
-                        || code.kind == TokenKind::Gt
+                        || matches!(code.kind, TokenKind::Gt | TokenKind::Shr)
                             && statements.closes_header(source, tokens) =>
                 {
                     // Only a header takes the `{`: joining it to another statement almost never
@@ -1794,10 +1801,11 @@ pub(crate) fn keyword(text: &str) -> Option<TokenKind> {
 /// The operator or punctuation starting with `c`, consuming a second char when it has one.
 fn symbol(c: char, chars: &mut Chars<'_>) -> Option<TokenKind> {
     use TokenKind::{
-        Amp, AndAnd, Arrow, Bang, Colon, Comma, Dot, DotDot, DotDotEq, Eq, EqEq, FatArrow, Ge, Gt,
-        LBrace, LBracket, LParen, Le, Lt, Minus, MinusEq, NotEq, OrOr, Percent, PercentEq, Pipe,
-        Plus, PlusEq, QuestionDot, QuestionQuestion, RBrace, RBracket, RParen, Semicolon, Slash,
-        SlashEq, Star, StarEq, StarStar,
+        Amp, AmpEq, AndAnd, Arrow, Bang, Caret, CaretEq, Colon, Comma, Dot, DotDot, DotDotEq, Eq,
+        EqEq, FatArrow, Ge, Gt, LBrace, LBracket, LParen, Le, Lt, Minus, MinusEq, NotEq, OrOr,
+        Percent, PercentEq, Pipe, PipeEq, Plus, PlusEq, QuestionDot, QuestionQuestion, RBrace,
+        RBracket, RParen, Semicolon, Shl, ShlEq, Shr, ShrEq, Slash, SlashEq, Star, StarEq,
+        StarStar, Tilde,
     };
     let mut eat = |want| chars.next_if(|&(_, n)| n == want).is_some();
     Some(match c {
@@ -1818,14 +1826,33 @@ fn symbol(c: char, chars: &mut Chars<'_>) -> Option<TokenKind> {
         '=' => Eq,
         '!' if eat('=') => NotEq,
         '!' => Bang,
+        '<' if eat('<') => {
+            if eat('=') {
+                ShlEq
+            } else {
+                Shl
+            }
+        }
         '<' if eat('=') => Le,
         '<' => Lt,
+        '>' if eat('>') => {
+            if eat('=') {
+                ShrEq
+            } else {
+                Shr
+            }
+        }
         '>' if eat('=') => Ge,
         '>' => Gt,
         '&' if eat('&') => AndAnd,
+        '&' if eat('=') => AmpEq,
         '&' => Amp,
         '|' if eat('|') => OrOr,
+        '|' if eat('=') => PipeEq,
         '|' => Pipe,
+        '^' if eat('=') => CaretEq,
+        '^' => Caret,
+        '~' => Tilde,
         '(' => LParen,
         ')' => RParen,
         '{' => LBrace,
@@ -2083,11 +2110,20 @@ mod tests {
             TokenKind::Struct => 78,
             TokenKind::Move => 79,
             TokenKind::At => 80,
+            TokenKind::Caret => 81,
+            TokenKind::Tilde => 82,
+            TokenKind::Shl => 83,
+            TokenKind::Shr => 84,
+            TokenKind::AmpEq => 85,
+            TokenKind::PipeEq => 86,
+            TokenKind::CaretEq => 87,
+            TokenKind::ShlEq => 88,
+            TokenKind::ShrEq => 89,
         }
     }
 
     /// How many kinds `slot` has.
-    const KINDS: usize = 81;
+    const KINDS: usize = 90;
 
     /// The file that the check of `selfhost/lexer.sisu` lexes holds a token of each kind and each
     /// reserved word, so that the check sees every one. The reserved words are listed by hand, as
@@ -4651,49 +4687,56 @@ mod tests {
         assert_eq!(fatal("f(]").code(), Code::UnexpectedClosingBracket);
     }
 
-    /// A lone `&` outside a bound list is an unexpected character, also when a bracket error
-    /// stops the lexer before the parser reads it; a `&` in a bound list is no error.
+    /// `&` is a valid operator token, so a bracket error is reported directly unless an earlier
+    /// unknown character appears first.
     #[test]
-    fn a_bracket_error_should_not_hide_an_earlier_lone_ampersand() {
+    fn a_bracket_error_should_report_at_the_bracket_after_ampersand() {
         let src = "&]";
-        assert_eq!(at(src, &fatal(src)), (Code::UnexpectedCharacter, 1, 1));
+        assert_eq!(at(src, &fatal(src)), (Code::UnexpectedClosingBracket, 1, 2));
         let src = "fn f() {\n    let a = 1 & 2\n    print(a]\n}";
-        assert_eq!(at(src, &fatal(src)), (Code::UnexpectedCharacter, 2, 15));
+        assert_eq!(
+            at(src, &fatal(src)),
+            (Code::UnexpectedClosingBracket, 3, 12)
+        );
         let src = "fn f<T: A & B>(x: T) ]";
         assert_eq!(
             at(src, &fatal(src)),
             (Code::UnexpectedClosingBracket, 1, 22)
         );
-        // A skipped character comes first, and the `&` when it comes first.
+        // An unknown character before the bracket error is reported first.
         let src = "$ &]";
         assert_eq!(at(src, &fatal(src)), (Code::UnexpectedCharacter, 1, 1));
         let src = "& $]";
-        assert_eq!(at(src, &fatal(src)), (Code::UnexpectedCharacter, 1, 1));
+        assert_eq!(at(src, &fatal(src)), (Code::UnexpectedCharacter, 1, 3));
     }
 
-    /// A lone `&` that a bracket error leaves unparsed has no fix: the parser never runs, so the
-    /// lexer cannot tell an operator from a binding, a parameter or a pattern. The unclosed `(`
-    /// or the stray `]` stops the lexer in every row.
+    /// `&` is now a valid token, so a bracket error stops the lexer with the bracket diagnostic.
     #[test]
-    fn a_bracket_error_should_leave_a_lone_ampersand_with_no_fix() {
-        for src in [
-            "fn f() {\n    let a = 1 & 2\n    print(a]\n}",
-            "fn main() {\n    let a = (1 & 2\n}",
-            "fn main() {\n    let a & b = (1\n}",
-            "fn f(a & b) ]",
+    fn a_bracket_error_after_ampersand_should_offer_no_fix() {
+        for (src, code) in [
+            (
+                "fn f() {\n    let a = 1 & 2\n    print(a]\n}",
+                Code::UnexpectedClosingBracket,
+            ),
+            (
+                "fn main() {\n    let a = (1 & 2\n}",
+                Code::UnexpectedClosingBracket,
+            ),
+            (
+                "fn main() {\n    let a & b = (1\n}",
+                Code::UnexpectedClosingBracket,
+            ),
+            ("fn f(a & b) ]", Code::UnexpectedClosingBracket),
         ] {
             let d = fatal(src);
-            assert_eq!(d.code(), Code::UnexpectedCharacter, "{src}");
+            assert_eq!(d.code(), code, "{src}");
             assert_eq!(fix_edits(&d), None, "{src}");
         }
     }
 
-    /// A `&` after the `:` of a bound is a separator wherever the list is: in the bounds of an
-    /// associated type, in a header that follows a `}` on the same line, and after a `,` that
-    /// starts the next parameter. A `&` in a list with no `:` before it, since the list opened or
-    /// the last `,`, is no separator.
+    /// `&` is a valid token everywhere, so bracket errors are reported at the bad bracket.
     #[test]
-    fn a_bracket_error_should_not_take_a_bound_separator_for_a_lone_ampersand() {
+    fn a_bracket_error_with_ampersand_in_header_should_report_at_the_bracket() {
         for (src, expected) in [
             // The bounds of an associated type.
             (
@@ -4721,12 +4764,15 @@ mod tests {
                 (Code::UnexpectedClosingBracket, 2, 13),
             ),
             // No `:` before the `&`, in the first parameter and in a later one.
-            ("fn f<T & U>() ]", (Code::UnexpectedCharacter, 1, 8)),
-            ("fn f<T: A, U & B>() ]", (Code::UnexpectedCharacter, 1, 14)),
+            ("fn f<T & U>() ]", (Code::UnexpectedClosingBracket, 1, 15)),
+            (
+                "fn f<T: A, U & B>() ]",
+                (Code::UnexpectedClosingBracket, 1, 21),
+            ),
             // A `:` of an earlier parameter does not reach the next.
             (
                 "fn f<T: A & B, U & C>() ]",
-                (Code::UnexpectedCharacter, 1, 18),
+                (Code::UnexpectedClosingBracket, 1, 25),
             ),
         ] {
             assert_eq!(at(src, &fatal(src)), expected, "{src}");
@@ -5407,5 +5453,113 @@ mod tests {
         // `else` on a new line inside `(...)` after a non-ending operator does not emit E0015.
         let else_after_op = lex("fn main() {\n    let _ = (1 +\n    else 2)\n}\n").expect("lexes");
         assert_eq!(else_after_op.diagnostics, []);
+    }
+
+    #[test]
+    fn bitwise_tokens_and_nested_angle_layout_should_lex_cleanly() {
+        use TokenKind::{
+            AmpEq, Caret, CaretEq, Eof, Eq, Ge, Gt, Lt, Newline, PipeEq, Semicolon, Shl, ShlEq,
+            Shr, ShrEq, Tilde,
+        };
+        assert_eq!(
+            all_kinds("^ ~ << >> &= |= ^= <<= >>=\n"),
+            [
+                Caret, Tilde, Shl, Shr, AmpEq, PipeEq, CaretEq, ShlEq, ShrEq, Eof
+            ]
+        );
+        // `>>` ends a struct field line when it closes a type annotation.
+        let field_line = all_kinds("struct S {\n    b: Box<Box<i64>>\n    c: i64\n}\n");
+        let shr_at = field_line
+            .iter()
+            .position(|k| *k == Shr)
+            .expect("field line should hold `>>`");
+        assert_eq!(field_line.get(shr_at + 1), Some(&Newline));
+        // `>>` continues an expression line when it is an operator.
+        let expr_line = all_kinds("fn main() {\n    let x = 8 >>\n    1\n}\n");
+        let shr_at = expr_line
+            .iter()
+            .position(|k| *k == Shr)
+            .expect("expr line should hold `>>`");
+        assert_ne!(expr_line.get(shr_at + 1), Some(&Newline));
+        // A `;` after `>>` closing a type annotation separates statements (`Newline`).
+        let semi_after_shr = lex("struct S {\n    b: Box<Box<i64>>; c: i64\n}\n").expect("lexes");
+        assert!(
+            semi_after_shr
+                .tokens
+                .iter()
+                .any(|t| t.kind == Newline && !t.span.range().is_empty()),
+            "expected `;` after `>>` to become a separator"
+        );
+        assert!(
+            semi_after_shr.tokens.iter().all(|t| t.kind != Semicolon),
+            "did not expect a kept `;` after `>>`"
+        );
+        // A `{` on a new line after a header ending in `>>` reports E0004.
+        let header_brace = recovered("fn make2() -> Box<Box<i64>>\n{\n}\n");
+        assert_eq!(header_brace.len(), 1);
+        assert_eq!(header_brace[0].code(), Code::BraceOnNewLine);
+        // A bound list continues across a line break after `>>` into `& J`.
+        let bound_cont = all_kinds("fn g<T: I<Box<i64>>\n& J>(x: T) {}\n");
+        let shr_at = bound_cont
+            .iter()
+            .position(|k| *k == Shr)
+            .expect("bound list should hold `>>`");
+        assert_ne!(bound_cont.get(shr_at + 1), Some(&Newline));
+        // A line break before `&=` inside a bound list is not treated as a bound continuation.
+        let amp_eq_break = all_kinds("fn g<T: I<Box<i64>>\n&= J>(x: T) {}\n");
+        let amp_eq_at = amp_eq_break
+            .iter()
+            .position(|k| *k == AmpEq)
+            .expect("should lex `&=`");
+        assert_eq!(amp_eq_break.get(amp_eq_at - 1), Some(&Newline));
+        // A line break before `>>=` inside a bound list is not treated as a bound continuation.
+        let shr_eq_break = all_kinds("fn g<T: I<Box<i64>>\n>>= J>(x: T) {}\n");
+        let shr_eq_at = shr_eq_break
+            .iter()
+            .position(|k| *k == ShrEq)
+            .expect("should lex `>>=`");
+        assert_eq!(shr_eq_break.get(shr_eq_at - 1), Some(&Newline));
+        // Sanity check that `<<`, `>>`, `>=`, `>`, `<`, `=` remain distinct.
+        assert_eq!(
+            all_kinds("a = b < c > d >= e << f >> g\n"),
+            [
+                ident("a"),
+                Eq,
+                ident("b"),
+                Lt,
+                ident("c"),
+                Gt,
+                ident("d"),
+                Ge,
+                ident("e"),
+                Shl,
+                ident("f"),
+                Shr,
+                ident("g"),
+                Newline,
+                Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn bitwise_token_names_should_match_source_text() {
+        // GIVEN every bitwise and shift TokenKind variant
+        let cases = [
+            (TokenKind::Shl, "<<"),
+            (TokenKind::Shr, ">>"),
+            (TokenKind::Caret, "^"),
+            (TokenKind::Tilde, "~"),
+            (TokenKind::AmpEq, "&="),
+            (TokenKind::PipeEq, "|="),
+            (TokenKind::CaretEq, "^="),
+            (TokenKind::ShlEq, "<<="),
+            (TokenKind::ShrEq, ">>="),
+        ];
+        // WHEN TokenKind::describe is called
+        // THEN each returns its exact backticked operator spelling
+        for (kind, expected) in cases {
+            assert_eq!(kind.describe(), format!("`{expected}`"));
+        }
     }
 }

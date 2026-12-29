@@ -1,0 +1,10 @@
+error[E0159]: `bool` has no `~`
+ --> E0159-bitnot-bool.sisu:5:14
+  |
+5 |     let _ = ~true
+  |              ^^^^ this has type `bool`
+  |
+  = help: use `!` for a `bool`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0159

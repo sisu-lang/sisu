@@ -1027,5 +1027,4 @@ crates/sisuc/src/source.rs::span_offset_past_u32_max_panics
 crates/sisuc/src/source.rs::span_offsets_reach_u32_max
 crates/sisuc/src/symbol.rs::equal_texts_share_a_symbol
 crates/sisuc/src/tir.rs::prints_an_enum_type_by_its_id
-crates/sisuc/src/tir.rs::prints_every_binary_operator
 crates/sisuc/src/types.rs::slots_fill_each_segment_in_order

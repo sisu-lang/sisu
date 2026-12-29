@@ -1,0 +1,29 @@
+// GIVEN values of every signed and unsigned integer width
+// WHEN bitwise operators and shifts run across widths
+// THEN each prints its exact width-specific result
+fn main() {
+    let b: u8 = 0b1010_0000
+    print(~b)
+    print(b >> 4)
+    print(b << 1)
+    print(b ^ 0xFF)
+    let s1: i8 = -16
+    print(s1 >> 2)
+    let s2: i8 = 1
+    print(s2 << 7)
+    let x1: i16 = -16
+    print(x1 >> 2)
+    let x2: i16 = -1
+    print(~x2)
+    print(x1.shift_right_zero(4))
+    let u1: u16 = 0x0FF0
+    print(u1 ^ 0x00FF)
+    let x3: i32 = 0x1234_5678
+    print(x3 & 0x00FF_00FF)
+    let x4: i32 = -16
+    print(x4 >> 2)
+    let u2: u32 = 0x8000_0000
+    print(u2 >> 31)
+    let u3: u64 = 1
+    print(u3 << 63)
+}

@@ -1,0 +1,10 @@
+error[E0159]: `bool` has no `&`
+ --> E0159-bool-bitwise.sisu:5:11
+  |
+5 |     print(true & false)
+  |           ^^^^ this has type `bool`
+  |
+  = help: if you meant logical and, use `&&`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0159

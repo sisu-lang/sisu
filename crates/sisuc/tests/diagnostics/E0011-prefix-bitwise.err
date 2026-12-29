@@ -1,0 +1,14 @@
+error[E0011]: expected an expression, found `&`
+ --> E0011-prefix-bitwise.sisu:6:11
+  |
+6 |     print(&ok)
+  |           ^
+
+error[E0011]: expected an expression, found `|`
+  --> E0011-prefix-bitwise.sisu:10:13
+   |
+10 |     let _ = |true
+   |             ^
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0011

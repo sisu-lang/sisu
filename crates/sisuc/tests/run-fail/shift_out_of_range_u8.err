@@ -1,0 +1,1 @@
+sisu: panic at shift_out_of_range_u8.sisu:7:11: shift amount 8 is out of range for u8

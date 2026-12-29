@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::array::{innermost, is_optional_array, must_unwrap, optional_element};
-use super::expr::{if_some, local, operator};
+use super::expr::{if_some, local};
 use super::member::{Access, FieldOwner, FoundField, safe_value};
 use super::names::{Resolved, Site};
 use super::reports::Reported;
@@ -1108,25 +1108,12 @@ impl Checker<'_> {
                     .expect("a place with no type should have failed"),
             ));
         };
-        if ty == Type::CHAR {
+        if !op.is_bitwise() && ty == Type::CHAR {
             let reported = self.char_compound(op_span, value);
             return Err(unit(reported));
         }
-        let (ast_op, (op, _)) = (
-            op,
-            operator(op).expect(
-                "the parser should produce only arithmetic operators for a compound assignment",
-            ),
-        );
         if place.path.as_ref().is_some_and(Path::has_some) {
-            return self.compound_assign_some(
-                span,
-                ((ast_op, op), op_span),
-                target,
-                place,
-                ty,
-                value,
-            );
+            return self.compound_assign_some(span, (op, op_span), target, place, ty, value);
         }
         let mut lets = Vec::new();
         let path = place.path.map(|path| {
@@ -1169,7 +1156,7 @@ impl Checker<'_> {
                     .expect("a place with no path should have failed"),
             )),
         };
-        let value = self.compound_value(span, ((ast_op, op), op_span), target, value, (ty, read));
+        let value = self.compound_value(span, (op, op_span), target, value, (ty, read));
         let failed = (value.as_ref().err().map(Poisoned::reported)).or(place.reported);
         let (Some((shape, temps)), Ok(value), true) = (path, value, place.writable) else {
             return Err(unit(failed.expect(
@@ -1187,7 +1174,7 @@ impl Checker<'_> {
     fn compound_assign_some(
         &mut self,
         span: Span,
-        ((ast_op, op), op_span): ((ast::BinaryOp, tir::BinaryOp), Span),
+        (ast_op, op_span): (ast::BinaryOp, Span),
         target: &ast::Expr,
         place: CheckedPlace,
         ty: Type,
@@ -1196,7 +1183,7 @@ impl Checker<'_> {
         let unit = |reported| Poisoned::typed(Type::UNIT, reported);
         let dummy = self.fresh(ty);
         let read = Ok(local(dummy, ty, target.span));
-        let value = self.compound_value(span, ((ast_op, op), op_span), target, value, (ty, read));
+        let value = self.compound_value(span, (ast_op, op_span), target, value, (ty, read));
         let failed = (value.as_ref().err().map(Poisoned::reported)).or(place.reported);
         let (Some(path), Ok(value), true) = (place.path, value, place.writable) else {
             return Err(unit(failed.expect(
@@ -1253,7 +1240,7 @@ impl Checker<'_> {
         // A `char` has no arithmetic, and a rewrite of the statement would break the
         // assignment: `target` stands for the value, which `assign` accepts.
         let local_ty = self.lookup(name).and_then(|b| b.ty);
-        if local_ty.map(|ty| self.resolve_local(ty)) == Some(Type::CHAR) {
+        if !op.is_bitwise() && local_ty.map(|ty| self.resolve_local(ty)) == Some(Type::CHAR) {
             self.char_compound(op_span, value);
             return self.assign(span, target, target);
         }
@@ -1292,12 +1279,12 @@ impl Checker<'_> {
     fn compound_value(
         &mut self,
         span: Span,
-        ((ast_op, op), op_span): ((ast::BinaryOp, tir::BinaryOp), Span),
+        (ast_op, op_span): (ast::BinaryOp, Span),
         target: &ast::Expr,
         value: &ast::Expr,
         (ty, read): (Type, Checked),
     ) -> Checked {
-        if payload(ty) == Type::STRING && op == tir::BinaryOp::Add {
+        if payload(ty) == Type::STRING && ast_op == ast::BinaryOp::Add {
             let start = self.diagnostics.len();
             // A `string?` place is what `binary` reports first, and the value is checked with no
             // expected type.

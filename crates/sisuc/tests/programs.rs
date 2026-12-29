@@ -4632,6 +4632,40 @@ fn selfhost_lexer_should_match_emit_tokens_on_a_semicolon_at_the_start() {
     );
 }
 
+/// GIVEN a program using all bitwise tokens, `&` and `|` in expressions, and nested generic `>>`
+/// and `>>=` closings
+/// WHEN each build of the lexer reads it
+/// THEN the tokens match `sisu build --emit tokens` byte for byte
+#[test]
+fn selfhost_lexer_should_match_emit_tokens_on_bitwise_tokens_and_nested_generics() {
+    let input = concat!(
+        "fn main() {\n",
+        "    let a = 1 & 2 | 3 ^ ~4 << 5 >> 1\n",
+        "    let mut x = a\n",
+        "    x &= 1\n",
+        "    x |= 2\n",
+        "    x ^= 3\n",
+        "    x <<= 1\n",
+        "    x >>= 1\n",
+        "    let b: Box<Box<i64>> = Box(v: Box(v: 1))\n",
+        "    let c: Box<Box<i64>>= Box(v: Box(v: 1))\n",
+        "    let d: Box<Box<i64,>> = Box(v: Box(v: 1))\n",
+        "    let e = 8 >>\n",
+        "        1\n",
+        "}\n",
+        "struct FieldEnd {\n",
+        "    b: Box<Box<i64>>\n",
+        "    c: i64\n",
+        "}\n",
+        "fn g<T: I<Box<i64>>\n",
+        ">>= J>(x: T) {}\n",
+    );
+    compare_text(
+        "selfhost_lexer_should_match_emit_tokens_on_bitwise_tokens_and_nested_generics",
+        input,
+    );
+}
+
 /// GIVEN a `let` with the type `Box<i64>`, whose `>` ends the line, and a `let` after it
 /// WHEN each build of the lexer reads it
 /// THEN a `Newline` follows the `>`, as in `sisu build --emit tokens`

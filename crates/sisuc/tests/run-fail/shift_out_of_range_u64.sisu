@@ -1,0 +1,8 @@
+// GIVEN a u64 and dynamic shift amount 64
+// WHEN shifting left by 64
+// THEN it panics with exit code 101 naming amount 64 and type u64
+fn main() {
+    let x: u64 = 1
+    let n = 64
+    print(x << n)
+}

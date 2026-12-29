@@ -1,0 +1,24 @@
+// GIVEN open integer bitwise expressions and compound assignments
+// WHEN later uses constrain them to u8 or i64
+// THEN each settles as specified and prints its expected value
+fn main() {
+    let x1 = 1 << 4
+    let b1: u8 = x1
+    print(b1)
+    let x2 = ~0
+    let b2: u8 = x2
+    print(b2)
+    let b3: u8 = 3
+    let mut x3 = 0
+    x3 |= b3
+    print(x3)
+    let mut x4 = 1
+    x4 <<= 2
+    let b4: u8 = x4
+    print(b4)
+    let b5: u8 = 5
+    print([1 << 2, b5])
+    let k = 3
+    let b6: u8 = 1
+    print(b6 << k)
+}

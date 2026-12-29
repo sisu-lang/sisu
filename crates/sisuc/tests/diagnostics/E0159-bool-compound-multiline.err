@@ -1,0 +1,13 @@
+error[E0159]: `bool` has no `|=`
+ --> E0159-bool-compound-multiline.sisu:6:5
+  |
+6 | /     bs[{
+7 | |         let i = 0
+8 | |         i
+9 | |     }] |= true
+  | |______^ this has type `bool`
+  |
+  = help: Sisu has no `||=`; assign with `||`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0159

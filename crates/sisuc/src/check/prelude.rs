@@ -298,7 +298,9 @@ impl Checker<'_> {
                 lhs,
                 rhs,
             ),
-            ast::ExprKind::Compare { operands, ops } if operands.len() == 2 && ops.len() == 1 => {
+            ast::ExprKind::Compare { operands, ops, .. }
+                if operands.len() == 2 && ops.len() == 1 =>
+            {
                 self.compare_for_assert(cond_arg.span, operands, ops)
             }
             _ => self

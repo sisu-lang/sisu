@@ -1,0 +1,11 @@
+// GIVEN `&` or `|` in an operand position
+// WHEN `sisu check` parses the program
+// THEN it reports E0011 instead of E0010
+fn main() {
+    let ok = true
+    print(&ok)
+}
+
+fn pipe() {
+    let _ = |true
+}

@@ -1,0 +1,8 @@
+// GIVEN a mutable bool binding
+// WHEN `&=` is used on it
+// THEN it reports E0159 explaining Sisu has no `&&=` and no autofix
+fn main() {
+    let mut ok = true
+    ok &= false
+    print(ok)
+}

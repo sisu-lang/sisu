@@ -1,0 +1,11 @@
+// GIVEN a mutable bool array and a multiline index place
+// WHEN `|=` is used on it
+// THEN it reports E0159 with the fallback `||` help
+fn main() {
+    let mut bs: [bool] = [true]
+    bs[{
+        let i = 0
+        i
+    }] |= true
+    print(bs[0])
+}

@@ -123,10 +123,18 @@ pub(crate) enum BinaryOp {
     Rem,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    ShlUnchecked,
+    Shr,
+    ShrUnchecked,
+    ShrZero,
+    ShrZeroUnchecked,
 }
 
-/// A method of `f64` or `i64`. `Min`, `Max` and `Clamp` are also the methods of `i64`: the
-/// operand type picks the lowering.
+/// A built-in method of float or integer types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MathOp {
     Abs,
@@ -154,6 +162,14 @@ pub(crate) enum MathOp {
     IsNan,
     IsFinite,
     IsInfinite,
+    CountOnes,
+    LeadingZeros,
+    TrailingZeros,
+    RotateLeft,
+    RotateRight,
+    WrappingAdd,
+    WrappingSub,
+    WrappingMul,
 }
 
 impl MathOp {
@@ -185,6 +201,14 @@ impl MathOp {
             MathOp::IsNan => "is_nan",
             MathOp::IsFinite => "is_finite",
             MathOp::IsInfinite => "is_infinite",
+            MathOp::CountOnes => "count_ones",
+            MathOp::LeadingZeros => "leading_zeros",
+            MathOp::TrailingZeros => "trailing_zeros",
+            MathOp::RotateLeft => "rotate_left",
+            MathOp::RotateRight => "rotate_right",
+            MathOp::WrappingAdd => "wrapping_add",
+            MathOp::WrappingSub => "wrapping_sub",
+            MathOp::WrappingMul => "wrapping_mul",
         }
     }
 }
@@ -2519,6 +2543,15 @@ impl fmt::Display for BinaryOp {
             BinaryOp::Rem => "%",
             BinaryOp::And => "&&",
             BinaryOp::Or => "||",
+            BinaryOp::BitAnd => "&",
+            BinaryOp::BitOr => "|",
+            BinaryOp::BitXor => "^",
+            BinaryOp::Shl => "<<",
+            BinaryOp::ShlUnchecked => "<<unchecked",
+            BinaryOp::Shr => ">>",
+            BinaryOp::ShrUnchecked => ">>unchecked",
+            BinaryOp::ShrZero => ">>zero",
+            BinaryOp::ShrZeroUnchecked => ">>zero_unchecked",
         })
     }
 }
@@ -3945,7 +3978,7 @@ mod tests {
     }
 
     #[test]
-    fn prints_every_binary_operator() {
+    fn binary_operator_display_should_print_every_variant() {
         let ops = [
             (BinaryOp::Add, "+"),
             (BinaryOp::AddUnchecked, "+unchecked"),
@@ -3955,6 +3988,15 @@ mod tests {
             (BinaryOp::Rem, "%"),
             (BinaryOp::And, "&&"),
             (BinaryOp::Or, "||"),
+            (BinaryOp::BitAnd, "&"),
+            (BinaryOp::BitOr, "|"),
+            (BinaryOp::BitXor, "^"),
+            (BinaryOp::Shl, "<<"),
+            (BinaryOp::ShlUnchecked, "<<unchecked"),
+            (BinaryOp::Shr, ">>"),
+            (BinaryOp::ShrUnchecked, ">>unchecked"),
+            (BinaryOp::ShrZero, ">>zero"),
+            (BinaryOp::ShrZeroUnchecked, ">>zero_unchecked"),
         ];
         for (op, symbol) in ops {
             assert_eq!(op.to_string(), symbol);

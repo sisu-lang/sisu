@@ -300,7 +300,7 @@ fn main() {
 
 ### Compound assignment
 
-A *compound assignment* `place op= value` is `place = place op value`. The operators are `+=`, `-=`, `*=`, `/=` and `%=`.
+A *compound assignment* `place op= value` is `place = place op value`. The operators are `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`.
 
 ```sisu
 fn main() {
@@ -309,6 +309,13 @@ fn main() {
     n *= 2
     n %= 7
     print(n)                     // 2
+    let mut bits = 13
+    bits &= 6
+    bits |= 1
+    bits ^= 3
+    bits <<= 2
+    bits >>= 1
+    print(bits)                  // 12
     let mut text = "sau"
     text += "na"
     print(text)                  // sauna
@@ -317,15 +324,18 @@ fn main() {
 
 **How it runs**
 
-- The operator follows the rules of its [arithmetic operator](operators.md#arithmetic). `+=` on a `string` joins two strings.
+- Arithmetic operators follow the rules of [arithmetic](operators.md#arithmetic). `+=` on a `string` joins two strings.
+- Bitwise operators follow the rules of [bitwise operators](operators.md#bitwise-operators). The right operand of `<<=` and `>>=` is always `i64`.
 - The program calculates the place once. So in `xs[next()] += 1`, `next` runs once.
+- On a `?.` place, the right operand runs only when every `?.` step holds a value.
 - It reads the place before it calculates the value. So an index that is out of bounds panics before the value is calculated.
-- An integer overflow or an integer division by zero stops the program with a panic, as the operator does ([Operators](operators.md#overflow)).
+- An integer overflow, a division by zero, or a shift out of range stops the program with a panic ([Operators](operators.md#overflow)). For `<<=` and `>>=`, the panic location is the start of the place.
 
 **Errors**
 
-- The place cannot be an optional, such as an `i64?`. [E0032](../diagnostics/E0032.md)
+- An optional place gives [E0032](../diagnostics/E0032.md) for arithmetic compound assignments and [E0159](../diagnostics/E0159.md) for bitwise compound assignments.
 - A compound assignment to a `char` is an error, because arithmetic does not apply to a `char`. [E0094](../diagnostics/E0094.md)
+- A bitwise compound assignment on a non-integer type is an error. [E0159](../diagnostics/E0159.md)
 
 ```sisu
 fn main() {

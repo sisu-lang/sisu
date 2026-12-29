@@ -516,6 +516,11 @@ const REACH: &[&str] = &[
     "reach: a move-only value swaps through exchange",
     "reach: a move-only value crosses a dynamic call",
     "reach: a move-only value moves inside a branch and reassigns in a loop",
+    "reach: compound &=",
+    "reach: compound |=",
+    "reach: compound ^=",
+    "reach: compound <<=",
+    "reach: compound >>=",
 ];
 
 /// The keys that the forms of `Gen::gap_forms` mark. `Generated::plain` leaves the forms out, so
@@ -908,8 +913,33 @@ fn universe() -> FxHashSet<String> {
     let number =
         syn::parse_file(include_str!("../check/number.rs")).expect("number.rs should parse");
     for row in const_rows(&number, "METHODS") {
-        universe.insert(format!("tir::MathOp::{} on F32", row[0]));
-        universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+        match row.get(1).map(String::as_str) {
+            Some("Float") => {
+                universe.insert(format!("tir::MathOp::{} on F32", row[0]));
+                universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+            }
+            Some("AnyInt") => {
+                for num in NumberType::ACTIVE {
+                    if let NumberType::Int(int) = num {
+                        universe.insert(format!(
+                            "tir::MathOp::{} on {}",
+                            row[0],
+                            kind_name(int.ty())
+                        ));
+                    }
+                }
+            }
+            other => panic!("unexpected receiver class in METHODS: {other:?}"),
+        }
+    }
+    for num in NumberType::ACTIVE {
+        if let NumberType::Int(int) = num
+            && int.is_signed()
+        {
+            let kind = kind_name(int.ty());
+            universe.insert(format!("tir::BinaryOp::ShrZero on {kind}"));
+            universe.insert(format!("tir::BinaryOp::ShrZeroUnchecked on {kind}"));
+        }
     }
     // The prelude's methods of a built-in type, as the typed tree names them.
     for item in &prelude_program(PRELUDE_SOURCE).program.items {
@@ -2118,7 +2148,7 @@ impl Walk {
         } else {
             cond
         };
-        let counted = if let ast::ExprKind::Compare { operands, ops } = &start.kind
+        let counted = if let ast::ExprKind::Compare { operands, ops, .. } = &start.kind
             && ops[..] == [ast::CompareOp::Gt]
             && int(&operands[1]) == Some(0)
         {
@@ -2596,6 +2626,10 @@ impl Walk {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per statement kind keeps the AST walk in one place"
+    )]
     fn ast_stmt(&mut self, stmt: &ast::Stmt) {
         match &stmt.kind {
             ast::StmtKind::Let {
@@ -2668,6 +2702,22 @@ impl Walk {
                 if matches!(target.kind, ast::ExprKind::Field { .. }) {
                     self.mark("reach: a compound assignment targets a field");
                 }
+                match op {
+                    ast::BinaryOp::BitAnd => self.mark("reach: compound &="),
+                    ast::BinaryOp::BitOr => self.mark("reach: compound |="),
+                    ast::BinaryOp::BitXor => self.mark("reach: compound ^="),
+                    ast::BinaryOp::Shl => self.mark("reach: compound <<="),
+                    ast::BinaryOp::Shr => self.mark("reach: compound >>="),
+                    ast::BinaryOp::Add
+                    | ast::BinaryOp::Sub
+                    | ast::BinaryOp::Mul
+                    | ast::BinaryOp::Div
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::And
+                    | ast::BinaryOp::Or
+                    | ast::BinaryOp::Eq
+                    | ast::BinaryOp::Ne => {}
+                }
                 self.binary_op(*op);
                 self.target(target);
                 self.ast_expr(value);
@@ -2693,6 +2743,11 @@ impl Walk {
             ast::BinaryOp::Mul => "ast::BinaryOp::Mul",
             ast::BinaryOp::Div => "ast::BinaryOp::Div",
             ast::BinaryOp::Rem => "ast::BinaryOp::Rem",
+            ast::BinaryOp::BitAnd => "ast::BinaryOp::BitAnd",
+            ast::BinaryOp::BitOr => "ast::BinaryOp::BitOr",
+            ast::BinaryOp::BitXor => "ast::BinaryOp::BitXor",
+            ast::BinaryOp::Shl => "ast::BinaryOp::Shl",
+            ast::BinaryOp::Shr => "ast::BinaryOp::Shr",
             ast::BinaryOp::And => "ast::BinaryOp::And",
             ast::BinaryOp::Or => "ast::BinaryOp::Or",
             ast::BinaryOp::Eq => "ast::BinaryOp::Eq",
@@ -2939,6 +2994,7 @@ impl Walk {
                 self.mark(match op {
                     ast::UnaryOp::Neg => "ast::UnaryOp::Neg",
                     ast::UnaryOp::Not => "ast::UnaryOp::Not",
+                    ast::UnaryOp::BitNot => "ast::UnaryOp::BitNot",
                 });
                 self.ast_expr(operand);
             }
@@ -2978,7 +3034,7 @@ impl Walk {
                 self.ast_expr(lhs);
                 self.ast_expr(rhs);
             }
-            ast::ExprKind::Compare { operands, ops } => {
+            ast::ExprKind::Compare { operands, ops, .. } => {
                 self.mark("ast::ExprKind::Compare");
                 for op in ops {
                     self.mark(match op {
@@ -2992,7 +3048,7 @@ impl Walk {
                     self.ast_expr(operand);
                 }
             }
-            ast::ExprKind::Coalesce { lhs, rhs } => {
+            ast::ExprKind::Coalesce { lhs, rhs, .. } => {
                 self.mark("ast::ExprKind::Coalesce");
                 if self.is_open_let_name(lhs) {
                     self.mark(OPEN_JOIN_COALESCE);
@@ -4265,6 +4321,7 @@ impl Walk {
                 self.mark(match op {
                     ast::UnaryOp::Neg => "ast::UnaryOp::Neg",
                     ast::UnaryOp::Not => "ast::UnaryOp::Not",
+                    ast::UnaryOp::BitNot => "ast::UnaryOp::BitNot",
                 });
                 self.tir_expr(operand, Parent::Other);
             }
@@ -4278,7 +4335,7 @@ impl Walk {
             }
             tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.mark("tir::ExprKind::Binary");
-                self.mark(match op {
+                let op_name = match op {
                     tir::BinaryOp::Add => "tir::BinaryOp::Add",
                     tir::BinaryOp::AddUnchecked => "tir::BinaryOp::AddUnchecked",
                     tir::BinaryOp::Sub => "tir::BinaryOp::Sub",
@@ -4287,7 +4344,20 @@ impl Walk {
                     tir::BinaryOp::Rem => "tir::BinaryOp::Rem",
                     tir::BinaryOp::And => "tir::BinaryOp::And",
                     tir::BinaryOp::Or => "tir::BinaryOp::Or",
-                });
+                    tir::BinaryOp::BitAnd => "tir::BinaryOp::BitAnd",
+                    tir::BinaryOp::BitOr => "tir::BinaryOp::BitOr",
+                    tir::BinaryOp::BitXor => "tir::BinaryOp::BitXor",
+                    tir::BinaryOp::Shl => "tir::BinaryOp::Shl",
+                    tir::BinaryOp::ShlUnchecked => "tir::BinaryOp::ShlUnchecked",
+                    tir::BinaryOp::Shr => "tir::BinaryOp::Shr",
+                    tir::BinaryOp::ShrUnchecked => "tir::BinaryOp::ShrUnchecked",
+                    tir::BinaryOp::ShrZero => "tir::BinaryOp::ShrZero",
+                    tir::BinaryOp::ShrZeroUnchecked => "tir::BinaryOp::ShrZeroUnchecked",
+                };
+                self.mark(op_name);
+                if matches!(op, tir::BinaryOp::ShrZero | tir::BinaryOp::ShrZeroUnchecked) {
+                    self.receiver(op_name, lhs);
+                }
                 self.operands(e, lhs, rhs);
                 self.tir_expr(lhs, Parent::Other);
                 self.tir_expr(rhs, Parent::Other);
@@ -4828,7 +4898,7 @@ fn length_guards(cond: &ast::Expr, out: &mut Vec<(String, i128)>) {
             length_guards(lhs, out);
             length_guards(rhs, out);
         }
-        ast::ExprKind::Compare { operands, ops } => {
+        ast::ExprKind::Compare { operands, ops, .. } => {
             if let ([len, bound], [ast::CompareOp::Gt]) = (&operands[..], &ops[..])
                 && let (Some(target), Some(k)) = (length_guard_target(len), int(bound))
             {
@@ -5001,7 +5071,15 @@ fn kind(op: tir::MathOp) -> Parent {
         | tir::MathOp::Round
         | tir::MathOp::Min
         | tir::MathOp::Max
-        | tir::MathOp::Clamp => Parent::Other,
+        | tir::MathOp::Clamp
+        | tir::MathOp::CountOnes
+        | tir::MathOp::LeadingZeros
+        | tir::MathOp::TrailingZeros
+        | tir::MathOp::RotateLeft
+        | tir::MathOp::RotateRight
+        | tir::MathOp::WrappingAdd
+        | tir::MathOp::WrappingSub
+        | tir::MathOp::WrappingMul => Parent::Other,
     }
 }
 
@@ -10949,6 +11027,10 @@ impl<'f> Lets<'f> {
 
     /// Whether `e` has no effect and cannot panic; and, unless `reads`, reads no field and no
     /// mutable local either.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per TIR expression kind keeps purity rules in one place"
+    )]
     fn pure(&self, e: &tir::Expr, reads: bool) -> bool {
         let int = matches!(e.ty.kind(), TypeKind::Int(_));
         let all = |parts: &[tir::Expr]| parts.iter().all(|part| self.pure(part, reads));
@@ -10980,12 +11062,24 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Move { .. }
             | tir::ExprKind::Pop { .. } => false,
             // An `i64` negation or arithmetic whose value is not known may overflow.
+            // Checked shifts may panic when the amount is out of range.
             tir::ExprKind::Unary { op, operand } => {
-                (!int || *op == tir::UnaryOp::Not || self.value(e).is_some())
+                (!int
+                    || matches!(op, tir::UnaryOp::Not | tir::UnaryOp::BitNot)
+                    || self.value(e).is_some())
                     && self.pure(operand, reads)
             }
             tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 (!int
+                    || matches!(
+                        op,
+                        tir::BinaryOp::BitAnd
+                            | tir::BinaryOp::BitOr
+                            | tir::BinaryOp::BitXor
+                            | tir::BinaryOp::ShlUnchecked
+                            | tir::BinaryOp::ShrUnchecked
+                            | tir::BinaryOp::ShrZeroUnchecked
+                    )
                     || (*op == tir::BinaryOp::Add && matches!(lhs.kind, tir::ExprKind::Int(0)))
                     || self.value(e).is_some())
                     && self.pure(lhs, reads)
@@ -11071,6 +11165,13 @@ impl<'f> Lets<'f> {
         } = &e.kind
         {
             self.value(operand)?.checked_neg()
+        } else if let tir::ExprKind::Unary {
+            op: tir::UnaryOp::BitNot,
+            operand,
+        } = &e.kind
+        {
+            let int = e.ty.int_type()?;
+            Some(check::bit_not_int(self.value(operand)?, int))
         } else if let tir::ExprKind::Binary { op, lhs, rhs, .. } = &e.kind {
             let (l, r) = (self.value(lhs)?, self.value(rhs)?);
             if let Some(int) = e.ty.int_type()
@@ -11087,6 +11188,17 @@ impl<'f> Lets<'f> {
                 tir::BinaryOp::Mul => l.checked_mul(r),
                 tir::BinaryOp::Div => l.checked_div(r),
                 tir::BinaryOp::Rem => l.checked_rem(r),
+                tir::BinaryOp::BitAnd
+                | tir::BinaryOp::BitOr
+                | tir::BinaryOp::BitXor
+                | tir::BinaryOp::Shl
+                | tir::BinaryOp::ShlUnchecked
+                | tir::BinaryOp::Shr
+                | tir::BinaryOp::ShrUnchecked
+                | tir::BinaryOp::ShrZero
+                | tir::BinaryOp::ShrZeroUnchecked => {
+                    check::fold_int_binary(*op, l, r, e.ty.int_type()?)
+                }
                 tir::BinaryOp::And | tir::BinaryOp::Or => None,
             }
         } else if let tir::ExprKind::Block(block) = &e.kind
@@ -11129,6 +11241,56 @@ fn lets_value_should_reject_each_overflowing_step() {
         lets.value(&bin(tir::BinaryOp::Rem, i64_min + 1, -1)),
         Some(0)
     );
+}
+
+#[test]
+fn lets_value_should_fold_bitwise_not_and_and_inside_negation_and_arithmetic() {
+    // GIVEN an empty Lets tracker and i64 expression helpers
+    let lets = Lets::new(&[], &[]);
+    let span = crate::source::Span::new(0, 1);
+    let lit = |n| tir::Expr::new(tir::ExprKind::Int(n), Type::I64, span);
+    let unary = |op, operand| {
+        tir::Expr::new(
+            tir::ExprKind::Unary {
+                op,
+                operand: Box::new(operand),
+            },
+            Type::I64,
+            span,
+        )
+    };
+    let bin = |op, lhs, rhs| {
+        tir::Expr::new(
+            tir::ExprKind::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                cover: None,
+            },
+            Type::I64,
+            span,
+        )
+    };
+
+    // WHEN evaluating `~0` and `1 & 2` inside negation and addition
+    let bit_not_zero = unary(tir::UnaryOp::BitNot, lit(0));
+    let neg_bit_not_zero = unary(tir::UnaryOp::Neg, bit_not_zero.clone());
+    let bit_and = bin(tir::BinaryOp::BitAnd, lit(1), lit(2));
+    let add_bit_and = bin(tir::BinaryOp::Add, bit_and.clone(), lit(3));
+    let shift_left = bin(tir::BinaryOp::ShlUnchecked, lit(1), lit(4));
+    let shift_right = bin(tir::BinaryOp::ShrUnchecked, lit(-16), lit(2));
+    let shr_zero_expr = bin(tir::BinaryOp::ShrZeroUnchecked, lit(-16), lit(60));
+    let shl_out_of_range = bin(tir::BinaryOp::Shl, lit(1), lit(64));
+
+    // THEN each valid bitwise step folds and out-of-range shifts return None
+    assert_eq!(lets.value(&bit_not_zero), Some(-1));
+    assert_eq!(lets.value(&neg_bit_not_zero), Some(1));
+    assert_eq!(lets.value(&bit_and), Some(0));
+    assert_eq!(lets.value(&add_bit_and), Some(3));
+    assert_eq!(lets.value(&shift_left), Some(16));
+    assert_eq!(lets.value(&shift_right), Some(-4));
+    assert_eq!(lets.value(&shr_zero_expr), Some(15));
+    assert_eq!(lets.value(&shl_out_of_range), None);
 }
 
 #[test]

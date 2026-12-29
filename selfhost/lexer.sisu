@@ -65,9 +65,18 @@ enum Kind {
     Le
     Gt
     Ge
+    Shl
+    Shr
     AndAnd
     Amp
     OrOr
+    Caret
+    Tilde
+    AmpEq
+    PipeEq
+    CaretEq
+    ShlEq
+    ShrEq
     Bang
     Eq
     LParen
@@ -295,10 +304,36 @@ fn symbol(c: char, mut text: Text) -> Kind? {
             Kind.Eq
         }
         '!' => if eat(mut text, '=') { Kind.NotEq } else { Kind.Bang }
-        '<' => if eat(mut text, '=') { Kind.Le } else { Kind.Lt }
-        '>' => if eat(mut text, '=') { Kind.Ge } else { Kind.Gt }
-        '&' => if eat(mut text, '&') { Kind.AndAnd } else { Kind.Amp }
-        '|' => if eat(mut text, '|') { Kind.OrOr } else { Kind.Pipe }
+        '<' => if eat(mut text, '<') {
+            if eat(mut text, '=') { Kind.ShlEq } else { Kind.Shl }
+        } else if eat(mut text, '=') {
+            Kind.Le
+        } else {
+            Kind.Lt
+        }
+        '>' => if eat(mut text, '>') {
+            if eat(mut text, '=') { Kind.ShrEq } else { Kind.Shr }
+        } else if eat(mut text, '=') {
+            Kind.Ge
+        } else {
+            Kind.Gt
+        }
+        '&' => if eat(mut text, '&') {
+            Kind.AndAnd
+        } else if eat(mut text, '=') {
+            Kind.AmpEq
+        } else {
+            Kind.Amp
+        }
+        '|' => if eat(mut text, '|') {
+            Kind.OrOr
+        } else if eat(mut text, '=') {
+            Kind.PipeEq
+        } else {
+            Kind.Pipe
+        }
+        '^' => if eat(mut text, '=') { Kind.CaretEq } else { Kind.Caret }
+        '~' => Kind.Tilde
         '(' => Kind.LParen
         ')' => Kind.RParen
         '{' => Kind.LBrace
@@ -365,7 +400,7 @@ fn declares(kind: Kind) -> bool {
 // Whether a line break may follow a token of this kind inside an open bound list.
 fn ends_in_list(kind: Kind) -> bool {
     match kind {
-        Ident | Gt | RBracket | Question | QuestionQuestion | SelfType => true
+        Ident | Gt | Shr | RBracket | Question | QuestionQuestion | SelfType => true
         _ => false
     }
 }
@@ -374,7 +409,7 @@ fn ends_in_list(kind: Kind) -> bool {
 // that goes on is `QuestionDot` or `Dot`, which every line continues.
 fn goes_on_in_list(kind: Kind) -> bool {
     match kind {
-        Ident | Comma | Colon | RBracket | Question | QuestionQuestion | Amp | Gt => true
+        Ident | Comma | Colon | RBracket | Question | QuestionQuestion | Amp | Gt | Shr => true
         _ => false
     }
 }
@@ -413,6 +448,7 @@ struct Statement {
             Ident | Comma | Colon | Amp | Lt | LBracket | RBracket | Dot | Question |
             QuestionQuestion | SelfType => true
             Gt => self.nested > 0
+            Shr => self.nested > 1
             _ => false
         }
         self.params = opened && stays
@@ -475,7 +511,7 @@ struct Tracker {
                     self.open_bounds(opened)
                 }
             }
-            Eq | Ge | While | For | Loop => {
+            Eq | Ge | ShrEq | While | For | Loop => {
                 // The first `=` of `type Item = ...` or `type P<T> = ...` starts the type of an
                 // associated type's choice or of an alias.
                 let chooses = kind == Kind.Eq && self.current.annotation == None && self.current.first == Start.TypeWord
@@ -486,7 +522,15 @@ struct Tracker {
                     self.current.annotation = a + 1
                 }
                 if self.current.params {
-                    self.current.nested -= 1
+                    self.current.nested = if self.current.nested >= 1 { self.current.nested - 1 } else { 0 }
+                }
+            }
+            Shr => {
+                if let a = self.current.annotation {
+                    self.current.annotation = a + 2
+                }
+                if self.current.params {
+                    self.current.nested = if self.current.nested >= 2 { self.current.nested - 2 } else { 0 }
                 }
             }
             Lt => {
@@ -707,7 +751,7 @@ struct Lexer {
         }
         let last = self.tokens[n - self.trailing - 1].kind
         can_end_statement(last) ||
-            (last == Kind.Gt || last == Kind.QuestionQuestion) && self.tracker.annotates()
+            (last == Kind.Gt || last == Kind.Shr || last == Kind.QuestionQuestion) && self.tracker.annotates()
     }
 
     // The end of a line, whose text is `text`. The `Newline` goes at the column after the text.
@@ -908,7 +952,7 @@ fn judge(tokens: [Token], i: i64, end: i64, semi: Semi) -> Judgement {
     // A `>` or `??` that closes a type annotation ends a statement, as at a line's end.
     // The last token of a whole attribute ends a statement for `;` only.
     let ends = semi.after_attr || has_prev && (can_end_statement(prev) ||
-        (prev == Kind.Gt || prev == Kind.QuestionQuestion) && semi.annotates)
+        (prev == Kind.Gt || prev == Kind.Shr || prev == Kind.QuestionQuestion) && semi.annotates)
     if next == Kind.Dot || next == Kind.QuestionDot {
         // Without the `;`, the line break before the `.` would continue the line.
         if ends && !break_before {

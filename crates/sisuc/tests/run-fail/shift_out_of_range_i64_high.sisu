@@ -1,0 +1,7 @@
+// GIVEN a dynamic shift amount equal to 64
+// WHEN shifting an i64 left by 64
+// THEN it panics with exit code 101 naming amount 64 and type i64
+fn main() {
+    let n = 64
+    print(1 << n)
+}

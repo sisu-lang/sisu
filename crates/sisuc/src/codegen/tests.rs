@@ -9207,3 +9207,129 @@ fn call_sig_emit_call_should_preserve_assume_len_and_forward_out_ptrs() {
         );
     });
 }
+
+#[test]
+fn constant_and_masked_shifts_should_elide_range_check_and_helper_call() {
+    // GIVEN fixed, masked, foldable-constant, and dynamic shift functions
+    // WHEN compiled in raw IR and optimized at `-O2`
+    // THEN constant and masked shifts emit no helper, panic, or branch; dynamic calls the helper
+    let src = "const W = 9\n\
+@noinline\nfn masked64(x: i64, n: i64) -> i64 { x << (n & 63) }\n\
+@noinline\nfn masked_commuted(x: i64, n: i64) -> i64 { x << (63 & n) }\n\
+@noinline\nfn masked8(b: u8, n: i64) -> u8 { b << (n & 7) }\n\
+@noinline\nfn masked_expr(x: i64, n: i64) -> i64 { x << (n & (3 + 4)) }\n\
+@noinline\nfn fixed(x: i64) -> i64 { x << 3 }\n\
+@noinline\nfn fold_sub(x: i64) -> i64 { x << (W - 1) }\n\
+@noinline\nfn fold_mask(x: i64, n: i64) -> i64 { x << (n & (W - 1)) }\n\
+@noinline\nfn fold_conv(x: i64) -> i64 { x << i64(u8(1) + u8(2)) }\n\
+@noinline\nfn fold_wrap(x: i64) -> i64 { x << i64(wrapping: u64(3)) }\n\
+@noinline\nfn dynamic(x: i64, n: i64) -> i64 { x << n }\n\
+fn main(args: [string]) {\n\
+    let a = args.len()\n\
+    print(masked64(a, a))\n\
+    print(masked_commuted(a, a))\n\
+    print(masked8(u8(1), a))\n\
+    print(masked_expr(a, a))\n\
+    print(fixed(a))\n\
+    print(fold_sub(a))\n\
+    print(fold_mask(a, a))\n\
+    print(fold_conv(a))\n\
+    print(fold_wrap(a))\n\
+    print(dynamic(a, a))\n\
+}\n";
+    let inline_fns = [
+        "masked64",
+        "masked_commuted",
+        "masked8",
+        "masked_expr",
+        "fixed",
+        "fold_sub",
+        "fold_mask",
+        "fold_conv",
+        "fold_wrap",
+    ];
+    for (opt, level) in [("O0", OptLevel::O0), ("O2", OptLevel::O2)] {
+        let context = Context::create();
+        let module = if level == OptLevel::O2 {
+            optimized_at(&context, src, level)
+        } else {
+            compiled_at(&context, src, level)
+        };
+        let ir = module.print_to_string().to_string();
+        for name in inline_fns {
+            let header = format!("@sisu.{name}(");
+            let body = function_body(&ir, &header);
+            assert!(
+                !body.contains("@sisu.shift."),
+                "{opt} {name} should not call shift helper:\n{body}"
+            );
+            assert!(
+                !body.contains("sisu_panic_shift"),
+                "{opt} {name} should not call sisu_panic_shift:\n{body}"
+            );
+            assert!(
+                !body.contains("icmp uge"),
+                "{opt} {name} should not contain a shift range comparison:\n{body}"
+            );
+            if opt == "O2"
+                || matches!(
+                    name,
+                    "masked64" | "masked_commuted" | "masked8" | "fixed" | "fold_wrap"
+                )
+            {
+                assert!(
+                    !body.contains("br i1 "),
+                    "{opt} {name} should not contain a check branch:\n{body}"
+                );
+            }
+        }
+        let dyn_body = function_body(&ir, "@sisu.dynamic(");
+        assert!(
+            dyn_body.contains("@sisu.shift.shl.i64"),
+            "{opt} dynamic should call @sisu.shift.shl.i64:\n{dyn_body}"
+        );
+        let helper = ir
+            .split("\ndefine ")
+            .find(|block| {
+                block
+                    .lines()
+                    .next()
+                    .is_some_and(|head| head.contains("@sisu.shift.shl.i64("))
+            })
+            .unwrap_or_else(|| panic!("{opt} missing @sisu.shift.shl.i64 definition:\n{ir}"))
+            .split("\n}")
+            .next()
+            .unwrap_or("");
+        assert!(
+            helper.contains("sisu_panic_shift"),
+            "{opt} shift helper should call sisu_panic_shift:\n{helper}"
+        );
+    }
+}
+
+#[test]
+fn masked_shift_elision_should_use_settled_width() {
+    // GIVEN open integer shifts masked by 10 settled to u8 and u16
+    // WHEN compiled to LLVM IR
+    // THEN u8 calls the shift helper and u16 emits inline `shl i16`
+    let src = "fn as_u8(n: i64) -> u8 {\n    let x = 1 << (n & 10)\n    x\n}\n\
+fn as_u16(n: i64) -> u16 {\n    let x = 1 << (n & 10)\n    x\n}\n\
+fn main() {}\n";
+    let context = Context::create();
+    let module = compiled_at(&context, src, OptLevel::O0);
+    let ir = module.print_to_string().to_string();
+    let u8_body = function_body(&ir, "@sisu.as_u8(");
+    assert!(
+        u8_body.contains("@sisu.shift.shl.u8"),
+        "as_u8 should call @sisu.shift.shl.u8:\n{u8_body}"
+    );
+    let u16_body = function_body(&ir, "@sisu.as_u16(");
+    assert!(
+        !u16_body.contains("@sisu.shift."),
+        "as_u16 should elide shift helper:\n{u16_body}"
+    );
+    assert!(
+        u16_body.contains("shl i16 "),
+        "as_u16 should emit inline `shl i16`:\n{u16_body}"
+    );
+}

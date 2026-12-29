@@ -84,6 +84,8 @@ O2_SHAPES = (
     "safe chain mut self",
     "array pop",
     "field move",
+    "shift chain",
+    "shift bitset",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
 # is the error code that each of their programs above size 0 must give.
@@ -147,6 +149,9 @@ KNOWN: list[tuple[str, str, int | str]] = [
     # LLVM `-O0` `PromoteMemToReg` / `IDFCalculatorBase` scales superlinearly on 120 nested loops
     # mutating loop locals, matching the LLVM `-O0` category of #612.
     ("nested loop moves", "optimize", 612),
+    # LLVM 23's `Machine InstCombiner` and `Two-Address instruction pass` grow superlinearly.
+    # Plain C `x = x | f(n ^ i)` and `x = x + f(n ^ i)` do the same at -O2.
+    ("shift bitset -O2", "object", 612),
 ]
 ANNOTATE = ["callgrind_annotate", "--inclusive=yes", "--threshold=100", "--show=Ir", "--auto=no"]
 DIAGNOSTIC = re.compile(r"^(error|warning)\[([EW]\d{4})\]")
@@ -829,6 +834,36 @@ def field_move(k: int) -> str:
     )
 
 
+def shift_chain(k: int) -> str:
+    """Return a program with a chain of `k + 1` dynamic left shifts `x = x << n_i`."""
+    # Distinct `args.len() ^ tag(i + 1)` amounts avoid folding, mask elision, and LLVM CSE.
+    # Size 0 keeps one step so `x` and `n` stay used without warnings.
+    steps = "".join(f"    x = x << (n ^ {tag(i + 1)})\n" for i in range(k + 1))
+    return (
+        "fn main(args: [string]) {\n"
+        "    let n: i64 = args.len()\n"
+        "    let mut x: i64 = 1\n"
+        f"{steps}"
+        '    print("{x}")\n'
+        "}\n"
+    )
+
+
+def shift_bitset(k: int) -> str:
+    """Return a program with `k + 1` dynamic shifted bits `x = x | (1 << n_i)`."""
+    # Distinct `args.len() ^ tag(i + 1)` amounts avoid folding, mask elision, and LLVM CSE.
+    # Size 0 keeps one step so `x` and `n` stay used without warnings.
+    steps = "".join(f"    x = x | (1 << (n ^ {tag(i + 1)}))\n" for i in range(k + 1))
+    return (
+        "fn main(args: [string]) {\n"
+        "    let n: i64 = args.len()\n"
+        "    let mut x: i64 = 0\n"
+        f"{steps}"
+        '    print("{x}")\n'
+        "}\n"
+    )
+
+
 def mut_exits(k: int) -> str:
     """Return a program with a function that has `k` `mut` parameters and `k` early returns."""
     # `many` has k `mut` parameters and k early returns, and each return stores every `mut`
@@ -1208,6 +1243,8 @@ SHAPES = {
     # n = 300: each level adds 9 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
     # from depth 282. Every non-zero size marks `sisu.main` `optnone` on the second size check.
     "inline chain": (300, inline_chain),
+    "shift chain": (100, shift_chain),
+    "shift bitset": (100, shift_bitset),
     "asserts": (250, asserts),
 }
 

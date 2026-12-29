@@ -1,0 +1,15 @@
+// GIVEN local open bindings used with `<<=` and `&=` before settling
+// WHEN later annotations settle them to `string` and `bool`
+// THEN each reports E0159 with `=` and `&&` help on `bool`
+fn mk<T>() -> T {
+    panic("x")
+}
+
+fn main() {
+    let mut x = mk()
+    x <<= 1
+    let _s: string = x
+    let mut y = mk()
+    y &= y
+    let _b: bool = y
+}

@@ -28,7 +28,7 @@ Outside comments and literals, the source uses only these characters:
 
 A carriage return without a line feed does not end a line. So two statements with only a carriage return between them are an error ([E0011](../diagnostics/E0011.md)).
 
-Any other character is an error ([E0010](../diagnostics/E0010.md)). This includes a letter that is not ASCII, such as `é`, and a lone `&` outside a bound, where it joins interfaces (`T: Shape & Named`).
+Any other character is an error ([E0010](../diagnostics/E0010.md)). This includes a letter that is not ASCII, such as `é`.
 
 A no-break space and a byte order mark are errors too, also at the start of the file. Comments, character literals and string literals can hold any character.
 

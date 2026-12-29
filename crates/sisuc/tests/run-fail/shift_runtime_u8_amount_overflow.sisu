@@ -1,0 +1,6 @@
+// GIVEN a shift whose runtime amount expression overflows u8 inside i64(...)
+// WHEN the program runs
+// THEN it panics with "integer overflow" before executing the shift
+fn main() {
+    print(u8(1) << i64((200 + 100) - u8(250)))
+}

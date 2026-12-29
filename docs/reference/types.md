@@ -183,7 +183,7 @@ Write them after the type name, such as `i32.min` or `u64.max`. They work in con
 
 ## Methods on numbers
 
-Every integer type, `f32` and `f64` have methods. Each parameter has the type of the receiver.
+Every integer type, `f32` and `f64` have methods. Each parameter has the type of the receiver, except the amount `n` of shifts and rotations, which is `i64`.
 
 | Method | Receivers | Result |
 | --- | --- | --- |
@@ -191,6 +191,15 @@ Every integer type, `f32` and `f64` have methods. Each parameter has the type of
 | `x.max(y)` | every integer type, `f32`, `f64` | The larger of `x` and `y` |
 | `x.clamp(lo, hi)` | every integer type, `f32`, `f64` | `x.max(lo).min(hi)`: `x` moved into the range from `lo` to `hi` |
 | `x.abs()` | `i8`, `i16`, `i32`, `i64`, `f32`, `f64` | The absolute value |
+| `x.count_ones()` | every integer type | `i64`: the number of set bits |
+| `x.leading_zeros()` | every integer type | `i64`: zeros above the highest set bit; the bit width for `0` |
+| `x.trailing_zeros()` | every integer type | `i64`: zeros below the lowest set bit; the bit width for `0` |
+| `x.rotate_left(n)` | every integer type | type of `x`: bits moved up; top bits enter at the bottom |
+| `x.rotate_right(n)` | every integer type | type of `x`: bits moved down; bottom bits enter at the top |
+| `x.wrapping_add(other)` | every integer type | type of `x`: `x + other`, kept to the low bits |
+| `x.wrapping_sub(other)` | every integer type | type of `x`: `x - other`, kept to the low bits |
+| `x.wrapping_mul(other)` | every integer type | type of `x`: `x * other`, kept to the low bits |
+| `x.shift_right_zero(n)` | `i8`, `i16`, `i32`, `i64` | type of `x`: `>>` with zeros filled in from the top |
 | `x.sqrt()` | `f32`, `f64` | The square root |
 | `x.pow(y)` | `f32`, `f64` | `x` to the power `y` |
 | `x.exp()` | `f32`, `f64` | e to the power `x` |
@@ -206,9 +215,9 @@ Every integer type, `f32` and `f64` have methods. Each parameter has the type of
 | `x.is_finite()` | `f32`, `f64` | `true` when `x` is not an infinity and not NaN |
 | `x.is_infinite()` | `f32`, `f64` | `true` when `x` is an infinity |
 
-The `f32` and `f64` methods return the receiver's type, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp` and `abs` return the type of the receiver.
+The `f32` and `f64` methods return the receiver's type, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp`, `abs`, rotations, wrapping methods and `shift_right_zero` return the type of the receiver. `count_ones`, `leading_zeros` and `trailing_zeros` return `i64`.
 
-The prelude writes `min`, `max`, `clamp` and signed `abs` in Sisu. Calling `abs()` on an unsigned integer is an error ([E0063](../diagnostics/E0063.md)). Calling `abs()` on a signed type's minimum value panics with `integer overflow` at the caller's line. The compiler writes the methods of `f32` and `f64`. A program cannot write an `extend` block for a built-in number type.
+The prelude writes `min`, `max`, `clamp` and signed `abs` in Sisu. Calling `abs()` or `shift_right_zero` on an unsigned integer is an error ([E0063](../diagnostics/E0063.md)). Unsigned types use `>>` for logical right shift. Calling `abs()` on a signed type's minimum value panics with `integer overflow` at the caller's line. The compiler writes the `f32` and `f64` methods and the integer bit and wrapping methods. A program cannot write an `extend` block for a built-in number type.
 
 ```sisu
 fn main() {
@@ -217,6 +226,12 @@ fn main() {
     print((-2.5).round())          // -3.0
     print(7.clamp(0, 5))           // 5
     print(1.0.atan2(0.0))          // 1.5707963267948966
+    let b: u8 = 0b1010_1100
+    print(b.count_ones())          // 4
+    print(u8(0).leading_zeros())   // 8
+    print(u8(128).rotate_left(1))  // 1
+    print(u8(0).wrapping_sub(1))   // 255
+    print(i8(-16).shift_right_zero(2)) // 60
 }
 ```
 
@@ -225,6 +240,10 @@ fn main() {
 - When `lo` is larger than `hi`, `clamp` gives `hi`.
 - On `f32` and `f64`, `min`, `max` and `clamp` order `-0.0` below `0.0`.
 - On `f32` and `f64`, when one operand of `min` or `max` is NaN, they give the other operand.
+- `rotate_left` and `rotate_right` take `n` modulo the bit width, rounded down, and never panic.
+- `shift_right_zero` follows the [shift-amount rules](operators.md#shift-amounts) of `>>`.
+- Calling a bit or wrapping method on an open integer literal or untyped local settles it to `i64`.
+- Bit and wrapping methods are not allowed in [constants](statements.md#constants). [E0086](../diagnostics/E0086.md)
 
 ```sisu
 fn main() {

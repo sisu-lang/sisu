@@ -1,0 +1,37 @@
+// GIVEN narrow signed, narrow unsigned, and u64 values
+// WHEN bit, rotate, wrapping, and shift_right_zero methods run
+// THEN each prints its exact width-specific result
+fn main() {
+    let a: u8 = 0
+    print(a.leading_zeros())
+    print(a.trailing_zeros())
+    let b: u8 = 0b1010_1100
+    print(b.count_ones())
+    print(a.wrapping_sub(1))
+    let c: u8 = 128
+    print(c.trailing_zeros())
+    print(c.rotate_left(1))
+    print(c.rotate_left(9))
+    print(c.rotate_right(8))
+    print(c.rotate_right(1))
+    print(c.wrapping_add(128))
+    print(c.wrapping_mul(2))
+    let d: i8 = 127
+    print(d.wrapping_add(1))
+    let e: i8 = -16
+    print(e.shift_right_zero(2))
+    let f: i16 = -1
+    print(f.count_ones())
+    let g: u16 = 65535
+    print(g.wrapping_add(1))
+    let h: i32 = 1
+    print(h.rotate_left(33))
+    let i: i32 = -16
+    print(i.shift_right_zero(4))
+    let j: u32 = 1
+    print(j.rotate_right(1))
+    let k: u64 = 0
+    print(k.wrapping_sub(1))
+    let m: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    print(m.count_ones())
+}
