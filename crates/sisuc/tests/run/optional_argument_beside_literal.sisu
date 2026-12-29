@@ -79,8 +79,8 @@ fn main() {
     let f = via(q)
     print("{f ?? 9}") // 1
     let none: Q? = None
-    let g = via(none)
-    print("{g ?? 9}") // 9
+    let g_val = via(none)
+    print("{g_val ?? 9}") // 9
     // An optional inside an array literal binds first as well.
     let h = pick([1], [Some(12)])
     print("{h[0] ?? 9}") // 12

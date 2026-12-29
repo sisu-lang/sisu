@@ -1,0 +1,43 @@
+// GIVEN a function whose plain move-only parameter is owned because its body consumes a counted payload
+// WHEN called through a function value with runtime-seeded strings
+// THEN it prints each payload cleanly with no panic or use-after-free, and `-O2` keeps the indirect call
+// o2-calls: main call_show 3
+// o2-indirect-calls: call_show 1
+
+struct File: NoCopy {
+    name: string
+}
+
+enum Res {
+    Good(f: File)
+    Bad(s: string)
+}
+
+fn show(r: Res) -> string {
+    match r {
+        Res.Good(f) => f.name
+        Res.Bad(s) => s
+    }
+}
+
+fn show_alt(r: Res) -> string {
+    match r {
+        Res.Good(f) => f.name + "!"
+        Res.Bad(s) => s + "!"
+    }
+}
+
+@noinline
+fn call_show(cb: (Res) -> string, r: Res) -> string {
+    cb(r)
+}
+
+fn main() {
+    let seed = read_line() ?? "a"
+    let real = seed.len() > 0
+    let s: (Res) -> string = if real { show } else { show_alt }
+    let r = Res.Good(f: File(name: seed + "b"))
+    print(call_show(s, r)) // ab
+    print(call_show(s, r)) // ab
+    print(call_show(s, Res.Bad(s: seed + "d"))) // ad
+}

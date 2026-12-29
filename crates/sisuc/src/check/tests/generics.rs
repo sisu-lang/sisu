@@ -2850,22 +2850,21 @@ fn other_arguments_should_bind_on_their_own() {
     ]);
 }
 
-/// Whether an argument needs context goes by what its names resolve to: a call's callee by
-/// its declaration, whatever local takes the name, and a local before a variant.
+/// Whether an argument needs context goes by what its names resolve to: the innermost binding
+/// in scope for a call's callee, and a local before a variant.
 #[test]
 fn context_should_follow_name_resolution() {
-    infers(&[
-        (
+    codes(
+        &with_generics(
             "fn g() {\n    let make = 42\n    print(make)\n    let xs: [i64] = id(make())\n}",
-            "id",
-            &["[i64]", "[i64]"],
         ),
-        (
-            "fn g() -> i64 {\n    let Leaf = 1\n    id(Leaf)\n}",
-            "id",
-            &["i64", "i64"],
-        ),
-    ]);
+        &[(Code::FunctionNotFound, (4, 24))],
+    );
+    infers(&[(
+        "fn g() -> i64 {\n    let Leaf = 1\n    id(Leaf)\n}",
+        "id",
+        &["i64", "i64"],
+    )]);
 }
 
 /// Inside a generic body, the caller's parameters are fixed types that bind the callee's.
@@ -21972,4 +21971,59 @@ fn report_deferred_check_should_dispatch_binary_op_and_report_mismatch() {
         }));
     checker.report_deferred_check(id);
     assert_eq!(checker.diagnostics.errors(), 1);
+}
+
+#[test]
+fn generic_and_associated_function_types_should_check_without_panicking() {
+    // GIVEN generic functions, interface methods, and conformances using function types
+    let rows = [
+        (
+            "generic param in function type",
+            "fn apply<T>(f: (T) -> T, x: T) -> T { x }\nfn g(f: (i64) -> i64) -> i64 { apply(f, 1) }\nfn main() {}\n".to_string(),
+            vec![],
+        ),
+        (
+            "assoc type in function type",
+            "interface Source {\n    type Item\n    fn apply(self, f: (Item) -> unit)\n}\nstruct S: Source {\n    type Item = i64\n    fn apply(self, f: (i64) -> unit) {}\n}\nfn main() {}\n".to_string(),
+            vec![],
+        ),
+        (
+            "cycle assoc with function type",
+            "interface Source { type Item }\nstruct Box<T> { x: T }\nextend<T> Box<T>: Source { type Item = (T) -> unit }\nfn main() {}\n".to_string(),
+            vec![],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn function_type_unification_object_safety_and_cycles_should_be_sound() {
+    // GIVEN inference through a function type, `Self` inside `any`, and an infinite recursion
+    let rows = [
+        (
+            "unify function types",
+            "struct Hold<T> { cb: (T) -> unit }\nfn make<T>() -> Hold<T> { panic(\"x\") }\nfn run_fn(f: (i64) -> unit) {\n    let h = make()\n    let a = [h.cb, f]\n    let _ = a\n}\nfn main() {}\n".to_string(),
+            vec![],
+        ),
+        (
+            "any interface rejects Self in function type",
+            "interface Bad { fn run(self, f: () -> Self) }\nfn takes(x: any Bad) {}\nfn main() {}\n".to_string(),
+            vec![(Code::CannotBeAny, (2, 17))],
+        ),
+        (
+            "infinite instantiation through function type",
+            "type FnT<T> = () -> T\nfn recur<T>(n: i64) { if n > 0 { recur<FnT<T>>(n - 1) } }\nfn main() { recur<i64>(1) }\n".to_string(),
+            vec![(Code::InstantiationCycle, (2, 34))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn function_type_join_should_not_misblame_fitting_open_leaf() {
+    // GIVEN a join where `make()` returns `(A) -> unit` matching `[(T?) -> unit]`
+    let src = "fn make<A>() -> (A) -> unit { panic(\"x\") }\nfn sink<T>(a: [(T?) -> unit], b: [(T?) -> unit]) {}\nfn run(g: (i64?) -> unit, h: (string?) -> unit) {\n    sink([make(), g], [h])\n}\nfn main() {}\n";
+    // WHEN checked
+    // THEN `make()` is not blamed as a misfit; only `g` (`i64`) and `h` (`string`) are blamed
+    diagnostic(src, Code::Mismatch, (4, 5, "sink"), &[(4, 19), (4, 24)]);
 }

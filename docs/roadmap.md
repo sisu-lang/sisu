@@ -31,6 +31,12 @@ before milestone 9.
   immutable bindings, `let mut` for variables, and inferred types
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - functions and recursion
+- function types `(T1, T2) -> R` with optional `mut` or `move` parameter modes.
+  Declared user and prelude functions work as values, and non-`fn` built-ins
+  stay `E0105`. Optional function types need parentheses, as in `(() -> unit)?`.
+  Indirect calls take `mut` and `move` arguments. Function values have no `==`
+  (`E0047`) and print as `<(T1, T2) -> R>`. A parameter can be named `_`. In a
+  call, the innermost binding hides a function (`E0052` names it)
 - statements, fields, variants and arms that end at a line break, or at a `;`
   before the next one on the same line; an unnecessary `;` warns (`W0007`)
 - `if` as an expression, `while`, `break`, `continue` and `return`; a
@@ -773,7 +779,7 @@ Bug fixes run continuously alongside feature work.
 
 | # | Milestone | Done when |
 | --- | --- | --- |
-| 9 | Closures, function types, `Iterator` and `Iterable`, `Range<T>`, and lazy iterator methods (`map`, `filter`, `count`, `sum`, `filter_some`) | Closures first: a function that takes `(i64) -> bool` runs with a capturing closure. Then `words.filter(w => w.len() > 3).count()` runs |
+| 9 | Function types (plain, `mut`, `move`), closures that capture by copy, interface extensions, associated type bindings, `Iterator`/`Iterable`/`for`, `Range<T>` values, and lazy/eager iterator methods (`map`, `filter`, `take`, `take_while`, `filter_some`, `count`, `any`, `all`, `find`, `fold`, `to_array`, `sum`) | `closures.sisu` passes (including move-only parameters and `for line in move lines`), `words.filter(w => w.len() > 3).count()` runs, and the lazy pipeline runs within 10% of the hand-written loop |
 | 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks |
 | Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return |
 | 10 | Named arguments, default parameters, tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, tuples, newtypes, and update syntax run cleanly |
@@ -981,8 +987,8 @@ settle before work starts.
 | Milestone 8: generics and interfaces | Done | 12, iterator methods (9), generated conformances on request (10), the standard library (11) |
 | Slices: range indexes, `first`, `last`, `get` | 8 | `mut` parameters (step 1), milestone 9 |
 | Milestone 12: `Result` and `?` | 7, 8 | File I/O, the standard library (11), concurrency |
-| Milestone 9: closures and function types | Slices. Decisions: closure syntax, argument labels, `return` inside a closure | Iterator methods (9), concurrency |
-| Milestone 9: lazy iterator methods | 8, slices, closures | The standard library (11) |
+| Milestone 9: closures and function types | Slices, structs and `NoCopy` ([ADR 0046](adr/0046-structs-replace-classes.md), [ADR 0057](adr/0057-move-only-structs.md)). Decided in [ADR 0061](adr/0061-closures-capture-by-copy.md) | Iterator methods (9), concurrency |
+| Milestone 9: lazy iterator methods | 8, slices, closures, speed gate | The standard library (11) |
 | Milestone 10: named arguments, default parameters | Decision: argument labels | Tuple/newtype work |
 | Milestone 10: tuples, newtypes | 4 for `print`. Decisions: argument labels (structs landed in ADR 0046) | Generated conformances on request, tuple patterns in closure parameters (9) |
 | Milestone 10: generated conformances on request | 7, 8, structs. Decision: equality and hashing | `Map` keys of user types (11) |
@@ -1092,10 +1098,9 @@ Each is small once its milestone's main feature exists:
   the captured values alive. A closure captures by value, so it gets a copy
   of a record or an array (ADR 0007), and assigning to a plain capture is a
   compile error. Swift and Kotlin share a captured variable, which is
-  hidden shared state; only Swift's capture list copies one. Sisu shares one
-  only when the capture list says so (decided 2026-10-29). In
-  `tree.walk([mut count] n => count += 1)`, removed by
-  [ADR 0046](adr/0046-structs-replace-classes.md): a closure captures a copy.
+  hidden shared state; only Swift's capture list copies one. Sisu always
+  captures by copy ([ADR 0046](adr/0046-structs-replace-classes.md),
+  [ADR 0061](adr/0061-closures-capture-by-copy.md)), with no capture list.
   A callback gets its state as a `mut` parameter or returns it.
 - Milestone 9: a closure that does not escape needs no box. A closure passed
   as an argument and never stored, returned or captured ends with the call,
@@ -1669,7 +1674,7 @@ on real systems software and self-hosting:
     ```
     interface Iterator {
         type Item
-        fn next(self) -> Item?
+        fn next(mut self) -> Item?
     }
     ```
 

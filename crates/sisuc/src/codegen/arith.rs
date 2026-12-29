@@ -587,7 +587,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                 | TypeKind::Optional(_)
                 | TypeKind::Any(..)
                 | TypeKind::Param(..)
-                | TypeKind::Assoc(..),
+                | TypeKind::Assoc(..)
+                | TypeKind::Function(..),
                 _,
             )
             | (
@@ -601,7 +602,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                 | TypeKind::Enum(..)
                 | TypeKind::Any(..)
                 | TypeKind::Param(..)
-                | TypeKind::Assoc(..),
+                | TypeKind::Assoc(..)
+                | TypeKind::Function(..),
             ) => unreachable!("the checker should give no conversion from `{from}` to `{to}`"),
         };
         let narrowed = self

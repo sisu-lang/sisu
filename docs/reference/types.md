@@ -63,6 +63,7 @@ The forms of a type name:
 - `[T]`, an array of elements of the type `T`.
 - `T?`, an optional of the type `T`.
 - `any I` and `(any I)?`, an interface value or an optional interface value ([Interface values](generics.md#interface-values)).
+- `(T1, T2) -> R`, a function type with optional `mut` or `move` parameter modes ([Function types](closures.md#function-types)).
 
 A name that is not a type is an error ([E0030](../diagnostics/E0030.md)).
 

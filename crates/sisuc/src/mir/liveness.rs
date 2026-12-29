@@ -331,7 +331,13 @@ fn rvalue(value: &Rvalue, read: &mut impl FnMut(LocalId)) {
         | Rvalue::Print { operand: op, .. }
         | Rvalue::Dbg { operand: op, .. } => operand(op, read),
         Rvalue::Copy(place) | Rvalue::Borrow(place) => self::place(place, read),
-        Rvalue::CopyStr(_) | Rvalue::ReadLine | Rvalue::Out { .. } => {}
+        Rvalue::CopyStr(_) | Rvalue::FuncRef { .. } | Rvalue::ReadLine | Rvalue::Out { .. } => {}
+        Rvalue::CallValue { callee, args, .. } => {
+            operand(callee, read);
+            for op in args {
+                operand(op, read);
+            }
+        }
         // A construction consumes each token it builds into, so it reads it.
         Rvalue::Variant { args, reuse, .. } | Rvalue::Struct { args, reuse, .. } => {
             for op in args {

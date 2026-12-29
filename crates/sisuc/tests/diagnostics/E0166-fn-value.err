@@ -1,0 +1,13 @@
+error[E0166]: argument 1 of `f` is `mut`, so it needs `mut`
+  --> E0166-fn-value.sisu:11:7
+   |
+11 |     f(xs)
+   |       ^^ needs `mut`
+   |
+help: add `mut`
+   |
+11 |     f(mut xs)
+   |       +++
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0166

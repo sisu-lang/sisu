@@ -4,8 +4,9 @@ Status: accepted, 2026-10-21 (mir part 4, #112). It replaces ADR 0012, which
 was proposed and never built.
 
 Changed in part by [ADR 0046](0046-structs-replace-classes.md) (built
-2026-12-27) and [ADR 0057](0057-move-only-structs.md). A move-only value is
-never consumed by inference. The rule for a `weak` field is gone.
+2026-12-27) and [ADR 0057](0057-move-only-structs.md). A plain move-only
+parameter can still be owned when the body consumes a counted payload or field.
+The rule for a `weak` field is gone.
 
 Changed by [ADR 0043](0043-mut-parameters-copy-in-and-out.md). The caller
 retains a borrowed argument before the copy-in of a `mut` argument, a local or
@@ -99,7 +100,14 @@ and its bindings stay borrowed.
   and owned when the written `eq` stores its argument.
 - In Sisu, the tail rule can make a caller's call a tail call, but it never
   bounds the stack of a recursion until releases move to a local's last use.
-- A function called through a closure keeps owned parameters (milestone 9).
+- A call through a function value uses a fixed convention, since no single
+  callee stands behind it. A plain copyable parameter is owned, and the callee
+  releases it. A plain move-only parameter is borrowed as a read: the caller
+  keeps ownership, and the callee never releases it. A `mut` parameter uses
+  copy-in/copy-out or take, and a `move` parameter is owned. A thunk for a
+  named function releases copyable parameters that the wrapped function
+  borrows. It copies plain move-only parameters that the wrapped function owns,
+  and never releases move-only plain parameters.
 - A call through the table of an `any` value (`DynCall` in mir) has a fixed convention in place of
   an inferred one, since no single callee stands behind it. The receiver is borrowed: the caller
   keeps the `any` value, and a receiver that it reads from a `mut` field or from an element is

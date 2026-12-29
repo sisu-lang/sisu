@@ -417,7 +417,11 @@ fn a_generic_call_of_a_poisoned_name_should_give_no_second_error() {
             "fn main() {\n    let print = 1\n    print(print<i64>(2))\n}",
         ]
         .concat(),
-        &[(Code::DefinedTwice, (1, 7)), (Code::TypeArguments, (5, 11))],
+        &[
+            (Code::DefinedTwice, (1, 7)),
+            (Code::FunctionNotFound, (5, 5)),
+            (Code::TypeArguments, (5, 11)),
+        ],
     );
     front_end_row(
         "no poison stays",
@@ -1231,17 +1235,26 @@ fn a_type_argument_call_of_a_hidden_name_should_give_no_second_error() {
         (
             "a generic class, a constructor call",
             "struct Foo<T>\n{ }\n\nfn f() {\n    match 1 {\n        Foo => {\n print(Foo<i64>(1))\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
-            &[(Code::BraceOnNewLine, (2, 1))][..],
+            &[
+                (Code::BraceOnNewLine, (2, 1)),
+                (Code::FunctionNotFound, (7, 8)),
+            ][..],
         ),
         (
             "a broken enum",
             "enum Foo\n{ A }\n\nfn f() {\n    match 1 {\n        Foo => {\n print(Foo<i64>(1))\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
-            &[(Code::BraceOnNewLine, (2, 1))][..],
+            &[
+                (Code::BraceOnNewLine, (2, 1)),
+                (Code::FunctionNotFound, (7, 8)),
+            ][..],
         ),
         (
             "after let else",
             "enum Foo\n{ A }\n\nfn f(o: i64?) {\n    let Some(Foo) = o else { return }\n print(Foo<i64>(1))\n}\nfn main() {}\n",
-            &[(Code::BraceOnNewLine, (2, 1))][..],
+            &[
+                (Code::BraceOnNewLine, (2, 1)),
+                (Code::FunctionNotFound, (6, 8)),
+            ][..],
         ),
         (
             "a path with type arguments",
@@ -1251,12 +1264,15 @@ fn a_type_argument_call_of_a_hidden_name_should_give_no_second_error() {
         (
             "a broken generic function",
             "fn Foo<T>(x: T)\n{ }\n\nfn f() {\n    match 1 {\n        Foo => {\n print(Foo<i64>(1))\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
-            &[(Code::BraceOnNewLine, (2, 1))][..],
+            &[
+                (Code::BraceOnNewLine, (2, 1)),
+                (Code::FunctionNotFound, (7, 8)),
+            ][..],
         ),
         (
             "a broken alias",
             "type Foo =\n\nfn f() {\n    match 1 {\n        Foo => {\n print(Foo<i64>(1))\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
-            &[(Code::Expected, (3, 1))][..],
+            &[(Code::Expected, (3, 1)), (Code::FunctionNotFound, (6, 8))][..],
         ),
         (
             "at an unknown subject, whose E0033 stays",
@@ -1264,35 +1280,46 @@ fn a_type_argument_call_of_a_hidden_name_should_give_no_second_error() {
             &[
                 (Code::BraceOnNewLine, (2, 1)),
                 (Code::BindingNotFound, (5, 11)),
+                (Code::FunctionNotFound, (7, 8)),
             ][..],
         ),
         (
             "over a typed parameter",
             "enum Foo\n{ A }\n\nfn f(Foo: i64) {\n    match 1 {\n        Foo => {\n print(Foo<i64>(1))\n }\n        _ => {}\n    }\n}\nfn main() {}\n",
-            &[(Code::BraceOnNewLine, (2, 1))][..],
+            &[
+                (Code::BraceOnNewLine, (2, 1)),
+                (Code::FunctionNotFound, (7, 8)),
+            ][..],
         ),
         (
             "an error in the arguments stays",
             "enum Foo\n{ A }\n\nfn f() {\n    match 1 {\n        Foo => { let _a = Foo<i64>(zz) }\n        _ => {}\n    }\n}\nfn main() {}\n",
             &[
                 (Code::BraceOnNewLine, (2, 1)),
+                (Code::FunctionNotFound, (6, 27)),
                 (Code::BindingNotFound, (6, 36)),
             ][..],
         ),
         (
             "the misread list gives no E0053",
             "enum Foo\n{ A }\n\nfn g3(a: bool, b: bool) {}\nfn f(x: i64, y: i64) {\n    match 1 {\n        Foo => { g3(Foo<x, y>(1)) }\n        _ => {}\n    }\n}\nfn main() {}\n",
-            &[(Code::BraceOnNewLine, (2, 1))][..],
+            &[
+                (Code::BraceOnNewLine, (2, 1)),
+                (Code::FunctionNotFound, (7, 21)),
+            ][..],
         ),
         (
             "a poisoned constant",
             "const k =\n\nfn f() {\n match 1 {\n k => { let _a = k<i64>(1) }\n _ => {}\n }\n}\nfn main() {}\n",
-            &[(Code::Expected, (3, 1))][..],
+            &[(Code::Expected, (3, 1)), (Code::FunctionNotFound, (5, 18))][..],
         ),
         (
             "the hiding local replaces a value of the same scope",
             "enum Foo\n{ A }\n\nfn f(o: i64?) {\n let Foo = 1\n let Some(Foo) = o else { return }\n let _a = Foo<i64>(1)\n}\nfn main() {}\n",
-            &[(Code::BraceOnNewLine, (2, 1))][..],
+            &[
+                (Code::BraceOnNewLine, (2, 1)),
+                (Code::FunctionNotFound, (7, 11)),
+            ][..],
         ),
     ] {
         front_end_row(row, src, expected);
@@ -1395,6 +1422,7 @@ fn a_local_that_is_a_value_should_keep_its_type_argument_error() {
             &[
                 (Code::DefinedTwice, (1, 7)),
                 (Code::BindingNotFound, (4, 17)),
+                (Code::FunctionNotFound, (5, 5)),
                 (Code::TypeArguments, (5, 11)),
             ][..],
         ),

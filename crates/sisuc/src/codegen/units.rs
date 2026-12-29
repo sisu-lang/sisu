@@ -251,7 +251,11 @@ pub(crate) fn split(
     let count = count(&sizes, flag);
     // One unit has no other unit to export to.
     let pinned = if count > 1 {
-        helper_methods(program, sizes.len())
+        let mut pinned = helper_methods(program, sizes.len());
+        for adapter in mir.adapters() {
+            pinned[adapter.0] = true;
+        }
+        pinned
     } else {
         Vec::new()
     };
@@ -292,6 +296,11 @@ pub(crate) fn partition(
         );
     }
     let callees: Vec<Vec<usize>> = mir.functions.iter().map(mir::Function::callees).collect();
+    let references: Vec<Vec<usize>> = mir
+        .functions
+        .iter()
+        .map(mir::Function::references)
+        .collect();
     // A function with one call site goes with its caller, up to one unit's share of the program
     // and the largest function. The cap bounds a group, not the load of a unit.
     let largest = sizes.iter().copied().max().unwrap_or(0);
@@ -316,7 +325,13 @@ pub(crate) fn partition(
     let is_test: Vec<bool> = mir.functions.iter().map(|f| f.is_test).collect();
     let copied = copies(sizes, &inlining, &callees, &owner, count, level);
     let exported: Arc<[bool]> = exported(
-        &owner, &copied, &callees, &inlining, pinned, mir.main, &is_test,
+        &owner,
+        &copied,
+        &references,
+        &inlining,
+        pinned,
+        mir.main,
+        &is_test,
     )
     .into();
     copied
@@ -1583,6 +1598,8 @@ fn main() {
                     is_test: false,
                     prelude: false,
                     quiet: false,
+                    fixed: false,
+                    raw_receiver: false,
                     inlining: tir::Inlining::Always,
                     locals: Vec::new(),
                     blocks: vec![mir::Block {
@@ -1597,6 +1614,8 @@ fn main() {
         mir::Program {
             functions,
             main: None,
+            display_adapters: rustc_hash::FxHashMap::default(),
+            eq_adapters: rustc_hash::FxHashMap::default(),
         }
     }
 

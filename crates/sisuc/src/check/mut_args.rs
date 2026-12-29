@@ -443,8 +443,16 @@ impl Checker<'_> {
             && self.names.constant(name).is_none()
             && self.is_function(name)
         {
-            // A function, or a place with a function at its root, is a value: E0105 says so. A
-            // broken function holds the token of its own error, which the count can miss.
+            if matches!(self.names.function(name), Some(super::Declared::Known(_)))
+                && matches!(
+                    self.meaning(name, super::names::Site::value(false)),
+                    super::names::Resolved::Item(super::names::ItemId::Function(_))
+                )
+            {
+                self.checked_alone(arg);
+                return Err((NotPlace::Temporary, None));
+            }
+            // A non-`fn` built-in or poisoned function keeps its own error.
             let (_, failed) = self.checked_alone(arg);
             let failed = failed.or_else(|| self.use_poison(name, root.span));
             return Ok(CheckedPlace::failed(failed));
@@ -1229,15 +1237,13 @@ impl Checker<'_> {
             let want = wants.get(i).copied().flatten();
             let check = found.map(|((_, check), _)| check);
             let fix = self.missing_fix(arg, check, (related || !meets, want));
-            let param = site
-                .names
-                .get(i)
-                .expect("a site that has a `mut` parameter should name every parameter");
+            let param = site.names.get(i);
             self.error(DiagnosticKind::MutMarkerMissing {
                 at: arg.value.span,
-                name: param.name.to_string(),
+                name: param.map(|p| p.name.to_string()),
+                position: i + 1,
                 callee: site.callee.to_string(),
-                declared: Some(param.span).filter(|span| !span.in_prelude()),
+                declared: param.map(|p| p.span).filter(|span| !span.in_prelude()),
                 fix,
             });
         }
@@ -1371,7 +1377,7 @@ impl Checker<'_> {
             if receiver.is_some()
                 && let Some(func) = func
             {
-                self.needs_mut_self.insert(func);
+                self.unused_mut.needs_mut_self.insert(func);
             }
             self.error(DiagnosticKind::MutPlaceTwice {
                 first: a.span,
@@ -1576,8 +1582,13 @@ impl Checker<'_> {
         }
         let is_move_self_call = matches!(&call.kind, ExprKind::Call { func, .. }
             if self.signatures.get(func.0).is_some_and(|sig| sig.self_mode.is_move()));
-        let (ExprKind::Call { args, .. } | ExprKind::InterfaceCall { args, .. }) = &mut call.kind
-        else {
+        let (mut callee_slot, args) = if let ExprKind::Call { args, .. }
+        | ExprKind::InterfaceCall { args, .. } = &mut call.kind
+        {
+            (None, args)
+        } else if let ExprKind::CallValue { callee, args, .. } = &mut call.kind {
+            (Some(callee), args)
+        } else {
             unreachable!("a call with `mut` arguments should be a call of a function or a method")
         };
         let mut pre_lets = Vec::new();
@@ -1589,17 +1600,21 @@ impl Checker<'_> {
         let mut root_ok: FxHashMap<LocalId, bool> = FxHashMap::default();
         let mut root_has_some: FxHashSet<LocalId> = FxHashSet::default();
         let mut move_only_parts: Vec<bool> = Vec::with_capacity(parts.len());
+        let arg_base = usize::from(callee_slot.is_some());
         let last_move = {
             let mut look = parts.iter().peekable();
-            let mut last = None;
+            let mut last = callee_slot
+                .as_ref()
+                .is_some_and(|c| c.has_move())
+                .then_some(0);
             for (i, arg) in args.iter().enumerate() {
                 let own = matches!(arg.kind, ExprKind::Local(id) if look.peek().is_some_and(|p| p.temp == id));
                 if let Some(part) = look.next_if(|_| own) {
                     if part.path.has_move() {
-                        last = Some(i);
+                        last = Some(arg_base + i);
                     }
                 } else if arg.has_move() {
-                    last = Some(i);
+                    last = Some(arg_base + i);
                 }
             }
             last
@@ -1608,12 +1623,24 @@ impl Checker<'_> {
         let (mut muts, mut back) = (Vec::new(), Vec::new());
         let mut rebound = Vec::with_capacity(args.len());
         let mut saw_unhidden_move_only = false;
+        if let Some(callee) = callee_slot.as_mut() {
+            let keep_inline = super::stmt::is_move_only_place_read(self, callee)
+                || (last_move.is_some_and(|lm| 0 < lm) && super::stmt::is_place_read(self, callee));
+            if keep_inline {
+                saw_unhidden_move_only = true;
+            } else {
+                let dummy = tir::Expr::new(ExprKind::Unit, Type::UNIT, callee.span);
+                let orig = std::mem::replace(callee.as_mut(), dummy);
+                ***callee = self.hide(orig, &mut lets);
+            }
+        }
         for (i, arg) in std::mem::take(args).into_iter().enumerate() {
+            let pos = arg_base + i;
             let own = matches!(arg.kind, ExprKind::Local(id) if parts.peek().is_some_and(|p| p.temp == id));
             let Some(part) = parts.next_if(|_| own) else {
                 if super::stmt::is_move_only_place_read(self, &arg)
                     || (is_move_self_call && i == 0 && super::stmt::is_place_read(self, &arg))
-                    || (last_move.is_some_and(|lm| i < lm)
+                    || (last_move.is_some_and(|lm| pos < lm)
                         && super::stmt::is_place_read(self, &arg))
                 {
                     saw_unhidden_move_only = true;
@@ -1640,7 +1667,7 @@ impl Checker<'_> {
             let has_steps = !path.steps.is_empty();
             let (shape, operands) = path.split();
             let mut bound = Vec::new();
-            let hide_locals = last_move.is_some_and(|lm| i <= lm);
+            let hide_locals = last_move.is_some_and(|lm| arg_base + i <= lm);
             if safe {
                 // Step 1 binds the receiver's own indexes before the first `?.` test.
                 for index in operands {
@@ -1686,7 +1713,7 @@ impl Checker<'_> {
                 rebound.push(arg);
                 continue;
             }
-            if has_steps && last_move.is_some_and(|lm| i < lm) {
+            if has_steps && last_move.is_some_and(|lm| arg_base + i < lm) {
                 saw_unhidden_move_only = true;
             }
             let mut setup = Vec::new();

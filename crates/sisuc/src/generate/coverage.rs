@@ -99,6 +99,14 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("ast::AttrValue::Word", "only a mistake has one"),
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
     (
+        "types::Step::FnRest",
+        "a private worklist item of `types::write_steps`, which is no type",
+    ),
+    (
+        "types::Step::Arrow",
+        "a private worklist item of `types::write_steps`, which is no type",
+    ),
+    (
         "tir::CompileMode::Check",
         "a build mode, not a program construct",
     ),
@@ -1228,6 +1236,9 @@ fn names_bounded_then_inside(f: &ast::Function) -> bool {
             ast::TypeKind::Applied(applied) => applied.args.iter().any(|arg| names(arg, name)),
             ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => names(element, name),
             ast::TypeKind::Member { base, .. } => names(base, name),
+            ast::TypeKind::Function { params, ret } => {
+                params.iter().any(|param| names(&param.ty, name)) || names(ret, name)
+            }
             ast::TypeKind::SelfType => false,
         }
     }
@@ -1909,6 +1920,13 @@ impl Walk {
             ast::TypeKind::Any(interface) => {
                 self.mark("ast::TypeKind::Any");
                 self.type_expr(interface);
+            }
+            ast::TypeKind::Function { params, ret } => {
+                self.mark("ast::TypeKind::Function");
+                for param in params {
+                    self.type_expr(&param.ty);
+                }
+                self.type_expr(ret);
             }
         }
     }
@@ -3545,6 +3563,14 @@ impl Walk {
             TypeKind::Bool => ("types::TypeKind::Bool", None),
             TypeKind::Char => ("types::TypeKind::Char", None),
             TypeKind::String => ("types::TypeKind::String", None),
+            TypeKind::Function(params, ret, _) => {
+                self.mark("types::TypeKind::Function");
+                for &param in params.get() {
+                    self.ty(param);
+                }
+                self.ty(ret);
+                return;
+            }
             TypeKind::Unit => ("types::TypeKind::Unit", None),
             TypeKind::Never => ("types::TypeKind::Never", None),
             TypeKind::Struct(..) => ("types::TypeKind::Struct", None),
@@ -3950,7 +3976,8 @@ impl Walk {
             | TypeKind::Char
             | TypeKind::String
             | TypeKind::Unit
-            | TypeKind::Never => false,
+            | TypeKind::Never
+            | TypeKind::Function(..) => false,
             TypeKind::Infer(_) => {
                 unreachable!("the checker's write_back should leave no inference variable")
             }
@@ -3984,6 +4011,7 @@ impl Walk {
             TypeKind::Param(..)
             | TypeKind::Assoc(..)
             | TypeKind::Any(..)
+            | TypeKind::Function(..)
             | TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -4050,6 +4078,7 @@ impl Walk {
                 | TypeKind::Enum(..)
                 | TypeKind::Param(..)
                 | TypeKind::Assoc(..)
+                | TypeKind::Function(..)
                 | TypeKind::Any(..) => {}
                 TypeKind::Infer(_) => {
                     unreachable!("the checker's write_back should leave no inference variable")
@@ -4183,6 +4212,18 @@ impl Walk {
             }
             // Only `mono` makes it; `built` marks it.
             tir::ExprKind::DynCall { args, .. } => self.tir_exprs(args),
+            tir::ExprKind::FuncRef { func: _, types: _ } => {
+                self.mark("tir::ExprKind::FuncRef");
+            }
+            tir::ExprKind::CallValue {
+                callee,
+                args,
+                modes: _,
+            } => {
+                self.mark("tir::ExprKind::CallValue");
+                self.tir_expr(callee, Parent::Other);
+                self.tir_exprs(args);
+            }
             tir::ExprKind::Convert { operand, wrapping } => {
                 self.mark("tir::ExprKind::Convert");
                 // A conversion that can fail gives an optional.
@@ -4783,6 +4824,7 @@ fn kind_name(ty: Type) -> &'static str {
         TypeKind::Optional(_) => "Optional",
         TypeKind::Assoc(..) => "Assoc",
         TypeKind::Any(..) => "Any",
+        TypeKind::Function(..) => "Function",
         TypeKind::Infer(_) => {
             unreachable!("the checker's write_back should leave no inference variable")
         }
@@ -4860,6 +4902,9 @@ fn names_self(ty: &ast::TypeExpr) -> bool {
         ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => names_self(element),
         ast::TypeKind::Applied(applied) => applied.args.iter().any(names_self),
         ast::TypeKind::Member { base, .. } => names_self(base),
+        ast::TypeKind::Function { params, ret } => {
+            params.iter().any(|param| names_self(&param.ty)) || names_self(ret)
+        }
         ast::TypeKind::Name(_) => false,
     }
 }
@@ -10822,10 +10867,17 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Unit
             | tir::ExprKind::ReadLine
             | tir::ExprKind::Break { value: None, .. }
-            | tir::ExprKind::Continue { .. } => {}
+            | tir::ExprKind::Continue { .. }
+            | tir::ExprKind::FuncRef { .. } => {}
             tir::ExprKind::Local(local) => {
                 if self.sought == Some(*local) && self.found.is_none() {
                     self.found = Some((self.conditional > 0, self.effect));
+                }
+            }
+            tir::ExprKind::CallValue { callee, args, .. } => {
+                self.expr(callee);
+                for arg in args {
+                    self.expr(arg);
                 }
             }
             tir::ExprKind::Call { args, .. }
@@ -10997,6 +11049,8 @@ impl<'f> Lets<'f> {
             tir::ExprKind::Call { func, args, .. } => self.pure_calls[func.0] && all(args),
             tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::DynCall { .. }
+            | tir::ExprKind::FuncRef { .. }
+            | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Dbg { .. }
             | tir::ExprKind::Panic(_)
@@ -13295,6 +13349,15 @@ fn type_names_any_param(ty: &ast::TypeExpr, params: &[ast::TypeParam]) -> bool {
             type_names_any_param(inner, params)
         }
         ast::TypeKind::Member { base, .. } => type_names_any_param(base, params),
+        ast::TypeKind::Function {
+            params: fn_params,
+            ret,
+        } => {
+            fn_params
+                .iter()
+                .any(|param| type_names_any_param(&param.ty, params))
+                || type_names_any_param(ret, params)
+        }
         ast::TypeKind::SelfType => false,
     }
 }

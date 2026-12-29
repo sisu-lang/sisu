@@ -1,0 +1,10 @@
+error[E0047]: functions cannot be compared
+  --> E0047-fn-value.sisu:11:11
+   |
+11 |     print(f == g)
+   |           ^^^^^^
+   |
+   = help: function values have no equality
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0047

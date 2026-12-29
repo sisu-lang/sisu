@@ -1,0 +1,8 @@
+error[E0026]: `Eq` is a built-in interface
+ --> E0026-function-with-interface-name.sisu:4:4
+  |
+4 | fn Eq() {}
+  |    ^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0026

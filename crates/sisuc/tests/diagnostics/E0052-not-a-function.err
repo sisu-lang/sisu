@@ -12,19 +12,19 @@ error[E0052]: `W` is a type parameter, not a function
 14 |         W(w)
    |         ^
 
-error[E0052]: `k` is a binding, not a function
+error[E0052]: `k` is an `i64`, not a function
   --> E0052-not-a-function.sisu:20:5
    |
 20 |     k(1)
    |     ^
 
-error[E0052]: `x` is a binding, not a function
+error[E0052]: `x` is an `i64`, not a function
   --> E0052-not-a-function.sisu:24:5
    |
 24 |     x(1)
    |     ^
 
-error[E0052]: `k2` is a binding, not a function
+error[E0052]: `k2` is an `i64`, not a function
   --> E0052-not-a-function.sisu:28:5
    |
 28 |     k2(1)

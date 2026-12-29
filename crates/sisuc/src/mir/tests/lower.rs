@@ -529,6 +529,8 @@ fn unreachable_blocks_should_find_a_disconnected_cycle() {
         prelude: false,
         inlining: tir::Inlining::Default,
         quiet: false,
+        fixed: false,
+        raw_receiver: false,
         locals: Vec::new(),
         blocks: vec![
             block(Terminator::Return(None)),
@@ -1165,6 +1167,8 @@ fn some_projection_should_print_as_a_pattern() {
     let mir = Program {
         functions: vec![b.finish()],
         main: None,
+        display_adapters: FxHashMap::default(),
+        eq_adapters: FxHashMap::default(),
     };
     has(&print(&mir, &program), "f", &["x#1 = borrow (p#0 as some)"]);
 }
@@ -1744,6 +1748,8 @@ fn place_printer_should_format_wrapping_projections() {
             &Program {
                 functions: vec![b.finish()],
                 main: None,
+                display_adapters: FxHashMap::default(),
+                eq_adapters: FxHashMap::default(),
             },
             &program,
         )
@@ -2079,4 +2085,94 @@ fn whole_field_boxed_struct_overwrite_should_use_token_take_and_skip_target_make
             );
         }
     }
+}
+
+#[test]
+fn function_value_mut_move_and_exiting_calls_should_lower_cleanly() {
+    // GIVEN a function value accepting `mut`, plain move-only, and plain counted arguments,
+    // and a function taking `mut unit`
+    let src = "\
+struct Res: NoCopy {
+    v: i64
+}
+
+fn step(mut n: i64, r: Res, s: string, t: string) -> i64 {
+    n += r.v + s.len() + t.len()
+    n
+}
+
+fn poke(mut u: unit) {}
+
+fn noop() {}
+
+fn run(flag: bool) -> i64 {
+    let f: (mut i64, Res, string, string) -> i64 = step
+    let mut xs = [1, 2]
+    let r = Res(v: 3)
+    let a = \"a\"
+    let b = \"b\"
+    let _ = f(mut xs[0], r, a + b, \"c\")
+    let poke_fn: (mut unit) -> unit = poke
+    let mut u = noop()
+    poke_fn(mut u)
+    let g: (string, i64) -> i64 = take_two
+    g(\"hi\", if flag { return 0 } else { 1 })
+}
+
+fn take_two(s: string, n: i64) -> i64 {
+    s.len() + n
+}
+
+fn main() {
+    let _ = run(true)
+}
+";
+    // WHEN built through full MIR pipeline (including adapt and certify)
+    let printed = built(src);
+    // THEN indirect call and value thunks are present
+    assert!(printed.contains("call_value"), "{printed}");
+    assert!(printed.contains("poke.value"), "{printed}");
+}
+
+#[test]
+fn borrow_adapters_should_be_built_for_owned_display_and_mixed_eq() {
+    // GIVEN a struct whose `Display.to_string` owns `self` and whose `Eq.eq` borrows `self` and
+    // owns `other`
+    let src = "\
+struct Boxed: Display, Eq {
+    name: string
+
+    fn to_string(self) -> string {
+        let mut xs: [Boxed] = []
+        xs.push(self)
+        xs[0].name
+    }
+
+    fn eq(self, other: Boxed) -> bool {
+        let mut xs: [Boxed] = []
+        xs.push(other)
+        self.name == xs[0].name
+    }
+}
+
+struct Wrap {
+    b: Boxed
+}
+
+fn main() {
+    let a = Wrap(b: Boxed(name: \"a\"))
+    let b = Wrap(b: Boxed(name: \"b\"))
+    print(\"{a}\")
+    print(a == b)
+}
+";
+    // WHEN built through `mir::build`
+    let program = checked(src);
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+    // THEN `.borrow` adapters exist for both written methods
+    assert_eq!(mir.display_adapters.len(), 1, "{printed}");
+    assert_eq!(mir.eq_adapters.len(), 1, "{printed}");
+    assert!(printed.contains("Boxed.to_string.borrow"), "{printed}");
+    assert!(printed.contains("Boxed.eq.borrow"), "{printed}");
 }

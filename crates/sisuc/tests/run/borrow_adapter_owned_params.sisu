@@ -1,0 +1,47 @@
+// GIVEN written `Display.to_string` and mixed borrowed/owned `Eq.eq` that consume a counted parameter
+// WHEN generated `Display` and `Eq` on a wrapper struct and array call them at `-O2`
+// THEN each output matches with no leak or double-free across the `.borrow` adapters
+// o2-calls: main show_wrap 1
+// o2-calls: main eq_wraps 2
+
+struct Boxed: Display, Eq {
+    name: string
+
+    fn to_string(self) -> string {
+        let mut xs: [Boxed] = []
+        xs.push(self)
+        xs[0].name
+    }
+
+    fn eq(self, other: Boxed) -> bool {
+        let mut xs: [Boxed] = []
+        xs.push(other)
+        self.name == xs[0].name
+    }
+}
+
+struct Wrap {
+    b: Boxed
+}
+
+@noinline
+fn show_wrap(w: Wrap) {
+    print("{w}") // Wrap(b: hi!)
+    print("{[w.b]}") // [hi!]
+}
+
+@noinline
+fn eq_wraps(a: Wrap, b: Wrap) -> bool {
+    a == b && [a.b] == [b.b]
+}
+
+fn main() {
+    let seed = read_line() ?? "hi"
+    let w1 = Wrap(b: Boxed(name: seed + "!"))
+    let w2 = Wrap(b: Boxed(name: seed + "!"))
+    let w3 = Wrap(b: Boxed(name: seed + "?"))
+    show_wrap(w1)
+    print(eq_wraps(w1, w2)) // true
+    print(eq_wraps(w1, w3)) // false
+    print(w1.b.name) // hi!
+}

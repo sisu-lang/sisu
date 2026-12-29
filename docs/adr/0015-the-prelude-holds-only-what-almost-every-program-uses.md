@@ -30,8 +30,9 @@ same reason.
   `Ord` and `AnyObject`) get the "is a built-in interface" form of E0026
   instead, for an interface and a type parameter too.
 - **A local, a parameter, a method or a field may take a prelude name.** A
-  method is always called on a receiver, and a local is never called as a
-  function, so neither hides the prelude name.
+  method is always called on a receiver. In a call, the innermost name wins
+  ([ADR 0049](0049-one-name-resolver-and-one-poison-rule.md)), so a local hides
+  a prelude function name. Calling a non-function local reports `E0052`.
 - **Six names are reserved before milestone 8 adds them: `Option`, `Result`,
   `Some`, `None`, `Ok` and `Err`.** No top-level item, variant, local,
   parameter or binding may take one; a method or a field may, except

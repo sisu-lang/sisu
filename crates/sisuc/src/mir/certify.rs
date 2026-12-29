@@ -192,6 +192,11 @@ fn outs(function: &Function, functions: &[Function]) -> Result<(), Violation> {
                             args: passed,
                             modes,
                             ..
+                        }
+                        | Rvalue::CallValue {
+                            args: passed,
+                            modes,
+                            ..
                         },
                     ..
                 } => call = Some((passed, Some(CallMuts::Modes(modes.as_slice())))),
@@ -844,8 +849,10 @@ fn borrowed_place(value: &Rvalue) -> Option<&Place> {
         | Rvalue::Use(_)
         | Rvalue::Copy(_)
         | Rvalue::CopyStr(_)
+        | Rvalue::FuncRef { .. }
         | Rvalue::Unwrap(_)
         | Rvalue::Call { .. }
+        | Rvalue::CallValue { .. }
         | Rvalue::Struct { .. }
         | Rvalue::Variant { .. }
         | Rvalue::ArrayLit(_)
@@ -877,6 +884,10 @@ fn borrowed_place(value: &Rvalue) -> Option<&Place> {
 }
 
 /// The spec's table of operands: a consuming one hands its reference to the receiver.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per rvalue keeps the certifier operand table in one place"
+)]
 fn rvalue<'a>(
     value: &'a Rvalue,
     lowered: bool,
@@ -904,7 +915,21 @@ fn rvalue<'a>(
         | Rvalue::Dbg { operand: op, .. } => operand(op, lowered, f),
         Rvalue::Copy(place) => self::place(place, Effect::Read, lowered, f),
         Rvalue::Borrow(place) => self::place(place, Effect::ReadInPlace, lowered, f),
-        Rvalue::CopyStr(_) | Rvalue::ReadLine | Rvalue::Out { .. } => {}
+        Rvalue::CopyStr(_) | Rvalue::FuncRef { .. } | Rvalue::ReadLine | Rvalue::Out { .. } => {}
+        Rvalue::CallValue {
+            callee,
+            args,
+            modes,
+        } => {
+            operand(callee, lowered, f);
+            for (op, mode) in args.iter().zip(modes) {
+                if *mode == tir::DynArgMode::MoveOnlyRead {
+                    operand(op, lowered, f);
+                } else {
+                    consumed(op, lowered, f);
+                }
+            }
+        }
         // A borrowed argument is read in place, and a move into one hands on nothing: the
         // caller still owns the value after the call.
         Rvalue::Call { args, borrowed, .. } => {

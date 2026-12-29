@@ -103,16 +103,16 @@ fn main() {
 }
 ```
 
-A binding can also take the name of a function, such as `print`, or of a struct. A call still finds the function or the struct, because a binding is never called.
+A binding can also take the name of a function, such as `print`, or of a struct. In a call, the innermost binding hides the function or the struct.
 
 ```sisu
 const LIMIT = 3
 
 fn main() {
-    print(LIMIT)                 // 3
+    print(LIMIT)
     let LIMIT = 4
     let print = LIMIT * 2
-    print(print)                 // 8
+    print(print)                 // error[E0052]
 }
 ```
 

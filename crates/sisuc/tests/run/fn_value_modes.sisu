@@ -1,0 +1,166 @@
+// GIVEN a move-only `File` struct and named functions for plain, `mut`, and `move` modes.
+// Also a copyable `move i64` function and a 33-field `Big` struct larger than 256 bytes.
+// WHEN `main` calls each function through a `@noinline` helper and a function value.
+// THEN every call prints the expected value with no double-free or leak, and `-O2` keeps each indirect call.
+// o2-calls: main call_read 2
+// o2-calls: main call_bump 1
+// o2-calls: main call_close 2
+// o2-calls: main call_take_i 2
+// o2-calls: main call_big 1
+// o2-indirect-calls: call_read 1
+// o2-indirect-calls: call_bump 1
+// o2-indirect-calls: call_close 1
+// o2-indirect-calls: call_take_i 1
+// o2-indirect-calls: call_big 1
+
+struct File: NoCopy {
+    fd: i64
+    tag: string
+}
+
+fn read_fd(f: File) -> i64 {
+    f.fd + f.tag.len()
+}
+
+fn bump_fd(mut f: File) -> i64 {
+    f.fd += 10
+    f.fd
+}
+
+fn close_fd(move f: File) -> i64 {
+    f.fd + f.tag.len()
+}
+
+fn consume_int(move n: i64) -> i64 {
+    n * 3
+}
+
+struct Big {
+    a0: i64
+    a1: i64
+    a2: i64
+    a3: i64
+    a4: i64
+    a5: i64
+    a6: i64
+    a7: i64
+    a8: i64
+    a9: i64
+    a10: i64
+    a11: i64
+    a12: i64
+    a13: i64
+    a14: i64
+    a15: i64
+    a16: i64
+    a17: i64
+    a18: i64
+    a19: i64
+    a20: i64
+    a21: i64
+    a22: i64
+    a23: i64
+    a24: i64
+    a25: i64
+    a26: i64
+    a27: i64
+    a28: i64
+    a29: i64
+    a30: i64
+    a31: i64
+    a32: i64
+}
+
+fn bump_big(b: Big) -> Big {
+    Big(
+        a0: b.a0 + 1, a1: b.a1, a2: b.a2, a3: b.a3, a4: b.a4,
+        a5: b.a5, a6: b.a6, a7: b.a7, a8: b.a8, a9: b.a9,
+        a10: b.a10, a11: b.a11, a12: b.a12, a13: b.a13, a14: b.a14,
+        a15: b.a15, a16: b.a16, a17: b.a17, a18: b.a18, a19: b.a19,
+        a20: b.a20, a21: b.a21, a22: b.a22, a23: b.a23, a24: b.a24,
+        a25: b.a25, a26: b.a26, a27: b.a27, a28: b.a28, a29: b.a29,
+        a30: b.a30, a31: b.a31, a32: b.a32 + 2
+    )
+}
+
+fn sum_big(b: Big) -> i64 {
+    b.a0 + b.a1 + b.a2 + b.a3 + b.a4 + b.a5 + b.a6 + b.a7 + b.a8 + b.a9 + b.a10 + b.a11 + b.a12 + b.a13 + b.a14 + b.a15 + b.a16 + b.a17 + b.a18 + b.a19 + b.a20 + b.a21 + b.a22 + b.a23 + b.a24 + b.a25 + b.a26 + b.a27 + b.a28 + b.a29 + b.a30 + b.a31 + b.a32
+}
+
+fn alt_read_fd(f: File) -> i64 {
+    f.fd
+}
+
+fn alt_bump_fd(mut f: File) -> i64 {
+    f.fd
+}
+
+fn alt_close_fd(move f: File) -> i64 {
+    f.fd
+}
+
+fn alt_consume_int(move n: i64) -> i64 {
+    n
+}
+
+fn alt_bump_big(b: Big) -> Big {
+    b
+}
+
+@noinline
+fn call_read(cb: (File) -> i64, f: File) -> i64 {
+    cb(f)
+}
+
+@noinline
+fn call_bump(cb: (mut File) -> i64, mut f: File) -> i64 {
+    cb(mut f)
+}
+
+@noinline
+fn call_close(cb: (move File) -> i64, move f: File) -> i64 {
+    cb(move f)
+}
+
+@noinline
+fn call_take_i(cb: (move i64) -> i64, n: i64) -> i64 {
+    cb(n)
+}
+
+@noinline
+fn call_big(cb: (Big) -> Big, b: Big) -> Big {
+    cb(b)
+}
+
+fn main() {
+    let seed = (read_line() ?? "ok").len()
+    let real = seed > 0
+    let tag_seed = read_line() ?? "c"
+    let mut f = File(fd: 5, tag: "ab" + tag_seed)
+    let read_cb: (File) -> i64 = if real { read_fd } else { alt_read_fd }
+    print(call_read(read_cb, f) + call_read(read_cb, f)) // 16
+
+    let bump_cb: (mut File) -> i64 = if real { bump_fd } else { alt_bump_fd }
+    print(call_bump(bump_cb, mut f)) // 15
+    print(f.fd) // 15
+
+    let close_cb: (move File) -> i64 = if real { close_fd } else { alt_close_fd }
+    print(call_close(close_cb, move f)) // 18
+    print(call_close(close_cb, File(fd: 3, tag: "x" + tag_seed))) // 5
+
+    let take_i: (move i64) -> i64 = if real { consume_int } else { alt_consume_int }
+    let n = seed + 2
+    print(call_take_i(take_i, n)) // 12
+    print(call_take_i(take_i, move n)) // 12
+
+    let big = Big(
+        a0: 1, a1: 2, a2: 3, a3: 4, a4: 5, a5: 6, a6: 7, a7: 8,
+        a8: 9, a9: 10, a10: 11, a11: 12, a12: 13, a13: 14, a14: 15, a15: 16,
+        a16: 17, a17: 18, a18: 19, a19: 20, a20: 21, a21: 22, a22: 23, a23: 24,
+        a24: 25, a25: 26, a26: 27, a27: 28, a28: 29, a29: 30, a30: 31, a31: 32,
+        a32: 33
+    )
+    let big_cb: (Big) -> Big = if real { bump_big } else { alt_bump_big }
+    let out = call_big(big_cb, big)
+    print(sum_big(out)) // 564
+}

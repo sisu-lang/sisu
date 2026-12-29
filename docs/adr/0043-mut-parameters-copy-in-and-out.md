@@ -120,8 +120,7 @@ a write both block a take. The summary adds:
 - a closure or a named function in the arguments, when the callee calls it;
 - generated code (`print`, interpolation, `==`) and the written conformance
   methods that it calls;
-- a drop block that a release in the call can run (drop-blocks design);
-- a `[mut name]` cell of a closure (milestone 9), as a key of its own.
+- a drop block that a release in the call can run (drop-blocks design).
 
 A new feature that runs code during a call adds itself to this list, with a
 test that has one row for it.
@@ -191,8 +190,9 @@ here.
   New codes E0166 to E0171 name the new errors (`MutMarkerMissing`,
   `MutMarkerNotMut`, `MutNotArgument`, `MutArgumentNotPlace`,
   `MutArgumentType`, `MutPlaceTwice`).
-- A `mut` parameter lives for one call. A closure cannot share it with
-  `[mut name]` (milestone 9), and a function cannot return it as a place.
+- A `mut` parameter lives for one call. A closure captures a copy of it
+  ([ADR 0061](0061-closures-capture-by-copy.md)), and a function cannot return
+  it as a place.
 - A `mut` parameter cannot have a default value, and an `extern fn` cannot have
   a `mut` parameter: copy-in/copy-out is a Sisu calling convention, and the C
   ABI has none.

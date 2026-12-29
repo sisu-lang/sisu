@@ -12,9 +12,10 @@ use rustc_hash::FxHashMap;
 use crate::ast::{
     AliasDecl, Align, Applied, Arg, Arm, AssocChoice, AssocType, AttrArg, AttrValue, Attribute,
     BinaryOp, Block, Bound, Broken, BrokenKind, CompareOp, Const, Enum, Expr, ExprKind, Extend,
-    FieldDecl, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal, Member, MutSelf,
-    Param, ParamMode, Part, Pattern, PatternKind, PayloadField, Program, Range as RangeExpr,
-    Requirement, Stmt, StmtKind, Struct, TypeExpr, TypeKind, TypeParam, UnaryOp, Variant,
+    FieldDecl, FnParamType, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal,
+    Member, MutSelf, Param, ParamMode, Part, Pattern, PatternKind, PayloadField, Program,
+    Range as RangeExpr, Requirement, Stmt, StmtKind, Struct, TypeExpr, TypeKind, TypeParam,
+    UnaryOp, Variant,
 };
 use crate::diagnostic::{
     self, AnyFormKind, AttributeArgumentKind, AttributeFormKind, BuiltIn, ClashForm, ColonBound,
@@ -24,6 +25,12 @@ use crate::diagnostic::{
 use crate::lexer::{Lexed, Token, TokenKind};
 use crate::source::{Source, Span, removal_end};
 use crate::symbol::Symbol;
+
+/// What a `(...)` in type position turned out to be.
+enum ParenType {
+    Function(TypeExpr),
+    Grouped(TypeExpr, Span),
+}
 
 /// What the parser makes of a lexed source.
 #[derive(Debug)]
@@ -1541,6 +1548,18 @@ impl<'a> Parser<'a> {
         self.ident(what)
     }
 
+    /// A parameter name, which may be `_` to ignore the argument.
+    fn param_name(&mut self) -> Result<Ident, Diagnostic> {
+        if self.at(&TokenKind::Underscore) {
+            Ok(Ident {
+                name: Symbol::intern("_"),
+                span: self.bump().span,
+            })
+        } else {
+            self.name("a parameter name")
+        }
+    }
+
     /// The name a `let` or `for` binds, which may be `_`.
     fn binding(&mut self) -> Result<Ident, Diagnostic> {
         if self.at(&TokenKind::Underscore) {
@@ -1564,17 +1583,20 @@ impl<'a> Parser<'a> {
             let close = self.expect(&TokenKind::RBracket)?;
             (TypeKind::Array(Box::new(element)), start.to(close.span))
         } else if self.eat(&TokenKind::LParen).is_some() {
-            // `( type )` is the type, so `(any Observer)?` is an optional interface value.
-            let inner = self.parse_type()?;
-            let close = self.expect(&TokenKind::RParen)?;
-            optional = inner.optional;
-            grouped = true;
-            if matches!(inner.kind, TypeKind::Name(_) | TypeKind::Applied(_)) {
-                // The checker finds a name at the start of its span: `(Shape)` keeps `Shape`'s.
-                inner_bare = Some(inner.bare);
-                (inner.kind, inner.span)
-            } else {
-                (inner.kind, start.to(close.span))
+            match self.parse_paren_type(start)? {
+                ParenType::Function(fn_ty) => return Ok(fn_ty),
+                ParenType::Grouped(inner, close) => {
+                    optional = inner.optional;
+                    grouped = true;
+                    if matches!(inner.kind, TypeKind::Name(_) | TypeKind::Applied(_)) {
+                        // The checker finds a name at the start of its span: `(Shape)` keeps
+                        // `Shape`'s.
+                        inner_bare = Some(inner.bare);
+                        (inner.kind, inner.span)
+                    } else {
+                        (inner.kind, start.to(close))
+                    }
+                }
             }
         } else if let Some(token) = self.eat(&TokenKind::SelfType) {
             (TypeKind::SelfType, token.span)
@@ -1629,6 +1651,79 @@ impl<'a> Parser<'a> {
             span,
             bare,
         })
+    }
+
+    /// Parses the rest of a `(...)` type after its opening `(` at `start`.
+    fn parse_paren_type(&mut self, start: Span) -> Result<ParenType, Diagnostic> {
+        let base = self.depth;
+        let mut reach = base;
+        let mut params = Vec::new();
+        if self.eat(&TokenKind::RParen).is_some() {
+            self.expect(&TokenKind::Arrow)?;
+            let ret = self.child(base, &mut reach, Self::parse_type)?;
+            self.depth = reach;
+            let span = start.to(ret.span);
+            return Ok(ParenType::Function(TypeExpr {
+                kind: TypeKind::Function {
+                    params,
+                    ret: Box::new(ret),
+                },
+                optional: 0,
+                span,
+                bare: span,
+            }));
+        }
+        let first_mode = self.eat_fn_param_mode();
+        let first_ty = self.child(base, &mut reach, Self::parse_type)?;
+        let must_be_fn = first_mode != ParamMode::Plain || self.at(&TokenKind::Comma);
+        if must_be_fn {
+            params.push(FnParamType {
+                mode: first_mode,
+                ty: first_ty,
+            });
+            while self.eat(&TokenKind::Comma).is_some() {
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
+                let mode = self.eat_fn_param_mode();
+                let ty = self.child(base, &mut reach, Self::parse_type)?;
+                params.push(FnParamType { mode, ty });
+            }
+            self.expect(&TokenKind::RParen)?;
+            self.expect(&TokenKind::Arrow)?;
+        } else {
+            let close = self.expect(&TokenKind::RParen)?;
+            if self.eat(&TokenKind::Arrow).is_none() {
+                self.depth = reach;
+                return Ok(ParenType::Grouped(first_ty, close.span));
+            }
+            params.push(FnParamType {
+                mode: ParamMode::Plain,
+                ty: first_ty,
+            });
+        }
+        let ret = self.child(base, &mut reach, Self::parse_type)?;
+        self.depth = reach;
+        let span = start.to(ret.span);
+        Ok(ParenType::Function(TypeExpr {
+            kind: TypeKind::Function {
+                params,
+                ret: Box::new(ret),
+            },
+            optional: 0,
+            span,
+            bare: span,
+        }))
+    }
+
+    fn eat_fn_param_mode(&mut self) -> ParamMode {
+        if self.eat(&TokenKind::Mut).is_some() {
+            ParamMode::Mut
+        } else if self.eat(&TokenKind::Move).is_some() {
+            ParamMode::Move
+        } else {
+            ParamMode::Plain
+        }
     }
 
     /// A name, and its type arguments if `<` follows.
@@ -1846,6 +1941,63 @@ impl<'a> Parser<'a> {
             && matches!(self.scanned(at + 1), TokenKind::Ident(_))
     }
 
+    /// Scans a `(...)` type after its opening `(`, handling `() -> R`, `(mode? T, ...) -> R`,
+    /// `(any I)`, and `(T)?` while rejecting plain `(expr)` comparisons.
+    fn scan_paren_type(&self, cursor: &mut ScanCursor, depth: usize) -> bool {
+        let any = self.scans_any(cursor.at + 1);
+        cursor.at += 1;
+        if *self.scanned_kind(*cursor) == TokenKind::RParen {
+            cursor.at += 1;
+            if *self.scanned_kind(*cursor) != TokenKind::Arrow {
+                return false;
+            }
+            cursor.at += 1;
+            return self.scan_type(cursor, depth + 1);
+        }
+        let mut_or_move = matches!(self.scanned_kind(*cursor), TokenKind::Mut | TokenKind::Move);
+        if mut_or_move {
+            cursor.at += 1;
+        }
+        if !self.scan_type(cursor, depth + 1) {
+            return false;
+        }
+        if mut_or_move || *self.scanned_kind(*cursor) == TokenKind::Comma {
+            while *self.scanned_kind(*cursor) == TokenKind::Comma {
+                cursor.at += 1;
+                if *self.scanned_kind(*cursor) == TokenKind::RParen {
+                    break;
+                }
+                if matches!(self.scanned_kind(*cursor), TokenKind::Mut | TokenKind::Move) {
+                    cursor.at += 1;
+                }
+                if !self.scan_type(cursor, depth + 1) {
+                    return false;
+                }
+            }
+            if *self.scanned_kind(*cursor) != TokenKind::RParen {
+                return false;
+            }
+            cursor.at += 1;
+            if *self.scanned_kind(*cursor) != TokenKind::Arrow {
+                return false;
+            }
+            cursor.at += 1;
+            return self.scan_type(cursor, depth + 1);
+        }
+        if *self.scanned_kind(*cursor) != TokenKind::RParen {
+            return false;
+        }
+        cursor.at += 1;
+        if *self.scanned_kind(*cursor) == TokenKind::Arrow {
+            cursor.at += 1;
+            return self.scan_type(cursor, depth + 1);
+        }
+        any || matches!(
+            self.scanned_kind(*cursor),
+            TokenKind::Question | TokenKind::QuestionQuestion
+        )
+    }
+
     /// Scans a type: a name or `Self` and its list and `.Name`s, `any` and a name and its list,
     /// or `[type]`, then its `?` layers, each one level deep. A type in parentheses is one in an
     /// expression only when it starts with `any` or a `?` follows its `)`, since the other
@@ -1867,21 +2019,17 @@ impl<'a> Parser<'a> {
                 cursor.at += 1;
             }
             TokenKind::LParen => {
-                let any = self.scans_any(cursor.at + 1);
-                cursor.at += 1;
-                if !self.scan_type(cursor, depth + 1)
-                    || *self.scanned_kind(*cursor) != TokenKind::RParen
-                {
+                if !self.scan_paren_type(cursor, depth) {
                     return false;
                 }
-                cursor.at += 1;
-                if !any
-                    && !matches!(
-                        self.scanned_kind(*cursor),
-                        TokenKind::Question | TokenKind::QuestionQuestion
-                    )
+                // `() -> R` and `(T) -> R` consume `R`'s own `?`; only grouped `(T)`/`(any I)`
+                // continues into the caller's `?` loop.
+                if *self.scanned_kind(*cursor) == TokenKind::Question
+                    || *self.scanned_kind(*cursor) == TokenKind::QuestionQuestion
                 {
-                    return false;
+                    // Fall through to the `?` loop below for grouped optional types.
+                } else {
+                    return true;
                 }
             }
             TokenKind::Ident(_) | TokenKind::SelfType => {
@@ -2989,7 +3137,7 @@ impl<'a> Parser<'a> {
                         (TokenKind::SelfKw, Receiver::Free, _) => {
                             self.bump();
                         }
-                        (TokenKind::Ident(_), _, _) => {
+                        (TokenKind::Ident(_) | TokenKind::Underscore, _, _) => {
                             self.bump();
                             mode = kw_mode;
                         }
@@ -3020,7 +3168,7 @@ impl<'a> Parser<'a> {
                     }
                     continue;
                 }
-                let name = self.name("a parameter name")?;
+                let name = self.param_name()?;
                 self.expect(&TokenKind::Colon)?;
                 let ty = self.parse_type()?;
                 self.depth = Height::default();
@@ -7481,11 +7629,14 @@ mod tests {
             ("fn main() {\n    _ = f()\n}", Code::UnderscoreValue, 2, 5),
             ("fn main() {\n    _ += 1\n}", Code::UnderscoreValue, 2, 5),
             ("fn _() {}", Code::UnderscoreName, 1, 4),
-            ("fn f(_: i64) {}", Code::UnderscoreName, 1, 6),
-            ("fn f(a: i64, _: i64) {}", Code::UnderscoreName, 1, 14),
         ] {
             assert_eq!(parse_err(src), (code, line, col), "{src}");
         }
+        assert_eq!(parsed("fn f(_: i64) {}").diagnostics, Vec::new());
+        assert_eq!(
+            parsed("fn f(a: i64, _: i64, _: i64) {}").diagnostics,
+            Vec::new()
+        );
     }
 
     #[test]
@@ -14358,6 +14509,71 @@ mod tests {
             let src = format!("fn main() {{\n    let _x = {expr}\n}}\n");
             let d = parse_diagnostic(&src);
             assert_eq!(d.code(), Code::NeedsParentheses, "{expr}");
+        }
+    }
+
+    #[test]
+    fn function_types_should_parse_modes_grouping_and_optional_niches() {
+        // GIVEN type aliases covering empty params, right-associative arrows, optional niches,
+        // parenthesized single types, parameter modes, and `unit`
+        let cases = [
+            ("() -> unit", "() -> unit"),
+            ("(i64) -> (i64) -> i64", "(i64) -> (i64) -> i64"),
+            ("(() -> unit)?", "(() -> unit)?"),
+            ("() -> unit?", "() -> unit?"),
+            ("(T)", "T"),
+            (
+                "(mut [i64], move File) -> unit",
+                "(mut [i64], move File) -> unit",
+            ),
+            ("(unit) -> unit", "(unit) -> unit"),
+            ("(i64,) -> unit", "(i64) -> unit"),
+        ];
+        // WHEN parsed as `type A = <ty>`
+        // THEN each alias parses without diagnostics and formats cleanly
+        for (written, expected) in cases {
+            let src = format!("type A = {written}\nfn main() {{}}\n");
+            let p = parsed(&src);
+            assert!(p.diagnostics.is_empty(), "{written}: {:?}", p.diagnostics);
+            let Item::Alias(alias) = &p.program.items[0] else {
+                panic!("expected type alias for {written}");
+            };
+            assert_eq!(alias.ty.to_string(), expected, "{written}");
+        }
+        // Check `(() -> unit)?` puts `?` on the outer `TypeExpr`, while `() -> unit?` puts it on
+        // `ret`.
+        let opt_fn = parsed("type A = (() -> unit)?\nfn main() {}\n");
+        let Item::Alias(opt_fn_alias) = &opt_fn.program.items[0] else {
+            panic!("expected type alias");
+        };
+        assert_eq!(opt_fn_alias.ty.optional, 1);
+        let opt_ret = parsed("type A = () -> unit?\nfn main() {}\n");
+        let Item::Alias(opt_ret_alias) = &opt_ret.program.items[0] else {
+            panic!("expected type alias");
+        };
+        assert_eq!(opt_ret_alias.ty.optional, 0);
+        // Check `(mut i64)` without `->` fails cleanly.
+        let missing_arrow = parse_diagnostic("type A = (mut i64)\nfn main() {}\n");
+        assert_eq!(missing_arrow.code(), Code::Expected);
+    }
+
+    #[test]
+    fn scan_type_should_accept_function_types_and_keep_comparisons() {
+        // GIVEN expression-position generic arguments with function types
+        let ok = [
+            "fn main() { let _ = Option<(i64) -> i64>.None }\n",
+            "fn main() { let _ = Option<() -> unit>.None }\n",
+            "fn ignore<T>() -> i64 { 0 }\nfn main() { print(ignore<() -> unit>()) }\n",
+            "fn main() { let _ = Option<(mut [i64], move File) -> unit>.None }\n",
+            "fn main() { let _ = Option<(i64,) -> unit>.None }\n",
+            "fn main() { let _ = Option<(() -> unit)?>.None }\n",
+            "fn main() { f(a < (b), c > (d)) }\n",
+        ];
+        // WHEN parsed
+        // THEN each parses without diagnostics
+        for src in ok {
+            let p = parsed(src);
+            assert!(p.diagnostics.is_empty(), "{src}: {:?}", p.diagnostics);
         }
     }
 }

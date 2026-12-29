@@ -1,0 +1,14 @@
+error[E0167]: argument 1 of `f` is not `mut`
+  --> E0167-fn-value.sisu:11:13
+   |
+11 |     print(f(mut n))
+   |             ^^^ not a `mut` parameter
+   |
+help: remove `mut`
+   |
+11 -     print(f(mut n))
+11 +     print(f(n))
+   |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0167

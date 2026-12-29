@@ -70,6 +70,15 @@ pub(super) type FoundField = (FieldOwner, usize, Option<Type>);
 pub(super) enum Found {
     /// A method that the program writes.
     Func(tir::FuncId),
+    /// A struct field holding a function value.
+    FuncField {
+        owner: FieldOwner,
+        index: usize,
+        field_ty: Type,
+        params: TypeArgs,
+        ret: Type,
+        modes: crate::types::ModeList,
+    },
     /// No written `to_string` answers the call, so the `Display` that the compiler writes does.
     /// `listed` is true when the check of the type arguments has reported the call's list of them.
     GeneratedDisplay { listed: bool },
@@ -663,6 +672,41 @@ impl Checker<'_> {
         }
     }
 
+    /// Looks up a field named `name` on `ty`, returning its owner, index, and resolved type.
+    pub(super) fn field_hit(
+        &self,
+        ty: Type,
+        name: Symbol,
+    ) -> Option<(FieldOwner, usize, Option<Type>)> {
+        let (owner, _) = FieldOwner::of(ty)?;
+        let index = self.owner_info(owner).field(name)?;
+        let field_ty = self.field_type(ty, index).map(|ft| self.resolved(ft));
+        Some((owner, index, field_ty))
+    }
+
+    /// Looks up a field named `name` on `ty` when its resolved type is a function type.
+    pub(super) fn function_field(
+        &self,
+        ty: Type,
+        name: Symbol,
+    ) -> Option<(FieldOwner, usize, Type)> {
+        let (owner, index, Some(field_ty)) = self.field_hit(ty, name)? else {
+            return None;
+        };
+        matches!(field_ty.kind(), TypeKind::Function(..)).then_some((owner, index, field_ty))
+    }
+
+    /// Whether `ty` is one or more `Optional` layers around a function type.
+    fn is_optional_fn(&self, ty: Type) -> bool {
+        let mut cur = self.resolved(ty);
+        let mut peeled = false;
+        while let TypeKind::Optional(inner) = cur.kind() {
+            peeled = true;
+            cur = self.resolved(inner);
+        }
+        peeled && matches!(cur.kind(), TypeKind::Function(..))
+    }
+
     /// The method named by `site` of `receiver`, whose checked value is `value`, in the call that
     /// starts at `span`. The type's own method wins; else the method of the one conformance block
     /// that has one, or the one that the call's context picks (`pick_conforming`). `Err` with
@@ -671,6 +715,7 @@ impl Checker<'_> {
     pub(super) fn find_method(
         &mut self,
         value: &Checked,
+        receiver_span: Span,
         site: Site<'_>,
         (span, nullary): (Span, bool),
     ) -> Result<Found, (Reported, Option<Symbol>)> {
@@ -755,7 +800,30 @@ impl Checker<'_> {
         if let Some(&reported) = self.rejected_methods.get(&name.name) {
             return Err((reported, None));
         }
-        Err(self.missing_method(ty, site, nullary))
+        // Check struct fields once: a function-typed field is callable; any other field reports
+        // `FieldNotMethod` without a second lookup.
+        let field_hit = self.field_hit(ty, name.name);
+        if let Some((owner, index, Some(resolved_field))) = field_hit
+            && let TypeKind::Function(params, ret, modes) = resolved_field.kind()
+        {
+            return Ok(Found::FuncField {
+                owner,
+                index,
+                field_ty: resolved_field,
+                params,
+                ret,
+                modes,
+            });
+        }
+        let optional_fn =
+            field_hit.is_some_and(|(_, _, ft)| ft.is_some_and(|ft| self.is_optional_fn(ft)));
+        Err(self.missing_method(
+            ty,
+            receiver_span,
+            site,
+            nullary,
+            (field_hit.is_some(), optional_fn),
+        ))
     }
 
     /// Reports that `ty` has no method `site.name`, and returns its proof and any suggested method
@@ -763,25 +831,29 @@ impl Checker<'_> {
     fn missing_method(
         &mut self,
         ty: Type,
+        receiver_span: Span,
         site: Site<'_>,
         nullary: bool,
+        (is_field, optional_fn): (bool, bool),
     ) -> (Reported, Option<Symbol>) {
         let name = site.name;
         // A class and a struct name a field that a call writes as a method alike.
         let in_fields = |info: &ClassInfo| {
-            if info.field(name.name).is_some() {
-                // The fix is safe only while no field holds a function: function types are
-                // pending (`docs/reference/closures.md`).
-                let parens = site
-                    .parens
+            if is_field {
+                let parens = (!optional_fn)
+                    .then_some(site.parens)
+                    .flatten()
                     .filter(|_| nullary)
                     .map(|parens| Span::new(name.span.end(), parens.end()));
+                let unwrap_receiver =
+                    optional_fn.then(|| self.source.text(receiver_span).to_string());
                 (
                     DiagnosticKind::FieldNotMethod {
                         name: name.name.to_string(),
                         owner: self.type_name(ty),
                         at: name.span,
                         parens,
+                        unwrap_receiver,
                     }
                     .into(),
                     None,

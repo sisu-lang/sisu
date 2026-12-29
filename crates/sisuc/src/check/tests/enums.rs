@@ -675,10 +675,7 @@ fn bare_variant_should_yield_to_items() {
             &[(Code::FunctionNotFound, (3, 13))],
         ),
         ("let Idle = 1\n    let _ = Idle", &[]),
-        (
-            "let _ = Idle\n}\nfn Idle() {",
-            &[(Code::TypeAsValue, (2, 13))],
-        ),
+        ("let _ = Idle\n}\nfn Idle() {", &[]),
         (
             "let _ = Idle()\n}\nconst Idle = 1\nfn h() {",
             &[(Code::FunctionNotFound, (2, 13))],

@@ -51,6 +51,8 @@ pub(super) fn reuse(function: &mut Function, program: &tir::Program) {
                     | Rvalue::Borrow(_)
                     | Rvalue::Unwrap(_)
                     | Rvalue::Call { .. }
+                    | Rvalue::FuncRef { .. }
+                    | Rvalue::CallValue { .. }
                     | Rvalue::ArrayLit(_)
                     | Rvalue::ArrayFill { .. }
                     | Rvalue::Slice { .. }
@@ -154,6 +156,8 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
             | Rvalue::Borrow(_)
             | Rvalue::Unwrap(_)
             | Rvalue::Call { .. }
+            | Rvalue::FuncRef { .. }
+            | Rvalue::CallValue { .. }
             | Rvalue::ArrayLit(_)
             | Rvalue::ArrayFill { .. }
             | Rvalue::Slice { .. }

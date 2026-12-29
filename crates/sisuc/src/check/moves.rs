@@ -2263,6 +2263,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
             | ExprKind::ReadLine => {}
             ExprKind::Move { operand } => {
                 self.prepass_expr(operand, state);
@@ -2301,6 +2302,12 @@ impl MoveWalker<'_, '_> {
                     for arg in args {
                         self.prepass_expr(arg, state);
                     }
+                }
+            }
+            ExprKind::CallValue { callee, args, .. } => {
+                self.prepass_expr(callee, state);
+                for arg in args {
+                    self.prepass_expr(arg, state);
                 }
             }
             ExprKind::InterfaceCall { args, .. }
@@ -2599,28 +2606,34 @@ impl MoveWalker<'_, '_> {
 
     fn prepass_mut_call_args(&mut self, call: &Expr, muts: &[tir::MutArg], state: &mut PreState) {
         let temp_set: FxHashMap<LocalId, &tir::MutArg> = muts.iter().map(|m| (m.temp, m)).collect();
-        let (args, defer_move_self) = if let ExprKind::Call { func, args, .. } = &call.kind {
-            let defer = self
-                .checker
-                .signatures
-                .get(func.0)
-                .is_some_and(|sig| sig.self_mode.is_move())
-                && !args.is_empty()
-                && Self::extract_field_path(&args[0]).is_some();
-            (args.as_slice(), defer)
-        } else if let ExprKind::InterfaceCall { args, .. } | ExprKind::DynCall { args, .. } =
-            &call.kind
-        {
-            (args.as_slice(), false)
-        } else {
-            for m in muts {
-                for stmt in &m.setup {
-                    self.prepass_stmt(stmt, state);
+        let (callee_expr, args, defer_move_self) =
+            if let ExprKind::Call { func, args, .. } = &call.kind {
+                let defer = self
+                    .checker
+                    .signatures
+                    .get(func.0)
+                    .is_some_and(|sig| sig.self_mode.is_move())
+                    && !args.is_empty()
+                    && Self::extract_field_path(&args[0]).is_some();
+                (None, args.as_slice(), defer)
+            } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
+                (Some(callee.as_ref()), args.as_slice(), false)
+            } else if let ExprKind::InterfaceCall { args, .. } | ExprKind::DynCall { args, .. } =
+                &call.kind
+            {
+                (None, args.as_slice(), false)
+            } else {
+                for m in muts {
+                    for stmt in &m.setup {
+                        self.prepass_stmt(stmt, state);
+                    }
                 }
-            }
-            self.prepass_expr(call, state);
-            return;
-        };
+                self.prepass_expr(call, state);
+                return;
+            };
+        if let Some(callee) = callee_expr {
+            self.prepass_expr(callee, state);
+        }
         for (i, arg) in args.iter().enumerate() {
             if defer_move_self && i == 0 {
                 continue;
@@ -3029,6 +3042,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Str(_)
             | ExprKind::None
             | ExprKind::Unit
+            | ExprKind::FuncRef { .. }
             | ExprKind::ReadLine => {}
             ExprKind::Local(id) => {
                 self.walk_place_expr(expr, *id, &[], demand);
@@ -3072,6 +3086,30 @@ impl MoveWalker<'_, '_> {
             }
             ExprKind::Call { func, args, .. } => {
                 self.walk_call(*func, args, expr.span);
+            }
+            ExprKind::CallValue { callee, args, .. } => {
+                let modes: &[ParamMode] =
+                    if let TypeKind::Function(_, _, fn_modes) = callee.ty.kind() {
+                        fn_modes.get()
+                    } else {
+                        &[]
+                    };
+                self.push_call_frame();
+                self.walk_expr(callee, Demand::Read);
+                self.push_call_held(callee);
+                for (i, arg) in args.iter().enumerate() {
+                    let mode = modes.get(i).copied().unwrap_or(ParamMode::Plain);
+                    let demand = if mode == ParamMode::Move && self.is_move_only(arg.ty) {
+                        Demand::Own
+                    } else {
+                        Demand::Read
+                    };
+                    self.walk_expr(arg, demand);
+                    if mode == ParamMode::Plain {
+                        self.push_call_held(arg);
+                    }
+                }
+                self.pop_call_frame();
             }
             ExprKind::InterfaceCall {
                 interface,
@@ -3679,47 +3717,61 @@ impl MoveWalker<'_, '_> {
         mut recv_override: Option<(LocalId, CallSlot, bool)>,
     ) {
         let temp_set: FxHashMap<LocalId, &tir::MutArg> = muts.iter().map(|m| (m.temp, m)).collect();
-        let (args, modes, move_self_method) = if let ExprKind::Call { func, args, .. } = &call.kind
-        {
-            let Some(sig) = self.checker.signatures.get(func.0) else {
+        let (callee_expr, args, modes, move_self_method) =
+            if let ExprKind::Call { func, args, .. } = &call.kind {
+                let Some(sig) = self.checker.signatures.get(func.0) else {
+                    return;
+                };
+                let has_self =
+                    sig.self_mode != ParamMode::Plain || sig.params.len() + 1 == args.len();
+                let mut modes = Vec::with_capacity(args.len());
+                if has_self {
+                    modes.push(sig.self_mode);
+                }
+                modes.extend(sig.modes.iter().copied());
+                (
+                    None,
+                    args.as_slice(),
+                    modes,
+                    sig.self_mode.is_move().then(|| sig.name.clone()),
+                )
+            } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
+                let modes: Vec<ParamMode> =
+                    if let TypeKind::Function(_, _, fn_modes) = callee.ty.kind() {
+                        fn_modes.get().to_vec()
+                    } else {
+                        vec![ParamMode::Plain; args.len()]
+                    };
+                (Some(callee.as_ref()), args.as_slice(), modes, None)
+            } else if let ExprKind::InterfaceCall {
+                interface,
+                method,
+                args,
+                ..
+            } = &call.kind
+            {
+                let req = &self.checker.interfaces[interface.0].requirements[*method as usize];
+                let mut modes = vec![if req.self_mut.is_some() {
+                    ParamMode::Mut
+                } else {
+                    ParamMode::Plain
+                }];
+                modes.extend(req.modes.iter().copied());
+                (None, args.as_slice(), modes, None)
+            } else {
+                self.walk_expr(call, Demand::Read);
                 return;
             };
-            let has_self = sig.self_mode != ParamMode::Plain || sig.params.len() + 1 == args.len();
-            let mut modes = Vec::with_capacity(args.len());
-            if has_self {
-                modes.push(sig.self_mode);
-            }
-            modes.extend(sig.modes.iter().copied());
-            (
-                args.as_slice(),
-                modes,
-                sig.self_mode.is_move().then(|| sig.name.clone()),
-            )
-        } else if let ExprKind::InterfaceCall {
-            interface,
-            method,
-            args,
-            ..
-        } = &call.kind
-        {
-            let req = &self.checker.interfaces[interface.0].requirements[*method as usize];
-            let mut modes = vec![if req.self_mut.is_some() {
-                ParamMode::Mut
-            } else {
-                ParamMode::Plain
-            }];
-            modes.extend(req.modes.iter().copied());
-            (args.as_slice(), modes, None)
-        } else {
-            self.walk_expr(call, Demand::Read);
-            return;
-        };
 
         let defer_move_self = move_self_method.is_some()
             && !args.is_empty()
             && Self::extract_field_path(&args[0]).is_some();
 
         self.push_call_frame();
+        if let Some(callee) = callee_expr {
+            self.walk_expr(callee, Demand::Read);
+            self.push_call_held(callee);
+        }
         // Step 1: evaluate non-mut args left-to-right, holding plain place reads.
         let mut mut_slots: Vec<(CallSlot, bool)> = Vec::new();
         let mut copy_in_parts: Vec<(&tir::MutArg, bool)> = Vec::new();
@@ -4353,9 +4405,13 @@ impl MoveWalker<'_, '_> {
         for (name, moved_path, moved_at, declared) in empties {
             if let Some(at) = declared {
                 self.checker.diagnostics.remove_never_reassigned_at(at);
+                self.checker
+                    .unused_mut
+                    .params
+                    .retain(|(_, d)| d.span() != at);
             } else {
                 let func = self.func_id;
-                self.checker.unused_mut_self.retain(|(f, ..)| *f != func);
+                self.checker.unused_mut.selves.retain(|(f, ..)| *f != func);
             }
             self.checker.error(DiagnosticKind::MutParamEmptyAtExit {
                 name,
@@ -4739,6 +4795,12 @@ impl UseIndexBuilder<'_> {
                         }
                     }
                 }
+                ExprKind::CallValue { callee, args, .. } => {
+                    self.visit_expr(callee);
+                    for arg in args {
+                        self.visit_expr(arg);
+                    }
+                }
                 ExprKind::InterfaceCall { args, .. }
                 | ExprKind::DynCall { args, .. }
                 | ExprKind::Variant { args, .. }
@@ -4862,6 +4924,19 @@ impl UseIndexBuilder<'_> {
                         if defer {
                             self.visit_expr(&args[0]);
                         }
+                    } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
+                        self.visit_expr(callee);
+                        for arg in args {
+                            if let ExprKind::Local(id) = arg.kind
+                                && let Some(m) = temp_set.get(&id)
+                            {
+                                for stmt in &m.setup {
+                                    self.visit_stmt(stmt);
+                                }
+                                continue;
+                            }
+                            self.visit_expr(arg);
+                        }
                     } else if let ExprKind::InterfaceCall { args, .. }
                     | ExprKind::DynCall { args, .. } = &call.kind
                     {
@@ -4907,6 +4982,7 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::None
                 | ExprKind::Unit
                 | ExprKind::ReadLine
+                | ExprKind::FuncRef { .. }
                 | ExprKind::Break { value: None, .. }
                 | ExprKind::Continue { .. }
                 | ExprKind::Return(None) => {}

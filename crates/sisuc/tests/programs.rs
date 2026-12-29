@@ -4932,6 +4932,17 @@ fn selfhost_lexer_should_match_emit_tokens_on_a_question_mark_at_the_end_of_a_li
     );
 }
 
+/// GIVEN `fn ->@inline` followed by `->` on the next line
+/// WHEN each build of the lexer reads it
+/// THEN a `Newline` follows `@inline`, as in `sisu build --emit tokens`
+#[test]
+fn selfhost_lexer_should_match_emit_tokens_on_arrow_after_attribute_line() {
+    compare_text(
+        "selfhost_lexer_should_match_emit_tokens_on_arrow_after_attribute_line",
+        "fn ->@inline\n->\n",
+    );
+}
+
 /// The source of a program that prints `word` and nothing else.
 fn printing(word: &str) -> String {
     format!("fn main() {{\n    print(\"{word}\")\n}}\n")
