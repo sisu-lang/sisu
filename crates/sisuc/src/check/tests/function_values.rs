@@ -873,11 +873,24 @@ fn main() {
 
 #[test]
 fn function_type_should_work_in_aliases_interfaces_and_bounds() {
-    // GIVEN function types inside aliases, interface requirements, and generic bounds
+    // GIVEN valid function types in aliases and interface requirements, and invalid bounds or
+    // bare interface parameters
     // WHEN checked
-    // THEN valid forms resolve, `T: (i64) -> i64` is rejected, and bare interfaces inside
-    // function types are rejected
-    let src = "\
+    // THEN the valid program checks cleanly and the invalid one reports exact E0148 and E0147
+    let valid = "\
+interface Maker {
+    type Item
+    fn make(self, f: (Self.Item) -> Self.Item) -> Self.Item
+}
+
+type FnAlias = (i64, mut string, move i64) -> bool
+type Higher = (FnAlias) -> unit
+
+fn main() {}
+";
+    clean(valid);
+
+    let invalid = "\
 interface Maker {
     type Item
     fn make(self, f: (Self.Item) -> Self.Item) -> Self.Item
@@ -899,25 +912,31 @@ interface BadIface {
     fn take(self, f: (Maker) -> unit)
 }
 
-type FnAlias = (i64, mut string, move i64) -> bool
-type Higher = (FnAlias) -> unit
-
 fn bad_bound<T: (i64) -> i64>(x: T) -> T {
     x
 }
 
 fn main() {}
 ";
-    let (program, ds) = checked(src);
+    let (program, ds) = checked(invalid);
     assert!(program.is_none());
-    assert!(!ds.is_empty(), "{ds:?}");
+    assert_eq!(
+        errors(invalid, &ds),
+        [
+            (Code::NotAnInterface, (6, 19)),
+            (Code::NotAnInterface, (10, 22)),
+            (Code::InterfaceAsType, (19, 23)),
+            (Code::NotAnInterface, (22, 17)),
+        ],
+        "{ds:?}"
+    );
 }
 
 #[test]
 fn function_value_should_reject_comparing_with_non_function() {
     // GIVEN a function value and an integer
-    // WHEN compared with `==`, `<`, or `assert_eq`
-    // THEN each reports `CannotCompare`
+    // WHEN compared with `<` and `==`
+    // THEN `<` reports `Mismatch` (E0032) and `==` reports `CannotCompare` (E0047)
     let src = "\
 fn f(x: i64) -> i64 {
     x
@@ -933,7 +952,16 @@ fn main() {
 ";
     let (program, ds) = check_with_prelude(src);
     assert!(program.is_none());
-    assert!(ds.iter().any(|d| d.code() == Code::CannotCompare), "{ds:?}");
+    assert_eq!(
+        errors(src, &ds),
+        [
+            (Code::Mismatch, (7, 15)),
+            (Code::Mismatch, (8, 15)),
+            (Code::CannotCompare, (9, 13)),
+            (Code::CannotCompare, (10, 13)),
+        ],
+        "{ds:?}"
+    );
 }
 
 #[test]
@@ -1030,10 +1058,10 @@ fn main() {
 }
 
 #[test]
-fn function_value_mut_missing_should_omit_param_name_for_non_copy_or_copy_arg() {
+fn function_value_mut_non_place_should_report_e0169_without_param_name() {
     // GIVEN a function value with a `mut` parameter and a non-`mut` local inside another fn
-    // WHEN called without `mut`
-    // THEN it reports E0169 without panicking on the missing parameter name
+    // WHEN called with `mut x`
+    // THEN it reports E0169 at `x` without panicking on the missing parameter name
     let src = "\
 fn inc(mut x: i64) {
     x += 1
@@ -1048,28 +1076,21 @@ fn main() {}
 ";
     let (program, ds) = checked(src);
     assert!(program.is_none());
-    assert!(
-        ds.iter().any(|d| d.code() == Code::MutArgumentNotPlace),
+    assert_eq!(
+        errors(src, &ds),
+        [(Code::MutArgumentNotPlace, (7, 11))],
         "{ds:?}"
     );
 }
 
 #[test]
 fn function_value_generic_polymorphic_recursion_and_assoc_nesting_should_check() {
-    // GIVEN generic functions passing function types through recursion and associated types
+    // GIVEN valid higher-order generics with associated types and a polymorphically recursive fn
     // WHEN checked
-    // THEN polymorphic recursion is detected and valid higher-order generics pass
-    let src = "\
+    // THEN the valid program checks cleanly and the recursive one reports E0140 at the call
+    let valid = "\
 fn apply<T, U>(f: (T) -> U, x: T) -> U {
     f(x)
-}
-
-fn wrap<T>(x: T) -> i64 {
-    wrap<(T) -> T>(id_fn)
-}
-
-fn id_fn<T>(x: T) -> T {
-    x
 }
 
 interface Transform {
@@ -1102,9 +1123,28 @@ fn main() {
     let _ = FnBox(f: id)
 }
 ";
-    let (program, ds) = checked(src);
+    clean(valid);
+
+    let recursive = "\
+fn wrap<T>(x: T) -> i64 {
+    wrap<(T) -> T>(id_fn)
+}
+
+fn id_fn<T>(x: T) -> T {
+    x
+}
+
+fn main() {
+    let _ = wrap(1)
+}
+";
+    let (program, ds) = checked(recursive);
     assert!(program.is_none());
-    assert!(!ds.is_empty(), "{ds:?}");
+    assert_eq!(
+        errors(recursive, &ds),
+        [(Code::InstantiationCycle, (2, 5))],
+        "{ds:?}"
+    );
 }
 
 #[test]
@@ -1132,68 +1172,139 @@ fn main() {
 }
 
 #[test]
-fn function_value_with_struct_field_should_accept_mut_and_non_fn_call_article() {
-    // GIVEN a non-function local of type `bool` called as a function and a struct function field
-    // WHEN checked
-    // THEN the diagnostic uses the right article for `bool`
+fn parser_should_reject_malformed_function_type_lookalikes_in_expressions() {
+    // GIVEN parenthesized expressions that resemble function types without `->`
+    // WHEN parsed and checked separately
+    // THEN each reports its exact error code and position
+    let cases = [
+        ("() == ()", (Code::Expected, (2, 14))),
+        ("(mut x)", (Code::MutNotArgument, (2, 14))),
+        ("(a, b)", (Code::Expected, (2, 15))),
+        ("(a)", (Code::BindingNotFound, (2, 13))),
+    ];
+    for (expr, expected) in cases {
+        let src = format!("fn main() {{\n    let _ = {expr}\n}}\n");
+        let found = front_end_found(&src);
+        assert_eq!(found, [expected], "{expr}: {found:?}");
+    }
+}
+
+#[test]
+fn optional_function_field_call_should_give_help_and_no_fix() {
+    // GIVEN a struct with optional function fields of type `(() -> unit)?` and `(() -> unit)??`
+    // WHEN called directly without unwrapping
+    // THEN each reports E0058 with no fix and suggests `if let` unwrapping
     let src = "\
+struct Button {
+    on_click: (() -> unit)?
+    double_click: (() -> unit)??
+}
+
+fn hi() {
+    print(\"hi\")
+}
+
 fn main() {
-    let b = true
-    let _ = b()
+    let b = Button(on_click: hi, double_click: Some(hi))
+    b.on_click()
+    b.double_click()
+}
+";
+    let (program, ds) = check_with_prelude(src);
+    assert!(program.is_none());
+    assert_eq!(
+        errors(src, &ds),
+        [
+            (Code::FieldNotMethod, (12, 7)),
+            (Code::FieldNotMethod, (13, 7))
+        ],
+        "{ds:?}"
+    );
+    for (d, field) in ds.iter().zip(["on_click", "double_click"]) {
+        assert!(d.fixes().is_empty(), "expected no fix for {field}: {d:?}");
+        assert!(d.help().is_some(), "expected help for {field}: {d:?}");
+    }
+}
+
+#[test]
+fn open_generic_struct_should_allow_calling_function_field() {
+    // GIVEN open generic structs holding function-typed fields, including behind `?.`
+    // WHEN the function field is called before the struct's type parameter settles
+    // THEN each program checks cleanly without E0050
+    let cb_fixed = "\
+struct Box<T> {
+    xs: [T]
+    cb: (i64) -> i64
+}
+
+fn inc(x: i64) -> i64 {
+    x + 1
+}
+
+fn main() {
+    let mut b = Box(xs: [], cb: inc)
+    print(b.cb(1))
+    b.xs.push(\"hi\")
+}
+";
+    clean(cb_fixed);
+
+    let cb_param = "\
+struct Box<T> {
+    cb: (T) -> T
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn main() {
+    let b = Box(cb: id)
+    print(b.cb(1))
+}
+";
+    clean(cb_param);
+
+    let cb_optional = "\
+struct Box<T> {
+    xs: [T]
+    cb: (i64) -> i64
+}
+
+fn inc(x: i64) -> i64 {
+    x + 1
+}
+
+fn main() {
+    let opt = Some(Box(xs: [], cb: inc))
+    print(opt?.cb(1))
+    if let b = opt {
+        let mut b2 = b
+        b2.xs.push(\"hi\")
+    }
+}
+";
+    let (program, ds) = check_with_prelude(cb_optional);
+    assert!(ds.is_empty(), "{ds:?}");
+    assert!(program.is_some());
+}
+
+#[test]
+fn shadowed_function_value_with_type_args_should_report_single_e0137() {
+    // GIVEN a local function value that shadows a non-generic top-level function
+    // WHEN called with explicit type arguments
+    // THEN it reports exactly one E0137 diagnostic
+    let src = "\
+fn inc(x: i64) -> i64 {
+    x + 1
+}
+
+fn main() {
+    let inc: (i64) -> i64 = inc
+    print(inc<i64>(1))
 }
 ";
     let (program, ds) = checked(src);
     assert!(program.is_none());
-    assert!(
-        ds.iter().any(|d| d.code() == Code::FunctionNotFound),
-        "{ds:?}"
-    );
-}
-
-#[test]
-fn parser_should_reject_malformed_function_type_lookalikes_in_expressions() {
-    // GIVEN parenthesized expressions that resemble function types without `->`
-    // WHEN parsed and checked
-    // THEN each is handled without misparsing as a function type
-    let src = "\
-fn main() {
-    let _ = () == ()
-    let _ = (mut x)
-    let _ = (a, b)
-    let _ = (a)
-}
-";
-    let parsed = crate::parser::parse(crate::lexer::lex(src).expect("source should lex"), false);
-    assert!(!parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-}
-
-#[test]
-fn function_value_mut_unit_and_display_adapter_should_lower() {
-    // GIVEN a function taking `mut unit`, and a `Display` struct whose `to_string` owns a
-    // counted value
-    // WHEN lowered through MIR
-    // THEN lowering succeeds without panicking
-    let src = "\
-fn poke(mut u: unit) {}
-
-fn noop() {}
-
-struct OwnedDisplay: Display {
-    name: string
-    fn to_string(self) -> string {
-        self.name
-    }
-}
-
-fn main() {
-    let g: (mut unit) -> unit = poke
-    let mut u = noop()
-    g(mut u)
-    let _ = OwnedDisplay(name: \"a\").to_string()
-}
-";
-    let (program, ds) = check_with_prelude(src);
-    assert!(ds.is_empty(), "{ds:?}");
-    let program = program.expect("program should check");
-    let _mir = crate::mir::lowered(&program);
+    assert_eq!(errors(src, &ds), [(Code::TypeArguments, (7, 14))], "{ds:?}");
 }

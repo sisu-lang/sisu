@@ -2133,3 +2133,46 @@ fn main() {
     assert!(printed.contains("call_value"), "{printed}");
     assert!(printed.contains("poke.value"), "{printed}");
 }
+
+#[test]
+fn borrow_adapters_should_be_built_for_owned_display_and_mixed_eq() {
+    // GIVEN a struct whose `Display.to_string` owns `self` and whose `Eq.eq` borrows `self` and
+    // owns `other`
+    let src = "\
+struct Boxed: Display, Eq {
+    name: string
+
+    fn to_string(self) -> string {
+        let mut xs: [Boxed] = []
+        xs.push(self)
+        xs[0].name
+    }
+
+    fn eq(self, other: Boxed) -> bool {
+        let mut xs: [Boxed] = []
+        xs.push(other)
+        self.name == xs[0].name
+    }
+}
+
+struct Wrap {
+    b: Boxed
+}
+
+fn main() {
+    let a = Wrap(b: Boxed(name: \"a\"))
+    let b = Wrap(b: Boxed(name: \"b\"))
+    print(\"{a}\")
+    print(a == b)
+}
+";
+    // WHEN built through `mir::build`
+    let program = checked(src);
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+    // THEN `.borrow` adapters exist for both written methods
+    assert_eq!(mir.display_adapters.len(), 1, "{printed}");
+    assert_eq!(mir.eq_adapters.len(), 1, "{printed}");
+    assert!(printed.contains("Boxed.to_string.borrow"), "{printed}");
+    assert!(printed.contains("Boxed.eq.borrow"), "{printed}");
+}

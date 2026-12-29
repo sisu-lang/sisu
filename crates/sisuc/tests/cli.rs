@@ -551,6 +551,66 @@ fn main() {
     );
 }
 
+/// GIVEN written `Display.to_string` and mixed borrowed/owned `Eq.eq` that consume a counted
+/// parameter
+/// WHEN `sisu run --codegen-units 2 -e <program>` builds and runs it
+/// THEN both `.borrow` adapters are pinned, link cleanly across units, and print the expected
+/// output
+#[test]
+fn borrow_adapters_should_link_across_cgus() {
+    let code = "\
+struct Boxed: Display, Eq {
+    name: string
+
+    fn to_string(self) -> string {
+        let mut xs: [Boxed] = []
+        xs.push(self)
+        xs[0].name
+    }
+
+    fn eq(self, other: Boxed) -> bool {
+        let mut xs: [Boxed] = []
+        xs.push(other)
+        self.name == xs[0].name
+    }
+}
+
+struct Wrap {
+    b: Boxed
+}
+
+fn show_wrap(w: Wrap) {
+    print(\"{w}\")
+    print(\"{[w.b]}\")
+}
+
+fn eq_wraps(a: Wrap, b: Wrap) -> bool {
+    a == b && [a.b] == [b.b]
+}
+
+fn main() {
+    let w1 = Wrap(b: Boxed(name: \"hi!\"))
+    let w2 = Wrap(b: Boxed(name: \"hi!\"))
+    let w3 = Wrap(b: Boxed(name: \"hi?\"))
+    show_wrap(w1)
+    print(eq_wraps(w1, w2))
+    print(eq_wraps(w1, w3))
+}
+";
+    let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .args(["run", "--codegen-units", "2", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Wrap(b: hi!)\n[hi!]\ntrue\nfalse\n",
+        "{stderr}"
+    );
+}
+
 /// GIVEN `--rc-checks` with `explain`, `check`, a stage other than `ir`, no file or a repeat
 /// WHEN `sisu` runs
 /// THEN it exits 2 with a usage error
