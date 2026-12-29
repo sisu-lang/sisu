@@ -7,7 +7,6 @@ use super::call::{Dot, takes_range};
 use super::expr::{if_some, local, no_member, no_member_suggested, path};
 use super::extend::{holder_of, method_holder};
 use super::generic::{Site, named_params};
-use super::infer::{Nominal, nominal};
 use super::place::{Change, is_struct};
 use super::reports::Reported;
 use super::unused_names::Used;
@@ -22,6 +21,7 @@ use crate::diagnostic::{
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, InterfaceId, Type, TypeArgs, TypeKind};
+use crate::types::{Nominal, nominal};
 
 /// How a field access uses the field.
 #[derive(Clone, Copy)]

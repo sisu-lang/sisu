@@ -4,7 +4,8 @@ use rustc_hash::FxHashSet;
 
 use super::{
     Entry, Kind, LocalEntry, LocalMark, LocalMemo, LocalOwner, Memo, OPEN_LOCAL, OPEN_LOCAL_ANY,
-    OPEN_NON_LOCAL, OPEN_NON_LOCAL_ANY, Open, Reads, Root, Table, Undo, UnifyStop, nominal_of,
+    OPEN_NON_LOCAL, OPEN_NON_LOCAL_ANY, Open, Reads, Root, Table, Undo, UnifyStop, intern_nominal,
+    nominal_of,
 };
 #[cfg(test)]
 use super::{
@@ -491,17 +492,10 @@ impl Table {
                     let (inner, reads) = self.rebuild_in(inner, open, memo, budget)?;
                     (Type::optional(inner), reads)
                 }
-                TypeKind::Struct(id, args) => {
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                    let (head, args) = nominal_of(ty);
                     let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
-                    (Type::intern(TypeKind::Struct(id, args)), reads)
-                }
-                TypeKind::Enum(id, args) => {
-                    let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
-                    (Type::intern(TypeKind::Enum(id, args)), reads)
-                }
-                TypeKind::Any(id, args) => {
-                    let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
-                    (Type::intern(TypeKind::Any(id, args)), reads)
+                    (intern_nominal(head, args), reads)
                 }
                 TypeKind::Function(params, ret, modes) => {
                     let (params, param_reads) = self.rebuild_args(params, open, memo, budget)?;

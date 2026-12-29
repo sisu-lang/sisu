@@ -22,6 +22,7 @@ use crate::graph::components;
 use crate::source::{Span, removal_end};
 use crate::symbol::Symbol;
 use crate::tir::{self, EnumId, Rank, Type, TypeArgs, TypeKind};
+use crate::types::{Nominal, nominal};
 
 pub(super) struct EnumInfo {
     pub(super) name: ast::Ident,
@@ -1078,22 +1079,22 @@ impl Checker<'_> {
                 ty = inner;
                 continue;
             }
-            let yes = crate::conformance::ensure_stack(|| match super::infer::nominal(ty) {
-                Some((super::infer::Nominal::Enum(id), args)) => {
+            let yes = crate::conformance::ensure_stack(|| match nominal(ty) {
+                Some((Nominal::Enum(id), args)) => {
                     self.holds_table.enums[id.0].move_only
                         || args
                             .get()
                             .iter()
                             .any(|&arg| self.is_move_only_with_param(arg, memo))
                 }
-                Some((super::infer::Nominal::Struct(id), args)) => {
+                Some((Nominal::Struct(id), args)) => {
                     self.holds_table.structs[id.0].move_only
                         || args
                             .get()
                             .iter()
                             .any(|&arg| self.is_move_only_with_param(arg, memo))
                 }
-                Some((super::infer::Nominal::Any(..), _)) => false,
+                Some((Nominal::Any(..), _)) => false,
                 None => {
                     if let TypeKind::Param(_, place) = ty.kind() {
                         self.body

@@ -9,7 +9,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::attribute::{Deprecation, Target};
 use super::extend::holder_of;
-use super::infer::{Nominal, nominal};
 use super::names::{self, ItemId, Position, Resolved};
 use super::reports::Reported;
 use super::{
@@ -26,6 +25,7 @@ use crate::lang::Dispatch;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{EnumId, FuncId, InterfaceId, StructId, Type, TypeArgs, TypeKind};
+use crate::types::{Nominal, nominal};
 
 /// The most interfaces that one bound, or one list of interfaces a type conforms to, may give
 /// with the interfaces they inherit (see `conformance::BOUND_CLOSURE_LIMIT`).

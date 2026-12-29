@@ -1036,7 +1036,7 @@ fn check_infer_matches(found: &BTreeMap<String, usize>, allowed: &[(&str, usize)
         if now > limit {
             wrong.push(format!(
                 "`{file}` has {now} `TypeKind::Infer`, the row says {limit}: resolve a body type \
-                 in `resolve_local` or `close`, or use `check::infer::nominal` inside `check/` to \
+                 in `resolve_local` or `close`, or use `types::nominal` inside `check/` to \
                  match a nominal head, instead of matching it here"
             ));
         } else if now == 0 {
@@ -1068,7 +1068,7 @@ fn infer_matches_should_not_grow() {
         ("conformance.rs", 4),
         ("payload_limit.rs", 1),
         ("tir.rs", 2),
-        ("types.rs", 4),
+        ("types.rs", 5),
     ];
     let found = infer_matches();
     let wrong = check_infer_matches(&found, ALLOWED);
@@ -2585,7 +2585,7 @@ fn check_wildcards(
         if now > limit {
             if target == WildcardTarget::TypeKind {
                 let hint = if file.starts_with("check/") {
-                    "list each `TypeKind` variant explicitly or use `check::infer::nominal`"
+                    "list each `TypeKind` variant explicitly or use `types::nominal`"
                 } else {
                     "list each `TypeKind` variant explicitly"
                 };
@@ -3391,8 +3391,8 @@ fn infer_match_guard_should_ignore_comments_and_count_ast_matches() {
     let errors = check_infer_matches(&found, &[("check/example.rs", 1)]);
     assert_eq!(errors.len(), 1, "expected one ratchet failure");
     assert!(
-        errors[0].contains("check::infer::nominal"),
-        "failure message should mention check::infer::nominal: {}",
+        errors[0].contains("types::nominal"),
+        "failure message should mention types::nominal: {}",
         errors[0]
     );
 
@@ -3593,14 +3593,11 @@ fn type_kind_wildcard_guard_should_key_by_file_and_function() {
     let errors = check_type_kind_wildcards(&found, &globs, &allowed);
     let expected = [
         ("`check/a.rs` (`Wrap<u8>::check`)", "remove its row"),
-        (
-            "`check/a.rs` (`Wrap<bool>::check`)",
-            "check::infer::nominal",
-        ),
+        ("`check/a.rs` (`Wrap<bool>::check`)", "types::nominal"),
         ("`check/a.rs` (`alpha`)", "remove its row"),
-        ("`check/a.rs` (`beta`)", "check::infer::nominal"),
+        ("`check/a.rs` (`beta`)", "types::nominal"),
         ("`check/a.rs` (`shared`)", "remove its row"),
-        ("`check/b.rs` (`shared`)", "check::infer::nominal"),
+        ("`check/b.rs` (`shared`)", "types::nominal"),
     ];
     assert_eq!(
         errors.len(),
@@ -3622,7 +3619,7 @@ fn type_kind_wildcard_guard_should_key_by_file_and_function() {
     assert_eq!(codegen_errors.len(), 1, "expected one codegen error");
     assert!(
         codegen_errors[0].contains("list each `TypeKind` variant explicitly")
-            && !codegen_errors[0].contains("check::infer::nominal"),
+            && !codegen_errors[0].contains("types::nominal"),
         "unexpected codegen hint: {}",
         codegen_errors[0]
     );

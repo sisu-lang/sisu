@@ -14,8 +14,8 @@ mod join_report;
 
 use super::any::Conversion;
 use super::infer::{
-    HeldReady, Table, can_fill_clash, has_multiple_hole_places, intern_nominal, leaf_fits,
-    leaf_part, nominal, open_infer_mask, strip_optionals,
+    HeldReady, Table, can_fill_clash, has_multiple_hole_places, leaf_fits, leaf_part,
+    open_infer_mask, strip_optionals,
 };
 use super::reports::{Held, Reported};
 use super::{Checked, Checker, Expectation, Poisoned, WaitKey, as_optional, is_failed_some};
@@ -23,7 +23,7 @@ use crate::conformance::ensure_stack;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
-use crate::types::{HOLE_INDEX, MARK_INDEX};
+use crate::types::{HOLE_INDEX, MARK_INDEX, intern_nominal, nominal, same_nominal};
 
 #[cfg(test)]
 thread_local! {
@@ -4506,9 +4506,12 @@ fn fill_in(place: Type, hole: Symbol, with: Type, memo: &mut FxHashMap<Type, Typ
             TypeKind::Param(name, MARK_INDEX) if name == hole => with,
             TypeKind::Array(inner) => Type::array(fill_in(inner, hole, with, memo)),
             TypeKind::Optional(inner) => Type::optional(fill_in(inner, hole, with, memo)),
-            TypeKind::Struct(id, list) => Type::intern(TypeKind::Struct(id, args(list, memo))),
-            TypeKind::Enum(id, list) => Type::intern(TypeKind::Enum(id, args(list, memo))),
-            TypeKind::Any(id, list) => Type::intern(TypeKind::Any(id, args(list, memo))),
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let Some((head, list)) = nominal(place) else {
+                    unreachable!("nominal should decompose every nominal type");
+                };
+                intern_nominal(head, args(list, memo))
+            }
             TypeKind::Assoc(base, interface, list, k) => {
                 let base = fill_in(base, hole, with, memo);
                 Type::intern(TypeKind::Assoc(base, interface, args(list, memo), k))
@@ -4625,9 +4628,9 @@ fn part_in(
                 }
                 return None;
             }
-            (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Enum(a, ours), TypeKind::Enum(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Any(a, ours), TypeKind::Any(b, theirs)) if a == b => (ours, theirs),
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
+                same_nominal(place, ty)?
+            }
             (TypeKind::Function(op, or, om), TypeKind::Function(tp, tr, tm))
                 if om == tm && op.get().len() == tp.get().len() =>
             {
