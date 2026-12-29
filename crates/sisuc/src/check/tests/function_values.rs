@@ -353,3 +353,434 @@ fn main() {
     assert!(ds.is_empty(), "{ds:?}");
     assert!(program.is_some());
 }
+
+#[test]
+fn const_with_declared_function_should_report_constant_not_known() {
+    // GIVEN a non-generic user function and the generic prelude function `exchange`
+    // WHEN used in a `const` initializer
+    // THEN each reports E0086 without panicking
+    let user_src = "\
+fn id(x: i64) -> i64 {
+    x
+}
+
+const F = id
+
+fn main() {
+    let _ = F
+}
+";
+    let (program, ds) = check_with_prelude(user_src);
+    assert!(program.is_none());
+    let found: Vec<_> = ds
+        .iter()
+        .map(|d| (d.code(), at(user_src, d.span())))
+        .collect();
+    assert_eq!(found, [(Code::ConstantNotKnown, (5, 11))], "{ds:?}");
+
+    let prelude_src = "\
+const F = exchange
+
+fn main() {
+    let _ = F
+}
+";
+    let (program, ds) = check_with_prelude(prelude_src);
+    assert!(program.is_none());
+    let found: Vec<_> = ds
+        .iter()
+        .map(|d| (d.code(), at(prelude_src, d.span())))
+        .collect();
+    assert_eq!(found, [(Code::ConstantNotKnown, (1, 11))], "{ds:?}");
+}
+
+#[test]
+fn generic_func_ref_should_reject_move_only_for_copy_only_param() {
+    // GIVEN copy-only generic functions and a `<T: NoCopy>` generic function
+    // WHEN used as function values at a move-only type `File`
+    // THEN copy-only functions report E0187 (annotated and late-inferred) and `NoCopy` passes
+    let annotated = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn copy_id<T>(x: T) -> T {
+    let y = x
+    y
+}
+
+fn main() {
+    let f: (File) -> File = copy_id
+    let _ = f(File(fd: 1))
+}
+";
+    let (program, ds) = check_with_prelude(annotated);
+    assert!(program.is_none(), "{ds:?}");
+    let found: Vec<_> = ds
+        .iter()
+        .map(|d| (d.code(), at(annotated, d.span())))
+        .collect();
+    assert!(
+        found.iter().any(|(c, _)| *c == Code::MoveOnlyNeedsCopy),
+        "{ds:?}"
+    );
+
+    let late = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn copy_id<T>(x: T) -> T {
+    let y = x
+    y
+}
+
+fn main() {
+    let f = copy_id
+    let _ = f(File(fd: 1))
+}
+";
+    let (program, ds) = check_with_prelude(late);
+    assert!(program.is_none(), "{ds:?}");
+    let found: Vec<_> = ds.iter().map(|d| (d.code(), at(late, d.span()))).collect();
+    assert!(
+        found.iter().any(|(c, _)| *c == Code::MoveOnlyNeedsCopy),
+        "{ds:?}"
+    );
+
+    let mut_param = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn touch<T>(mut x: T) {}
+
+fn main() {
+    let mut file = File(fd: 1)
+    let cb: (mut File) -> unit = touch
+    cb(mut file)
+}
+";
+    let (program, ds) = check_with_prelude(mut_param);
+    assert!(program.is_none(), "{ds:?}");
+    let found: Vec<_> = ds
+        .iter()
+        .map(|d| (d.code(), at(mut_param, d.span())))
+        .collect();
+    assert!(
+        found.iter().any(|(c, _)| *c == Code::MoveOnlyNeedsCopy),
+        "{ds:?}"
+    );
+
+    let allowed = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn id_nc<T: NoCopy>(move x: T) -> T {
+    move x
+}
+
+fn main() {
+    let f: (move File) -> File = id_nc
+    let _ = f(File(fd: 1))
+}
+";
+    let (program, ds) = check_with_prelude(allowed);
+    assert!(ds.is_empty(), "{ds:?}");
+    assert!(program.is_some());
+}
+
+#[test]
+fn indirect_call_should_keep_callee_before_args_in_mut_call_and_spilled() {
+    // GIVEN a move-only `f` read while computing the callee and moved in an argument
+    // WHEN called through a `mut` call or with a spilled exiting argument
+    // THEN both check clean without false E0184 because callee evaluates first
+    let mut_call_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct H {
+    cb: (i64, mut i64) -> i64
+}
+
+fn dummy(a: i64, mut b: i64) -> i64 {
+    b += a
+    b
+}
+
+fn get_h(f: File) -> H {
+    let _ = f.fd
+    H(cb: dummy)
+}
+
+fn eat(move f: File) -> i64 {
+    f.fd
+}
+
+fn main() {
+    let f = File(fd: 1)
+    let mut n = 0
+    let _ = get_h(f).cb(eat(move f), mut n)
+}
+";
+    let (program, ds) = check_with_prelude(mut_call_src);
+    assert!(ds.is_empty(), "{ds:?}");
+    assert!(program.is_some());
+
+    let spilled_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct H {
+    cb: (string, i64) -> i64
+}
+
+fn dummy(s: string, n: i64) -> i64 {
+    s.len() + n
+}
+
+fn get_h(f: File) -> H {
+    let _ = f.fd
+    H(cb: dummy)
+}
+
+fn eat(move f: File) -> string {
+    let _ = f.fd
+    \"x\"
+}
+
+fn run(c: bool) -> i64 {
+    let f = File(fd: 1)
+    get_h(f).cb(eat(move f), if c { return 0 } else { 1 })
+}
+
+fn main() {
+    let _ = run(false)
+}
+";
+    let (program, ds) = check_with_prelude(spilled_src);
+    assert!(ds.is_empty(), "{ds:?}");
+    assert!(program.is_some());
+
+    // GIVEN `f({ f = g; 0 }, mut x)` where the first arg reassigns `f`
+    // WHEN lowered to TIR
+    // THEN `f` is captured into a hidden let before the `{ f = g; 0 }` setup runs
+    let order_src = "\
+fn a(n: i64, mut x: i64) {
+    x += n
+}
+
+fn b(n: i64, mut x: i64) {
+    x -= n
+}
+
+fn main() {
+    let mut f: (i64, mut i64) -> unit = a
+    let g: (i64, mut i64) -> unit = b
+    let mut x = 1
+    f({
+        f = g
+        0
+    }, mut x)
+}
+";
+    let (program, ds) = check_with_prelude(order_src);
+    assert!(ds.is_empty(), "{ds:?}");
+    let printed = program.expect("should check clean").to_string();
+    let call_at = printed.find("call-value").expect("should emit call-value");
+    let assign_at = printed.find("= f g").expect("should contain reassignment");
+    assert!(
+        call_at > assign_at,
+        "mut_call should evaluate callee before arg reassignment: {printed}"
+    );
+    let temp_at = printed.find("(= ").unwrap_or(0);
+    assert!(temp_at <= assign_at, "{printed}");
+}
+
+#[test]
+fn loop_indirect_mut_call_should_match_direct_call_move_checks() {
+    // GIVEN a loop with an indirect `mut` call that moves `f` in a `mut` index setup
+    // WHEN `f` is reassigned before the move and read at the top of the next iteration
+    // THEN it reports E0184 just like a direct call
+    let bad = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn step(g: File, n: i64, mut x: i64) {
+    let _ = g.fd
+    x += n
+}
+
+fn eat(move f: File) -> i64 {
+    f.fd
+}
+
+fn main() {
+    let mut f = File(fd: 1)
+    let g = File(fd: 2)
+    let mut xs = [0]
+    let cb: (File, i64, mut i64) -> unit = step
+    let mut i = 0
+    while i < 2 {
+        let _ = f.fd
+        cb(g, {
+            f = File(fd: 2)
+            0
+        }, mut xs[eat(move f)])
+        i += 1
+    }
+}
+";
+    let (program, ds) = check_with_prelude(bad);
+    assert!(program.is_none(), "{ds:?}");
+    let found: Vec<_> = ds.iter().map(|d| (d.code(), at(bad, d.span()))).collect();
+    assert!(
+        found.iter().any(|(c, _)| *c == Code::UseAfterMove),
+        "{ds:?}"
+    );
+
+    // GIVEN a loop with an indirect `mut` call moving `f` before reassigning `f` in the `mut`
+    // index setup
+    // WHEN `f` is read at the top of the next iteration
+    // THEN it checks clean with no false E0184
+    let ok = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn step(g: File, n: i64, mut x: i64) {
+    let _ = g.fd
+    x += n
+}
+
+fn eat(move f: File) -> i64 {
+    f.fd
+}
+
+fn main() {
+    let mut f = File(fd: 1)
+    let g = File(fd: 2)
+    let mut xs = [0]
+    let cb: (File, i64, mut i64) -> unit = step
+    let mut i = 0
+    while i < 2 {
+        let _ = f.fd
+        cb(g, eat(move f), mut xs[{
+            f = File(fd: 2)
+            0
+        }])
+        i += 1
+    }
+}
+";
+    let (program, ds) = check_with_prelude(ok);
+    assert!(ds.is_empty(), "{ds:?}");
+    assert!(program.is_some());
+}
+
+#[test]
+fn ignored_params_should_allow_mut_and_move_underscore_in_fns_and_methods() {
+    // GIVEN named functions and struct methods with `mut _` and `move _` parameters
+    // WHEN checked with unused-name warnings enabled
+    // THEN they check clean with no W0002 on `mut _`
+    judge_unused();
+    let src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct S {
+    fn am(self, mut _: i64) {}
+    fn bm(self, move _: File) {}
+}
+
+fn a(mut _: i64) {}
+fn b(move _: File) {}
+
+fn main() {
+    let mut n = 1
+    let mut m = 2
+    a(mut n)
+    b(File(fd: 1))
+    let s = S()
+    s.am(mut m)
+    s.bm(File(fd: 2))
+}
+";
+    let (program, ds) = check_with_prelude(src);
+    assert!(ds.is_empty(), "{ds:?}");
+    assert!(program.is_some());
+}
+
+#[test]
+fn indirect_call_missing_mut_should_offer_add_fix_and_let_mut_help() {
+    // GIVEN an indirect call omitting `mut` on a `let mut` variable and on an immutable `let`
+    // WHEN checked
+    // THEN the mutable variable gets a safe `add mut` fix and the immutable one gets help
+    let src = "\
+fn inc(mut x: i64) {
+    x += 1
+}
+
+fn main() {
+    let mut a = 1
+    let b = 2
+    let f: (mut i64) -> unit = inc
+    f(a)
+    f(b)
+}
+";
+    let (program, ds) = checked(src);
+    assert!(program.is_none());
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::MutMarkerMissing);
+    assert_eq!(ds[0].fixes().len(), 1, "{:?}", ds[0]);
+    assert!(ds[0].fixes()[0].safe(), "{:?}", ds[0]);
+    assert_eq!(ds[1].code(), Code::MutMarkerMissing);
+    assert!(ds[1].fixes().is_empty(), "{:?}", ds[1]);
+    assert!(ds[1].help().is_some(), "{:?}", ds[1]);
+}
+
+#[test]
+fn calling_unsettled_open_local_should_report_e0050_not_e0052() {
+    // GIVEN locals bound to open `[]` elements and `None`
+    // WHEN called as functions
+    // THEN each reports E0050 (CannotInferAtUse) and never E0052
+    let arr_src = "\
+fn add(x: i64) -> i64 {
+    x + 1
+}
+
+fn main() {
+    let mut xs = []
+    let f = xs[0]
+    let _ = f(1)
+    xs.push(add)
+}
+";
+    let (program, ds) = checked(arr_src);
+    assert!(program.is_none());
+    assert!(
+        ds.iter().all(|d| d.code() != Code::FunctionNotFound),
+        "{ds:?}"
+    );
+    assert!(ds.iter().any(|d| d.code() == Code::CannotInfer), "{ds:?}");
+
+    let none_src = "\
+fn main() {
+    let a = None
+    let _ = a()
+}
+";
+    let (program, ds) = checked(none_src);
+    assert!(program.is_none());
+    assert!(
+        ds.iter().all(|d| d.code() != Code::FunctionNotFound),
+        "{ds:?}"
+    );
+    assert!(ds.iter().any(|d| d.code() == Code::CannotInfer), "{ds:?}");
+}

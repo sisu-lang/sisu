@@ -1,17 +1,31 @@
-// GIVEN a named function with `_` parameters including a counted `string`
-// WHEN it runs under ASan
-// THEN it prints the kept argument and releases each ignored `string` cleanly
+// GIVEN named functions with `_`, `mut _`, and `move _` parameters and runtime strings
+// WHEN it runs under ASan and `-O2`
+// THEN it prints the kept arguments and releases each ignored counted value cleanly
+struct Holder: NoCopy {
+    label: string
+}
+
 fn first(x: i64, _: i64) -> i64 {
     x
 }
 
+@noinline
 fn drop_strings(_: string, _: string) -> i64 {
     7
 }
 
+@noinline
+fn drop_modes(mut _: i64, move _: Holder) -> i64 {
+    9
+}
+
 fn main() {
-    let a = "hello" + " world"
-    let b = "second" + " value"
-    print(first(10, 20))
-    print(drop_strings(a, b))
+    let seed = read_line() ?? "ok"
+    let a = seed + " world"
+    let b = seed + " value"
+    let mut n = 1
+    let h = Holder(label: seed + " file")
+    print(first(10, 20)) // 10
+    print(drop_strings(a, b)) // 7
+    print(drop_modes(mut n, move h)) // 9
 }
