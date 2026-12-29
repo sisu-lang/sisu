@@ -71,37 +71,90 @@ impl Checker<'_> {
         pending.has_local(&self.table).then_some(pending)
     }
 
-    /// Whether `checked` holds an open local associated type in its own type or inside an
-    /// unsettled `own_join` operand such as `[get(Clash(v: n))]`.
-    fn operand_holds_open_local_assoc(&self, ast: &ast::Expr, checked: &mut Checked) -> bool {
-        let Some(ty) = type_of(checked).map(|ty| self.resolved(ty)) else {
-            return false;
-        };
-        if self.open_local_assoc_watches(&[ty]).is_some() {
+    /// Whether any operand holds an open local associated type in `tys` or inside an unsettled
+    /// `own_join` operand such as `[get(Clash(v: n))]`. Collects nested child types into one slice
+    /// so `Table::open_assocs_to_watch_slice` shares one visited set (`O(m + k)`).
+    fn operands_may_defer_open_local_assoc(
+        &self,
+        exprs: &[&ast::Expr],
+        checked: &mut [Checked],
+        tys: &[Type],
+    ) -> bool {
+        if self.open_local_assoc_watches(tys).is_some() {
             return true;
         }
-        ty.holds_infer()
-            && self.own_join(ast).is_some()
-            && checked
-                .as_mut()
-                .is_ok_and(|expr| self.expr_holds_open_local_assoc(expr))
+        let mut nested = Vec::new();
+        for ((&expr, slot), &ty) in exprs.iter().zip(checked.iter_mut()).zip(tys) {
+            if ty.holds_infer()
+                && self.own_join(expr).is_some()
+                && let Ok(tir_expr) = slot
+            {
+                self.collect_own_join_child_types(tir_expr, &mut nested);
+            }
+        }
+        !nested.is_empty() && self.open_local_assoc_watches(&nested).is_some()
     }
 
-    /// Whether `expr` or any of its nested value positions holds an open local associated type.
-    fn expr_holds_open_local_assoc(&self, expr: &mut tir::Expr) -> bool {
+    /// Collects resolved associated-type-bearing types from `expr` and its nested value positions.
+    fn collect_own_join_child_types(&self, expr: &mut tir::Expr, out: &mut Vec<Type>) {
         crate::conformance::ensure_stack(|| {
             let ty = self.resolved(expr.ty);
-            if self.open_local_assoc_watches(&[ty]).is_some() {
-                return true;
+            if ty.has_assoc() && ty.holds_infer() {
+                out.push(ty);
             }
-            let mut found = false;
             super::join::value_positions(expr, &mut |child| {
-                if !found {
-                    found = self.expr_holds_open_local_assoc(child);
-                }
+                self.collect_own_join_child_types(child, out);
             });
-            found
-        })
+        });
+    }
+
+    /// Settles one unsettled `own_join` operand in place, unifying its variable with the join type.
+    fn settle_own_join_operand(
+        &mut self,
+        expr: &ast::Expr,
+        slot: &mut Checked,
+    ) -> Result<(), Reported> {
+        let Some(ty) = type_of(slot).map(|ty| self.resolved(ty)) else {
+            return Ok(());
+        };
+        if !ty.holds_infer() {
+            return Ok(());
+        }
+        let Some((form, join_head)) = self.own_join(expr) else {
+            return Ok(());
+        };
+        let mut one = [std::mem::replace(slot, Ok(unit_value(expr.span)))];
+        match self.join_operands(form, join_head, (&[expr], &mut one), None, |_, _, _| None) {
+            Ok(joined) => {
+                self.unify(ty, joined);
+                let [value] = one;
+                *slot = value.map(|mut value| {
+                    value.ty = self.resolved(value.ty);
+                    value
+                });
+                Ok(())
+            }
+            Err(reported) => {
+                let [value] = one;
+                *slot = value.and_then(|_| Err(Poisoned::untyped(reported)));
+                Err(reported)
+            }
+        }
+    }
+
+    /// Settles each unsettled `own_join` operand before deferral, poisoning open operands on error.
+    fn settle_deferred_own_joins(
+        &mut self,
+        exprs: &[&ast::Expr],
+        checked: &mut [Checked],
+    ) -> Result<(), Reported> {
+        for (expr, slot) in exprs.iter().zip(checked.iter_mut()) {
+            if let Err(reported) = self.settle_own_join_operand(expr, slot) {
+                self.poison_open(checked);
+                return Err(reported);
+            }
+        }
+        Ok(())
     }
 
     /// The type of unary `-`, its operand, `expected` passed down, and whether it was reported. A
@@ -968,43 +1021,10 @@ impl Checker<'_> {
                 .map(|ty| self.resolved(ty))
                 .collect();
             let may_defer = tys.len() == operands.len()
-                && (self.open_local_assoc_watches(&tys).is_some()
-                    || (0..operands.len()).any(|i| {
-                        self.operand_holds_open_local_assoc(operands[i], &mut checked[i])
-                    }));
+                && self.operands_may_defer_open_local_assoc(operands, &mut checked, &tys);
             if may_defer {
-                for i in 0..operands.len() {
-                    let ty = tys[i];
-                    if ty.holds_infer()
-                        && let Some((form, join_head)) = self.own_join(operands[i])
-                    {
-                        let mut one = [std::mem::replace(
-                            &mut checked[i],
-                            Ok(unit_value(operands[i].span)),
-                        )];
-                        match self.join_operands(
-                            form,
-                            join_head,
-                            (&[operands[i]], &mut one),
-                            None,
-                            |_, _, _| None,
-                        ) {
-                            Ok(joined) => {
-                                self.unify(ty, joined);
-                                let [value] = one;
-                                checked[i] = value.map(|mut value| {
-                                    value.ty = self.resolved(value.ty);
-                                    value
-                                });
-                            }
-                            Err(reported) => {
-                                let [value] = one;
-                                checked[i] = value.and_then(|_| Err(Poisoned::untyped(reported)));
-                                self.poison_open(&checked);
-                                return done(fail_all(checked, reported), None, true);
-                            }
-                        }
-                    }
+                if let Err(reported) = self.settle_deferred_own_joins(operands, &mut checked) {
+                    return done(fail_all(checked, reported), None, true);
                 }
                 for (i, slot) in tys.iter_mut().enumerate() {
                     if let Some(ty) = type_of(&checked[i]) {
@@ -1016,6 +1036,18 @@ impl Checker<'_> {
                         .open_at_span(e.span)
                         .is_some_and(|call| self.table.open_entry(call).conflicts())
                 });
+                if !has_conflict {
+                    for i in 0..tys.len().saturating_sub(1) {
+                        let a = self.resolved(tys[i]);
+                        let b = self.resolved(tys[i + 1]);
+                        if !self.table.is_open_var(a) && !self.table.is_open_var(b) {
+                            let _ = self.unify_use(a, b, head);
+                        }
+                    }
+                    for slot in &mut tys {
+                        *slot = self.resolved(*slot);
+                    }
+                }
                 if !has_conflict
                     && let Some(mut pending) = self.open_local_assoc_watches(&tys)
                     && let Some(watch) = pending.take_next(&self.table)
@@ -1025,9 +1057,7 @@ impl Checker<'_> {
                         DeferredCompare {
                             expr_span,
                             head,
-                            op_texts: (0..operands.len().saturating_sub(1))
-                                .map(|i| op(i + 1))
-                                .collect(),
+                            first_op: op(1),
                             operand_spans: operands.iter().map(|e| e.span).collect(),
                             operand_tys: tys,
                             pending,
@@ -1063,38 +1093,8 @@ impl Checker<'_> {
             )
             && (self.is_open_local_assoc(lt) || self.is_open_local_assoc(rt))
         {
-            for i in 0..2 {
-                let ty = [lt, rt][i];
-                if ty.holds_infer()
-                    && let Some((form, join_head)) = self.own_join(operands[i])
-                {
-                    let mut one = [std::mem::replace(
-                        &mut checked[i],
-                        Ok(unit_value(operands[i].span)),
-                    )];
-                    match self.join_operands(
-                        form,
-                        join_head,
-                        (&[operands[i]], &mut one),
-                        None,
-                        |_, _, _| None,
-                    ) {
-                        Ok(joined) => {
-                            self.unify(ty, joined);
-                            let [value] = one;
-                            checked[i] = value.map(|mut value| {
-                                value.ty = self.resolved(value.ty);
-                                value
-                            });
-                        }
-                        Err(reported) => {
-                            let [value] = one;
-                            checked[i] = value.and_then(|_| Err(Poisoned::untyped(reported)));
-                            self.poison_open(&checked);
-                            return done(fail_all(checked, reported), None, true);
-                        }
-                    }
-                }
+            if let Err(reported) = self.settle_deferred_own_joins(operands, &mut checked) {
+                return done(fail_all(checked, reported), None, true);
             }
             lt = type_of(&checked[0]).map_or(lt, |ty| self.resolved(ty));
             rt = type_of(&checked[1]).map_or(rt, |ty| self.resolved(ty));
@@ -1601,22 +1601,7 @@ impl Checker<'_> {
         let mut mismatched = false;
         let mut checked = checked;
         for (e, c) in operands.iter().zip(&mut checked) {
-            let open = type_of(c).is_some_and(|ty| self.table.resolve(ty).holds_infer());
-            if open && let Some((form, head)) = self.own_join(e) {
-                let mut one = [std::mem::replace(c, Ok(unit_value(e.span)))];
-                if let Err(reported) =
-                    self.join_operands(form, head, (&[*e], &mut one), None, |_, _, _| None)
-                {
-                    let [value] = one;
-                    *c = value.and_then(|_| Err(Poisoned::untyped(reported)));
-                    continue;
-                }
-                let [value] = one;
-                *c = value.map(|mut value| {
-                    value.ty = self.table.resolve(value.ty);
-                    value
-                });
-            }
+            let _ = self.settle_own_join_operand(e, c);
         }
         let mut opened = Vec::with_capacity(checked.len());
         for (e, c) in operands.iter().zip(checked) {
@@ -2033,42 +2018,10 @@ impl Checker<'_> {
             if let (Some(mut lt), Some(mut rt)) = (
                 type_of(&values[0]).map(|ty| self.resolved(ty)),
                 type_of(&values[1]).map(|ty| self.resolved(ty)),
-            ) && (self.open_local_assoc_watches(&[lt, rt]).is_some()
-                || self.operand_holds_open_local_assoc(sides[0], &mut values[0])
-                || self.operand_holds_open_local_assoc(sides[1], &mut values[1]))
+            ) && self.operands_may_defer_open_local_assoc(&sides, &mut values, &[lt, rt])
             {
-                for i in 0..2 {
-                    let ty = [lt, rt][i];
-                    if ty.holds_infer()
-                        && let Some((form, join_head)) = self.own_join(sides[i])
-                    {
-                        let mut one = [std::mem::replace(
-                            &mut values[i],
-                            Ok(unit_value(sides[i].span)),
-                        )];
-                        match self.join_operands(
-                            form,
-                            join_head,
-                            (&[sides[i]], &mut one),
-                            None,
-                            |_, _, _| None,
-                        ) {
-                            Ok(joined) => {
-                                self.unify(ty, joined);
-                                let [value] = one;
-                                values[i] = value.map(|mut value| {
-                                    value.ty = self.resolved(value.ty);
-                                    value
-                                });
-                            }
-                            Err(reported) => {
-                                let [value] = one;
-                                values[i] = value.and_then(|_| Err(Poisoned::untyped(reported)));
-                                self.poison_open(&values);
-                                return Err(Poisoned::untyped(reported));
-                            }
-                        }
-                    }
+                if let Err(reported) = self.settle_deferred_own_joins(&sides, &mut values) {
+                    return Err(Poisoned::untyped(reported));
                 }
                 lt = type_of(&values[0]).map_or(lt, |ty| self.resolved(ty));
                 rt = type_of(&values[1]).map_or(rt, |ty| self.resolved(ty));
@@ -2077,11 +2030,26 @@ impl Checker<'_> {
                         .open_at_span(e.span)
                         .is_some_and(|call| self.table.open_entry(call).conflicts())
                 });
+                let none = (0..2).find(|&i| self.none_written(sides[i]));
+                if !has_conflict && !self.table.is_open_var(lt) && !self.table.is_open_var(rt) {
+                    if self.unify_use(lt, rt, head).is_err() && none.is_none() {
+                        if let TypeKind::Optional(inner) = lt.kind()
+                            && !self.table.is_open_var(inner)
+                        {
+                            let _ = self.unify_use(inner, rt, head);
+                        } else if let TypeKind::Optional(inner) = rt.kind()
+                            && !self.table.is_open_var(inner)
+                        {
+                            let _ = self.unify_use(lt, inner, head);
+                        }
+                    }
+                    lt = self.resolved(lt);
+                    rt = self.resolved(rt);
+                }
                 if !has_conflict
                     && let Some(mut pending) = self.open_local_assoc_watches(&[lt, rt])
                     && let Some(watch) = pending.take_next(&self.table)
                 {
-                    let none = (0..2).find(|&i| self.none_written(sides[i]));
                     let non_none_path = none.and_then(|i| path(sides[1 - i]));
                     let nan_float = |(e, checked): (&ast::Expr, &Checked)| -> Option<FloatType> {
                         if !matches!(e.kind, ExprKind::Field { .. }) {
@@ -2690,7 +2658,7 @@ pub(super) struct DeferredBinaryOp {
 pub(super) struct DeferredCompare {
     pub(super) expr_span: Span,
     pub(super) head: Span,
-    pub(super) op_texts: Vec<&'static str>,
+    pub(super) first_op: &'static str,
     pub(super) operand_spans: Vec<Span>,
     pub(super) operand_tys: Vec<Type>,
     pub(super) pending: super::infer::PendingWatches,
@@ -3019,12 +2987,12 @@ impl Checker<'_> {
         if self.advance_deferred_watches(id) {
             return;
         }
-        let (expr_span, head, op_texts, operand_spans, entry_tys) =
+        let (expr_span, head, first_op, operand_spans, entry_tys) =
             match self.table_state.obligations.get(id.0) {
                 Some(super::generic::DeferredCheck::Compare(entry)) => (
                     entry.expr_span,
                     entry.head,
-                    entry.op_texts.clone(),
+                    entry.first_op,
                     entry.operand_spans.clone(),
                     entry.operand_tys.clone(),
                 ),
@@ -3144,11 +3112,14 @@ impl Checker<'_> {
                 self.diagnostics.error(kind);
             } else {
                 let mut groups: Vec<(String, Vec<Span>)> = Vec::new();
+                let mut group_index: FxHashMap<String, usize> = FxHashMap::default();
                 for (&op_span, &op_ty) in operand_spans.iter().zip(&tys) {
                     let name = self.open_name(self.table.default_open(op_ty));
-                    if let Some((_, spans)) = groups.iter_mut().find(|(n, _)| *n == name) {
-                        spans.push(op_span);
+                    if let Some(&idx) = group_index.get(&name) {
+                        groups[idx].1.push(op_span);
                     } else {
+                        let idx = groups.len();
+                        group_index.insert(name.clone(), idx);
                         groups.push((name, vec![op_span]));
                     }
                 }
@@ -3181,8 +3152,7 @@ impl Checker<'_> {
         }
         if ty != Type::STRING && !self.compares_through_ord(ty, expr_span) {
             let ty_open = self.normalize_concrete(self.table.default_open(ty));
-            let op_text = op_texts.first().copied().unwrap_or("<");
-            let d = self.missing_operator(operand_spans[0], ty_open, op_text, self.lang.ord);
+            let d = self.missing_operator(operand_spans[0], ty_open, first_op, self.lang.ord);
             self.diagnostics.error(d);
         }
     }
@@ -3651,7 +3621,6 @@ impl Checker<'_> {
         if !matches_float {
             return;
         }
-        self.body.state.nans += 1;
         self.diagnostics.warn(DiagnosticKind::NanComparison {
             ty: nan.nan_ty.name(),
             at,

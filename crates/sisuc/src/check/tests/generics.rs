@@ -22741,7 +22741,7 @@ fn report_deferred_check_should_dispatch_compare_and_equal() {
         .push(DeferredCheck::Compare(DeferredCompare {
             expr_span: Span::new(0, 2),
             head: Span::new(0, 1),
-            op_texts: vec!["<"],
+            first_op: "<",
             operand_spans: vec![Span::new(0, 1), Span::new(1, 2)],
             operand_tys: vec![Type::STRING, Type::I64],
             pending: PendingWatches::default(),
@@ -22848,7 +22848,7 @@ fn main() {{\n\
             ),
         ),
         (
-            "two_stage_rewatch_compare_and_equal",
+            "chained_two_local_assoc_compare_and_equal",
             "\
 interface Inner {
     type Val
