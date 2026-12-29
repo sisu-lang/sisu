@@ -2406,6 +2406,8 @@ pub(crate) enum NotInterface {
     Any,
     /// An associated type, as `T.Item`.
     Assoc,
+    /// A function type, as `(i64) -> i64`.
+    Function,
 }
 
 impl NotInterface {
@@ -2420,6 +2422,7 @@ impl NotInterface {
             NotInterface::Array => "an array type",
             NotInterface::Any => "an interface value",
             NotInterface::Assoc => "an associated type",
+            NotInterface::Function => "a function type",
         }
     }
 }

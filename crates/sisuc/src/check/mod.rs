@@ -3142,6 +3142,16 @@ impl Checker<'_> {
             },
             ast::TypeKind::Member { base, name } => self.member_type(ty, base, name)?,
             ast::TypeKind::Any(interface) => self.resolve_any(interface)?,
+            ast::TypeKind::Function { params, ret } => {
+                let mut param_tys = Vec::with_capacity(params.len());
+                let mut modes = Vec::with_capacity(params.len());
+                for param in params {
+                    param_tys.push(self.resolve(&param.ty)?);
+                    modes.push(param.mode);
+                }
+                let ret_ty = self.resolve(ret)?;
+                Type::function(&param_tys, ret_ty, &modes)
+            }
         };
         // Only an applied name can be an instance that grows: a plain name has no arguments.
         // Arguments on a parameter or a built-in type are E0137, and no instance has that type.

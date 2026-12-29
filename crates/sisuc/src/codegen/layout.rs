@@ -323,6 +323,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             TypeKind::Assoc(..) => {
                 panic!("mono should replace every associated type before codegen")
             }
+            TypeKind::Function(..) => {
+                panic!("function values are gated until Task 3 wires lowering and codegen")
+            }
             // An optional with a niche is its payload's storage, and any other is `{ i1, T }`:
             // whether it holds a value, then the value.
             TypeKind::Optional(payload) => {

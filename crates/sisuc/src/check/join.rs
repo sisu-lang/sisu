@@ -2266,6 +2266,13 @@ impl Checker<'_> {
                 (TypeKind::Array(x), TypeKind::Array(y)) => {
                     Type::array(self.merge_skeleton_memo(x, y, &mut local_clashed, memo))
                 }
+                (TypeKind::Function(px, rx, mx), TypeKind::Function(py, ry, my))
+                    if mx == my && px.get().len() == py.get().len() =>
+                {
+                    let params = self.merge_skeleton_args(px, py, &mut local_clashed, memo);
+                    let ret = self.merge_skeleton_memo(rx, ry, &mut local_clashed, memo);
+                    Type::intern(TypeKind::Function(params, ret, mx))
+                }
                 (TypeKind::Assoc(bx, iface_a, xs, kx), TypeKind::Assoc(by, iface_b, ys, ky))
                     if iface_a == iface_b && kx == ky =>
                 {
@@ -2302,6 +2309,7 @@ impl Checker<'_> {
                     | TypeKind::Never
                     | TypeKind::Param(..)
                     | TypeKind::Array(..)
+                    | TypeKind::Function(..)
                     | TypeKind::Assoc(..),
                     _,
                 ) => {
@@ -2364,6 +2372,15 @@ impl Checker<'_> {
             (TypeKind::Array(x), TypeKind::Array(y)) => {
                 Some(Type::array(self.fill_clash_memo(x, y, memo)?))
             }
+            (TypeKind::Function(px, rx, mx), TypeKind::Function(py, ry, my))
+                if mx == my && px.get().len() == py.get().len() =>
+            {
+                Some(Type::intern(TypeKind::Function(
+                    self.fill_clash_args(px, py, memo)?,
+                    self.fill_clash_memo(rx, ry, memo)?,
+                    mx,
+                )))
+            }
             (TypeKind::Assoc(bx, iface_a, xs, kx), TypeKind::Assoc(by, iface_b, ys, ky))
                 if iface_a == iface_b && kx == ky =>
             {
@@ -2390,6 +2407,7 @@ impl Checker<'_> {
                 | TypeKind::Never
                 | TypeKind::Param(..)
                 | TypeKind::Array(_)
+                | TypeKind::Function(..)
                 | TypeKind::Assoc(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Enum(..)
@@ -3994,6 +4012,18 @@ fn any_seed_key_memo(mut ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
         }
         None => match ty.kind() {
             TypeKind::Array(element) => Type::array(any_seed_key_memo(element, memo)),
+            TypeKind::Function(params, ret, modes) => {
+                let args: Vec<_> = params
+                    .get()
+                    .iter()
+                    .map(|&a| any_seed_key_memo(a, memo))
+                    .collect();
+                Type::intern(TypeKind::Function(
+                    TypeArgs::intern(&args),
+                    any_seed_key_memo(ret, memo),
+                    modes,
+                ))
+            }
             TypeKind::Assoc(base, interface, args, k) => {
                 let args: Vec<_> = args
                     .get()

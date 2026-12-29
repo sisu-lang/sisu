@@ -136,7 +136,8 @@ pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
         | TypeKind::Infer(_)
         | TypeKind::Array(_)
         | TypeKind::Optional(_)
-        | TypeKind::Assoc(..) => None,
+        | TypeKind::Assoc(..)
+        | TypeKind::Function(..) => None,
     }
 }
 
@@ -220,6 +221,7 @@ impl LiveAnyDag {
             | TypeKind::Enum(..)
             | TypeKind::Any(..)
             | TypeKind::Assoc(..)
+            | TypeKind::Function(..)
                 if !ty.holds_infer() =>
             {
                 return false;
@@ -234,6 +236,17 @@ impl LiveAnyDag {
                 Self::tick();
                 let (_, args) = nominal_of(ty);
                 ensure_stack(|| self.register_children(table, ty, args.get().iter().copied()))
+            }
+            TypeKind::Function(params, ret, _) => {
+                #[cfg(test)]
+                Self::tick();
+                ensure_stack(|| {
+                    self.register_children(
+                        table,
+                        ty,
+                        std::iter::once(ret).chain(params.get().iter().copied()),
+                    )
+                })
             }
             TypeKind::Assoc(base, _, args, _) => {
                 #[cfg(test)]
@@ -363,6 +376,7 @@ impl GenericPatTrie {
                     node = node.nominal.entry((head, args.get().len())).or_default();
                 }
                 TypeKind::Assoc(..)
+                | TypeKind::Function(..)
                 | TypeKind::Int(_)
                 | TypeKind::Float(_)
                 | TypeKind::Bool
@@ -427,7 +441,8 @@ impl GenericPatTrie {
                 | TypeKind::Never
                 | TypeKind::Param(..)
                 | TypeKind::Infer(_)
-                | TypeKind::Assoc(..) => {}
+                | TypeKind::Assoc(..)
+                | TypeKind::Function(..) => {}
             }
         });
         pending.push(got);
@@ -529,6 +544,18 @@ fn subst_sparse_in(
                 .collect();
             intern_nominal(head, TypeArgs::intern(&mapped))
         }
+        TypeKind::Function(params, ret, modes) => {
+            let mapped: Vec<Type> = params
+                .get()
+                .iter()
+                .map(|&arg| subst_sparse_in(arg, bindings, memo))
+                .collect();
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&mapped),
+                subst_sparse_in(ret, bindings, memo),
+                modes,
+            ))
+        }
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -586,6 +613,18 @@ pub(super) fn strip_optionals(
                 .collect();
             intern_nominal(head, TypeArgs::intern(&args))
         }
+        TypeKind::Function(params, ret, modes) => {
+            let args: Vec<_> = params
+                .get()
+                .iter()
+                .map(|&a| strip_optionals(a, infer_as, memo))
+                .collect();
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&args),
+                strip_optionals(ret, infer_as, memo),
+                modes,
+            ))
+        }
         TypeKind::Infer(_) => infer_as.unwrap_or(ty),
         TypeKind::Int(_)
         | TypeKind::Float(_)
@@ -631,6 +670,18 @@ pub(super) fn open_infer_mask(ty: Type, hole: Type, memo: &mut FxHashMap<Type, T
                 .collect();
             intern_nominal(head, TypeArgs::intern(&args))
         }
+        TypeKind::Function(params, ret, modes) => {
+            let args: Vec<_> = params
+                .get()
+                .iter()
+                .map(|&a| open_infer_mask(a, hole, memo))
+                .collect();
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&args),
+                open_infer_mask(ret, hole, memo),
+                modes,
+            ))
+        }
         TypeKind::Infer(_) => hole,
         TypeKind::Int(_)
         | TypeKind::Float(_)
@@ -674,6 +725,7 @@ pub(super) fn leaf_part(
             | TypeKind::Any(..)
             | TypeKind::Param(..)
             | TypeKind::Assoc(..)
+            | TypeKind::Function(..)
             | TypeKind::Infer(_) => None,
         },
         TypeKind::Optional(ours) => match ty.kind() {
@@ -694,6 +746,7 @@ pub(super) fn leaf_part(
                 | TypeKind::Any(..)
                 | TypeKind::Param(..)
                 | TypeKind::Assoc(..)
+                | TypeKind::Function(..)
                 | TypeKind::Infer(_) => None,
             },
             TypeKind::Int(_)
@@ -708,6 +761,7 @@ pub(super) fn leaf_part(
             | TypeKind::Any(..)
             | TypeKind::Param(..)
             | TypeKind::Assoc(..)
+            | TypeKind::Function(..)
             | TypeKind::Infer(_) => None,
         },
         TypeKind::Int(_)
@@ -722,6 +776,7 @@ pub(super) fn leaf_part(
         | TypeKind::Any(..)
         | TypeKind::Param(..)
         | TypeKind::Assoc(..)
+        | TypeKind::Function(..)
         | TypeKind::Infer(_) => None,
     })
 }
@@ -751,6 +806,7 @@ fn leaf_fits_exact(place: Type, ty: Type) -> bool {
         | TypeKind::String
         | TypeKind::Unit
         | TypeKind::Never
+        | TypeKind::Function(..)
         | TypeKind::Infer(_) => false,
     })
 }
@@ -784,6 +840,7 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
                 | TypeKind::Optional(_)
                 | TypeKind::Struct(..)
                 | TypeKind::Enum(..)
+                | TypeKind::Function(..)
                 | TypeKind::Infer(_) => false,
             },
             TypeKind::Int(_)
@@ -798,6 +855,7 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
             | TypeKind::Any(..)
             | TypeKind::Param(..)
             | TypeKind::Assoc(..)
+            | TypeKind::Function(..)
             | TypeKind::Infer(_) => false,
         },
         TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
@@ -810,6 +868,7 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
         | TypeKind::String
         | TypeKind::Unit
         | TypeKind::Never
+        | TypeKind::Function(..)
         | TypeKind::Infer(_) => false,
     })
 }
@@ -842,6 +901,20 @@ fn hole_places_capped(place: Type, hole: Symbol, memo: &mut FxHashMap<Type, u8>)
                     .min(2);
                 if total >= 2 {
                     break;
+                }
+            }
+            total
+        }
+        TypeKind::Function(params, ret, _) => {
+            let mut total = hole_places_capped(ret, hole, memo).min(2);
+            if total < 2 {
+                for &arg in params.get() {
+                    total = total
+                        .saturating_add(hole_places_capped(arg, hole, memo))
+                        .min(2);
+                    if total >= 2 {
+                        break;
+                    }
                 }
             }
             total
@@ -912,6 +985,31 @@ pub(super) fn can_fill_clash(
                 false
             }
         }
+        TypeKind::Function(px, rx, mx) => match skeleton.kind() {
+            TypeKind::Function(py, ry, my) if mx == my && px.get().len() == py.get().len() => {
+                px.get()
+                    .iter()
+                    .zip(py.get())
+                    .all(|(&x, &y)| can_fill_clash(table, x, y, hole, memo))
+                    && can_fill_clash(table, rx, ry, hole, memo)
+            }
+            TypeKind::Function(..)
+            | TypeKind::Int(_)
+            | TypeKind::Float(_)
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_)
+            | TypeKind::Array(_)
+            | TypeKind::Optional(_)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Any(..)
+            | TypeKind::Assoc(..) => false,
+        },
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -1533,6 +1631,10 @@ impl Table {
                 TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                     stack.extend(args.get());
                 }
+                TypeKind::Function(params, ret, _) => {
+                    stack.extend(params.get());
+                    stack.push(ret);
+                }
                 TypeKind::Assoc(base, _, args, _) => {
                     stack.push(base);
                     stack.extend(args.get());
@@ -1613,6 +1715,11 @@ impl Table {
             TypeKind::Array(inner) | TypeKind::Optional(inner) => self.open_flags_in(inner, memo),
             TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                 self.open_flags_args(args, memo)
+            }
+            TypeKind::Function(params, ret, _) => {
+                let (param_flags, param_reads) = self.open_flags_args(params, memo);
+                let (ret_flags, ret_reads) = self.open_flags_in(ret, memo);
+                (param_flags | ret_flags, Reads::or(param_reads, ret_reads))
             }
             TypeKind::Assoc(base, _, args, _) => {
                 let (base_flags, base_reads) = self.open_flags_in(base, memo);
@@ -1712,6 +1819,10 @@ impl Table {
                     let (_, args) = nominal_of(cur);
                     stack.extend(args.get());
                 }
+                TypeKind::Function(params, ret, _) => {
+                    stack.extend(params.get());
+                    stack.push(ret);
+                }
                 TypeKind::Assoc(base, _, args, _) => {
                     stack.push(base);
                     stack.extend(args.get());
@@ -1792,6 +1903,14 @@ impl Table {
                 }
                 None
             }
+            TypeKind::Function(params, ret, _) => {
+                for &arg in params.get() {
+                    if let Some(found) = self.open_assoc_walk(arg, seen, fallback_int) {
+                        return Some(found);
+                    }
+                }
+                self.open_assoc_walk(ret, seen, fallback_int)
+            }
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -1869,6 +1988,12 @@ impl Table {
                     self.collect_open_assocs_in(arg, seen, seen_watches, pending);
                 }
             }
+            TypeKind::Function(params, ret, _) => {
+                for &arg in params.get() {
+                    self.collect_open_assocs_in(arg, seen, seen_watches, pending);
+                }
+                self.collect_open_assocs_in(ret, seen, seen_watches, pending);
+            }
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -1912,6 +2037,18 @@ impl Table {
                     .map(|&arg| Self::open_all_assocs_in(arg, memo))
                     .collect();
                 intern_nominal(head, TypeArgs::intern(&opened))
+            }
+            TypeKind::Function(params, ret, modes) => {
+                let opened: Vec<Type> = params
+                    .get()
+                    .iter()
+                    .map(|&arg| Self::open_all_assocs_in(arg, memo))
+                    .collect();
+                Type::intern(TypeKind::Function(
+                    TypeArgs::intern(&opened),
+                    Self::open_all_assocs_in(ret, memo),
+                    modes,
+                ))
             }
             TypeKind::Int(_)
             | TypeKind::Float(_)
@@ -2032,6 +2169,18 @@ impl Table {
                     .collect();
                 intern_nominal(head, TypeArgs::intern(&mapped))
             }
+            TypeKind::Function(params, ret, modes) => {
+                let mapped: Vec<Type> = params
+                    .get()
+                    .iter()
+                    .map(|&arg| self.open_open_assocs_in(arg, at, opened, memo))
+                    .collect();
+                Type::intern(TypeKind::Function(
+                    TypeArgs::intern(&mapped),
+                    self.open_open_assocs_in(ret, at, opened, memo),
+                    modes,
+                ))
+            }
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -2131,6 +2280,12 @@ impl Table {
                 for &arg in args.get() {
                     self.walk_assoc_roots(arg, in_assoc, seen, inside, outside);
                 }
+            }
+            TypeKind::Function(params, ret, _) => {
+                for &arg in params.get() {
+                    self.walk_assoc_roots(arg, in_assoc, seen, inside, outside);
+                }
+                self.walk_assoc_roots(ret, in_assoc, seen, inside, outside);
             }
             TypeKind::Int(_)
             | TypeKind::Float(_)
@@ -3382,6 +3537,39 @@ impl Table {
                 };
                 (out, false, inner_open_assoc)
             }
+            TypeKind::Function(params, ret, modes) => {
+                if !ty.holds_infer() {
+                    return (ty, false, false);
+                }
+                let mut changed = false;
+                let mut any_open_assoc = false;
+                let mut out_params = Vec::with_capacity(params.get().len());
+                for &param in params.get() {
+                    let (param_out, _, param_open_assoc) = self.default_symbolic_assoc_ints_in(
+                        param,
+                        used_default_roots,
+                        memo,
+                        seen_roots,
+                    );
+                    changed |= param_out != param;
+                    any_open_assoc |= param_open_assoc;
+                    out_params.push(param_out);
+                }
+                let (ret_out, _, ret_open_assoc) =
+                    self.default_symbolic_assoc_ints_in(ret, used_default_roots, memo, seen_roots);
+                changed |= ret_out != ret;
+                any_open_assoc |= ret_open_assoc;
+                let out = if changed {
+                    Type::intern(TypeKind::Function(
+                        TypeArgs::intern(&out_params),
+                        ret_out,
+                        modes,
+                    ))
+                } else {
+                    ty
+                };
+                (out, false, any_open_assoc)
+            }
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                 if !ty.holds_infer() {
                     return (ty, false, false);
@@ -3581,6 +3769,16 @@ impl Table {
                         && (p_args.get().iter().zip(g_args.get()))
                             .all(|(&p, &g)| self.match_defaulting_type(p, g, state))
                 }
+                TypeKind::Function(pp, pr, pm) => {
+                    let TypeKind::Function(gp, gr, gm) = got.kind() else {
+                        return false;
+                    };
+                    pm == gm
+                        && pp.get().len() == gp.get().len()
+                        && (pp.get().iter().zip(gp.get()))
+                            .all(|(&p, &g)| self.match_defaulting_type(p, g, state))
+                        && self.match_defaulting_type(pr, gr, state)
+                }
                 TypeKind::Int(_)
                 | TypeKind::Float(_)
                 | TypeKind::Bool
@@ -3636,6 +3834,13 @@ impl Table {
             | (TypeKind::Optional(pa), TypeKind::Optional(pb)) => {
                 self.types_match_defaulting(pa, pb, state)
             }
+            (TypeKind::Function(pa, ra, ma), TypeKind::Function(pb, rb, mb)) => {
+                ma == mb
+                    && pa.get().len() == pb.get().len()
+                    && (pa.get().iter().zip(pb.get()))
+                        .all(|(&x, &y)| self.types_match_defaulting(x, y, state))
+                    && self.types_match_defaulting(ra, rb, state)
+            }
             (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
                 let (ha, aa) = nominal_of(a);
                 let Some((hb, ab)) = nominal(b) else {
@@ -3666,7 +3871,8 @@ impl Table {
                 | TypeKind::Infer(_)
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
-                | TypeKind::Assoc(..),
+                | TypeKind::Assoc(..)
+                | TypeKind::Function(..),
                 _,
             ) => false,
         })
@@ -3887,6 +4093,10 @@ impl Table {
                     TypeKind::Struct(_, args)
                     | TypeKind::Enum(_, args)
                     | TypeKind::Any(_, args) => stack.extend(args.get()),
+                    TypeKind::Function(params, ret, _) => {
+                        stack.extend(params.get());
+                        stack.push(ret);
+                    }
                     TypeKind::Assoc(base, _, args, _) => {
                         stack.push(base);
                         stack.extend(args.get());
@@ -4012,7 +4222,8 @@ impl Table {
             | TypeKind::Enum(..)
             | TypeKind::Any(..)
             | TypeKind::Param(..)
-            | TypeKind::Assoc(..) => "...",
+            | TypeKind::Assoc(..)
+            | TypeKind::Function(..) => "...",
         }
     }
 
@@ -4033,7 +4244,8 @@ impl Table {
             | TypeKind::Enum(..)
             | TypeKind::Any(..)
             | TypeKind::Param(..)
-            | TypeKind::Assoc(..) => {
+            | TypeKind::Assoc(..)
+            | TypeKind::Function(..) => {
                 self.flush_pending_literal_origins(self.holds_local(ty));
                 self.open_roots(ty)
                     .into_iter()
@@ -4146,6 +4358,10 @@ impl Table {
                 TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
                 TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                     stack.extend(args.get());
+                }
+                TypeKind::Function(params, ret, _) => {
+                    stack.extend(params.get());
+                    stack.push(ret);
                 }
                 TypeKind::Assoc(base, _, args, _) => {
                     stack.push(base);
@@ -4267,6 +4483,14 @@ impl Table {
                 TypeKind::Any(id, args) => {
                     let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
                     (Type::intern(TypeKind::Any(id, args)), reads)
+                }
+                TypeKind::Function(params, ret, modes) => {
+                    let (params, param_reads) = self.rebuild_args(params, open, memo, budget)?;
+                    let (ret, ret_reads) = self.rebuild_in(ret, open, memo, budget)?;
+                    (
+                        Type::intern(TypeKind::Function(params, ret, modes)),
+                        Reads::or(param_reads, ret_reads),
+                    )
                 }
                 TypeKind::Assoc(base, interface, args, k) => {
                     let (base, base_reads) = self.rebuild_in(base, open, memo, budget)?;
@@ -5369,6 +5593,11 @@ impl Table {
                 self.substitute_args(args, replace, with, memo),
                 k,
             )),
+            TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+                self.substitute_args(params, replace, with, memo),
+                self.substitute_root_in(ret, replace, with, memo),
+                modes,
+            )),
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -5477,6 +5706,10 @@ impl Table {
                 TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                     stack.extend(args.get());
                 }
+                TypeKind::Function(params, ret, _) => {
+                    stack.extend(params.get());
+                    stack.push(ret);
+                }
                 TypeKind::Assoc(base, _, args, _) => {
                     stack.push(base);
                     stack.extend(args.get());
@@ -5552,6 +5785,30 @@ impl Table {
                             .or_else(|| self.find_mismatch_args(args_a, args_b, seen))
                     }
                     _ => None,
+                },
+                TypeKind::Function(pa, ra, ma) => match raw_b.kind() {
+                    TypeKind::Function(pb, rb, mb)
+                        if ma == mb && pa.get().len() == pb.get().len() =>
+                    {
+                        self.find_mismatch_args(pa, pb, seen)
+                            .or_else(|| self.find_mismatch_var_in(ra, rb, seen))
+                    }
+                    TypeKind::Function(..)
+                    | TypeKind::Int(_)
+                    | TypeKind::Float(_)
+                    | TypeKind::Bool
+                    | TypeKind::Char
+                    | TypeKind::String
+                    | TypeKind::Unit
+                    | TypeKind::Never
+                    | TypeKind::Param(..)
+                    | TypeKind::Infer(_)
+                    | TypeKind::Array(_)
+                    | TypeKind::Optional(_)
+                    | TypeKind::Struct(..)
+                    | TypeKind::Enum(..)
+                    | TypeKind::Any(..)
+                    | TypeKind::Assoc(..) => None,
                 },
                 TypeKind::Infer(_)
                 | TypeKind::Int(_)
@@ -5671,6 +5928,28 @@ impl Table {
                 }
                 _ => None,
             },
+            TypeKind::Function(pa, ra, ma) => match b.kind() {
+                TypeKind::Function(pb, rb, mb) if ma == mb && pa.get().len() == pb.get().len() => {
+                    self.find_occurs_args(pa, pb, seen)
+                        .or_else(|| self.find_occurs_var_in(ra, rb, seen))
+                }
+                TypeKind::Function(..)
+                | TypeKind::Int(_)
+                | TypeKind::Float(_)
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..)
+                | TypeKind::Infer(_)
+                | TypeKind::Array(_)
+                | TypeKind::Optional(_)
+                | TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Any(..)
+                | TypeKind::Assoc(..) => None,
+            },
             TypeKind::Infer(_)
             | TypeKind::Int(_)
             | TypeKind::Float(_)
@@ -5768,6 +6047,14 @@ fn for_each_open_child_budgeted(
             for &arg in args.get() {
                 check(arg);
             }
+        }
+        TypeKind::Function(params, ret, _) => {
+            spend_budget(budget, 1 + params.get().len())
+                .map_err(|BudgetExhausted| UnifyStop::Budget)?;
+            for &arg in params.get() {
+                check(arg);
+            }
+            check(ret);
         }
         TypeKind::Infer(_)
         | TypeKind::Int(_)
@@ -6443,6 +6730,37 @@ impl Checker<'_> {
                     .collect();
                 intern_nominal(p_head, TypeArgs::intern(&mapped))
             }
+            TypeKind::Function(p_params, p_ret, p_modes) => {
+                let arity = p_params.get().len();
+                let mut per_arg: Vec<Vec<Type>> = vec![Vec::new(); arity];
+                let mut ret_tys = Vec::new();
+                let mut matched = false;
+                for &ty in &key.1 {
+                    if let TypeKind::Function(t_params, t_ret, t_modes) = ty.kind()
+                        && t_modes == p_modes
+                        && t_params.get().len() == arity
+                    {
+                        matched = true;
+                        for (slot, &arg) in per_arg.iter_mut().zip(t_params.get()) {
+                            slot.push(arg);
+                        }
+                        ret_tys.push(t_ret);
+                    } else if super::assoc::open_assoc_to_watch(&self.table, ty).is_some() {
+                        return place;
+                    }
+                }
+                if !matched {
+                    return place;
+                }
+                let mapped: Vec<Type> = p_params
+                    .get()
+                    .iter()
+                    .zip(&per_arg)
+                    .map(|(&p, arg_tys)| self.normalize_place_against_all_memo(p, arg_tys, memo))
+                    .collect();
+                let ret = self.normalize_place_against_all_memo(p_ret, &ret_tys, memo);
+                Type::intern(TypeKind::Function(TypeArgs::intern(&mapped), ret, p_modes))
+            }
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -6499,6 +6817,10 @@ impl Checker<'_> {
         self.mask_place_for_open_assoc_memo(place, tys, &mut FxHashMap::default())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive TypeKind match keeps memoized masking together"
+    )]
     fn mask_place_for_open_assoc_memo(
         &self,
         place: Type,
@@ -6590,6 +6912,35 @@ impl Checker<'_> {
                     .collect();
                 intern_nominal(p_head, TypeArgs::intern(&mapped))
             }
+            TypeKind::Function(p_params, p_ret, p_modes) => {
+                let arity = p_params.get().len();
+                let mut per_arg: Vec<Vec<Type>> = vec![Vec::new(); arity];
+                let mut ret_tys = Vec::new();
+                let mut matched = false;
+                for &ty in &key.1 {
+                    if let TypeKind::Function(t_params, t_ret, t_modes) = ty.kind()
+                        && t_modes == p_modes
+                        && t_params.get().len() == arity
+                    {
+                        matched = true;
+                        for (slot, &arg) in per_arg.iter_mut().zip(t_params.get()) {
+                            slot.push(arg);
+                        }
+                        ret_tys.push(t_ret);
+                    }
+                }
+                if !matched {
+                    return place;
+                }
+                let mapped: Vec<Type> = p_params
+                    .get()
+                    .iter()
+                    .zip(&per_arg)
+                    .map(|(&p, arg_tys)| self.mask_place_for_open_assoc_memo(p, arg_tys, memo))
+                    .collect();
+                let ret = self.mask_place_for_open_assoc_memo(p_ret, &ret_tys, memo);
+                Type::intern(TypeKind::Function(TypeArgs::intern(&mapped), ret, p_modes))
+            }
             TypeKind::Int(_)
             | TypeKind::Float(_)
             | TypeKind::Bool
@@ -6675,6 +7026,20 @@ impl Checker<'_> {
                         && p_args.get().len() == t_args.get().len()
                     {
                         intern_nominal(p_head, pair_args(p_args, t_args, memo))
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::Function(p_params, p_ret, p_modes) => {
+                    if let TypeKind::Function(t_params, t_ret, t_modes) = ty.kind()
+                        && p_modes == t_modes
+                        && p_params.get().len() == t_params.get().len()
+                    {
+                        Type::intern(TypeKind::Function(
+                            pair_args(p_params, t_params, memo),
+                            self.normalize_place_pair(p_ret, t_ret, memo),
+                            p_modes,
+                        ))
                     } else {
                         place
                     }

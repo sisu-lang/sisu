@@ -1926,6 +1926,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             TypeKind::Infer(_) => {
                 unreachable!("the checker's write_back should leave no inference variable")
             }
+            TypeKind::Function(..) => {
+                panic!("function values are gated until Task 3 wires lowering and codegen")
+            }
             TypeKind::Unit
             | TypeKind::Never
             | TypeKind::Struct(..)

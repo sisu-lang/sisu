@@ -717,8 +717,9 @@ fn run_check(reporter: &mut Report, input: &Source, timings: &mut Timings) -> Ex
     let Some((name, text)) = read_source(reporter, input) else {
         return ExitCode::FAILURE;
     };
-    let (program, diagnostics) =
+    let (mut program, mut diagnostics) =
         front_end::checked_timed(front_end::PRELUDE_SOURCE, &text, timings);
+    gate_function_types(&mut program, &mut diagnostics);
     reporter.diagnostics(&name, &text, &diagnostics);
     let checked = program.is_some();
     release(program);
@@ -751,7 +752,8 @@ pub(crate) fn check_bytes<W: Write>(
 ) -> Checked {
     let (source, diagnostics, program) = match front_end::decode(bytes) {
         Ok(source) => {
-            let (program, diagnostics) = front_end::front_end(&source);
+            let (mut program, mut diagnostics) = front_end::front_end(&source);
+            gate_function_types(&mut program, &mut diagnostics);
             (source, diagnostics, program)
         }
         Err(e) => {
@@ -2055,10 +2057,27 @@ fn front_end(
     source: &str,
     timings: &mut Timings,
 ) -> Option<Program> {
-    let (program, diagnostics) =
+    let (mut program, mut diagnostics) =
         front_end::front_end_timed(front_end::PRELUDE_SOURCE, source, timings);
+    gate_function_types(&mut program, &mut diagnostics);
     reporter.diagnostics(path, source, &diagnostics);
     program
+}
+
+/// Stage 1 gate: rejects clean programs containing `TypeKind::Function` until Task 3 wires
+/// lowering and codegen.
+fn gate_function_types(program: &mut Option<Program>, diagnostics: &mut Vec<Diagnostic>) {
+    let Some(span) = program.as_ref().and_then(Program::first_function_type) else {
+        return;
+    };
+    *program = None;
+    diagnostics.push(
+        diagnostic::DiagnosticKind::ReservedWord {
+            word: "->",
+            at: span,
+        }
+        .into(),
+    );
 }
 
 /// Compiles `program` into the executable `output`, linked with `runtime`, going through a
@@ -2495,5 +2514,31 @@ mod tests {
                 "expected {want} for {covered}/{required}, got:\n{rendered}"
             );
         }
+    }
+
+    #[test]
+    fn gate_function_types_should_reject_only_clean_programs() {
+        // GIVEN a clean program containing a function type and a broken program containing one
+        let clean = "struct Node { next: () -> Node }\nfn main() {}\n";
+        let broken = "struct Node { next: () -> Missing }\nfn main() {}\n";
+        // WHEN the front end runs and the staging gate applies
+        let (mut clean_prog, mut clean_diags) = on_compiler_stack(|| front_end::front_end(clean));
+        gate_function_types(&mut clean_prog, &mut clean_diags);
+        let (mut broken_prog, mut broken_diags) =
+            on_compiler_stack(|| front_end::front_end(broken));
+        gate_function_types(&mut broken_prog, &mut broken_diags);
+        // THEN the clean program fails with E0083 and the broken one keeps only its check error
+        assert!(clean_prog.is_none());
+        let clean_errors: Vec<_> = clean_diags
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(clean_errors, [Code::ReservedWord], "{clean_diags:?}");
+        assert!(broken_prog.is_none());
+        assert!(
+            broken_diags.iter().all(|d| d.code() != Code::ReservedWord),
+            "{broken_diags:?}"
+        );
     }
 }

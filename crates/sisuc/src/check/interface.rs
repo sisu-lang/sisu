@@ -801,6 +801,7 @@ impl Checker<'_> {
             ast::TypeKind::Member { .. } => self.not_an_interface(ty, NotInterface::Assoc),
             ast::TypeKind::Array(_) => self.not_an_interface(ty, NotInterface::Array),
             ast::TypeKind::Any(_) => self.not_an_interface(ty, NotInterface::Any),
+            ast::TypeKind::Function { .. } => self.not_an_interface(ty, NotInterface::Function),
             ast::TypeKind::Name(_) | ast::TypeKind::SelfType => {
                 unreachable!("a name that is no member should not be reported as one")
             }
@@ -1669,6 +1670,12 @@ impl Checker<'_> {
             ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => {
                 Self::names_self_member(element)
             }
+            ast::TypeKind::Function { params, ret } => {
+                params
+                    .iter()
+                    .any(|param| Self::names_self_member(&param.ty))
+                    || Self::names_self_member(ret)
+            }
             ast::TypeKind::Name(_) | ast::TypeKind::SelfType => false,
         }
     }
@@ -1680,6 +1687,12 @@ impl Checker<'_> {
             ast::TypeKind::Applied(applied) => applied.args.iter().any(Self::names_self_member),
             ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => {
                 Self::names_self_member(element)
+            }
+            ast::TypeKind::Function { params, ret } => {
+                params
+                    .iter()
+                    .any(|param| Self::names_self_member(&param.ty))
+                    || Self::names_self_member(ret)
             }
             ast::TypeKind::Name(_) => false,
         }

@@ -616,7 +616,8 @@ impl Graph {
             | TypeKind::Unit
             | TypeKind::Never
             | TypeKind::Infer(_)
-            | TypeKind::Param(..) => (None, &[][..], 1),
+            | TypeKind::Param(..)
+            | TypeKind::Function(..) => (None, &[][..], 1),
         };
         (inner.into_iter().chain(args.iter().copied()))
             .filter(|part| part.has_param())

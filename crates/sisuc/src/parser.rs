@@ -12,9 +12,10 @@ use rustc_hash::FxHashMap;
 use crate::ast::{
     AliasDecl, Align, Applied, Arg, Arm, AssocChoice, AssocType, AttrArg, AttrValue, Attribute,
     BinaryOp, Block, Bound, Broken, BrokenKind, CompareOp, Const, Enum, Expr, ExprKind, Extend,
-    FieldDecl, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal, Member, MutSelf,
-    Param, ParamMode, Part, Pattern, PatternKind, PayloadField, Program, Range as RangeExpr,
-    Requirement, Stmt, StmtKind, Struct, TypeExpr, TypeKind, TypeParam, UnaryOp, Variant,
+    FieldDecl, FnParamType, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal,
+    Member, MutSelf, Param, ParamMode, Part, Pattern, PatternKind, PayloadField, Program,
+    Range as RangeExpr, Requirement, Stmt, StmtKind, Struct, TypeExpr, TypeKind, TypeParam,
+    UnaryOp, Variant,
 };
 use crate::diagnostic::{
     self, AnyFormKind, AttributeArgumentKind, AttributeFormKind, BuiltIn, ClashForm, ColonBound,
@@ -24,6 +25,12 @@ use crate::diagnostic::{
 use crate::lexer::{Lexed, Token, TokenKind};
 use crate::source::{Source, Span, removal_end};
 use crate::symbol::Symbol;
+
+/// What a `(...)` in type position turned out to be.
+enum ParenType {
+    Function(TypeExpr),
+    Grouped(TypeExpr, Span),
+}
 
 /// What the parser makes of a lexed source.
 #[derive(Debug)]
@@ -1564,17 +1571,20 @@ impl<'a> Parser<'a> {
             let close = self.expect(&TokenKind::RBracket)?;
             (TypeKind::Array(Box::new(element)), start.to(close.span))
         } else if self.eat(&TokenKind::LParen).is_some() {
-            // `( type )` is the type, so `(any Observer)?` is an optional interface value.
-            let inner = self.parse_type()?;
-            let close = self.expect(&TokenKind::RParen)?;
-            optional = inner.optional;
-            grouped = true;
-            if matches!(inner.kind, TypeKind::Name(_) | TypeKind::Applied(_)) {
-                // The checker finds a name at the start of its span: `(Shape)` keeps `Shape`'s.
-                inner_bare = Some(inner.bare);
-                (inner.kind, inner.span)
-            } else {
-                (inner.kind, start.to(close.span))
+            match self.parse_paren_type(start)? {
+                ParenType::Function(fn_ty) => return Ok(fn_ty),
+                ParenType::Grouped(inner, close) => {
+                    optional = inner.optional;
+                    grouped = true;
+                    if matches!(inner.kind, TypeKind::Name(_) | TypeKind::Applied(_)) {
+                        // The checker finds a name at the start of its span: `(Shape)` keeps
+                        // `Shape`'s.
+                        inner_bare = Some(inner.bare);
+                        (inner.kind, inner.span)
+                    } else {
+                        (inner.kind, start.to(close))
+                    }
+                }
             }
         } else if let Some(token) = self.eat(&TokenKind::SelfType) {
             (TypeKind::SelfType, token.span)
@@ -1629,6 +1639,79 @@ impl<'a> Parser<'a> {
             span,
             bare,
         })
+    }
+
+    /// Parses the rest of a `(...)` type after its opening `(` at `start`.
+    fn parse_paren_type(&mut self, start: Span) -> Result<ParenType, Diagnostic> {
+        let base = self.depth;
+        let mut reach = base;
+        let mut params = Vec::new();
+        if self.eat(&TokenKind::RParen).is_some() {
+            self.expect(&TokenKind::Arrow)?;
+            let ret = self.child(base, &mut reach, Self::parse_type)?;
+            self.depth = reach;
+            let span = start.to(ret.span);
+            return Ok(ParenType::Function(TypeExpr {
+                kind: TypeKind::Function {
+                    params,
+                    ret: Box::new(ret),
+                },
+                optional: 0,
+                span,
+                bare: span,
+            }));
+        }
+        let first_mode = self.eat_fn_param_mode();
+        let first_ty = self.child(base, &mut reach, Self::parse_type)?;
+        let must_be_fn = first_mode != ParamMode::Plain || self.at(&TokenKind::Comma);
+        if must_be_fn {
+            params.push(FnParamType {
+                mode: first_mode,
+                ty: first_ty,
+            });
+            while self.eat(&TokenKind::Comma).is_some() {
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
+                let mode = self.eat_fn_param_mode();
+                let ty = self.child(base, &mut reach, Self::parse_type)?;
+                params.push(FnParamType { mode, ty });
+            }
+            self.expect(&TokenKind::RParen)?;
+            self.expect(&TokenKind::Arrow)?;
+        } else {
+            let close = self.expect(&TokenKind::RParen)?;
+            if self.eat(&TokenKind::Arrow).is_none() {
+                self.depth = reach;
+                return Ok(ParenType::Grouped(first_ty, close.span));
+            }
+            params.push(FnParamType {
+                mode: ParamMode::Plain,
+                ty: first_ty,
+            });
+        }
+        let ret = self.child(base, &mut reach, Self::parse_type)?;
+        self.depth = reach;
+        let span = start.to(ret.span);
+        Ok(ParenType::Function(TypeExpr {
+            kind: TypeKind::Function {
+                params,
+                ret: Box::new(ret),
+            },
+            optional: 0,
+            span,
+            bare: span,
+        }))
+    }
+
+    fn eat_fn_param_mode(&mut self) -> ParamMode {
+        if self.eat(&TokenKind::Mut).is_some() {
+            ParamMode::Mut
+        } else if self.eat(&TokenKind::Move).is_some() {
+            ParamMode::Move
+        } else {
+            ParamMode::Plain
+        }
     }
 
     /// A name, and its type arguments if `<` follows.

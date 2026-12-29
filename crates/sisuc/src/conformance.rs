@@ -458,7 +458,8 @@ fn type_shape(ty: Type) -> TypeShape {
         | TypeKind::Infer(_)
         | TypeKind::Param(..)
         | TypeKind::Assoc(..)
-        | TypeKind::Any(..) => TypeShape::Leaf,
+        | TypeKind::Any(..)
+        | TypeKind::Function(..) => TypeShape::Leaf,
     }
 }
 
@@ -1408,6 +1409,14 @@ fn matches_budgeted(
         (TypeKind::Any(a, p), TypeKind::Any(b, t)) if a == b => {
             matches_all_budgeted(p, t, slots, budget)
         }
+        (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm))
+            if am == bm && ap.get().len() == bp.get().len() =>
+        {
+            if matches_all_budgeted(ap, bp, slots, budget)?.is_none() {
+                return Ok(None);
+            }
+            matches_budgeted(ar, br, slots, budget)
+        }
         (
             TypeKind::Int(_)
             | TypeKind::Float(_)
@@ -1419,6 +1428,7 @@ fn matches_budgeted(
             | TypeKind::Infer(_)
             | TypeKind::Array(_)
             | TypeKind::Optional(_)
+            | TypeKind::Function(..)
             | TypeKind::Enum(..)
             | TypeKind::Struct(..)
             | TypeKind::Assoc(..)
@@ -1612,6 +1622,11 @@ impl Unifier {
                     Type::intern(TypeKind::Enum(id, self.resolve_all(args)?))
                 }
                 TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.resolve_all(args)?)),
+                TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+                    self.resolve_all(params)?,
+                    self.resolve(ret)?,
+                    modes,
+                )),
                 // An associated type is opaque here, as it is to `unify`.
                 TypeKind::Int(_)
                 | TypeKind::Float(_)
@@ -1673,6 +1688,11 @@ impl Unifier {
                 };
                 self.join(left, right) || self.unify_all(l, r)
             }
+            (TypeKind::Function(lp, lr, lm), TypeKind::Function(rp, rr, rm)) => {
+                lm == rm
+                    && lp.get().len() == rp.get().len()
+                    && (self.join(left, right) || (self.unify_all(lp, rp) && self.unify(lr, rr)))
+            }
             (
                 TypeKind::Int(_)
                 | TypeKind::Float(_)
@@ -1687,7 +1707,8 @@ impl Unifier {
                 | TypeKind::Enum(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Assoc(..)
-                | TypeKind::Any(..),
+                | TypeKind::Any(..)
+                | TypeKind::Function(..),
                 _,
             ) => false,
         })

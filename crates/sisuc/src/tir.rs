@@ -1258,7 +1258,8 @@ impl Type {
             | TypeKind::Unit
             | TypeKind::Never
             | TypeKind::Param(..)
-            | TypeKind::Assoc(..) => false,
+            | TypeKind::Assoc(..)
+            | TypeKind::Function(..) => false,
         }
     }
 
@@ -2527,7 +2528,25 @@ impl fmt::Display for Type {
             TypeKind::Enum(id, _) => return write!(f, "enum#{}", id.0),
             TypeKind::Any(id, _) => return write!(f, "any#{}", id.0),
             TypeKind::Array(element) => return write!(f, "[{element}]"),
+            TypeKind::Optional(payload) if matches!(payload.kind(), TypeKind::Function(..)) => {
+                return write!(f, "({payload})?");
+            }
             TypeKind::Optional(payload) => return write!(f, "{payload}?"),
+            TypeKind::Function(params, ret, modes) => {
+                f.write_str("(")?;
+                for (i, (param, &mode)) in params.get().iter().zip(modes.get()).enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    match mode {
+                        crate::ast::ParamMode::Plain => {}
+                        crate::ast::ParamMode::Mut => f.write_str("mut ")?,
+                        crate::ast::ParamMode::Move => f.write_str("move ")?,
+                    }
+                    write!(f, "{param}")?;
+                }
+                return write!(f, ") -> {ret}");
+            }
         })
     }
 }
@@ -3123,6 +3142,44 @@ impl Printer<'_> {
 }
 
 impl Program {
+    /// The span of the first `TypeKind::Function` in this program, used by the staging gate.
+    pub(crate) fn first_function_type(&self) -> Option<Span> {
+        for s in &self.structs {
+            for field in &s.fields {
+                if field.ty.holds_function() {
+                    return Some(s.span);
+                }
+            }
+        }
+        for e in &self.enums {
+            for variant in &e.variants {
+                for field in &variant.fields {
+                    if field.ty.holds_function() {
+                        return Some(e.span);
+                    }
+                }
+            }
+        }
+        for f in &self.functions {
+            if f.ret.holds_function() || f.locals.iter().any(|l| l.ty.holds_function()) {
+                return Some(f.span);
+            }
+            let mut found = None;
+            f.body.visit_nodes(&mut |node| {
+                if found.is_none()
+                    && let Node::Expr(e) = node
+                    && e.ty.holds_function()
+                {
+                    found = Some(e.span);
+                }
+            });
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
     /// A type as `--emit tir` prints it: a class or an enum by its name.
     pub(crate) fn type_name(&self, ty: Type) -> String {
         let mut name = String::new();

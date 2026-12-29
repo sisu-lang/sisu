@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt;
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use crate::ast::ParamMode;
 use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::tir::{EnumId, InterfaceId, StructId};
@@ -60,6 +61,8 @@ pub(crate) enum TypeKind {
     /// `any I`: a value of any type that conforms to the interface `I`, with the arguments of a
     /// generic interface (`TypeArgs::NONE` when it takes none, and without `Self`).
     Any(InterfaceId, TypeArgs),
+    /// A function value: parameter types, return type, and parameter modes.
+    Function(TypeArgs, Type, ModeList),
     /// An inference variable of the table of the function being checked (`check::infer`). It never
     /// leaves the checker: `write_back` puts its type in its place.
     Infer(InferId),
@@ -196,6 +199,7 @@ impl TypeKind {
                     args.names().deeper()
                 }
             },
+            TypeKind::Function(params, ret, _) => params.names().or(ret.names()).deeper(),
             TypeKind::Struct(_, args) | TypeKind::Enum(_, args) if args == TypeArgs::NONE => {
                 Names::default()
             }
@@ -328,6 +332,60 @@ impl TypeArgs {
 
 /// As the slice, so a failing test names the types, not a table index.
 impl fmt::Debug for TypeArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.get(), f)
+    }
+}
+
+/// A list of parameter modes, interned: two lists are equal exactly when their elements are.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ModeList(u32);
+
+#[derive(Default)]
+struct ModesInterner {
+    ids: FxHashMap<&'static [ParamMode], ModeList>,
+    lists: Vec<&'static [ParamMode]>,
+}
+
+/// Every mode list interned in this process, with the empty list at index 0.
+static MODES: LazyLock<Mutex<ModesInterner>> = LazyLock::new(|| {
+    Mutex::new(ModesInterner {
+        ids: FxHashMap::from_iter([(&[][..], ModeList(0))]),
+        lists: vec![&[]],
+    })
+});
+
+fn modes() -> MutexGuard<'static, ModesInterner> {
+    MODES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ModeList {
+    pub(crate) const NONE: ModeList = ModeList(0);
+
+    pub(crate) fn intern(list: &[ParamMode]) -> ModeList {
+        if list.is_empty() {
+            return Self::NONE;
+        }
+        let mut modes = modes();
+        if let Some(&interned) = modes.ids.get(list) {
+            return interned;
+        }
+        let interned = ModeList(
+            u32::try_from(modes.lists.len())
+                .expect("a process should intern fewer than 2^32 mode lists"),
+        );
+        let list: &'static [ParamMode] = Box::leak(list.into());
+        modes.lists.push(list);
+        modes.ids.insert(list, interned);
+        interned
+    }
+
+    pub(crate) fn get(self) -> &'static [ParamMode] {
+        modes().lists[self.0 as usize]
+    }
+}
+
+impl fmt::Debug for ModeList {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self.get(), f)
     }
@@ -501,6 +559,7 @@ enum Step<'a> {
     Type(Type),
     Close(&'static str),
     Rest(&'a [Type]),
+    FnRest(&'a [Type], &'a [ParamMode]),
     Assoc(InterfaceId, u32),
 }
 
@@ -609,8 +668,10 @@ fn write_steps<'n>(
                 out.push_str(text);
                 continue;
             }
-            Step::Rest([]) => continue,
-            Step::Type(_) | Step::Rest(_) if out.len() + owed >= NAME_LIMIT => {
+            Step::Rest([]) | Step::FnRest([], _) => continue,
+            Step::Type(_) | Step::Rest(_) | Step::FnRest(_, _)
+                if out.len() + owed >= NAME_LIMIT =>
+            {
                 // The cut elides only what has not begun: a type or the rest of a list. A type
                 // that has begun gets its end, each closer and each associated type name, so a
                 // name that ends in `.Item` or `]` still names what it began to name.
@@ -624,7 +685,7 @@ fn write_steps<'n>(
                             out.push('.');
                             out.push_str(head(Head::Assoc(*interface, *k)));
                         }
-                        Step::Type(_) | Step::Rest(_) => {}
+                        Step::Type(_) | Step::Rest(_) | Step::FnRest(_, _) => {}
                     }
                 }
                 return true;
@@ -637,6 +698,17 @@ fn write_steps<'n>(
             Step::Rest([ty, rest @ ..]) => {
                 out.push_str(", ");
                 steps.extend([Step::Rest(rest), Step::Type(*ty)]);
+                continue;
+            }
+            Step::FnRest([ty, rest @ ..], [mode, rest_modes @ ..]) => {
+                out.push_str(", ");
+                push_mode(out, *mode);
+                steps.extend([Step::FnRest(rest, rest_modes), Step::Type(*ty)]);
+                continue;
+            }
+            Step::FnRest([ty, rest @ ..], []) => {
+                out.push_str(", ");
+                steps.extend([Step::FnRest(rest, &[]), Step::Type(*ty)]);
                 continue;
             }
             Step::Type(ty) => ty,
@@ -673,14 +745,42 @@ fn write_steps<'n>(
                 continue;
             }
             TypeKind::Optional(payload) => {
-                // `any I?` is not a type: the interface value is grouped.
-                if matches!(payload.kind(), TypeKind::Any(..)) {
+                // `any I?` and `() -> unit?` do not mean optional interface or function values.
+                if matches!(payload.kind(), TypeKind::Any(..) | TypeKind::Function(..)) {
                     out.push('(');
                     owed += 2;
                     steps.extend([Step::Close(")?"), Step::Type(payload)]);
                 } else {
                     owed += 1;
                     steps.extend([Step::Close("?"), Step::Type(payload)]);
+                }
+                continue;
+            }
+            TypeKind::Function(params, ret, modes) => {
+                let param_slice = params.get();
+                let mode_slice = modes.get();
+                if let Some((&first, rest)) = param_slice.split_first() {
+                    out.push('(');
+                    if let Some((&first_mode, rest_modes)) = mode_slice.split_first() {
+                        push_mode(out, first_mode);
+                        steps.extend([
+                            Step::Type(ret),
+                            Step::Close(") -> "),
+                            Step::FnRest(rest, rest_modes),
+                            Step::Type(first),
+                        ]);
+                    } else {
+                        steps.extend([
+                            Step::Type(ret),
+                            Step::Close(") -> "),
+                            Step::FnRest(rest, &[]),
+                            Step::Type(first),
+                        ]);
+                    }
+                    owed += ") -> ".len();
+                } else {
+                    out.push_str("() -> ");
+                    steps.push(Step::Type(ret));
                 }
                 continue;
             }
@@ -706,6 +806,15 @@ fn write_steps<'n>(
         "all owed closers should be popped before returning"
     );
     cut
+}
+
+/// Writes the prefix for a parameter mode in a function type.
+fn push_mode(out: &mut String, mode: ParamMode) {
+    match mode {
+        ParamMode::Plain => {}
+        ParamMode::Mut => out.push_str("mut "),
+        ParamMode::Move => out.push_str("move "),
+    }
 }
 
 /// Writes `<` for a nonempty `args` to `out`, and pushes `<a, b>` onto `steps` with `a` on top.
@@ -961,7 +1070,7 @@ impl Type {
             return Vec::new();
         }
         let (mut found, mut seen, mut stack) = (Vec::new(), FxHashSet::default(), Vec::new());
-        self.walk_parts(true, &mut seen, &mut stack, |kind| {
+        self.walk_parts(WalkMode::AnyOnly, &mut seen, &mut stack, |kind| {
             if let TypeKind::Any(interface, _) = kind
                 && !found.contains(&interface)
             {
@@ -980,7 +1089,7 @@ impl Type {
         stack: &mut Vec<Type>,
         mut f: impl FnMut(Head),
     ) {
-        self.walk_parts(false, seen, stack, |kind| {
+        self.walk_parts(WalkMode::ValueHolders, seen, stack, |kind| {
             if let TypeKind::Struct(id, _) = kind {
                 f(Head::Struct(id));
             } else if let TypeKind::Enum(id, _) = kind {
@@ -989,15 +1098,18 @@ impl Type {
         });
     }
 
-    /// Shared iterative descent over `self`: when `any_only` is true, skips subtrees without
-    /// `any` and enters associated types; otherwise skips `any` and associated types.
+    /// Shared iterative descent over `self`: `AnyOnly` skips subtrees without `any` and enters
+    /// associated types and function types; `ValueHolders` skips `any`, associated types, and
+    /// function types; `All` visits every child kind.
     fn walk_parts(
         self,
-        any_only: bool,
+        mode: WalkMode,
         seen: &mut FxHashSet<Type>,
         stack: &mut Vec<Type>,
         mut visit: impl FnMut(TypeKind),
     ) {
+        let enter_non_value = matches!(mode, WalkMode::AnyOnly | WalkMode::All);
+        let any_only = mode == WalkMode::AnyOnly;
         seen.clear();
         stack.clear();
         stack.push(self);
@@ -1013,7 +1125,7 @@ impl Type {
             match kind {
                 TypeKind::Array(inner) => stack.push(inner),
                 TypeKind::Optional(_) => stack.push(without_optionals),
-                TypeKind::Assoc(base, _, args, _) if any_only => {
+                TypeKind::Assoc(base, _, args, _) if enter_non_value => {
                     stack.push(base);
                     stack.extend(args.get());
                 }
@@ -1021,11 +1133,17 @@ impl Type {
                     visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Any(_, args) if any_only => {
+                TypeKind::Any(_, args) if enter_non_value => {
                     visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Assoc(..)
+                TypeKind::Function(params, ret, _) if enter_non_value => {
+                    visit(kind);
+                    stack.push(ret);
+                    stack.extend(params.get());
+                }
+                TypeKind::Function(..)
+                | TypeKind::Assoc(..)
                 | TypeKind::Any(..)
                 | TypeKind::Int(_)
                 | TypeKind::Float(_)
@@ -1048,13 +1166,18 @@ impl Type {
         enum_move_only: impl Fn(EnumId) -> bool,
     ) -> bool {
         let mut found = false;
-        self.walk_parts(false, &mut FxHashSet::default(), &mut Vec::new(), |kind| {
-            if let TypeKind::Struct(id, _) = kind {
-                found |= struct_move_only(id);
-            } else if let TypeKind::Enum(id, _) = kind {
-                found |= enum_move_only(id);
-            }
-        });
+        self.walk_parts(
+            WalkMode::ValueHolders,
+            &mut FxHashSet::default(),
+            &mut Vec::new(),
+            |kind| {
+                if let TypeKind::Struct(id, _) = kind {
+                    found |= struct_move_only(id);
+                } else if let TypeKind::Enum(id, _) = kind {
+                    found |= enum_move_only(id);
+                }
+            },
+        );
         found
     }
 
@@ -1202,6 +1325,11 @@ impl Type {
             }
             TypeKind::Enum(id, list) => Type::intern(TypeKind::Enum(id, list.subst_in(args, memo))),
             TypeKind::Any(id, list) => Type::intern(TypeKind::Any(id, list.subst_in(args, memo))),
+            TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+                params.subst_in(args, memo),
+                ret.subst_in(args, memo),
+                modes,
+            )),
             TypeKind::Assoc(base, interface, list, k) => Type::intern(TypeKind::Assoc(
                 base.subst_in(args, memo),
                 interface,
@@ -1234,6 +1362,41 @@ impl Type {
     pub(crate) fn optional(payload: Type) -> Type {
         Type::intern(TypeKind::Optional(payload))
     }
+
+    /// `(params) -> ret` with the parameter modes in `modes`.
+    pub(crate) fn function(params: &[Type], ret: Type, modes: &[ParamMode]) -> Type {
+        debug_assert_eq!(
+            params.len(),
+            modes.len(),
+            "function parameter types and modes should have the same length"
+        );
+        Type::intern(TypeKind::Function(
+            TypeArgs::intern(params),
+            ret,
+            ModeList::intern(modes),
+        ))
+    }
+
+    /// Whether `self` is a function type or contains one anywhere inside it.
+    pub(crate) fn holds_function(self) -> bool {
+        let mut found = false;
+        self.walk_parts(
+            WalkMode::All,
+            &mut FxHashSet::default(),
+            &mut Vec::new(),
+            |kind| {
+                found |= matches!(kind, TypeKind::Function(..));
+            },
+        );
+        found
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WalkMode {
+    ValueHolders,
+    AnyOnly,
+    All,
 }
 
 /// As the kind, so a failing test names the type, not a table index.
@@ -2150,5 +2313,88 @@ mod tests {
             Some(expected_pair)
         );
         assert_eq!((rem, substituted()), (0, 3));
+    }
+
+    #[test]
+    fn function_types_should_intern_modes_format_and_hold_no_value_inline() {
+        // GIVEN plain, `mut`, and `move` variants of `([i64]) -> unit`
+        let arr_i64 = Type::array(Type::I64);
+        let plain = Type::function(&[arr_i64], Type::UNIT, &[ParamMode::Plain]);
+        let mut_fn = Type::function(&[arr_i64], Type::UNIT, &[ParamMode::Mut]);
+        let move_fn = Type::function(&[arr_i64], Type::UNIT, &[ParamMode::Move]);
+        // WHEN compared and formatted
+        // THEN each mode combination interns to a distinct handle and prints consistently
+        assert_eq!(
+            plain,
+            Type::function(&[arr_i64], Type::UNIT, &[ParamMode::Plain])
+        );
+        assert_ne!(plain, mut_fn);
+        assert_ne!(plain, move_fn);
+        assert_ne!(mut_fn, move_fn);
+        let show = |ty: Type| {
+            let mut out = String::new();
+            let cut = write_type(&mut out, ty, |_| "File");
+            assert!(!cut, "{out}");
+            out
+        };
+        let file = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
+        let mixed = Type::function(
+            &[arr_i64, file],
+            Type::UNIT,
+            &[ParamMode::Mut, ParamMode::Move],
+        );
+        assert_eq!(show(plain), "([i64]) -> unit");
+        assert_eq!(show(mut_fn), "(mut [i64]) -> unit");
+        assert_eq!(show(move_fn), "(move [i64]) -> unit");
+        assert_eq!(show(mixed), "(mut [i64], move File) -> unit");
+        let unit_fn = Type::function(&[], Type::UNIT, &[]);
+        assert_eq!(show(unit_fn), "() -> unit");
+        assert_eq!(show(Type::optional(unit_fn)), "(() -> unit)?");
+        assert_eq!(
+            show(Type::function(&[], Type::optional(Type::UNIT), &[])),
+            "() -> unit?"
+        );
+        assert!(plain.holds_function());
+        assert!(Type::optional(plain).holds_function());
+        assert!(!Type::I64.holds_function());
+        assert!(!mixed.is_move_only(|_| true, |_| true));
+        let any_i = Type::intern(TypeKind::Any(InterfaceId(3), TypeArgs::NONE));
+        assert_eq!(
+            Type::function(&[any_i], Type::UNIT, &[ParamMode::Plain]).anys(),
+            [InterfaceId(3)]
+        );
+        // `subst` preserves parameter modes.
+        let t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let poly = Type::function(&[t], t, &[ParamMode::Mut]);
+        assert_eq!(
+            poly.subst(&[Type::I64]),
+            Type::function(&[Type::I64], Type::I64, &[ParamMode::Mut])
+        );
+    }
+
+    #[test]
+    fn function_types_should_implement_display_without_eq_or_ord() {
+        // GIVEN a function type and language interfaces
+        let lang = crate::tir::LangInterfaces {
+            display: InterfaceId(0),
+            eq: InterfaceId(1),
+            ord: InterfaceId(2),
+            no_copy: InterfaceId(3),
+        };
+        let fn_ty = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
+        // WHEN checking generated conformances
+        // THEN Display holds while Eq and Ord fail
+        assert_eq!(
+            crate::conformance::generated(lang, fn_ty, lang.display),
+            crate::conformance::Generated::Holds
+        );
+        assert_eq!(
+            crate::conformance::generated(lang, fn_ty, lang.eq),
+            crate::conformance::Generated::Fails
+        );
+        assert_eq!(
+            crate::conformance::generated(lang, fn_ty, lang.ord),
+            crate::conformance::Generated::Fails
+        );
     }
 }

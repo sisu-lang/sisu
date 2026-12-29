@@ -130,6 +130,12 @@ fn mark_params(ty: Type, named: &mut [bool], seen: &mut WalkMemo<Type, ()>) {
                 mark_params(arg, named, seen);
             }
         }
+        TypeKind::Function(params, ret, _) => {
+            for &param in params.get() {
+                mark_params(param, named, seen);
+            }
+            mark_params(ret, named, seen);
+        }
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -618,6 +624,11 @@ fn holds_param(ty: Type, param: Type, seen: &mut WalkMemo<Type, ()>) -> bool {
         TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
             (args.get().iter()).any(|&arg| arg == param || holds_param(arg, param, seen))
         }
+        TypeKind::Function(params, ret, _) => {
+            (params.get().iter()).any(|&arg| arg == param || holds_param(arg, param, seen))
+                || ret == param
+                || holds_param(ret, param, seen)
+        }
         TypeKind::Int(_)
         | TypeKind::Float(_)
         | TypeKind::Bool
@@ -979,6 +990,11 @@ impl Bindings {
             (TypeKind::Struct(a, p), TypeKind::Struct(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Enum(a, p), TypeKind::Enum(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Any(a, p), TypeKind::Any(b, v)) if a == b => self.bind_all(p, v),
+            (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm))
+                if am == bm && ap.get().len() == bp.get().len() =>
+            {
+                self.bind_all(ap, bp) && self.bind(ar, br)
+            }
             // An associated type binds nothing: the type it stands for is known once its base is
             // bound, and the argument is then checked against it (see `Checker::known`).
             (TypeKind::Assoc(..), _) => true,
@@ -995,7 +1011,8 @@ impl Bindings {
                 | TypeKind::Optional(_)
                 | TypeKind::Enum(..)
                 | TypeKind::Struct(..)
-                | TypeKind::Any(..),
+                | TypeKind::Any(..)
+                | TypeKind::Function(..),
                 _,
             ) => false,
         }

@@ -854,7 +854,8 @@ impl Statement {
     /// list also stays open through arrays, optionals, `Self` and member types.
     fn keep_list_open(&mut self, kind: &TokenKind) -> bool {
         use TokenKind::{
-            Colon, Comma, Dot, Gt, Ident, LBracket, Lt, QuestionQuestion, RBracket, Shr,
+            Arrow, Colon, Comma, Dot, Gt, Ident, LBracket, LParen, Lt, Move, Mut, QuestionQuestion,
+            RBracket, RParen, Shr,
         };
         let opened = self.params;
         self.params = opened
@@ -866,6 +867,11 @@ impl Statement {
                 | Lt
                 | LBracket
                 | RBracket
+                | LParen
+                | RParen
+                | Arrow
+                | Mut
+                | Move
                 | Dot
                 | TokenKind::Question
                 | QuestionQuestion
@@ -1347,7 +1353,11 @@ fn continues_line(
     let code = &rest[gap..];
     // `..` starts a range, not a continuation.
     let dot = code.starts_with('.') && !code.starts_with("..") || code.starts_with("?.");
-    (dot || continues_params(source, code, tokens, brackets)).then_some(gap)
+    let arrow = code.starts_with("->") && brackets.trailing_semicolons == 0 && {
+        let s = brackets.statements.read(source, tokens, tokens.len());
+        s.header == Some(true) || s.annotation.is_some()
+    };
+    (dot || arrow || continues_params(source, code, tokens, brackets)).then_some(gap)
 }
 
 /// The last token that is not a `Newline`, nor, in a block, a `;` that separates statements: the
@@ -5579,7 +5589,7 @@ mod tests {
                 1,
             ),
             ("fn f<T: Convert<(i64)\n    -> unit>>(x: T) {}\n", 1),
-            ("@test\nfn _f<T: Convert<(i64) -> Box<i64>\n>>() {}\n", 2),
+            ("@test\nfn _f<T: Convert<(i64) -> Box<i64>\n>>() {}\n", 1),
             ("type F = (i64)\n    -> unit\n", 1),
             ("type F = (i64)\n    -> (i64)\n    -> i64\n", 1),
             ("fn main() {\n    let f = x =>\n        x + 1\n}\n", 2),

@@ -2121,7 +2121,8 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                 | TypeKind::Char
                 | TypeKind::String
                 | TypeKind::Unit
-                | TypeKind::Never => {}
+                | TypeKind::Never
+                | TypeKind::Function(..) => {}
                 TypeKind::Param(..) | TypeKind::Assoc(..) => {
                     unreachable!("only concrete types reach codegen")
                 }
