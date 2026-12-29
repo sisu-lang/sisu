@@ -8892,3 +8892,238 @@ fn inner_generic_late_join_controls_should_stay_unchanged() {
         &[(Code::UnknownType, (bad_ret_line - 8, 25))],
     );
 }
+
+const MULTI_LATE_AND_OPT_NUM_EXTRA: &str = "\
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { \"a\" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { \"a\" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+";
+
+fn multi_late_program(body: &str) -> String {
+    let extra = format!("{INNER_GENERIC_SETTLE_EXTRA}{MULTI_LATE_AND_OPT_NUM_EXTRA}");
+    coalesce_lhs_pick_program(&extra, body)
+}
+
+#[test]
+fn multi_argument_late_nested_join_should_reject_invalid_arguments() {
+    with_prelude();
+    let body_line = multi_late_program("").lines().count() - 1;
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "two_opt_b string first argument rejects mismatched int in second argument",
+            "let _r: string = [two_opt_b(Some(if c { s.sval() } else { \"x\" }), Some(if c { take_str(s.sval()) } else { 42 })), None][0] ?? \"\"",
+            &[(Code::Mismatch, (body_line, 76))],
+        ),
+        (
+            "two_opt_b i64 first argument rejects mismatched string in second argument",
+            "let _r: i64 = [two_opt_b(Some(if c { s.val() } else { 1 }), Some(if c { take_i64(s.val()) } else { \"hello\" })), None][0] ?? 0",
+            &[(Code::Mismatch, (body_line, 70))],
+        ),
+        (
+            "two_opt_b rejects optional second argument after non-optional first argument",
+            "let _r: i64 = [two_opt_b(Some(if c { s.val() } else { 1 }), Some(if c { s.val() } else { Some(2) })), None][0] ?? 0",
+            &[(Code::Mismatch, (body_line, 94))],
+        ),
+        (
+            "two_opt_a rejects valueless if branch beside typed branch with E0032",
+            "let d = [1].len() == 2\nlet _r: i64 = [two_opt_a(Some(if c { s.val() } else { 1 }), Some(if c { if d { 1 } } else { take_i64(s.val()) })), None][0] ?? 0",
+            &[(Code::Mismatch, (body_line + 1, 70))],
+        ),
+        (
+            "two_opt_a rejects valueless if branch beside unit branch with E0043",
+            "let d = [1].len() == 2\nlet _r: i64 = [two_opt_a(Some(if c { s.val() } else { 1 }), Some(if c { if d { 1 } } else { noop_arg(s.val()) })), None][0] ?? 0",
+            &[(Code::NoValue, (body_line + 1, 70))],
+        ),
+        (
+            "two_arr_b rejects mismatched bool in second array argument",
+            "let _ = [two_arr_b([s.val(), 1], [take_i64(s.val()), true]), [2]][0]",
+            &[(Code::Mismatch, (body_line, 38))],
+        ),
+        (
+            "two_arr_b rejects optional element in second argument after plain first argument",
+            "let _ = [two_arr_b([s.val(), 1], [s.val(), Some(2)])][0]",
+            &[(Code::Mismatch, (body_line, 48))],
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        codes_row(row, &multi_late_program(body), expected);
+    }
+}
+
+#[test]
+fn multi_argument_and_wrapped_late_nested_join_should_settle_cleanly() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "two_opt_b wraps string?? if branches in second argument",
+            "let _r: string?? = [two_opt_b(Some(if c { s.sopt() } else { Some(Some(\"g\" + \"h\")) }), Some(if c { s.sopt() } else { Some(\"e\" + \"f\") })), None][0] ?? None",
+            "(block (wrap (call S.A.sopt s#0))) (block (wrap (wrap (concat \"e\" \"f\"))))",
+        ),
+        (
+            "two_arr_b wraps second array elements to match optional first argument",
+            "let _r: [i64?] = [two_arr_b([s.val(), Some(2)], [s.val(), 1])][0]",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "two_arr_b with optional outer sibling wraps second array elements",
+            "let _r: [i64?] = [two_arr_b([s.val(), Some(2)], [s.val(), 1]), [Some(3)]][0]",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "three_arr_c wraps second and third array elements to match first argument",
+            "let _r: [i64?] = [three_arr_c([s.val(), Some(2)], [s.val(), 1], [s.val(), 3])][0]",
+            "(array (wrap (call S.A.val s#0)) (wrap 1)) (array (wrap (call S.A.val s#0)) (wrap 3))",
+        ),
+        (
+            "id over Some if with plain and Some branch binds double optional",
+            "let _r: i64?? = [id(Some(if c { s.val() } else { Some(2) }))][0]",
+            "(call id<i64??> ",
+        ),
+        (
+            "opt over Some if with plain and Some branch binds single optional parameter",
+            "let _r: i64?? = [opt(Some(if c { s.val() } else { Some(2) }))][0]",
+            "(call opt<i64?> ",
+        ),
+        (
+            "id over Some match with plain and Some arm binds double optional",
+            "let _r: i64?? = [id(Some(match k { 0 => s.val(); _ => Some(2) }))][0]",
+            "(call id<i64??> ",
+        ),
+        (
+            "id over Some dbg of if with plain and Some branch binds double optional",
+            "let _r: i64?? = [id(Some(dbg(if c { s.val() } else { Some(2) })))][0]",
+            "(call id<i64??> ",
+        ),
+        (
+            "id over nested Some Some if binds triple optional",
+            "let _r: i64??? = [id(Some(Some(if c { s.val() } else { Some(2) })))][0]",
+            "(call id<i64???> ",
+        ),
+        (
+            "two_opt_a with deeper Some if first argument wraps second argument",
+            "let _r: i64?? = [two_opt_a(Some(if c { take_i64(s.val()) } else { Some(2) }), Some(if c { take_i64(s.val()) } else { 3 }))][0]",
+            "(call two_opt_a<i64?> ",
+        ),
+        (
+            "pair_late keeps closed first parameter while opening second parameter",
+            "let _r: Pair<i64??, i64??> = [pair_late(Some(if c { take_i64(s.val()) } else { Some(2) }), Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_i64(s.val()) } else { 3 })), Pair(x: Some(Some(4)), y: Some(Some(5)))][0]",
+            "(call pair_late<i64?, i64?> ",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, expected)| (row, multi_late_program(body), expected))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn optional_number_target_should_keep_required_expectation_in_joins() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "first with optional i64 literal array and val array wraps element",
+            "let _r: [i64?] = first(Some([Some(1)]), Some([s.val()])) ?? []",
+            "(array (wrap (call S.A.val s#0)))",
+        ),
+        (
+            "second with optional i64 literal array and val literal array wraps elements",
+            "let _r: [i64?] = second(Some([Some(1)]), Some([s.val(), 1])) ?? []",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "swapped first with val literal array before optional literal array wraps elements",
+            "let _r: [i64?] = first(Some([s.val(), 1]), Some([Some(1)])) ?? []",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "Some over first array join wraps element under optional number target",
+            "let _r: [i64?] = Some(first([Some(1)], [s.val()])) ?? []",
+            "(array (wrap (call S.A.val s#0)))",
+        ),
+        (
+            "second with id-wrapped val literal array wraps elements",
+            "let _r: [i64?] = second(Some([Some(1)]), id(Some([s.val(), 1]))) ?? []",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "first over Boxed optional i64 arrays wraps elements",
+            "let _r: Boxed<[i64?]> = first(Some(Boxed(v: [s.val(), 1])), Some(Boxed(v: [Some(1)]))) ?? Boxed(v: [])",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "first over Wrap enum optional i64 arrays wraps elements",
+            "let _r: Wrap<[i64?]> = first(Some(Wrap.One([s.val(), 1])), Some(Wrap.One([Some(1)]))) ?? Wrap.One([])",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "first over Pair optional i64 arrays wraps elements",
+            "let _r: Pair<[i64?], i64> = first(Some(Pair(x: [s.val(), 1], y: 1)), Some(Pair(x: [Some(1)], y: 2))) ?? Pair(x: [], y: 0)",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "second with u8 val_iu first wraps u8 elements",
+            "let _r: [u8?] = second(Some([Some(1)]), Some([s.val_iu(), 1])) ?? []",
+            "(array (wrap (call S.ValIuB.val_iu s#0)) (wrap 1u8))",
+        ),
+        (
+            "second with literal before u8 val_iu wraps u8 elements",
+            "let _r: [u8?] = second(Some([Some(1)]), Some([1, s.val_iu()])) ?? []",
+            "(array (wrap 1u8) (wrap (call S.ValIuB.val_iu s#0)))",
+        ),
+        (
+            "array join over second with optional number target wraps elements",
+            "let _r: [i64?] = [second(Some([Some(1)]), Some([s.val(), 1])), Some([Some(2)])][0] ?? []",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "equality over second with optional number target wraps elements",
+            "let _ = second(Some([Some(1)]), Some([s.val(), 1])) == Some([Some(1)])",
+            "(array (wrap (call S.A.val s#0)) (wrap 1))",
+        ),
+        (
+            "second with double-optional i64 array wraps elements",
+            "let _r: [i64??] = second(Some([Some(Some(1))]), Some([Some(s.val()), Some(1)])) ?? []",
+            "(array (wrap (wrap (call S.A.val s#0))) (wrap (wrap 1)))",
+        ),
+        (
+            "second with optional number target wraps inside if branches",
+            "let _r: i64? = second(Some(Some(1)), Some(if c { s.val() } else { 1 })) ?? None",
+            "(block (wrap (call S.A.val s#0))) (block (wrap 1))",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, expected)| (row, multi_late_program(body), expected))
+        .collect();
+    assert_pick_clean_rows(&built);
+}

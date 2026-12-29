@@ -1,0 +1,135 @@
+// GIVEN multi-argument generic calls with late nested joins and optional number targets
+// WHEN `main` runs each call inside outer joins and coalesce expressions
+// THEN each call settles every late argument and prints the expected output
+interface FirstOpt {
+    fn val(self) -> i64
+    fn val_iu(self) -> i64
+    fn sval(self) -> string
+    fn sopt(self) -> string?
+    fn fval(self) -> f64
+}
+
+interface SecondOpt {
+    fn val(self) -> string
+    fn val_iu(self) -> u8
+    fn sval(self) -> i64
+    fn sopt(self) -> i64
+    fn fval(self) -> string
+}
+
+struct S {}
+
+extend S: FirstOpt {
+    fn val(self) -> i64 { 1 }
+    fn val_iu(self) -> i64 { 1 }
+    fn sval(self) -> string { "a" + "b" }
+    fn sopt(self) -> string? { Some("a" + "b") }
+    fn fval(self) -> f64 { 1.5 }
+}
+
+extend S: SecondOpt {
+    fn val(self) -> string { "no" }
+    fn val_iu(self) -> u8 { 2 }
+    fn sval(self) -> i64 { 9 }
+    fn sopt(self) -> i64 { 9 }
+    fn fval(self) -> string { "no" }
+}
+
+struct Boxed<T> {
+    v: T
+}
+
+enum Wrap<T> {
+    One(T)
+}
+
+struct Pair<T, U> {
+    x: T
+    y: U
+}
+
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, _b: T) -> T { a }
+fn second<T>(_a: T, b: T) -> T { b }
+fn take_i64(x: i64) -> i64 { x }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> {
+    Pair(x: a, y: c)
+}
+
+fn main() {
+    let s = S()
+    let c = [1].len() == 1
+    let k: i64 = 0
+
+    let m1: string?? = [two_opt_b(Some(if c { s.sopt() } else { Some(Some("g" + "h")) }), Some(if c { s.sopt() } else { Some("e" + "f") })), None][0] ?? None
+    print((m1 ?? Some("n")) ?? "n") // ab
+
+    let m2: [i64?] = [two_arr_b([s.val(), Some(2)], [s.val(), 1])][0]
+    print(m2[0] ?? 0) // 1
+
+    let m3: [string??] = [two_arr_b([s.sopt(), Some(Some("g" + "h"))], [s.sopt(), Some("e" + "f")]), [Some(Some("z"))]][0]
+    print((m3[0] ?? Some("n")) ?? "n") // ab
+
+    let m4: [i64?] = [two_arr_b([s.val(), 1], [s.val(), 2]), [Some(3)]][0]
+    print(m4[0] ?? 0) // 1
+
+    let m5: [i64?] = [three_arr_c([s.val(), Some(2)], [s.val(), 1], [s.val(), 3])][0]
+    print(m5[0] ?? 0) // 1
+
+    let m6: i64?? = [id(Some(if c { s.val() } else { Some(2) }))][0]
+    print((m6 ?? Some(0)) ?? 0) // 1
+
+    let m7: string?? = [id(Some(if c { s.sval() } else { Some("c" + "d") }))][0]
+    print((m7 ?? Some("n")) ?? "n") // ab
+
+    let m8: Pair<i64??, i64??> = [pair_late(Some(if c { take_i64(s.val()) } else { Some(2) }), Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_i64(s.val()) } else { 3 })), Pair(x: Some(Some(4)), y: Some(Some(5)))][0]
+    print((m8.x ?? Some(0)) ?? 0) // 1
+    print((m8.y ?? Some(0)) ?? 0) // 1
+
+    let o1: [i64?] = first(Some([Some(1)]), Some([s.val()])) ?? []
+    print(o1[0] ?? 0) // 1
+
+    let o2: [i64?] = second(Some([Some(1)]), Some([s.val(), 1])) ?? []
+    print(o2[0] ?? 0) // 1
+
+    let o3: [i64?] = first(Some([s.val(), 1]), Some([Some(1)])) ?? []
+    print(o3[0] ?? 0) // 1
+
+    let o4: [i64?] = Some(first([Some(1)], [s.val()])) ?? []
+    print(o4[0] ?? 0) // 1
+
+    let o5: [i64?] = second(Some([Some(1)]), id(Some([s.val(), 1]))) ?? []
+    print(o5[0] ?? 0) // 1
+
+    let o6: Boxed<[i64?]> = first(Some(Boxed(v: [s.val(), 1])), Some(Boxed(v: [Some(1)]))) ?? Boxed(v: [])
+    print(o6.v[0] ?? 0) // 1
+
+    let o7: Wrap<[i64?]> = first(Some(Wrap.One([s.val(), 1])), Some(Wrap.One([Some(1)]))) ?? Wrap.One([])
+    match o7 {
+        Wrap.One(xs) => print(xs[0] ?? 0) // 1
+    }
+
+    let o8: Pair<[i64?], i64> = first(Some(Pair(x: [s.val(), 1], y: 1)), Some(Pair(x: [Some(1)], y: 2))) ?? Pair(x: [], y: 0)
+    print(o8.x[0] ?? 0) // 1
+
+    let o9: [u8?] = second(Some([Some(1)]), Some([s.val_iu(), 1])) ?? []
+    print(o9[0] ?? 0) // 2
+
+    let o10: [u8?] = second(Some([Some(1)]), Some([1, s.val_iu()])) ?? []
+    print(o10[1] ?? 0) // 2
+
+    let o11: [f64?] = second(Some([Some(1.0)]), Some([s.fval(), 1.0])) ?? []
+    print(o11[0] ?? 0.0) // 1.5
+
+    let o12: [i64??] = second(Some([Some(Some(1))]), Some([Some(s.val()), Some(1)])) ?? []
+    print((o12[0] ?? Some(0)) ?? 0) // 1
+
+    let o13: i64? = second(Some(Some(1)), Some(if c { s.val() } else { 1 })) ?? None
+    print(o13 ?? 0) // 1
+
+    let o14: i64? = second(Some(Some(1)), Some(match k { 0 => s.val(); _ => 1 })) ?? None
+    print(o14 ?? 0) // 1
+}
