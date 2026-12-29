@@ -244,11 +244,92 @@ impl Leaf {
     }
 }
 
-/// Outcome of `join_form_holding`, including whether `one_part` returned without settling members.
+/// Outcome of `join_form_holding`, including whether `one_part` returned without settling members
+/// and whether `deferred` queued a `DeferredJoin`.
 pub(super) struct JoinOutcome {
     pub(super) result: Result<Type, Poisoned>,
     pub(super) waiting: Option<Held>,
     pub(super) one_part: bool,
+    pub(super) deferred: bool,
+}
+
+/// One held member of a deferred unannotated join.
+struct DeferredJoinMember {
+    placeholder_span: Span,
+    expr: tir::Expr,
+    at: Place,
+    label: Span,
+    was_block: bool,
+}
+
+/// Held member payload taken when `report_deferred_join` re-runs the join.
+struct DeferredJoinData {
+    members: Vec<DeferredJoinMember>,
+}
+
+/// A deferred unannotated join waiting for one or more open local associated types to settle.
+pub(super) struct DeferredJoin {
+    site: Site,
+    binding: Option<Span>,
+    dropped: bool,
+    pub(super) result_ty: Type,
+    pub(super) tys: Vec<Type>,
+    pub(super) pending: super::infer::PendingWatches,
+    data: Option<DeferredJoinData>,
+}
+
+impl DeferredJoin {
+    /// Returns the whole expression span of this deferred join for `FinalKahn` ordering.
+    pub(super) fn whole_span(&self) -> Span {
+        self.site.heading.whole
+    }
+
+    /// Builds a minimal deferred `if` join for unit tests of `report_deferred_check` dispatch.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub(super) fn for_dispatch_test(
+        span: Span,
+        result_ty: Type,
+        left: tir::Expr,
+        right: tir::Expr,
+    ) -> Self {
+        let tys = vec![left.ty, right.ty, result_ty];
+        Self {
+            site: Site {
+                form: JoinForm::If,
+                heading: Heading {
+                    head: span,
+                    whole: span,
+                    returns: None,
+                },
+                hole: None,
+                fixed: None,
+            },
+            binding: None,
+            dropped: false,
+            result_ty,
+            tys,
+            pending: super::infer::PendingWatches::default(),
+            data: Some(DeferredJoinData {
+                members: vec![
+                    DeferredJoinMember {
+                        placeholder_span: left.span,
+                        label: left.span,
+                        expr: left,
+                        at: Place::Whole,
+                        was_block: false,
+                    },
+                    DeferredJoinMember {
+                        placeholder_span: right.span,
+                        label: right.span,
+                        expr: right,
+                        at: Place::Whole,
+                        was_block: false,
+                    },
+                ],
+            }),
+        }
+    }
 }
 
 enum SettleLeaf<'a> {
@@ -297,10 +378,26 @@ impl Checker<'_> {
     pub(super) fn join_form_holding(
         &mut self,
         form: JoinForm,
+        heading: (Heading, impl FnOnce(&mut Self) -> Option<Type>),
+        members: &mut [JoinMember<'_>],
+        context: (Expectation, Option<Span>),
+        waits: bool,
+    ) -> JoinOutcome {
+        self.join_form_holding_inner(form, heading, members, context, waits, true)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "coordinates join settlement, optional deferral, and conflict reporting in one place"
+    )]
+    fn join_form_holding_inner(
+        &mut self,
+        form: JoinForm,
         (heading, returns): (Heading, impl FnOnce(&mut Self) -> Option<Type>),
         members: &mut [JoinMember<'_>],
         (expected, binding): (Expectation, Option<Span>),
         waits: bool,
+        allow_defer: bool,
     ) -> JoinOutcome {
         let hole = match form {
             JoinForm::Call { param } => Some(param),
@@ -335,7 +432,8 @@ impl Checker<'_> {
         });
         // A left-out `Some` that failed makes a join with no required type optional.
         let left_some = members.iter().any(|member| is_failed_some(&*member.value));
-        let outcome = match self.join_members(members, hole, fixed, required.map(|(ty, _)| ty)) {
+        let outcome = match self.join_members_raw(members, hole, fixed, required.map(|(ty, _)| ty))
+        {
             Ok(Joined::Typed(ty)) => {
                 let bringer = required
                     .is_none()
@@ -368,12 +466,14 @@ impl Checker<'_> {
                     result,
                     waiting: None,
                     one_part: false,
+                    deferred: false,
                 }
             }
             Ok(Joined::Never) => JoinOutcome {
                 result: Ok(Type::NEVER),
                 waiting: None,
                 one_part: false,
+                deferred: false,
             },
             Ok(Joined::Untyped) => {
                 let reported = left_out.expect("an untyped join should have an untyped member");
@@ -384,15 +484,38 @@ impl Checker<'_> {
                     }),
                     waiting: None,
                     one_part: false,
+                    deferred: false,
                 }
             }
-            Err(conflict) => self.join_conflict(
-                &mut site,
-                returns,
-                members,
-                (required, binding, waits),
-                &conflict,
-            ),
+            Err(taking) => {
+                let mut returns = Some(returns);
+                if allow_defer
+                    && required.is_none()
+                    && left_out.is_none()
+                    && site.hole.is_none()
+                    && matches!(
+                        site.form,
+                        JoinForm::If
+                            | JoinForm::Match
+                            | JoinForm::Array
+                            | JoinForm::Loop
+                            | JoinForm::Coalesce
+                    )
+                    && let Some(deferred) =
+                        self.try_defer_join(&mut site, &mut returns, members, binding)
+                {
+                    deferred
+                } else {
+                    let conflict = self.conflict(members, &taking, hole, fixed);
+                    self.join_conflict(
+                        &mut site,
+                        |c| returns.take().and_then(|f| f(c)),
+                        members,
+                        (required, binding, waits, allow_defer && left_out.is_none()),
+                        &conflict,
+                    )
+                }
+            }
         };
         if left_out.is_some() {
             for member in members.iter() {
@@ -404,13 +527,399 @@ impl Checker<'_> {
         outcome
     }
 
+    /// Defers a failed unannotated non-operator join when its members hold an open local
+    /// associated type and no conflicting `OpenEntry`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "defers join members into placeholders and queues one obligation atomically"
+    )]
+    fn try_defer_join<F: FnOnce(&mut Self) -> Option<Type>>(
+        &mut self,
+        site: &mut Site,
+        returns: &mut Option<F>,
+        members: &mut [JoinMember<'_>],
+        binding: Option<Span>,
+    ) -> Option<JoinOutcome> {
+        if members.iter().any(|m| {
+            m.value.is_err()
+                || matches!(m.at, Place::Split { .. })
+                || matches!(m.at, Place::Part { place, .. } if self.table.resolve(place).holds_infer())
+        }) {
+            return None;
+        }
+        let mut leaf_tys: Vec<Type> = Vec::new();
+        let mut any_optional = false;
+        for member in members.iter_mut() {
+            let Ok(expr) = &mut *member.value else {
+                return None;
+            };
+            let check_nested_opt = match (member.at, site.hole) {
+                (Place::Part { place, .. }, Some(hole)) => {
+                    let resolved_place = self.table.resolve(place);
+                    let resolved_ty = self.table.resolve(expr.ty);
+                    if let Some(part) = part_at(&self.table, resolved_place, hole, resolved_ty)
+                        && matches!(self.table.resolve(part).kind(), TypeKind::Optional(_))
+                    {
+                        any_optional = true;
+                    }
+                    false
+                }
+                _ => true,
+            };
+            if !self.scan_deferred_join_member(
+                expr,
+                &mut leaf_tys,
+                check_nested_opt,
+                &mut any_optional,
+            ) {
+                return None;
+            }
+        }
+        let mut pending = self.table.open_assocs_to_watch_slice(&leaf_tys);
+        if !pending.has_local(&self.table) {
+            return None;
+        }
+        let watch = pending.take_next(&self.table)?;
+        if self.table.reported_open(watch) {
+            return None;
+        }
+        site.heading.returns = returns.take().and_then(|f| f(self));
+        let inner = self
+            .table
+            .fresh(super::infer::Kind::Any, site.heading.whole);
+        self.table.mark_local_deferred(inner);
+        let result_ty = if any_optional {
+            Type::optional(inner)
+        } else {
+            inner
+        };
+        let mut held_members = Vec::with_capacity(members.len());
+        for member in members.iter_mut() {
+            let placeholder_span = match &*member.value {
+                Ok(e) => e.span,
+                Err(_) => return None,
+            };
+            let slot_ty = target(member.at, site.hole, result_ty);
+            let dummy = Ok(tir::Expr::new(ExprKind::Unit, slot_ty, placeholder_span));
+            let Ok(orig_expr) = std::mem::replace(member.value, dummy) else {
+                unreachable!("members were verified `Ok` before deferring");
+            };
+            let is_mo = super::stmt::is_move_only_place_read(self, &orig_expr)
+                || matches!(
+                    &orig_expr.kind,
+                    ExprKind::Block(block)
+                        if block.stmts.is_empty()
+                            && block.value.as_deref().is_some_and(|v| {
+                                super::stmt::is_move_only_place_read(self, v)
+                            })
+                );
+            if is_mo
+                && self
+                    .table_state
+                    .deferred_move_only_reads
+                    .insert(placeholder_span)
+            {
+                self.table_state
+                    .deferred_move_only_log
+                    .push(placeholder_span);
+            }
+            let exits = orig_expr.exits();
+            let has_move = orig_expr.has_move();
+            let was_block = matches!(orig_expr.kind, ExprKind::Block(_));
+            let placeholder = tir::Expr::placeholder(slot_ty, placeholder_span, exits, has_move);
+            *member.value = Ok(if was_block {
+                tir::Expr::new(
+                    ExprKind::Block(tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(Box::new(placeholder)),
+                        ty: slot_ty,
+                    }),
+                    slot_ty,
+                    member.label,
+                )
+            } else {
+                placeholder
+            });
+            held_members.push(DeferredJoinMember {
+                placeholder_span,
+                expr: orig_expr,
+                at: member.at,
+                label: member.label,
+                was_block,
+            });
+        }
+        let tys = dedup_deferred_join_types(leaf_tys, result_ty);
+        let id = super::infer::ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(super::generic::DeferredCheck::Join(DeferredJoin {
+                site: *site,
+                binding,
+                dropped: self.body.hints.flags.dropped_join,
+                result_ty,
+                tys,
+                pending,
+                data: Some(DeferredJoinData {
+                    members: held_members,
+                }),
+            }));
+        let snapshot = self.table.snapshot();
+        self.table.obligation(watch, id);
+        self.keep_snapshot(snapshot);
+        Some(JoinOutcome {
+            result: Ok(result_ty),
+            waiting: None,
+            one_part: false,
+            deferred: true,
+        })
+    }
+
+    /// Scans one member in one linear `ensure_stack`-guarded pass, rejecting conflicting
+    /// `OpenEntry` calls while collecting leaf types and top-level optionality.
+    pub(super) fn scan_deferred_join_member(
+        &self,
+        e: &mut tir::Expr,
+        leaf_tys: &mut Vec<Type>,
+        check_nested_opt: bool,
+        any_optional: &mut bool,
+    ) -> bool {
+        if self
+            .table
+            .open_call(e)
+            .is_some_and(|call| self.table.open_entry(call).conflicts())
+        {
+            return false;
+        }
+        let ty = self.table.resolve(e.ty);
+        if ty.holds_infer() {
+            leaf_tys.push(ty);
+        }
+        if check_nested_opt
+            && (matches!(ty.kind(), TypeKind::Optional(_)) || matches!(e.kind, ExprKind::Wrap(_)))
+        {
+            *any_optional = true;
+        }
+        let child_opt = check_nested_opt
+            && !matches!(
+                e.kind,
+                ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. } | ExprKind::Wrap(_)
+            );
+        let mut ok = true;
+        ensure_stack(|| {
+            value_positions(e, &mut |child| {
+                if ok && !self.scan_deferred_join_member(child, leaf_tys, child_opt, any_optional) {
+                    ok = false;
+                }
+            });
+        });
+        ok
+    }
+
+    /// Collects resolved open types from `e` and its nested value positions for re-watch checks.
+    fn collect_deferred_join_types(&self, e: &mut tir::Expr, out: &mut Vec<Type>) {
+        let ty = self.table.resolve(e.ty);
+        if ty.holds_infer() {
+            out.push(ty);
+        }
+        ensure_stack(|| {
+            value_positions(e, &mut |child| {
+                self.collect_deferred_join_types(child, out);
+            });
+        });
+    }
+
+    /// Re-runs a deferred unannotated join once its watched open local associated types settle.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "deferred join settlement coordinates re-watch, expectation check, and placement"
+    )]
+    pub(super) fn report_deferred_join(&mut self, id: super::infer::ObligationId) {
+        #[cfg(test)]
+        super::mut_args::DEFERRED_CHECK_STEPS.set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
+        if self.advance_deferred_watches(id) {
+            return;
+        }
+        let (site, binding, dropped, result_ty, entry_tys, mut data) =
+            match self.table_state.obligations.get_mut(id.0) {
+                Some(super::generic::DeferredCheck::Join(entry)) => {
+                    let Some(data) = entry.data.take() else {
+                        return;
+                    };
+                    (
+                        entry.site,
+                        entry.binding,
+                        entry.dropped,
+                        entry.result_ty,
+                        entry.tys.clone(),
+                        data,
+                    )
+                }
+                Some(
+                    super::generic::DeferredCheck::Bound(_)
+                    | super::generic::DeferredCheck::Copy(_)
+                    | super::generic::DeferredCheck::Display(_)
+                    | super::generic::DeferredCheck::MutArg(_)
+                    | super::generic::DeferredCheck::TiedArg(_)
+                    | super::generic::DeferredCheck::BinaryOp(_)
+                    | super::generic::DeferredCheck::Compare(_)
+                    | super::generic::DeferredCheck::Equal(_),
+                )
+                | None => return,
+            };
+        let mut leaf_tys: Vec<Type> = Vec::new();
+        for member in &mut data.members {
+            member.expr.each_type_mut(&mut |ty| {
+                let resolved = self.table.resolve(*ty);
+                if resolved.has_assoc() {
+                    *ty = self.normalize_open(resolved).unwrap_or(resolved);
+                } else if resolved != *ty {
+                    *ty = resolved;
+                }
+            });
+            self.collect_deferred_join_types(&mut member.expr, &mut leaf_tys);
+        }
+        let mut pending = self.table.open_assocs_to_watch_slice(&leaf_tys);
+        if let Some(watch) = pending.take_next(&self.table) {
+            if self.table.reported_open(watch) || self.table.slice_reported_open(&leaf_tys) {
+                self.table.poison(result_ty);
+                return;
+            }
+            let new_tys = dedup_deferred_join_types(leaf_tys, result_ty);
+            if let Some(super::generic::DeferredCheck::Join(stored)) =
+                self.table_state.obligations.get_mut(id.0)
+            {
+                stored.tys = new_tys;
+                stored.pending = pending;
+                stored.data = Some(data);
+            }
+            let snapshot = self.table.snapshot();
+            self.table.obligation(watch, id);
+            self.keep_snapshot(snapshot);
+            return;
+        }
+        if self.table.slice_reported_open(&leaf_tys) {
+            self.table.poison(result_ty);
+            return;
+        }
+        let mut metas: Vec<(Span, Place, Span, bool)> = Vec::with_capacity(data.members.len());
+        let mut checked_values: Vec<Checked> = Vec::with_capacity(data.members.len());
+        for member in data.members {
+            metas.push((
+                member.placeholder_span,
+                member.at,
+                member.label,
+                member.was_block,
+            ));
+            checked_values.push(Ok(member.expr));
+        }
+        let mut join_members: Vec<JoinMember<'_>> = checked_values
+            .iter_mut()
+            .zip(&metas)
+            .map(|(value, &(_, at, label, _))| JoinMember { value, at, label })
+            .collect();
+        let resolved_res = self.table.resolve(result_ty);
+        let constrained =
+            !self.bare_variable(resolved_res) || self.optional_open_number(resolved_res);
+        let expected = if constrained {
+            let mark = self.candidate_snapshot();
+            let accepts = self
+                .join_members_raw(&mut join_members, site.hole, site.fixed, Some(resolved_res))
+                .is_ok();
+            self.rollback_candidate(mark);
+            if accepts {
+                Expectation::Required(resolved_res, super::Origin::None)
+            } else {
+                Expectation::None
+            }
+        } else {
+            Expectation::None
+        };
+        let returns_ty = site.heading.returns;
+        let outcome = self.with_expr_flags(
+            |f| f.dropped_join = dropped,
+            |c| {
+                c.join_form_holding_inner(
+                    site.form,
+                    (site.heading, |_| returns_ty),
+                    &mut join_members,
+                    (expected, binding),
+                    false,
+                    false,
+                )
+            },
+        );
+        drop(join_members);
+        if let Ok(joined) = outcome.result {
+            let joined = self.table.resolve(joined);
+            let joined = self.normalize_open(joined).unwrap_or(joined);
+            if self
+                .unify_use(result_ty, joined, site.heading.whole)
+                .is_err()
+            {
+                if self
+                    .try_report_use_conflict(
+                        site.heading.whole,
+                        Some(joined),
+                        Some(result_ty),
+                        joined,
+                        resolved_res,
+                    )
+                    .is_none()
+                {
+                    let want = self.table.default_open(resolved_res);
+                    let got = self.shown_against(joined, want);
+                    let d = self.mismatch(site.heading.whole, None, want, got, super::Origin::None);
+                    self.diagnostics.error(d);
+                }
+                self.table.poison(result_ty);
+                return;
+            }
+            if matches!(site.form, JoinForm::Loop)
+                && !dropped
+                && checked_values
+                    .iter_mut()
+                    .any(|value| self.refuse_settled_valueless(value).is_some())
+            {
+                self.table.poison(result_ty);
+                return;
+            }
+            for ((placeholder_span, _, _, was_block), checked) in
+                metas.into_iter().zip(checked_values)
+            {
+                if let Ok(mut settled_expr) = checked {
+                    if was_block
+                        && matches!(site.form, JoinForm::Array)
+                        && let ExprKind::Block(ref mut block) = settled_expr.kind
+                        && block.stmts.is_empty()
+                        && let Some(inner) = block.value.take()
+                    {
+                        settled_expr = *inner;
+                    }
+                    self.table_state
+                        .deferred_join_placed
+                        .push((placeholder_span, settled_expr));
+                }
+            }
+        } else {
+            self.table.poison(result_ty);
+            for ty in entry_tys {
+                self.table.poison_non_local(ty);
+            }
+        }
+    }
+
     /// Resolves a failed `join_members` conflict for `join_form_holding`.
     fn join_conflict(
         &mut self,
         site: &mut Site,
         returns: impl FnOnce(&mut Self) -> Option<Type>,
         members: &mut [JoinMember<'_>],
-        (required, binding, waits): (Option<(Type, super::Origin)>, Option<Span>, bool),
+        (required, binding, waits, allow_defer): (
+            Option<(Type, super::Origin)>,
+            Option<Span>,
+            bool,
+            bool,
+        ),
         conflict: &Conflict,
     ) -> JoinOutcome {
         // A call that waits with a held conflict reports it, and the join reports nothing more
@@ -427,6 +936,7 @@ impl Checker<'_> {
                 result: Err(poisoned),
                 waiting: None,
                 one_part: false,
+                deferred: false,
             };
         }
         // Members that all give the parameter one type do not conflict at it: another part of
@@ -450,9 +960,18 @@ impl Checker<'_> {
                 result: Ok(ty),
                 waiting: None,
                 one_part: true,
+                deferred: false,
             };
         }
-        site.heading.returns = returns(self);
+        let mut returns = Some(returns);
+        if allow_defer
+            && required.is_none()
+            && matches!(site.form, JoinForm::Call { .. })
+            && let Some(deferred) = self.try_defer_join(site, &mut returns, members, binding)
+        {
+            return deferred;
+        }
+        site.heading.returns = returns.take().and_then(|f| f(self));
         if let Some((ty, origin)) = required {
             let reported = (self.report_required(*site, (ty, origin), members))
                 .unwrap_or_else(|| self.report_conflict(*site, binding, members, conflict));
@@ -460,6 +979,7 @@ impl Checker<'_> {
                 result: Err(Poisoned::typed(ty, reported)),
                 waiting: None,
                 one_part: false,
+                deferred: false,
             }
         } else {
             let mark = self.diagnostics.mark();
@@ -469,6 +989,7 @@ impl Checker<'_> {
                 result: Err(Poisoned::untyped(reported)),
                 waiting: taken,
                 one_part: false,
+                deferred: false,
             }
         }
     }
@@ -1059,7 +1580,7 @@ impl Checker<'_> {
         &mut self,
         held: super::infer::HeldArgument,
         ok: bool,
-        placed: &mut FxHashMap<Span, tir::Expr>,
+        placed: &mut FxHashMap<Span, VecDeque<tir::Expr>>,
     ) {
         let super::infer::HeldArgument { at, want, value } = held;
         let resolved = self.resolve_held_want(at, want, &value);
@@ -1077,7 +1598,7 @@ impl Checker<'_> {
             return;
         };
         if ok {
-            placed.insert(at, value);
+            placed.entry(at).or_default().push_back(value);
         }
     }
 
@@ -1111,7 +1632,7 @@ impl Checker<'_> {
         idx: usize,
         held_slots: &mut [Option<super::infer::HeldArgument>],
         ok: bool,
-        placed: &mut FxHashMap<Span, tir::Expr>,
+        placed: &mut FxHashMap<Span, VecDeque<tir::Expr>>,
         kahn: &mut FinalKahn,
     ) {
         let held = held_slots[idx]
@@ -1331,7 +1852,7 @@ impl Checker<'_> {
     pub(super) fn settle_final_held_in(
         &mut self,
         ok: bool,
-        placed: &mut FxHashMap<Span, tir::Expr>,
+        placed: &mut FxHashMap<Span, VecDeque<tir::Expr>>,
     ) {
         self.table.set_track_final(true);
         let mut held_slots: Vec<Option<super::infer::HeldArgument>> =
@@ -1521,6 +2042,7 @@ impl Checker<'_> {
                             self.report_deferred_check(id);
                         }
                     }
+                    self.drain_deferred_join_placed(placed);
                     self.drain_final_events(
                         &mut held_slots,
                         &mut held_watch,
@@ -1837,6 +2359,17 @@ impl Checker<'_> {
         fixed: Option<usize>,
         required: Option<Type>,
     ) -> Result<Joined, Conflict> {
+        self.join_members_raw(members, hole, fixed, required)
+            .map_err(|taking| self.conflict(members, &taking, hole, fixed))
+    }
+
+    fn join_members_raw(
+        &mut self,
+        members: &mut [JoinMember<'_>],
+        hole: Option<Symbol>,
+        fixed: Option<usize>,
+        required: Option<Type>,
+    ) -> Result<Joined, Vec<usize>> {
         let mut taking = Vec::new();
         let mut left_out = false;
         for (i, member) in members.iter().enumerate() {
@@ -1900,7 +2433,7 @@ impl Checker<'_> {
         }
         match best.or(broken) {
             Some((_, ty)) => Ok(Joined::Typed(ty)),
-            None => Err(self.conflict(members, &taking, hole, fixed)),
+            None => Err(taking),
         }
     }
 
@@ -3447,20 +3980,42 @@ pub(super) fn put_back(e: &mut tir::Expr, at: Span, value: &mut Option<tir::Expr
     value.is_none()
 }
 
-/// Puts every settled held argument in `pending` back in place of its `None` placeholder in `e`
-/// in one walk, placing outer arguments before nested ones.
-pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, tir::Expr>) {
+/// Deduplicates leaf types plus `result_ty` for `DeferredJoin::tys`.
+fn dedup_deferred_join_types(leaf_tys: Vec<Type>, result_ty: Type) -> Vec<Type> {
+    let mut seen: FxHashSet<Type> = FxHashSet::default();
+    let mut out = Vec::with_capacity(leaf_tys.len() + 1);
+    for ty in leaf_tys {
+        if seen.insert(ty) {
+            out.push(ty);
+        }
+    }
+    if seen.insert(result_ty) {
+        out.push(result_ty);
+    }
+    out
+}
+
+/// Puts every settled held argument and deferred-join member in `pending` back in place of its
+/// `None` placeholder in `e` in one `ensure_stack`-guarded walk.
+pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, VecDeque<tir::Expr>>) {
     if pending.is_empty() {
         return;
     }
-    #[cfg(test)]
-    PUT_BACK_STEPS.set(PUT_BACK_STEPS.get() + 1);
-    if matches!(e.kind, ExprKind::None)
-        && let Some(value) = pending.remove(&e.span)
-    {
-        *e = value;
-    }
-    e.each_child_mut(&mut |child| put_back_many(child, pending));
+    ensure_stack(|| {
+        #[cfg(test)]
+        PUT_BACK_STEPS.set(PUT_BACK_STEPS.get() + 1);
+        while matches!(e.kind, ExprKind::None)
+            && let Some(queue) = pending.get_mut(&e.span)
+            && let Some(value) = queue.pop_front()
+        {
+            let span = e.span;
+            if queue.is_empty() {
+                pending.remove(&span);
+            }
+            *e = value;
+        }
+        e.each_child_mut(&mut |child| put_back_many(child, pending));
+    });
 }
 
 /// Calls `f` on each value position directly in `e`. These are each branch's value of an `if` or
@@ -5143,7 +5698,10 @@ mod tests {
         let optional = Type::optional(Type::I64);
         let mut e = array(vec![none(1), none(2)], optional, 3);
         let mut pending = FxHashMap::default();
-        pending.insert(at(2), tir::Expr::new(ExprKind::Int(7), Type::I64, at(2)));
+        pending.insert(
+            at(2),
+            VecDeque::from([tir::Expr::new(ExprKind::Int(7), Type::I64, at(2))]),
+        );
         // WHEN `put_back_many` walks the whole tree
         put_back_many(&mut e, &mut pending);
         // THEN the second `None` holds it, the first stays `None`, and `pending` is empty
@@ -6451,7 +7009,10 @@ mod tests {
 
             assert_eq!(c.table.resolve(x), Type::U8);
             assert_eq!(
-                placed.get(&at(10)).map(|e| c.table.resolve(e.ty)),
+                placed
+                    .get(&at(10))
+                    .and_then(VecDeque::front)
+                    .map(|e| c.table.resolve(e.ty)),
                 Some(Type::U8)
             );
             assert!(!placed.contains_key(&at(20)));
@@ -6511,11 +7072,17 @@ mod tests {
             assert_eq!(c.table.resolve(b), Type::U8);
             assert_eq!(c.table.resolve(v), Type::I64);
             assert_eq!(
-                placed.get(&at(10)).map(|e| c.table.resolve(e.ty)),
+                placed
+                    .get(&at(10))
+                    .and_then(VecDeque::front)
+                    .map(|e| c.table.resolve(e.ty)),
                 Some(Type::I64)
             );
             assert_eq!(
-                placed.get(&at(20)).map(|e| c.table.resolve(e.ty)),
+                placed
+                    .get(&at(20))
+                    .and_then(VecDeque::front)
+                    .map(|e| c.table.resolve(e.ty)),
                 Some(Type::U8)
             );
             assert!(c.table.held_empty());
@@ -6563,7 +7130,10 @@ mod tests {
             assert_eq!(c.table.resolve(a), Type::I64);
             assert_eq!(c.table.resolve(b), Type::I64);
             assert_eq!(c.table.resolve(n), Type::I64);
-            assert_eq!(placed.get(&at(20)).map(|e| e.ty), Some(Type::U8));
+            assert_eq!(
+                placed.get(&at(20)).and_then(VecDeque::front).map(|e| e.ty),
+                Some(Type::U8)
+            );
             assert!(c.table.held_empty());
         });
     }

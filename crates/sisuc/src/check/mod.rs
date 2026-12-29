@@ -1067,6 +1067,12 @@ struct TableState {
     /// Deferred shift-amount range checks and mask elisions waiting for an open integer receiver
     /// to settle.
     deferred_shifts: Vec<operator::DeferredShift>,
+    /// Settled members from deferred unannotated joins waiting for final `put_back_many`.
+    deferred_join_placed: Vec<(Span, tir::Expr)>,
+    /// Spans of deferred-join placeholders whose held member is a move-only place read.
+    deferred_move_only_reads: FxHashSet<Span>,
+    /// Insertion log for `deferred_move_only_reads` so speculative rollbacks undo new entries.
+    deferred_move_only_log: Vec<Span>,
     /// Memoized known integer constant evaluations keyed by expression span.
     known_ints: FxHashMap<Span, Option<(i128, crate::number::IntType)>>,
     /// Insertion log for `known_ints` so speculative rollbacks undo new entries in O(1) each.
@@ -1116,6 +1122,8 @@ struct TableStateMark {
     deferred_formats: usize,
     deferred_ops: usize,
     deferred_shifts: usize,
+    deferred_join_placed: usize,
+    deferred_move_only_log: usize,
     known_int_log: usize,
     use_conflicts: usize,
     conflict_appends: usize,
@@ -1166,6 +1174,8 @@ impl TableState {
             deferred_formats: self.deferred_formats.len(),
             deferred_ops: self.deferred_ops.len(),
             deferred_shifts: self.deferred_shifts.len(),
+            deferred_join_placed: self.deferred_join_placed.len(),
+            deferred_move_only_log: self.deferred_move_only_log.len(),
             known_int_log: self.known_int_log.len(),
             use_conflicts: self.use_conflicts.len(),
             conflict_appends: self.conflict_appends.len(),
@@ -1190,6 +1200,13 @@ impl TableState {
         self.deferred_formats.truncate(mark.deferred_formats);
         self.deferred_ops.truncate(mark.deferred_ops);
         self.deferred_shifts.truncate(mark.deferred_shifts);
+        self.deferred_join_placed
+            .truncate(mark.deferred_join_placed);
+        while self.deferred_move_only_log.len() > mark.deferred_move_only_log {
+            if let Some(span) = self.deferred_move_only_log.pop() {
+                self.deferred_move_only_reads.remove(&span);
+            }
+        }
         while self.known_int_log.len() > mark.known_int_log {
             if let Some(span) = self.known_int_log.pop() {
                 self.known_ints.remove(&span);
@@ -2074,19 +2091,31 @@ impl<'src> Checker<'src> {
         result
     }
 
+    /// Drains settled deferred-join members into `placed` in chronological order.
+    pub(super) fn drain_deferred_join_placed(
+        &mut self,
+        placed: &mut FxHashMap<Span, VecDeque<tir::Expr>>,
+    ) {
+        for (at, expr) in std::mem::take(&mut self.table_state.deferred_join_placed) {
+            placed.entry(at).or_default().push_back(expr);
+        }
+    }
+
     /// Settles remaining held arguments at the end of a body and puts them back in one pass.
     fn settle_final_held(
         &mut self,
         ok: bool,
-        put_all: impl FnOnce(&mut FxHashMap<Span, tir::Expr>),
+        put_all: impl FnOnce(&mut FxHashMap<Span, VecDeque<tir::Expr>>),
     ) {
-        let mut placed: FxHashMap<Span, tir::Expr> = FxHashMap::default();
+        let mut placed: FxHashMap<Span, VecDeque<tir::Expr>> = FxHashMap::default();
+        self.drain_deferred_join_placed(&mut placed);
         self.settle_final_held_in(ok, &mut placed);
         // shortcut: `pick_watch_root_from` watches one root per slot, so pass 2 handles one pass-1
         // unlock. Upgrade to multi-root watches in `join.rs` if deeper chains arise.
         if !self.table.held_empty() {
             self.settle_final_held_in(ok, &mut placed);
         }
+        self.drain_deferred_join_placed(&mut placed);
         if !placed.is_empty() {
             put_all(&mut placed);
             for at in placed.keys().copied() {

@@ -349,12 +349,13 @@ impl Checker<'_> {
             }
             _ => {
                 debug_assert!(
-                    !matches!(
-                        source.kind,
-                        ast::ExprKind::If { .. }
-                            | ast::ExprKind::IfLet { .. }
-                            | ast::ExprKind::Match { .. }
-                    ),
+                    matches!(checked.kind, ExprKind::None)
+                        || !matches!(
+                            source.kind,
+                            ast::ExprKind::If { .. }
+                                | ast::ExprKind::IfLet { .. }
+                                | ast::ExprKind::Match { .. }
+                        ),
                     "the checker should lower an `if` to `If`, an `if let` to `IfSome` or `Match`, and a `match` to `Match`"
                 );
                 // `dbg` is meant to be run, so its value may go unused.
@@ -2762,6 +2763,14 @@ pub(super) fn is_place_read(checker: &Checker<'_>, e: &tir::Expr) -> bool {
 /// Whether `e` reads a move-only place or projection directly, or wraps one in a spill block.
 /// These reads must stay inline instead of being hoisted into a value-copying `Stmt::Let`.
 pub(super) fn is_move_only_place_read(checker: &Checker<'_>, e: &tir::Expr) -> bool {
+    if matches!(e.kind, ExprKind::None)
+        && checker
+            .table_state
+            .deferred_move_only_reads
+            .contains(&e.span)
+    {
+        return true;
+    }
     checker.is_move_only(e.ty) && is_place_read(checker, e)
 }
 

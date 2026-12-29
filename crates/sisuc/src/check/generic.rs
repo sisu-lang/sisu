@@ -1593,6 +1593,7 @@ pub(super) enum DeferredCheck {
     BinaryOp(super::operator::DeferredBinaryOp),
     Compare(super::operator::DeferredCompare),
     Equal(super::operator::DeferredEqual),
+    Join(super::join::DeferredJoin),
 }
 
 impl DeferredCheck {
@@ -1605,6 +1606,7 @@ impl DeferredCheck {
             Self::BinaryOp(entry) => Some((entry.op_span, &entry.tys)),
             Self::Compare(entry) => Some((entry.expr_span, &entry.operand_tys)),
             Self::Equal(entry) => Some((entry.expr_span, &entry.tys)),
+            Self::Join(entry) => Some((entry.whole_span(), &entry.tys)),
             Self::Bound(_) | Self::Copy(_) | Self::Display(_) => None,
         }
     }
@@ -1617,6 +1619,7 @@ impl DeferredCheck {
             Self::BinaryOp(entry) => Some(&mut entry.pending),
             Self::Compare(entry) => Some(&mut entry.pending),
             Self::Equal(entry) => Some(&mut entry.pending),
+            Self::Join(entry) => Some(&mut entry.pending),
             Self::Bound(_) | Self::Copy(_) | Self::Display(_) => None,
         }
     }
@@ -3115,6 +3118,7 @@ impl Checker<'_> {
                     result,
                     waiting,
                     one_part,
+                    deferred,
                 } = self.join_form_holding(
                     form,
                     (heading, returns),
@@ -3211,6 +3215,7 @@ impl Checker<'_> {
                             })
                         });
                         if !one_part
+                            && !deferred
                             && expected == Expectation::Member
                             && ret_t.is_some()
                             && open.is_empty()
@@ -5091,7 +5096,8 @@ impl Checker<'_> {
                     | DeferredCheck::MutArg(_)
                     | DeferredCheck::BinaryOp(_)
                     | DeferredCheck::Compare(_)
-                    | DeferredCheck::Equal(_),
+                    | DeferredCheck::Equal(_)
+                    | DeferredCheck::Join(_),
                 )
                 | None => return,
             };
@@ -5133,8 +5139,8 @@ impl Checker<'_> {
         self.diagnostics.error(d);
     }
 
-    /// Dispatches a deferred value check (`MutArg`, `TiedArg`, `BinaryOp`, `Compare`, or `Equal`)
-    /// for `FinalKahn`.
+    /// Dispatches a deferred value check (`MutArg`, `TiedArg`, `BinaryOp`, `Compare`, `Equal`, or
+    /// `Join`) for `FinalKahn`.
     pub(super) fn report_deferred_check(&mut self, id: ObligationId) {
         match self.table_state.obligations.get(id.0) {
             Some(DeferredCheck::MutArg(_)) => self.report_mut_arg(id),
@@ -5142,6 +5148,7 @@ impl Checker<'_> {
             Some(DeferredCheck::BinaryOp(_)) => self.report_binary_op(id),
             Some(DeferredCheck::Compare(_)) => self.report_compare(id),
             Some(DeferredCheck::Equal(_)) => self.report_equal(id),
+            Some(DeferredCheck::Join(_)) => self.report_deferred_join(id),
             Some(DeferredCheck::Bound(_) | DeferredCheck::Copy(_) | DeferredCheck::Display(_))
             | None => {}
         }

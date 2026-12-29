@@ -24418,3 +24418,125 @@ fn get<S: Source>(s: S) -> S.Item { s.get() }
         measure_chain_put_back,
     );
 }
+
+#[test]
+fn open_assoc_join_should_handle_deep_nesting_on_small_stack() {
+    use std::collections::VecDeque;
+
+    use super::super::join::put_back_many;
+    use crate::source::Span;
+
+    // 300 nested `If` and `ArrayLit` frames overflow a 64 KiB thread stack without `ensure_stack`
+    // in `scan_deferred_join_member` and `put_back_many`.
+    const DEPTH: usize = 300;
+    let leaf_span = Span::new(10, 20);
+    let mut root = tir::Expr::placeholder(Type::I64, leaf_span, false, false);
+    for i in 0..DEPTH {
+        let span = Span::new(100 + i * 2, 101 + i * 2);
+        if i % 2 == 0 {
+            let cond = tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span);
+            let ty = root.ty;
+            let then_block = tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(root)),
+                ty,
+            };
+            let else_block = tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(tir::ExprKind::Unit, ty, span))),
+                ty,
+            };
+            root = tir::Expr::new(
+                tir::ExprKind::If {
+                    cond: Box::new(cond),
+                    then_block,
+                    else_block: Some(Box::new(else_block)),
+                    cover: None,
+                },
+                ty,
+                span,
+            );
+        } else {
+            let arr_ty = Type::array(root.ty);
+            root = tir::Expr::new(tir::ExprKind::ArrayLit(vec![root]), arr_ty, span);
+        }
+    }
+    let handle = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let src = "fn main() {}\n";
+            let program = parse_ok(src);
+            let checker = Checker::new(&program, src, "");
+            let mut leaf_tys = Vec::new();
+            let mut any_optional = false;
+            assert!(checker.scan_deferred_join_member(
+                &mut root,
+                &mut leaf_tys,
+                true,
+                &mut any_optional
+            ));
+            let mut pending: FxHashMap<Span, VecDeque<tir::Expr>> = FxHashMap::default();
+            pending.insert(
+                leaf_span,
+                VecDeque::from([tir::Expr::new(tir::ExprKind::Int(42), Type::I64, leaf_span)]),
+            );
+            put_back_many(&mut root, &mut pending);
+            assert!(pending.is_empty());
+            root
+        })
+        .expect("small-stack test thread should spawn");
+    let mut tree = handle
+        .join()
+        .expect("deeply nested deferred join scan and put_back_many should not overflow 64 KiB");
+    // Drop iteratively on the main thread so dropping does not re-enter deep recursion.
+    loop {
+        match std::mem::replace(&mut tree.kind, tir::ExprKind::Unit) {
+            tir::ExprKind::If { mut then_block, .. } => {
+                tree = *then_block
+                    .value
+                    .take()
+                    .expect("nested `If` should keep its value");
+            }
+            tir::ExprKind::ArrayLit(mut elems) => {
+                tree = elems.pop().expect("nested array should keep its element");
+            }
+            tir::ExprKind::Int(42) => break,
+            other => panic!("leaf should be replaced with `Int(42)`, found {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn report_deferred_check_should_dispatch_join() {
+    use super::super::generic::DeferredCheck;
+    use super::super::infer::{Kind, ObligationId};
+    use super::super::join::DeferredJoin;
+    use crate::source::Span;
+
+    let src = "fn main() {}\n";
+    let program = crate::parser::parse(
+        crate::lexer::lex(src).expect("empty main should lex"),
+        false,
+    )
+    .program;
+    let mut checker = Checker::new(&program, src, "");
+    let result_ty = checker.table.fresh(Kind::Any, Span::new(0, 2));
+    let left = tir::Expr::new(
+        tir::ExprKind::Str("hi".into()),
+        Type::STRING,
+        Span::new(0, 1),
+    );
+    let right = tir::Expr::new(tir::ExprKind::Int(1), Type::I64, Span::new(1, 2));
+    let join_id = ObligationId(checker.table_state.obligations.len());
+    checker
+        .table_state
+        .obligations
+        .push(DeferredCheck::Join(DeferredJoin::for_dispatch_test(
+            Span::new(0, 2),
+            result_ty,
+            left,
+            right,
+        )));
+    checker.report_deferred_check(join_id);
+    assert_eq!(checker.diagnostics.errors(), 1);
+}
