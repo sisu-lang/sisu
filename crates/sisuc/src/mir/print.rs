@@ -361,6 +361,8 @@ impl Printer<'_> {
                 )
             }
             Statement::Free(local) => format!("free {}", self.local(*local)),
+            Statement::RecordAssert => "record_assert".to_owned(),
+            Statement::Cover(id) => format!("cover {id}"),
         }
     }
 
@@ -419,6 +421,26 @@ impl Printer<'_> {
             Terminator::Return(Some(value)) => format!("return {}", self.operand(value)),
             Terminator::Return(None) => "return".to_owned(),
             Terminator::Panic { message, .. } => format!("panic {}", self.operand(message)),
+            Terminator::AssertPanic {
+                text,
+                message,
+                sides,
+                ..
+            } => {
+                let mut out = format!("assert-panic {text:?}");
+                if let Some(message) = message {
+                    out.push(' ');
+                    out.push_str(&self.operand(message));
+                }
+                if let Some((lhs, rhs)) = sides {
+                    out.push_str(" [");
+                    out.push_str(&self.operand(lhs));
+                    out.push_str(", ");
+                    out.push_str(&self.operand(rhs));
+                    out.push(']');
+                }
+                out
+            }
             Terminator::Unreachable => "unreachable".to_owned(),
         }
     }

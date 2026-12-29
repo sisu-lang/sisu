@@ -2014,6 +2014,7 @@ mod tests {
                 place,
                 value,
                 span: at(1),
+                cover: None,
             };
             let block = tir::Block {
                 stmts: vec![stmt],

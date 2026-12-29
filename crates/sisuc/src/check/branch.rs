@@ -96,6 +96,9 @@ impl Checker<'_> {
         expected: Expectation,
     ) -> Checked {
         let dropped = self.body.hints.flags.dropped == Some(span);
+        let cond_span = cond.span;
+        let then_ast_span = then_block.span;
+        let else_ast_span = else_block.map(|eb| eb.span);
         let cond = if let Some((_, Ahead::Cond(checked))) = self.kept(cond.span, false) {
             checked
         } else {
@@ -115,15 +118,33 @@ impl Checker<'_> {
             .or_else(|| other.as_ref().and_then(|other| other.as_ref().err()))
             .map(Poisoned::reported);
         match (cond, then, other.transpose(), ty) {
-            (Ok(cond), Ok(then_block), Ok(else_block), Ok(ty)) => Ok(tir::Expr::new(
-                tir::ExprKind::If {
-                    cond: Box::new(cond),
-                    then_block,
-                    else_block,
-                },
-                ty,
-                span,
-            )),
+            (Ok(cond), Ok(then_block), Ok(else_block), Ok(ty)) => {
+                let if_kw = self.source.head(span, "if".len());
+                let else_span = else_ast_span.map_or(if_kw, |eb| {
+                    self.source
+                        .token_in_gap(Span::new(then_ast_span.end(), eb.start()), "else")
+                });
+                let cover = Some(Box::new(tir::BranchCover {
+                    origin: tir::CoverOrigin::If,
+                    then_span: if_kw,
+                    then_body: Some(then_ast_span),
+                    else_span,
+                    else_body: else_ast_span,
+                    header_span: Some(if_kw.to(cond_span)),
+                    then_id: None,
+                    else_id: None,
+                }));
+                Ok(tir::Expr::new(
+                    tir::ExprKind::If {
+                        cond: Box::new(cond),
+                        then_block,
+                        else_block: else_block.map(Box::new),
+                        cover,
+                    },
+                    ty,
+                    span,
+                ))
+            }
             (.., ty) => self.failed_join(ty, part).map_err(|failed| Poisoned {
                 valueless,
                 ..failed
@@ -153,6 +174,9 @@ impl Checker<'_> {
                 let (checked, form, _) = self.let_value(Unwrap::IfLet, pattern, value);
                 (checked, form)
             };
+        let value_expr_span = value.span;
+        let then_ast_span = then_block.span;
+        let else_ast_span = else_block.map(|eb| eb.span);
         let mut checked = None;
         let (then, other, ty) = self.branches(
             span,
@@ -169,6 +193,23 @@ impl Checker<'_> {
         let bound = checked.expect("`branches` should check the first block, which sets it");
         let ty = ty?;
         let valueless = valueless_join((span, true), else_block, &then);
+        let if_kw = self.source.head(span, "if".len());
+        let else_span = else_ast_span.map_or(if_kw, |eb| {
+            self.source
+                .token_in_gap(Span::new(then_ast_span.end(), eb.start()), "else")
+        });
+        let cover = || {
+            Some(Box::new(tir::BranchCover {
+                origin: tir::CoverOrigin::If,
+                then_span: if_kw,
+                then_body: Some(then_ast_span),
+                else_span,
+                else_body: else_ast_span,
+                header_span: Some(if_kw.to(value_expr_span)),
+                then_id: None,
+                else_id: None,
+            }))
+        };
         let kind = match (scrutinee, then, other.transpose(), bound) {
             (Ok(scrutinee), Ok(then_block), Ok(else_block), LetPattern::Some { bind }) => {
                 tir::ExprKind::IfSome {
@@ -176,7 +217,8 @@ impl Checker<'_> {
                     bind,
                     scrutinee: Box::new(scrutinee),
                     then_block,
-                    else_block,
+                    else_block: else_block.map(Box::new),
+                    cover: cover(),
                 }
             }
             (
@@ -186,7 +228,7 @@ impl Checker<'_> {
                 LetPattern::Match {
                     pattern: Ok(pattern),
                 },
-            ) => self.if_let_match(scrutinee, pattern, then_block, else_block),
+            ) => self.if_let_match(scrutinee, pattern, then_block, else_block, cover()),
             (scrutinee, then, other, bound) => {
                 // A pattern at an `Error` position fails with the scrutinee, which comes first.
                 let pattern = match bound {

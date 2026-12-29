@@ -2007,7 +2007,7 @@ impl MoveWalker<'_, '_> {
                     state.set_fill(&fp);
                 }
             }
-            Stmt::Append { place, value }
+            Stmt::Append { place, value, .. }
             | Stmt::Push { place, value, .. }
             | Stmt::Compound { place, value, .. } => {
                 self.prepass_place_ops(place, state);
@@ -2017,6 +2017,7 @@ impl MoveWalker<'_, '_> {
                 scrutinee,
                 test,
                 else_block,
+                ..
             } => {
                 self.prepass_expr(scrutinee, state);
                 let mark = state.trail.len();
@@ -2339,6 +2340,25 @@ impl MoveWalker<'_, '_> {
                 self.prepass_expr(msg, state);
                 state.set_diverged(true);
             }
+            ExprKind::Assert { kind, message, .. } => {
+                match kind {
+                    tir::AssertKind::Bool(cond) => self.prepass_expr(cond, state),
+                    tir::AssertKind::Compare { lhs, rhs, .. } => {
+                        self.prepass_expr(lhs, state);
+                        self.prepass_expr(rhs, state);
+                    }
+                }
+                if let Some(msg) = message {
+                    self.prepass_branch(
+                        |this, s| {
+                            this.prepass_expr(msg, s);
+                            s.set_diverged(true);
+                        },
+                        |_, _| {},
+                        state,
+                    );
+                }
+            }
             ExprKind::Index { base, index }
             | ExprKind::ArrayFill {
                 value: base,
@@ -2356,7 +2376,7 @@ impl MoveWalker<'_, '_> {
                 self.prepass_expr(base, state);
                 self.prepass_expr(index, state);
             }
-            ExprKind::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.prepass_expr(lhs, state);
                 if matches!(op, tir::BinaryOp::And | tir::BinaryOp::Or) {
                     self.prepass_branch(|this, s| this.prepass_expr(rhs, s), |_, _| {}, state);
@@ -2379,6 +2399,7 @@ impl MoveWalker<'_, '_> {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => {
                 self.prepass_expr(cond, state);
                 let else_ref = else_block.as_ref();
@@ -2674,7 +2695,9 @@ impl MoveWalker<'_, '_> {
                     self.roles[local.0] = LocalRole::SyntheticTemp;
                 }
             }
-            Stmt::Assign { place, value, span } => {
+            Stmt::Assign {
+                place, value, span, ..
+            } => {
                 // Evaluate place index operands first (before value).
                 self.walk_place_operands(place);
                 let place_access = Some(self.extract_place_access(place));
@@ -2704,7 +2727,7 @@ impl MoveWalker<'_, '_> {
                     }
                 }
             }
-            Stmt::Append { place, value }
+            Stmt::Append { place, value, .. }
             | Stmt::Push { place, value, .. }
             | Stmt::Compound { place, value, .. } => {
                 let demand = if matches!(stmt, Stmt::Push { .. }) {
@@ -2736,6 +2759,7 @@ impl MoveWalker<'_, '_> {
                 scrutinee,
                 test,
                 else_block,
+                ..
             } => {
                 self.walk_let_else(scrutinee, test, else_block);
             }
@@ -2744,6 +2768,7 @@ impl MoveWalker<'_, '_> {
                 iterable,
                 body,
                 span,
+                ..
             } => {
                 self.walk_for_array(*item, iterable, body, *span, stmt);
             }
@@ -3111,6 +3136,27 @@ impl MoveWalker<'_, '_> {
                 self.walk_expr(msg, Demand::Read);
                 self.diverged = true;
             }
+            ExprKind::Assert { kind, message, .. } => {
+                match kind {
+                    tir::AssertKind::Bool(cond) => self.walk_expr(cond, Demand::Read),
+                    tir::AssertKind::Compare { lhs, rhs, .. } => {
+                        self.push_call_frame();
+                        self.walk_expr(lhs, Demand::Read);
+                        self.push_call_held(lhs);
+                        self.walk_expr(rhs, Demand::Read);
+                        self.pop_call_frame();
+                    }
+                }
+                if let Some(msg) = message {
+                    self.walk_branch(
+                        |this| {
+                            this.walk_expr(msg, Demand::Read);
+                            this.diverged = true;
+                        },
+                        |_| {},
+                    );
+                }
+            }
             ExprKind::ArrayFill { value, len } => {
                 let demand = if self.is_move_only(value.ty) {
                     Demand::Read
@@ -3140,7 +3186,7 @@ impl MoveWalker<'_, '_> {
                     self.walk_expr(part, Demand::Read);
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, lhs, rhs, .. } => {
                 if matches!(op, tir::BinaryOp::And | tir::BinaryOp::Or) {
                     self.walk_expr(lhs, Demand::Read);
                     self.walk_branch(|this| this.walk_expr(rhs, Demand::Read), |_| {});
@@ -3167,6 +3213,7 @@ impl MoveWalker<'_, '_> {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => {
                 self.walk_expr(cond, Demand::Read);
                 let branch_demand = value_branch_demand(demand, expr.ty);
@@ -3185,13 +3232,14 @@ impl MoveWalker<'_, '_> {
                 scrutinee,
                 then_block,
                 else_block,
+                ..
             } => {
                 self.walk_if_some(
                     **origin,
                     *bind,
                     scrutinee,
                     then_block,
-                    else_block.as_ref(),
+                    else_block.as_deref(),
                     demand,
                     expr.ty,
                     expr.span,
@@ -4592,7 +4640,7 @@ impl UseIndexBuilder<'_> {
                     self.index.record_use(root, &fields, ord);
                 }
             }
-            Stmt::Append { place, value }
+            Stmt::Append { place, value, .. }
             | Stmt::Push { place, value, .. }
             | Stmt::Compound { place, value, .. } => {
                 self.visit_place_operands(place);
@@ -4663,6 +4711,18 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::Words(operand)
                 | ExprKind::FromChars(operand) => {
                     self.visit_expr(operand);
+                }
+                ExprKind::Assert { kind, message, .. } => {
+                    match kind {
+                        tir::AssertKind::Bool(cond) => self.visit_expr(cond),
+                        tir::AssertKind::Compare { lhs, rhs, .. } => {
+                            self.visit_expr(lhs);
+                            self.visit_expr(rhs);
+                        }
+                    }
+                    if let Some(msg) = message {
+                        self.visit_expr(msg);
+                    }
                 }
                 ExprKind::Call { func, args, .. } => {
                     if self.is_move_self_call(*func)
@@ -4735,6 +4795,7 @@ impl UseIndexBuilder<'_> {
                     cond,
                     then_block,
                     else_block,
+                    ..
                 } => {
                     self.visit_expr(cond);
                     self.visit_block(then_block);

@@ -94,6 +94,9 @@ pub(super) enum Helper {
     /// `@sisu_show_component.<F0>(sink, kind, value)`: writes the text of a value of member
     /// `kind` of an enum component with boxes.
     ShowComponent,
+    /// `@sisu_assert.format.<T>(value) -> string`: formats one side of a failing comparison
+    /// `assert` out of line so functions with many assertions keep LLVM linear at `-O2`.
+    AssertFormat,
 }
 
 /// The type whose helpers a counted-object-shaped `ty` uses: a `string` or an array,
@@ -114,11 +117,11 @@ pub(super) fn counted_core(ty: Type) -> Option<Type> {
 }
 
 impl<'ctx> Codegen<'ctx, '_> {
-    /// Declares `sisu_rc.<kind>.<name>` (or `sisu_words` / `sisu_show.*`) on first use and queues
-    /// its body. The `kind` is `retain`, `release`, `drop`, `eq`, `unique`, `trim`, `concat`,
-    /// `words`, `fill`, `walk`, `drain`, `eq_component`, `unbox`, `free` or `reuse`. The `name` is
-    /// a class's or an enum's name, `string`, or `[<element name>]` for an array (`[Node?]`,
-    /// `[[i64]]`).
+    /// Declares `sisu_rc.<kind>.<name>` (or `sisu_words`, `sisu_show.*`, or
+    /// `sisu_assert.format.*`) on first use and queues its body. The `kind` is `retain`,
+    /// `release`, `drop`, `eq`, `unique`, `trim`, `concat`, `words`, `fill`, `walk`, `drain`,
+    /// `eq_component`, `unbox`, `free` or `reuse`. The `name` is a class's or an enum's name,
+    /// `string`, or `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each kind of helper reads best in one place"
@@ -208,6 +211,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     false,
                 ),
             ),
+            Helper::AssertFormat => ("", self.value_type().fn_type(&self.helper_value(ty), false)),
             Helper::EqComponent => (
                 "eq_component",
                 self.context.bool_type().fn_type(
@@ -224,6 +228,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Words => "sisu_words".to_owned(),
             Helper::Show => format!("sisu_show.{name}"),
             Helper::ShowComponent => format!("sisu_show_component.{name}"),
+            Helper::AssertFormat => format!("sisu_assert.format.{name}"),
             _ => format!("sisu_rc.{prefix}.{name}"),
         };
         let function = self
@@ -234,6 +239,14 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Show => self.mark_len_params(function, 1, &[ty]),
             Helper::Trim | Helper::Concat | Helper::Words => self.mark_out_of_line(function, ty),
             Helper::Fill => self.mark_out_of_line(function, super::array::element_of(ty)),
+            Helper::AssertFormat => {
+                self.mark_out_of_line(function, ty);
+                function.add_attribute(
+                    AttributeLoc::Function,
+                    self.context
+                        .create_enum_attribute(Attribute::get_named_enum_kind_id("cold"), 0),
+                );
+            }
             Helper::Pop => self.mark_noinline(function),
             Helper::Retain
             | Helper::Release
@@ -264,12 +277,14 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// Gives a helper that takes a value of the type `ty` the facts of a value's length, and
     /// `noinline`. The helpers are `@sisu_rc.trim.[T]`, `@sisu_rc.trim.string`,
-    /// `@sisu_rc.concat.string`, `@sisu_words`, and `@sisu_rc.fill.[T]`. The trim point tests the
-    /// common case itself, so the optimizer keeps this call out of line there: the size tests and
-    /// the copy would be repeated at each point. The join helper inlined at each `+` would chain
-    /// its `phi` nodes through the joins of a function again (#633). Keeping `@sisu_words` out of
-    /// line stops recursive callers from absorbing its 256-byte stack span buffer. The fill helper
-    /// keeps its loop and sharing branches out of functions with many fills.
+    /// `@sisu_rc.concat.string`, `@sisu_words`, `@sisu_rc.fill.[T]`, and
+    /// `@sisu_assert.format.<T>`. The trim point tests the common case itself, so the optimizer
+    /// keeps this call out of line there: the size tests and the copy would be repeated at each
+    /// point. The join helper inlined at each `+` would chain its `phi` nodes through the joins of
+    /// a function again (#633). Keeping `@sisu_words` out of line stops recursive callers from
+    /// absorbing its 256-byte stack span buffer. The fill helper keeps its loop and sharing
+    /// branches out of functions with many fills. Keeping `@sisu_assert.format.<T>` out of line
+    /// moves cold failure formatting out of callers.
     fn mark_out_of_line(&self, function: FunctionValue<'ctx>, ty: Type) {
         self.mark_len_params(function, 0, &[ty]);
         self.mark_noinline(function);
@@ -348,6 +363,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             let function = self.helpers.borrow()[&(kind, ty)];
             match (kind, ty.kind()) {
                 (Helper::Show, _) => self.define_show(function, ty),
+                (Helper::AssertFormat, _) => self.define_assert_format(function, ty),
                 (Helper::ShowComponent, _) => {
                     let id = ty
                         .inline_type()

@@ -1,0 +1,15 @@
+error[E0194]: cannot call `@test` function `check_value`
+ --> E0194.sisu:5:5
+  |
+5 |     check_value()
+  |     ^^^^^^^^^^^ test function
+  |
+ ::: E0194.sisu:1:1
+  |
+1 | @test
+  | ----- defined as a test here
+  |
+  = help: move the shared logic into a normal helper function
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0194

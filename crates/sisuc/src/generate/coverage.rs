@@ -85,12 +85,63 @@ const EXCLUDED: &[(&str, &str)] = &[
         "only an item with a syntax error is broken",
     ),
     (
+        "ast::Broken.has_test = false",
+        "only an item with a syntax error is broken",
+    ),
+    (
+        "ast::Broken.has_test = true",
+        "only an item with a syntax error is broken",
+    ),
+    (
         "ast::Bound::Name",
         "a named range bound is an error (E0126)",
     ),
     ("ast::AttrValue::Word", "only a mistake has one"),
-    ("ast::AttrValue::Int", "no attribute takes one yet"),
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
+    (
+        "tir::CompileMode::Check",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Program",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Test",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Verify",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::If",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LetElse",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LogicalAnd",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LogicalOr",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::Coalesce",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::OptionalChain",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::CompareChain",
+        "coverage metadata, not a program construct",
+    ),
     (
         "ast::Part.bad_spec = true",
         "only a format spec with an error sets it",
@@ -1463,6 +1514,11 @@ impl Walk {
                 ast::BrokenKind::Alias => "ast::BrokenKind::Alias",
                 ast::BrokenKind::Interface => "ast::BrokenKind::Interface",
                 ast::BrokenKind::Extend => "ast::BrokenKind::Extend",
+            });
+            self.mark(if broken.has_test {
+                "ast::Broken.has_test = true"
+            } else {
+                "ast::Broken.has_test = false"
             });
         }
         for item in &program.items {
@@ -3700,7 +3756,7 @@ impl Walk {
                     self.place(place);
                     self.tir_expr(value, Parent::Other);
                 }
-                tir::Stmt::Append { place, value } => {
+                tir::Stmt::Append { place, value, .. } => {
                     self.mark("tir::Stmt::Append");
                     // `+=` and `a.f = a.f + e` both give an `Append`.
                     if matches!(place, tir::Place::StructField { .. }) && value.ty == Type::STRING {
@@ -3738,6 +3794,7 @@ impl Walk {
                     scrutinee,
                     test,
                     else_block,
+                    ..
                 } => {
                     self.mark("tir::Stmt::LetElse");
                     match scrutinee.ty.kind() {
@@ -4111,6 +4168,50 @@ impl Walk {
                 self.mark("tir::ExprKind::Dbg");
                 self.tir_expr(operand, Parent::Other);
             }
+            tir::ExprKind::Assert { kind, message, .. } => {
+                self.mark("tir::ExprKind::Assert");
+                self.mark("prelude assert");
+                match kind {
+                    tir::AssertKind::Bool(cond) => {
+                        self.mark("tir::AssertKind::Bool");
+                        self.tir_expr(cond, Parent::Other);
+                    }
+                    tir::AssertKind::Compare {
+                        op,
+                        dispatch,
+                        lhs,
+                        rhs,
+                    } => {
+                        self.mark("tir::AssertKind::Compare");
+                        let op_key = match op {
+                            tir::AssertCompareOp::Eq => "tir::AssertCompareOp::Eq",
+                            tir::AssertCompareOp::Ne => "tir::AssertCompareOp::Ne",
+                            tir::AssertCompareOp::Lt => "tir::AssertCompareOp::Lt",
+                            tir::AssertCompareOp::Le => "tir::AssertCompareOp::Le",
+                            tir::AssertCompareOp::Gt => "tir::AssertCompareOp::Gt",
+                            tir::AssertCompareOp::Ge => "tir::AssertCompareOp::Ge",
+                        };
+                        self.mark(op_key);
+                        let disp_key = match dispatch {
+                            tir::AssertCompareDispatch::Generated => {
+                                "tir::AssertCompareDispatch::Generated"
+                            }
+                            tir::AssertCompareDispatch::NonePresence { .. } => {
+                                "tir::AssertCompareDispatch::NonePresence"
+                            }
+                            tir::AssertCompareDispatch::Method { .. } => {
+                                "tir::AssertCompareDispatch::Method"
+                            }
+                        };
+                        self.mark(disp_key);
+                        self.tir_expr(lhs, Parent::Other);
+                        self.tir_expr(rhs, Parent::Other);
+                    }
+                }
+                if let Some(message) = message {
+                    self.tir_expr(message, Parent::Other);
+                }
+            }
             tir::ExprKind::Panic(message) => {
                 self.mark("tir::ExprKind::Panic");
                 self.tir_expr(message, Parent::Other);
@@ -4175,7 +4276,7 @@ impl Walk {
                 self.mark("tir::ExprKind::Pop");
                 self.place(place);
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.mark("tir::ExprKind::Binary");
                 self.mark(match op {
                     tir::BinaryOp::Add => "tir::BinaryOp::Add",
@@ -4277,6 +4378,7 @@ impl Walk {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => {
                 self.mark("tir::ExprKind::If");
                 self.tir_expr(cond, Parent::Other);
@@ -10621,7 +10723,7 @@ impl<'f> Lets<'f> {
         match stmt {
             tir::Stmt::Let { init, .. } | tir::Stmt::Expr(init) => self.expr(init),
             tir::Stmt::Assign { place, value, .. }
-            | tir::Stmt::Append { place, value }
+            | tir::Stmt::Append { place, value, .. }
             | tir::Stmt::Push { place, value, .. }
             | tir::Stmt::Compound { place, value, .. } => {
                 self.place(place);
@@ -10725,6 +10827,18 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Unary { operand: x, .. }
             | tir::ExprKind::Move { operand: x } => self.expr(x),
             tir::ExprKind::Pop { place, .. } => self.place(place),
+            tir::ExprKind::Assert { kind, message, .. } => {
+                match kind {
+                    tir::AssertKind::Bool(cond) => self.expr(cond),
+                    tir::AssertKind::Compare { lhs, rhs, .. } => {
+                        self.expr(lhs);
+                        self.expr(rhs);
+                    }
+                }
+                if let Some(message) = message {
+                    self.expr(message);
+                }
+            }
             tir::ExprKind::ArrayFill { value: a, len: b }
             | tir::ExprKind::Index { base: a, index: b }
             | tir::ExprKind::Concat { lhs: a, rhs: b }
@@ -10740,7 +10854,7 @@ impl<'f> Lets<'f> {
                     self.expr(bound);
                 }
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.expr(lhs);
                 if matches!(op, tir::BinaryOp::And | tir::BinaryOp::Or) {
                     self.conditionally(|walk| walk.expr(rhs));
@@ -10762,6 +10876,7 @@ impl<'f> Lets<'f> {
                 cond: scrutinee,
                 then_block,
                 else_block,
+                ..
             }
             | tir::ExprKind::IfSome {
                 scrutinee,
@@ -10853,6 +10968,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Dbg { .. }
             | tir::ExprKind::Panic(_)
+            | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
@@ -10868,7 +10984,7 @@ impl<'f> Lets<'f> {
                 (!int || *op == tir::UnaryOp::Not || self.value(e).is_some())
                     && self.pure(operand, reads)
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 (!int
                     || (*op == tir::BinaryOp::Add && matches!(lhs.kind, tir::ExprKind::Int(0)))
                     || self.value(e).is_some())
@@ -10902,6 +11018,7 @@ impl<'f> Lets<'f> {
                 cond: scrutinee,
                 then_block,
                 else_block,
+                ..
             }
             | tir::ExprKind::IfSome {
                 scrutinee,
@@ -10954,7 +11071,7 @@ impl<'f> Lets<'f> {
         } = &e.kind
         {
             self.value(operand)?.checked_neg()
-        } else if let tir::ExprKind::Binary { op, lhs, rhs } = &e.kind {
+        } else if let tir::ExprKind::Binary { op, lhs, rhs, .. } = &e.kind {
             let (l, r) = (self.value(lhs)?, self.value(rhs)?);
             if let Some(int) = e.ty.int_type()
                 && int.is_signed()
@@ -10994,6 +11111,7 @@ fn lets_value_should_reject_each_overflowing_step() {
                 op,
                 lhs: Box::new(tir::Expr::new(tir::ExprKind::Int(lhs), Type::I64, span)),
                 rhs: Box::new(tir::Expr::new(tir::ExprKind::Int(rhs), Type::I64, span)),
+                cover: None,
             },
             Type::I64,
             span,

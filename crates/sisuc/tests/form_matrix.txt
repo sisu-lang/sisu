@@ -1217,3 +1217,8 @@ let _a = Some(move $)
 let _ = move $
 let _a = MvHolder(f: move $)
 mv_take(move $)
+# `assert` condition (plain and 2-operand comparison) and optional message.
+assert($)
+assert($, "msg")
+assert($ == k)
+assert(true, $)

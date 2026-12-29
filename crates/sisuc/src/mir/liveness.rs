@@ -202,7 +202,9 @@ fn written(stmt: &Statement, mut f: impl FnMut(LocalId)) {
         | Statement::MakeUnique { .. }
         | Statement::Check(_)
         | Statement::End(_)
-        | Statement::Free(_) => {}
+        | Statement::Free(_)
+        | Statement::RecordAssert
+        | Statement::Cover(_) => {}
     }
 }
 
@@ -227,7 +229,10 @@ fn statement(stmt: &Statement, read: &mut impl FnMut(LocalId)) {
             scrutinee: local, ..
         }
         | Statement::Free(local) => read(*local),
-        Statement::ScopeRelease(_) | Statement::End(_) => {}
+        Statement::ScopeRelease(_)
+        | Statement::End(_)
+        | Statement::RecordAssert
+        | Statement::Cover(_) => {}
     }
 }
 
@@ -297,6 +302,15 @@ fn terminator(term: &Terminator, read: &mut impl FnMut(LocalId)) {
         | Terminator::SwitchValue { operand: op, .. }
         | Terminator::Return(Some(op))
         | Terminator::Panic { message: op, .. } => operand(op, read),
+        Terminator::AssertPanic { message, sides, .. } => {
+            if let Some(op) = message {
+                operand(op, read);
+            }
+            if let Some((lhs, rhs)) = sides {
+                operand(lhs, read);
+                operand(rhs, read);
+            }
+        }
         Terminator::IfPresent { optional, .. } => read(*optional),
         Terminator::SwitchTag { place, .. }
         | Terminator::TestPresent { place, .. }

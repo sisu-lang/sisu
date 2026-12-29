@@ -239,10 +239,12 @@ struct Slots {
     len: usize,
 }
 
+type ShownAt = (Span, crate::diagnostic::ShownBy);
+
 /// What live code shows of its structs (see `Checker::shown_types`).
 struct Shown {
-    /// By struct, the first live `dbg` that can show its fields.
-    dbg_structs: Vec<Option<Span>>,
+    /// By struct, the first live `dbg` or `assert` that can show its fields.
+    dbg_structs: Vec<Option<ShownAt>>,
     /// By struct, whether live code reads each of its fields by showing it.
     read: Vec<bool>,
 }
@@ -428,36 +430,39 @@ impl Checker<'_> {
                 .collect()
         };
         let mut found = Vec::new();
-        let mut report =
-            |kind: Definition, at: Span, item: usize, shown: Option<Span>, named: Option<Span>| {
-                // The prelude is out of the user's sight, so nothing in it is unused.
-                if at.in_prelude() {
-                    return;
-                }
-                let name = self.text(at);
-                if name.starts_with('_') {
-                    return;
-                }
-                let uses = describe(&std::mem::take(&mut cited[item]));
-                let name = name.to_string();
-                let d = match kind {
-                    Definition::Field | Definition::Variant => DiagnosticKind::UnusedMember {
-                        kind,
-                        name,
-                        at,
-                        shown,
-                        uses,
-                    },
-                    _ => DiagnosticKind::UnusedItem {
-                        kind,
-                        name,
-                        at,
-                        named,
-                        uses,
-                    },
-                };
-                found.push(d.into());
+        let mut report = |kind: Definition,
+                          at: Span,
+                          item: usize,
+                          shown: Option<ShownAt>,
+                          named: Option<Span>| {
+            // The prelude is out of the user's sight, so nothing in it is unused.
+            if at.in_prelude() {
+                return;
+            }
+            let name = self.text(at);
+            if name.starts_with('_') {
+                return;
+            }
+            let uses = describe(&std::mem::take(&mut cited[item]));
+            let name = name.to_string();
+            let d = match kind {
+                Definition::Field | Definition::Variant => DiagnosticKind::UnusedMember {
+                    kind,
+                    name,
+                    at,
+                    shown,
+                    uses,
+                },
+                _ => DiagnosticKind::UnusedItem {
+                    kind,
+                    name,
+                    at,
+                    named,
+                    uses,
+                },
             };
+            found.push(d.into());
+        };
         for f in (0..functions).filter(|&f| !reached.live[f]) {
             let held = holders[f].is_none_or(built);
             // A dead block is reported itself, or its type is.
@@ -607,15 +612,15 @@ impl Checker<'_> {
     /// show them.
     fn shown_types(&self, live: &[bool]) -> Shown {
         let is_live = |owner: Option<Owner>| owner.is_some_and(|o| live[self.owner_index(o)]);
-        let mut dbgs: Vec<(Span, Type)> = (self.dbg_shown.iter())
+        let mut dbgs: Vec<(ShownAt, Type)> = (self.dbg_shown.iter())
             .filter(|&&(owner, ..)| is_live(owner))
-            .map(|&(_, ty, span)| (span, ty))
+            .map(|&(_, ty, span, by)| ((span, by), ty))
             .collect();
-        dbgs.sort_unstable_by_key(|(span, _)| span.start());
+        dbgs.sort_unstable_by_key(|((span, _), _)| span.start());
         let reads = (self.read_shown.iter()).filter(|&&(owner, ..)| is_live(owner));
-        let mut roots: Vec<(Mode, Option<Span>, Type)> = dbgs
+        let mut roots: Vec<(Mode, Option<ShownAt>, Type)> = dbgs
             .into_iter()
-            .map(|(span, ty)| (Mode::Dbg, Some(span), ty))
+            .map(|(shown_at, ty)| (Mode::Dbg, Some(shown_at), ty))
             .collect();
         roots.extend(reads.map(|&(_, ty, interface)| {
             let mode = if interface == self.lang.eq {
@@ -913,6 +918,7 @@ impl Checker<'_> {
         let mut stack: Vec<usize> = (names.enumerate())
             .filter(|&(o, name)| {
                 Some(o) == main
+                    || (o < functions && self.signatures[o].facts.test.is_some())
                     || name
                         .is_some_and(|name| !name.in_prelude() && self.text(name).starts_with('_'))
             })

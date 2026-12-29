@@ -15,7 +15,10 @@ Failure class: <the class of the round's findings, such as an incomplete fix or 
 
 Test first: the tests of each change in behaviour go in one commit titled "Add failing tests",
 each red at the base. For a table-driven red test, verify that each new failure row fails on its
-own at the base. Check that no trailing use settles the local on its own. Then the fix commits. A test that kills a surviving mutant, or that holds
+own at the base. Check that no trailing use settles the local on its own. Then the fix commits.
+When a new test lives in the fix commit because it calls a new helper or changed signature, revert
+the guarded branch or call locally, verify it fails for the stated cause, restore the code, and
+report that proof. A test that kills a surviving mutant, or that holds
 the rule of code a ruling kept, is green at the base: commit it on its own and say why.
 A change whose tests are in `scripts/test_*.py` has no separate test commit, because the
 `python-tests` pre-commit hook rejects a red test. Its tests go into the fix commit.

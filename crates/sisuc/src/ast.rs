@@ -33,6 +33,7 @@ pub(crate) struct Program {
 pub(crate) struct Broken {
     pub(crate) name: Ident,
     pub(crate) kind: BrokenKind,
+    pub(crate) has_test: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

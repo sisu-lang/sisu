@@ -441,12 +441,14 @@ impl Checker<'_> {
         span: Span,
         operands: Vec<tir::Expr>,
         ops: &[CompareOp],
+        cover: &[tir::BranchCover],
     ) -> tir::Expr {
         if let [op] = ops {
             return self.spilled(span, Type::BOOL, operands, |operands| {
                 tir::ExprKind::Compare {
                     operands,
                     ops: vec![*op],
+                    cover: Vec::new(),
                 }
             });
         }
@@ -468,6 +470,7 @@ impl Checker<'_> {
                 tir::ExprKind::Compare {
                     operands: vec![read(i), read(i + 1)],
                     ops: vec![ops[i]],
+                    cover: Vec::new(),
                 },
                 Type::BOOL,
                 span,
@@ -478,7 +481,8 @@ impl Checker<'_> {
         for i in (1..ops.len()).rev() {
             let bind = lets.pop().expect("each operand should have its `let`");
             let inner = block_expr(vec![bind], Some(rest), Type::BOOL, span);
-            rest = and(pair(i - 1), inner, span);
+            let link_cover = cover.get(i - 1).cloned().map(Box::new);
+            rest = and(pair(i - 1), inner, span, link_cover);
         }
         block_expr(lets, Some(rest), Type::BOOL, span)
     }
@@ -517,6 +521,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(Type::STRING, method.name.as_str()),
                 want: 0,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
@@ -580,6 +585,7 @@ impl Checker<'_> {
             let reported = self.error(DiagnosticKind::ArgumentCount {
                 name: to.to_string(),
                 want: 1,
+                want_max: None,
                 found: args.len(),
                 at: span,
             });
@@ -893,12 +899,18 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
 }
 
 /// `lhs && rhs`, at `span`.
-fn and(lhs: tir::Expr, rhs: tir::Expr, span: Span) -> tir::Expr {
+fn and(
+    lhs: tir::Expr,
+    rhs: tir::Expr,
+    span: Span,
+    cover: Option<Box<tir::BranchCover>>,
+) -> tir::Expr {
     tir::Expr::new(
         tir::ExprKind::Binary {
             op: tir::BinaryOp::And,
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
+            cover,
         },
         Type::BOOL,
         span,

@@ -1357,6 +1357,7 @@ pub(super) fn if_some(
     then: tir::Expr,
     other: Option<tir::Expr>,
     span: Span,
+    cover: Option<Box<tir::BranchCover>>,
 ) -> tir::Expr {
     let ty = then.ty;
     let block = |value: Option<tir::Expr>| tir::Block {
@@ -1364,7 +1365,7 @@ pub(super) fn if_some(
         value: value.map(Box::new),
         ty,
     };
-    let (then_block, else_block) = (block(Some(then)), Some(block(other)));
+    let (then_block, else_block) = (block(Some(then)), Some(Box::new(block(other))));
     tir::Expr::new(
         tir::ExprKind::IfSome {
             origin: Box::new(origin),
@@ -1372,6 +1373,7 @@ pub(super) fn if_some(
             scrutinee: Box::new(scrutinee),
             then_block,
             else_block,
+            cover,
         },
         ty,
         span,
@@ -1597,7 +1599,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
                 let if_let = matches!(e.kind, tir::ExprKind::IfSome { .. });
                 return Some((e.span, if_let));
             }
-            tail(then_block).or_else(|| else_block.as_ref().and_then(tail))
+            tail(then_block).or_else(|| else_block.as_deref().and_then(tail))
         }
         tir::ExprKind::Match { arms, .. } => {
             // A made arm is the missing `else` of an `if let` on an enum.
@@ -1637,6 +1639,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Print { .. }
         | tir::ExprKind::Dbg { .. }
         | tir::ExprKind::Panic(_)
+        | tir::ExprKind::Assert { .. }
         | tir::ExprKind::ReadLine
         | tir::ExprKind::ArrayLit(_)
         | tir::ExprKind::ArrayFill { .. }
@@ -1824,7 +1827,8 @@ impl Checker<'_> {
                 | tir::ExprKind::Break { .. }
                 | tir::ExprKind::Continue { .. }
                 | tir::ExprKind::Return(_)
-                | tir::ExprKind::MutCall { .. } => ArrayBranches::Clean,
+                | tir::ExprKind::MutCall { .. }
+                | tir::ExprKind::Assert { .. } => ArrayBranches::Clean,
             }
         })
     }

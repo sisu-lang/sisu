@@ -813,6 +813,7 @@ pub(super) fn statement<'a>(
             }
         }
         Statement::Free(local) => f(*local, Effect::Free, None),
+        Statement::RecordAssert | Statement::Cover(_) => {}
     }
 }
 
@@ -993,6 +994,15 @@ pub(super) fn terminator<'a>(
         Terminator::Return(Some(op)) | Terminator::Panic { message: op, .. } => {
             consumed(op, lowered, f);
         }
+        Terminator::AssertPanic { message, sides, .. } => {
+            if let Some(op) = message {
+                consumed(op, lowered, f);
+            }
+            if let Some((lhs, rhs)) = sides {
+                operand(lhs, lowered, f);
+                operand(rhs, lowered, f);
+            }
+        }
         Terminator::IfPresent { optional, .. } => f(*optional, Effect::Read, None),
         // A presence test reads in place too, and sets no state on either edge.
         Terminator::SwitchTag { place, .. }
@@ -1090,12 +1100,13 @@ fn same_projections(a: &[Projection], b: &[Projection]) -> bool {
 }
 
 /// Whether `stmt` cannot change whether the optionals of `write`'s path hold a value, so a chain
-/// of proofs runs through it. A `check` only panics. A `make_unique` copies a shared block and
-/// changes no value; its own `Some`s have their own proofs. An assignment of a copy or a use
-/// changes only its own local, which is neither the root of the path nor an index local of it.
+/// of proofs runs through it. A `check` only panics. A `cover` writes only the coverage bitmap.
+/// A `make_unique` copies a shared block and changes no value; its own `Some`s have their own
+/// proofs. An assignment of a copy or a use changes only its own local, which is neither the root
+/// of the path nor an index local of it.
 fn keeps_proofs(stmt: &Statement, write: &Place, last: usize) -> bool {
     match stmt {
-        Statement::Check(_) | Statement::MakeUnique { .. } => true,
+        Statement::Check(_) | Statement::MakeUnique { .. } | Statement::Cover(_) => true,
         Statement::Assign {
             dest: Some(dest),
             value:
@@ -1235,6 +1246,7 @@ fn proves(
                 | Terminator::SwitchValue { .. }
                 | Terminator::Return(_)
                 | Terminator::Panic { .. }
+                | Terminator::AssertPanic { .. }
                 | Terminator::Unreachable => return false,
             }
         }
@@ -1287,7 +1299,10 @@ fn restores_proved_take(function: &Function, block: usize, at: usize, stored: &P
             Statement::ScopeRelease(_) | Statement::Free(_) | Statement::TakeApart { .. } => {
                 return false;
             }
-            Statement::Check(_) | Statement::End(_) => {}
+            Statement::Check(_)
+            | Statement::End(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => {}
         }
     }
     false
@@ -1423,7 +1438,9 @@ fn takes(function: &Function, graph: &Graph, tree: &Tree) -> Result<(), Violatio
                 | Statement::Push { .. }
                 | Statement::Pop { .. }
                 | Statement::MoveOut { .. }
-                | Statement::Free(_) => (None, None),
+                | Statement::Free(_)
+                | Statement::RecordAssert
+                | Statement::Cover(_) => (None, None),
             };
             statement(stmt, false, &mut |local, effect, at| {
                 let own = at
@@ -1666,6 +1683,7 @@ impl TakeGuard {
                 | Terminator::SwitchValue { .. }
                 | Terminator::Return(_)
                 | Terminator::Panic { .. }
+                | Terminator::AssertPanic { .. }
                 | Terminator::Unreachable => return empty,
             }
         };

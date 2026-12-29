@@ -243,6 +243,9 @@ codes! {
     MoveSelfInRequirement = "E0189",
     NoCopyNotAllowed = "E0190",
     CannotDisplay = "E0191",
+    TestOnMain = "E0192",
+    TestSignature = "E0193",
+    CallToTest = "E0194",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -716,6 +719,20 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         first: Span,
     },
+    /// `@test` at `attr` placed on `main`, whose name is at `at`.
+    TestOnMain { at: Span, attr: Span },
+    /// A `@test` function at `attr` with an invalid signature part at `at`.
+    TestSignature {
+        at: Span,
+        attr: Span,
+        form: TestForm,
+    },
+    /// A direct call at `at` to a `@test` function named `name`, marked at `defined`.
+    CallToTest {
+        name: String,
+        at: Span,
+        defined: Span,
+    },
     /// A use at `at` of the deprecated `kind` named `name`, marked `@deprecated` at `attr` with
     /// `reason`.
     Deprecated {
@@ -1091,10 +1108,12 @@ pub(crate) enum DiagnosticKind {
         what: &'static str,
         at: Span,
     },
-    /// A call at `at` of `name`, which takes `want` arguments, with `found`.
+    /// A call at `at` of `name`, which takes `want` arguments (or `want..=want_max` when
+    /// `want_max` is `Some`), with `found`.
     ArgumentCount {
         name: String,
         want: usize,
+        want_max: Option<usize>,
         found: usize,
         at: Span,
     },
@@ -1676,13 +1695,13 @@ pub(crate) enum DiagnosticKind {
         uses: Vec<(Span, UsedBy, String)>,
     },
     /// The field or variant `name` (its `kind`), whose name in its declaration is at `at`, which
-    /// no live code reads or builds; `uses` are as `UnusedItem`'s. `shown` is the `dbg` call that
-    /// shows a field, which is not a read.
+    /// no live code reads or builds; `uses` are as `UnusedItem`'s. `shown` is the `dbg` or
+    /// `assert` call that shows a field, which is not a read.
     UnusedMember {
         kind: Definition,
         name: String,
         at: Span,
-        shown: Option<Span>,
+        shown: Option<(Span, ShownBy)>,
         uses: Vec<(Span, UsedBy, String)>,
     },
     /// The local `name`, or the parameter when `param`, declared at `at`, which nothing reads;
@@ -2258,14 +2277,21 @@ impl Definition {
     }
 }
 
+/// The construct that shows a field without reading it, for the `W0013` secondary label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShownBy {
+    Dbg,
+    Assert,
+}
+
 /// The W0012 or W0013 of the item or member `name`, whose name is at `at`. `shown` is the `dbg`
-/// call that shows it. `named` is the first type that names a struct or an enum.
+/// or `assert` call that shows it. `named` is the first type that names a struct or an enum.
 fn unused_name(
     code: Code,
     kind: Definition,
     name: &str,
     at: Span,
-    shown: Option<Span>,
+    shown: Option<(Span, ShownBy)>,
     named: Option<Span>,
     uses: Vec<(Span, UsedBy, String)>,
 ) -> Diagnostic {
@@ -2288,9 +2314,13 @@ fn unused_name(
     .with_label(format!("never {verb}"))
     .with_help(help);
     let d = match shown {
-        Some(call) => d.with_secondary(
+        Some((call, ShownBy::Dbg)) => d.with_secondary(
             call,
             format!("`dbg` can show `{name}` here, but `dbg` is not a read"),
+        ),
+        Some((call, ShownBy::Assert)) => d.with_secondary(
+            call,
+            format!("`assert` can show `{name}` on failure, but `assert` is not a read"),
         ),
         None => d,
     };
@@ -3405,6 +3435,16 @@ pub(crate) enum UnknownAttributeHelp {
     List(Vec<String>),
 }
 
+/// Which part of a `@test` function's signature is invalid (`TestSignature`).
+pub(crate) enum TestForm {
+    /// Type parameters (`<T>`) are not allowed on `@test`.
+    TypeParams,
+    /// Value parameters (`(x: i64)`) are not allowed on `@test`.
+    Params,
+    /// Return types other than `unit` are not allowed on `@test`.
+    ReturnType,
+}
+
 /// How an attribute argument does not fit (`AttributeArgument`).
 pub(crate) enum AttributeArgumentKind {
     /// An interpolated string in an attribute argument.
@@ -3429,12 +3469,18 @@ pub(crate) enum AttributeArgumentKind {
         attr: &'static str,
         label: &'static str,
     },
-    /// A `reason` string that is empty or holds only whitespace.
-    EmptyReason,
-    /// A `reason` string that holds a line break.
-    LineBreakInReason,
-    /// A `reason` string that holds a control character other than a line break.
-    ControlCharInReason,
+    /// An integer argument whose value is outside `min..=max`.
+    IntOutOfRange {
+        label: &'static str,
+        min: u64,
+        max: u64,
+    },
+    /// A string argument that is empty or holds only whitespace.
+    EmptyString { label: &'static str },
+    /// A string argument that holds a line break.
+    LineBreakInString { label: &'static str },
+    /// A string argument that holds a control character other than a line break.
+    ControlCharInString { label: &'static str },
     /// An argument label written twice on the same attribute.
     LabelTwice { label: &'static str, first: Span },
     /// An argument value whose kind does not match the parameter's kind.
@@ -5415,20 +5461,60 @@ impl From<DiagnosticKind> for Diagnostic {
                         .with_label(format!("no `{label}`"))
                         .with_help(help)
                 }
-                AttributeArgumentKind::EmptyReason => {
-                    Diagnostic::coded(code, at, "the reason is empty")
+                AttributeArgumentKind::IntOutOfRange { label, min, max } => Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{label}` must be between {min} and {max}"),
+                )
+                .with_label("out of range")
+                .with_help(format!("use a value from {min} to {max}")),
+                AttributeArgumentKind::EmptyString { label } => {
+                    let message = if label == "reason" {
+                        "the reason is empty".to_string()
+                    } else {
+                        format!("`{label}` is empty")
+                    };
+                    let help = match label {
+                        "reason" => "give a reason that says what to use instead",
+                        "panic" => "give text that the panic message must contain",
+                        "skip" => "give a short reason why the test is skipped",
+                        _ => "give a non-empty value",
+                    };
+                    Diagnostic::coded(code, at, message)
                         .with_label("empty")
-                        .with_help("give a reason that says what to use instead")
+                        .with_help(help)
                 }
-                AttributeArgumentKind::LineBreakInReason => {
-                    Diagnostic::coded(code, at, "the reason is more than one line")
+                AttributeArgumentKind::LineBreakInString { label } => {
+                    let (message, help) = if label == "reason" {
+                        (
+                            "the reason is more than one line".to_string(),
+                            "keep it to one line; it is printed in a one-line warning",
+                        )
+                    } else {
+                        (
+                            format!("`{label}` is more than one line"),
+                            "keep it to one line",
+                        )
+                    };
+                    Diagnostic::coded(code, at, message)
                         .with_label("holds a line break")
-                        .with_help("keep it to one line; it is printed in a one-line warning")
+                        .with_help(help)
                 }
-                AttributeArgumentKind::ControlCharInReason => {
-                    Diagnostic::coded(code, at, "the reason holds a control character")
+                AttributeArgumentKind::ControlCharInString { label } => {
+                    let (message, help) = if label == "reason" {
+                        (
+                            "the reason holds a control character".to_string(),
+                            "write only printable text; the reason is printed to the terminal",
+                        )
+                    } else {
+                        (
+                            format!("`{label}` holds a control character"),
+                            "write only printable text",
+                        )
+                    };
+                    Diagnostic::coded(code, at, message)
                         .with_label("control character")
-                        .with_help("write only printable text; the reason is printed to the terminal")
+                        .with_help(help)
                 }
                 AttributeArgumentKind::LabelTwice { label, first } => {
                     Diagnostic::coded(code, at, format!("`{label}` given twice"))
@@ -5500,6 +5586,43 @@ impl From<DiagnosticKind> for Diagnostic {
             .with_label(format!("conflicts with `@{first_name}`"))
             .with_secondary(first, format!("`@{first_name}` is here"))
             .with_help("keep one of them"),
+            DiagnosticKind::TestOnMain { at, attr } => {
+                Diagnostic::coded(code, at, "`main` cannot carry `@test`")
+                    .with_label("program entry point")
+                    .with_secondary(attr, "marked as a test here")
+                    .with_help("move the test into a separate `@test` function")
+            }
+            DiagnosticKind::TestSignature { at, attr, form } => {
+                let (message, label, help) = match form {
+                    TestForm::TypeParams => (
+                        "a `@test` function takes no type parameters",
+                        "type parameters not allowed",
+                        "call a generic helper function from a non-generic `@test` function",
+                    ),
+                    TestForm::Params => (
+                        "a `@test` function takes no parameters",
+                        "parameters not allowed",
+                        "remove the parameters or move the logic into a helper function",
+                    ),
+                    TestForm::ReturnType => (
+                        "a `@test` function must return `unit`",
+                        "expected `unit`",
+                        "remove the return type",
+                    ),
+                };
+                Diagnostic::coded(code, at, message)
+                    .with_label(label)
+                    .with_secondary(attr, "marked as a test here")
+                    .with_help(help)
+            }
+            DiagnosticKind::CallToTest {
+                name,
+                at,
+                defined,
+            } => Diagnostic::coded(code, at, format!("cannot call `@test` function `{name}`"))
+                .with_label("test function")
+                .with_secondary(defined, "defined as a test here")
+                .with_help("move the shared logic into a normal helper function"),
             DiagnosticKind::Deprecated {
                 kind,
                 name,
@@ -6398,26 +6521,39 @@ impl From<DiagnosticKind> for Diagnostic {
                 name,
                 at,
                 suggestion,
-            } => similar(
-                Diagnostic::coded(code, at, format!("cannot find function `{name}`")),
-                at,
-                suggestion,
-            ),
+            } => {
+                let d = similar(
+                    Diagnostic::coded(code, at, format!("cannot find function `{name}`")),
+                    at,
+                    suggestion,
+                );
+                match name.as_str() {
+                    "assert_eq" => d.with_help(
+                        "Sisu uses `assert(a == b)` and prints both values on failure",
+                    ),
+                    "assert_ne" => d.with_help(
+                        "Sisu uses `assert(a != b)` and prints both values on failure",
+                    ),
+                    _ => d,
+                }
+            }
             DiagnosticKind::NotAFunction { name, what, at } => {
                 Diagnostic::coded(code, at, format!("`{name}` is {what}, not a function"))
             }
             DiagnosticKind::ArgumentCount {
                 name,
                 want,
+                want_max,
                 found,
                 at,
             } => {
-                let plural = if want == 1 { "" } else { "s" };
-                Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`{name}` takes {want} argument{plural}, found {found}"),
-                )
+                let message = if let Some(max) = want_max {
+                    format!("`{name}` takes {want} or {max} arguments, found {found}")
+                } else {
+                    let plural = if want == 1 { "" } else { "s" };
+                    format!("`{name}` takes {want} argument{plural}, found {found}")
+                };
+                Diagnostic::coded(code, at, message)
             }
             DiagnosticKind::AlreadyConverted {
                 value,

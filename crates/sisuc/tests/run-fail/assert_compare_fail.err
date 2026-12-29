@@ -1,0 +1,3 @@
+sisu: panic at assert_compare_fail.sisu:6:5: assertion failed: sum mismatch (total == 42)
+  left:  41
+  right: 42

@@ -506,6 +506,7 @@ fn unreachable_blocks_should_find_a_disconnected_cycle() {
         muts: Vec::new(),
         move_params: Vec::new(),
         ret: Type::UNIT,
+        is_test: false,
         prelude: false,
         inlining: tir::Inlining::Default,
         quiet: false,

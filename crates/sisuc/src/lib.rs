@@ -6,6 +6,7 @@ mod ast;
 mod check;
 mod codegen;
 mod conformance;
+mod coverage;
 mod diagnostic;
 mod front_end;
 mod fuzz;
@@ -26,6 +27,7 @@ mod report;
 mod run;
 mod source;
 mod symbol;
+mod test_runner;
 mod timings;
 mod tir;
 mod types;
@@ -82,6 +84,10 @@ enum Mode {
     },
     /// Print the explanation of a diagnostic code.
     Explain { code: String },
+    /// Compile and run `@test` functions, each in its own child process.
+    Test(args::TestArgs),
+    /// Run strict verification gates and coverage checks on `@test` functions.
+    Verify(args::VerifyArgs),
     Build {
         input: Source,
         output: PathBuf,
@@ -207,11 +213,19 @@ pub fn cli() -> ExitCode {
             return ExitCode::from(u8::try_from(e.exit_code()).unwrap_or(2));
         }
     };
-    EXITS_AFTER.store(!matches!(mode, Mode::Run { .. }), Ordering::Relaxed);
+    EXITS_AFTER.store(
+        !matches!(mode, Mode::Run { .. } | Mode::Test(_) | Mode::Verify(_)),
+        Ordering::Relaxed,
+    );
     let color = report::use_color(
         io::stderr().is_terminal(),
         std::env::var_os("NO_COLOR").as_deref(),
     );
+    match mode {
+        Mode::Test(test_args) => return run_test_command(&test_args, &format, color),
+        Mode::Verify(verify_args) => return run_verify_command(&verify_args, &format, color),
+        _ => {}
+    }
     let reporter = Reporter::new(io::stderr(), format.clone(), color);
     execute(reporter, &format, mode)
 }
@@ -259,6 +273,9 @@ fn execute(mut reporter: Report, format: &Format, mode: Mode) -> ExitCode {
             args,
             backend,
         } => return run::run(reporter, format, &source, &args, &backend),
+        Mode::Test(_) | Mode::Verify(_) => {
+            unreachable!("`cli` should dispatch `Mode::Test` and `Mode::Verify` before `execute`")
+        }
     };
     reporter.timings(&timings.report());
     // A report that did not reach stderr is not a success.
@@ -313,7 +330,7 @@ fn explain(reporter: &mut Report, code: &str) -> ExitCode {
 }
 
 /// Reads the bytes of `input`, at most `MAX_SOURCE` of them, or reports why it cannot.
-fn read_bytes(reporter: &mut Report, input: &Path) -> Option<Vec<u8>> {
+fn read_bytes<W: Write>(reporter: &mut Reporter<W>, input: &Path) -> Option<Vec<u8>> {
     let read = fs::File::open(input)
         .and_then(|file| read_at_most(&file, file.metadata()?.len(), source::MAX_SOURCE));
     let path = input.to_string_lossy();
@@ -346,7 +363,7 @@ fn read_at_most(reader: impl Read, len: u64, limit: usize) -> io::Result<Option<
 /// The name diagnostics and panics give `input`, and its text, or why it cannot be read. Text
 /// that is not UTF-8 is a diagnostic at its first invalid byte, rendered over the valid text
 /// before it, so the renderer never sees bad UTF-8.
-fn read_source(reporter: &mut Report, input: &Source) -> Option<(String, String)> {
+fn read_source<W: Write>(reporter: &mut Reporter<W>, input: &Source) -> Option<(String, String)> {
     let (name, bytes) = match input {
         Source::File(path) => (
             path.to_string_lossy().into_owned(),
@@ -464,6 +481,8 @@ struct UnitInput<'src> {
     rc_checks: bool,
     /// Whether the values of the IR keep their names, such as `%call`. Only the IR text shows them.
     keep_names: bool,
+    mode: tir::CompileMode,
+    cov_len: usize,
 }
 
 /// Builds each of `units` and runs `finish` on its index, its module and its target machine, and
@@ -499,15 +518,19 @@ fn each_unit<T: Send>(
                     discard_value_names(&context);
                 }
                 let module = unit_timings.time(timings::Stage::Codegen, || match &analyses {
-                    None => codegen::compile(
+                    None => codegen::compile_unit(
                         &context,
                         input.program,
                         input.mir,
+                        &codegen::Analyses::new(input.program, input.mir, input.source),
+                        &units[at],
                         input.path,
                         input.source,
                         &machine,
                         input.level,
                         input.rc_checks,
+                        input.mode,
+                        input.cov_len,
                     ),
                     Some(analyses) => codegen::compile_unit(
                         &context,
@@ -520,6 +543,8 @@ fn each_unit<T: Send>(
                         &machine,
                         input.level,
                         input.rc_checks,
+                        input.mode,
+                        input.cov_len,
                     ),
                 });
                 let done = finish(at, &module, &machine, &mut unit_timings);
@@ -580,6 +605,8 @@ fn emit_ir(
             level,
             rc_checks,
             keep_names: true,
+            mode: tir::CompileMode::Program,
+            cov_len: 0,
         },
         units,
         timings,
@@ -672,6 +699,8 @@ fn emit_ir_raw(
             level: OptLevel::O0,
             rc_checks,
             keep_names: true,
+            mode: tir::CompileMode::Program,
+            cov_len: 0,
         },
         units,
         timings,
@@ -735,6 +764,1119 @@ pub(crate) fn check_bytes<W: Write>(
         source,
         diagnostics,
         program,
+    }
+}
+
+/// Runs `sisu test` with all JSON Lines routed to stdout in `--format json` mode and text
+/// diagnostics routed to stderr in `--format text` mode.
+fn run_test_command(args: &args::TestArgs, format: &Format, color: bool) -> ExitCode {
+    match format {
+        Format::Json => {
+            let reporter = Reporter::new(io::stdout(), Format::Json, false);
+            run_test_with(reporter, args, true)
+        }
+        Format::Text => {
+            let reporter = Reporter::new(io::stderr(), Format::Text, color);
+            run_test_with(reporter, args, false)
+        }
+    }
+}
+
+fn finish_test_empty<W: Write>(
+    reporter: Reporter<W>,
+    json_mode: bool,
+    all_passed: bool,
+    filtered_out: usize,
+    start: std::time::Instant,
+) -> ExitCode {
+    let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let complete = if json_mode {
+        reporter.finish_json_with(|errors, warnings, codes| {
+            diagnostic::json::test_summary(
+                all_passed,
+                0,
+                0,
+                0,
+                filtered_out,
+                errors,
+                warnings,
+                codes,
+                ms,
+            )
+        })
+    } else {
+        reporter.finish()
+    };
+    if all_passed && complete {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn run_test_with<W: Write>(
+    mut reporter: Reporter<W>,
+    args: &args::TestArgs,
+    json_mode: bool,
+) -> ExitCode {
+    let start = std::time::Instant::now();
+    let Some((name, text)) = read_source(&mut reporter, &args.source) else {
+        return finish_test_empty(reporter, json_mode, false, 0, start);
+    };
+    let (program, diagnostics) = front_end::checked_timed_with_mode(
+        front_end::PRELUDE_SOURCE,
+        &text,
+        &mut Timings::off(),
+        tir::CompileMode::Test,
+    );
+    let Some(program) = program else {
+        reporter.diagnostics(&name, &text, &diagnostics);
+        return finish_test_empty(reporter, json_mode, false, 0, start);
+    };
+
+    let all_tests = test_runner::discover_tests(&program, &name, &text);
+    let filter = args.filter.as_deref().filter(|f| !f.is_empty());
+    let selected: Vec<test_runner::TestMeta> = all_tests
+        .iter()
+        .filter(|t| filter.is_none_or(|f| t.name.contains(f)))
+        .cloned()
+        .collect();
+    let filtered_out = all_tests.len() - selected.len();
+
+    if let Some(f) = filter
+        && selected.is_empty()
+    {
+        reporter.diagnostics(&name, &text, &diagnostics);
+        reporter.tool_error(&format!("no tests matched filter \"{f}\""));
+        release(program);
+        return finish_test_empty(reporter, json_mode, false, filtered_out, start);
+    }
+
+    if args.list {
+        reporter.diagnostics(&name, &text, &diagnostics);
+        release(program);
+        return finish_test_list(reporter, &selected, json_mode, filtered_out, start);
+    }
+
+    let Some(outcomes) = build_and_run_tests(
+        &mut reporter,
+        program,
+        diagnostics,
+        &selected,
+        &name,
+        &text,
+        args,
+    ) else {
+        return finish_test_empty(reporter, json_mode, false, filtered_out, start);
+    };
+
+    report_test_outcomes(
+        reporter,
+        &name,
+        &outcomes,
+        filtered_out,
+        args.nocapture,
+        json_mode,
+        start,
+    )
+}
+
+fn finish_test_list<W: Write>(
+    mut reporter: Reporter<W>,
+    selected: &[test_runner::TestMeta],
+    json_mode: bool,
+    filtered_out: usize,
+    start: std::time::Instant,
+) -> ExitCode {
+    if json_mode {
+        for t in selected {
+            let line =
+                diagnostic::json::test_list(&t.name, &t.file, t.line, t.skip_reason.is_some());
+            reporter.raw_line(&line);
+        }
+        return finish_test_empty(reporter, true, true, filtered_out, start);
+    }
+    let mut text_list = String::new();
+    for t in selected {
+        text_list.push_str(&t.name);
+        text_list.push('\n');
+    }
+    // Finish the reporter before writing stdout so warnings and their summary stay together.
+    let report_ok = reporter.finish();
+    let stdout_ok = write_stdout_text(&text_list);
+    if report_ok && stdout_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn build_and_run_tests<W: Write>(
+    reporter: &mut Reporter<W>,
+    program: Program,
+    diagnostics: Vec<Diagnostic>,
+    selected: &[test_runner::TestMeta],
+    name: &str,
+    text: &str,
+    args: &args::TestArgs,
+) -> Option<Vec<test_runner::TestOutcome>> {
+    if selected.is_empty() || selected.iter().all(|t| t.skip_reason.is_some()) {
+        reporter.diagnostics(name, text, &diagnostics);
+        release(program);
+        return Some(
+            selected
+                .iter()
+                .map(|meta| test_runner::TestOutcome {
+                    reason: meta.skip_reason.as_deref().map(str::to_owned),
+                    meta: meta.clone(),
+                    status: test_runner::TestStatus::Skip,
+                    duration_ms: 0,
+                    assertions: None,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    report: None,
+                })
+                .collect(),
+        );
+    }
+    let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
+        |runtime| {
+            check_temp_dir()?;
+            link::probe_linker(args.backend.linker.as_deref())?;
+            Ok(runtime)
+        },
+    ) {
+        Ok(runtime) => runtime,
+        Err(message) => {
+            reporter.diagnostics(name, text, &diagnostics);
+            reporter.tool_error(&message);
+            release(program);
+            return None;
+        }
+    };
+    let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Test) {
+        Ok(p) => {
+            reporter.diagnostics(name, text, &diagnostics);
+            p
+        }
+        Err(found) => {
+            let merged = front_end::merge_mono_errors(diagnostics, found);
+            reporter.diagnostics(name, text, &merged);
+            return None;
+        }
+    };
+    let dir = match run::private_dir(&std::env::temp_dir(), fresh_names("")) {
+        Ok(dir) => test_runner::TempDirGuard(dir),
+        Err(message) => {
+            reporter.tool_error(&message);
+            release(mono_program);
+            return None;
+        }
+    };
+    let exe = dir.0.join("test-runner");
+    let built = compile_for_mode(
+        &mono_program,
+        name,
+        text,
+        &runtime,
+        &exe,
+        &dir.0,
+        &args.backend,
+        tir::CompileMode::Test,
+        0,
+        &mut Timings::off(),
+    );
+    release(mono_program);
+    if let Err(message) = built {
+        reporter.tool_error(&message);
+        return None;
+    }
+    let config = test_runner::RunConfig {
+        exe,
+        report_dir: dir.0.clone(),
+        jobs: args.jobs,
+        default_timeout_secs: args.timeout_secs,
+        report_all: false,
+        expected_cov_len: 0,
+        record_assertions: false,
+        harden_asan: false,
+    };
+    Some(test_runner::run_tests(selected, &config))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GateState {
+    Pass,
+    Fail,
+    Skipped,
+}
+
+impl GateState {
+    fn as_str(self) -> &'static str {
+        match self {
+            GateState::Pass => "pass",
+            GateState::Fail => "fail",
+            GateState::Skipped => "skipped",
+        }
+    }
+
+    fn text_label(self) -> &'static str {
+        match self {
+            GateState::Pass => "PASS",
+            GateState::Fail => "FAIL",
+            GateState::Skipped => "SKIP",
+        }
+    }
+}
+
+struct VerifyGatesState {
+    check: GateState,
+    tests_present: GateState,
+    no_skipped: GateState,
+    tests: GateState,
+    assertions: GateState,
+    coverage: GateState,
+}
+
+impl VerifyGatesState {
+    fn all_skipped() -> Self {
+        VerifyGatesState {
+            check: GateState::Skipped,
+            tests_present: GateState::Skipped,
+            no_skipped: GateState::Skipped,
+            tests: GateState::Skipped,
+            assertions: GateState::Skipped,
+            coverage: GateState::Skipped,
+        }
+    }
+
+    fn all_pass(&self) -> bool {
+        self.check == GateState::Pass
+            && self.tests_present == GateState::Pass
+            && self.no_skipped == GateState::Pass
+            && self.tests == GateState::Pass
+            && self.assertions == GateState::Pass
+            && self.coverage == GateState::Pass
+    }
+
+    fn failed_count(&self) -> usize {
+        [
+            self.check,
+            self.tests_present,
+            self.no_skipped,
+            self.tests,
+            self.assertions,
+            self.coverage,
+        ]
+        .into_iter()
+        .filter(|&state| state == GateState::Fail)
+        .count()
+    }
+
+    fn to_json(&self) -> diagnostic::json::VerifyGates {
+        diagnostic::json::VerifyGates {
+            check: self.check.as_str(),
+            tests_present: self.tests_present.as_str(),
+            no_skipped: self.no_skipped.as_str(),
+            tests: self.tests.as_str(),
+            assertions: self.assertions.as_str(),
+            coverage: self.coverage.as_str(),
+        }
+    }
+}
+
+fn asan_label(no_asan: bool) -> &'static str {
+    if no_asan {
+        "disabled"
+    } else if !cfg!(target_os = "linux") {
+        "unsupported"
+    } else {
+        "enabled"
+    }
+}
+
+fn run_verify_command(args: &args::VerifyArgs, format: &Format, color: bool) -> ExitCode {
+    match format {
+        Format::Json => {
+            let reporter = Reporter::new(io::stdout(), Format::Json, false);
+            run_verify_with(reporter, args, true)
+        }
+        Format::Text => {
+            let reporter = Reporter::new(io::stderr(), Format::Text, color);
+            run_verify_with(reporter, args, false)
+        }
+    }
+}
+
+struct VerifyOutcome<'a> {
+    display_name: &'a str,
+    gates: VerifyGatesState,
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    error_count: usize,
+    warning_count: usize,
+    todo_count: usize,
+    test_count: usize,
+    non_panic_passed: usize,
+    unasserted_names: Vec<String>,
+    skipped_tests: Vec<(String, String)>,
+    outcomes: Vec<test_runner::TestOutcome>,
+    coverage: Option<coverage::CoverageReport>,
+}
+
+fn finish_verify<W: Write>(
+    mut reporter: Reporter<W>,
+    args: &args::VerifyArgs,
+    json_mode: bool,
+    start: std::time::Instant,
+    outcome: &VerifyOutcome<'_>,
+) -> ExitCode {
+    let all_passed = outcome.gates.all_pass();
+    let total_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let asan = asan_label(args.no_asan);
+
+    let complete = if json_mode {
+        for result in &outcome.outcomes {
+            let line = diagnostic::json::test_result(
+                &result.meta.name,
+                &result.meta.file,
+                result.meta.line,
+                result.status.as_str(),
+                result.duration_ms,
+                result.assertions,
+                result.reason.as_deref(),
+                &result.stdout,
+                &result.stderr,
+            );
+            reporter.raw_line(&line);
+        }
+        let (coverage_scope, since, covered_points, required_points, coverage_pct) =
+            match &outcome.coverage {
+                Some(cov) => {
+                    for miss in &cov.misses {
+                        let line = diagnostic::json::coverage_miss(
+                            outcome.display_name,
+                            miss.line,
+                            miss.column,
+                            miss.kind.as_str(),
+                            &miss.snippet,
+                        );
+                        reporter.raw_line(&line);
+                    }
+                    let scope = match cov.scope {
+                        coverage::CoverageScope::Diff(_) => "diff",
+                        coverage::CoverageScope::File => "file",
+                    };
+                    (
+                        Some(scope),
+                        cov.since.as_deref(),
+                        cov.covered,
+                        cov.required,
+                        Some(cov.pct),
+                    )
+                }
+                None => (None, None, 0, 0, None),
+            };
+        reporter.finish_json_with(|errors, warnings, codes| {
+            diagnostic::json::verify_summary(
+                all_passed,
+                diagnostic::json::VerifyConfig {
+                    min_coverage: args.min_coverage,
+                    coverage_scope,
+                    since,
+                    asan,
+                    rc_checks: true,
+                    timeout_secs: args.timeout_secs,
+                },
+                outcome.gates.to_json(),
+                diagnostic::json::VerifyCounts {
+                    passed: outcome.passed,
+                    failed: outcome.failed,
+                    skipped: outcome.skipped,
+                    covered_points,
+                    required_points,
+                    coverage_pct,
+                    errors,
+                    warnings,
+                },
+                codes,
+                total_ms,
+            )
+        })
+    } else {
+        let report_ok = reporter.finish();
+        let text_out = format_verify_text(outcome, args.min_coverage, asan, total_ms);
+        let stdout_ok = write_stdout_text(&text_out);
+        report_ok && stdout_ok
+    };
+
+    if all_passed && complete {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn format_pct_limit(pct: f64) -> String {
+    if pct.fract() == 0.0 {
+        format!("{pct:.0}%")
+    } else {
+        format!("{pct}%")
+    }
+}
+
+fn format_coverage_pct(covered: usize, required: usize) -> String {
+    let tenths = if required == 0 {
+        1000
+    } else {
+        ((covered as u128) * 1000) / (required as u128)
+    };
+    format!("{}.{}%", tenths / 10, tenths % 10)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "formats all 6 verification gates and their details sequentially"
+)]
+fn format_verify_text(
+    outcome: &VerifyOutcome<'_>,
+    min_coverage: f64,
+    asan: &str,
+    total_ms: u64,
+) -> String {
+    use std::fmt::Write as _;
+
+    let min_text = format_pct_limit(min_coverage);
+    let mut out = format!(
+        "sisu verify: {} (asan={asan}, rc-checks=on, min-coverage={min_text})\n",
+        outcome.display_name
+    );
+
+    if outcome.gates.check == GateState::Skipped {
+        let _ = writeln!(out, "  check          SKIP");
+    } else {
+        let err_noun = if outcome.error_count == 1 {
+            "error"
+        } else {
+            "errors"
+        };
+        let warn_noun = if outcome.warning_count == 1 {
+            "warning"
+        } else {
+            "warnings"
+        };
+        let _ = writeln!(
+            out,
+            "  check          {} ({} {err_noun}, {} {warn_noun}, {} todo)",
+            outcome.gates.check.text_label(),
+            outcome.error_count,
+            outcome.warning_count,
+            outcome.todo_count
+        );
+    }
+
+    if outcome.gates.tests_present == GateState::Skipped {
+        let _ = writeln!(out, "  tests-present  SKIP");
+    } else {
+        let test_noun = if outcome.test_count == 1 {
+            "test"
+        } else {
+            "tests"
+        };
+        let _ = writeln!(
+            out,
+            "  tests-present  {} ({} {test_noun})",
+            outcome.gates.tests_present.text_label(),
+            outcome.test_count
+        );
+    }
+
+    if outcome.gates.no_skipped == GateState::Skipped {
+        let _ = writeln!(out, "  no-skipped     SKIP");
+    } else {
+        let _ = writeln!(
+            out,
+            "  no-skipped     {} ({} skipped)",
+            outcome.gates.no_skipped.text_label(),
+            outcome.skipped
+        );
+        for (name, reason) in &outcome.skipped_tests {
+            let _ = writeln!(out, "    skip {name} ({reason})");
+        }
+    }
+
+    if outcome.gates.tests == GateState::Skipped {
+        let _ = writeln!(out, "  tests          SKIP");
+    } else {
+        let ran = outcome.passed + outcome.failed;
+        let _ = writeln!(
+            out,
+            "  tests          {} ({}/{ran} passed)",
+            outcome.gates.tests.text_label(),
+            outcome.passed
+        );
+        for result in &outcome.outcomes {
+            let tag = match result.status {
+                test_runner::TestStatus::Timeout => "timeout",
+                test_runner::TestStatus::Fail => "FAIL",
+                test_runner::TestStatus::Pass | test_runner::TestStatus::Skip => continue,
+            };
+            let _ = writeln!(
+                out,
+                "    {tag} {} ({} ms)",
+                result.meta.name, result.duration_ms
+            );
+            if let Some(reason) = &result.reason {
+                let _ = writeln!(out, "      {reason}");
+            }
+            append_captured(&mut out, "stdout", &result.stdout);
+            append_captured(&mut out, "stderr", &result.stderr);
+        }
+    }
+
+    if outcome.gates.assertions == GateState::Skipped {
+        let _ = writeln!(out, "  assertions     SKIP");
+    } else {
+        let asserted = outcome
+            .non_panic_passed
+            .saturating_sub(outcome.unasserted_names.len());
+        let _ = writeln!(
+            out,
+            "  assertions     {} ({asserted}/{} non-panic tests asserted)",
+            outcome.gates.assertions.text_label(),
+            outcome.non_panic_passed
+        );
+        for name in &outcome.unasserted_names {
+            let _ = writeln!(out, "    no assertion recorded in {name}");
+        }
+    }
+
+    match &outcome.coverage {
+        Some(cov) => {
+            let scope_label = match cov.scope {
+                coverage::CoverageScope::Diff(_) => "changed coverage points",
+                coverage::CoverageScope::File => "coverage points",
+            };
+            let _ = writeln!(
+                out,
+                "  coverage       {} ({} — {}/{} {scope_label}, need {min_text})",
+                outcome.gates.coverage.text_label(),
+                format_coverage_pct(cov.covered, cov.required),
+                cov.covered,
+                cov.required
+            );
+            for miss in &cov.misses {
+                let _ = writeln!(
+                    out,
+                    "    missed {}:{}:{} ({}): {}",
+                    outcome.display_name,
+                    miss.line,
+                    miss.column,
+                    miss.kind.as_str(),
+                    miss.snippet
+                );
+            }
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "  coverage       {}",
+                outcome.gates.coverage.text_label()
+            );
+        }
+    }
+
+    let failed_gates = outcome.gates.failed_count();
+    if outcome.gates.all_pass() {
+        let _ = writeln!(out, "\nsisu verify: PASSED ({total_ms} ms)");
+    } else if failed_gates == 0 {
+        let _ = writeln!(
+            out,
+            "\nsisu verify: FAILED (aborted before gates, {total_ms} ms)"
+        );
+    } else {
+        let gate_noun = if failed_gates == 1 { "gate" } else { "gates" };
+        let _ = writeln!(
+            out,
+            "\nsisu verify: FAILED ({failed_gates} {gate_noun} failed, {total_ms} ms)"
+        );
+    }
+    out
+}
+
+fn empty_verify_outcome(display_name: &str, gates: VerifyGatesState) -> VerifyOutcome<'_> {
+    VerifyOutcome {
+        display_name,
+        gates,
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        error_count: 0,
+        warning_count: 0,
+        todo_count: 0,
+        test_count: 0,
+        non_panic_passed: 0,
+        unasserted_names: Vec::new(),
+        skipped_tests: Vec::new(),
+        outcomes: Vec::new(),
+        coverage: None,
+    }
+}
+
+fn count_diagnostics(diagnostics: &[Diagnostic]) -> (usize, usize, usize) {
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    let mut todos = 0usize;
+    for d in diagnostics {
+        match d.severity() {
+            Severity::Error => errors += 1,
+            Severity::Warning => warnings += 1,
+        }
+        if d.code() == Code::TodoLeft {
+            todos += 1;
+        }
+    }
+    (errors, warnings, todos)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential orchestration of the 6 verification gates with early returns"
+)]
+fn run_verify_with<W: Write>(
+    mut reporter: Reporter<W>,
+    args: &args::VerifyArgs,
+    json_mode: bool,
+) -> ExitCode {
+    let start = std::time::Instant::now();
+    let display_name = match &args.source {
+        Source::File(path) => path.to_string_lossy().into_owned(),
+        Source::Inline(_) => "<inline>".to_owned(),
+    };
+    let file_path = match &args.source {
+        Source::File(path) => Some(path.as_path()),
+        Source::Inline(_) => None,
+    };
+
+    let Some((name, text)) = read_source(&mut reporter, &args.source) else {
+        let mut outcome = empty_verify_outcome(&display_name, VerifyGatesState::all_skipped());
+        if reporter.error_count() > 0 {
+            outcome.gates.check = GateState::Fail;
+            outcome.error_count = reporter.error_count();
+        }
+        return finish_verify(reporter, args, json_mode, start, &outcome);
+    };
+
+    // Resolve git scope before compiling so invalid `--since` and `git diff` errors fail fast.
+    let scope =
+        match coverage::resolve_git_scope(file_path, args.since.as_deref(), args.all_coverage) {
+            Ok(scope) => scope,
+            Err(message) => {
+                reporter.tool_error(&message);
+                let outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
+                return finish_verify(reporter, args, json_mode, start, &outcome);
+            }
+        };
+
+    let (program, diagnostics) = front_end::checked_timed_with_mode(
+        front_end::PRELUDE_SOURCE,
+        &text,
+        &mut Timings::off(),
+        tir::CompileMode::Verify,
+    );
+    let (error_count, warning_count, todo_count) = count_diagnostics(&diagnostics);
+    let Some(mut program) = program else {
+        reporter.diagnostics(&name, &text, &diagnostics);
+        let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
+        outcome.gates.check = GateState::Fail;
+        outcome.error_count = error_count;
+        outcome.warning_count = warning_count;
+        outcome.todo_count = todo_count;
+        return finish_verify(reporter, args, json_mode, start, &outcome);
+    };
+
+    let check_gate = if warning_count > 0 {
+        GateState::Fail
+    } else {
+        GateState::Pass
+    };
+    let all_tests = test_runner::discover_tests(&program, &name, &text);
+    if all_tests.is_empty() {
+        reporter.diagnostics(&name, &text, &diagnostics);
+        release(program);
+        let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
+        outcome.gates.check = check_gate;
+        outcome.gates.tests_present = GateState::Fail;
+        outcome.error_count = error_count;
+        outcome.warning_count = warning_count;
+        outcome.todo_count = todo_count;
+        return finish_verify(reporter, args, json_mode, start, &outcome);
+    }
+
+    let skipped_tests: Vec<(String, String)> = all_tests
+        .iter()
+        .filter_map(|t| {
+            t.skip_reason
+                .as_deref()
+                .map(|r| (t.name.clone(), r.to_owned()))
+        })
+        .collect();
+    let skipped_count = skipped_tests.len();
+    let non_skipped = all_tests.len() - skipped_count;
+    let no_skipped_gate = if skipped_count == 0 {
+        GateState::Pass
+    } else {
+        GateState::Fail
+    };
+
+    if non_skipped == 0 {
+        reporter.diagnostics(&name, &text, &diagnostics);
+        release(program);
+        let outcomes = all_tests
+            .iter()
+            .map(|meta| test_runner::TestOutcome {
+                reason: meta.skip_reason.as_deref().map(str::to_owned),
+                meta: meta.clone(),
+                status: test_runner::TestStatus::Skip,
+                duration_ms: 0,
+                assertions: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                report: None,
+            })
+            .collect();
+        let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
+        outcome.gates.check = check_gate;
+        outcome.gates.tests_present = GateState::Pass;
+        outcome.gates.no_skipped = GateState::Fail;
+        outcome.skipped = skipped_count;
+        outcome.error_count = error_count;
+        outcome.warning_count = warning_count;
+        outcome.todo_count = todo_count;
+        outcome.test_count = all_tests.len();
+        outcome.skipped_tests = skipped_tests;
+        outcome.outcomes = outcomes;
+        return finish_verify(reporter, args, json_mode, start, &outcome);
+    }
+
+    let build_failure_outcome = || {
+        let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
+        outcome.gates.check = check_gate;
+        outcome.gates.tests_present = GateState::Pass;
+        outcome.gates.no_skipped = no_skipped_gate;
+        outcome.gates.tests = GateState::Fail;
+        outcome.skipped = skipped_count;
+        outcome.error_count = error_count;
+        outcome.warning_count = warning_count;
+        outcome.todo_count = todo_count;
+        outcome.test_count = all_tests.len();
+        outcome.skipped_tests.clone_from(&skipped_tests);
+        outcome
+    };
+
+    let cov_map = coverage::number_program(&mut program);
+    let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
+        |runtime| {
+            check_temp_dir()?;
+            link::probe_linker(args.backend.linker.as_deref())?;
+            Ok(runtime)
+        },
+    ) {
+        Ok(runtime) => runtime,
+        Err(message) => {
+            reporter.diagnostics(&name, &text, &diagnostics);
+            reporter.tool_error(&message);
+            release(program);
+            let outcome = build_failure_outcome();
+            return finish_verify(reporter, args, json_mode, start, &outcome);
+        }
+    };
+
+    let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Verify) {
+        Ok(p) => {
+            reporter.diagnostics(&name, &text, &diagnostics);
+            p
+        }
+        Err(found) => {
+            let merged = front_end::merge_mono_errors(diagnostics, found);
+            let (err_cnt, warn_cnt, todo_cnt) = count_diagnostics(&merged);
+            reporter.diagnostics(&name, &text, &merged);
+            let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
+            outcome.gates.check = GateState::Fail;
+            outcome.error_count = err_cnt;
+            outcome.warning_count = warn_cnt;
+            outcome.todo_count = todo_cnt;
+            return finish_verify(reporter, args, json_mode, start, &outcome);
+        }
+    };
+
+    let dir = match run::private_dir(&std::env::temp_dir(), fresh_names("")) {
+        Ok(dir) => test_runner::TempDirGuard(dir),
+        Err(message) => {
+            reporter.tool_error(&message);
+            release(mono_program);
+            let outcome = build_failure_outcome();
+            return finish_verify(reporter, args, json_mode, start, &outcome);
+        }
+    };
+
+    let exe = dir.0.join("verify-runner");
+    let cov_len = cov_map.points.len();
+    let built = compile_for_mode(
+        &mono_program,
+        &name,
+        &text,
+        &runtime,
+        &exe,
+        &dir.0,
+        &args.backend,
+        tir::CompileMode::Verify,
+        cov_len,
+        &mut Timings::off(),
+    );
+    release(mono_program);
+    if let Err(message) = built {
+        reporter.tool_error(&message);
+        let outcome = build_failure_outcome();
+        return finish_verify(reporter, args, json_mode, start, &outcome);
+    }
+
+    let config = test_runner::RunConfig {
+        exe,
+        report_dir: dir.0.clone(),
+        jobs: args.jobs,
+        default_timeout_secs: args.timeout_secs,
+        report_all: true,
+        expected_cov_len: cov_len,
+        record_assertions: true,
+        harden_asan: cfg!(target_os = "linux") && !args.no_asan,
+    };
+    let outcomes = test_runner::run_tests(&all_tests, &config);
+
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut skipped = 0usize;
+    let mut non_panic_passed = 0usize;
+    let mut unasserted_names = Vec::new();
+    for result in &outcomes {
+        match result.status {
+            test_runner::TestStatus::Pass => {
+                passed += 1;
+                if result.meta.expected_panic.is_none() {
+                    non_panic_passed += 1;
+                    if result.assertions.unwrap_or(0) == 0 {
+                        unasserted_names.push(result.meta.name.clone());
+                    }
+                }
+            }
+            // Timed-out tests count in `counts.failed`.
+            test_runner::TestStatus::Fail | test_runner::TestStatus::Timeout => failed += 1,
+            test_runner::TestStatus::Skip => skipped += 1,
+        }
+    }
+
+    let tests_gate = if failed == 0 {
+        GateState::Pass
+    } else {
+        GateState::Fail
+    };
+    let assertions_gate = if non_panic_passed == 0 && failed > 0 {
+        GateState::Skipped
+    } else if unasserted_names.is_empty() {
+        GateState::Pass
+    } else {
+        GateState::Fail
+    };
+
+    let bitmaps: Vec<&[u8]> = outcomes
+        .iter()
+        .filter(|o| o.status == test_runner::TestStatus::Pass)
+        .filter_map(|o| o.report.as_ref().map(|r| r.coverage.as_slice()))
+        .collect();
+    let merged = coverage::merge_bitmaps(cov_len, &bitmaps);
+    let lines = source::LineIndex::new(&text);
+    let cov_report =
+        coverage::evaluate_coverage(&cov_map, &merged, &scope, &text, &lines, args.min_coverage);
+    let coverage_gate = if cov_report.passed {
+        GateState::Pass
+    } else {
+        GateState::Fail
+    };
+
+    let outcome = VerifyOutcome {
+        display_name: &name,
+        gates: VerifyGatesState {
+            check: check_gate,
+            tests_present: GateState::Pass,
+            no_skipped: no_skipped_gate,
+            tests: tests_gate,
+            assertions: assertions_gate,
+            coverage: coverage_gate,
+        },
+        passed,
+        failed,
+        skipped,
+        error_count,
+        warning_count,
+        todo_count,
+        test_count: all_tests.len(),
+        non_panic_passed,
+        unasserted_names,
+        skipped_tests,
+        outcomes,
+        coverage: Some(cov_report),
+    };
+    finish_verify(reporter, args, json_mode, start, &outcome)
+}
+
+fn report_test_outcomes<W: Write>(
+    mut reporter: Reporter<W>,
+    name: &str,
+    outcomes: &[test_runner::TestOutcome],
+    filtered_out: usize,
+    nocapture: bool,
+    json_mode: bool,
+    start: std::time::Instant,
+) -> ExitCode {
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut skipped = 0usize;
+    for outcome in outcomes {
+        match outcome.status {
+            test_runner::TestStatus::Pass => passed += 1,
+            // Timed-out tests count in `counts.failed`.
+            test_runner::TestStatus::Fail | test_runner::TestStatus::Timeout => failed += 1,
+            test_runner::TestStatus::Skip => skipped += 1,
+        }
+    }
+    let all_passed = failed == 0;
+    let total_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    let complete = if json_mode {
+        for outcome in outcomes {
+            let line = diagnostic::json::test_result(
+                &outcome.meta.name,
+                &outcome.meta.file,
+                outcome.meta.line,
+                outcome.status.as_str(),
+                outcome.duration_ms,
+                outcome.assertions,
+                outcome.reason.as_deref(),
+                &outcome.stdout,
+                &outcome.stderr,
+            );
+            reporter.raw_line(&line);
+        }
+        reporter.finish_json_with(|errors, warnings, codes| {
+            diagnostic::json::test_summary(
+                all_passed,
+                passed,
+                failed,
+                skipped,
+                filtered_out,
+                errors,
+                warnings,
+                codes,
+                total_ms,
+            )
+        })
+    } else {
+        let report_ok = reporter.finish();
+        let text_out =
+            format_test_outcomes(name, outcomes, passed, failed, skipped, total_ms, nocapture);
+        let stdout_ok = write_stdout_text(&text_out);
+        report_ok && stdout_ok
+    };
+
+    if all_passed && complete {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn format_test_outcomes(
+    name: &str,
+    outcomes: &[test_runner::TestOutcome],
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    total_ms: u64,
+    nocapture: bool,
+) -> String {
+    use std::fmt::Write as _;
+
+    let noun = if outcomes.len() == 1 { "test" } else { "tests" };
+    let mut out = format!("running {} {noun} ({name})\n", outcomes.len());
+    for outcome in outcomes {
+        match outcome.status {
+            test_runner::TestStatus::Pass => {
+                let _ = writeln!(
+                    out,
+                    "  ok   {} ({} ms)",
+                    outcome.meta.name, outcome.duration_ms
+                );
+                if nocapture {
+                    append_captured(&mut out, "stdout", &outcome.stdout);
+                    append_captured(&mut out, "stderr", &outcome.stderr);
+                }
+            }
+            test_runner::TestStatus::Skip => {
+                let reason = outcome.reason.as_deref().unwrap_or("");
+                let _ = writeln!(out, "  skip {} ({reason})", outcome.meta.name);
+            }
+            test_runner::TestStatus::Fail => {
+                let _ = writeln!(
+                    out,
+                    "  FAIL {} ({} ms)",
+                    outcome.meta.name, outcome.duration_ms
+                );
+                if let Some(reason) = &outcome.reason {
+                    let _ = writeln!(out, "    {reason}");
+                }
+                append_captured(&mut out, "stdout", &outcome.stdout);
+                append_captured(&mut out, "stderr", &outcome.stderr);
+            }
+            test_runner::TestStatus::Timeout => {
+                let _ = writeln!(
+                    out,
+                    "  timeout {} ({} ms)",
+                    outcome.meta.name, outcome.duration_ms
+                );
+                if let Some(reason) = &outcome.reason {
+                    let _ = writeln!(out, "    {reason}");
+                }
+                append_captured(&mut out, "stdout", &outcome.stdout);
+                append_captured(&mut out, "stderr", &outcome.stderr);
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\nsisu test: {passed} passed, {failed} failed, {skipped} skipped ({total_ms} ms)"
+    );
+    out
+}
+
+fn append_captured(out: &mut String, label: &str, text: &str) {
+    use std::fmt::Write as _;
+
+    if text.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "    --- {label} ---");
+    for line in text.lines() {
+        let _ = writeln!(out, "    {line}");
+    }
+}
+
+fn write_stdout_text(text: &str) -> bool {
+    let mut stdout = io::stdout().lock();
+    match write!(stdout, "{text}").and_then(|()| stdout.flush()) {
+        Ok(()) => true,
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => true,
+        Err(_) => false,
     }
 }
 
@@ -935,6 +2077,36 @@ fn compile(
     backend: &Backend,
     timings: &mut Timings,
 ) -> Result<(), String> {
+    compile_for_mode(
+        program,
+        path,
+        source,
+        runtime,
+        output,
+        dir,
+        backend,
+        tir::CompileMode::Program,
+        0,
+        timings,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the inputs of one compile; a struct would only rename them"
+)]
+fn compile_for_mode(
+    program: &Program,
+    path: &str,
+    source: &str,
+    runtime: &Path,
+    output: &Path,
+    dir: &Path,
+    backend: &Backend,
+    mode: tir::CompileMode,
+    cov_len: usize,
+    timings: &mut Timings,
+) -> Result<(), String> {
     let Backend {
         level,
         rc_checks,
@@ -944,7 +2116,9 @@ fn compile(
         units: wanted,
         takes,
     } = *backend;
-    let mir = timings.time(timings::Stage::Mir, || mir::build_with(program, takes));
+    let mir = timings.time(timings::Stage::Mir, || {
+        mir::build_for_mode_with(program, mode, takes)
+    });
     let units = codegen::units::split(&mir, program, wanted, level);
     let results = each_unit(
         &UnitInput {
@@ -955,6 +2129,8 @@ fn compile(
             level,
             rc_checks,
             keep_names: false,
+            mode,
+            cov_len,
         },
         &units,
         timings,
@@ -1094,11 +2270,24 @@ mod tests {
             level,
             rc_checks: false,
             keep_names,
+            mode: tir::CompileMode::Program,
+            cov_len: 0,
         };
         let mut printed = each_unit(&input, &units, &mut timings, |_, module, _, _| {
             Ok(module.print_to_string().to_string())
         });
         printed.remove(0).expect("the unit builds")
+    }
+
+    #[test]
+    fn asan_label_should_report_disabled_when_no_asan_is_set() {
+        assert_eq!(asan_label(true), "disabled");
+        let want_default = if cfg!(target_os = "linux") {
+            "enabled"
+        } else {
+            "unsupported"
+        };
+        assert_eq!(asan_label(false), want_default);
     }
 
     #[test]
@@ -1232,5 +2421,79 @@ mod tests {
         const { assert!(cfg!(debug_assertions)) };
         let max = std::hint::black_box(u8::MAX);
         assert!(std::panic::catch_unwind(|| max + 1).is_err());
+    }
+
+    #[test]
+    fn format_verify_text_should_floor_coverage_percentage() {
+        let mut outcome = empty_verify_outcome(
+            "app.sisu",
+            VerifyGatesState {
+                check: GateState::Pass,
+                tests_present: GateState::Pass,
+                no_skipped: GateState::Pass,
+                tests: GateState::Pass,
+                assertions: GateState::Pass,
+                coverage: GateState::Fail,
+            },
+        );
+        outcome.coverage = Some(coverage::CoverageReport {
+            scope: coverage::CoverageScope::File,
+            since: None,
+            covered: 2499,
+            required: 2500,
+            pct: 99.96,
+            passed: false,
+            misses: Vec::new(),
+        });
+        let failing = format_verify_text(&outcome, 100.0, "off", 10);
+        assert!(
+            failing.contains("FAIL (99.9% — 2499/2500 coverage points, need 100%)"),
+            "expected floored 99.9%, got:\n{failing}"
+        );
+
+        outcome.gates.coverage = GateState::Pass;
+        outcome.coverage = Some(coverage::CoverageReport {
+            scope: coverage::CoverageScope::File,
+            since: None,
+            covered: 2500,
+            required: 2500,
+            pct: 100.0,
+            passed: true,
+            misses: Vec::new(),
+        });
+        let passing = format_verify_text(&outcome, 100.0, "off", 10);
+        assert!(
+            passing.contains("PASS (100.0% — 2500/2500 coverage points, need 100%)"),
+            "expected 100.0%, got:\n{passing}"
+        );
+
+        // Exact fractions must never underflow to a lower tenth via float double-rounding.
+        for (covered, required, pct, expected) in [
+            (0usize, 0usize, 100.0f64, "100.0%"),
+            (29, 50, (29.0 / 50.0) * 100.0, "58.0%"),
+            (23, 40, (23.0 / 40.0) * 100.0, "57.5%"),
+            (57, 100, (57.0 / 100.0) * 100.0, "57.0%"),
+            (58, 100, (58.0 / 100.0) * 100.0, "58.0%"),
+            (2499, 2500, (2499.0 / 2500.0) * 100.0, "99.9%"),
+            (0, 3, 0.0, "0.0%"),
+            (1, 3, (1.0 / 3.0) * 100.0, "33.3%"),
+            (2, 3, (2.0 / 3.0) * 100.0, "66.6%"),
+        ] {
+            outcome.coverage = Some(coverage::CoverageReport {
+                scope: coverage::CoverageScope::File,
+                since: None,
+                covered,
+                required,
+                pct,
+                passed: true,
+                misses: Vec::new(),
+            });
+            let rendered = format_verify_text(&outcome, 0.0, "off", 10);
+            let want = format!("PASS ({expected} — {covered}/{required} coverage points, need 0%)");
+            assert!(
+                rendered.contains(&want),
+                "expected {want} for {covered}/{required}, got:\n{rendered}"
+            );
+        }
     }
 }

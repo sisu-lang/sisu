@@ -10,7 +10,7 @@ The workspace also holds `selfhost/`: `lexer.sisu`, Sisu's lexer written in Sisu
 
 ## Commands
 
-Run commands through `make`; `make help` lists every target (`docs/development.md`, Build and test). `make test` runs nextest, not `cargo test`, and skips `make form-matrix` and `make memory-safety`. Run `make form-matrix` after front-end changes, `make memory-safety` after codegen, drop, runtime or harness changes, and `make miri` after `crates/runtime` changes. Run `make coverage` on changes since `BASE` (`docs/development.md`, Coverage and performance; `CODING_STANDARDS.md`, Tests). Run `make mutation-test` only when asked; quote only `make mutation-status` for progress. Heavy targets share one clone lock (`scripts/heavy-run.sh --status`). `make mutation-test` uses `sisu-mutants.lock`, and `make fuzz` and `make form-matrix` take both locks.
+Run commands through `make`; `make help` lists every target (`docs/development.md`, Build and test). `make test` runs nextest, not `cargo test`, and skips `make form-matrix` and `make memory-safety`. Run `make form-matrix` after front-end changes, `make memory-safety` after codegen, drop, runtime or harness changes, and `make miri` after `crates/runtime` changes. Run `make coverage` on changes since `BASE` at checkpoints or before the final review (`docs/development.md`, Coverage and performance; `CODING_STANDARDS.md`, Tests). Run `make mutation-test` when asked or when a skill workflow calls for it; it runs pass 1 (unit tests) by default, and `ARGS=--pass2` adds the whole suite. Quote only `make mutation-status` for progress. Heavy targets share one clone lock (`scripts/heavy-run.sh --status`). `make mutation-test` uses `sisu-mutants.lock`, and `make fuzz` and `make form-matrix` take both locks.
 
 Wait for pull request reviews and checks only with `python3 scripts/watch_pr.py <N>`, with the sandbox off and `run_in_background`. Run it again only while checks or a review are pending (stop after `checks passed ...; no review pending`). Use `python3 scripts/pr_threads.py <N>` (sandbox off) to list review threads and comment ids.
 
@@ -59,7 +59,7 @@ To work through the open GitHub issues, use the `solve-issues` skill. It picks a
 
 ### Reviews
 
-To have another model review a spec, a plan or a diff, use the `review-sisu` skill. This includes the review of each task in a subagent-driven plan: use the brief of `review-sisu`, not the task-reviewer template of that plan skill. The `review-sisu` skill holds the review brief, the reviewers to launch, and how to rule on their findings.
+To have another model review a spec, a plan or a diff, use the `review-sisu` skill. In a subagent-driven plan, run `review-sisu` on high-risk tasks, multi-task checkpoints, and the final branch diff. Skip mechanical tasks (`review-sisu`, step 3). Use the brief of `review-sisu`, not the task-reviewer template of that plan skill. The `review-sisu` skill holds the review brief, the reviewers to launch, and how to rule on their findings.
 
 ### Docs
 

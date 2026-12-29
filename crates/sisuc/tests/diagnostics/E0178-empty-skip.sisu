@@ -1,0 +1,6 @@
+// GIVEN `@test(skip: "  ")` with a blank skip reason above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at 4:13
+@test(skip: "  ")
+fn _t() {}
+fn main() {}
