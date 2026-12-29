@@ -4598,6 +4598,82 @@ fn an_index_modulo_the_length_of_a_built_array_should_have_no_bounds_check_at_o2
     }
 }
 
+/// A loop from `0` to `n` over `[v; n]` needs no bounds check at `-O2`.
+///
+/// ```text
+/// GIVEN a function that fills an array to `n` and loops `for i in 0..n`
+/// WHEN it is compiled at `-O2`
+/// THEN `@sisu.sum` contains no `@sisu_panic_bounds(` call
+/// ```
+#[test]
+fn filled_array_loop_to_its_count_should_have_no_bounds_check_at_o2() {
+    let context = Context::create();
+    let mut failures = Vec::new();
+    for (name, src) in [
+        (
+            "dynamic",
+            "\
+fn sum(n: i64) -> i64 {
+    let xs = [7; n]
+    let mut t = 0
+    for i in 0..n {
+        t += xs[i]
+    }
+    t
+}
+fn main(args: [string]) {
+    print(sum(args.len() + 2))
+}
+",
+        ),
+        (
+            "let-bound constant",
+            "\
+fn sum() -> i64 {
+    let n = 100
+    let xs = [0; n]
+    let mut t = 0
+    for i in 0..n {
+        t += xs[i]
+    }
+    t
+}
+fn main() {
+    print(sum())
+}
+",
+        ),
+        (
+            "counted",
+            "\
+fn sum(n: i64) -> i64 {
+    let xs = [\"a\"; n]
+    let mut t = 0
+    for i in 0..n {
+        t += xs[i].len()
+    }
+    t
+}
+fn main(args: [string]) {
+    print(sum(args.len() + 2))
+}
+",
+        ),
+    ] {
+        let module = optimized_after(&context, src, OptLevel::O2, |module| {
+            keep_functions(module, "sum");
+        });
+        let ir = module.print_to_string().to_string();
+        let sum = function_body(&ir, "@sisu.sum(");
+        if sum.contains("@sisu_panic_bounds(") {
+            failures.push(format!(
+                "{name}: @sisu.sum should have no bounds check at -O2:\n{sum}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 /// An array is three scalar parameters, and its length has the range of a length. Once the slots
 /// are values, the body of `len` is the length parameter itself: it loads nothing.
 ///
