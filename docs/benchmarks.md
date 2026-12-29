@@ -646,14 +646,19 @@ prints each known case on stdout. It exits with code 1 when:
 
 The pull request that fixes a known case removes its row. The gaps between
 the numbers keep a row from changing between known and fixed when a change
-moves a ratio a little. `KNOWN` has 25 rows. Six are for mut take width,
+moves a ratio a little. `KNOWN` has 23 rows. Six are for mut take width,
 mut take pairs and safe chain writes (#502, #612, #687). One is for nested
 loop moves (`-O0` `optimize` under #612). One is for shift bitset `-O2`
-`object` (#612). Seven are for the shapes mut
-exits and owned exits (#502), in `mir`, `codegen` and the LLVM stages. Each
-`return` writes its own cleanup, so n exits and n values give n² statements.
-Real programs have few of these: no exit in the benchmark programs or the
-lexer has more than 4 cleanup statements. The other three rows are LLVM cases.
+`object` (#612). Three are for mut exits (#502), in `mir`, `codegen` and
+`object`. Owned exits (#502) is now linear in every stage, so its four rows
+are gone. Two rows are for `live locals panics` and `live locals matches` in
+`mir` ([docs/register.md](register.md)). In both shapes, `k` locals stay live
+across `k` branches, so the sum of live blocks grows as `k²`. Skipping drops
+into scope-dominated aborting subgraphs keeps `codegen`, `optimize` and
+`object` linear in both shapes. In `mut exits`, each `return` writes its own
+`SetOut` stores, so n exits and n values give n² statements. Real programs have
+few of these: no exit in the benchmark programs or the lexer has more than 4
+cleanup statements. The other three rows are LLVM cases.
 Each stays. A call with n arguments at -O0 (#612) grows the same way in clang
 on a C function with n parameters. This is mut call width and mut returns. The
 list scheduler of LLVM's SelectionDAG does it. Float left (#613) is a step,

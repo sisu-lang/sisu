@@ -2318,11 +2318,11 @@ fn unproved_by_statements() -> [Optionals; 6] {
             Some(1),
         ),
         (
-            "release between the test and the push",
+            "release of write root between the test and the push",
             |b, xs, ys| {
-                let stmts = vec![Statement::Release(ys), push_one(some(xs))];
+                let stmts = vec![Statement::Release(xs), push_one(some(xs))];
                 b.block(vec![], test(whole(xs), 1, 2));
-                b.block(released(stmts, &[xs]), ret());
+                b.block(released(stmts, &[ys]), ret());
                 b.block(released(vec![], &[xs, ys]), ret());
             },
             Some(1),
@@ -3348,18 +3348,21 @@ fn scope_release_gap_is_sparse() {
     assert_near_linear(edges(n), edges(2 * n), edges(3 * n));
 }
 
-/// Each `s_i` is moved on one arm of its `if`, so it keeps a conditional release at the
-/// function's end. Only the locals a scope release names are run, so the reads grow near
-/// linearly with them.
 #[test]
-fn scope_release_states_are_sparse() {
+fn scope_release_states_should_be_sparse() {
+    // GIVEN `n` move-only locals each moved on one branch of an `if`.
     let source = |n: usize| {
         let body = (0..n)
-            .map(|i| format!("    let s_{i} = \"x\"\n    if c {{ keep(s_{i}) }}\n"))
+            .map(|i| {
+                format!("    let s_{i} = Owned(text: \"x\")\n    if c {{ keep(move s_{i}) }}\n")
+            })
             .collect::<Vec<_>>()
             .concat();
-        format!("fn keep(s: string) {{}}\nfn f(c: bool) {{\n{body}}}")
+        format!(
+            "struct Owned: NoCopy {{\n    text: string\n}}\nfn keep(move s: Owned) {{}}\nfn f(c: bool) {{\n{body}}}"
+        )
     };
+    // WHEN `scope_release_states` runs on `f` at increasing sizes.
     let reads = |n: usize| {
         let program = build(&checked(&source(n)));
         let f = program
@@ -3371,6 +3374,7 @@ fn scope_release_states_are_sparse() {
         assert_eq!(scope_release_states(f, &flagged(f)).len(), n);
         READS.get()
     };
+    // THEN only locals named by a scope release are walked, so reads grow near linearly.
     let n = 100;
     assert_near_linear(reads(n), reads(2 * n), reads(3 * n));
 }
@@ -5332,7 +5336,7 @@ fn killed_duplicate_and_clauses_should_scale_linearly() {
 #[test]
 #[expect(clippy::too_many_lines, reason = "table of proof cases through `Some`")]
 fn store_and_take_through_some_should_require_a_presence_test() {
-    let rows: [Optionals; 5] = [
+    let rows: [Optionals; 6] = [
         (
             "store without test",
             |b, xs, rhs| {
@@ -5410,7 +5414,7 @@ fn store_and_take_through_some_should_require_a_presence_test() {
             None,
         ),
         (
-            "unmatched release before store fails proof",
+            "unrelated release before store keeps proof",
             |b, xs, rhs| {
                 b.block(vec![], test(whole(xs), 1, 2));
                 let stmts = vec![
@@ -5421,6 +5425,22 @@ fn store_and_take_through_some_should_require_a_presence_test() {
                     },
                 ];
                 b.block(released(stmts, &[xs]), ret());
+                b.block(released(vec![], &[xs, rhs]), ret());
+            },
+            None,
+        ),
+        (
+            "release of write root before store fails proof",
+            |b, xs, rhs| {
+                b.block(vec![], test(whole(xs), 1, 2));
+                let stmts = vec![
+                    Statement::Release(xs),
+                    Statement::Store {
+                        place: some(xs),
+                        value: Operand::Const(Const::Int(1, Type::I64)),
+                    },
+                ];
+                b.block(released(stmts, &[rhs]), ret());
                 b.block(released(vec![], &[xs, rhs]), ret());
             },
             Some(1),
@@ -5438,6 +5458,67 @@ fn store_and_take_through_some_should_require_a_presence_test() {
         build(&mut b, xs, rhs);
         certifies_or_leaves_unproved(&b.finish(), xs, unproved, label);
     }
+}
+
+#[test]
+fn keeps_proofs_should_allow_unrelated_free_and_reject_released_index() {
+    // GIVEN a present-tested optional write with an unrelated token `Free`.
+    let mut free_ok = Builder::new("f");
+    let xs = free_ok.param("xs", Type::optional(Type::I64));
+    let tok = free_ok.token("tok", Type::STRING);
+    free_ok.block(vec![fresh(tok)], test(whole(xs), 1, 2));
+    free_ok.block(
+        vec![
+            Statement::Free(tok),
+            Statement::Store {
+                place: some(xs),
+                value: Operand::Const(Const::Int(1, Type::I64)),
+            },
+            Statement::Release(xs),
+        ],
+        ret(),
+    );
+    free_ok.block(vec![Statement::Free(tok), Statement::Release(xs)], ret());
+
+    // WHEN `certify` runs.
+    // THEN the unrelated `Free` keeps the proof.
+    assert_eq!(certify(&free_ok.finish()), Ok(()));
+
+    // GIVEN a present-tested element-optional write where the index local is released first.
+    let mut idx_bad = Builder::new("f");
+    let arr = idx_bad.param("arr", Type::array(Type::optional(Type::I64)));
+    let idx = idx_bad.param("idx", Type::I64);
+    let place = Place {
+        projections: vec![
+            Projection::Index {
+                index: Operand::Read(whole(idx)),
+                span: Span::new(0, 0),
+            },
+            Projection::Some,
+        ],
+        ..whole(arr)
+    };
+    let tested = Place {
+        projections: vec![place.projections[0].clone()],
+        ..whole(arr)
+    };
+    idx_bad.block(vec![], test(tested, 1, 2));
+    idx_bad.block(
+        vec![
+            Statement::Release(idx),
+            Statement::Store {
+                place,
+                value: Operand::Const(Const::Int(1, Type::I64)),
+            },
+            Statement::Release(arr),
+        ],
+        ret(),
+    );
+    idx_bad.block(vec![Statement::Release(arr)], ret());
+
+    // WHEN `certify` runs.
+    // THEN releasing the index local fails the proof with `Rule::Unproved`.
+    rejects(&idx_bad.finish(), 1, arr, Rule::Unproved);
 }
 
 #[test]

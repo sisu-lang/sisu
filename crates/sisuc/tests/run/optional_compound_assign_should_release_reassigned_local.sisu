@@ -1,0 +1,124 @@
+// GIVEN optional compound assignments whose right side reassigns a copyable local.
+// WHEN `main` runs with runtime heap strings and arrays
+// THEN each case prints the expected value with no leak or proof error
+
+struct TextBox {
+    s: string
+}
+
+struct CountBox {
+    n: i64
+}
+
+struct OuterBox {
+    inner: TextBox?
+}
+
+struct ListBox {
+    xs: [i64]
+}
+
+enum Chain {
+    End
+    Link(string, Chain)
+}
+
+fn append_text(mut o: TextBox?, n: i64) -> [i64] {
+    let mut keep = [n, n + 1]
+    o?.s += {
+        keep = [n + 2]
+        "!"
+    }
+    keep
+}
+
+fn add_count_array_keep(mut o: CountBox?, n: i64) -> [i64] {
+    let mut keep = [n, n + 1]
+    o?.n += {
+        keep = [n + 3]
+        1
+    }
+    keep
+}
+
+fn add_count_string_keep(mut o: CountBox?, seed: string) -> string {
+    let mut keep = "{seed}_a"
+    o?.n += {
+        keep = "{seed}_b"
+        2
+    }
+    keep
+}
+
+fn append_nested(mut o: OuterBox?, n: i64) -> [i64] {
+    let mut keep = [n, n + 1]
+    o?.inner?.s += {
+        keep = [n + 4]
+        "?"
+    }
+    keep
+}
+
+fn push_optional(mut o: ListBox?, n: i64) -> [i64] {
+    let mut keep = [n, n + 1]
+    o?.xs?.push({
+        keep = [n + 5]
+        n
+    })
+    keep
+}
+
+fn append_with_token(move c: Chain, mut o: TextBox?, rebuild: bool) -> Chain {
+    match move c {
+        Chain.Link(head, tail) => {
+            o?.s += {
+                if rebuild {
+                    "!"
+                } else {
+                    ""
+                }
+            }
+            if rebuild {
+                Chain.Link(head, tail)
+            } else {
+                tail
+            }
+        }
+        Chain.End => Chain.End
+    }
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let n = seed.len()
+
+    let mut o1: TextBox? = TextBox(s: "{seed}_hi")
+    let k1 = append_text(mut o1, n)
+    print("{k1[0]} {o1?.s ?? ""}")
+    let mut o1n: TextBox? = None
+    let k1n = append_text(mut o1n, n)
+    print("{k1n[0]} {o1n?.s ?? ""}")
+
+    let mut o2: CountBox? = CountBox(n: n)
+    let k2 = add_count_array_keep(mut o2, n)
+    print("{k2[0]} {o2?.n ?? 0}")
+
+    let mut o3: CountBox? = CountBox(n: n)
+    let k3 = add_count_string_keep(mut o3, seed)
+    print("{k3} {o3?.n ?? 0}")
+
+    let mut o4: OuterBox? = OuterBox(inner: TextBox(s: seed))
+    let k4 = append_nested(mut o4, n)
+    print("{k4[0]} {o4?.inner?.s ?? ""}")
+
+    let mut o5: ListBox? = ListBox(xs: [n])
+    let k5 = push_optional(mut o5, n)
+    print("{k5[0]} {o5?.xs?.len() ?? 0}")
+
+    let mut o6: TextBox? = TextBox(s: seed)
+    let _c6 = append_with_token(Chain.Link(seed, Chain.End), mut o6, n > 0)
+    print(o6?.s ?? "")
+    let mut o7: TextBox? = TextBox(s: seed)
+    let _c7 = append_with_token(Chain.Link(seed, Chain.End), mut o7, n < 0)
+    print(o7?.s ?? "")
+}

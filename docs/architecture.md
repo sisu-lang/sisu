@@ -380,6 +380,14 @@ array it holds can skip the copy
 ([ADR 0007](adr/0007-arrays-are-values.md)). The hoist (`hoist.rs`) moves the
 `make_unique` of an array a loop writes to the loop's pre-header
 ([ADR 0021](adr/0021-a-loop-makes-its-written-arrays-unique-before-it-starts.md)).
+Precise drops (`drops.rs`) runs after the hoist and shares the per-local
+liveness walk in `liveness.rs`. It inserts plain `release` and `free` statements
+for copyable counted locals and reuse tokens. It places them at dead owned
+parameters, dead definitions, last non-consuming reads, and branch entries. It
+skips edges into always-aborting subgraphs dominated by the local's scope when
+no aborting block redefines the local. It also skips `IfPresent`'s `none` edge,
+and splits critical edges when needed. This moves dead drops
+before recursive tail calls so LLVM `-O2` eliminates them.
 An array `push` is a statement of its own. It decides on the block's count
 itself, so the hoist neither moves it nor bars its array. It also counts as a
 clobber for pair removal and for the quiet functions of the prelude.
@@ -394,12 +402,15 @@ rules hold. Using `--no-take`, or a same-root `mut` argument
 copies in and tests again on store-back.
 The certifier (`certify.rs`) proves each `Some` of `Store`, `Take`, `Copy`,
 `Read`, `Push` and `MakeUnique` with such a test.
-Elaboration (`elaborate.rs`) then removes each scope release that only empty
-paths reach and makes one that only owned paths reach a plain release, so
-codegen stores the zero value on a move only for a local that a conditional
-release still tests (for every local under `--rc-checks`).
+Elaboration (`elaborate.rs`) then removes each remaining scope release that
+only empty paths reach. Remaining scope releases cover move-only non-token
+locals and single-site guarded temporaries. It makes one that only owned paths
+reach a plain release. Codegen therefore stores the zero value on a move only
+for a local that a conditional release still tests (for every local under
+`--rc-checks`).
 Pair removal (`pairs.rs`) then turns a copy that is only borrowed within a block
-into a borrow, and its release into an `end`. A slice of such a copy that is not
+into a borrow, and its release into an `end`. This includes intra-block `copy`
+and `release` pairs that `drops.rs` brings together. A slice of such a copy that is not
 `safe` reads it in place and holds no count; a `safe` slice keeps its copy. A
 call of a prelude function that writes and frees nothing its caller can reach is
 a quiet call (`params::quiet`), and a copy can become a borrow across it. A user
@@ -534,8 +545,9 @@ must not become undefined behaviour.
 The same file lowers a `tir::Stmt::LetElse`. It tests the pattern as a `match`
 arm does, runs the `else` block on the fail edge, and binds the names on the
 pass edge. The names last to the end of the enclosing block, not to the end of
-an arm, and each jump out of the block releases them. A `let mut` name takes no
-borrow: it copies its value.
+an arm. Each jump out of the block releases move-only bindings and ends
+borrowed ones; `mir::drops` drops copyable bindings and reuse tokens. A
+`let mut` name takes no borrow: it copies its value.
 
 An array is one counted heap block too: a header of three `i64`s, the count,
 the length and the capacity, then the elements. A new block's capacity is its

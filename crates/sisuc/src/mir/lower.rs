@@ -11,10 +11,10 @@
 //! - `If` and `IfSome` evaluate the condition or scrutinee, then one branch. `Match` evaluates
 //!   its scrutinee once, then tests the arms' patterns in order, a guard after its arm's test,
 //!   and runs the body of the first arm that holds.
-//! - Assigning a counted local evaluates the value, releases the old value, then assigns;
-//!   assigning a field evaluates the base, then the value, then stores. Assigning an element
-//!   evaluates a field root's base, then the indexes from the root outwards, then the value,
-//!   then per level the bounds check and `make_unique`, then stores. An `Append` follows the
+//! - Assigning a counted local evaluates the value, releases the old value when `tracks_scope`
+//!   holds, then assigns. Assigning a field evaluates the base, then the value, then stores.
+//!   Assigning an element evaluates a field root's base, then each index outwards, then the value.
+//!   It then runs bounds checks, `make_unique`, and the store per level. An `Append` follows the
 //!   element write, after a copy of its place.
 //! - `Return` evaluates its value, then releases the scope; `break` and `continue` release the
 //!   scope their loop's frame marks, then jump.
@@ -22,13 +22,11 @@
 //! - An operand that reads a whole local which a later operand of the same statement mentions
 //!   is read into a temporary at once, so the statement sees the value the local had there.
 //!
-//! The scope stack holds the counted locals that `tir` declares and that are in scope, oldest
-//! first. A block, a loop's body and the function each mark its height; an edge that leaves
-//! one scope-releases (`release?`) the locals above the mark, newest first, and ends the
-//! borrowed ones: the bindings of a `match` or an `if let` on a borrowed place, and the `if
-//! let`'s optional. Lowering's other temporaries never join it: the checker's `spill` binds
-//! every counted operand before a later operand that can exit to a `let` local, so no temporary
-//! is owned across an exit.
+//! The scope stack holds the borrowed counted locals and move-only non-token counted locals in
+//! scope, oldest first. A block, a loop's body and the function each mark its height; an edge
+//! that leaves one scope-releases (`release?`) the move-only locals above the mark, newest first,
+//! and ends the borrowed ones: the bindings of a `match` or an `if let` on a borrowed place, and
+//! the `if let`'s optional. Copyable locals and reuse tokens are dropped by `mir::drops`.
 
 mod pattern;
 #[cfg(test)]
@@ -145,8 +143,8 @@ struct Lowering<'a> {
     loops: Vec<Loop>,
     /// The block statements go to; `None` after an expression that cannot fall through.
     current: Option<BlockId>,
-    /// The counted locals in scope, oldest first, each with whether it is borrowed: an edge that
-    /// leaves the scope ends a borrowed one, and scope-releases any other.
+    /// The borrowed counted locals and move-only non-token counted locals in scope, oldest first.
+    /// An edge that leaves the scope ends a borrowed one and scope-releases a move-only one.
     scope: Vec<(LocalId, bool)>,
     /// The loops around the code being lowered, innermost last.
     frames: Vec<Frame>,
@@ -303,7 +301,7 @@ impl<'a> Lowering<'a> {
         }
         for (i, param) in f.params.iter().enumerate() {
             assert_eq!(param.0, i, "the checker should number the parameters first");
-            if lowering.locals[i].counted {
+            if lowering.tracks_scope(*param) {
                 lowering.scope.push((*param, false));
             }
         }
@@ -345,6 +343,13 @@ impl<'a> Lowering<'a> {
 
     fn counted(&self, ty: Type) -> bool {
         ty.is_counted(&self.program.enums, &self.program.structs)
+    }
+
+    /// Whether `self.scope` tracks `local` for lexical scope release: counted, move-only, and
+    /// not a reuse token.
+    fn tracks_scope(&self, local: LocalId) -> bool {
+        let local = &self.locals[local.0];
+        local.counted && local.move_only && !local.token
     }
 
     /// Whether comparing values of `ty` may call a written `eq`: the type, or a part of it, has
@@ -1231,7 +1236,7 @@ impl<'a> Lowering<'a> {
                 let t = self.temp(arg.ty);
                 self.locals[t.0].scope = self.here();
                 self.into(arg, Some(t))?;
-                if self.locals[t.0].counted {
+                if self.tracks_scope(t) {
                     self.scope.push((t, false));
                 }
                 temps.push(ArgPrelude::Temp(t));
@@ -1262,9 +1267,6 @@ impl<'a> Lowering<'a> {
                 ArgPrelude::Temp(t) => *t,
             };
             self.locals[t0.0].scope = self.here();
-            if self.locals[t0.0].counted {
-                self.scope.push((t0, false));
-            }
             temps[0] = ArgPrelude::Temp(t0);
         }
         Some(temps)
@@ -1782,15 +1784,13 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// Scope-releases the locals above `mark`, frees the tokens, or ends the borrowed ones,
-    /// newest first, without popping them.
+    /// Scope-releases the locals above `mark`, or ends the borrowed ones, newest first, without
+    /// popping them.
     fn release_scope(&mut self, mark: usize) {
         for i in (mark..self.scope.len()).rev() {
             let (local, borrowed) = self.scope[i];
             self.push(if borrowed {
                 Statement::End(local)
-            } else if self.locals[local.0].token {
-                Statement::Free(local)
             } else {
                 Statement::ScopeRelease(local)
             });
@@ -1825,7 +1825,7 @@ impl<'a> Lowering<'a> {
                 self.locals[local.0].scope = self.here();
                 let dest = valued(self.locals[local.0].ty).then_some(*local);
                 self.into(init, dest)?;
-                if self.locals[local.0].counted {
+                if self.tracks_scope(*local) {
                     self.scope.push((*local, false));
                 }
             }
@@ -1837,7 +1837,9 @@ impl<'a> Lowering<'a> {
                 // The new value first, then the release of the old one.
                 if self.locals[local.0].counted {
                     let value = self.temp_of(value)?;
-                    self.push(Statement::ScopeRelease(*local));
+                    if self.tracks_scope(*local) {
+                        self.push(Statement::ScopeRelease(*local));
+                    }
                     self.push(Statement::Assign {
                         dest: Some(*local),
                         value: Rvalue::Use(Operand::Move(value)),
@@ -2005,7 +2007,7 @@ impl<'a> Lowering<'a> {
             let op = self.pinned(op, &es[i + 1..]);
             if track
                 && let Operand::Move(t) = op
-                && self.locals[t.0].counted
+                && self.tracks_scope(t)
             {
                 self.scope.push((t, false));
             }
@@ -2033,7 +2035,7 @@ impl<'a> Lowering<'a> {
             let op = self.pinned(op, &es[i + 1..]);
             if track
                 && let Operand::Move(t) = op
-                && self.locals[t.0].counted
+                && self.tracks_scope(t)
             {
                 self.scope.push((t, false));
             }
@@ -2063,12 +2065,6 @@ impl<'a> Lowering<'a> {
                 return None;
             };
             let op = self.pinned(op, later);
-            if track
-                && let Operand::Move(t) = op
-                && self.locals[t.0].counted
-            {
-                self.scope.push((t, false));
-            }
             Some((op, None))
         } else if self.is_move_only_place_read(e) {
             let Some((place, temp)) = self.path(e) else {
@@ -2091,7 +2087,7 @@ impl<'a> Lowering<'a> {
                 }
                 return None;
             };
-            if track && self.locals[temp.0].counted {
+            if track && self.tracks_scope(temp) {
                 self.scope.push((temp, false));
             }
             Some((Operand::Read(whole(temp)), Some(temp)))
@@ -2144,12 +2140,6 @@ impl<'a> Lowering<'a> {
                     return None;
                 };
                 let op = self.pinned(op, later);
-                if track
-                    && let Operand::Move(t) = op
-                    && self.locals[t.0].counted
-                {
-                    self.scope.push((t, false));
-                }
                 ops.push(op);
                 continue;
             }
@@ -2171,7 +2161,7 @@ impl<'a> Lowering<'a> {
             };
             if track {
                 for &t in &owned {
-                    if self.locals[t.0].counted {
+                    if self.tracks_scope(t) {
                         self.scope.push((t, false));
                     }
                 }
@@ -2224,7 +2214,7 @@ impl<'a> Lowering<'a> {
                 let (mut place, temp) = self.base(base, borrow_base)?;
                 let mark = self.scope.len();
                 if let Some(t) = temp
-                    && self.locals[t.0].counted
+                    && self.tracks_scope(t)
                 {
                     self.scope.push((t, false));
                 }
@@ -2369,12 +2359,12 @@ impl<'a> Lowering<'a> {
                 let mark = self.scope.len();
                 if track {
                     if let Some(Operand::Move(t)) = operands.first()
-                        && self.locals[t.0].counted
+                        && self.tracks_scope(*t)
                     {
                         self.scope.push((*t, false));
                     }
                     for &t in &temps {
-                        if self.locals[t.0].counted {
+                        if self.tracks_scope(t) {
                             self.scope.push((t, false));
                         }
                     }
@@ -2398,7 +2388,7 @@ impl<'a> Lowering<'a> {
                     };
                     if track
                         && let Operand::Move(t) = op
-                        && self.locals[t.0].counted
+                        && self.tracks_scope(t)
                     {
                         self.scope.push((t, false));
                     }
@@ -2549,7 +2539,7 @@ impl<'a> Lowering<'a> {
                 let (mut place, temp) = self.base(base, borrow_base)?;
                 let mark = self.scope.len();
                 if let Some(t) = temp
-                    && self.locals[t.0].counted
+                    && self.tracks_scope(t)
                 {
                     self.scope.push((t, false));
                 }
@@ -3260,7 +3250,7 @@ impl<'a> Lowering<'a> {
             let arr = self.temp(iterable.ty);
             self.locals[arr.0].scope = self.here();
             self.into(iterable, Some(arr))?;
-            if self.locals[arr.0].counted {
+            if self.tracks_scope(arr) {
                 self.scope.push((arr, false));
             }
             Some(arr)
@@ -3398,9 +3388,6 @@ impl<'a> Lowering<'a> {
             );
             let item_dest = valued(item_ty).then_some(item);
             self.into(&item_expr, item_dest)?;
-            if self.locals[item.0].counted {
-                self.scope.push((item, false));
-            }
         }
         self.push(Statement::Assign {
             dest: Some(counter),
@@ -4050,11 +4037,7 @@ impl<'a> Lowering<'a> {
         let old_text = self
             .assign(Type::STRING, None, Rvalue::Copy(read))
             .expect("a string should have a value");
-        let mark = self.scope.len();
-        self.scope.push((old_text, false));
-        let value_op = self.operand(value);
-        self.scope.truncate(mark);
-        let value_op = value_op?;
+        let value_op = self.operand(value)?;
         let place = self.rewalk_optional_place(&root, &steps, |lowering| {
             lowering.push(Statement::Release(old_text));
             lowering.discard_operand(&value_op);

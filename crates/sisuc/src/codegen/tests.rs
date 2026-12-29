@@ -3734,16 +3734,19 @@ fn conditional_release_should_keep_the_null_store() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "fn keep(p: [i64]) {\n    let kept = p\n}\nfn f(xs: [i64], c: bool) {\n    if c {\n        keep(xs)\n    }\n}\nfn main() {}",
+        "struct Owned: NoCopy {\n    items: [i64]\n}\nfn keep(move p: Owned) {\n    let kept = move p\n}\nfn f(move xs: Owned, c: bool) {\n    if c {\n        keep(move xs)\n    }\n}\nfn main() {}",
     )
     .print_to_string()
     .to_string();
     let body = function_body(&ir, "@sisu.f(");
-    let slot = first_parameter_slot(body);
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let param = parameters(body)
+        .into_iter()
+        .find(|token| !token.starts_with("%sisu."))
+        .unwrap_or_else(|| panic!("no parameter in\n{body}"));
+    let slot = slot_of_built(&lines, param);
     assert!(
-        body.contains(&format!(
-            "store {{ ptr, ptr, i64 }} zeroinitializer, ptr {slot},"
-        )),
+        body.contains(&format!("store %sisu.Owned zeroinitializer, ptr {slot},")),
         "{body}"
     );
 }
@@ -4262,20 +4265,93 @@ fn tail_call_returning_an_array_should_be_a_loop_at_o2() {
     );
 }
 
-/// A function of `locals` strings and `locals + 1` arms. Arm `j` passes the string `j` to `g`,
-/// so the other strings stay live after the call. The last arm makes a text. All arms join in
-/// one return block that holds one `release?` for each string.
+#[test]
+fn match_tail_recursion_with_unused_sibling_should_eliminate_self_call_at_o2() {
+    // GIVEN an owned recursive enum walk that moves `s` out of `Leaf(s)` and ignores siblings.
+    let src = "\
+enum Tree {
+    Leaf(string)
+    Node(Tree, string, Tree)
+}
+fn walk(t: Tree) -> string {
+    match t {
+        Leaf(s) => s
+        Node(l, s, r) => walk(l)
+    }
+}
+fn main() {
+    let seed = read_line() ?? \"ok\"
+    let t = Tree.Node(Tree.Leaf(seed), \"mid\", Tree.Leaf(\"sib\"))
+    print(walk(t))
+}
+";
+    let context = Context::create();
+
+    // WHEN the module is optimized at `-O2`.
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "walk");
+    });
+    let ir = module.print_to_string().to_string();
+    let walk = function_body(&ir, "@sisu.walk(");
+
+    // THEN the IR of `walk` contains no recursive call to `@sisu.walk(`.
+    assert!(
+        !walk.contains("@sisu.walk("),
+        "walk should loop, not call itself:\n{walk}"
+    );
+}
+
+#[test]
+fn unit_tail_recursion_with_dead_local_should_eliminate_self_call_at_o2() {
+    // GIVEN a `unit` recursive function with a copyable local dead on the tail-call branch.
+    let src = "\
+fn walk(n: i64, acc: i64, s: string) {
+    if n <= 0 {
+        print(acc)
+    } else {
+        let dead = \"{s}{n}\"
+        if acc >= 0 {
+            walk(n - 1, acc + 1, s)
+        } else {
+            print(dead)
+        }
+    }
+}
+fn main() {
+    let s = read_line() ?? \"x\"
+    walk(s.len() + 100, 0, s)
+}
+";
+    let context = Context::create();
+
+    // WHEN the module is optimized at `-O2`.
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "walk");
+    });
+    let ir = module.print_to_string().to_string();
+    let walk = function_body(&ir, "@sisu.walk(");
+
+    // THEN the IR of `walk` contains no recursive call to `@sisu.walk(`.
+    assert!(
+        !walk.contains("@sisu.walk("),
+        "walk should loop, not call itself:\n{walk}"
+    );
+}
+
+/// A function of `locals` move-only structs and `locals + 1` arms. Arm `j` passes value `j` to
+/// `g`, so the other locals stay live after the call. The last arm makes a text. All arms join in
+/// one return block that holds one `release?` for each move-only local.
 fn shared_cleanup(locals: usize) -> String {
     let lets = (1..=locals)
-        .map(|i| format!("    let s{i} = \"x\" + k.to_string()\n"))
+        .map(|i| format!("    let s{i} = Owned(text: \"x\" + k.to_string())\n"))
         .collect::<Vec<_>>()
         .concat();
     let arms = (1..=locals)
-        .map(|j| format!("        {j} => g({j}, s{j})\n"))
+        .map(|j| format!("        {j} => g({j}, move s{j})\n"))
         .collect::<Vec<_>>()
         .concat();
     format!(
-        "fn g(k: i64, s: string) -> string {{\n    s + k.to_string()\n}}\n\nfn f(k: i64) -> string {{\n{lets}    match k {{\n{arms}        _ => \"\"\n    }}\n}}\n\nfn main() {{\n    print(f((read_line() ?? \"\").len()).len())\n}}\n"
+        "struct Owned: NoCopy {{\n    text: string\n}}\nfn g(k: i64, move s: Owned) -> string {{\n    s.text + k.to_string()\n}}\n\nfn f(k: i64) -> string {{\n{lets}    match k {{\n{arms}        _ => \"\"\n    }}\n}}\n\nfn main() {{\n    print(f((read_line() ?? \"\").len()).len())\n}}\n"
     )
 }
 

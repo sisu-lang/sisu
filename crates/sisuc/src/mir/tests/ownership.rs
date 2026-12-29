@@ -267,18 +267,19 @@ fn read_after_continue() {
     has(&printed, "f", &["_ = move ys#", "_ = len _"]);
 }
 
-/// An element write uses its root after the value and never moves it, so no read before
-/// it is a last use.
 #[test]
-fn element_write_roots() {
+fn element_write_roots_should_stay_live_across_writes() {
+    // GIVEN functions that write an array element while sharing or reading the root.
+    // WHEN `mir::build` runs on them.
     let printed = built(
-        "fn shared() {\n    let mut a = [1, 2]\n    let b = a\n    a[0] = 9\n}\n\
+        "fn shared() {\n    let mut a = [1, 2]\n    let b = a\n    a[0] = 9\n    print(b[0])\n}\n\
          fn compound() {\n    let mut xs = [1]\n    xs[0] += 1\n}\n\
          fn during_for() {\n    let mut xs = [1]\n    for x in xs { xs[0] = 1 }\n}\n\
          fn reads_len() {\n    let mut xs = [1]\n    xs[0] = xs.len()\n}\n\
          fn g(v: [i64]) -> i64 {\n    let kept = v\n    0\n}\n\
          fn passes() {\n    let mut xs = [1]\n    xs[0] = g(xs)\n}",
     );
+    // THEN no earlier read of the root moves it before `make_unique` and the write.
     has(
         &printed,
         "shared",
