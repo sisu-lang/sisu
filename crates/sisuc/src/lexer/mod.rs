@@ -1407,29 +1407,31 @@ fn ends_statement(source: &str, tokens: &[Token], brackets: &mut Brackets) -> bo
 /// a name, or in the `>`, `]`, `?` or `Self` of a bound's arguments, so a line that ends in
 /// anything else, a `;` too, stops the check before it reads the word or the statement.
 fn continues_params(source: &str, code: &str, tokens: &[Token], brackets: &mut Brackets) -> bool {
+    let Some(last) = tokens.last() else {
+        return false;
+    };
     if !matches!(
-        tokens.last(),
-        Some(Token {
-            kind: TokenKind::Ident(_)
-                | TokenKind::Gt
-                | TokenKind::Shr
-                | TokenKind::RBracket
-                | TokenKind::RParen
-                | TokenKind::Question
-                | TokenKind::QuestionQuestion
-                | TokenKind::SelfType,
-            ..
-        })
+        last.kind,
+        TokenKind::Ident(_)
+            | TokenKind::Gt
+            | TokenKind::Shr
+            | TokenKind::RBracket
+            | TokenKind::RParen
+            | TokenKind::Question
+            | TokenKind::QuestionQuestion
+            | TokenKind::SelfType
     ) {
         return false;
     }
+    let after_rparen = last.kind == TokenKind::RParen;
     let word = &code[..code
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(code.len())];
     let listed = code.starts_with([',', ':', ']', '?'])
         || code.starts_with('&') && !code.starts_with("&&") && !code.starts_with("&=")
         || code.starts_with('>') && !code.starts_with(">=") && !code.starts_with(">>=")
-        || word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !after_rparen
+            && word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && keyword(word).is_none();
     listed
         && brackets
