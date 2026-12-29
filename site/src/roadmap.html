@@ -1,0 +1,39 @@
+Roadmap
+Where Sisu stands today and the four capability horizons ahead, with links to every design record.
+<main id="main" class="roadmap">
+  <section class="ph"><div class="w">
+    <h1>Roadmap</h1>
+    <p class="lede">Sisu grows through four capability horizons instead of rushing a premature stability freeze. Each horizon builds on the last and links straight to its design notes.</p>
+    <p class="meta">Built from the repository at commit {{commit}}.</p>
+    <div class="callout"><p>Sisu makes no stability promise yet: any change may break programs until Horizon 4 begins. Planned work can change and has no promised date.</p></div>
+  </div></section>
+  <!-- source: docs/roadmap.md, docs/adr/0027-what-sisu-is-for.md, site/data/status.toml -->
+
+  <div class="w doc">
+    <nav class="toc" aria-label="On this page"><details open><summary>On this page</summary><ol>
+      <li><a href="#up-next">Up next</a></li>
+      <li><a href="#horizon-1">Horizon 1</a></li>
+      <li><a href="#horizon-2">Horizon 2</a></li>
+      <li><a href="#horizon-3">Horizon 3</a></li>
+      <li><a href="#horizon-4">Horizon 4</a></li>
+      <li><a href="#works-today">Works today</a></li>
+    </ol></details></nav>
+    <article class="prose">
+
+      {{roadmap-overview}}
+
+      <h2 id="up-next">Up next</h2>
+      <p>The items actively queued right now, before the rest of Horizon 1.</p>
+      {{roadmap-next}}
+
+      {{roadmap-horizons}}
+
+      <h2 id="works-today">Works today</h2>
+      <p>Everything already built and tested in <code>sisu</code>, grouped by area. Open any area for the full list and design notes.</p>
+      {{roadmap-works}}
+
+      <p>Some things Sisu leaves out on purpose, such as a borrow checker, inheritance, macros, <code>defer</code> and <code>async</code>/<code>await</code> coloring. <a href="decisions.html#avoided">The design decisions</a> say why.</p>
+      <!-- source: docs/roadmap.md "Deliberately avoided", docs/adr/0027-what-sisu-is-for.md -->
+    </article>
+  </div>
+</main>
