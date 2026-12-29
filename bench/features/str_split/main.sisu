@@ -1,0 +1,112 @@
+// Splits a heap-allocated haystack with a generic `StrSplit` cursor to find `"needle"` tokens.
+// Exercises slice trimming on both a local cursor and an escaping cursor returned from a helper.
+
+struct Span {
+    start: i64
+    end: i64
+}
+
+interface Delimiter {
+    fn find_next(self, s: string) -> Span?
+}
+
+struct StrSplit<D> {
+    remainder: string?
+    delimiter: D
+}
+
+extend<D: Delimiter> StrSplit<D> {
+    fn next(mut self) -> string? {
+        let rest = self.remainder ?? return None
+        if let found = self.delimiter.find_next(rest) {
+            self.remainder = rest[found.end..]
+            return rest[..found.start]
+        }
+        self.remainder = None
+        rest
+    }
+}
+
+struct StrDelim {
+    sep: string
+}
+
+extend StrDelim: Delimiter {
+    fn find_next(self, s: string) -> Span? {
+        let n = self.sep.len()
+        if s.len() < n {
+            return None
+        }
+        let limit = s.len() - n
+        let mut i = 0
+        while i <= limit {
+            if s[i..i + n] == self.sep {
+                return Span(start: i, end: i + n)
+            }
+            i += 1
+        }
+        None
+    }
+}
+
+fn make_split(haystack: string, delim: StrDelim) -> StrSplit<StrDelim> {
+    StrSplit(remainder: haystack, delimiter: delim)
+}
+
+fn build_haystack(tokens: i64) -> string {
+    let words = [
+        "alpha", "beta", "gamma", "delta", "epsilon",
+        "needle", "sauna", "sisu", "slice", "token",
+        "value", "hay", "straw", "stack", "split"
+    ]
+    let mut out = ""
+    let mut state = 1234567
+    for i in 0..tokens {
+        state = (state * 1103515245 + 12345) % 2147483647
+        if i > 0 {
+            out += ","
+        }
+        let w = words[state % words.len()]
+        out += w
+        if i % 3 == 0 {
+            out += "{i % 97}"
+        }
+    }
+    out
+}
+
+fn main() {
+    let haystack = build_haystack(10_000)
+    let delim = StrDelim(sep: ",")
+    let mut count = 0
+    let mut len_sum = 0
+    let mut hits = 0
+
+    // Local cursor passes.
+    for _ in 0..6 {
+        let mut split = StrSplit(remainder: haystack, delimiter: delim)
+        while let part = split.next() {
+            count += 1
+            len_sum += part.len()
+            if part == "needle" {
+                hits += 1
+            }
+        }
+    }
+
+    // Escaping cursor passes (returned from a helper function).
+    for _ in 0..6 {
+        let mut split = make_split(haystack, delim)
+        while let part = split.next() {
+            count += 1
+            len_sum += part.len()
+            if part == "needle" {
+                hits += 1
+            }
+        }
+    }
+
+    print(count)
+    print(len_sum)
+    print(hits)
+}
