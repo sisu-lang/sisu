@@ -40,19 +40,21 @@ fn construction_takes_the_tokens() {
     assert!(!f.contains("free"), "{f}");
 }
 
-/// Neither the loop's `Add` nor the one after the loop takes a token, so both are freed at
-/// the arm's end.
 #[test]
-fn construction_in_a_loop_takes_no_token() {
+fn construction_in_a_loop_should_take_no_token() {
+    // GIVEN `grow` in `match_reuse.sisu`, whose `Add` constructions stay out of token reuse.
+    // WHEN `mir::build` runs on it.
     let printed = built(MATCH_REUSE);
     let f = function(&printed, "grow");
+    // THEN neither `Add` takes a token, and both tokens are freed right after `take_apart`.
     assert!(!f.contains(" into ["), "{f}");
     has(
         &printed,
         "grow",
         &[
+            "take_apart _: _ = token (_ as 2).0, _ = token (_ as 2).1, l#2 = (_ as 2).0, r#3 = (_ as 2).1\n    free _\n    free _",
             "= variant Expr.Add(move acc#4, move _)",
-            "_ = variant Expr.Add(move acc#4, move r#3)\n    free _\n    free _\n    goto",
+            "_ = variant Expr.Add(move acc#4, move r#3)\n    goto",
         ],
     );
     assert_eq!(f.matches("free _").count(), 2, "{f}");
@@ -86,50 +88,61 @@ fn token_of_another_enum_is_not_taken() {
     assert_eq!(f.matches("free _").count(), 2, "{f}");
 }
 
-/// The `Neg` takes the first token on one path. After the join only the second is held on both
-/// paths, so the `Add` takes it, and the first token's `free` stays for the other path.
 #[test]
-fn join_offers_only_tokens_both_paths_hold() {
+fn join_should_offer_only_tokens_both_paths_hold() {
+    // GIVEN `wrap` in `match_reuse.sisu`, where `Neg` takes the first token on one branch.
+    // WHEN `mir::build` runs on it.
     let printed = built(MATCH_REUSE);
     let f = raw(&printed, "wrap");
     let [first, second] = tokens(f)[..] else {
         panic!("two tokens in\n{f}")
     };
+    // THEN the first token frees at entry of the other branch, and `Add` takes the second token.
     for part in [
         format!("variant Expr.Neg(move l#2) into [{first}]"),
-        format!(
-            "variant Expr.Add(move x#4, move r#3) into [{second}, -]\n    free {first}\n    goto"
-        ),
+        format!("bb4:\n    free {first}\n    x#4 = move l#2"),
+        format!("variant Expr.Add(move x#4, move r#3) into [{second}, -]\n    goto"),
     ] {
         assert!(f.contains(&part), "`{part}` in\n{f}");
     }
     assert_eq!(f.matches("free").count(), 1, "{f}");
 }
 
-/// The `Neg` arm frees its token before the join, and the `return` arm reaches no join, so the
-/// `Neg` after the `match` has no token to take.
 #[test]
-fn freed_token_is_not_taken_after_the_join() {
-    let printed = built(
-        "enum Expr {\n    Num(i64)\n    Neg(Expr)\n}\n\
+fn token_from_returning_sibling_match_should_be_reused_after_join() {
+    // GIVEN a match on an owned enum where one arm returns and the other leaves a token unused.
+    let src = "enum Expr {\n    Num(i64)\n    Neg(Expr)\n}\n\
          fn after(e: Expr) -> Expr {\n    let x = match e {\n        Neg(x) => x\n        \
-         other => return other\n    }\n    Expr.Neg(x)\n}\n",
-    );
+         other => return other\n    }\n    Expr.Neg(x)\n}\n";
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let printed = print(&mir, &program);
     let f = function(&printed, "after");
-    assert!(f.contains("free _\n    goto"), "{f}");
-    assert!(!f.contains(" into ["), "{f}");
+    // THEN the construction after the join reuses the token and certification passes.
+    assert!(f.contains("variant Expr.Neg(move x#4) into [_]"), "{f}");
+    assert!(!f.contains("free"), "{f}");
+    for func in &mir.functions {
+        assert_eq!(crate::mir::certify::certify(func), Ok(()));
+    }
 }
 
-/// `Wrap` is outside `Expr`'s cycle, so `W` holds its `Expr` inline, and an inline field takes
-/// no token.
 #[test]
-fn inline_field_takes_no_token() {
-    let printed = built(
-        "enum Expr {\n    Num(i64)\n    Neg(Expr)\n}\nenum Wrap {\n    W(Expr)\n}\n\
+fn inline_field_should_take_no_token() {
+    // GIVEN `Wrap.W` holding its `Expr` inline outside `Expr`'s cycle.
+    let src = "enum Expr {\n    Num(i64)\n    Neg(Expr)\n}\nenum Wrap {\n    W(Expr)\n}\n\
          fn wrap(e: Expr) -> Wrap {\n    match e {\n        Neg(x) => Wrap.W(x)\n        \
-         other => Wrap.W(other)\n    }\n}\n",
+         other => Wrap.W(other)\n    }\n}\n";
+    // WHEN `mir::build` runs on it.
+    let printed = built(src);
+    // THEN `Wrap.W` takes no token and the token frees right after `take_apart`.
+    has(
+        &printed,
+        "wrap",
+        &[
+            "take_apart _: _ = token (_ as 1).0, x#1 = (_ as 1).0\n    free _\n    _ = variant Wrap.W(move x#1)",
+        ],
     );
-    has(&printed, "wrap", &["variant Wrap.W(move x#1)\n    free _"]);
     assert!(!function(&printed, "wrap").contains(" into ["), "{printed}");
 }
 
@@ -169,11 +182,17 @@ fn open_tokens_should_stay_bounded() {
     }
     src.push_str("\n}");
     // The front end recurses once per nested `match`, so it runs on a stack of the compiler's
-    // own size.
+    // own size. Lower `e` as owned and check `available` before `drops::place` frees unused
+    // tokens.
     let most = crate::on_compiler_stack(|| {
         let program = checked(&src);
-        let built = build(&program);
-        let f = built
+        let modes: Vec<Vec<bool>> = program
+            .functions
+            .iter()
+            .map(|f| vec![false; f.params.len()])
+            .collect();
+        let lowered = lower(&program, &modes);
+        let f = lowered
             .functions
             .iter()
             .find(|f| f.name == "f")
@@ -183,17 +202,18 @@ fn open_tokens_should_stay_bounded() {
     assert_eq!(most, Some(MAX_OPEN));
 }
 
-/// `flip` builds into both tokens when it does not return early, and its `return` edge frees
-/// both.
 #[test]
-fn token_used_on_one_branch_is_freed_on_the_other() {
+fn token_used_on_one_branch_should_free_on_the_other() {
+    // GIVEN `flip` in `match_take_apart.sisu`, which reuses both tokens on one branch and returns
+    // early on the other.
+    // WHEN `mir::build` runs on it.
     let printed = built(include_str!("../../../tests/run/match_take_apart.sisu"));
+    // THEN both tokens free and both bindings release before the early-return `variant`.
     has(
         &printed,
         "flip",
         &[
-            "variant Expr.Num(0)\n    free _\n    free _\n",
-            "return",
+            "free _\n    free _\n    release r#3\n    release l#2\n    _ = variant Expr.Num(0)\n    return move _",
             "variant Expr.Add(move r#3, move l#2) into [_, _]\n    goto",
         ],
     );

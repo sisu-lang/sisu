@@ -8,12 +8,12 @@
 //! and guard hold commits. When `temp` is a counted enum and the arm binds a counted name or tests
 //! a box, the commit takes `temp` apart. An `|` that binds or tests stops it. Each binding moves
 //! its part out. A binding of a boxed `F?`, whose box may be `null`, or of a boxed struct copies
-//! its part. Each box the pattern tests becomes a reuse token, which the scope stack frees. The
-//! parts nothing moved are released. Otherwise each counted binding copies its value and `temp` is
-//! released. Either way `temp` leaves the scope stack, and the counted bindings, then the tokens,
-//! join it. Each edge that leaves a test or a guard before the commit ends the arm's bindings; the
-//! edges out of a committed body do not. The last arm's failure is `unreachable`: the checker
-//! proves some arm matches.
+//! its part. Each box the pattern tests becomes a reuse token. The parts nothing moved are
+//! released. Otherwise each counted binding copies its value and `temp` is released. Only
+//! move-only non-token locals leave or join the scope stack; `mir::drops` releases copyable
+//! bindings and temporaries and frees tokens at their last live points. Each edge that leaves a
+//! test or a guard before the commit ends the arm's bindings; the edges out of a committed body
+//! do not. The last arm's failure is `unreachable`: the checker proves some arm matches.
 //!
 //! A scrutinee that is a borrowed place, a borrowed parameter or a field without `mut` of one,
 //! is not copied. A `match` tests the place itself; its commit copies and releases nothing, and
@@ -28,13 +28,14 @@
 //!
 //! `let pattern = scrutinee else { block }` is the one form whose bindings outlive the form. A
 //! borrowed binding stays to the end of the enclosing block. So does the borrow temporary of a
-//! borrowed place. The `else` block runs on the fail edge, with the scrutinee's counted
-//! temporary on the scope stack, so its jump releases it.
+//! borrowed place. The `else` block runs on the fail edge. Only a move-only scrutinee temporary
+//! stays on the scope stack for its jump to release.
 //!
 //! The pass edge commits as a `match` does. It releases an owned temporary or takes it apart.
 //! In the `Some` form, the owned optional moves its payload out on the pass edge, and holds
-//! `None` on the fail edge. After the commit the form pops nothing. The release of the enclosing
-//! block, and of each jump, ends the bindings.
+//! `None` on the fail edge. After the commit the form pops nothing. Each jump out of the
+//! enclosing block releases move-only bindings and ends borrowed ones; `mir::drops` drops
+//! copyable bindings and reuse tokens.
 //!
 //! This is safe because `borrowed_place` gives only places that nothing in the function can
 //! write: a borrowed parameter, a field without `mut`, a guarded binding. Every other scrutinee
@@ -300,7 +301,7 @@ impl Lowering<'_> {
             dest: Some(bind),
             value: payload,
         });
-        if self.locals[bind.0].counted {
+        if self.locals[bind.0].counted && (borrowed || self.tracks_scope(bind)) {
             self.scope.push((bind, borrowed));
         }
     }
@@ -379,7 +380,7 @@ impl Lowering<'_> {
     /// The form `let pattern = scrutinee else { else_block }` for an enum, or for an optional
     /// with a pattern. It lowers one arm of a `match`. The scrutinee is in `temp`, or is tested
     /// in place when it is a borrowed place. The fail edge ends the pattern's names, then runs
-    /// `else_block` with a counted `temp` on the scope stack. The pass edge commits.
+    /// `else_block` with a move-only `temp` on the scope stack. The pass edge commits.
     fn let_else_match(
         &mut self,
         scrutinee: &Expr,
@@ -406,7 +407,7 @@ impl Lowering<'_> {
             self.owners.insert(binding, place.local);
         }
         let guards = self.guard.len();
-        if counted {
+        if counted && self.tracks_scope(temp) {
             self.scope.push((temp, false));
         }
         let start = self.here();
@@ -513,7 +514,7 @@ impl Lowering<'_> {
         let (outer, guards) = (self.scope.len(), self.guard.len());
         let mut join = None;
         for (arm_index, arm) in arms.iter().enumerate() {
-            if counted {
+            if counted && self.tracks_scope(temp) {
                 self.scope.push((temp, false));
             }
             let start = self.here();
@@ -620,12 +621,12 @@ impl Lowering<'_> {
     /// The commit of an arm whose pattern and guard held. With `parts`, it takes `temp` apart. Each
     /// boxed `F?` or struct binding copies its value, and each other counted binding's borrow ends.
     /// `take_apart` moves those bindings out, makes each tested box a token and releases each rest.
-    /// `temp` leaves the scope stack with no release, and the counted bindings, then the tokens,
-    /// join it. Otherwise each counted binding copies its borrowed value, then `temp`, when
-    /// `counted`, is released and leaves the scope stack, and the counted bindings join it. The
-    /// bindings are no longer borrowed. When the match `borrows` its scrutinee, the bindings copy
-    /// nothing: they stay borrowed through the body, and join the scope stack as borrowed, so each
-    /// edge that leaves the arm ends them.
+    /// A move-only `temp` leaves the scope stack with no release. Otherwise each counted binding
+    /// copies its borrowed value. When `counted`, a move-only `temp` emits `ScopeRelease` and
+    /// leaves the scope stack, and a copyable `temp` emits `Release`. Only move-only non-token
+    /// bindings join the scope stack; `mir::drops` drops copyable bindings and tokens. When the
+    /// match `borrows` its scrutinee, the bindings copy nothing: they stay borrowed through the
+    /// body, and join the scope stack as borrowed, so each edge that leaves the arm ends them.
     fn commit(
         &mut self,
         temp: LocalId,
@@ -658,16 +659,20 @@ impl Lowering<'_> {
             }
         }
         if counted {
-            self.push(Statement::ScopeRelease(temp));
-            let popped = self.scope.pop();
-            debug_assert_eq!(
-                popped,
-                Some((temp, false)),
-                "`temp` should top the scope stack"
-            );
+            if self.tracks_scope(temp) {
+                self.push(Statement::ScopeRelease(temp));
+                let popped = self.scope.pop();
+                debug_assert_eq!(
+                    popped,
+                    Some((temp, false)),
+                    "`temp` should top the scope stack"
+                );
+            } else {
+                self.push(Statement::Release(temp));
+            }
         }
         for &binding in bindings {
-            if self.locals[binding.0].counted {
+            if self.tracks_scope(binding) {
                 self.scope.push((binding, false));
             }
         }
@@ -759,7 +764,7 @@ impl Lowering<'_> {
             "`temp` should top the scope stack"
         );
         for &binding in bindings {
-            if self.locals[binding.0].counted {
+            if self.tracks_scope(binding) {
                 self.scope.push((binding, false));
             }
         }
@@ -955,26 +960,25 @@ impl Lowering<'_> {
         let rest = (parts.rest.into_iter().zip(parts.kept))
             .filter_map(|(place, kept)| kept.then_some(place))
             .collect();
-        let new_tokens: Vec<LocalId> = tokens.iter().map(|&(token, _)| token).collect();
         self.push(Statement::TakeApart {
             scrutinee: temp,
             tokens,
             bindings: parts.moved,
             rest,
         });
-        let popped = self.scope.pop();
-        debug_assert_eq!(
-            popped,
-            Some((temp, false)),
-            "`temp` should top the scope stack"
-        );
+        if self.tracks_scope(temp) {
+            let popped = self.scope.pop();
+            debug_assert_eq!(
+                popped,
+                Some((temp, false)),
+                "`temp` should top the scope stack"
+            );
+        }
         for &binding in bindings {
-            if self.locals[binding.0].counted {
+            if self.tracks_scope(binding) {
                 self.scope.push((binding, false));
             }
         }
-        self.scope
-            .extend(new_tokens.into_iter().map(|token| (token, false)));
     }
 
     /// What an arm's commit takes apart of a scrutinee at `place`, of the enum type `ty`, or

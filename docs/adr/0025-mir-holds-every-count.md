@@ -61,3 +61,17 @@ Checked with GitHits on 2026-10-18.
 - `ExprKind::Move` leaves `tir`; `--emit mir` shows `move a#0`.
 - `Capture { moved }` is decided by the ownership pass, not by `last_use`.
 - Optimization passes (mir parts 2 to 5) work on counts as statements.
+
+## Amendment, 2026-12-28: `mir::drops` places copyable drops and token frees
+
+Lowering no longer tracks copyable counted locals or reuse tokens on the scope
+stack. Only borrowed locals, move-only non-token locals, and single-site guarded
+temporaries keep lexical `ScopeRelease` statements.
+
+After `hoist::hoist` and before `elaborate::elaborate`, `mir::drops` runs a
+shared per-local liveness walk (`mir/liveness.rs`). It inserts plain `release`
+and `free` statements at dead owned parameters, dead definitions, last
+non-consuming reads, and branch entries. It skips edges into always-aborting
+subgraphs dominated by the local's scope when no aborting block redefines the
+local. It also skips the `none` edge of `IfPresent`. It splits critical edges
+when a branch-entry drop has no unique target block.

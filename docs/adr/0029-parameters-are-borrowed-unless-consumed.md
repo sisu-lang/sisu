@@ -119,3 +119,15 @@ other than as a whole read. The certifier reads the parts as operands. So a para
 function only interpolates is now borrowed. The consequence "Interpolation still makes a parameter
 owned" no longer holds. The benchmark: one `string` local interpolated 800 times took 2,525M
 instructions to build at `-O2`, and 345M with this change.
+
+## Amendment, 2026-12-28: precise drops enable tail-call elimination
+
+`mir::drops` now moves drops of copyable counted locals and reuse tokens from
+lexical scope exits to last uses and branch entries. On a tail-recursive branch,
+dead local releases and dead token frees run before the recursive call. No
+`release`, `release?`, or `free` remains after the call.
+
+LLVM `-O2` `TailCallElim` therefore turns both valued and `unit` recursive tail
+calls into constant-stack loops without changes to `codegen/mod.rs`. The
+consequence "it never bounds the stack of a recursion until releases move to a
+local's last use" no longer holds.

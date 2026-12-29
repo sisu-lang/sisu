@@ -103,20 +103,62 @@ impl Liveness {
     }
 }
 
+/// Per-local liveness data valid during one callback of `walk`.
+pub(super) struct LocalLive<'a> {
+    stamp: usize,
+    live_in: &'a Stamps,
+    pub(super) live_in_blocks: &'a [BlockId],
+    pub(super) live_out_blocks: &'a [BlockId],
+}
+
+impl LocalLive<'_> {
+    /// Whether `local` is live on entry to `block`.
+    pub(super) fn live_in(&self, block: BlockId) -> bool {
+        self.live_in.has(block, self.stamp)
+    }
+}
+
 /// The liveness of every counted local of `function`.
 pub(super) fn liveness(function: &Function) -> Liveness {
+    let mut after = FxHashMap::default();
+    walk(
+        function,
+        |_| true,
+        false,
+        |local, _live, stmt_after| {
+            for &((block, at), is_live) in stmt_after {
+                after.insert((local, block, at), is_live);
+            }
+        },
+    );
+    Liveness { after }
+}
+
+/// Runs a sparse per-local Boissinot liveness walk for each counted local that `wanted` selects.
+/// With `reverse`, visits locals in descending `LocalId` order.
+/// Statement entries passed to `visit` are in reverse `(block, at)` order.
+///
+/// Recorded exception (user ruling, 2026-12-28, `docs/register.md`): cost is the sum of
+/// live blocks across locals. When `k` locals stay live across `k` branches, this is `k * k`.
+pub(super) fn walk(
+    function: &Function,
+    wanted: impl Fn(LocalId) -> bool,
+    reverse: bool,
+    mut visit: impl FnMut(LocalId, &LocalLive<'_>, &[((BlockId, usize), bool)]),
+) {
     let mut mentions = vec![Vec::new(); function.locals.len()];
     let mut preds = vec![Vec::new(); function.blocks.len()];
     for (b, block) in function.blocks.iter().enumerate() {
         let block_id = BlockId(b);
         let mut note = |at: usize, local: LocalId, reads: bool| {
-            if function.locals[local.0].counted {
+            if function.locals[local.0].counted && wanted(local) {
                 mentions[local.0].push(Mention::new(block_id, at, reads));
             }
         };
         for (at, stmt) in block.stmts.iter().enumerate() {
             statement(stmt, &mut |local| note(at, local, true));
             if let Statement::End(local) = stmt
+                && function.locals[local.0].counted
                 && let Some(root) = super::certify::root(function, *local)
             {
                 note(at, root, true);
@@ -131,17 +173,31 @@ pub(super) fn liveness(function: &Function) -> Liveness {
         }
     }
     let mut mentioned = Stamps::new(function.blocks.len());
+    let mut live_in = Stamps::new(function.blocks.len());
     let mut live_out = Stamps::new(function.blocks.len());
+    let mut live_in_blocks = Vec::new();
+    let mut live_out_blocks = Vec::new();
     let mut stack = Vec::new();
-    let mut after = FxHashMap::default();
-    for (local, list) in mentions.iter().enumerate() {
-        let stamp = local + 1;
-        let local = LocalId(local);
+    let mut after_buf = Vec::new();
+    let count = function.locals.len();
+    for step in 0..count {
+        let index = if reverse { count - 1 - step } else { step };
+        let local = LocalId(index);
+        if !function.locals[index].counted || !wanted(local) {
+            continue;
+        }
+        let list = &mentions[index];
+        let stamp = index + 1;
+        live_in_blocks.clear();
+        live_out_blocks.clear();
+        after_buf.clear();
         for block in list.chunk_by(|a, b| a.block() == b.block()) {
             let first = block[0];
             mentioned.set(first.block(), stamp);
             // A read before any write: the local is live on entry to the block.
             if first.reads() {
+                live_in.set(first.block(), stamp);
+                live_in_blocks.push(first.block());
                 stack.push(first.block());
             }
         }
@@ -151,7 +207,10 @@ pub(super) fn liveness(function: &Function) -> Liveness {
                 // pushed above, or writes it before any read, which ends the walk.
                 if !live_out.has(pred, stamp) {
                     live_out.set(pred, stamp);
+                    live_out_blocks.push(pred);
                     if !mentioned.has(pred, stamp) {
+                        live_in.set(pred, stamp);
+                        live_in_blocks.push(pred);
                         stack.push(pred);
                     }
                 }
@@ -170,11 +229,17 @@ pub(super) fn liveness(function: &Function) -> Liveness {
                 Some(n) if n.block() == block => n.reads(),
                 _ => live_out.has(block, stamp),
             };
-            after.insert((local, block, at), live);
+            after_buf.push(((block, at), live));
             next = Some(m);
         }
+        let live = LocalLive {
+            stamp,
+            live_in: &live_in,
+            live_in_blocks: &live_in_blocks,
+            live_out_blocks: &live_out_blocks,
+        };
+        visit(local, &live, &after_buf);
     }
-    Liveness { after }
 }
 
 /// Calls `f` with each local `stmt` writes whole.
