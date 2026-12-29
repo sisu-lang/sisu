@@ -511,6 +511,10 @@ class Brief(Repo):
         self.assertIn("6 test fixture files deleted", str(stop4.exception))
         focus.write_text("Deleted: " + ", ".join(small) + ".\n")
         self.brief(f"{small_sha}..HEAD", "--focus", str(focus))
+        focus.write_text(
+            "Deleted: " + ", ".join(f"crates/sisuc/tests/run/{name}" for name in small) + ".\n"
+        )
+        self.brief(f"{small_sha}..HEAD", "--focus", str(focus))
 
     def test_coverage_with_none_sections_should_pass(self) -> None:
         coverage = Path(self.repo) / "coverage.txt"

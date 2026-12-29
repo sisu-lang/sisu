@@ -1668,7 +1668,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             if len(deleted_fixtures) > BULK_FIXTURE_DELETE_LIMIT:
                 covered = "bulk test deletion" in focus_text.lower() or all(
                     re.search(
-                        rf"(?<![A-Za-z0-9_./-]){re.escape(Path(p).name)}"
+                        rf"(?<![A-Za-z0-9_.-]){re.escape(Path(p).name)}"
                         r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])",
                         focus_text,
                     )
