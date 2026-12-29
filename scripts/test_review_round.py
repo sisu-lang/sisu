@@ -266,13 +266,16 @@ class ReviewRound(unittest.TestCase):
                 result = self.script("prepare", "main..feat", "--pr-body", str(body))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_pr_body_that_is_not_markdown_should_stop(self) -> None:
+    def test_a_pr_body_that_is_not_markdown_should_still_check_limits(self) -> None:
         body = self.root / "body.txt"
         body.write_text(f"{LONG}\n")
-        result = self.script("prepare", "main..main", "--pr-body", str(body))
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(".md file", result.stderr)
+        rejected = self.script("prepare", "main..main", "--pr-body", str(body))
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn(f"{body}:1: a sentence has 26 words", rejected.stderr)
         self.assertFalse((self.run_dir / "build-args").exists())
+        body.write_text("Title: Fix\n\nA short sentence.\n")
+        passed = self.script("prepare", "main..main", "--pr-body", str(body))
+        self.assertEqual(passed.returncode, 0, passed.stderr)
 
     def test_a_grown_field_count_should_stop_until_the_focus_or_the_body_names_the_row(
         self,
