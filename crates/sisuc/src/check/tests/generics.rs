@@ -23040,3 +23040,176 @@ fn main() {{\n\
         codes_row(row, &src, &expected);
     }
 }
+
+#[test]
+fn open_assoc_compare_equal_should_preserve_sibling_unification() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<(&str, String)> = vec![
+        (
+            "eq_sibling_array_elem",
+            main_src(
+                "    let n = 5\n    let ys = []\n    let a = P(a: get(Clash(v: n)), b: ys) == P(a: get(Clash(v: n)), b: [\"abc\"])\n    for y in ys { print(y.len()) }\n    print(a)",
+            ),
+        ),
+        (
+            "lt_sibling_array_elem",
+            main_src(
+                "    let n = 5\n    let ys = []\n    let a = P(a: get(Clash(v: n)), b: ys) < P(a: get(Clash(v: n)), b: [\"abc\"])\n    for y in ys { print(y.len()) }\n    print(a)",
+            ),
+        ),
+        (
+            "assert_eq_sibling_array_elem",
+            main_src(
+                "    let n = 5\n    let ys = []\n    assert(P(a: get(Clash(v: n)), b: ys) == P(a: get(Clash(v: n)), b: [\"abc\"]))\n    for y in ys { print(y.len()) }",
+            ),
+        ),
+        (
+            "eq_sibling_none_payload",
+            main_src(
+                "    let n = 5\n    let opt = None\n    let a = P(a: get(Clash(v: n)), b: opt) == P(a: get(Clash(v: n)), b: Some(\"abc\"))\n    if let Some(s) = opt { print(s.len()) }\n    print(a)",
+            ),
+        ),
+        (
+            "eq_sibling_optional_wrap",
+            main_src(
+                "    let n = 5\n    let ys = []\n    let a = P(a: get(Clash(v: n)), b: ys) == Some(P(a: get(Clash(v: n)), b: [\"abc\"]))\n    for y in ys { print(y.len()) }\n    print(a)",
+            ),
+        ),
+    ];
+    for (row, src) in rows {
+        clean_row(row, &src);
+    }
+
+    clean_row(
+        "eq_distinct_locals_not_unified, unchanged",
+        "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct ClashSame<T> { v: T }
+extend ClashSame<i64>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend ClashSame<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = get(ClashSame(v: n)) == get(ClashSame(v: m))
+    let x: u8 = n
+    let y: i64 = m
+    print(a)
+    print(x)
+    print(y)
+}
+",
+    );
+}
+
+#[test]
+fn open_assoc_own_join_scan_should_scale_linearly_on_shared_dag() {
+    use std::fmt::Write;
+
+    use crate::check::infer::DEFERRED_ASSOC_SCAN_NODES;
+
+    fn tree_type(idx: usize, n: usize, leaf: &str) -> String {
+        if idx >= n {
+            leaf.to_string()
+        } else {
+            let l = tree_type(2 * idx + 1, n, leaf);
+            let r = tree_type(2 * idx + 2, n, leaf);
+            format!("W{idx}<{l}, {r}>")
+        }
+    }
+
+    // Builds one call returning an `n`-node balanced tree of wrapper structs around
+    // `Pair<S.Item, U>`. Its type holds `O(n)` distinct DAG nodes with
+    // `has_assoc() && holds_infer()` and no local open associated type.
+    let build_dag_prefix = |n: usize| {
+        let mut src = String::from(
+            "\
+interface Source {
+    type Item
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "struct W{i}<L, R> {{ l: L; r: R }}");
+        }
+        let ret = tree_type(0, n, "Pair<S.Item, U>");
+        let _ = writeln!(
+            src,
+            "fn mk<S: Source, U>(_s: S, _u: U) -> {ret} {{ panic(\"mk\") }}"
+        );
+        src.push_str("fn f<S: Source>(s: S, c: bool) {\n");
+        src.push_str("    let v = mk(s, 1)\n");
+        src
+    };
+
+    // Base 16 checks n = 16..256 on the 2D `n`-element array by `n`-node DAG shape.
+    let measure_array = |n: usize| {
+        let mut src = build_dag_prefix(n);
+        src.push_str("    let _ = [");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            src.push('v');
+        }
+        src.push_str("] == []\n    let _ = c\n}\nfn main() {}\n");
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        drop(checked(&src));
+        DEFERRED_ASSOC_SCAN_NODES.get()
+    };
+    assert!(
+        measure_array(16) > 0,
+        "array own_join scan should tick DEFERRED_ASSOC_SCAN_NODES"
+    );
+    assert_near_linear_for_at(
+        "2D array own_join shared DAG DEFERRED_ASSOC_SCAN_NODES: ",
+        16,
+        measure_array,
+    );
+
+    // Base 8 checks n = 8..128 (below the 256-level `else if` nesting limit) on the 2D
+    // `n`-branch `if` chain by `n`-node DAG shape.
+    let measure_if_chain = |n: usize| {
+        let mut src = build_dag_prefix(n);
+        src.push_str("    let _ = (if c { v");
+        for _ in 1..n {
+            src.push_str(" } else if c { v");
+        }
+        src.push_str(" } else { v }) == v\n}\nfn main() {}\n");
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        drop(checked(&src));
+        DEFERRED_ASSOC_SCAN_NODES.get()
+    };
+    assert!(
+        measure_if_chain(8) > 0,
+        "if-chain own_join scan should tick DEFERRED_ASSOC_SCAN_NODES"
+    );
+    assert_near_linear_for_at(
+        "2D if-chain own_join shared DAG DEFERRED_ASSOC_SCAN_NODES: ",
+        8,
+        measure_if_chain,
+    );
+}
