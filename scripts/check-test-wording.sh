@@ -35,6 +35,7 @@
 # passes for any body, and a `.0` of an index passes whatever follows it.
 # Any Debug `format!` in the first two arguments of `assert_eq!` or `assert_ne!` fails, unless
 # one bare `format!` matches a plain string literal.
+# A Debug `format!` chained with `.contains(`, `.starts_with(` or `.ends_with(` fails too.
 # The argument of `format!` can hold calls with nested parentheses.
 # shortcut: the check flags any type, not only a diagnostic; compare values directly, or exempt
 # the file when a hit is right.
@@ -59,6 +60,8 @@ exempt=(
   # `exempt` skips both checks for this file; `pairs.rs` compares MIR `Block` Debug text and never
   # touches `Diagnostic`.
   crates/sisuc/src/mir/tests/pairs.rs
+  # `pattern.rs` inspects MIR `Statement` Debug text and never touches `Diagnostic`.
+  crates/sisuc/src/mir/tests/pattern.rs
 )
 files=()
 for file in "$@"; do
@@ -158,6 +161,12 @@ perl -0777 -ne '
     next if $allowed;
     my $line = 1 + (substr($_, 0, $call_start) =~ tr/\n//);
     print "$ARGV:$line: a unit test compares the Debug text of two values, which holds a diagnostic\x27s wording; compare the codes, spans and fix edits\n";
+    $bad = 1;
+  }
+  pos = $start;
+  while (/$debug\s*\.\s*(?:contains|starts_with|ends_with)\s*\(/g) {
+    my $line = 1 + (substr($_, 0, $-[0]) =~ tr/\n//);
+    print "$ARGV:$line: a unit test matches Debug text with a string method; assert codes, spans and fix edits\n";
     $bad = 1;
   }
   my $key = $ARGV;

@@ -88,6 +88,13 @@ entry = "scripts/check-test-wording.sh"
 types = ["rust"]
 
 [[repos.hooks]]
+id = "unit-test-guards"
+name = "unit tests avoid wall-clock timers and prove certify twins"
+language = "system"
+entry = "python3 scripts/check_unit_tests.py"
+files = '^crates/sisuc/src/.*\.rs$'
+
+[[repos.hooks]]
 id = "test-names"
 name = "test names say what should hold"
 language = "system"
@@ -184,6 +191,13 @@ language = "system"
 entry = "uv run --locked --script site/build.py --categories"
 files = '^(docs/diagnostics/.*\.md|site/data/categories\.toml)$'
 pass_filenames = false
+
+[[repos.hooks]]
+id = "diagnostic-explanations"
+name = "diagnostic JSON snapshots match docs/diagnostics"
+language = "system"
+entry = "python3 scripts/check_diag_explanations.py"
+files = '^docs/diagnostics/[EW]\d{4}\.md$'
 
 # A new ADR needs a row on the Decisions page, or the site build fails long after the commit.
 [[repos.hooks]]

@@ -695,6 +695,15 @@ class Gaps(unittest.TestCase):
         listed = [line for line in run.lines if "\t" in line]
         self.assertEqual(listed, [f"file{n}.rs\t{want}" for n, (_, want) in enumerate(names)])
 
+    def test_duplicate_known_key_should_exit_2(self) -> None:
+        good = export(*ANCHORS)
+        known = f"## first reason\n{FN_KEY}\n## second reason\n{FN_KEY}\n"
+        run = Run(self, good, good, known)
+        self.assertEqual(run.code, 2, run.out)
+        self.assertIn("repeats", run.out)
+        self.assertIn(FN_KEY, run.out)
+        self.assertIn("line 4", run.out)
+
 
 if __name__ == "__main__":
     unittest.main()
