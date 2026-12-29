@@ -36,8 +36,7 @@ are GitHub issues.
 
 | Ruling | Decided | Committed text that says otherwise | Built by |
 | --- | --- | --- | --- |
-| Tests use the `@test` attribute, not `test` blocks. | 2026-10-26 | `docs/roadmap.md` ("What can start now", "Recovering from a panic"); ADR 0027; the lexer reserves `test` (E0083) | The attributes work |
-| The fixed-size inline array is `FixedArray<T, N>`. | 2026-10-17 | none; the roadmap's "fixed-size inline array" bullet points here | Milestone 9 part 1, Task 0 (roadmap) |
+| The fixed-size inline array is `FixedArray<T, N>`. | 2026-10-17 | none; the roadmap's Horizon 2 section points here | Horizon 2 (Systems data and performance) |
 | A bare variant `V` means `E.V` when the expected type is the enum `E`. A name that is also a local is an error. | 2026-10-31 | ADR 0019 (bare `Num(2)`, the reserved `.Variant` form); `docs/roadmap.md` ("Names and namespaces" keeps Swift's `.circle` open, with a note) | After slices: a new ADR |
 | `sisu check` builds the mir. Copies show as the loop-copy warning only, with no run-time copy report. | 2026-10-26 | `docs/architecture.md` (check stops after the checker; the mir is built on the build path only); `GLOSSARY.md` (Front end); ADR 0023 and E0030 (a chain that mono stops passes `sisu check`) | The loop-copy warning |
 | When projects arrive, `sisu.toml` gets a setting for the codegen unit count, and a setting for LTO once LTO exists. No environment variable sets the count. | 2026-11-02 | none | The `sisu.toml` work |
@@ -47,7 +46,7 @@ are GitHub issues.
 | `sisu verify` adds a `determinism` gate (`--repeat`, `--seed`) once the runtime gains a non-deterministic input such as file I/O, clock, env or randomness (ADR 0058). | 2026-12-27 | none | First non-deterministic runtime feature (Milestone 12) |
 | `Result.context` has one form: `string` before closures exist, replaced by `() -> string` once closures land (ADR 0051). | 2026-12-28 | none | Milestone 9 (or Milestone 12 stage 5 if closures land first) |
 | A newtype is a single-field struct, such as `struct UserId(i64)`. It supports opt-in forwarding for `Ord`, `Hash`, and fixed arithmetic operators. | 2026-12-28 | none | Milestone 10 |
-| A struct can declare a `where` invariant. Constant arguments check at compile time, and dynamic inputs return `T?` or `T \| E`. Raw field writes are rejected, with no SMT solver and no implicit subtyping. | 2026-12-28 | none | After Milestone 12 (`T \| E` and `const` eval) |
+| A struct can declare a `where` invariant. Constant arguments check at compile time, and dynamic inputs return `T?` or `T \| E`. Raw field writes are rejected, with no SMT solver and no implicit subtyping. | 2026-12-28 | none | Horizon 3 (after Milestone 12 and `const fn`) |
 
 ## Debt
 

@@ -1,10 +1,9 @@
 # The status board and tables, one [[area]] per area in page order. See site/build.py (status_board,
 # status_tables).
 
-# source: docs/roadmap.md ("What works today", the sections on decided and proposed work and
-# "Modules", "Gaps before production" (number types),
-# "Concurrency"); docs/adr/0003, 0007, 0008, 0010, 0011, 0012, 0014, 0017, 0019-0021, 0023, 0024,
-# 0029, 0035, 0042, 0043, 0058; docs/reference/testing.md
+# source: docs/roadmap.md ("What works today", "Capability horizons", "Horizon 1" to "Horizon 4",
+# "Modules", "Concurrency"); docs/adr/0003, 0007, 0008, 0010, 0011, 0012, 0014, 0017, 0019-0021,
+# 0023, 0024, 0029, 0035, 0042, 0043, 0058; docs/reference/testing.md
 [[area]]
 id = "language"
 name = "Language"
@@ -139,32 +138,57 @@ notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"]
 [[area.feature]]
 text = "Closures and function types"
 state = "next"
-notes = [["Roadmap: proposed next steps", "docs/roadmap.md"], ["Reference: closures", "docs/reference/closures.md"]]
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["Reference: closures", "docs/reference/closures.md"]]
 
 [[area.feature]]
 text = "Lazy iterator methods, such as <code>map</code> and <code>filter</code>"
 state = "planned"
-notes = [["Roadmap: proposed next steps", "docs/roadmap.md"]]
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
-text = "Named arguments and default arguments"
+text = "Errors with <code>T | E</code> (<code>Result</code>) and <code>?</code>"
 state = "planned"
-notes = [["Roadmap: proposed next steps", "docs/roadmap.md"], ["ADR 0020", "docs/adr/0020-labels-belong-to-the-declaration.md"]]
+notes = [["ADR 0051", "docs/adr/0051-a-failure-is-written-t-or-e.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["Reference: errors", "docs/reference/errors.md"]]
+
+[[area.feature]]
+text = "Implicit <code>drop</code> blocks on move-only <code>NoCopy</code> structs"
+state = "planned"
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+
+[[area.feature]]
+text = "Named arguments, default arguments, tuples and newtypes"
+state = "planned"
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["ADR 0020", "docs/adr/0020-labels-belong-to-the-declaration.md"]]
+
+[[area.feature]]
+text = "<code>where</code> constraints, default interface methods, raw strings and byte literals"
+state = "planned"
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
 text = "Modules and <code>pub</code>"
 state = "planned"
-notes = [["Roadmap: modules", "docs/roadmap.md"], ["ADR 0035", "docs/adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md"]]
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["ADR 0035", "docs/adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md"]]
 
 [[area.feature]]
-text = "Errors with <code>Result</code> and <code>?</code>"
+text = "Conditional compilation (<code>@cfg</code>), <code>is</code> patterns and <code>let</code>-chains"
 state = "planned"
-notes = [["Roadmap: proposed next steps", "docs/roadmap.md"], ["Reference: errors", "docs/reference/errors.md"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Concurrency"
+text = "Colorless structured concurrency and high-scale M:N I/O"
 state = "planned"
-notes = [["ADR 0010", "docs/adr/0010-tasks-share-no-objects.md"], ["Roadmap: concurrency", "docs/roadmap.md"]]
+notes = [["ADR 0010", "docs/adr/0010-tasks-share-no-objects.md"], ["Roadmap: concurrency", "docs/roadmap.md#concurrency"]]
+
+[[area.feature]]
+text = "<code>const fn</code> evaluation and static compile-time reflection"
+state = "planned"
+notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
+
+[[area.feature]]
+text = "Struct <code>where</code> invariants"
+state = "planned"
+notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 # source: docs/roadmap.md ("What works today", the sections on decided and proposed work (Map,
 # os.env, os.exit, io), "Open decisions" (substring views)); docs/adr/0009, 0014-0017, 0042
@@ -200,19 +224,23 @@ state = "works"
 notes = [["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
 
 [[area.feature]]
-text = "A <code>Map</code> type, in a standard library written in Sisu"
+text = "Core primitives: string methods, <code>Map</code>, <code>Set</code>, <code>Deque</code>, <code>Heap</code> and <code>Bytes</code>"
 state = "planned"
-notes = [["Roadmap: proposed next steps", "docs/roadmap.md"]]
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
-text = "Files, environment and exit codes"
+text = "<code>Arena&lt;T&gt;</code>, <code>FixedArray&lt;T, N&gt;</code> and portable <code>Simd&lt;T, N&gt;</code>"
 state = "planned"
-notes = [["Roadmap: proposed next steps", "docs/roadmap.md"], ["ADR 0009", "docs/adr/0009-runtime-owns-io.md"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
-# source: docs/architecture.md; docs/roadmap.md ("Early tooling" (-O2, -O3, --linker, ARM64, macOS),
-# "What panics", "Fuzzing", "mir", "Later and stretch goals" (DWARF, Windows, --target, C FFI), "The
-# growing proof program"); docs/development.md "Fuzz the front end", "Fuzz generated programs";
-# docs/adr/0003, 0005
+[[area.feature]]
+text = "OS and app battery: <code>io</code>, <code>fs</code>/<code>path</code>, <code>process</code>, <code>env</code>, <code>signal</code>, <code>time</code>, <code>rand</code>, <code>net</code> and <code>json</code>"
+state = "planned"
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"], ["ADR 0009", "docs/adr/0009-runtime-owns-io.md"]]
+
+# source: docs/architecture.md; docs/roadmap.md ("Early tooling", "What panics", "Fuzzing", "mir",
+# "Horizon 2", "Horizon 3", "The growing proof program"); docs/development.md "Fuzz the front end",
+# "Fuzz generated programs"; docs/adr/0003, 0005, 0060
 [[area]]
 id = "compiler"
 name = "Compiler"
@@ -265,39 +293,38 @@ state = "works"
 notes = [["Developing Sisu", "docs/development.md#the-growing-proof-program"], ["Roadmap: the growing proof program", "docs/roadmap.md#the-growing-proof-program"]]
 
 [[area.feature]]
-text = "Debug info for <code>gdb</code>"
+text = "Debug info (DWARF) and panic stack traces"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Windows"
+text = "Static musl Linux and cross-compiling (<code>--target</code>)"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Cross-compiling"
+text = "Calling C libraries (<code>import unsafe</code>, <code>CPtr&lt;T&gt;</code>, <code>extern struct</code>)"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
+notes = [["ADR 0060", "docs/adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md"], ["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Calling C libraries"
+text = "Parser in Sisu, then full self-hosted compiler"
 state = "planned"
-notes = [["ADR 0060", "docs/adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md"], ["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"], ["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 [[area.feature]]
-text = "A report of the bounds checks the optimizer keeps"
+text = "Library builds (<code>--lib</code>), WebAssembly (<code>wasm32-wasip1</code>) and Windows"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
+notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 [[area.feature]]
-text = "Parser in Sisu"
+text = "Reports for surviving checks, copies and allocations"
 state = "planned"
-notes = [["Roadmap: the growing proof program", "docs/roadmap.md#the-growing-proof-program"]]
+notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
-# source: docs/development.md ("Look inside the compiler", "Coverage and performance": CodSpeed runs
-# on pull requests that touch the code); docs/benchmarks.md "Running them"; docs/roadmap.md ("Early
-# tooling", "Gaps before production" (distributing sisu, packages), "Deliberately avoided" (no
-# registry))
+# source: docs/development.md ("Look inside the compiler", "Coverage and performance", "The nightly
+# build"); docs/benchmarks.md "Running them"; docs/roadmap.md ("Early tooling", "Horizon 2",
+# "Horizon 3", "Deliberately avoided")
 [[area]]
 id = "toolchain"
 name = "Toolchain"
@@ -322,27 +349,30 @@ notes = [["ADR 0058", "docs/adr/0058-tests-run-in-isolated-processes-with-compil
 [[area.feature]]
 text = "Install without cloning"
 state = "works"
-notes = [["Roadmap: gaps before production", "docs/roadmap.md#gaps-before-production"]]
+notes = [["Developing Sisu", "docs/development.md#the-nightly-build"]]
 
 [[area.feature]]
 text = "<code>sisu run</code> reuses the build of an unchanged script"
-state = "planned"
+state = "next"
 notes = [["Roadmap: early tooling", "docs/roadmap.md#early-tooling"]]
 
 [[area.feature]]
-text = "<code>sisu fmt</code> and <code>sisu lsp</code>"
+text = "<code>sisu fmt</code>, <code>sisu fix</code>, <code>sisu lsp</code> and <code>sisu bench</code>"
 state = "planned"
-notes = [["Roadmap: early tooling", "docs/roadmap.md#early-tooling"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Packages from a path or Git"
+text = "Packages from a path or Git (<code>sisu.toml</code>) with capability guards"
 state = "planned"
-notes = [["Roadmap: gaps before production", "docs/roadmap.md#gaps-before-production"], ["deliberately avoided", "docs/roadmap.md#deliberately-avoided"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"], ["deliberately avoided", "docs/roadmap.md#deliberately-avoided"]]
+
+[[area.feature]]
+text = "Advanced <code>sisu verify</code>: determinism, <code>@property</code>, <code>@fuzz</code>, <code>--mutate</code> and offline verifier"
+state = "planned"
+notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 # source: docs/adr/0013; docs/diagnostics/README.md (the codes; `sisu explain` accepts each, checked
-# with target/release/sisu); docs/roadmap.md ("Early tooling" (TextMate grammar, --leaks), "Later
-# and stretch goals" (sisu fmt, sisu lsp, lints, parser error recovery, doc comments), "Gaps before
-# production" (language reference, recovery inside a body))
+# with target/release/sisu); docs/roadmap.md ("Horizon 2", "Horizon 3", "Horizon 4")
 [[area]]
 id = "dx"
 name = "Developer experience"
@@ -380,41 +410,36 @@ state = "works"
 notes = [["Language reference", "docs/reference/README.md"]]
 
 [[area.feature]]
-text = "Formatter"
+text = "Formatter (<code>sisu fmt</code>) and autofixer (<code>sisu fix</code>)"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Language server"
+text = "Language server (<code>sisu lsp</code>) and incremental checking"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "VS Code highlighting"
+text = "Tree-sitter grammar for editors and GitHub"
 state = "planned"
-notes = [["Roadmap: early tooling", "docs/roadmap.md#early-tooling"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "More lints"
+text = "More built-in compiler lints"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
 text = "Recovery from syntax errors inside a function"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"], ["gaps before production", "docs/roadmap.md#gaps-before-production"]]
+notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Leak finder (<code>--leaks</code>)"
+text = "Machine-readable API summary (<code>--emit api</code>)"
 state = "planned"
-notes = [["Roadmap: early tooling", "docs/roadmap.md#early-tooling"]]
+notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 [[area.feature]]
-text = "Doc comments"
+text = "A formal specification with 100% rule-ID coverage"
 state = "planned"
-notes = [["Roadmap: later and stretch goals", "docs/roadmap.md#later-and-stretch-goals"]]
-
-[[area.feature]]
-text = "A specification with the exact rules"
-state = "planned"
-notes = [["Roadmap: gaps before production", "docs/roadmap.md#gaps-before-production"]]
+notes = [["Roadmap: Horizon 4", "docs/roadmap.md#horizon-4-stability-and-maturity"]]

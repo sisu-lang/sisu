@@ -1,12 +1,12 @@
 # What Sisu is for
 
-Status: proposed, 2026-10-19; amended 2026-12-27. This ADR has two parts,
-accepted separately. "What Sisu is for" records the owner's answers and is
-accepted on its own. The 2026-12-27 amendment widens Sisu's long-term target
+Status: proposed, 2026-10-19; amended 2026-12-27, 2026-12-29. This ADR has two
+parts, accepted separately. "What Sisu is for" records the owner's answers and
+is accepted on its own. The 2026-12-27 amendment widens Sisu's long-term target
 domains to general-purpose native software above the operating system kernel.
-"Proposed 1.0 scope" is a proposal. Each part of it is accepted only when the
-owner accepts it, not because "Still to decide" has answers. Together they
-define 1.0, as the roadmap's "Gaps before production" asks.
+The 2026-12-29 amendment replaces the proposed lean 1.0 gate with four
+capability horizons. Sisu builds full systems, verification, metaprogramming,
+and self-hosting capabilities before any stability freeze.
 
 ## What Sisu is for
 
@@ -25,15 +25,15 @@ three tiers:
   hot loops. WASI modules also need 32-bit target work.
 - **Unproven (possible, no design yet):** desktop and mobile GUIs, browser
   front ends, large game engines, and parallel numerical compute. These need
-  foreign-thread callback rules, SIMD or browser bindings.
+  foreign-thread callback rules or browser bindings.
 
 Value semantics moves costs instead of removing them. Programs with large
 shared mutable state, or that run inside a host framework, fit Sisu less
 well. They arrange data in flat arrays with ids, copy across tasks, and watch
 for hidden copies on writes ([ADR 0046](0046-structs-replace-classes.md)).
 
-Version 1.0 targets a lean subset of the natural-fit tier so it can reach
-1.0 without delay. Later releases expand one acceptance program at a time.
+Sisu grows through four capability horizons instead of rushing a lean 1.0
+release. Real proof programs test each horizon before Sisu freezes stability.
 
 **Why Sisu.** Native code that reads like Python, strict enough that
 agent-written code is safe to accept, and fast and easy to verify. Agents now
@@ -57,78 +57,99 @@ can tell whether a program does what its author meant, and a weak test passes
 a wrong algorithm. Sisu's checks give evidence that code is right, not proof,
 so "safe to accept" means the evidence is cheap to get and hard to fake.
 
-**How far.** From a learning project to a stable 1.0. Until 1.0, any change
-may break a program that compiled before it. From 1.0, Sisu promises which
-programs keep compiling.
+**How far.** From a learning project to a mature, self-hosted native language.
+Until Horizon 4 begins, any change may break a program that compiled before
+it. Stability promises start only after Horizons 1 to 3 prove the language.
 
-## Proposed 1.0 scope
+## Capability horizons
 
-### Acceptance programs
+Sisu organizes its roadmap into four horizons ([Roadmap](../roadmap.md)). Each
+horizon ends with concrete proof programs and verification gates.
 
-1.0 is done when three programs build, run and fail as their specs say, as
-each milestone is done when its test passes:
+### Horizon 1: Core language and correctness
 
-1. **A file-processing tool**: reads a directory of text files, aggregates
-   them and prints a report. A missing or unreadable file is reported with
-   its path and a non-zero exit code, not a panic.
-2. **A script that drives other programs**: started with `sisu run`, it runs
-   a subprocess, parses its output and checks its exit status.
-3. **A small service**: a TCP service behind a proxy that serves a bounded
-   number of connections at once and stops cleanly when asked.
+Finishes everyday language syntax, error handling, resource cleanup, modules,
+and core data primitives:
 
-Each program's spec states how it is built and run, how it fails, where it
-is deployed (the target and what that machine needs), and its budgets for
-start time, binary size and peak memory. The benchmarks already measure
-binary size and the start of `hello` ([Benchmarks](../benchmarks.md)); the
-budgets make those numbers a release gate.
+- **Sequence:** closures and iterators (M9), `T | E` and `?` (M12), implicit
+  `drop` blocks on `NoCopy` structs, named arguments/tuples/newtypes (M10),
+  and incremental-ready modules with `pub` (M11).
+- **Completeness:** `where` associated-type constraints, default interface
+  methods, raw/multiline strings, byte literals, checked/saturating integer
+  operations, and endian byte conversions.
+- **Core primitives:** everyday `string` methods (`split`, `trim`, `find`,
+  `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map`, `Set`, `Deque`,
+  `Heap`, sorting, and `Bytes`/`ByteBuf`.
 
-### Required for 1.0
+### Horizon 2: Systems and application bring-up
 
-- A language specification built from `docs/reference/` with
+Makes Sisu practical for real CLI tools, scripts, proxies, services, and
+low-level data tools. Three bring-up proof programs validate it:
+
+1. **A file-processing tool:** reads a directory of text files, aggregates
+   them, and prints a report. A missing or unreadable file reports its path
+   and exits non-zero, not with a panic.
+2. **A script that drives other programs:** started with `sisu run`, it spawns
+   subprocesses, parses output, and checks exit status.
+3. **A small service:** a TCP service behind a proxy that handles concurrent
+   connections, survives per-task panics, and stops cleanly on signal.
+
+Horizon 2 adds:
+
+- **Systems data and performance:** `Arena<T>`, `FixedArray<T, N>`, and
+  portable `Simd<T, N>` vectors lowered to LLVM vector IR.
+- **Standard library battery:** `io` (`Reader`/`Writer`), `fs`/`path`,
+  `process`, `env`, `signal`, injectable `time`, injectable `rand` (PRNG and
+  OS CSPRNG), `net` (TCP/UDP/Unix), and `json`. HTTP, TLS, SQLite, regex,
+  and GUI stay outside `std` as packages.
+- **Colorless high-scale I/O:** structured tasks (`scope`, `spawn`, `Channel`,
+  `select`, cancellation, timeouts, and task-isolated panic recovery with `drop`
+  unwinding). The runtime starts on 1:1 threads plus a non-blocking reactor,
+  then scales to an M:N work-stealing stackful scheduler with `Shared<T>`.
+- **C FFI ([ADR 0060](0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)):**
+  module-level `import unsafe`, per-call `unsafe`, `CPtr<T>`, `extern struct`,
+  and standalone `sisu-bindgen`.
+- **Packages:** `sisu.toml` with path and Git dependencies, minimal version
+  selection, `sisu.lock`, workspaces, `---` script frontmatter,
+  `@non_exhaustive`, and dependency capability (`import unsafe`) permissions.
+- **Tooling and targets:** `sisu fmt`, `sisu fix`, `sisu lsp`, incremental
+  builds, DWARF debug info, panic stack traces, and stack-overflow reporting.
+  Horizon 2 also adds a Tree-sitter grammar, `sisu bench`, static musl Linux,
+  `--target` cross-compilation, and `selfhost/parser.sisu`.
+
+### Horizon 3: Verification, metaprogramming, and self-hosting
+
+Builds Sisu's standout verification tooling, compile-time power, extra
+targets, and full self-hosting before any stability freeze:
+
+- **Advanced `sisu verify` gates:** determinism (`--repeat`, `--seed`),
+  `@property` with shrinking, `@fuzz`, and user-code mutation testing
+  (`--mutate`). It also adds struct `where` invariants, an optional offline Z3
+  verifier (`requires`/`ensures`, `@checkfree`/`@noalloc` over
+  `--emit mir-json`), `--report-*` checks, and `--emit api`.
+- **Compile-time evaluation and reflection:** explicit `const fn` on a
+  deterministic MIR interpreter, plus static compile-time reflection
+  (`fields_of`, `variants_of`, respecting `pub` with zero runtime metadata).
+- **Targets and embedding:** `--lib` static/shared library builds with C ABI
+  exports, `wasm32-wasip1` (including a browser playground), and Windows.
+- **Self-hosting:** full `sisuc` compiler written in Sisu, targeting LLVM
+  through Horizon 2's C FFI.
+
+### Horizon 4: Stability and maturity
+
+Freezes the language only after Horizons 1 to 3 prove it on real software and
+self-hosting:
+
+- A formal language specification built from `docs/reference/` with 100%
   [ADR 0050](0050-reference-rules-have-ids-that-tests-name.md) rule IDs and a
-  grammar page, plus a stability policy.
-- An install that needs no clone of the repository.
-- The `sisu` binary with `run`, `build`, `check`, `test` and `fmt`.
-- `@test` on a function ([ADR 0055](0055-attributes.md)) whose results repeat
-  when the test controls its inputs, seeds and clock.
-- A standard library large enough for the three acceptance programs.
-
-### Planned beyond 1.0
-
-These domains and tools are outside the 1.0 release gate, not rejected. An
-item that "Still to decide" names stays open: it moves into 1.0 when an
-acceptance program needs it. After 1.0, Sisu advances one acceptance program
-at a time so the roadmap stays ordered. A single-owner storage engine or a
-network proxy is a strong first candidate. Each tests FFI, move-only handles,
-memory limits and tail latency without a GUI framework.
-
-The ten number types ([ADR 0056](0056-number-types-convert-only-when-written.md))
-and `FixedArray<T, N>` ([docs/register.md](../register.md)) are already
-recorded independently of this list.
-
-- **More platforms:** Windows, WebAssembly (`wasm32-wasip1`), mobile targets
-  and embedded Linux.
-- **High-scale servers and infrastructure:** `Shared<T>`, event-driven or M:N
-  I/O for many connections at once, and task-isolated panic recovery (if not
-  chosen for 1.0).
-- **Low-level data tools:** bitwise operators, C struct layout (form open,
-  because [ADR 0055](0055-attributes.md) forbids attributes that change
-  layout), and a possible library `Arena<T>` with checked ids
-  ([ADR 0046](0046-structs-replace-classes.md)).
-- **Hot-loop checks:** attributes that reject a surviving check or an
-  allocation. Each needs its own ADR. That ADR states what it covers in
-  callees and drops, and how it stays stable across LLVM versions.
-- **C FFI (if not chosen for 1.0):** external bindings for TLS, SQLite,
-  graphics, audio and OS APIs, with a module-level unsafe opt-in and exact
-  per-call `unsafe`. A standalone generator writes bindings from C headers.
-  Callbacks from foreign threads need exports, library builds without `main`,
-  and a thread-safety rule for non-atomic counts.
-- **Ecosystem:** graphical and game libraries, and a self-hosted compiler. A
-  package registry stays deferred for a long time (roadmap).
+  complete grammar page.
+- A stability, deprecation, and editions policy.
+- Stable release promotion (`releases/latest/` switches from nightly builds to
+  stable releases).
 
 ### Non-goals
 
-These hold beyond 1.0:
+These hold across every horizon:
 
 - **Threads that share mutable heap objects.** Tasks share no objects; only
   channel and task handles are shared (ADR 0010, proposed). Databases whose
@@ -145,6 +166,8 @@ These hold beyond 1.0:
   allocator at link time ([ADR 0031](0031-compiled-programs-allocate-with-mimalloc.md)).
   Keeping this boundary preserves verifiability and simplicity
   ([ADR 0006](0006-values-correctness-simplicity-readability-performance.md)).
+- **`async`/`await` function coloring and `defer`.** Concurrency uses one
+  colorless task model, and cleanup uses implicit `drop` on `NoCopy` structs.
 - **Python compatibility.** Sisu borrows Python's look, not its dynamic
   typing, its semantics or its libraries.
 - **Zero-cost abstractions.** Sisu pays for reference counting and run-time
@@ -153,80 +176,49 @@ These hold beyond 1.0:
 
 ## Still to decide
 
-- **How the service survives a panic.** Today, and in the roadmap's
-  "Concurrency" proposal, a panic ends the whole program, and a task that
-  dies alone is listed under "Later". The options are in "Recovering from a
-  panic": a supervisor such as systemd restarts the process, or a panic ends
-  only its task, and a loop in the service restarts the task and logs the
-  panic. In the second, whatever the task opened outside its memory, such as
-  a socket, must be closed by the runtime or by user drop code. The service's
-  spec must also say how an accepted connection
-  reaches the task that serves it, since a handle that cannot be copied
-  cannot cross tasks.
-- **The service's scale.** How many connections at once a thread per task
-  must carry before more I/O and scheduling design is needed.
-- **Platforms and deployment.** The target triples and the minimum machine
-  for each, and whether a Linux build is fully static.
-- **Native libraries.** TLS and SQLite need bindings, through runtime
-  wrappers (ADR 0009) or a C FFI, and whether 1.0 needs either.
-- **Budgets.** The numbers for start time, binary size and peak memory.
-- **The stability promise.** What keeps compiling, how a feature is
-  deprecated, and whether Sisu has editions as Rust does.
-- **`Map` order, the clock and random numbers.** Whether milestone 11's
-  `Map` iterates in a defined order, and how a test fixes the clock and the
-  seed. Each needs its own rationale.
-- **Decoding input.** Every line and argument is repaired to valid UTF-8
-  (roadmap, "Decided in milestone 5"), so a file tool can change bytes
-  without saying so. Milestone 11 brings `read_bytes()`; still open is
-  whether reading text can fail on invalid UTF-8 instead of repairing it,
-  and which of the two a file read does by default.
-- **Text width.** A format width counts code points (roadmap, "Decided in
-  milestone 6"), so a table holding CJK characters, emoji or combining
-  accents is misaligned in a terminal, and `chars()` splits a grapheme
-  cluster (ADR 0014). The file tool's spec says whether 1.0 needs display
-  width or grapheme clusters, and its tests include such text.
-- **Deferred until their priority is chosen**: property tests in `sisu test`,
-  stack traces, a panic on stack overflow in place of `SIGSEGV`, and a
-  language server.
+- **Budgets.** Start time, binary size, and peak memory gates for the Horizon 2
+  bring-up proof programs.
+- **The stability promise (Horizon 4).** What keeps compiling across releases,
+  how features deprecate, and whether Sisu uses editions.
+- **Text width and graphemes.** A format width counts code points today, and
+  `chars()` splits grapheme clusters (ADR 0014). Decide whether `std` needs
+  display width or grapheme segmentation before Horizon 4.
+- **Dependency capability granularity.** Start with `import unsafe` permissions
+  in `sisu.toml`, and decide whether OS modules (`net`, `fs`, `process`) join
+  the same permission list.
+- **Exact task unwinding mechanics.** How stackful M:N tasks unwind frames to
+  run `NoCopy` `drop` blocks cleanly when a task panics.
 
 ## Considered options
 
-- **No stated domain**: every gap in "Gaps before production" is equally
-  urgent, so the roadmap cannot order them. This was the state before this
-  ADR.
-- **CLI tools and small servers only**: this narrows Sisu more than its
-  architecture requires. Native LLVM code and value structs also support
-  compilers, proxies, sharded storage engines, data pipelines and WASI tools.
-- **Bare-metal kernels and OS drivers**, competing with C, Rust and Zig:
-  these need fallible per-container allocators, raw memory control and zero
-  hidden panics. Serving them forces either a borrow checker, linear regions
-  or a large inter-procedural ownership analyzer, breaking ADR 0006.
-- **Scripts only, run by an interpreter**: it gives up the small native
-  binary that Sisu's target domains want.
-- **Servers first, with many connections at once**: that needs more I/O and
-  scheduling design, whether `async`, green threads or an event loop, and a
-  larger runtime. It waits.
-- **A list of required features as the definition of 1.0**: every gap
-  becomes a release gate, and a one-person project never reaches it.
-  Acceptance programs make the list only as long as they need.
+- **No stated domain:** every gap in the roadmap is equally urgent, so work
+  cannot be ordered. This was the state before this ADR.
+- **A lean 1.0 gate before systems, verification, reflection, and self-hosting:**
+  rejected on 2026-12-29. Freezing compatibility early risks locking in designs
+  before high-scale I/O, `Arena`, `const fn`, static reflection, and
+  self-hosting stress-test the language.
+- **Bare-metal kernels and OS drivers, competing with C, Rust and Zig:**
+  rejected. These need fallible per-container allocators, raw memory control,
+  and zero hidden panics, breaking ADR 0006.
+- **Scripts only, run by an interpreter:** rejected. It gives up the small
+  native binary that Sisu's target domains want.
 
 ## Consequences
 
-- The roadmap's "Target domain" gap points here, and the acceptance programs
-  order the rest of "Gaps before production".
-- A feature proposal also says what it does for checking: whether a mistake
-  it allows is a compile error, a loud failure at run time, or silent.
-- If the service is accepted, recovering from a panic and user drop code are
-  decided with it in mind, before milestone 12's file handles, as the
-  roadmap already requires.
-- New language features for post-1.0 domains must preserve ADR 0006
-  simplicity. They add no lifetimes and no allocator parameters to core
-  types.
+- [docs/roadmap.md](../roadmap.md) organizes all future work into Horizons 1
+  to 4 and drops the premature 1.0 framing.
+- Every feature proposal states what it does for checking: compile error, loud
+  run-time failure, or silent.
+- Systems performance comes from flat arrays, `Arena<T>`, `FixedArray<T, N>`,
+  `Simd<T, N>`, and LLVM without adding lifetimes or allocator parameters to
+  core types.
+- `sisu doc` and `///` prose doc generation stay out of the roadmap;
+  compiler-generated `--emit api` provides an always-accurate interface view.
 
 ## Reconsider when
 
-- A real post-1.0 workload in a target domain proves that link-time
-  `--allocator` and flat array layouts cannot meet its memory or latency
-  budget.
+- A real workload in a target domain proves that link-time `--allocator`,
+  `Arena<T>`, `FixedArray<T, N>`, and `Simd<T, N>` cannot meet its memory or
+  latency budget.
 - Demand for an isolated freestanding subset (without heap allocation or
   reference counting) justifies maintaining a second language profile.
