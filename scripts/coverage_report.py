@@ -209,16 +209,16 @@ def report(
             if not r.never_run and ASSERT.search(code) and hits.get(path, {}).get(r.start, 0) > 0:
                 hit = False
             (touching if hit else other).append(text)
-    text = (
-        f"{head}\n\nUncovered regions touching changed code:\n"
-        + "\n".join(touching or ["(none)"])
-        + "\n\nOther uncovered regions in changed files (advisory):\n"
-        + "\n".join(other or ["(none)"])
+    text = f"{head}\n\nUncovered regions touching changed code:\n" + "\n".join(
+        touching or ["(none)"]
     )
     if measured:
         text += "\n\nMissed branches on changed lines:\n" + "\n".join(
             missed_branches(lcov, changed, root, read_line) or ["(none)"]
         )
+    text += "\n\nOther uncovered regions in changed files (advisory):\n" + "\n".join(
+        other or ["(none)"]
+    )
     return f"{text}\n\n{head}"
 
 

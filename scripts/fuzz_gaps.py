@@ -17,8 +17,8 @@ The known list has sections. A section is a line `## <reason>`, then key lines `
 
 Usage: python3 fuzz_gaps.py <seeds.json> <valid.json> <known_gaps.txt>
 Prints one Markdown section that starts with `## Generator gaps`. Exit codes:
-  0  no new gap (a known key that matches no gap is a warning),
-  1  a new gap,
+  0  no new gap and no stale known key,
+  1  a new gap or a stale known key,
   2  the check did not finish: a broken measurement is never a pass.
 """
 
@@ -262,7 +262,7 @@ def compare(seeds_path: str, valid_path: str, known_path: str) -> tuple[int, str
         []
         if not stale
         else [
-            "Warning: these known keys match no gap. Remove them from `fuzz/known_gaps.txt`:",
+            "These known keys match no gap. Remove them from `fuzz/known_gaps.txt`:",
             fence([f"{file}\t{name}" for file, name in stale]),
         ]
     )
@@ -276,11 +276,13 @@ def compare(seeds_path: str, valid_path: str, known_path: str) -> tuple[int, str
             'section with a reason, as "The generator gaps" says.',
             *stale_text,
         )
-    return 0, section(
+    summary = (
         f"No new generator gap. The check measured {sum(valid.values())} functions that valid "
-        f"programs reach. Known keys: {len(known)}.",
-        *stale_text,
+        f"programs reach. Known keys: {len(known)}."
     )
+    if stale:
+        return 1, section(summary, *stale_text)
+    return 0, section(summary)
 
 
 def main(argv: list[str]) -> int:

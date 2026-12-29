@@ -976,8 +976,8 @@ instances of a generic function merge. A closure counts for its enclosing
 function. The check leaves out `generate/`, `fuzz.rs`, `fuzz_program.rs`,
 `report.rs`, `diagnostic/json.rs` and `diagnostic/render.rs`. The comparison
 prints a section `## Generator gaps`, and `--gaps` appends it to
-`fuzz/artifacts/summary.md`. `--gaps` exits 0 when no gap is new, 1 when a gap
-is new, and 2 when it cannot trust a measurement. A directory with no program
+`fuzz/artifacts/summary.md`. `--gaps` exits 0 when no gap is new and no key is stale. It exits 1 when a
+gap is new or a key is stale. It exits 2 when it cannot trust a measurement. A directory with no program
 stops the script with exit 2. A failed `find`, build, `cargo fuzz coverage` or
 `llvm-cov` stops it with the status of that tool. In both cases it stops before
 the comparison and writes no section. On CI the step then writes a section that
@@ -990,12 +990,11 @@ its key to `fuzz/known_gaps.txt` under a reason. The list has sections. A
 section is a line `## <reason>`, and then one key on each line: the file, a
 TAB, and the name, as the check prints it. A key has no line number, so an edit
 above a function does not change it. A key before the first section, or
-a section with an empty reason, gives exit 2. A key that matches no gap gives a
-warning, and you remove it. A key that matches two definitions gives exit 2:
+a section with an empty reason, gives exit 2. A key that matches no gap exits 1, and you remove it. A key that matches two definitions gives exit 2:
 remove it and add a generator rule.
 
 After a change to the generator or to `tests/run`, run `make fuzz-gaps`, and
-remove each key that it warns about. On a pull request, CI runs the check only
+remove each stale key that it reports. On a pull request, CI runs the check only
 with a `fuzz-program` label. `review-sisu` runs it on the final diff of a branch.
 A nightly tells you otherwise.
 
