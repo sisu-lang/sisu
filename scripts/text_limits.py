@@ -614,7 +614,11 @@ def _is_commit(repo: Path, token: str) -> bool:
 
 def pr_body_findings(path: str, lines: list[str], repo: Path) -> list[str]:
     """Return text-limit and ref-pinning findings for a pull request body file."""
-    out = findings(path, lines, set(range(1, len(lines) + 1)))
+    check_path = path if path.endswith(".md") else f"{path}.md"
+    out = [
+        item.replace(f"{check_path}:", f"{path}:", 1)
+        for item in findings(check_path, lines, set(range(1, len(lines) + 1)))
+    ]
     for lineno, line in enumerate(lines, 1):
         for match in ORIGIN_MAIN_SHA.finditer(line):
             sha = match.group(1)

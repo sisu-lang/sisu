@@ -77,7 +77,7 @@ Closes #<N>
 
 - Write `Summary` in the present tense, put pre-fix symptoms in `Evidence`, and use plain headings such as `Impact`.
 - Check each `Impact` claim of unchanged behavior against every changed pass.
-- When claiming under `Impact` that a syntactic form stays accepted, name the exact outer wrapper (such as `if a { loop { ... } }`) rather than a broad phrase.
+- When an `Impact` claim keeps a form accepted, name its exact outer wrapper (such as `if a { loop { ... } }`).
 - Check each commit hash and file count against `git log --stat origin/main..HEAD`. Keep per-commit counts separate from the branch total. Follow the `origin/main` citation rule in [edge-cases.md](../review-sisu/edge-cases.md) (Brief flags and guards).
 - Use `GLOSSARY.md` spelling such as lower-case `tir` and `mir`.
 - Check `--emit tir` diffs on existing fixtures when a pass unwraps a spill.

@@ -49,12 +49,10 @@ def main(argv: list[str]) -> int:
         print(f"open_pr: FAIL: {e}")
         return 1
     body_lines = body.splitlines(keepends=True)
-    raw_path = str(args.body_file)
-    check_path = raw_path if args.body_file.suffix == ".md" else f"{raw_path}.md"
-    problems = text_limits.pr_body_findings(check_path, body_lines, Path(args.root))
+    problems = text_limits.pr_body_findings(str(args.body_file), body_lines, Path(args.root))
     if problems:
         for line in problems:
-            print(line.replace(f"{check_path}:", f"{raw_path}:", 1))
+            print(line)
         print("open_pr: FAIL: correct the pull request body")
         return 1
     request = {"title": args.title, "head": head, "base": args.base, "body": body}
