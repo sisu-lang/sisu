@@ -1,0 +1,18 @@
+// GIVEN an optional struct holding a narrow `u8` field
+// WHEN optional-chaining compound bitwise and shift assignments run
+// THEN the compound write preserves `u8` width and prints the wrapped result
+struct ByteBox {
+    bits: u8
+}
+
+fn main() {
+    let mut p: ByteBox? = ByteBox(bits: 1)
+    let n = 7
+    p?.bits <<= n
+    p?.bits >>= 1
+    p?.bits |= u8(3)
+    print(p?.bits ?? u8(0))
+    let mut q: ByteBox? = None
+    q?.bits <<= 1
+    print(q?.bits ?? u8(9))
+}

@@ -1,0 +1,12 @@
+// GIVEN mutable x = 13
+// WHEN each bitwise compound assignment runs in sequence
+// THEN it prints 12
+fn main() {
+    let mut x = 13
+    x &= 6
+    x |= 1
+    x ^= 3
+    x <<= 2
+    x >>= 1
+    print(x)
+}

@@ -1,8 +1,0 @@
-error[E0010]: unexpected character `$`
- --> E0010-other.sisu:2:19
-  |
-2 |     let price = 5 $ 3
-  |                   ^
-
-sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0010

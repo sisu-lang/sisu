@@ -31,6 +31,7 @@ mono.rs	sisuc::mono::prelude_method_of_outside_type
 types.rs	sisuc::types::write_method
 ## Only a value over 256 bytes reaches these: it stays in memory (ADR 0048). The generator makes no type that large; the `wide_enum` cases of `tests/run` reach them.
 codegen/layout.rs	<sisuc::codegen::Codegen>::pair_field
+codegen/layout.rs	<sisuc::codegen::Codegen>::zeroed_slot
 ## Only a place with an operand that exits (`return`, `break` or `continue`) is spilled into a block. The generator writes a literal index in a place.
 check/place.rs	sisuc::check::place::spilled_base
 check/place.rs	sisuc::check::place::spilled_index
@@ -158,3 +159,7 @@ ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
 check/infer.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer.rs	<sisuc::check::infer::Table>::unify_speculative
+## Only a generic call whose speculative expected-type check has disagreeing closed members reaches `first_binder`. The generator does not emit disagreeing generic call arguments.
+check/generic.rs	<sisuc::check::Checker>::first_binder
+## Only `assert` with an interpolated string reaches `AssertTextScan::at_interp_end`. The generator does not emit interpolated strings inside `assert`.
+check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end

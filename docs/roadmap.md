@@ -56,6 +56,17 @@ before milestone 9.
 - comparison chains such as `0 <= i < n`, and short-circuit `&&` and `||`
 - integer arithmetic that panics on overflow and division by zero instead of
   wrapping
+- bitwise operators (`&`, `|`, `^`, `~`, `<<`, `>>`) and compound forms
+  (`&=`, `|=`, `^=`, `<<=`, `>>=`) across all eight integer widths, with `i64`
+  shift amounts. `<<` drops high bits without panicking, and `>>` is arithmetic
+  on signed types and logical on unsigned types. Bitwise operators sit above
+  comparisons and require parentheses beside arithmetic, `??`, different
+  bitwise operators, another shift, or two comparisons (`E0195`). Out-of-range
+  known shifts are `E0196`, and dynamic shifts check at run time. All eight
+  widths have `count_ones`, `leading_zeros`, `trailing_zeros`, `rotate_left`,
+  `rotate_right`, `wrapping_add`, `wrapping_sub` and `wrapping_mul`; signed
+  types also have `shift_right_zero`
+  ([ADR 0059](adr/0059-bitwise-operators-precedence-and-shifts.md))
 - optionals such as `i64?` and `Node?`, with `None`, `?.`, `??`, `if let` and
   `while let`; `T?` is short for the prelude enum `Option<T>`, with the bare
   names `Some` and `None`; an optional can hold an optional, such as `i64??`,
@@ -528,6 +539,7 @@ how to avoid it. Each milestone keeps the table current.
 | `+ - *`, unary `-` on any integer type | the result overflows | check the range first; checked arithmetic is a gap |
 | `/` and `%` on any integer type | the divisor is zero, or a signed minimum divided by `-1` | check the divisor first |
 | `x.abs()` on a signed integer type | `x` is the type's minimum | check `x != T.min` first |
+| `x << n`, `x >> n`, `x <<= n`, `x >>= n`, `x.shift_right_zero(n)` | `n` is negative, or at or above the bit width | mask (`n & 63` for 64-bit) or test `0 <= n < width` first |
 | `xs[i]`, `xs[i] = v` | `i` is outside the array | check `0 <= i < xs.len()`, or call `xs.get(i)`, which gives `None` |
 | `[v; n]` | `n` is negative, or the array would be too large to allocate (`[0; 9223372036854775807]`) | check `n` first, and keep it to a size the program can use |
 | `xs.sum()` on an integer array | the sum overflows | gap |
@@ -537,6 +549,7 @@ how to avoid it. Each milestone keeps the table current.
 | Conversions | never | they return an optional |
 | `f64` arithmetic, methods, comparisons | never | IEEE 754 ([ADR 0017](adr/0017-floats-follow-ieee-754.md)) |
 | `x.clamp`, `x.min`, `x.max` | never | |
+| `rotate_left`, `rotate_right`, `wrapping_add`, `wrapping_sub`, `wrapping_mul` | never | |
 
 Out-of-memory aborts and stack overflow are not panics.
 
@@ -1937,11 +1950,11 @@ accepted.
   - Function values: whether they have `==` and `print`, and so what a
     struct that holds one gets.
 - **Integer widths and wrapping.** Closed by
-  [ADR 0056](adr/0056-number-types-convert-only-when-written.md). All eight
-  integer widths are implemented, with explicit direct conversions and
-  `T(wrapping: x)` wrapping conversions. `f32` follows in Part 3.
-  `wrapping_add`, `wrapping_sub` and `wrapping_mul` wait for the bitwise
-  operators spec.
+  [ADR 0056](adr/0056-number-types-convert-only-when-written.md) and
+  [ADR 0059](adr/0059-bitwise-operators-precedence-and-shifts.md). All eight
+  integer widths are implemented, with explicit direct conversions,
+  `T(wrapping: x)` wrapping conversions, bitwise operators, bit methods and
+  `wrapping_add`, `wrapping_sub` and `wrapping_mul`. `f32` follows in Part 3.
 - **Comprehensions.** Open again (the user's decision, 2026-10-27);
   milestone 3 had ruled them out. A form that fits the map literal is
   `[w: w.len() for w in words if w.len() > 3]`, sugar for an iterator chain

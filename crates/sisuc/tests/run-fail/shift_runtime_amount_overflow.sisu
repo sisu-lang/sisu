@@ -1,0 +1,6 @@
+// GIVEN a shift whose runtime amount expression overflows i64
+// WHEN the program runs
+// THEN it panics with "integer overflow" before executing the shift
+fn main() {
+    print(1 << (9223372036854775807 + 1))
+}

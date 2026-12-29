@@ -37,8 +37,24 @@ fn operators() {
     // `**=` is `**` then `=`: the longest match takes two chars, and `=` starts the next token.
     a **= b
     a ** b
+    // Bitwise operators and compound assignments, by longest match.
+    a & b | c ^ ~d << e >> f
+    a &= b |= c ^= d <<= e >>= f
     // A lone `&` joins the bounds of a type parameter.
     fn bounded<T: A & B>() { }
+    // `>>` and `>>=` close nested generic type lists; `>>` also continues an expression line.
+    let nested1: Box<Box<i64>> = Box(v: Box(v: 1))
+    let nested2: Box<Box<i64>>= Box(v: Box(v: 1))
+    let nested3: Box<Box<i64,>> = Box(v: Box(v: 1))
+    let shifted = 8 >>
+        1
+    fn bound_shr<T: I<Box<i64>>
+        & J>(x: T) { }
+    struct FieldShr {
+        b: Box<Box<i64>>
+        c: i64
+        d: Box<Box<i64>>; e: i64
+    }
 }
 
 // Literals: an integer, a float, a char, a string.

@@ -5280,7 +5280,7 @@ impl Checker<'_> {
                 .iter()
                 .any(|arm| self.arm_mentions_ambiguous_method(arm)),
             K::Unary {
-                op: ast::UnaryOp::Neg,
+                op: ast::UnaryOp::Neg | ast::UnaryOp::BitNot,
                 operand,
             }
             | K::Move { operand, .. } => self.mentions_ambiguous_method(operand),
@@ -5290,11 +5290,19 @@ impl Checker<'_> {
                     | ast::BinaryOp::Sub
                     | ast::BinaryOp::Mul
                     | ast::BinaryOp::Div
-                    | ast::BinaryOp::Rem,
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor,
                 lhs,
                 rhs,
                 ..
             } => self.mentions_ambiguous_method(lhs) || self.mentions_ambiguous_method(rhs),
+            K::Binary {
+                op: ast::BinaryOp::Shl | ast::BinaryOp::Shr,
+                lhs,
+                ..
+            } => self.mentions_ambiguous_method(lhs),
             K::Coalesce { rhs, .. } => self.mentions_ambiguous_method(rhs),
             K::Int { .. }
             | K::Float(_)
@@ -5539,7 +5547,9 @@ impl Checker<'_> {
                             .unwrap_or_else(|| self.is_pick_neutral(&arm.body))
                     }
                 }),
-                K::Coalesce { lhs, rhs } => self.is_pick_neutral(lhs) && self.is_pick_neutral(rhs),
+                K::Coalesce { lhs, rhs, .. } => {
+                    self.is_pick_neutral(lhs) && self.is_pick_neutral(rhs)
+                }
                 K::Call { types, args, .. } => types.is_empty() && call_neutral(self, args),
                 K::MethodCall {
                     receiver,
@@ -5661,7 +5671,7 @@ impl Checker<'_> {
                 })
             }
             K::Unary {
-                op: ast::UnaryOp::Neg,
+                op: ast::UnaryOp::Neg | ast::UnaryOp::BitNot,
                 operand,
             }
             | K::Move { operand, .. } => self.pick_wait(operand) == PickWait::PureWaiting,
@@ -5671,7 +5681,10 @@ impl Checker<'_> {
                     | ast::BinaryOp::Sub
                     | ast::BinaryOp::Mul
                     | ast::BinaryOp::Div
-                    | ast::BinaryOp::Rem,
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor,
                 lhs,
                 rhs,
                 ..
@@ -5679,7 +5692,12 @@ impl Checker<'_> {
                 self.pick_wait(lhs) == PickWait::PureWaiting
                     && self.pick_wait(rhs) == PickWait::PureWaiting
             }
-            K::Coalesce { lhs, rhs } => {
+            K::Binary {
+                op: ast::BinaryOp::Shl | ast::BinaryOp::Shr,
+                lhs,
+                ..
+            } => self.pick_wait(lhs) == PickWait::PureWaiting,
+            K::Coalesce { lhs, rhs, .. } => {
                 self.is_pick_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting
             }
             K::Call { args, .. } => self.call_is_pure_pick_wait(e, args),
@@ -6005,7 +6023,7 @@ impl Checker<'_> {
                 ok.then_some(Expectation::Member)
             }
             K::Unary {
-                op: ast::UnaryOp::Neg,
+                op: ast::UnaryOp::Neg | ast::UnaryOp::BitNot,
                 operand,
             } => self
                 .takes_member_mode(operand, carried_only)
@@ -6016,13 +6034,23 @@ impl Checker<'_> {
                     | ast::BinaryOp::Sub
                     | ast::BinaryOp::Mul
                     | ast::BinaryOp::Div
-                    | ast::BinaryOp::Rem,
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor,
                 lhs,
                 rhs,
                 ..
             } => (self.takes_member_mode(lhs, carried_only).is_some()
                 && self.takes_member_mode(rhs, carried_only).is_some())
             .then_some(Expectation::Member),
+            K::Binary {
+                op: ast::BinaryOp::Shl | ast::BinaryOp::Shr,
+                lhs,
+                ..
+            } => self
+                .takes_member_mode(lhs, carried_only)
+                .map(|_| Expectation::Member),
             K::Coalesce { rhs, .. } => self
                 .takes_member_mode(rhs, carried_only)
                 .map(|_| Expectation::Member),

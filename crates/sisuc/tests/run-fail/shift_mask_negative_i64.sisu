@@ -1,0 +1,13 @@
+// GIVEN a dynamic shift amount masked with -1
+// WHEN shifting an i64 left by `n & -1` with `n = 64`
+// THEN it panics with exit code 101 naming amount 64 and type i64
+@noinline
+fn amount() -> i64 {
+    64
+}
+
+fn main() {
+    let x: i64 = 1
+    let n = amount()
+    print(x << (n & -1))
+}

@@ -41,6 +41,8 @@ pub(super) enum Origin {
     /// The first bare `break` of a loop, at `at`, which gives the loop the value `unit`. A report
     /// of a `break` that has a value points at it.
     BareBreak { at: Span },
+    /// The rule that a shift amount is an `i64`.
+    ShiftAmount,
 }
 
 impl Origin {
@@ -197,6 +199,7 @@ impl Checker<'_> {
                 param: param.to_string(),
                 ty: self.type_name(self.table.default_open(ty)),
             }),
+            Origin::ShiftAmount => Some(MismatchOrigin::ShiftAmount),
         }
     }
 }

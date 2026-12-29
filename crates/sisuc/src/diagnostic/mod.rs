@@ -17,14 +17,14 @@ pub(crate) use registry::{
     Immutable, Implied, IndexUsage, InstanceLimit, IntegerFitHelp, InterfaceBodyForm, Join,
     JoinFix, JoinFormName, LetField, Literal, LiteralKind, LowerName, MainForm, Make,
     MatchIdiomForm, MathFix, Member, MethodReceiver, MismatchFix, MismatchOrigin, MissingBound,
-    MissingFix, MoveOnlyReason, MoveOriginKind, MutDiffers, NanFix, NegatedHelp, NestingForm,
-    NeverReassignedForm, NoCopyReason, NoOperatorForm, NoReturn, NoValueCause, NotAny,
-    NotConformForm, NotInterface, NotMutForm, NotPlace, Operand, OverlapEarlier, Panic, ParamKind,
-    Peel, Plain, PlainParamHelp, PowerFix, PrecisionHelp, RETIRED, RangeForm, RangePlace,
-    RangePush, RangeTarget, RangeWrite, ReceiverArgument, ReceiverForm, SelfTake, ShownBy, SliceOf,
-    SpecForm, SpecLimit, Spelled, TestForm, TypeReceiver, TypedLiteral, Unbuilt, Ungenerated,
-    UnknownAttributeHelp, UnknownForm, Unwrap, UnwrapHelp, UsedBy, VariantFix, VariantLabels,
-    WideKind, Written, copy_help, invisible,
+    MissingFix, MoveOnlyReason, MoveOriginKind, MutDiffers, NanFix, NeedsParenthesesForm,
+    NegatedHelp, NestingForm, NeverReassignedForm, NoCopyReason, NoOperatorForm, NoReturn,
+    NoValueCause, NotAny, NotConformForm, NotInterface, NotMutForm, NotPlace, Operand,
+    OverlapEarlier, Panic, ParamKind, Peel, Plain, PlainParamHelp, PowerFix, PrecisionHelp,
+    RETIRED, RangeForm, RangePlace, RangePush, RangeTarget, RangeWrite, ReceiverArgument,
+    ReceiverForm, SelfTake, ShownBy, SliceOf, SpecForm, SpecLimit, Spelled, TestForm, TypeReceiver,
+    TypedLiteral, Unbuilt, Ungenerated, UnknownAttributeHelp, UnknownForm, Unwrap, UnwrapHelp,
+    UsedBy, VariantFix, VariantLabels, WideKind, Written, copy_help, invisible,
 };
 #[cfg(test)]
 pub(crate) use registry::{NAME_STEPS, string_index_names};

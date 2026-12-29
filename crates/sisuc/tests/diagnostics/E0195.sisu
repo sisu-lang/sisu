@@ -1,0 +1,8 @@
+// GIVEN integer bindings a and b
+// WHEN `+` and `<<` appear without parentheses
+// THEN it reports E0195 with no autofix
+fn main() {
+    let a = 1
+    let b = 2
+    print(a + b << 2)
+}

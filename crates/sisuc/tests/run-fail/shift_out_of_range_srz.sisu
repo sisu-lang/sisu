@@ -1,0 +1,7 @@
+// GIVEN an i64 and dynamic shift amount 64
+// WHEN calling `shift_right_zero(64)`
+// THEN it panics with exit code 101 naming amount 64 and type i64
+fn main() {
+    let n = 64
+    print(1.shift_right_zero(n))
+}

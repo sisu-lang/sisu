@@ -866,7 +866,7 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
         | ExprKind::Index { .. }
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. } => true,
-        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Coalesce { lhs, rhs } => {
+        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Coalesce { lhs, rhs, .. } => {
             e.span != lhs.span.to(rhs.span)
         }
         // A `bool`, which no conversion holds: never reached, and grouping is always right.

@@ -1,0 +1,8 @@
+// GIVEN integer bindings a and b
+// WHEN `&` appears between two comparisons
+// THEN it reports E0195 suggesting parentheses or `&&`
+fn main() {
+    let a = 1
+    let b = 2
+    print(a > 0 & b > 0)
+}

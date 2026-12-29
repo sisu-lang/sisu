@@ -1,0 +1,10 @@
+// GIVEN integer bindings a, b, c, and d
+// WHEN both sides of `<<` hold unparenthesized `+`
+// THEN it reports one E0195 with both secondary labels
+fn main() {
+    let a = 1
+    let b = 2
+    let c = 3
+    let d = 4
+    print(a + b << c + d)
+}

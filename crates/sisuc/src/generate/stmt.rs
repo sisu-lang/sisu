@@ -1335,6 +1335,10 @@ impl Gen<'_> {
                 });
             }
             _ => {
+                // Reading an indexed place can panic, so the RHS runs after an effect.
+                if path.element {
+                    self.ctx.effect = true;
+                }
                 self.w.text(&text);
                 if matches!(ty, Ty::Int(_) | Ty::F64) && self.pick(3) != 0 {
                     self.compound_by(&ty);
@@ -1402,8 +1406,35 @@ impl Gen<'_> {
         }
     }
 
-    /// ` op= e` of a number of type `ty`. A `*=` in a loop soon overflows, so it comes 1 in 8.
+    /// ` op= e` of a number of type `ty`. `*=` comes 1 in 10 for integers and 1 in 8 for `f64`.
     fn compound_by(&mut self, ty: &Ty) {
+        if let Ty::Int(int) = *ty {
+            match self.pick(10) {
+                0 => {
+                    self.w.text(" *= ");
+                    self.right_operand(ty);
+                }
+                4..=6 => {
+                    self.one_of(&[" &= ", " |= ", " ^= "]);
+                    self.right_operand(ty);
+                }
+                7 => {
+                    self.w.text(" <<= ");
+                    let info = self.shift_amount(int);
+                    self.ctx.effect |= !info.pure;
+                }
+                8 => {
+                    self.w.text(" >>= ");
+                    let info = self.shift_amount(int);
+                    self.ctx.effect |= !info.pure;
+                }
+                _ => {
+                    self.one_of(OPS);
+                    self.right_operand(ty);
+                }
+            }
+            return;
+        }
         if self.pick(8) == 7 {
             self.w.text(" *= ");
         } else {

@@ -1,0 +1,10 @@
+error[E0032]: expected `i64`, found `u8`
+ --> E0032-shift-amount.sisu:7:16
+  |
+7 |     print(n << b)
+  |                ^ a shift amount is an `i64`
+  |
+  = help: if the types are right, convert it with `i64(b)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

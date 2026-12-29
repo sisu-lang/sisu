@@ -691,6 +691,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.checked("llvm.ssub.with.overflow", zero, operand, span)
             }
             UnaryOp::Not => self.builder.build_not(operand, "not").expect(POSITIONED),
+            UnaryOp::BitNot => self.builder.build_not(operand, "bnot").expect(POSITIONED),
         }
         .into()
     }

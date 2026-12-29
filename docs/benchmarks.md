@@ -646,9 +646,10 @@ prints each known case on stdout. It exits with code 1 when:
 
 The pull request that fixes a known case removes its row. The gaps between
 the numbers keep a row from changing between known and fixed when a change
-moves a ratio a little. `KNOWN` has 24 rows. Six are for mut take width,
+moves a ratio a little. `KNOWN` has 25 rows. Six are for mut take width,
 mut take pairs and safe chain writes (#502, #612, #687). One is for nested
-loop moves (`-O0` `optimize` under #612). Seven are for the shapes mut
+loop moves (`-O0` `optimize` under #612). One is for shift bitset `-O2`
+`object` (#612). Seven are for the shapes mut
 exits and owned exits (#502), in `mir`, `codegen` and the LLVM stages. Each
 `return` writes its own cleanup, so n exits and n values give n² statements.
 Real programs have few of these: no exit in the benchmark programs or the

@@ -72,7 +72,7 @@ codes! {
     UnexpectedClosingBracket = "E0007",
     DigitSeparator = "E0008",
     IntegerTooLarge = "E0009",
-    UnexpectedCharacter | LogicalOperatorWritten = "E0010",
+    UnexpectedCharacter = "E0010",
     Expected | JumpTakesBlock | LetTakesNoType | RangeBoundMissing = "E0011",
     Var = "E0013",
     FieldComma = "E0015",
@@ -246,6 +246,8 @@ codes! {
     TestOnMain = "E0192",
     TestSignature = "E0193",
     CallToTest = "E0194",
+    NeedsParentheses = "E0195",
+    ShiftOutOfRange = "E0196",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -450,9 +452,6 @@ pub(crate) enum DiagnosticKind {
     DigitOutsideBase { digit: char, radix: u32, at: Span },
     /// The character `c` at `at`, which Sisu does not use.
     UnexpectedCharacter { c: char, at: Span },
-    /// The `&` or `|` `c` at `at`, between two operands: logical and and logical or are `&&` and
-    /// `||`.
-    LogicalOperatorWritten { c: char, at: Span },
     /// The token `found` at `at`, where `what` should stand.
     Expected {
         what: String,
@@ -672,6 +671,18 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         is_param: bool,
         can_extend: bool,
+    },
+    /// Bitwise operators mixed without parentheses (`NeedsParentheses`).
+    NeedsParentheses {
+        at: Span,
+        form: NeedsParenthesesForm,
+    },
+    /// Known shift amount out of range for an integer type (`ShiftOutOfRange`).
+    ShiftOutOfRange {
+        at: Span,
+        amount: i128,
+        ty: &'static str,
+        max: u8,
     },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
@@ -2507,6 +2518,10 @@ pub(crate) enum MismatchOrigin {
     PlaceIndex,
     /// The argument at `at` gave the type parameter `param` the type `ty`.
     Inferred { at: Span, param: String, ty: String },
+    /// The rule that `!` takes a `bool`, with optional help for an integer operand.
+    LogicalNot { help: Option<String> },
+    /// The rule that a shift amount is an `i64`.
+    ShiftAmount,
 }
 
 impl MismatchOrigin {
@@ -2538,6 +2553,8 @@ impl MismatchOrigin {
                 Some(at),
                 format!("this argument gives `{param}` the type `{ty}`"),
             ),
+            Self::LogicalNot { .. } => (None, "`!` takes a `bool`".to_string()),
+            Self::ShiftAmount => (None, "a shift amount is an `i64`".to_string()),
         }
     }
 }
@@ -3642,6 +3659,35 @@ pub(crate) enum NoOperatorForm {
     /// An operator of the type, with the help to make `make` conform: the type itself, or the
     /// part inside a type whose conformance has a bound that fails.
     Operator { make: Option<Make> },
+    /// `&`, `|`, or `^` on `bool`.
+    BoolBitwise { op: &'static str },
+    /// `~` on `bool` where no integer is expected.
+    BoolBitNot,
+    /// `&=` or `|=` on a `bool` place.
+    BoolCompound {
+        logical: &'static str,
+        place: Option<String>,
+    },
+    /// `^=` on a `bool` place.
+    BoolCompoundXor,
+}
+
+/// Shape of a `NeedsParentheses` diagnostic (`E0195`).
+#[derive(Clone)]
+pub(crate) enum NeedsParenthesesForm {
+    /// A bitwise operator mixed with arithmetic, `??`, a different bitwise operator, or a shift.
+    Mix {
+        outer: &'static str,
+        inner: Vec<(&'static str, Span)>,
+        two_shifts: bool,
+    },
+    /// A bitwise operator flanked by two comparison or equality operators.
+    BetweenComparisons {
+        op: &'static str,
+        left_cmp: Span,
+        right_cmp: Span,
+        detail: Option<(String, String)>,
+    },
 }
 
 /// Where a missing bound goes.
@@ -4110,14 +4156,6 @@ impl From<DiagnosticKind> for Diagnostic {
                     _ => d,
                 }
             }
-            DiagnosticKind::LogicalOperatorWritten { c, at } => {
-                let d = Diagnostic::coded(code, at, format!("unexpected character {}", shown(c)));
-                d.with_fix(match c {
-                    '&' => unsafe_fix("if you meant logical and, use `&&`", at, "&&"),
-                    '|' => unsafe_fix("if you meant logical or, use `||`", at, "||"),
-                    _ => unreachable!("a logical operator should be `&` or `|`"),
-                })
-            }
             DiagnosticKind::Expected { what, found, at } => {
                 Diagnostic::coded(code, at, format!("expected {what}, found {found}"))
             }
@@ -4575,6 +4613,42 @@ impl From<DiagnosticKind> for Diagnostic {
                         format!("`{ty}` has no `{op}`{}", since.unwrap_or_default()),
                         format!("this has type `{ty}`"),
                         conform_help(None, make.as_ref()),
+                    ),
+                    NoOperatorForm::BoolBitwise { op: raw } => {
+                        let help = match raw {
+                            "&" => "if you meant logical and, use `&&`",
+                            "|" => "if you meant logical or, use `||`",
+                            "^" => "use `!=` for exclusive or of two `bool`s",
+                            _ => unreachable!("only `&`, `|`, and `^` use BoolBitwise"),
+                        };
+                        (
+                            format!("`{ty}` has no `{op}`"),
+                            format!("this has type `{ty}`"),
+                            Some(help.to_string()),
+                        )
+                    }
+                    NoOperatorForm::BoolBitNot => (
+                        format!("`{ty}` has no `{op}`"),
+                        format!("this has type `{ty}`"),
+                        Some("use `!` for a `bool`".to_string()),
+                    ),
+                    NoOperatorForm::BoolCompound { logical, place } => {
+                        let help = match place {
+                            Some(place) => {
+                                format!("Sisu has no `{logical}=`; write `{place} = {place} {logical} ...`")
+                            }
+                            None => format!("Sisu has no `{logical}=`; assign with `{logical}`"),
+                        };
+                        (
+                            format!("`{ty}` has no `{op}`"),
+                            format!("this has type `{ty}`"),
+                            Some(help),
+                        )
+                    }
+                    NoOperatorForm::BoolCompoundXor => (
+                        format!("`{ty}` has no `{op}`"),
+                        format!("this has type `{ty}`"),
+                        Some("use `!=` for exclusive or of two `bool`s".to_string()),
                     ),
                 };
                 let d = Diagnostic::coded(code, at, message).with_label(label);
@@ -5331,6 +5405,79 @@ impl From<DiagnosticKind> for Diagnostic {
                     }
                 }
             }
+            DiagnosticKind::NeedsParentheses { at, form } => match form {
+                NeedsParenthesesForm::Mix {
+                    outer,
+                    inner,
+                    two_shifts,
+                } => {
+                    let (message, label, secondary_prefix) = if inner.len() > 1 {
+                        (
+                            format!("`{outer}` and the operators on each side of it need parentheses"),
+                            format!("this `{outer}` and the operators on each side can group in more than one way"),
+                            "mixed with this",
+                        )
+                    } else if two_shifts {
+                        (
+                            "two shifts need parentheses".to_string(),
+                            "two shifts can group in two ways".to_string(),
+                            "shifted again after this",
+                        )
+                    } else {
+                        let first = inner[0].0;
+                        (
+                            format!("`{outer}` and `{first}` need parentheses"),
+                            format!("this `{outer}` and the `{first}` next to it can group in two ways"),
+                            "mixed with this",
+                        )
+                    };
+                    let mut d = Diagnostic::coded(code, at, message).with_label(label);
+                    for (op, span) in inner {
+                        d = d.with_secondary(span, format!("{secondary_prefix} `{op}`"));
+                    }
+                    d.with_help("add parentheses to show which runs first")
+                }
+                NeedsParenthesesForm::BetweenComparisons {
+                    op,
+                    left_cmp,
+                    right_cmp,
+                    detail,
+                } => {
+                    let label = match detail {
+                        Some((lhs, rhs)) => {
+                            format!("this `{op}` joins `{lhs}` and `{rhs}`, not the two comparisons")
+                        }
+                        None => format!("this `{op}` sits between two comparisons"),
+                    };
+                    let help = match op {
+                        "&" => "add parentheses, or use `&&` to join two comparisons",
+                        "|" => "add parentheses, or use `||` to join two comparisons",
+                        "^" => "add parentheses, or use `!=` for exclusive or of two comparisons",
+                        "<<" | ">>" => "add parentheses around the shift",
+                        _ => unreachable!("only bitwise operators trigger BetweenComparisons"),
+                    };
+                    Diagnostic::coded(
+                        code,
+                        at,
+                        format!("`{op}` between two comparisons needs parentheses"),
+                    )
+                    .with_label(label)
+                    .with_secondary(left_cmp, "comparison here")
+                    .with_secondary(right_cmp, "comparison here")
+                    .with_help(help)
+                }
+            },
+            DiagnosticKind::ShiftOutOfRange {
+                at,
+                amount,
+                ty,
+                max,
+            } => Diagnostic::coded(
+                code,
+                at,
+                format!("shift amount {amount} is out of range for `{ty}`"),
+            )
+            .with_label(format!("the amount must be from 0 to {max}")),
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
                     Diagnostic::coded(code, at, "attribute on the same line as what follows it")
@@ -5953,12 +6100,19 @@ impl From<DiagnosticKind> for Diagnostic {
                     Diagnostic::coded(code, at, format!("expected {want}, found `{got}`"));
                 // A rule labels the mistake. No diagnostic points into the prelude, so a fact
                 // there is a note.
+                let not_int_help = match &origin {
+                    Some(MismatchOrigin::LogicalNot { help }) => help.clone(),
+                    _ => None,
+                };
                 d = match origin.map(|origin| origin.text(&want)) {
                     Some((None, text)) => d.with_label(text),
                     Some((Some(at), text)) if at.in_prelude() => d.with_note(text),
                     Some((Some(at), text)) => d.with_secondary(at, text),
                     None => d,
                 };
+                if let Some(help) = not_int_help {
+                    d = d.with_help(help);
+                }
                 if conversion {
                     d = d.with_help(
                         "a conversion that can fail gives an optional: give a default with `??`, or unwrap it with `if let`",

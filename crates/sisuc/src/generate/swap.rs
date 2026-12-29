@@ -686,7 +686,7 @@ impl<'a> Finder<'a> {
                 self.visit_expr(operand)
             }
             ExprKind::Binary { op, lhs, rhs, .. } => self.visit_binary(*op, lhs, rhs),
-            ExprKind::Coalesce { lhs, rhs } => self.visit_coalesce(e.span, lhs, rhs),
+            ExprKind::Coalesce { lhs, rhs, .. } => self.visit_coalesce(e.span, lhs, rhs),
             ExprKind::Compare { operands, .. } => self.visit_exprs(operands),
             ExprKind::ArrayLit(items) => self.visit_array_lit(items),
             ExprKind::ArrayFill { value, len } => {
@@ -1055,8 +1055,9 @@ fn level(op: BinaryOp) -> u8 {
         BinaryOp::Or => 1,
         BinaryOp::And => 2,
         BinaryOp::Eq | BinaryOp::Ne => 3,
-        BinaryOp::Add | BinaryOp::Sub => 4,
-        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => 5,
+        BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr => 6,
+        BinaryOp::Add | BinaryOp::Sub => 7,
+        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => 8,
     }
 }
 

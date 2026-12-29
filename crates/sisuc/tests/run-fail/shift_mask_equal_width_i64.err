@@ -1,0 +1,1 @@
+sisu: panic at shift_mask_equal_width_i64.sisu:12:11: shift amount 64 is out of range for i64
