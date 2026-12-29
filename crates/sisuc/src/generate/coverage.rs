@@ -30,7 +30,7 @@ use crate::conformance::RESOLVE_ALL_CALLS;
 use crate::diagnostic::Severity;
 use crate::front_end::{PRELUDE_SOURCE, front_end, prelude_program};
 use crate::lang::STRING_CHAIN_LINKS;
-use crate::mir::{COPIED_UNDER, TAIL_ARGUMENTS};
+use crate::mir::TAIL_ARGUMENTS;
 use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::types::{Type, TypeKind};
@@ -8753,7 +8753,6 @@ const LOWERING_POINTS: &[&str] = &[
     "words count",
     "string chain",
     "tail argument",
-    "copied under",
 ];
 
 /// The key that marks `point` of `LOWERING_POINTS`.
@@ -8768,7 +8767,6 @@ fn lowering_key(point: &str) -> String {
 fn lowered(source: &str) -> FxHashSet<&'static str> {
     STRING_CHAIN_LINKS.set(0);
     TAIL_ARGUMENTS.set(0);
-    COPIED_UNDER.set(0);
     LEN_WORDS.set(0);
     let (program, diagnostics) = crate::front_end::checked(source);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}\n{source}"));
@@ -8806,7 +8804,6 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
         ("words count", LEN_WORDS.get() > 0),
         ("string chain", STRING_CHAIN_LINKS.get() > 0),
         ("tail argument", TAIL_ARGUMENTS.get() > 0),
-        ("copied under", COPIED_UNDER.get() > 0),
     ] {
         if hit {
             marked.insert(point);
@@ -9032,53 +9029,6 @@ fn main() { print(gap_tail("t", 2)) }"#
     1 + c(s, n - 1)
 }
 fn main() { print(c("t", 2)) }"#
-                .to_string(),
-            &[],
-        ),
-        (
-            "a consuming match binds under a boxed optional",
-            r#"enum GapRun {
-    Cell(string, GapRun?)
-}
-fn gap_cells(l: GapRun) -> i64 {
-    match l {
-        Cell(s, None) => s.len()
-        Cell(_, Some(rest)) => 1 + gap_cells(rest)
-    }
-}
-fn main() { print(gap_cells(GapRun.Cell("x", Some(GapRun.Cell("y", None))))) }"#
-                .to_string(),
-            &["copied under"],
-        ),
-        (
-            "a consuming match binds under an inline optional",
-            r#"enum GapRun {
-    Cell(string?)
-}
-fn gap_cells(l: GapRun) -> i64 {
-    match l {
-        Cell(None) => 0
-        Cell(Some(s)) => s.len()
-    }
-}
-fn main() { print(gap_cells(GapRun.Cell(Some("x")))) }"#
-                .to_string(),
-            &[],
-        ),
-        (
-            "a consuming match binds the boxed optional itself",
-            r#"enum GapRun {
-    Cell(string, GapRun?)
-}
-fn gap_more(r: GapRun?) -> i64 {
-    if r == None { 0 } else { 1 }
-}
-fn gap_cells(l: GapRun) -> i64 {
-    match l {
-        Cell(s, rest) => s.len() + gap_more(rest)
-    }
-}
-fn main() { print(gap_cells(GapRun.Cell("x", Some(GapRun.Cell("y", None))))) }"#
                 .to_string(),
             &[],
         ),

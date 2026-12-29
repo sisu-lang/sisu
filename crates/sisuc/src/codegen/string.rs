@@ -877,7 +877,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             | Helper::Unbox
             | Helper::Free
             | Helper::Reuse
-            | Helper::UniqueBox => {
+            | Helper::UniqueBox
+            | Helper::DropBox => {
                 unreachable!(
                     "`helper` should queue for a string only a helper that `define_string_helper` defines"
                 )

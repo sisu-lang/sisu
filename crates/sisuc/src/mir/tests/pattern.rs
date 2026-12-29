@@ -947,24 +947,108 @@ fn string_scrutinee_keeps_the_copying_commit() {
     has(&printed, "f", &["t#1 = copy t#1"]);
 }
 
-/// A boxed `Chain?` is never a token: `next` copies before the take-apart, and its field stays
-/// in the rest.
+/// GIVEN recursive enums with boxed `Chain?` and `Chain??` fields
+/// WHEN `mir::build` runs on each pattern row
+/// THEN `take_apart` emits reuse tokens without copying the binding, the rebuilding `variant`
+/// consumes them in `into [...]`, and `mir::certify` passes
 #[test]
-fn optional_box_binding_is_copied() {
-    let printed = built(
-        "enum Chain {\n    End\n    Link(string, Chain?)\n}\n\
-         fn f(c: Chain) -> Chain {\n    match c {\n        Link(s, next) => Chain.Link(s, next)\n        other => other\n    }\n}",
-    );
-    has(
-        &printed,
-        "f",
-        &[
-            "next#2 = copy next#2",
-            "take_apart _: s#1 = (_ as 1).0, rest _\n",
-        ],
-    );
+fn boxed_optional_patterns_should_emit_tokens_and_reuse_boxes() {
+    let rows = [
+        (
+            "Chain? bind",
+            "Chain?",
+            "Link(s, next) => Chain.Link(s, next)",
+            1,
+            1,
+        ),
+        (
+            "Chain? Some(n)",
+            "Chain?",
+            "Link(s, Some(n)) => Chain.Link(s, Some(n))",
+            1,
+            1,
+        ),
+        (
+            "Chain? Some(_)",
+            "Chain?",
+            "Link(_, Some(_)) => Chain.Link(\"x\", Some(Chain.End))",
+            1,
+            1,
+        ),
+        (
+            "Chain? nested Some(Link)",
+            "Chain?",
+            "Link(s, Some(Link(t, tail))) => Chain.Link(s, Some(Chain.Link(t, tail)))",
+            2,
+            2,
+        ),
+        (
+            "Chain?? bind",
+            "Chain??",
+            "Link(s, next) => Chain.Link(s, next)",
+            1,
+            1,
+        ),
+        (
+            "Chain?? Some(inner)",
+            "Chain??",
+            "Link(s, Some(inner)) => Chain.Link(s, Some(inner))",
+            1,
+            1,
+        ),
+        (
+            "Chain?? Some(Some(n))",
+            "Chain??",
+            "Link(s, Some(Some(n))) => Chain.Link(s, Some(Some(n)))",
+            1,
+            1,
+        ),
+    ];
+    for (label, field_ty, arm, want_tokens, want_reuses) in rows {
+        let src = format!(
+            "enum Chain {{\n    End\n    Link(string, {field_ty})\n}}\n\
+             fn f(c: Chain) -> Chain {{\n    match c {{\n        {arm}\n        other => other\n    }}\n}}\n"
+        );
+        let program = checked(&src);
+        let mir = build(&program);
+        let printed = print(&mir, &program);
+        let f = function(&printed, "f");
+        assert!(f.contains("take_apart"), "{label}:\n{f}");
+        assert_eq!(f.matches(" = token ").count(), want_tokens, "{label}:\n{f}");
+        assert!(
+            f.lines()
+                .all(|line| !line.contains(" = copy ") || line.contains(" = copy \"")),
+            "{label}:\n{f}"
+        );
+        assert_eq!(
+            f.matches(" into [-, _]").count(),
+            want_reuses,
+            "{label}:\n{f}"
+        );
+        assert!(!f.contains("free _"), "{label}:\n{f}");
+        for func in &mir.functions {
+            assert_eq!(crate::mir::certify::certify(func), Ok(()), "{label}");
+        }
+    }
+}
+
+#[test]
+fn or_over_boxed_some_wildcard_should_keep_sibling_reuse_token() {
+    // GIVEN an `|` alternative over `Some(_)` without counted bindings beside a boxed sibling.
+    let src = "enum T {\n    Leaf\n    Cell(T?, i64)\n    Node(T, T)\n}\n\
+        fn f(t: T) -> T {\n    match t {\n        Node(Cell(Some(_), _) | Leaf, r) => T.Node(T.Leaf, r)\n        other => other\n    }\n}\n";
+    // WHEN `mir::build` runs on it.
+    let program = checked(src);
+    let mir = build(&program);
+    let printed = print(&mir, &program);
     let f = function(&printed, "f");
-    assert!(!f.contains("token"), "{f}");
+    // THEN `take_apart` emits one token for `r`, and `T.Node` consumes it in `into [_, -]`.
+    assert!(f.contains("take_apart"), "{f}");
+    assert_eq!(f.matches(" = token ").count(), 1, "{f}");
+    assert!(f.contains("into [_, -]"), "{f}");
+    for func in &mir.functions {
+        assert_eq!(crate::mir::certify::certify(func), Ok(()));
+    }
 }
 
 /// Review Focus 2: `n` stays live past the first `match`, so its scrutinee is a copy, and `s`

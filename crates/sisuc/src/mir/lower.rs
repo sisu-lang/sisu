@@ -29,8 +29,6 @@
 //! the `if let`'s optional. Copyable locals and reuse tokens are dropped by `mir::drops`.
 
 mod pattern;
-#[cfg(test)]
-pub(crate) use pattern::COPIED_UNDER;
 
 use std::iter::once;
 use std::ptr;
@@ -128,14 +126,13 @@ struct Lowering<'a> {
     mut_params: Vec<usize>,
     /// Per parameter, whether its flag decided the form of a `match` or an `if let`.
     consulted: Vec<bool>,
-    /// Per parameter, whether a `match` on it has an arm that would take a box of some enum `F`
-    /// apart in the owned form, and whose body builds a `Variant` with a boxed `F` field. Only a
-    /// `match` that holds the parameter's last mention and is in no loop counts.
+    /// Per parameter, whether a `match` on it takes a box of `F` apart and builds a `Variant` or
+    /// `Struct` with a non-`None` boxed `F` field. `F` is an enum or struct. Only a `match` that
+    /// holds the parameter's last mention and is in no loop counts.
     reuses: Vec<bool>,
-    /// Per enum looked at so far, the `Variant` constructions lowered with a boxed field of that
-    /// enum, and the stamp of the last construction or arm that looked at it, so that one counts
-    /// an enum once however many of its fields hold it. A missing enum has count zero.
-    built: FxHashMap<tir::EnumId, (usize, usize)>,
+    /// Per enum or struct seen so far, constructions with a non-`None` boxed field of that type,
+    /// paired with the last construction or arm stamp. Missing entries have count zero.
+    built: FxHashMap<tir::Inline, (usize, usize)>,
     /// The stamp of the last construction or arm that looked at `built`.
     stamp: usize,
     locals: Vec<Local>,
@@ -382,30 +379,31 @@ impl<'a> Lowering<'a> {
         )
     }
 
-    /// Counts a construction of variant `variant` of enum `id` once for each enum `F` it has a
-    /// boxed `F` field of, the fields the reuse pass gives a token.
-    fn count_built(&mut self, id: tir::EnumId, variant: usize) {
+    /// Counts a construction once per enum or struct `F` in its boxed `F`, `F?`, or `F??` fields.
+    /// Skips literal `None` arguments.
+    fn count_built_fields(&mut self, fields: &[tir::Payload], args: &[Expr]) {
         self.stamp += 1;
-        let program = self.program;
-        for field in &program.enums[id.0].variants[variant].fields {
-            if let TypeKind::Enum(f, _) = field.ty.kind()
-                && field.boxed
-            {
+        for (field, arg) in fields.iter().zip(args) {
+            if !field.boxed || matches!(arg.kind, ExprKind::None) {
+                continue;
+            }
+            let Some(f) = field.ty.inline_type() else {
+                continue;
+            };
+            #[cfg(test)]
+            DEDUPED.set(DEDUPED.get() + 1);
+            let (count, stamp) = self.built.entry(f).or_default();
+            if *stamp != self.stamp {
+                *stamp = self.stamp;
+                *count += 1;
                 #[cfg(test)]
-                DEDUPED.set(DEDUPED.get() + 1);
-                let (count, stamp) = self.built.entry(f).or_default();
-                if *stamp != self.stamp {
-                    *stamp = self.stamp;
-                    *count += 1;
-                    #[cfg(test)]
-                    SEEDED.set(SEEDED.get() + 1);
-                }
+                SEEDED.set(SEEDED.get() + 1);
             }
         }
     }
 
-    /// How many constructions with a boxed field of enum `f` lowering has counted.
-    fn built_of(&self, f: tir::EnumId) -> usize {
+    /// How many constructions with a boxed field of enum or struct `f` lowering has counted.
+    fn built_of(&self, f: tir::Inline) -> usize {
         self.built.get(&f).map_or(0, |&(count, _)| count)
     }
 
@@ -487,7 +485,7 @@ impl<'a> Lowering<'a> {
         LocalId(self.locals.len() - 1)
     }
 
-    /// A new reuse token for a box of the enum `ty`, whose scope is the current block.
+    /// A new reuse token for a box of the enum or struct `ty`, whose scope is the current block.
     fn token(&mut self, ty: Type) -> LocalId {
         let scope = self.here();
         self.locals.push(Local {
@@ -885,11 +883,16 @@ impl<'a> Lowering<'a> {
         let walked_receiver = if take_receiver {
             // Take the receiver right after `rewalk_optional_place` so sibling `copy_in_part`
             // releases cannot sit between `TestPresent` and `Take`.
-            let place = self.rewalk_optional_place(root, steps, |lowering| {
-                lowering.release_scope(step2_mark);
-                lowering.release(temp);
-                write_none(lowering);
-            });
+            let place = self.rewalk_optional_place(
+                root,
+                steps,
+                |lowering| {
+                    lowering.release_scope(step2_mark);
+                    lowering.release(temp);
+                    write_none(lowering);
+                },
+                false,
+            );
             let m0 = &muts[0];
             let ty = self.locals[m0.temp.0].ty;
             self.locals[m0.temp.0].scope = self.here();
@@ -925,7 +928,7 @@ impl<'a> Lowering<'a> {
         for (m, &take_part) in muts[rest_offset..].iter().zip(&take_flags[rest_offset..]) {
             if take_part {
                 let (m_root, m_steps) = self.taken_place(&m.read);
-                rest_walked.push(Some(self.walk(m_root, &m_steps)));
+                rest_walked.push(Some(self.walk(m_root, &m_steps, false)));
             } else {
                 if self.copy_in_part(m).is_none() {
                     return;
@@ -979,7 +982,11 @@ impl<'a> Lowering<'a> {
             } else {
                 self.owned(m0.temp)
             };
-            self.push(Statement::Store { place, value: op });
+            self.push(Statement::Store {
+                place,
+                value: op,
+                reuse: None,
+            });
         }
         for (m, place) in muts[rest_offset..].iter().zip(&rest_walked) {
             if let Some(place) = place {
@@ -993,6 +1000,7 @@ impl<'a> Lowering<'a> {
                 self.push(Statement::Store {
                     place: place.clone(),
                     value: op,
+                    reuse: None,
                 });
             }
         }
@@ -1015,10 +1023,15 @@ impl<'a> Lowering<'a> {
                 lowering.discard_operand(&op);
                 lowering.goto(store_join);
             });
-            let place = self.rewalk_optional_place(root, steps, |lowering| {
-                lowering.discard_operand(&op);
-                lowering.goto(store_join);
-            });
+            let place = self.rewalk_optional_place(
+                root,
+                steps,
+                |lowering| {
+                    lowering.discard_operand(&op);
+                    lowering.goto(store_join);
+                },
+                true,
+            );
             self.store(place, op, ty);
             self.goto(store_join);
             self.current = Some(store_join);
@@ -1685,7 +1698,7 @@ impl<'a> Lowering<'a> {
             for (m, &take_part) in muts.iter().zip(take_flags) {
                 if take_part {
                     let (root, steps) = self.taken_place(&m.read);
-                    walked.push(Some(self.walk(root, &steps)));
+                    walked.push(Some(self.walk(root, &steps, false)));
                 } else {
                     self.copy_in_part(m)?;
                     walked.push(None);
@@ -1744,6 +1757,7 @@ impl<'a> Lowering<'a> {
                     self.push(Statement::Store {
                         place: place.clone(),
                         value: op,
+                        reuse: None,
                     });
                 }
             }
@@ -2417,22 +2431,29 @@ impl<'a> Lowering<'a> {
                 }
                 return Some(dest);
             }
-            ExprKind::Struct { id, args } => Rvalue::Struct {
-                id: *id,
-                args: self.placed_operands(&args.iter().collect::<Vec<_>>())?,
-            },
+            ExprKind::Struct { id, args } => {
+                let operands = self.placed_operands(&args.iter().collect::<Vec<_>>())?;
+                let program = self.program;
+                self.count_built_fields(&program.structs[id.0].fields, args);
+                Rvalue::Struct {
+                    id: *id,
+                    reuse: vec![None; operands.len()],
+                    args: operands,
+                }
+            }
             ExprKind::StructField { .. } => {
                 let (place, temp) = self.base(e, true)?;
                 return Some(self.read_place(e.ty, place, temp, dest));
             }
             ExprKind::Variant { id, variant, args } => {
-                let args = self.placed_operands(&args.iter().collect::<Vec<_>>())?;
-                self.count_built(*id, *variant);
+                let operands = self.placed_operands(&args.iter().collect::<Vec<_>>())?;
+                let program = self.program;
+                self.count_built_fields(&program.enums[id.0].variants[*variant].fields, args);
                 Rvalue::Variant {
                     id: *id,
                     variant: *variant,
-                    reuse: vec![None; args.len()],
-                    args,
+                    reuse: vec![None; operands.len()],
+                    args: operands,
                 }
             }
             ExprKind::Wrap(operand) => Rvalue::Wrap(self.operand(operand)?),
@@ -3477,11 +3498,68 @@ impl<'a> Lowering<'a> {
         exit.map(|_| dest)
     }
 
-    /// The store of `value` into `place`; for a counted type, the old value is taken out first
-    /// and released after.
+    /// Returns the unboxed inner type when `place` addresses a boxed struct field slot.
+    /// Covers `F`, `F?`, `F??`, and the leaf `Projection::Some` of a boxed `F?`.
+    fn boxed_slot_inner(&self, place: &MirPlace) -> Option<Type> {
+        let last = place.projections.len().checked_sub(1)?;
+        let mut ty = self.locals[place.local.0].ty;
+        let mut boxed_opt = false;
+        for (i, proj) in place.projections.iter().enumerate() {
+            match proj {
+                Projection::StructField { index } => {
+                    let TypeKind::Struct(id, _) = ty.kind() else {
+                        return None;
+                    };
+                    let field = &self.program.structs[id.0].fields[*index];
+                    if i == last {
+                        return field.boxed.then(|| field.ty.without_optionals());
+                    }
+                    boxed_opt = field.boxed && matches!(field.ty.kind(), TypeKind::Optional(_));
+                    ty = field.ty;
+                }
+                Projection::Some => {
+                    let TypeKind::Optional(payload) = ty.kind() else {
+                        return None;
+                    };
+                    let is_nested = matches!(payload.kind(), TypeKind::Optional(_));
+                    if i == last {
+                        return (boxed_opt && !is_nested).then_some(payload);
+                    }
+                    boxed_opt = boxed_opt && is_nested;
+                    ty = payload;
+                }
+                Projection::Payload { .. } | Projection::Index { .. } | Projection::Box => {
+                    boxed_opt = false;
+                    ty = proj.projected(self.program, ty);
+                }
+            }
+        }
+        None
+    }
+
+    /// Stores `value` into `place`.
+    /// For a counted type, takes out and releases the old value first.
+    /// When replacing a boxed struct field, turns the old box into a reuse token.
     fn store(&mut self, place: MirPlace, value: Operand, ty: Type) {
+        if let Some(inner_ty) = self.boxed_slot_inner(&place) {
+            let tok = self.token(inner_ty);
+            self.push(Statement::Take {
+                dest: tok,
+                place: place.clone(),
+            });
+            self.push(Statement::Store {
+                place,
+                value,
+                reuse: Some(tok),
+            });
+            return;
+        }
         if !self.counted(ty) {
-            self.push(Statement::Store { place, value });
+            self.push(Statement::Store {
+                place,
+                value,
+                reuse: None,
+            });
             return;
         }
         let old = self.temp(ty);
@@ -3493,7 +3571,11 @@ impl<'a> Lowering<'a> {
             .projections
             .iter()
             .any(|p| matches!(p, Projection::StructField { .. }));
-        self.push(Statement::Store { place, value });
+        self.push(Statement::Store {
+            place,
+            value,
+            reuse: None,
+        });
         if self.locals[old.0].counted && has_struct_field {
             self.push(Statement::ScopeRelease(old));
         } else {
@@ -3607,7 +3689,8 @@ impl<'a> Lowering<'a> {
     /// Walks a written place's `steps` from `root`. Emits a level-0 `Check` and `MakeUnique` when
     /// `root` is a whole local indexed first (ADR 0021). Emits one `MakeUnique` for the remaining
     /// indexes and boxed struct fields up to the last active step. Gives the written place.
-    fn walk(&mut self, root: MirPlace, steps: &[Step<'_>]) -> MirPlace {
+    /// When `replace_last` is true, omits a trailing `Box` or active mark on the final step.
+    fn walk(&mut self, root: MirPlace, steps: &[Step<'_>], replace_last: bool) -> MirPlace {
         let mut place = root;
         let (start, rest) = match steps.split_first() {
             Some((first @ Step::Index(..), rest)) if place.projections.is_empty() => {
@@ -3623,13 +3706,21 @@ impl<'a> Lowering<'a> {
             _ => (UniqueStart::Root, steps),
         };
         let mut last_active = None;
-        for step in rest {
+        for (i, step) in rest.iter().enumerate() {
+            let is_last = replace_last && i + 1 == rest.len();
             place.projections.push(Self::projection(step));
             match step {
-                Step::Index(..) | Step::Some(true) => last_active = Some(place.projections.len()),
+                Step::Index(..) => last_active = Some(place.projections.len()),
+                Step::Some(true) => {
+                    if !is_last {
+                        last_active = Some(place.projections.len());
+                    }
+                }
                 Step::Field(_, true) => {
-                    place.projections.push(Projection::Box);
-                    last_active = Some(place.projections.len());
+                    if !is_last {
+                        place.projections.push(Projection::Box);
+                        last_active = Some(place.projections.len());
+                    }
                 }
                 Step::Field(_, false) | Step::Some(false) => {}
             }
@@ -3656,7 +3747,7 @@ impl<'a> Lowering<'a> {
         let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
         if !has_some {
             let value_op = self.placed(value)?;
-            let place = self.walk(root, &steps);
+            let place = self.walk(root, &steps, true);
             self.store(place, value_op, value.ty);
             self.release(temp);
             return Some(());
@@ -3669,11 +3760,16 @@ impl<'a> Lowering<'a> {
         });
         self.cover(cover.and_then(|c| c.then_id));
         let value_op = self.placed(value)?;
-        let place = self.rewalk_optional_place(&root, &steps, |lowering| {
-            lowering.discard_operand(&value_op);
-            lowering.release(temp);
-            lowering.goto(join);
-        });
+        let place = self.rewalk_optional_place(
+            &root,
+            &steps,
+            |lowering| {
+                lowering.discard_operand(&value_op);
+                lowering.release(temp);
+                lowering.goto(join);
+            },
+            true,
+        );
         self.store(place, value_op, value.ty);
         self.release(temp);
         self.goto(join);
@@ -3694,7 +3790,7 @@ impl<'a> Lowering<'a> {
         let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
         if !has_some {
             let value = self.placed(value)?;
-            let place = self.walk(root, &steps);
+            let place = self.walk(root, &steps, false);
             self.push(Statement::Push { place, value, at });
             self.release(temp);
             return Some(());
@@ -3710,11 +3806,16 @@ impl<'a> Lowering<'a> {
         self.cover(cover.and_then(|c| c.then_id));
         // The checker rejects a value that never finishes (E0043), so the join stays reachable.
         let value = self.placed(value)?;
-        let place = self.rewalk_optional_place(&root, &steps, |lowering| {
-            lowering.discard_operand(&value);
-            lowering.release(temp);
-            lowering.goto(join);
-        });
+        let place = self.rewalk_optional_place(
+            &root,
+            &steps,
+            |lowering| {
+                lowering.discard_operand(&value);
+                lowering.release(temp);
+                lowering.goto(join);
+            },
+            false,
+        );
         self.push(Statement::Push { place, value, at });
         self.release(temp);
         self.goto(join);
@@ -3934,7 +4035,7 @@ impl<'a> Lowering<'a> {
         _span: Span,
     ) -> Option<LocalId> {
         let (root, steps, temp) = self.written_root(place, None)?;
-        let place = self.walk(root, &steps);
+        let place = self.walk(root, &steps, false);
         let dest = dest.unwrap_or_else(|| self.temp(ty));
         self.push(Statement::Pop { dest, place });
         self.release(temp);
@@ -3948,9 +4049,10 @@ impl<'a> Lowering<'a> {
         root: &MirPlace,
         steps: &[Step<'_>],
         on_none: impl FnMut(&mut Self),
+        replace_last: bool,
     ) -> MirPlace {
         self.if_present_all(root, steps, on_none);
-        self.walk(root.clone(), steps)
+        self.walk(root.clone(), steps, replace_last)
     }
 
     /// Ends the block with a test of every `Step::Some` in `steps`, outermost first. `absent`
@@ -4010,7 +4112,7 @@ impl<'a> Lowering<'a> {
             let read = Self::indexed(&root, &steps);
             let old_text = self.assign(Type::STRING, None, Rvalue::Copy(read));
             let value_op = self.operand(value)?;
-            let place = self.walk(root, &steps);
+            let place = self.walk(root, &steps, false);
             let old = self.temp(Type::STRING);
             self.push(Statement::Take {
                 dest: old,
@@ -4022,6 +4124,7 @@ impl<'a> Lowering<'a> {
             self.push(Statement::Store {
                 place,
                 value: Operand::Move(joined.expect("a string should have a value")),
+                reuse: None,
             });
             self.release(temp);
             return Some(());
@@ -4038,12 +4141,17 @@ impl<'a> Lowering<'a> {
             .assign(Type::STRING, None, Rvalue::Copy(read))
             .expect("a string should have a value");
         let value_op = self.operand(value)?;
-        let place = self.rewalk_optional_place(&root, &steps, |lowering| {
-            lowering.push(Statement::Release(old_text));
-            lowering.discard_operand(&value_op);
-            lowering.release(temp);
-            lowering.goto(join);
-        });
+        let place = self.rewalk_optional_place(
+            &root,
+            &steps,
+            |lowering| {
+                lowering.push(Statement::Release(old_text));
+                lowering.discard_operand(&value_op);
+                lowering.release(temp);
+                lowering.goto(join);
+            },
+            false,
+        );
         let old = self.temp(Type::STRING);
         self.push(Statement::Take {
             dest: old,
@@ -4055,6 +4163,7 @@ impl<'a> Lowering<'a> {
         self.push(Statement::Store {
             place,
             value: Operand::Move(joined.expect("a string should have a value")),
+            reuse: None,
         });
         self.release(temp);
         self.goto(join);
@@ -4095,11 +4204,16 @@ impl<'a> Lowering<'a> {
             .assign(elem_ty, None, Rvalue::Use(Operand::Read(read)))
             .expect("a compound write place should have a value");
         let value_op = self.operand(value)?;
-        let place = self.rewalk_optional_place(&root, &steps, |lowering| {
-            lowering.discard_operand(&value_op);
-            lowering.release(temp);
-            lowering.goto(join);
-        });
+        let place = self.rewalk_optional_place(
+            &root,
+            &steps,
+            |lowering| {
+                lowering.discard_operand(&value_op);
+                lowering.release(temp);
+                lowering.goto(join);
+            },
+            false,
+        );
         let result = self
             .assign(
                 elem_ty,

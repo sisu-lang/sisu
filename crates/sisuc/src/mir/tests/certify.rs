@@ -416,7 +416,7 @@ fn consuming_argument_read_in_place() {
 
 /// `a[0] = s` stores `s` without a copy or a move.
 #[test]
-fn stored_value_read_in_place() {
+fn stored_value_read_in_place_should_be_rejected() {
     let mut b = Builder::new("f");
     let a = b.param("a", Type::array(Type::STRING));
     let s = b.param("s", Type::STRING);
@@ -430,6 +430,7 @@ fn stored_value_read_in_place() {
             Statement::Store {
                 place: first(a),
                 value: read(s),
+                reuse: None,
             },
             Statement::Release(old),
             Statement::Release(s),
@@ -499,7 +500,7 @@ fn push_onto_a_borrowed_array_should_be_rejected() {
 
 /// `a[0] = t` with the old element taken and never released.
 #[test]
-fn store_whose_taken_old_value_is_never_released() {
+fn store_whose_taken_old_value_is_never_released_should_be_rejected() {
     let mut b = Builder::new("f");
     let a = b.param("a", Type::array(Type::STRING));
     let t = b.local("t", Type::STRING);
@@ -514,6 +515,7 @@ fn store_whose_taken_old_value_is_never_released() {
             Statement::Store {
                 place: first(a),
                 value: Operand::Move(t),
+                reuse: None,
             },
             Statement::Release(a),
         ],
@@ -556,6 +558,7 @@ fn nested_or_enum_none_stored_should_need_a_take() {
                 ty: element,
                 counted: true,
             }),
+            reuse: None,
         };
         let mut b = Builder::new("f");
         let a = b.param("a", Type::array(element));
@@ -582,7 +585,7 @@ fn nested_or_enum_none_stored_should_need_a_take() {
 }
 
 #[test]
-fn two_stores_after_one_take() {
+fn two_stores_after_one_take_should_be_rejected() {
     let mut b = Builder::new("f");
     let a = b.param("a", Type::array(Type::STRING));
     let t = b.local("t", Type::STRING);
@@ -591,6 +594,7 @@ fn two_stores_after_one_take() {
     let store = |value| Statement::Store {
         place: first(a),
         value: Operand::Move(value),
+        reuse: None,
     };
     b.block(
         vec![
@@ -752,7 +756,7 @@ fn scope_release_of_an_ended_binding() {
 }
 
 #[test]
-fn read_between_take_and_store() {
+fn read_between_take_and_store_should_be_rejected() {
     let mut b = Builder::new("f");
     let a = b.param("a", Type::array(Type::STRING));
     let t = b.local("t", Type::STRING);
@@ -768,6 +772,7 @@ fn read_between_take_and_store() {
             Statement::Store {
                 place: first(a),
                 value: Operand::Move(t),
+                reuse: None,
             },
             Statement::Release(old),
             Statement::Release(a),
@@ -780,7 +785,7 @@ fn read_between_take_and_store() {
 /// `old = take a[i]; i = 1; a[i] = move t`: the store would fill an element other than the
 /// one taken.
 #[test]
-fn index_changed_between_take_and_store() {
+fn index_changed_between_take_and_store_should_be_rejected() {
     let mut b = Builder::new("f");
     let a = b.param("a", Type::array(Type::STRING));
     let i = b.param("i", Type::I64);
@@ -804,6 +809,7 @@ fn index_changed_between_take_and_store() {
             Statement::Store {
                 place: at_i,
                 value: Operand::Move(t),
+                reuse: None,
             },
             Statement::Release(old),
             Statement::Release(a),
@@ -816,7 +822,7 @@ fn index_changed_between_take_and_store() {
 /// `old = take a[k[0]]; k[0] = 1; a[k[0]] = move t`: a store into the index's array moves the
 /// address too.
 #[test]
-fn index_array_stored_between_take_and_store() {
+fn index_array_stored_between_take_and_store_should_be_rejected() {
     let mut b = Builder::new("f");
     let a = b.param("a", Type::array(Type::STRING));
     let k = b.param("k", Type::array(Type::I64));
@@ -839,10 +845,12 @@ fn index_array_stored_between_take_and_store() {
             Statement::Store {
                 place: first(k),
                 value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: None,
             },
             Statement::Store {
                 place: at_k,
                 value: Operand::Move(t),
+                reuse: None,
             },
             Statement::Release(old),
             Statement::Release(k),
@@ -1036,7 +1044,7 @@ fn borrow_not_ended_across_blocks() {
 
 /// `a[0] = 1` on an `[i64]`: an uncounted element holds no reference to take.
 #[test]
-fn scalar_store_needs_no_take() {
+fn scalar_store_should_need_no_take() {
     let mut b = Builder::new("f");
     let a = b.param("a", Type::array(Type::I64));
     b.block(
@@ -1044,6 +1052,7 @@ fn scalar_store_needs_no_take() {
             Statement::Store {
                 place: first(a),
                 value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: None,
             },
             Statement::Release(a),
         ],
@@ -1071,6 +1080,7 @@ fn none_stored_with_no_take_should_be_rejected() {
                         ty: Type::optional(payload),
                         counted: true,
                     }),
+                    reuse: None,
                 },
                 Statement::Release(a),
             ],
@@ -1288,6 +1298,7 @@ fn store_int(place: Place) -> Statement {
     Statement::Store {
         place,
         value: Operand::Const(Const::Int(1, Type::I64)),
+        reuse: None,
     }
 }
 
@@ -1605,7 +1616,7 @@ fn borrow_of_a_whole_local_survives_a_call() {
 /// place decides stability, whatever field the store writes: no store can replace the field the
 /// borrow reads, so the store does not end the borrow.
 #[test]
-fn borrow_through_a_fixed_field_survives_a_counted_store() {
+fn borrow_through_a_fixed_field_should_survive_a_counted_store() {
     let mut b = Builder::new("f");
     let o = b.param("o", object());
     let p = b.param("p", object());
@@ -1624,6 +1635,7 @@ fn borrow_through_a_fixed_field_survives_a_counted_store() {
             Statement::Store {
                 place: fixed(p),
                 value: Operand::Move(value),
+                reuse: None,
             },
             Statement::Release(old),
             show(read(x)),
@@ -1832,6 +1844,7 @@ fn borrow_through_an_index_should_end_at_a_counted_store() {
             Statement::Store {
                 place: first(p),
                 value: Operand::Move(value),
+                reuse: None,
             },
             Statement::Release(old),
             show(read(x)),
@@ -1938,6 +1951,7 @@ fn borrow_through_an_index_should_end_at_a_counted_take() {
             Statement::Store {
                 place: first(p),
                 value: Operand::Move(value),
+                reuse: None,
             },
             Statement::Release(o),
             Statement::Release(p),
@@ -2844,7 +2858,7 @@ fn dominators_of_intersecting_paths() {
 
 /// `old = take a[0]; a[0][1] = 5`: a store inside the taken element.
 #[test]
-fn store_inside_a_taken_place() {
+fn store_inside_a_taken_place_should_be_rejected() {
     let mut b = Builder::new("f");
     let a = b.param("a", Type::array(Type::array(Type::I64)));
     let t = b.local("t", Type::array(Type::I64));
@@ -2864,10 +2878,12 @@ fn store_inside_a_taken_place() {
             Statement::Store {
                 place: inner,
                 value: Operand::Const(Const::Int(5, Type::I64)),
+                reuse: None,
             },
             Statement::Store {
                 place: first(a),
                 value: Operand::Move(t),
+                reuse: None,
             },
             Statement::Release(old),
             Statement::Release(a),
@@ -2903,6 +2919,7 @@ fn read_of_a_field_beside_a_taken_one_should_stay_valid() {
             Statement::Store {
                 place: field(0),
                 value: Operand::Move(t),
+                reuse: None,
             },
             Statement::Release(old),
             Statement::Release(u),
@@ -4459,6 +4476,7 @@ fn certify_should_not_ask_a_take_for_a_store_of_an_element_read() {
             Statement::Store {
                 place: first(xs),
                 value: Operand::Read(first(ys)),
+                reuse: None,
             },
             Statement::Release(xs),
             Statement::Release(ys),
@@ -4536,6 +4554,7 @@ fn certify_should_allow_writing_an_index_local_after_its_store() {
             Statement::Store {
                 place,
                 value: Operand::Move(t),
+                reuse: None,
             },
             assign(i, Rvalue::Use(Operand::Const(Const::Int(1, Type::I64)))),
             Statement::Release(xs),
@@ -4589,10 +4608,12 @@ fn takes_of_two_literal_elements_should_certify() {
             Statement::Store {
                 place: p0,
                 value: Operand::Move(t0),
+                reuse: None,
             },
             Statement::Store {
                 place: p1,
                 value: Operand::Move(t1),
+                reuse: None,
             },
             Statement::Release(xs),
         ],
@@ -4632,10 +4653,12 @@ fn guarded_two_takes(variant: &str) -> Function {
                 Statement::Store {
                     place: pi,
                     value: Operand::Move(t0),
+                    reuse: None,
                 },
                 Statement::Store {
                     place: pj,
                     value: Operand::Move(t1),
+                    reuse: None,
                 },
             ],
             Terminator::Goto(BlockId(1)),
@@ -4663,6 +4686,7 @@ fn guarded_two_takes(variant: &str) -> Function {
             Statement::Store {
                 place: first(i),
                 value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: None,
             },
         ],
         "store_cond_in_pred" => vec![
@@ -4670,6 +4694,7 @@ fn guarded_two_takes(variant: &str) -> Function {
             Statement::Store {
                 place: first(cond),
                 value: Operand::Const(Const::Bool(true)),
+                reuse: None,
             },
         ],
         "self_clobber_i" => vec![assign(i, ne_i64(read(i), read(j)))],
@@ -4727,6 +4752,7 @@ fn guarded_two_takes(variant: &str) -> Function {
         take_stmts.push(Statement::Store {
             place: first(j),
             value: Operand::Const(Const::Int(1, Type::I64)),
+            reuse: None,
         });
     }
     take_stmts.extend([
@@ -4737,10 +4763,12 @@ fn guarded_two_takes(variant: &str) -> Function {
         Statement::Store {
             place: pi,
             value: Operand::Move(t0),
+            reuse: None,
         },
         Statement::Store {
             place: pj,
             value: Operand::Move(t1),
+            reuse: None,
         },
         Statement::Release(xs),
     ]);
@@ -4843,18 +4871,22 @@ fn take_index_read_behind_guard_should_break_rule_6() {
             Statement::Store {
                 place: taken_place,
                 value: Operand::Read(whole(taken_a)),
+                reuse: None,
             },
             Statement::Store {
                 place: p_xs,
                 value: Operand::Move(taken_x),
+                reuse: None,
             },
             Statement::Store {
                 place: other_slot.clone(),
                 value: Operand::Move(taken_y0),
+                reuse: None,
             },
             Statement::Store {
                 place: other_slot,
                 value: Operand::Move(taken_y1),
+                reuse: None,
             },
             Statement::Release(arr),
             Statement::Release(xs),
@@ -4948,10 +4980,12 @@ fn open_guarded_takes_should_scale_linearly() {
             stores.push(Statement::Store {
                 place: p0,
                 value: Operand::Move(t0),
+                reuse: None,
             });
             stores.push(Statement::Store {
                 place: p1,
                 value: Operand::Move(t1),
+                reuse: None,
             });
             else_releases.push(Statement::Release(root));
         }
@@ -5062,10 +5096,12 @@ fn shared_outer_index_2d_guarded_takes_should_scale_linearly() {
             stores.push(Statement::Store {
                 place: p0,
                 value: Operand::Move(t0),
+                reuse: None,
             });
             stores.push(Statement::Store {
                 place: p1,
                 value: Operand::Move(t1),
+                reuse: None,
             });
             else_releases.push(Statement::Release(root));
         }
@@ -5161,10 +5197,12 @@ fn shared_or_chain_guarded_takes_should_scale_linearly() {
             Statement::Store {
                 place: p0,
                 value: Operand::Move(t0),
+                reuse: None,
             },
             Statement::Store {
                 place: p1,
                 value: Operand::Move(t1),
+                reuse: None,
             },
             Statement::Release(root),
         ];
@@ -5234,10 +5272,12 @@ fn duplicate_or_leaves_guarded_takes_should_scale_linearly() {
             body.push(Statement::Store {
                 place: p0,
                 value: Operand::Move(t0),
+                reuse: None,
             });
             body.push(Statement::Store {
                 place: p1,
                 value: Operand::Move(t1),
+                reuse: None,
             });
             else_releases.push(Statement::Release(root));
         }
@@ -5311,10 +5351,12 @@ fn killed_duplicate_and_clauses_should_scale_linearly() {
             body.push(Statement::Store {
                 place: p0,
                 value: Operand::Move(t0),
+                reuse: None,
             });
             body.push(Statement::Store {
                 place: p1,
                 value: Operand::Move(t1),
+                reuse: None,
             });
             body.push(assign(
                 clause,
@@ -5343,6 +5385,7 @@ fn store_and_take_through_some_should_require_a_presence_test() {
                 let stmts = vec![Statement::Store {
                     place: some(xs),
                     value: Operand::Const(Const::Int(1, Type::I64)),
+                    reuse: None,
                 }];
                 b.block(released(stmts, &[xs, rhs]), ret());
             },
@@ -5355,6 +5398,7 @@ fn store_and_take_through_some_should_require_a_presence_test() {
                 let stmts = vec![Statement::Store {
                     place: some(xs),
                     value: Operand::Const(Const::Int(1, Type::I64)),
+                    reuse: None,
                 }];
                 b.block(released(stmts, &[xs, rhs]), ret());
                 b.block(released(vec![], &[xs, rhs]), ret());
@@ -5376,6 +5420,7 @@ fn store_and_take_through_some_should_require_a_presence_test() {
                 let stmts = vec![Statement::Store {
                     place: some(xs),
                     value: Operand::Move(old),
+                    reuse: None,
                 }];
                 b.block(released(stmts, &[xs, rhs]), ret());
                 b.block(released(vec![Statement::Release(old)], &[xs, rhs]), ret());
@@ -5406,6 +5451,7 @@ fn store_and_take_through_some_should_require_a_presence_test() {
                     Statement::Store {
                         place: some(xs),
                         value: Operand::Move(joined),
+                        reuse: None,
                     },
                 ];
                 b.block(released(stmts, &[xs]), ret());
@@ -5422,6 +5468,7 @@ fn store_and_take_through_some_should_require_a_presence_test() {
                     Statement::Store {
                         place: some(xs),
                         value: Operand::Const(Const::Int(1, Type::I64)),
+                        reuse: None,
                     },
                 ];
                 b.block(released(stmts, &[xs]), ret());
@@ -5438,6 +5485,7 @@ fn store_and_take_through_some_should_require_a_presence_test() {
                     Statement::Store {
                         place: some(xs),
                         value: Operand::Const(Const::Int(1, Type::I64)),
+                        reuse: None,
                     },
                 ];
                 b.block(released(stmts, &[rhs]), ret());
@@ -5473,6 +5521,7 @@ fn keeps_proofs_should_allow_unrelated_free_and_reject_released_index() {
             Statement::Store {
                 place: some(xs),
                 value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: None,
             },
             Statement::Release(xs),
         ],
@@ -5509,6 +5558,7 @@ fn keeps_proofs_should_allow_unrelated_free_and_reject_released_index() {
             Statement::Store {
                 place,
                 value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: None,
             },
             Statement::Release(arr),
         ],
@@ -5542,6 +5592,7 @@ fn restores_proved_take_should_accept_take_call_out_store_and_reject_release_or_
                 Statement::Store {
                     place: some(xs),
                     value: Operand::Move(trimmed),
+                    reuse: None,
                 },
                 Statement::Release(xs),
             ],
@@ -5567,6 +5618,7 @@ fn restores_proved_take_should_accept_take_call_out_store_and_reject_release_or_
                 Statement::Store {
                     place: some(xs),
                     value: Operand::Move(taken),
+                    reuse: None,
                 },
             ],
             ret(),
@@ -5602,6 +5654,7 @@ fn restores_proved_take_should_accept_take_call_out_store_and_reject_release_or_
                 Statement::Store {
                     place: some(xs),
                     value: Operand::Move(taken),
+                    reuse: None,
                 },
                 Statement::Release(taken2),
             ],
@@ -6105,10 +6158,12 @@ fn take_guard_should_walk_past_empty_test_present_chain() {
             Statement::Store {
                 place: pi,
                 value: Operand::Move(t0),
+                reuse: None,
             },
             Statement::Store {
                 place: pj,
                 value: Operand::Move(t1),
+                reuse: None,
             },
             Statement::Release(opt),
             Statement::Release(xs),
@@ -6117,4 +6172,46 @@ fn take_guard_should_walk_past_empty_test_present_chain() {
     );
     b.block(vec![Statement::Release(opt), Statement::Release(xs)], ret());
     assert_eq!(certify(&b.finish()), Ok(()));
+}
+
+/// GIVEN an uncounted store carrying a reuse token without a preceding `Take`
+/// WHEN `certify` checks the function
+/// THEN Rule 6 rejects the store with `Rule::Take`
+#[test]
+fn store_with_reuse_token_without_take_should_be_rejected() {
+    let mut b = Builder::new("f");
+    let a = b.param("a", Type::array(Type::I64));
+    let tok = token(&mut b);
+    b.block(
+        vec![
+            Statement::Store {
+                place: first(a),
+                value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: Some(tok),
+            },
+            Statement::Release(a),
+        ],
+        ret(),
+    );
+    rejects(&b.finish(), 0, a, Rule::Take);
+
+    let mut ok = Builder::new("ok");
+    let a = ok.param("a", Type::array(Type::I64));
+    let tok = token(&mut ok);
+    ok.block(
+        vec![
+            Statement::Take {
+                dest: tok,
+                place: first(a),
+            },
+            Statement::Store {
+                place: first(a),
+                value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: Some(tok),
+            },
+            Statement::Release(a),
+        ],
+        ret(),
+    );
+    assert_eq!(certify(&ok.finish()), Ok(()));
 }

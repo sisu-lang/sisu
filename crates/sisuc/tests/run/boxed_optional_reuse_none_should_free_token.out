@@ -1,0 +1,7 @@
+ok-a!->none
+ok-c?->ok-d->none
+ok-e*->none
+ok-e->ok-f->none
+ok-n1!->none
+ok-n3?>none
+ok-n5+>>ok-n6->none

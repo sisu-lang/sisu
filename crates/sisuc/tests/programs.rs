@@ -5361,3 +5361,171 @@ fn no_take_switch_should_change_no_output() {
     let failures = failures.into_inner().expect("lock");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// GIVEN loops overwriting unique `s._p = Some(new_b)` and unique `s.p = new_b`
+/// WHEN both loops run under the allocation-counting harness at -O0 and -O2
+/// THEN both loops perform zero extra box allocations per iteration
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
+)]
+fn whole_field_boxed_struct_overwrite_should_reuse_unique_box() {
+    let src = "struct A {\n    p: B\n    _p: B?\n}\n\
+               struct B {\n    _a: A?\n    n: i64\n}\n\
+               fn main() {\n\
+                   let mode = read_line() ?? \"\"\n\
+                   let mut s = A(p: B(_a: None, n: 0), _p: Some(B(_a: None, n: 0)))\n\
+                   if mode == \"opt\" {\n\
+                       for i in 0..1000 {\n\
+                           s._p = Some(B(_a: None, n: i))\n\
+                       }\n\
+                       print(s._p?.n ?? -1)\n\
+                   } else if mode == \"plain\" {\n\
+                       for i in 0..1000 {\n\
+                           s.p = B(_a: None, n: i)\n\
+                       }\n\
+                       print(s.p.n)\n\
+                   } else {\n\
+                       print(s.p.n)\n\
+                   }\n\
+               }\n";
+    for o2 in [false, true] {
+        let exe = compile_tmp_for_valgrind("boxed_overwrite_k", src, o2);
+        let (no_out, no_allocs) = heap_allocs(&exe, b"no\n");
+        let (opt_out, opt_allocs) = heap_allocs(&exe, b"opt\n");
+        let (plain_out, plain_allocs) = heap_allocs(&exe, b"plain\n");
+        assert_eq!(no_out, "0\n");
+        assert_eq!(opt_out, "999\n");
+        assert_eq!(plain_out, "999\n");
+        let base = i64::try_from(no_allocs).expect("count fits i64");
+        assert_eq!(
+            i64::try_from(opt_allocs).expect("count fits i64") - base,
+            0,
+            "s._p = Some(new_b) should allocate 0 boxes per iteration (o2={o2})"
+        );
+        assert_eq!(
+            i64::try_from(plain_allocs).expect("count fits i64") - base,
+            0,
+            "s.p = new_b should allocate 0 boxes per iteration (o2={o2})"
+        );
+    }
+}
+
+const BOXED_OPTIONAL_AND_STRUCT_REWRITE_SRC: &str = "enum Chain {\n    End\n    Link(i64, Chain?)\n}\n\
+               struct S {\n    e: E?\n    k: i64\n}\n\
+               enum E {\n    A(s: S, t: i64)\n    B\n}\n\
+               enum Expr {\n    Lit(i64)\n    Neg(Expr)\n    Wrap(Pair)\n}\n\
+               struct Pair {\n    head: Expr\n    tail: Expr?\n}\n\
+               @noinline\n\
+               fn step_bind(c: Chain) -> Chain {\n\
+                   match c {\n\
+                       Link(n, next) => Chain.Link(n + 1, next)\n\
+                       End => Chain.End\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn step_some(c: Chain) -> Chain {\n\
+                   match c {\n\
+                       Link(n, Some(next)) => Chain.Link(n + 1, Some(next))\n\
+                       Link(n, None) => Chain.Link(n + 1, None)\n\
+                       End => Chain.End\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn step_struct_in_enum(e: E) -> E {\n\
+                   match e {\n\
+                       E.A(s, t) => E.A(s: S(e: s.e, k: s.k + 1), t: t + 1)\n\
+                       E.B => E.B\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn make_neg(n: i64) -> Expr {\n\
+                   Expr.Neg(Expr.Lit(n))\n\
+               }\n\
+               @noinline\n\
+               fn to_pair(e: Expr) -> Pair {\n\
+                   match e {\n\
+                       Expr.Neg(inner) => Pair(head: inner, tail: None)\n\
+                       other => Pair(head: other, tail: None)\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn expr_value(e: Expr) -> i64 {\n\
+                   match e {\n\
+                       Expr.Neg(Expr.Lit(n)) => n\n\
+                       Expr.Lit(n) => n\n\
+                       Expr.Neg(_) => -1\n\
+                       Expr.Wrap(_) => -2\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn pair_value(p: Pair) -> i64 {\n\
+                   match p.head {\n\
+                       Expr.Lit(n) => n\n\
+                       _ => -1\n\
+                   }\n\
+               }\n\
+               fn chain_head(c: Chain) -> i64 {\n\
+                   match c {\n\
+                       Link(n, _) => n\n\
+                       End => -1\n\
+                   }\n\
+               }\n\
+               fn e_value(e: E) -> i64 {\n\
+                   match e {\n\
+                       E.A(s, t) => s.k + t\n\
+                       E.B => -1\n\
+                   }\n\
+               }\n\
+               fn main() {\n\
+                   let mode = read_line() ?? \"\"\n\
+                   let iters = if mode == \"go\" { 1000 } else { 0 }\n\
+                   let mut c1 = Chain.Link(0, Some(Chain.Link(1, None)))\n\
+                   let mut c2 = Chain.Link(0, Some(Chain.Link(1, None)))\n\
+                   let mut e = E.A(s: S(e: None, k: 0), t: 0)\n\
+                   for _ in 0..iters {\n\
+                       c1 = step_bind(c1)\n\
+                       c2 = step_some(c2)\n\
+                       e = step_struct_in_enum(e)\n\
+                   }\n\
+                   let mut acc = 0\n\
+                   if mode == \"go\" {\n\
+                       for i in 0..1000 {\n\
+                           acc += pair_value(to_pair(make_neg(i)))\n\
+                       }\n\
+                   } else {\n\
+                       for i in 0..1000 {\n\
+                           acc += expr_value(make_neg(i))\n\
+                       }\n\
+                   }\n\
+                   print(chain_head(c1) + chain_head(c2) + e_value(e) + acc)\n\
+               }\n";
+
+/// GIVEN unique boxed optional chains, an enum-held boxed struct, and a struct rewrite
+/// WHEN each rewrite runs in a loop under the allocation-counting harness at -O0 and -O2
+/// THEN each rewrite allocates zero extra boxes per iteration
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
+)]
+fn boxed_optional_and_struct_rewrites_should_allocate_zero_boxes_when_unique() {
+    for o2 in [false, true] {
+        let exe = compile_tmp_for_valgrind(
+            "boxed_opt_struct_reuse",
+            BOXED_OPTIONAL_AND_STRUCT_REWRITE_SRC,
+            o2,
+        );
+        let (base_out, base_allocs) = heap_allocs(&exe, b"no\n");
+        let (go_out, go_allocs) = heap_allocs(&exe, b"go\n");
+        assert_eq!(base_out, "499500\n");
+        assert_eq!(go_out, "503500\n");
+        assert_eq!(
+            i64::try_from(go_allocs).expect("count fits i64")
+                - i64::try_from(base_allocs).expect("count fits i64"),
+            0,
+            "unique boxed optional and struct rewrites should allocate 0 extra boxes (o2={o2})"
+        );
+    }
+}

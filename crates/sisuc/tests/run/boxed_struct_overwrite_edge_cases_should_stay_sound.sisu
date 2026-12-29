@@ -1,0 +1,216 @@
+// GIVEN structs with boxed fields across subfield, mut-call, optional, array, move, and self paths
+// WHEN each edge case runs on unique and shared values
+// THEN every case prints the expected result with zero leaks or count faults
+
+struct A {
+    p: B
+    _p: B?
+    _pp: B??
+    n: i64
+}
+
+struct B {
+    _a: A?
+    label: string
+    n: i64
+
+    fn mix(mut self, mut other: A) {
+        self.n += other.n
+        other.n += 1
+    }
+}
+
+fn tag(seed: string, prefix: string, n: i64) -> string {
+    seed + "-" + prefix + "-" + n.to_string()
+}
+
+fn pp_n(pp: B??) -> i64 {
+    match pp {
+        Some(Some(b)) => b.n
+        _ => -1
+    }
+}
+
+fn bump_b(mut b: B) {
+    b.n += 100
+}
+
+fn bump_opt(mut b: B?, seed: string) {
+    if b != None {
+        b = Some(B(_a: None, label: tag(seed, "bumped", 1), n: (b?.n ?? 0) + 50))
+    }
+}
+
+fn maybe_b(present: bool, seed: string, n: i64) -> B? {
+    if present {
+        Some(B(_a: None, label: tag(seed, "dyn", n), n: n))
+    } else {
+        None
+    }
+}
+
+fn maybe_pp(mode: i64, seed: string, n: i64) -> B?? {
+    if mode == 0 {
+        None
+    } else if mode == 1 {
+        Some(None)
+    } else {
+        Some(Some(B(_a: None, label: tag(seed, "dynpp", n), n: n)))
+    }
+}
+
+fn make_from(old: B) -> B {
+    B(_a: None, label: old.label + "+1", n: old.n + 1)
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let runtime_false = seed == "never"
+    let none_mode = if runtime_false { 2 } else { 0 }
+    let some_none_mode = if runtime_false { 2 } else { 1 }
+
+    // Subfield write on shared struct still makes the target box unique.
+    let mut s = A(
+        p: B(_a: None, label: tag(seed, "sub", 1), n: 1),
+        _p: Some(B(_a: None, label: tag(seed, "opt", 1), n: 10)),
+        _pp: Some(Some(B(_a: None, label: tag(seed, "pp", 1), n: 100))),
+        n: 5
+    )
+    let saved_sub = s
+    s.p.n = 2
+    print("sub {saved_sub.p.n} {s.p.n}") // sub 1 2
+
+    // mut calls on boxed fields still take values, not reuse tokens.
+    let mut m = A(
+        p: B(_a: None, label: tag(seed, "mp", 1), n: 3),
+        _p: Some(B(_a: None, label: tag(seed, "mo", 1), n: 4)),
+        _pp: None,
+        n: 0
+    )
+    let saved_m = m
+    bump_b(mut m.p)
+    bump_opt(mut m._p, seed)
+    print("mut {saved_m.p.n} {m.p.n} {saved_m._p?.n ?? -1} {m._p?.n ?? -1}") // mut 3 103 4 54
+
+    // Non-taken safe mut call store-back, unique and shared.
+    let mut xs_u = [
+        A(
+            p: B(_a: None, label: tag(seed, "xu", 0), n: 0),
+            _p: Some(B(_a: None, label: tag(seed, "xup", 0), n: 7)),
+            _pp: None,
+            n: 1
+        ),
+        A(
+            p: B(_a: None, label: tag(seed, "xu", 1), n: 0),
+            _p: None,
+            _pp: None,
+            n: 20
+        )
+    ]
+    xs_u[0]._p?.mix(mut xs_u[1])
+    print("mix-u {xs_u[0]._p?.n ?? -1} {xs_u[1].n}") // mix-u 27 21
+
+    let mut xs_s = [
+        A(
+            p: B(_a: None, label: tag(seed, "xs", 0), n: 0),
+            _p: Some(B(_a: None, label: tag(seed, "xsp", 0), n: 9)),
+            _pp: None,
+            n: 2
+        ),
+        A(
+            p: B(_a: None, label: tag(seed, "xs", 1), n: 0),
+            _p: None,
+            _pp: None,
+            n: 30
+        )
+    ]
+    let saved_xs = xs_s
+    xs_s[0]._p?.mix(mut xs_s[1])
+    print(
+        "mix-s {saved_xs[0]._p?.n ?? -1} {xs_s[0]._p?.n ?? -1} {saved_xs[1].n} {xs_s[1].n}"
+    ) // mix-s 9 39 30 31
+
+    // Boxed F? overwritten with None and runtime None on unique present and shared boxes.
+    let mut o_u = A(
+        p: B(_a: None, label: tag(seed, "ou", 0), n: 0),
+        _p: Some(B(_a: None, label: tag(seed, "oup", 0), n: 11)),
+        _pp: None,
+        n: 0
+    )
+    o_u._p = None
+    o_u._p = Some(B(_a: None, label: tag(seed, "oup", 1), n: 14))
+    o_u._p = maybe_b(runtime_false, seed, 1)
+    let mut o_s = A(
+        p: B(_a: None, label: tag(seed, "os", 0), n: 0),
+        _p: Some(B(_a: None, label: tag(seed, "osp", 0), n: 12)),
+        _pp: None,
+        n: 0
+    )
+    let saved_o = o_s
+    o_s._p = None
+    let mut o_dyn = A(
+        p: B(_a: None, label: tag(seed, "od", 0), n: 0),
+        _p: Some(B(_a: None, label: tag(seed, "odp", 0), n: 13)),
+        _pp: None,
+        n: 0
+    )
+    let saved_od = o_dyn
+    o_dyn._p = maybe_b(runtime_false, seed, 2)
+    print(
+        "opt-none {o_u._p?.n ?? -1} {saved_o._p?.n ?? -1} {o_s._p?.n ?? -1} {saved_od._p?.n ?? -1} {o_dyn._p?.n ?? -1}"
+    ) // opt-none -1 12 -1 13 -1
+
+    // Boxed F?? overwritten with None, Some(None), dynamic None/Some(None), and Some(Some(b)).
+    let mut pp_u = A(
+        p: B(_a: None, label: tag(seed, "ppu", 0), n: 0),
+        _p: None,
+        _pp: Some(Some(B(_a: None, label: tag(seed, "ppup", 0), n: 1))),
+        n: 0
+    )
+    pp_u._pp = None
+    pp_u._pp = Some(None)
+    pp_u._pp = Some(Some(B(_a: None, label: tag(seed, "ppup", 1), n: 5)))
+    pp_u._pp = maybe_pp(none_mode, seed, 1)
+    pp_u._pp = Some(Some(B(_a: None, label: tag(seed, "ppup", 2), n: 6)))
+    pp_u._pp = maybe_pp(some_none_mode, seed, 2)
+    pp_u._pp = Some(Some(B(_a: None, label: tag(seed, "ppup", 3), n: 2)))
+    let mut pp_s = A(
+        p: B(_a: None, label: tag(seed, "pps", 0), n: 0),
+        _p: None,
+        _pp: Some(Some(B(_a: None, label: tag(seed, "ppsp", 0), n: 3))),
+        n: 0
+    )
+    let saved_pp = pp_s
+    pp_s._pp = Some(None)
+    let mut pp_s2 = pp_s
+    pp_s2._pp = None
+    let mut pp_s3 = saved_pp
+    pp_s3._pp = Some(Some(B(_a: None, label: tag(seed, "ppsp", 4), n: 4)))
+    print(
+        "pp {pp_n(pp_u._pp)} {pp_n(saved_pp._pp)} {pp_n(pp_s._pp)} {pp_n(pp_s2._pp)} {pp_n(pp_s3._pp)}"
+    ) // pp 2 3 -1 -1 4
+
+    // Array-element whole-box overwrite, unique and shared.
+    let mut arr_u = [
+        A(p: B(_a: None, label: tag(seed, "au", 0), n: 5), _p: None, _pp: None, n: 0)
+    ]
+    arr_u[0].p = B(_a: None, label: tag(seed, "au", 1), n: 6)
+    let mut arr_s = [
+        A(p: B(_a: None, label: tag(seed, "as", 0), n: 7), _p: None, _pp: None, n: 0)
+    ]
+    let saved_arr = arr_s
+    arr_s[0].p = B(_a: None, label: tag(seed, "as", 1), n: 8)
+    print("arr {arr_u[0].p.n} {saved_arr[0].p.n} {arr_s[0].p.n}") // arr 6 7 8
+
+    // Re-init after MoveOut reuses box and skips zeroed fields.
+    let mut mv = A(p: B(_a: None, label: tag(seed, "mv", 0), n: 21), _p: None, _pp: None, n: 0)
+    let old = move mv.p
+    mv.p = B(_a: None, label: tag(seed, "mv", 1), n: 22)
+    print("move {old.label} {mv.p.label}") // move ok-mv-0 ok-mv-1
+
+    // Self-referential overwrites preserve value semantics.
+    let mut sr = A(p: B(_a: None, label: tag(seed, "sr", 0), n: 40), _p: None, _pp: None, n: 1)
+    sr.p = make_from(sr.p)
+    sr.p._a = Some(sr)
+    print("self {sr.p.label} {sr.p.n} {sr.p._a?.p?.n ?? -1}") // self ok-sr-0+1 41 41
+}

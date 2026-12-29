@@ -150,6 +150,17 @@ impl Printer<'_> {
             .join(", ")
     }
 
+    fn append_reuse(&self, text: &mut String, reuse: &[Option<LocalId>]) {
+        if reuse.iter().any(Option::is_some) {
+            let tokens: Vec<_> = reuse
+                .iter()
+                .map(|token| token.map_or_else(|| "-".to_owned(), |t| self.local(t)))
+                .collect();
+            write!(text, " into [{}]", tokens.join(", "))
+                .expect("writing to a `String` should not fail");
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per rvalue, so the printer reads in one place"
@@ -165,9 +176,11 @@ impl Printer<'_> {
                 let name = &self.tir.functions[func.0].name;
                 format!("call {name}({})", self.list(args))
             }
-            Rvalue::Struct { id, args } => {
+            Rvalue::Struct { id, args, reuse } => {
                 let name = &self.tir.structs[id.0].name;
-                format!("struct {name}({})", self.list(args))
+                let mut text = format!("struct {name}({})", self.list(args));
+                self.append_reuse(&mut text, reuse);
+                text
             }
             Rvalue::Variant {
                 id,
@@ -178,13 +191,7 @@ impl Printer<'_> {
                 let e = &self.tir.enums[id.0];
                 let name = &e.variants[*variant].name;
                 let mut text = format!("variant {}.{name}({})", e.name, self.list(args));
-                if reuse.iter().any(Option::is_some) {
-                    let tokens: Vec<_> = (reuse.iter())
-                        .map(|token| token.map_or_else(|| "-".to_owned(), |t| self.local(t)))
-                        .collect();
-                    write!(text, " into [{}]", tokens.join(", "))
-                        .expect("writing to a `String` should not fail");
-                }
+                self.append_reuse(&mut text, reuse);
                 text
             }
             Rvalue::ArrayLit(elements) => format!("array[{}]", self.list(elements)),
@@ -319,9 +326,19 @@ impl Printer<'_> {
             Statement::MoveOut { dest, place } => {
                 format!("{} = move_out {}", self.local(*dest), self.place(place))
             }
-            Statement::Store { place, value } => {
-                format!("{} = {}", self.place(place), self.operand(value))
-            }
+            Statement::Store {
+                place,
+                value,
+                reuse,
+            } => match reuse {
+                Some(tok) => format!(
+                    "{} = {} into {}",
+                    self.place(place),
+                    self.operand(value),
+                    self.local(*tok)
+                ),
+                None => format!("{} = {}", self.place(place), self.operand(value)),
+            },
             Statement::Push { place, value, .. } => {
                 format!("push {}, {}", self.place(place), self.operand(value))
             }

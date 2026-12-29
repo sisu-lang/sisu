@@ -1,5 +1,6 @@
-//! The reuse pass: each boxed `F` field of a construction takes a token of `F` that every path
-//! into the construction holds, and its box is built into the token's block (ADR 0030).
+//! The reuse pass gives each boxed field (`F`, `F?`, or `F??`) of a construction a token of `F`
+//! (ADR 0030). Non-optional fields take tokens before optional fields, and literal `None`
+//! arguments take none.
 //!
 //! It is one forward walk in reverse post-order. A block's tokens on entry are the intersection
 //! of its predecessors' tokens on exit. A block with a predecessor that is not earlier in the
@@ -13,8 +14,8 @@
 //! takes. Dropping a token costs reuse, never soundness, and bounds the walk by the blocks times
 //! `MAX_OPEN`, however deep the arms nest.
 
-use super::{BlockId, Function, Local, LocalId, Rvalue, Statement};
-use crate::tir::{self, EnumId, TypeKind};
+use super::{BlockId, Const, Function, Local, LocalId, Operand, Rvalue, Statement};
+use crate::tir::{self, TypeKind};
 
 /// The most tokens a set holds.
 pub(super) const MAX_OPEN: usize = 16;
@@ -25,19 +26,73 @@ pub(super) fn reuse(function: &mut Function, program: &tir::Program) {
     let Function { blocks, locals, .. } = function;
     for (block, mut set) in blocks.iter_mut().zip(available) {
         for stmt in &mut block.stmts {
-            if let Statement::Assign {
-                value:
+            match stmt {
+                Statement::Assign { value, .. } => match value {
                     Rvalue::Variant {
-                        id, variant, reuse, ..
-                    },
-                ..
-            } = stmt
-            {
-                take(&mut set, locals, program, *id, *variant, |field, token| {
-                    reuse[field] = Some(token);
-                });
-            } else {
-                step(&mut set, stmt, locals, program);
+                        id,
+                        variant,
+                        args,
+                        reuse,
+                    } => {
+                        let fields = &program.enums[id.0].variants[*variant].fields;
+                        take_fields(&mut set, locals, fields, args, |field, token| {
+                            reuse[field] = Some(token);
+                        });
+                    }
+                    Rvalue::Struct { id, args, reuse } => {
+                        let fields = &program.structs[id.0].fields;
+                        take_fields(&mut set, locals, fields, args, |field, token| {
+                            reuse[field] = Some(token);
+                        });
+                    }
+                    Rvalue::Use(_)
+                    | Rvalue::Copy(_)
+                    | Rvalue::CopyStr(_)
+                    | Rvalue::Borrow(_)
+                    | Rvalue::Unwrap(_)
+                    | Rvalue::Call { .. }
+                    | Rvalue::ArrayLit(_)
+                    | Rvalue::ArrayFill { .. }
+                    | Rvalue::Slice { .. }
+                    | Rvalue::Wrap(_)
+                    | Rvalue::ToAny(_)
+                    | Rvalue::Trim(_)
+                    | Rvalue::DynCall { .. }
+                    | Rvalue::Concat { .. }
+                    | Rvalue::Interpolate { .. }
+                    | Rvalue::ReadLine
+                    | Rvalue::Out { .. }
+                    | Rvalue::SetOut { .. }
+                    | Rvalue::Chars(_)
+                    | Rvalue::Bytes(_)
+                    | Rvalue::Words(_)
+                    | Rvalue::FromChars(_)
+                    | Rvalue::Len(_)
+                    | Rvalue::LenWords(_)
+                    | Rvalue::Convert { .. }
+                    | Rvalue::Math { .. }
+                    | Rvalue::Unary { .. }
+                    | Rvalue::Binary { .. }
+                    | Rvalue::Compare { .. }
+                    | Rvalue::Equal { .. }
+                    | Rvalue::Print { .. }
+                    | Rvalue::Dbg { .. } => {}
+                },
+                Statement::TakeApart { .. } | Statement::Free(_) => {
+                    step(&mut set, stmt, locals, program);
+                }
+                Statement::Take { .. }
+                | Statement::MoveOut { .. }
+                | Statement::Store { .. }
+                | Statement::Push { .. }
+                | Statement::Pop { .. }
+                | Statement::Release(_)
+                | Statement::ScopeRelease(_)
+                | Statement::MakeUnique { .. }
+                | Statement::Check(_)
+                | Statement::End(_)
+                | Statement::RecordAssert
+                | Statement::Cover(_) => {}
             }
         }
     }
@@ -82,10 +137,50 @@ pub(super) fn available(function: &Function, program: &tir::Program) -> Vec<Vec<
 /// Applies `stmt` to `set`.
 fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &tir::Program) {
     match stmt {
-        Statement::Assign {
-            value: Rvalue::Variant { id, variant, .. },
-            ..
-        } => take(set, locals, program, *id, *variant, |_, _| {}),
+        Statement::Assign { value, .. } => match value {
+            Rvalue::Variant {
+                id, variant, args, ..
+            } => {
+                let fields = &program.enums[id.0].variants[*variant].fields;
+                take_fields(set, locals, fields, args, |_, _| {});
+            }
+            Rvalue::Struct { id, args, .. } => {
+                let fields = &program.structs[id.0].fields;
+                take_fields(set, locals, fields, args, |_, _| {});
+            }
+            Rvalue::Use(_)
+            | Rvalue::Copy(_)
+            | Rvalue::CopyStr(_)
+            | Rvalue::Borrow(_)
+            | Rvalue::Unwrap(_)
+            | Rvalue::Call { .. }
+            | Rvalue::ArrayLit(_)
+            | Rvalue::ArrayFill { .. }
+            | Rvalue::Slice { .. }
+            | Rvalue::Wrap(_)
+            | Rvalue::ToAny(_)
+            | Rvalue::Trim(_)
+            | Rvalue::DynCall { .. }
+            | Rvalue::Concat { .. }
+            | Rvalue::Interpolate { .. }
+            | Rvalue::ReadLine
+            | Rvalue::Out { .. }
+            | Rvalue::SetOut { .. }
+            | Rvalue::Chars(_)
+            | Rvalue::Bytes(_)
+            | Rvalue::Words(_)
+            | Rvalue::FromChars(_)
+            | Rvalue::Len(_)
+            | Rvalue::LenWords(_)
+            | Rvalue::Convert { .. }
+            | Rvalue::Math { .. }
+            | Rvalue::Unary { .. }
+            | Rvalue::Binary { .. }
+            | Rvalue::Compare { .. }
+            | Rvalue::Equal { .. }
+            | Rvalue::Print { .. }
+            | Rvalue::Dbg { .. } => {}
+        },
         Statement::TakeApart { tokens, .. } => {
             set.extend(tokens.iter().map(|(token, _)| *token));
             set.sort_unstable_by_key(|token| token.0);
@@ -93,8 +188,7 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
             set.drain(..set.len().saturating_sub(MAX_OPEN));
         }
         Statement::Free(token) => set.retain(|t| t != token),
-        Statement::Assign { .. }
-        | Statement::Take { .. }
+        Statement::Take { .. }
         | Statement::MoveOut { .. }
         | Statement::Store { .. }
         | Statement::Push { .. }
@@ -109,26 +203,33 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
     }
 }
 
-/// Removes from `set` the token each field of variant `variant` of enum `id` takes, and passes
-/// `put` the field's index and the token: a boxed `F` field takes the token of `F` with the
-/// lowest id. A field held inline and a boxed `F?` take none.
-fn take(
+/// Removes from `set` the token each boxed field takes, and passes `put` the field index and
+/// token. Non-optional boxed fields claim tokens before optional boxed fields, so a dynamic
+/// `None` never steals a token from a non-optional sibling. Literal `None` takes none.
+fn take_fields(
     set: &mut Vec<LocalId>,
     locals: &[Local],
-    program: &tir::Program,
-    id: EnumId,
-    variant: usize,
+    fields: &[tir::Payload],
+    args: &[Operand],
     mut put: impl FnMut(usize, LocalId),
 ) {
-    for (at, field) in program.enums[id.0].variants[variant]
-        .fields
-        .iter()
-        .enumerate()
-    {
-        if !field.boxed || !matches!(field.ty.kind(), TypeKind::Enum(..)) {
+    for (at, field) in fields.iter().enumerate() {
+        if !field.boxed || matches!(field.ty.kind(), TypeKind::Optional(..)) {
             continue;
         }
         if let Some(i) = set.iter().position(|token| locals[token.0].ty == field.ty) {
+            put(at, set.remove(i));
+        }
+    }
+    for (at, (field, arg)) in fields.iter().zip(args).enumerate() {
+        if !field.boxed
+            || !matches!(field.ty.kind(), TypeKind::Optional(..))
+            || matches!(arg, Operand::Const(Const::None { .. }))
+        {
+            continue;
+        }
+        let target = field.ty.without_optionals();
+        if let Some(i) = set.iter().position(|token| locals[token.0].ty == target) {
             put(at, set.remove(i));
         }
     }

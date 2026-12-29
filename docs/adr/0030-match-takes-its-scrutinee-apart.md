@@ -101,3 +101,27 @@ A token from a `match` arm whose sibling arms do not reach the join stays
 available to `reuse::reuse` past the join. For example, a returning sibling lets
 a construction after the join reuse the token. `MAX_OPEN = 16` still bounds the
 open token set in `reuse::reuse`.
+
+## Amendment, 2026-12-29: boxed optional and struct reuse
+
+Box reuse now covers boxed `F?` and `F??` fields, boxed `struct` fields, and
+`Rvalue::Struct` constructions.
+
+- A boxed `F?` or `F??` binding produces a reuse token that is `null` when the
+  field is absent or shared.
+- `Some(...)` over a boxed `F?` or `F??` unboxes the proved-present box and
+  produces a token for it.
+- A boxed `struct` binding in an enum payload moves out with a reuse token.
+- `mir::reuse` fills non-optional boxed fields before optional boxed fields, and
+  skips literal `None` arguments so they never take a token from a sibling.
+- `store_boxed` frees a passed token on every `None` branch of an optional
+  field.
+- Whole-field overwrites of boxed struct fields drop the old box into a token
+  instead of making the old box unique first.
+
+Two trade-offs remain:
+
+- An `|` pattern with counted bindings inside `Some(...)` still falls back to
+  the copying commit.
+- `Some(_)` on a boxed optional field unboxes its tested box on match and
+  releases the unbound parts, keeping the box as a reuse token.
