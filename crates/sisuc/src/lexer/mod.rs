@@ -1355,7 +1355,8 @@ fn continues_line(
     let dot = code.starts_with('.') && !code.starts_with("..") || code.starts_with("?.");
     let arrow = code.starts_with("->") && brackets.trailing_semicolons == 0 && {
         let s = brackets.statements.read(source, tokens, tokens.len());
-        s.header == Some(true) || s.annotation.is_some()
+        matches!(brackets.statements.attr, Attr::None | Attr::Args(_))
+            && (s.header == Some(true) || s.annotation.is_some())
     };
     (dot || arrow || continues_params(source, code, tokens, brackets)).then_some(gap)
 }

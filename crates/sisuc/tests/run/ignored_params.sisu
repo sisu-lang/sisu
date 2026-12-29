@@ -1,6 +1,8 @@
 // GIVEN named functions with `_`, `mut _`, and `move _` parameters and runtime strings
 // WHEN it runs under ASan and `-O2`
 // THEN it prints the kept arguments and releases each ignored counted value cleanly
+// o2-calls: main drop_strings 1
+// o2-calls: main drop_modes 1
 struct Holder: NoCopy {
     _label: string
 }
@@ -11,6 +13,7 @@ fn first(x: i64, _: i64) -> i64 {
 
 @noinline
 fn drop_strings(_: string, _: string) -> i64 {
+    print("drop") // drop
     7
 }
 

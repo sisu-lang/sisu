@@ -35,7 +35,7 @@ before milestone 9.
   Declared user and prelude functions work as values, and non-`fn` built-ins
   stay `E0105`. Optional function types need parentheses, as in `(() -> unit)?`.
   Indirect calls take `mut` and `move` arguments. Function values have no `==`
-  (`E0159`) and print as `<(T1, T2) -> R>`. A parameter can be named `_`. In a
+  (`E0047`) and print as `<(T1, T2) -> R>`. A parameter can be named `_`. In a
   call, the innermost binding hides a function (`E0052` names it)
 - statements, fields, variants and arms that end at a line break, or at a `;`
   before the next one on the same line; an unnecessary `;` warns (`W0007`)

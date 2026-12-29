@@ -1277,7 +1277,7 @@ fn inc(x: i64) -> i64 {
 
 fn main() {
     let opt = Some(Box(xs: [], cb: inc))
-    print(opt?.cb(1))
+    print(opt?.cb(1) ?? 0)
     if let b = opt {
         let mut b2 = b
         b2.xs.push(\"hi\")

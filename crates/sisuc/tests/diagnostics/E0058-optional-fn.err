@@ -1,0 +1,18 @@
+error[E0058]: `on_click` is a field of `Button`, not a method
+  --> E0058-optional-fn.sisu:15:7
+   |
+15 |     b.on_click()
+   |       ^^^^^^^^
+   |
+   = help: unwrap it first: `if let f = b.on_click { f() }`
+
+error[E0058]: `double_click` is a field of `Button`, not a method
+  --> E0058-optional-fn.sisu:16:7
+   |
+16 |     b.double_click()
+   |       ^^^^^^^^^^^^
+   |
+   = help: unwrap it first: `if let f = b.double_click { f() }`
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0058

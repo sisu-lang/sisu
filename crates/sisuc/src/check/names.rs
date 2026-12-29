@@ -833,7 +833,7 @@ impl Checker<'_> {
                     Some(HiddenFunction::User(span))
                 }
             }
-            Some(Declared::Poisoned(_)) => Some(HiddenFunction::Poisoned(None)),
+            Some(Declared::Poisoned(_)) => Some(HiddenFunction::Poisoned),
             None if PRELUDE.contains(&name.as_str()) => Some(HiddenFunction::Prelude),
             None => None,
         }

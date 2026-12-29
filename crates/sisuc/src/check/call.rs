@@ -59,10 +59,6 @@ enum Idiom {
 
 impl Checker<'_> {
     /// `callee(args)`, which `site` writes with its type arguments.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per callee resolution kind, including function values"
-    )]
     pub(super) fn call(&mut self, span: Span, site: Site<'_>, args: &[ast::Arg]) -> Checked {
         let callee = site.name;
         let at = names::Site::new(Position::Callee, false);
@@ -99,9 +95,6 @@ impl Checker<'_> {
                     if let TypeKind::Function(params, ret, modes) = resolved.kind() {
                         if let Some(b) = self.lookup(callee.name) {
                             b.read = true;
-                        }
-                        if !site.written.is_empty() {
-                            self.not_generic(callee.name, site.angles);
                         }
                         let callee_expr =
                             tir::Expr::new(tir::ExprKind::Local(local), resolved, callee.span);
@@ -1147,21 +1140,23 @@ impl Checker<'_> {
                 // method or a single unambiguous generic conformance answers directly.
                 let has_open_method =
                     matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
-                        && (self.own_method(ty, method.name).is_some() || {
-                            self.conforming_methods(ty, method.name);
-                            let open_count = self.candidates.len();
-                            if open_count == 1 && self.failed_block.is_none() {
-                                let closed = self.table.default_open(ty);
-                                if closed != ty && !closed.holds_infer() {
-                                    self.conforming_methods(closed, method.name);
-                                    self.candidates.len() == 1 && self.failed_block.is_none()
+                        && (self.own_method(ty, method.name).is_some()
+                            || self.function_field(ty, method.name).is_some()
+                            || {
+                                self.conforming_methods(ty, method.name);
+                                let open_count = self.candidates.len();
+                                if open_count == 1 && self.failed_block.is_none() {
+                                    let closed = self.table.default_open(ty);
+                                    if closed != ty && !closed.holds_infer() {
+                                        self.conforming_methods(closed, method.name);
+                                        self.candidates.len() == 1 && self.failed_block.is_none()
+                                    } else {
+                                        true
+                                    }
                                 } else {
-                                    true
+                                    false
                                 }
-                            } else {
-                                false
-                            }
-                        });
+                            });
                 if !has_open_method {
                     let closed = self.table.default_open(ty);
                     if closed.holds_infer() {
@@ -1180,7 +1175,8 @@ impl Checker<'_> {
                 }
             }
             let ty = type_of(&receiver);
-            let found = self.find_method(&receiver, site, (span, args.is_empty()));
+            let found =
+                self.find_method(&receiver, receiver_expr.span, site, (span, args.is_empty()));
             if let Some((orig, closed)) = defaulted {
                 if found.is_ok() {
                     let _ = self.unify_use(orig, closed, span);
@@ -1217,9 +1213,6 @@ impl Checker<'_> {
                     modes,
                 }) => {
                     self.record(owner.used(index), span);
-                    if !site.written.is_empty() {
-                        self.not_generic(method.name, site.angles);
-                    }
                     let base_ty = ty.expect("a function field lookup should have a receiver type");
                     let callee_name = format!("{}.{}", self.type_name(base_ty), method.name);
                     match receiver {

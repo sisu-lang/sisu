@@ -3,7 +3,8 @@
 //! - Function-value thunks (`<name>.value`, or `<name>.value.<k>` for prelude functions keyed by
 //!   `(func, span)`) take an opaque `env` pointer via `CallSig::raw_receiver`. Each thunk forwards
 //!   arguments to the wrapped function. It releases copyable plain parameters that the wrapped
-//!   function borrows, and never releases move-only plain parameters.
+//!   function borrows, and copies plain move-only parameters that the wrapped function owns. It
+//!   never releases move-only plain parameters.
 //! - Borrowing adapters (`<name>.borrow`) wrap written `Display.to_string` and `Eq.eq` methods
 //!   whose counted parameters are owned, so codegen helpers never emit `retain`.
 
@@ -104,31 +105,37 @@ fn make_value_thunk(
 
     let mut thunk_borrowed = vec![false; target.params];
     let mut args = Vec::with_capacity(target.params);
+    let mut stmts = Vec::new();
     let mut to_release = Vec::new();
     let mut mut_restore = Vec::new();
 
-    for (i, param) in locals.iter().enumerate() {
+    for i in 0..target.params {
         let local = LocalId(i);
+        let param_ty = locals[i].ty;
+        let param_counted = locals[i].counted;
+        let param_move_only = locals[i].move_only;
         let is_mut = target.muts.get(i).copied().unwrap_or(false);
         let is_move = target.move_params.get(i).copied().unwrap_or(false);
         let target_borrowed = target.borrowed.get(i).copied().unwrap_or(false);
         if is_mut {
             args.push(Operand::Move(local));
-            if param.ty != Type::UNIT {
+            if param_ty != Type::UNIT {
                 mut_restore.push((i, local));
             }
         } else if is_move {
             args.push(Operand::Move(local));
-        } else if param.move_only {
+        } else if param_move_only {
             // Plain move-only parameters are borrowed by the indirect caller and never released.
-            debug_assert!(
-                !param.counted || target_borrowed,
-                "a plain move-only parameter of `{}` should be borrowed",
-                target.name
-            );
-            thunk_borrowed[i] = param.counted;
-            args.push(Operand::Read(whole(local)));
-        } else if param.counted {
+            // Copy into a temporary when the callee owns the counted parameter.
+            if param_counted && !target_borrowed {
+                let copy_id = push_copy(&mut locals, &mut stmts, local, param_ty, true);
+                thunk_borrowed[i] = true;
+                args.push(Operand::Move(copy_id));
+            } else {
+                thunk_borrowed[i] = param_counted;
+                args.push(Operand::Read(whole(local)));
+            }
+        } else if param_counted {
             // Copyable plain parameters are passed owned by the indirect caller.
             if target_borrowed {
                 args.push(Operand::Read(whole(local)));
@@ -143,7 +150,6 @@ fn make_value_thunk(
 
     let ret_dest = push_ret_dest(program, &mut locals, target.ret);
 
-    let mut stmts = Vec::new();
     stmts.push(Statement::Assign {
         dest: ret_dest,
         value: Rvalue::Call {
@@ -222,19 +228,8 @@ fn maybe_borrow_adapter(
     for i in 0..target.params {
         let local = LocalId(i);
         if locals[i].counted && !target.borrowed[i] {
-            let copy_id = LocalId(locals.len());
-            locals.push(Local {
-                name: None,
-                ty: locals[i].ty,
-                counted: true,
-                move_only: false,
-                scope: BlockId(0),
-                token: false,
-            });
-            stmts.push(Statement::Assign {
-                dest: Some(copy_id),
-                value: Rvalue::Copy(whole(local)),
-            });
+            let ty = locals[i].ty;
+            let copy_id = push_copy(&mut locals, &mut stmts, local, ty, false);
             args.push(Operand::Move(copy_id));
         } else {
             args.push(Operand::Read(whole(local)));
@@ -275,6 +270,29 @@ fn maybe_borrow_adapter(
     let id = FuncId(functions.len());
     functions.push(adapter);
     Some(id)
+}
+
+fn push_copy(
+    locals: &mut Vec<Local>,
+    stmts: &mut Vec<Statement>,
+    local: LocalId,
+    ty: Type,
+    move_only: bool,
+) -> LocalId {
+    let copy_id = LocalId(locals.len());
+    locals.push(Local {
+        name: None,
+        ty,
+        counted: true,
+        move_only,
+        scope: BlockId(0),
+        token: false,
+    });
+    stmts.push(Statement::Assign {
+        dest: Some(copy_id),
+        value: Rvalue::Copy(whole(local)),
+    });
+    copy_id
 }
 
 fn param_locals(target: &Function) -> Vec<Local> {

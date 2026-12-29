@@ -9055,6 +9055,16 @@ impl Checker<'_> {
     ) -> Option<Poisoned> {
         let first = types.first()?;
         let n = name.name;
+        if let Some(binding) = self.lookup(n) {
+            let hides = binding.hides_name;
+            let ty = binding.ty;
+            if !hides
+                && ty.is_some_and(|t| matches!(self.resolved(t).kind(), TypeKind::Function(..)))
+            {
+                self.not_generic(n, angles);
+                return None;
+            }
+        }
         let params = match (
             self.names.function(n),
             self.names.enum_id(n),

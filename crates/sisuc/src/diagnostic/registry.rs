@@ -1188,6 +1188,8 @@ pub(crate) enum DiagnosticKind {
         owner: String,
         at: Span,
         parens: Option<Span>,
+        /// The receiver expression text when the field holds an optional function.
+        unwrap_receiver: Option<String>,
     },
     /// A call of `function` (`print`, `eprint` or `dbg`) at `at` with no argument or several.
     /// `join` is the span of the values, and the string that holds them all, when one string can.
@@ -3840,7 +3842,7 @@ pub(crate) enum MissingFix {
 pub(crate) enum HiddenFunction {
     User(Span),
     Prelude,
-    Poisoned(Option<Span>),
+    Poisoned,
 }
 
 /// How a `mut` argument at a parameter that is not `mut` names its callee.
@@ -6740,15 +6742,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     Some(HiddenFunction::Prelude) => d
                         .with_note(format!("a prelude function named `{name}` exists"))
                         .with_help("rename the local"),
-                    Some(HiddenFunction::Poisoned(span)) => {
-                        let d = match span {
-                            Some(span) => {
-                                d.with_secondary(span, "this function is hidden by the local")
-                            }
-                            None => d,
-                        };
-                        d.with_help("rename the local")
-                    }
+                    Some(HiddenFunction::Poisoned) => d.with_help("rename the local"),
                     None => d,
                 }
             }
@@ -6895,22 +6889,28 @@ impl From<DiagnosticKind> for Diagnostic {
                 owner,
                 at,
                 parens,
+                unwrap_receiver,
             } => {
                 let d = Diagnostic::coded(
                     code,
                     at,
                     format!("`{name}` is a field of `{owner}`, not a method"),
                 );
-                match parens {
-                    Some(parens) => d.with_fix(Fix {
+                if let Some(receiver) = unwrap_receiver {
+                    d.with_help(format!(
+                        "unwrap it first: `if let f = {receiver}.{name} {{ f() }}`"
+                    ))
+                } else if let Some(parens) = parens {
+                    d.with_fix(Fix {
                         message: "remove the `()`".to_owned(),
                         safe: true,
                         edits: vec![Edit {
                             span: parens,
                             replacement: String::new(),
                         }],
-                    }),
-                    None => d,
+                    })
+                } else {
+                    d
                 }
             }
             DiagnosticKind::PrintArgument { function, join, at } => {

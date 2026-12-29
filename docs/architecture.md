@@ -379,8 +379,9 @@ passes those arguments in place. A function that tests an owned parameter with
 `match` or `if let` is lowered again. After `params::rewrite`, `mir/adapt.rs` builds fixed-ABI wrappers.
 Function-value thunks (`<name>.value`, or `<name>.value.<k>` for prelude
 functions) take an opaque `env` pointer. Each thunk releases copyable plain
-parameters that the wrapped function borrows, and never releases move-only
-plain parameters. `mir/adapt.rs` also builds borrowing adapters (`<name>.borrow`)
+parameters that the wrapped function borrows. It copies plain move-only
+parameters that the wrapped function owns, and never releases move-only plain
+parameters. `mir/adapt.rs` also builds borrowing adapters (`<name>.borrow`)
 for written `Display.to_string` and `Eq.eq` methods whose counted parameters are
 owned. `Function::references` records both direct calls and `Rvalue::FuncRef`
 so split builds export referenced targets. The call graph's strongly connected components come from
