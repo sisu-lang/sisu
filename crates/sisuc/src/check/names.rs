@@ -771,9 +771,14 @@ impl Checker<'_> {
                         hidden = self.hidden_function(name);
                         match ty {
                             Some(ty) => {
-                                let shown = self.type_name(self.table.default_open(ty));
-                                let article = type_article(&shown);
-                                format!("{article} `{shown}`")
+                                let defaulted = self.table.default_open(ty);
+                                if defaulted.holds_infer() {
+                                    "a binding".to_string()
+                                } else {
+                                    let shown = self.type_name(defaulted);
+                                    let article = type_article(&shown);
+                                    format!("{article} `{shown}`")
+                                }
                             }
                             None => "a binding".to_string(),
                         }

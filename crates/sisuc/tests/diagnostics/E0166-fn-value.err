@@ -3,6 +3,11 @@ error[E0166]: argument 1 of `f` is `mut`, so it needs `mut`
    |
 11 |     f(xs)
    |       ^^ needs `mut`
+   |
+help: add `mut`
+   |
+11 |     f(mut xs)
+   |       +++
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0166

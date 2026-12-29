@@ -2435,7 +2435,7 @@ impl Checker<'_> {
             }
             .into();
             if is_param && let Some(Owner::Func(func)) = self.body.state.owner {
-                self.unused_mut_param.push((func, d));
+                self.unused_mut.params.push((func, d));
             } else {
                 self.diagnostics.warn(d);
             }
@@ -2466,15 +2466,16 @@ impl Checker<'_> {
                 mut_self.receiver.start(),
             ),
         );
-        self.unused_mut_self
+        self.unused_mut
+            .selves
             .push((func, name, mut_self.receiver, remove));
     }
 
     /// Emits W0002 for `mut` parameters of functions never used as values.
     pub(super) fn unused_mut_params(&mut self) -> Vec<Diagnostic> {
-        let kept = std::mem::take(&mut self.unused_mut_param);
+        let kept = std::mem::take(&mut self.unused_mut.params);
         kept.into_iter()
-            .filter_map(|(func, d)| (!self.used_as_value.contains(&func)).then_some(d))
+            .filter_map(|(func, d)| (!self.unused_mut.used_as_value.contains(&func)).then_some(d))
             .collect()
     }
 
@@ -2482,11 +2483,11 @@ impl Checker<'_> {
     /// and the unused pass has run. Its fix is unsafe when a call of the method needs the `mut`.
     /// It is also unsafe when a generic call did not rank a call of its name (`call_shape`).
     pub(super) fn unused_mut_selves(&mut self) -> Vec<Diagnostic> {
-        let kept = std::mem::take(&mut self.unused_mut_self);
+        let kept = std::mem::take(&mut self.unused_mut.selves);
         kept.into_iter()
             .map(|(func, name, at, remove)| {
-                let safe =
-                    !self.needs_mut_self.contains(&func) && !self.unranked_mut_self.contains(&name);
+                let safe = !self.unused_mut.needs_mut_self.contains(&func)
+                    && !self.unranked_mut_self.contains(&name);
                 let form = NeverReassignedForm::SelfParam { remove, safe };
                 let name = "self".to_string();
                 DiagnosticKind::NeverReassigned { name, at, form }.into()

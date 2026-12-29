@@ -709,7 +709,7 @@ impl Checker<'_> {
             return Err(Poisoned::untyped(reported));
         }
         self.record(super::unused_names::Used::Func(func), span);
-        self.used_as_value.insert(func);
+        self.unused_mut.used_as_value.insert(func);
         // Always run `mono` so prelude `FuncRef` and `CallValue` modes are finalized.
         self.instantiates = true;
         self.deprecated_use(span, super::attribute::DeprecatedDecl::Func(func));
@@ -721,6 +721,10 @@ impl Checker<'_> {
         let modes = sig.modes.clone();
         let declared = sig.type_params.clone();
         let bounds = sig.bounds.clone();
+        let owner_name = sig.name.clone();
+        let allow_add = !sig.span.in_prelude()
+            && sig.conformance.is_none()
+            && !self.named_for_requirement.contains(&func);
         let (types, param_types, ret_ty) = if declared.is_empty() {
             (tir::TypeArgs::NONE, params, ret)
         } else {
@@ -732,6 +736,16 @@ impl Checker<'_> {
             let ret_ty = ret.subst(&vars);
             let mut waits = Vec::new();
             for (i, param_bounds) in bounds.iter().enumerate() {
+                let help = self.plain_param_help(param_bounds, declared[i], &owner_name, allow_add);
+                let _ = self.check_or_defer_copy(
+                    span,
+                    vars[i],
+                    param_bounds,
+                    declared[i],
+                    owner_name.clone(),
+                    help,
+                    None,
+                );
                 for &b in &param_bounds.list {
                     let applied = self.apply_bound(b, &vars);
                     waits.push(super::generic::OpenWait {

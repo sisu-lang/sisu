@@ -996,17 +996,8 @@ struct Checker<'src> {
     uses: Vec<Use>,
     /// Each binding of a function or a method that nothing reads, in check order.
     pending: Vec<Pending>,
-    /// Each `mut self` that W0002 warns about: its method and the method's name, the span of
-    /// `self`, and what the fix removes. The calls of the method are in other bodies, so
-    /// `unused_mut_selves` reports it when every body is checked.
-    unused_mut_self: Vec<(tir::FuncId, Symbol, Span, Span)>,
-    /// The `mut self` methods that a call needs as they are: the call has a diagnostic that
-    /// exists only because the method takes `mut self`. The W0002 fix of one is unsafe.
-    needs_mut_self: FxHashSet<tir::FuncId>,
-    /// Functions referenced as values anywhere in the program; W0002 skips their `mut` params.
-    used_as_value: FxHashSet<tir::FuncId>,
-    /// Deferred W0002 warnings for `mut` parameters until every body has checked.
-    unused_mut_param: Vec<(tir::FuncId, Diagnostic)>,
+    /// Deferred W0002 warnings and function-value usage tracked across bodies.
+    unused_mut: UnusedMut,
     /// The `mut self` names of the calls that `call_shape` did not rank: the context of such a
     /// call gives it no type, which can be E0050. The W0002 fix of a method of the name is unsafe.
     unranked_mut_self: FxHashSet<Symbol>,
@@ -1024,6 +1015,19 @@ struct Checker<'src> {
     /// By the span of an expression, how the program wrote it when the typed tree does not say
     /// so (`Lowered`): the cycle check reads it for its labels.
     spellings: FxHashMap<Span, Lowered>,
+}
+
+/// Deferred W0002 state collected while checking bodies and emitted after all bodies finish.
+#[derive(Default)]
+struct UnusedMut {
+    /// Each `mut self` that W0002 warns about: method, name, span of `self`, and fix span.
+    selves: Vec<(tir::FuncId, Symbol, Span, Span)>,
+    /// Methods whose W0002 fix would hide a call error or W0014.
+    needs_mut_self: FxHashSet<tir::FuncId>,
+    /// Functions referenced as values anywhere in the program; W0002 skips their `mut` params.
+    used_as_value: FxHashSet<tir::FuncId>,
+    /// Deferred W0002 warnings for `mut` parameters until every body has checked.
+    params: Vec<(tir::FuncId, Diagnostic)>,
 }
 
 /// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
@@ -1914,10 +1918,7 @@ impl<'src> Checker<'src> {
             extend_head: None,
             uses: Vec::new(),
             pending: Vec::new(),
-            unused_mut_self: Vec::new(),
-            needs_mut_self: FxHashSet::default(),
-            used_as_value: FxHashSet::default(),
-            unused_mut_param: Vec::new(),
+            unused_mut: UnusedMut::default(),
             unranked_mut_self: FxHashSet::default(),
             instantiates: false,
             dbg_shown: Vec::new(),

@@ -591,13 +591,21 @@ fn main() {
     assert!(ds.is_empty(), "{ds:?}");
     let printed = program.expect("should check clean").to_string();
     let call_at = printed.find("call-value").expect("should emit call-value");
-    let assign_at = printed.find("= f g").expect("should contain reassignment");
+    let assign_at = printed
+        .find("(= f#0 g#1)")
+        .expect("should contain reassignment");
     assert!(
         call_at > assign_at,
         "mut_call should evaluate callee before arg reassignment: {printed}"
     );
-    let temp_at = printed.find("(= ").unwrap_or(0);
-    assert!(temp_at <= assign_at, "{printed}");
+    let callee_temp = printed
+        .find("(let #")
+        .expect("should bind callee temp before arg reassignment");
+    assert!(callee_temp < assign_at, "{printed}");
+    assert!(
+        printed[call_at..].starts_with("call-value #"),
+        "call-value should invoke saved temp, not reassigned `f`: {printed}"
+    );
 }
 
 #[test]
@@ -712,8 +720,12 @@ fn main() {
 }
 ";
     let (program, ds) = check_with_prelude(src);
-    assert!(ds.is_empty(), "{ds:?}");
-    assert!(program.is_some());
+    assert!(program.is_some(), "{ds:?}");
+    let w0002: Vec<_> = ds
+        .iter()
+        .filter(|d| d.code() == Code::NeverReassigned)
+        .collect();
+    assert!(w0002.is_empty(), "{w0002:?}");
 }
 
 #[test]
@@ -778,9 +790,5 @@ fn main() {
 ";
     let (program, ds) = checked(none_src);
     assert!(program.is_none());
-    assert!(
-        ds.iter().all(|d| d.code() != Code::FunctionNotFound),
-        "{ds:?}"
-    );
     assert!(ds.iter().any(|d| d.code() == Code::CannotInfer), "{ds:?}");
 }

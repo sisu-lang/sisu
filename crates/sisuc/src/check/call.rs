@@ -59,6 +59,10 @@ enum Idiom {
 
 impl Checker<'_> {
     /// `callee(args)`, which `site` writes with its type arguments.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per callee resolution kind, including function values"
+    )]
     pub(super) fn call(&mut self, span: Span, site: Site<'_>, args: &[ast::Arg]) -> Checked {
         let callee = site.name;
         let at = names::Site::new(Position::Callee, false);
@@ -104,13 +108,20 @@ impl Checker<'_> {
                         let name = callee.name.to_string();
                         return self.call_value(
                             span,
-                            callee.span,
                             callee_expr,
                             &name,
                             (params, ret, modes),
                             site,
                             args,
                         );
+                    }
+                    if self.table.is_open_var(resolved)
+                        && self.table.default_open(resolved).holds_infer()
+                    {
+                        let reported = self.report_open_use(callee.span, resolved);
+                        self.labels(args);
+                        self.stray(args);
+                        return Err(Poisoned::untyped(reported));
                     }
                 }
                 self.unknown_call(site, args, answer)
@@ -1223,7 +1234,6 @@ impl Checker<'_> {
                             );
                             self.call_value(
                                 span,
-                                method.span,
                                 callee_expr,
                                 &callee_name,
                                 (params, ret, modes),
@@ -1398,7 +1408,7 @@ impl Checker<'_> {
         if let Some(func) = func
             && self.diagnostics.errors() != errors
         {
-            self.needs_mut_self.insert(func);
+            self.unused_mut.needs_mut_self.insert(func);
         }
         let read = match receiver {
             Ok(read) if reported.is_none() => read,
@@ -1669,14 +1679,9 @@ impl Checker<'_> {
     /// A call of `func`, which `site` writes. `receiver` is a method's `self`; `args` match the
     /// other parameters.
     /// Calls a function value `callee` of type `(params) -> ret` with `modes`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "mirrors `invoke` for indirect calls without adding fields to Checker"
-    )]
     fn call_value(
         &mut self,
         span: Span,
-        callee_span: Span,
         callee: tir::Expr,
         callee_name: &str,
         (params, ret, modes): (TypeArgs, Type, crate::types::ModeList),
@@ -1686,9 +1691,9 @@ impl Checker<'_> {
         self.instantiates = true;
         let labeled = self.labels(args);
         let param_list = params.get();
-        let mode_list: Vec<ast::ParamMode> = modes.get().to_vec();
-        Checker::stamp_mut_params(args, &mode_list, &mut self.body.memos.mut_values);
-        let (muts, _) = site_of(&mode_list, &[], args);
+        let mode_list = modes.get();
+        Checker::stamp_mut_params(args, mode_list, &mut self.body.memos.mut_values);
+        let (muts, _) = site_of(mode_list, &[], args);
         let mut_site = MutSite {
             callee: callee_name,
             muts: &muts,
@@ -1721,7 +1726,13 @@ impl Checker<'_> {
             })
             .collect();
         let result = (site.expected.ty(), Some(ret));
-        self.marks(args, &mut parts, &mut_site, (&params_opt, None), result);
+        self.marks(
+            args,
+            &mut parts,
+            &mut_site,
+            (&params_opt, Some(TypeArgs::NONE)),
+            result,
+        );
         let parts = self.mut_overlaps(parts);
         let failed = labeled.is_some() || checked.iter().any(mismatched);
         let parted = (labeled.is_some() && args.iter().any(|a| a.mut_keyword.is_some()))
@@ -1734,16 +1745,19 @@ impl Checker<'_> {
                 ast::ParamMode::Move => tir::DynArgMode::Owned,
             })
             .collect();
-        let _ = callee_span;
         match checked.into_iter().collect::<Result<Vec<_>, Poisoned>>() {
             Ok(args) if !failed && parts.is_empty() => {
-                Ok(
-                    self.spilled(span, ret, args, |args| tir::ExprKind::CallValue {
+                let mut operands = Vec::with_capacity(args.len() + 1);
+                operands.push(callee);
+                operands.extend(args);
+                Ok(self.spilled(span, ret, operands, |mut operands| {
+                    let callee = operands.remove(0);
+                    tir::ExprKind::CallValue {
                         callee: Box::new(callee),
-                        args,
+                        args: operands,
                         modes: dyn_modes,
-                    }),
-                )
+                    }
+                }))
             }
             Ok(args) if !failed => {
                 let call = tir::Expr::new(

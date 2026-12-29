@@ -3137,7 +3137,7 @@ impl<'a> Parser<'a> {
                         (TokenKind::SelfKw, Receiver::Free, _) => {
                             self.bump();
                         }
-                        (TokenKind::Ident(_), _, _) => {
+                        (TokenKind::Ident(_) | TokenKind::Underscore, _, _) => {
                             self.bump();
                             mode = kw_mode;
                         }

@@ -2,7 +2,7 @@
 // WHEN it runs under ASan and `-O2`
 // THEN it prints the kept arguments and releases each ignored counted value cleanly
 struct Holder: NoCopy {
-    label: string
+    _label: string
 }
 
 fn first(x: i64, _: i64) -> i64 {
@@ -24,7 +24,7 @@ fn main() {
     let a = seed + " world"
     let b = seed + " value"
     let mut n = 1
-    let h = Holder(label: seed + " file")
+    let h = Holder(_label: seed + " file")
     print(first(10, 20)) // 10
     print(drop_strings(a, b)) // 7
     print(drop_modes(mut n, move h)) // 9
