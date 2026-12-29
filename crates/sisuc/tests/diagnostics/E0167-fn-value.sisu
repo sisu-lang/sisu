@@ -1,0 +1,12 @@
+// GIVEN a function value `f` with a plain `i64` parameter
+// WHEN `f(mut n)` passes a `mut` marker
+// THEN it reports E0167 in positional form at `mut` with no declaration span
+fn read(x: i64) -> i64 {
+    x
+}
+
+fn main() {
+    let mut n = 1
+    let f: (i64) -> i64 = read
+    print(f(mut n))
+}

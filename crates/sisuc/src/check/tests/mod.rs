@@ -26,6 +26,7 @@ mod failed_branches;
 mod failed_calls;
 mod floats;
 mod for_loops;
+mod function_values;
 mod generics;
 mod integer_literals;
 pub(crate) mod interfaces;

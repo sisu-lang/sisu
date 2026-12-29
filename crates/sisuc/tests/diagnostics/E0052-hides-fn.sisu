@@ -1,0 +1,18 @@
+// GIVEN a local binding hiding a user function and another hiding a prelude function
+// WHEN each local is called
+// THEN each reports E0052 with the binding type and rename help
+fn f(x: i64) -> i64 {
+    x
+}
+
+fn p() {}
+fn p() {}
+
+fn main() {
+    let f = 3
+    let _ = f(1)
+    let print = 2
+    print(1)
+    let p = 1
+    p()
+}

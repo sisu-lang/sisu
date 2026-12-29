@@ -1,0 +1,17 @@
+// GIVEN a named function with `_` parameters including a counted `string`
+// WHEN it runs under ASan
+// THEN it prints the kept argument and releases each ignored `string` cleanly
+fn first(x: i64, _: i64) -> i64 {
+    x
+}
+
+fn drop_strings(_: string, _: string) -> i64 {
+    7
+}
+
+fn main() {
+    let a = "hello" + " world"
+    let b = "second" + " value"
+    print(first(10, 20))
+    print(drop_strings(a, b))
+}
