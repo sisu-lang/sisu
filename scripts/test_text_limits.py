@@ -598,6 +598,76 @@ class MainTests(unittest.TestCase):
             (1, f"{body}:3: a sentence has 26 words; the limit is 25: split it\n"),
         )
 
+    def _setup_origin_main_and_branch(self) -> tuple[str, str]:
+        main_sha = subprocess.run(
+            ["git", "rev-parse", "--short=7", "main"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("checkout", "-qb", "feat")
+        self.write("b.txt", "branch\n")
+        self.commit()
+        branch_sha = subprocess.run(
+            ["git", "rev-parse", "--short=7", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        return main_sha, branch_sha
+
+    def test_pr_body_should_reject_origin_main_with_sha_and_base_ancestor(self) -> None:
+        """GIVEN a body pinning origin/main or BASE= to main WHEN checked THEN it fails."""
+        main_sha, _ = self._setup_origin_main_and_branch()
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        body = outside / "body.md"
+        for label, line, needle in (
+            ("backticks and parens", f"Base is `origin/main` (`{main_sha}`).\n", main_sha),
+            ("at sign", f"Base is origin/main @ {main_sha}.\n", main_sha),
+            ("base ancestor", f"Run `make coverage BASE={main_sha}`.\n", f"BASE={main_sha}"),
+            ("sentence limit", f"{LONG}\n", "the limit is 25"),
+        ):
+            with self.subTest(case=label):
+                text = f"## Summary\n\n{line}"
+                body.write_text(text, encoding="utf-8")
+                direct = text_limits.pr_body_findings(
+                    str(body), text.splitlines(keepends=True), Path.cwd()
+                )
+                self.assertEqual(len(direct), 1, direct)
+                self.assertIn(f"{body}:3:", direct[0])
+                self.assertIn(needle, direct[0])
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    status = text_limits.main(["--pr-body", "--repo", ".", str(body)])
+                self.assertEqual(status, 1)
+                self.assertEqual(out.getvalue(), direct[0] + "\n")
+
+    def test_pr_body_should_accept_clean_origin_main_and_branch_sha(self) -> None:
+        """GIVEN a body using symbolic origin/main or branch SHAs WHEN checked THEN it passes."""
+        _, branch_sha = self._setup_origin_main_and_branch()
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        body = outside / "body.md"
+        text = (
+            "## Summary\n\n"
+            "Compare with origin/main.\n"
+            f"Target is origin/main..{branch_sha}.\n"
+            f"Run `make coverage BASE=origin/main` and inspect {branch_sha}.\n"
+            "Run `make coverage BASE=deadbeef`.\n"
+            "The branch against origin/main defaced nothing.\n"
+        )
+        body.write_text(text, encoding="utf-8")
+        self.assertEqual(
+            text_limits.pr_body_findings(str(body), text.splitlines(keepends=True), Path.cwd()),
+            [],
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = text_limits.main(["--pr-body", "--repo", ".", str(body)])
+        self.assertEqual((status, out.getvalue()), (0, ""))
+
     def test_a_merge_should_pass(self) -> None:
         self.git("checkout", "-qb", "other")
         self.write("b.txt", "x\n")

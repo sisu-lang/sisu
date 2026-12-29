@@ -12,8 +12,10 @@ does not read diagnostic text in Rust strings or a comment after code. A review 
 Usage: python3 text_limits.py --diff REF FILE...
 
 --diff checks each untracked FILE in full, and only changed lines of tracked files.
---whole checks each line of each FILE, such as a pull request body that is not in Git:
+--whole checks each line of each FILE, such as a file that is not in Git:
 python3 text_limits.py --whole FILE...
+--pr-body checks each line of a pull request body and rejects pinned origin/main SHAs:
+python3 text_limits.py --pr-body [--repo DIR] FILE...
 """
 
 import argparse
@@ -52,6 +54,13 @@ BANNED_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bleverag(?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
     (re.compile(r"\butili[sz](?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
 )
+# `origin/main` immediately paired with a commit SHA, excluding `..` / `...` ranges.
+ORIGIN_MAIN_SHA = re.compile(
+    r"\borigin/main`?(?:\s*(?:@\s*|\(\s*|`\s*|:\s*)|\s+)`?([0-9a-fA-F]{7,40})\b"
+)
+# `BASE=<sha>` in PR body prose or commands.
+BASE_SHA = re.compile(r"\bBASE=([0-9a-fA-F]{7,40})\b")
+REVIEW_EDGE_CASES = ".agents/skills/review-sisu/edge-cases.md"
 
 
 def outside_fences(numbered: list[tuple[int, str]]) -> list[tuple[int, str]]:
@@ -591,6 +600,44 @@ def findings(path: str, lines: list[str], changed: set[int]) -> list[str]:
     return out
 
 
+def _is_commit(repo: Path, token: str) -> bool:
+    """Tell whether TOKEN resolves to a commit in REPO."""
+    return (
+        subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{token}^{{commit}}"],
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def pr_body_findings(path: str, lines: list[str], repo: Path) -> list[str]:
+    """Return text-limit and ref-pinning findings for a pull request body file."""
+    out = findings(path, lines, set(range(1, len(lines) + 1)))
+    for lineno, line in enumerate(lines, 1):
+        for match in ORIGIN_MAIN_SHA.finditer(line):
+            sha = match.group(1)
+            if any(ch.isdigit() for ch in sha) or _is_commit(repo, sha):
+                out.append(
+                    f"{path}:{lineno}: do not pair origin/main with commit SHA "
+                    f"{sha}; see {REVIEW_EDGE_CASES}"
+                )
+        for match in BASE_SHA.finditer(line):
+            sha = match.group(1)
+            result = subprocess.run(
+                ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, "origin/main"],
+                capture_output=True,
+                check=False,
+            )
+            if result.returncode == 0:
+                out.append(
+                    f"{path}:{lineno}: BASE={sha} is an ancestor of origin/main; "
+                    f"use BASE=origin/main (see {REVIEW_EDGE_CASES})"
+                )
+    return out
+
+
 def repo_root() -> str:
     """Return the top-level directory of the current Git worktree."""
     return subprocess.run(
@@ -675,12 +722,14 @@ def main(argv: list[str]) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--diff", metavar="REF")
     mode.add_argument("--whole", action="store_true")
+    mode.add_argument("--pr-body", action="store_true")
+    parser.add_argument("--repo", type=Path, default=Path())
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
     changed: dict[str, set[int]] = {}
     top = ""
     tracked: set[str] | None = None
-    if not args.whole:
+    if args.diff is not None:
         # The diff of a merge holds what the other branch changed.
         merging = subprocess.run(
             ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], capture_output=True, check=False
@@ -693,7 +742,7 @@ def main(argv: list[str]) -> int:
     for path in args.paths:
         key = path_key(path)
         ours = changed.get(key)
-        if not args.whole and not ours:
+        if args.diff is not None and not ours:
             if tracked is None:
                 tracked = tracked_files(top)
             if key in tracked:
@@ -701,7 +750,12 @@ def main(argv: list[str]) -> int:
         # A fixture such as `E0072.sisu` holds bytes that are not UTF-8 on purpose.
         with Path(path).open(encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
-        for line in findings(path, lines, ours or set(range(1, len(lines) + 1))):
+        items = (
+            pr_body_findings(path, lines, args.repo)
+            if args.pr_body
+            else findings(path, lines, ours or set(range(1, len(lines) + 1)))
+        )
+        for line in items:
             print(line)
             bad = 1
     return bad

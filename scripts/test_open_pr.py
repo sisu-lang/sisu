@@ -121,6 +121,31 @@ class OpenPr(unittest.TestCase):
         self.assertIn("open_pr: FAIL: correct the pull request body", result.stdout)
         self.assertFalse(self.log.exists())
 
+    def test_a_body_pinning_origin_main_sha_should_fail_before_calling_gh(self) -> None:
+        git = ["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True, env=ENV)
+        main_sha = subprocess.run(
+            [*git, "rev-parse", "--short=7", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        subprocess.run(
+            [*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True, env=ENV
+        )
+        for line in (
+            f"Base is `origin/main` (`{main_sha}`).\n",
+            f"Run `make coverage BASE={main_sha}`.\n",
+        ):
+            with self.subTest(line=line):
+                self.body.write_text(line, encoding="utf-8")
+                result = self.open_pr()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(".agents/skills/review-sisu/edge-cases.md", result.stdout)
+                self.assertIn("open_pr: FAIL: correct the pull request body", result.stdout)
+                self.assertFalse(self.log.exists())
+
     def test_a_non_md_body_file_should_report_its_real_path(self) -> None:
         txt = self.dir / "body.txt"
         txt.write_text(" ".join(["word"] * 26) + ".\n", encoding="utf-8")

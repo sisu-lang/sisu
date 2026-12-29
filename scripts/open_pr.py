@@ -51,7 +51,7 @@ def main(argv: list[str]) -> int:
     body_lines = body.splitlines(keepends=True)
     raw_path = str(args.body_file)
     check_path = raw_path if args.body_file.suffix == ".md" else f"{raw_path}.md"
-    problems = text_limits.findings(check_path, body_lines, set(range(1, len(body_lines) + 1)))
+    problems = text_limits.pr_body_findings(check_path, body_lines, Path(args.root))
     if problems:
         for line in problems:
             print(line.replace(f"{check_path}:", f"{raw_path}:", 1))
