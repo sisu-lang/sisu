@@ -1,21 +1,15 @@
-error[E0105]: `answer` is a function, not a value
-  --> E0166-function.sisu:14:10
-   |
-14 |     bump(answer)
-   |          ^^^^^^
-   |
-   = help: call it: `answer()`
-
 error[E0166]: the parameter `x` of `bump` is `mut`, so its argument needs `mut`
-  --> E0166-function.sisu:14:10
+  --> E0166-function.sisu:13:10
    |
-14 |     bump(answer)
+13 |     bump(answer)
    |          ^^^^^^ needs `mut`
    |
-  ::: E0166-function.sisu:5:13
+  ::: E0166-function.sisu:4:13
    |
- 5 | fn bump(mut x: i64) {
+ 4 | fn bump(mut x: i64) {
    |             - declared `mut` here
+   |
+   = help: to change only a local copy, remove `mut` here and write `let mut x = x` in the body
 
-sisu: 2 errors
-sisu: for more on a code, run `sisu explain <code>`: E0105, E0166
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0166

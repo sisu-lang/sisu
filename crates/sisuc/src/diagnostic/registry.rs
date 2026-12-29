@@ -546,11 +546,13 @@ pub(crate) enum DiagnosticKind {
     },
     /// `any` at `at`, written in a way that it does not take.
     AnyForm { at: Span, form: AnyFormKind },
-    /// The argument at `at` of a call, whose parameter `name` is `mut`, and that has no `mut`.
-    /// `declared` is where the parameter is declared.
+    /// The argument at `at` of a call, whose parameter `name` (or 1-based `position` for an
+    /// indirect call) is `mut`, and that has no `mut`. `declared` is where the parameter is
+    /// declared.
     MutMarkerMissing {
         at: Span,
-        name: String,
+        name: Option<String>,
+        position: usize,
         callee: String,
         declared: Option<Span>,
         fix: MissingFix,
@@ -1040,11 +1042,13 @@ pub(crate) enum DiagnosticKind {
     /// A comparison at `at` of a value that is not optional with `None`. `value` is that value's
     /// path as written, when it has one.
     NeverNone { value: Option<String>, at: Span },
-    /// A comparison at `at` of a `left` with a `right`.
+    /// A comparison at `at` of a `left` with a `right`. `functions` is true when both are
+    /// function values (or an optional function value compared with `Some`).
     CannotCompare {
         left: String,
         right: String,
         at: Span,
+        functions: bool,
     },
     /// The left side of a `??`, at `at`, which is not optional. `default` is the `??` and its
     /// default, for the fix that deletes them. It is none when the default has a report.
@@ -1113,11 +1117,12 @@ pub(crate) enum DiagnosticKind {
         suggestion: Option<Suggestion>,
     },
     /// A call at `at` of `name`, which is `what` and no function: a binding, a constant, a type
-    /// parameter or an associated type.
+    /// parameter or an associated type. `hidden` notes when a local hides a function of that name.
     NotAFunction {
         name: String,
-        what: &'static str,
+        what: String,
         at: Span,
+        hidden: Option<HiddenFunction>,
     },
     /// A call at `at` of `name`, which takes `want` arguments (or `want..=want_max` when
     /// `want_max` is `Some`), with `found`.
@@ -3830,6 +3835,14 @@ pub(crate) enum MissingFix {
     Copy,
 }
 
+/// The function hidden by a local binding called as a function (E0052).
+#[derive(Clone, Copy)]
+pub(crate) enum HiddenFunction {
+    User(Span),
+    Prelude,
+    Poisoned(Option<Span>),
+}
+
 /// How a `mut` argument at a parameter that is not `mut` names its callee.
 pub(crate) enum NotMutForm {
     /// A callee that the program writes, by the parameter `name` of `callee`.
@@ -4848,13 +4861,19 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::MutMarkerMissing {
                 at,
                 name,
+                position,
                 callee,
                 declared,
                 fix,
             } => {
-                let message = format!(
-                    "the parameter `{name}` of `{callee}` is `mut`, so its argument needs `mut`"
-                );
+                let message = match &name {
+                    Some(name) => format!(
+                        "the parameter `{name}` of `{callee}` is `mut`, so its argument needs `mut`"
+                    ),
+                    None => {
+                        format!("argument {position} of `{callee}` is `mut`, so it needs `mut`")
+                    }
+                };
                 let d = Diagnostic::coded(code, at, message).with_label("needs `mut`");
                 let d = match declared {
                     Some(declared) => d.with_secondary(declared, "declared `mut` here"),
@@ -4865,10 +4884,13 @@ impl From<DiagnosticKind> for Diagnostic {
                     MissingFix::Let { name, arg } => d.with_help(format!(
                         "declare `{name}` with `let mut`, and pass `mut {arg}`"
                     )),
-                    MissingFix::Copy if declared.is_some() => d.with_help(format!(
-                        "to change only a local copy, remove `mut` here and write \
-                         `let mut {name} = {name}` in the body"
-                    )),
+                    MissingFix::Copy if declared.is_some() => match name {
+                        Some(name) => d.with_help(format!(
+                            "to change only a local copy, remove `mut` here and write \
+                             `let mut {name} = {name}` in the body"
+                        )),
+                        None => d,
+                    },
                     MissingFix::NoFix | MissingFix::Copy => d,
                 }
             }
@@ -6532,8 +6554,18 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 format!("{} is not optional, so it is never `None`", named(value)),
             ),
-            DiagnosticKind::CannotCompare { left, right, at } => {
-                Diagnostic::coded(code, at, format!("cannot compare `{left}` with `{right}`"))
+            DiagnosticKind::CannotCompare {
+                left,
+                right,
+                at,
+                functions,
+            } => {
+                if functions {
+                    Diagnostic::coded(code, at, "functions cannot be compared")
+                        .with_help("function values have no equality")
+                } else {
+                    Diagnostic::coded(code, at, format!("cannot compare `{left}` with `{right}`"))
+                }
             }
             DiagnosticKind::CoalesceNotOptional { at, default } => {
                 let d = Diagnostic::coded(code, at, "the left side of `??` is not optional");
@@ -6694,8 +6726,31 @@ impl From<DiagnosticKind> for Diagnostic {
                     _ => d,
                 }
             }
-            DiagnosticKind::NotAFunction { name, what, at } => {
-                Diagnostic::coded(code, at, format!("`{name}` is {what}, not a function"))
+            DiagnosticKind::NotAFunction {
+                name,
+                what,
+                at,
+                hidden,
+            } => {
+                let d = Diagnostic::coded(code, at, format!("`{name}` is {what}, not a function"));
+                match hidden {
+                    Some(HiddenFunction::User(span)) => d
+                        .with_secondary(span, "this function is hidden by the local")
+                        .with_help("rename the local"),
+                    Some(HiddenFunction::Prelude) => d
+                        .with_note(format!("a prelude function named `{name}` exists"))
+                        .with_help("rename the local"),
+                    Some(HiddenFunction::Poisoned(span)) => {
+                        let d = match span {
+                            Some(span) => {
+                                d.with_secondary(span, "this function is hidden by the local")
+                            }
+                            None => d,
+                        };
+                        d.with_help("rename the local")
+                    }
+                    None => d,
+                }
             }
             DiagnosticKind::ArgumentCount {
                 name,

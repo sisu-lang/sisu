@@ -3193,7 +3193,9 @@ impl Checker<'_> {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
             | ExprKind::Call { .. }
+            | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
             | ExprKind::Variant { .. }
             | ExprKind::Struct { .. }
@@ -3558,7 +3560,9 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::None
         | ExprKind::Unit
         | ExprKind::Local(_)
+        | ExprKind::FuncRef { .. }
         | ExprKind::Call { .. }
+        | ExprKind::CallValue { .. }
         | ExprKind::InterfaceCall { .. }
         | ExprKind::Variant { .. }
         | ExprKind::Struct { .. }

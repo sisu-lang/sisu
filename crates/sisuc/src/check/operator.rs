@@ -18,6 +18,17 @@ use crate::number::{IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
+/// Whether `ty` is a function type or an optional wrapping one.
+fn is_fn_like(ty: Type) -> bool {
+    if matches!(ty.kind(), TypeKind::Function(..)) {
+        true
+    } else if let TypeKind::Optional(inner) = ty.kind() {
+        matches!(inner.kind(), TypeKind::Function(..))
+    } else {
+        false
+    }
+}
+
 impl Checker<'_> {
     /// Whether `ty` is a top-level associated type that holds an open local variable.
     fn is_open_local_assoc(&self, ty: Type) -> bool {
@@ -1389,6 +1400,8 @@ impl Checker<'_> {
             left: self.type_name(left),
             right: self.type_name(right),
             at: operands[k].span.to(operands[j].span),
+            functions: matches!(left.kind(), TypeKind::Function(..))
+                && matches!(right.kind(), TypeKind::Function(..)),
         };
         let reported = self.diagnostics.error(kind);
         checked[k] = Err(Poisoned::untyped(reported));
@@ -1845,6 +1858,7 @@ impl Checker<'_> {
                         left: c.open_name(a),
                         right: c.open_name(b),
                         at: span,
+                        functions: is_fn_like(a) && is_fn_like(b),
                     };
                     return Some(c.diagnostics.error(kind));
                 }
@@ -1884,6 +1898,21 @@ impl Checker<'_> {
                 .map_or(lhs, |i| sides[i]);
             let reported = self.report_open_use(side.span, ty);
             return Err(Poisoned::untyped(reported));
+        }
+        // Function values have no equality, except `f == None` / `f != None` via the niche.
+        let inner_ty = if let TypeKind::Optional(inner) = ty.kind() {
+            inner
+        } else {
+            ty
+        };
+        if none.is_none() && matches!(inner_ty.kind(), TypeKind::Function(..)) {
+            let kind = DiagnosticKind::CannotCompare {
+                left: self.open_name(ty),
+                right: self.open_name(ty),
+                at: span,
+                functions: true,
+            };
+            return Err(Poisoned::untyped(self.diagnostics.error(kind)));
         }
         // `x == None` tests an optional, which any `T?` is, and needs no `Eq`. Else a type with
         // no `Eq` has no `==`.
@@ -2007,6 +2036,7 @@ impl Checker<'_> {
                         left: self.open_name(self.table.default_open(lt)),
                         right: self.open_name(self.table.default_open(rt)),
                         at: span,
+                        functions: is_fn_like(lt) && is_fn_like(rt),
                     };
                     return Err(Poisoned::untyped(self.diagnostics.error(kind)));
                 }
@@ -2740,7 +2770,9 @@ impl Checker<'_> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
+            | tir::ExprKind::FuncRef { .. }
             | tir::ExprKind::Call { .. }
+            | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::Variant { .. }
             | tir::ExprKind::Struct { .. }

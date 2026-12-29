@@ -81,7 +81,12 @@ impl Walk {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
             | ExprKind::ReadLine => Flow::PASS,
+            ExprKind::CallValue { callee, args, .. } => {
+                let flow = self.walk(callee, open, calls);
+                flow.then(self.all(args, open && !flow.recurses, calls))
+            }
             ExprKind::Call { func, args, .. } if *func == self.id => {
                 let flow = self.all(args, open, calls);
                 if open && !flow.recurses {
@@ -250,16 +255,22 @@ impl Walk {
                     flow = flow.then(self.place(&safe.place, open, calls));
                     flow = flow.then(self.block(&safe.lets, open && !flow.recurses, calls));
                 }
-                let call_args = if let ExprKind::Call { func, args, .. } = &call.kind {
-                    Some((Some(*func), args.as_slice()))
-                } else if let ExprKind::InterfaceCall { args, .. }
-                | ExprKind::DynCall { args, .. } = &call.kind
-                {
-                    Some((None, args.as_slice()))
-                } else {
-                    None
-                };
-                if let Some((func, args)) = call_args {
+                let (func, callee, call_args) =
+                    if let ExprKind::Call { func, args, .. } = &call.kind {
+                        (Some(*func), None, Some(args.as_slice()))
+                    } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
+                        (None, Some(callee.as_ref()), Some(args.as_slice()))
+                    } else if let ExprKind::InterfaceCall { args, .. }
+                    | ExprKind::DynCall { args, .. } = &call.kind
+                    {
+                        (None, None, Some(args.as_slice()))
+                    } else {
+                        (None, None, None)
+                    };
+                if let Some(args) = call_args {
+                    if let Some(callee) = callee {
+                        flow = flow.then(self.walk(callee, open && !flow.recurses, calls));
+                    }
                     let mut rest = muts.iter().peekable();
                     for arg in args {
                         if let Some(m) = rest

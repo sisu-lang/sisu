@@ -5204,7 +5204,9 @@ impl Checker<'_> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
+            | tir::ExprKind::FuncRef { .. }
             | tir::ExprKind::Call { .. }
+            | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::Variant { .. }
             | tir::ExprKind::Struct { .. }
@@ -6332,7 +6334,9 @@ impl Checker<'_> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
+            | tir::ExprKind::FuncRef { .. }
             | tir::ExprKind::Call { .. }
+            | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::Variant { .. }
             | tir::ExprKind::Struct { .. }

@@ -958,6 +958,18 @@ pub(crate) enum ExprKind {
     /// A value of an object type, or of an `any` of another interface, where the `any` type of
     /// the node is expected.
     ToAny(Box<Expr>),
+    /// A named user or prelude function used as a value, with its type arguments.
+    FuncRef {
+        func: FuncId,
+        types: TypeArgs,
+    },
+    /// An indirect call of the function value `callee` with `args`. `modes` says, for each of
+    /// `args`, how the call passes it.
+    CallValue {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        modes: Vec<DynArgMode>,
+    },
     /// A call through the table of the receiver, an `any` value that `args` hold first, of the
     /// requirement `method` of `interface` with the arguments `iargs`. `mono` makes it from an
     /// `InterfaceCall` whose receiver is an `any` value. `modes` says, for each of `args`, how
@@ -1547,8 +1559,12 @@ impl ExprKind {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
-            | ExprKind::Local(_) => false,
+            | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. } => false,
             ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_) => true,
+            ExprKind::CallValue { callee, args, .. } => {
+                callee.exits() || args.iter().any(Expr::exits)
+            }
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
@@ -1666,10 +1682,14 @@ impl ExprKind {
             | ExprKind::Unit
             | ExprKind::ReadLine
             | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
             | ExprKind::Continue { .. } => false,
             ExprKind::Move { .. } => true,
             ExprKind::Break { value, .. } | ExprKind::Return(value) => {
                 value.as_ref().is_some_and(|v| v.has_move)
+            }
+            ExprKind::CallValue { callee, args, .. } => {
+                callee.has_move || args.iter().any(Expr::has_move)
             }
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
@@ -1826,9 +1846,16 @@ impl Expr {
             | ExprKind::Unit
             | ExprKind::ReadLine
             | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Break { value: None, .. }
             | ExprKind::Return(None) => {}
+            ExprKind::CallValue { callee, args, .. } => {
+                mode.visit_expr(callee);
+                for e in args.iter_mut() {
+                    mode.visit_expr(e);
+                }
+            }
             ExprKind::Call { args, .. }
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
@@ -2099,7 +2126,9 @@ impl Expr {
     pub(crate) fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
         f(&mut self.ty);
         match &mut self.kind {
-            ExprKind::Call { types, .. } => each_args_type_mut(types, f),
+            ExprKind::Call { types, .. } | ExprKind::FuncRef { types, .. } => {
+                each_args_type_mut(types, f);
+            }
             ExprKind::InterfaceCall { iargs, types, .. } => {
                 each_args_type_mut(iargs, f);
                 each_args_type_mut(types, f);
@@ -2181,6 +2210,7 @@ impl Expr {
             | ExprKind::Equal { .. }
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
+            | ExprKind::CallValue { .. }
             | ExprKind::Return(_) => {}
         }
         self.each_child_mut(&mut |child| child.each_type_mut(f));
@@ -2309,10 +2339,17 @@ impl Expr {
             | K::None
             | K::Unit
             | K::Local(_)
+            | K::FuncRef { .. }
             | K::ReadLine
             | K::Break { value: None, .. }
             | K::Continue { .. }
             | K::Return(None) => {}
+            K::CallValue { callee, args, .. } => {
+                callee.visit_nodes(f);
+                for arg in args {
+                    arg.visit_nodes(f);
+                }
+            }
             K::Call { args, .. }
             | K::InterfaceCall { args, .. }
             | K::DynCall { args, .. }
@@ -2735,6 +2772,20 @@ impl Printer<'_> {
                 f.write_str("(. ")?;
                 self.expr(f, base)?;
                 write!(f, " {})", self.program.struct_field(base.ty, *index))
+            }
+            ExprKind::FuncRef { func, types } => {
+                let name = &self.program.functions[func.0].name;
+                let types = self.program.args_name(types.get());
+                write!(f, "(func-ref {name}{types})")
+            }
+            ExprKind::CallValue { callee, args, .. } => {
+                f.write_str("(call-value ")?;
+                self.expr(f, callee)?;
+                for arg in args {
+                    f.write_str(" ")?;
+                    self.expr(f, arg)?;
+                }
+                f.write_str(")")
             }
             ExprKind::DynCall {
                 interface,
@@ -4969,6 +5020,21 @@ mod tests {
                     modes: vec![DynArgMode::Owned; 2],
                 },
                 2,
+            ),
+            (
+                ExprKind::FuncRef {
+                    func: FuncId(0),
+                    types: TypeArgs::NONE,
+                },
+                0,
+            ),
+            (
+                ExprKind::CallValue {
+                    callee: n(1),
+                    args: ints([2, 3]),
+                    modes: vec![DynArgMode::Owned; 2],
+                },
+                3,
             ),
             (
                 ExprKind::Convert {

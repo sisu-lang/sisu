@@ -1473,7 +1473,8 @@ impl Checker<'_> {
             function.body.exprs(&mut exprs);
             for e in &exprs {
                 match e.kind {
-                    tir::ExprKind::Call { func, types, .. } => {
+                    tir::ExprKind::Call { func, types, .. }
+                    | tir::ExprKind::FuncRef { func, types } => {
                         // An operator that the checker lowered to a call is labeled as written.
                         let spelling = match self.spellings.get(&e.span) {
                             Some(&Lowered::Operator(interface, op)) => {

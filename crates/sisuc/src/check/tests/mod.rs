@@ -3351,8 +3351,11 @@ fn a_unit_argument_should_report_no_value() {
 }
 
 #[test]
-fn separate_namespaces() {
-    clean("fn f() -> i64 { 1 }\nfn main() {\n    let f = 2\n    print(f)\n    print(f())\n}");
+fn local_binding_should_hide_function_in_call() {
+    codes(
+        "fn f() -> i64 { 1 }\nfn main() {\n    let f = 2\n    print(f)\n    print(f())\n}",
+        &[(Code::FunctionNotFound, (5, 11))],
+    );
 }
 
 #[test]
@@ -4395,10 +4398,7 @@ fn unknown_function_should_stay_unknown_when_the_enclosing_class_has_no_such_met
 
 #[test]
 fn function_name_should_report_as_a_value_in_a_binding_and_an_argument() {
-    codes(
-        "fn g() -> i64 { 1 }\nfn main() {\n    let h = g\n    print(g)\n    print(h)\n}",
-        &[(Code::TypeAsValue, (3, 13)), (Code::TypeAsValue, (4, 11))],
-    );
+    clean("fn g() -> i64 { 1 }\nfn main() {\n    let h = g\n    print(g)\n    print(h)\n}");
 }
 
 #[test]

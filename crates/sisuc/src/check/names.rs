@@ -523,6 +523,9 @@ impl Checker<'_> {
     }
 
     fn callee_meaning(&self, name: Symbol) -> Resolved {
+        if let Some(b) = self.binding(name) {
+            return self.local_answer(name, b);
+        }
         if let Some((kind, reported)) = self.poison_kind_use(name) {
             return Resolved::Poisoned(kind, reported);
         }
@@ -550,9 +553,6 @@ impl Checker<'_> {
         }
         if name == Symbol::SOME || self.result_variant(name).is_some() {
             return Resolved::PreludeVariant;
-        }
-        if let Some(b) = self.binding(name) {
-            return self.local_answer(name, b);
         }
         if let Some(Declared::Known(id)) = self.names.constant(name) {
             return Resolved::Constant(id);
@@ -757,11 +757,6 @@ impl Checker<'_> {
                 Resolved::Item(ItemId::Interface(_)) => {
                     DiagnosticKind::InterfaceAsValue { name: text(), at }
                 }
-                Resolved::Item(ItemId::Function(id)) => DiagnosticKind::FunctionAsValue {
-                    name: text(),
-                    at,
-                    takes_arguments: !self.signatures[id.0].params.is_empty(),
-                },
                 Resolved::BuiltinFunction => DiagnosticKind::FunctionAsValue {
                     name: text(),
                     at,
@@ -770,11 +765,22 @@ impl Checker<'_> {
                 _ => return None,
             }),
             Position::Callee => {
+                let mut hidden = None;
                 let what = match answer {
-                    Resolved::Local { .. } => "a binding",
-                    Resolved::Constant(_) => "a constant",
-                    Resolved::TypeParam(_) => "a type parameter",
-                    Resolved::AssocType => "an associated type",
+                    Resolved::Local { ty, .. } => {
+                        hidden = self.hidden_function(name);
+                        match ty {
+                            Some(ty) => {
+                                let shown = self.type_name(self.table.default_open(ty));
+                                let article = type_article(&shown);
+                                format!("{article} `{shown}`")
+                            }
+                            None => "a binding".to_string(),
+                        }
+                    }
+                    Resolved::Constant(_) => "a constant".to_string(),
+                    Resolved::TypeParam(_) => "a type parameter".to_string(),
+                    Resolved::AssocType => "an associated type".to_string(),
                     Resolved::Item(ItemId::Enum(id)) => {
                         // The prelude's enums, as `Result`, name no variant that the program wrote.
                         let info = &self.enums[id.0];
@@ -804,10 +810,44 @@ impl Checker<'_> {
                     name: text(),
                     what,
                     at,
+                    hidden,
                 })
             }
             _ => None,
         }
+    }
+    /// The function hidden by a local binding named `name`, when a call names that local.
+    fn hidden_function(&self, name: Symbol) -> Option<crate::diagnostic::HiddenFunction> {
+        use crate::diagnostic::HiddenFunction;
+        match self.names.function(name) {
+            Some(Declared::Known(id)) => {
+                let span = self.signatures[id.0].span;
+                if span.in_prelude() {
+                    Some(HiddenFunction::Prelude)
+                } else {
+                    Some(HiddenFunction::User(span))
+                }
+            }
+            Some(Declared::Poisoned(_)) => Some(HiddenFunction::Poisoned(None)),
+            None if PRELUDE.contains(&name.as_str()) => Some(HiddenFunction::Prelude),
+            None => None,
+        }
+    }
+}
+
+/// The indefinite article before a type name shown in backticks.
+fn type_article(name: &str) -> &'static str {
+    let first = name.bytes().next();
+    if name.starts_with("f32")
+        || name.starts_with("f64")
+        || matches!(
+            first,
+            Some(b'a' | b'e' | b'i' | b'o' | b'A' | b'E' | b'I' | b'O')
+        )
+    {
+        "an"
+    } else {
+        "a"
     }
 }
 

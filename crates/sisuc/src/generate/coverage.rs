@@ -115,6 +115,14 @@ const EXCLUDED: &[(&str, &str)] = &[
         "private printer step for function types, gated until Task 4",
     ),
     (
+        "tir::ExprKind::FuncRef",
+        "function values are gated until Task 4 adds fuzzer rules",
+    ),
+    (
+        "tir::ExprKind::CallValue",
+        "indirect calls are gated until Task 4 adds fuzzer rules",
+    ),
+    (
         "tir::CompileMode::Check",
         "a build mode, not a program construct",
     ),
@@ -4220,6 +4228,18 @@ impl Walk {
             }
             // Only `mono` makes it; `built` marks it.
             tir::ExprKind::DynCall { args, .. } => self.tir_exprs(args),
+            tir::ExprKind::FuncRef { func: _, types: _ } => {
+                self.mark("tir::ExprKind::FuncRef");
+            }
+            tir::ExprKind::CallValue {
+                callee,
+                args,
+                modes: _,
+            } => {
+                self.mark("tir::ExprKind::CallValue");
+                self.tir_expr(callee, Parent::Other);
+                self.tir_exprs(args);
+            }
             tir::ExprKind::Convert { operand, wrapping } => {
                 self.mark("tir::ExprKind::Convert");
                 // A conversion that can fail gives an optional.
@@ -10863,10 +10883,17 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Unit
             | tir::ExprKind::ReadLine
             | tir::ExprKind::Break { value: None, .. }
-            | tir::ExprKind::Continue { .. } => {}
+            | tir::ExprKind::Continue { .. }
+            | tir::ExprKind::FuncRef { .. } => {}
             tir::ExprKind::Local(local) => {
                 if self.sought == Some(*local) && self.found.is_none() {
                     self.found = Some((self.conditional > 0, self.effect));
+                }
+            }
+            tir::ExprKind::CallValue { callee, args, .. } => {
+                self.expr(callee);
+                for arg in args {
+                    self.expr(arg);
                 }
             }
             tir::ExprKind::Call { args, .. }
@@ -11038,6 +11065,8 @@ impl<'f> Lets<'f> {
             tir::ExprKind::Call { func, args, .. } => self.pure_calls[func.0] && all(args),
             tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::DynCall { .. }
+            | tir::ExprKind::FuncRef { .. }
+            | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Dbg { .. }
             | tir::ExprKind::Panic(_)

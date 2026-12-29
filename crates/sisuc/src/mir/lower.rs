@@ -2347,6 +2347,9 @@ impl<'a> Lowering<'a> {
                     quiet: false,
                 }
             }
+            ExprKind::FuncRef { .. } | ExprKind::CallValue { .. } => {
+                unreachable!("function types are gated before MIR lowering")
+            }
             ExprKind::InterfaceCall { .. } => {
                 panic!("mono should replace every interface call")
             }
@@ -4348,7 +4351,9 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::None
         | ExprKind::Unit
         | ExprKind::Local(_)
+        | ExprKind::FuncRef { .. }
         | ExprKind::Call { .. }
+        | ExprKind::CallValue { .. }
         | ExprKind::InterfaceCall { .. }
         | ExprKind::DynCall { .. }
         | ExprKind::Struct { .. }
@@ -4408,7 +4413,9 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Str(_)
         | ExprKind::None
         | ExprKind::Unit
+        | ExprKind::FuncRef { .. }
         | ExprKind::Call { .. }
+        | ExprKind::CallValue { .. }
         | ExprKind::InterfaceCall { .. }
         | ExprKind::DynCall { .. }
         | ExprKind::Variant { .. }
@@ -4616,8 +4623,15 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::ReadLine
         | ExprKind::Break { value: None, .. }
         | ExprKind::Continue { .. }
-        | ExprKind::Return(None) => {}
+        | ExprKind::Return(None)
+        | ExprKind::FuncRef { .. } => {}
         ExprKind::Local(local) => found.found.push(local.0),
+        ExprKind::CallValue { callee, args, .. } => {
+            mentions(callee, found);
+            for arg in args {
+                mentions(arg, found);
+            }
+        }
         ExprKind::InterfaceCall { .. } => unreachable!("mono should replace every interface call"),
         ExprKind::Call { args, .. }
         | ExprKind::DynCall { args, .. }

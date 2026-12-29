@@ -1,0 +1,14 @@
+error[E0183]: `f` is move-only, so this needs `move`
+  --> E0183-fn-value.sisu:15:14
+   |
+15 |     print(cb(f))
+   |              ^ this would copy `f`, and `f` has no copy
+   |
+   = help: write `move f` to hand it over, and `f` is then empty
+help: write `move f`
+   |
+15 |     print(cb(move f))
+   |              ++++
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0183

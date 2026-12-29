@@ -2854,18 +2854,17 @@ fn other_arguments_should_bind_on_their_own() {
 /// its declaration, whatever local takes the name, and a local before a variant.
 #[test]
 fn context_should_follow_name_resolution() {
-    infers(&[
-        (
+    codes(
+        &with_generics(
             "fn g() {\n    let make = 42\n    print(make)\n    let xs: [i64] = id(make())\n}",
-            "id",
-            &["[i64]", "[i64]"],
         ),
-        (
-            "fn g() -> i64 {\n    let Leaf = 1\n    id(Leaf)\n}",
-            "id",
-            &["i64", "i64"],
-        ),
-    ]);
+        &[(Code::FunctionNotFound, (4, 24))],
+    );
+    infers(&[(
+        "fn g() -> i64 {\n    let Leaf = 1\n    id(Leaf)\n}",
+        "id",
+        &["i64", "i64"],
+    )]);
 }
 
 /// Inside a generic body, the caller's parameters are fixed types that bind the callee's.

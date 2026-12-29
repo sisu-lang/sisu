@@ -210,7 +210,9 @@ impl Checker<'_> {
             | ExprKind::Str(_)
             | ExprKind::None
             | ExprKind::Unit
+            | ExprKind::FuncRef { .. }
             | ExprKind::Call { .. }
+            | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
             | ExprKind::Variant { .. }
             | ExprKind::Struct { .. }
@@ -647,7 +649,9 @@ impl Checker<'_> {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
             | ExprKind::Call { .. }
+            | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
             | ExprKind::Variant { .. }
             | ExprKind::Struct { .. }

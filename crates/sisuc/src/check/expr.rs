@@ -691,6 +691,88 @@ impl Checker<'_> {
         }
     }
 
+    /// A declared user or prelude function named as a value at `span`.
+    pub(super) fn func_ref(
+        &mut self,
+        span: Span,
+        func: tir::FuncId,
+        expected: Expectation,
+    ) -> Checked {
+        if let Some(test) = &self.signatures[func.0].facts.test {
+            let name = self.signatures[func.0].name.clone();
+            let defined = test.attr;
+            let reported = self.error(DiagnosticKind::CallToTest {
+                name,
+                at: span,
+                defined,
+            });
+            return Err(Poisoned::untyped(reported));
+        }
+        self.record(super::unused_names::Used::Func(func), span);
+        self.used_as_value.insert(func);
+        // Always run `mono` so prelude `FuncRef` and `CallValue` modes are finalized.
+        self.instantiates = true;
+        self.deprecated_use(span, super::attribute::DeprecatedDecl::Func(func));
+        let sig = &self.signatures[func.0];
+        let params: Option<Vec<Type>> = sig.params.iter().copied().collect();
+        let (Some(params), Some(ret)) = (params, sig.ret) else {
+            return Err(Poisoned::untyped(self.proof(span))); // proof: declaration
+        };
+        let modes = sig.modes.clone();
+        let declared = sig.type_params.clone();
+        let bounds = sig.bounds.clone();
+        let (types, param_types, ret_ty) = if declared.is_empty() {
+            (tir::TypeArgs::NONE, params, ret)
+        } else {
+            let vars: Vec<Type> = declared
+                .iter()
+                .map(|_| self.table.fresh(Kind::Any, span))
+                .collect();
+            let param_types: Vec<Type> = params.iter().map(|&p| p.subst(&vars)).collect();
+            let ret_ty = ret.subst(&vars);
+            let mut waits = Vec::new();
+            for (i, param_bounds) in bounds.iter().enumerate() {
+                for &b in &param_bounds.list {
+                    let applied = self.apply_bound(b, &vars);
+                    waits.push(super::generic::OpenWait {
+                        at: span,
+                        on: vars[i],
+                        bound: applied,
+                        implied: None,
+                    });
+                }
+            }
+            self.record_open_waits(waits);
+            (tir::TypeArgs::intern(&vars), param_types, ret_ty)
+        };
+        let fn_ty = Type::function(&param_types, ret_ty, &modes);
+        if let Some(want) = expected.ty() {
+            let want = self.table.resolve(want);
+            let target = if let TypeKind::Optional(inner) = want.kind()
+                && matches!(inner.kind(), TypeKind::Function(..))
+            {
+                inner
+            } else {
+                want
+            };
+            if let TypeKind::Function(wp, wr, wm) = target.kind()
+                && !types.get().is_empty()
+                && wp.get().len() == param_types.len()
+                && wm == crate::types::ModeList::intern(&modes)
+            {
+                for (&p, &ep) in param_types.iter().zip(wp.get()) {
+                    let _ = self.unify_use(p, ep, span);
+                }
+                let _ = self.unify_use(ret_ty, wr, span);
+            }
+        }
+        Ok(tir::Expr::new(
+            tir::ExprKind::FuncRef { func, types },
+            fn_ty,
+            span,
+        ))
+    }
+
     /// The `return`, `break` or `continue` `e`, of type `never` even when it fails.
     pub(super) fn jump_expr(&mut self, e: &ast::Expr) -> Checked {
         match &e.kind {
@@ -713,6 +795,9 @@ impl Checker<'_> {
                 }
                 // `Error`: its diagnostic was recorded where it was bound.
                 Err(Poisoned::untyped(self.untyped_binding(span)))
+            }
+            Resolved::Item(names::ItemId::Function(func)) => {
+                self.func_ref(span, func, use_.expectation())
             }
             Resolved::Constant(id) => {
                 self.deprecated_use(span, super::attribute::DeprecatedDecl::Const(id, name));
@@ -1691,7 +1776,9 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::None
         | tir::ExprKind::Unit
         | tir::ExprKind::Local(_)
+        | tir::ExprKind::FuncRef { .. }
         | tir::ExprKind::Call { .. }
+        | tir::ExprKind::CallValue { .. }
         | tir::ExprKind::InterfaceCall { .. }
         | tir::ExprKind::Variant { .. }
         | tir::ExprKind::Struct { .. }
@@ -1860,7 +1947,9 @@ impl Checker<'_> {
                 | tir::ExprKind::None
                 | tir::ExprKind::Unit
                 | tir::ExprKind::Local(_)
+                | tir::ExprKind::FuncRef { .. }
                 | tir::ExprKind::Call { .. }
+                | tir::ExprKind::CallValue { .. }
                 | tir::ExprKind::InterfaceCall { .. }
                 | tir::ExprKind::Variant { .. }
                 | tir::ExprKind::Struct { .. }

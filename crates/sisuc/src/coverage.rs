@@ -638,7 +638,9 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
         | tir::ExprKind::None
         | tir::ExprKind::Unit
         | tir::ExprKind::Local(_)
+        | tir::ExprKind::FuncRef { func: _, types: _ }
         | tir::ExprKind::Call { .. }
+        | tir::ExprKind::CallValue { .. }
         | tir::ExprKind::InterfaceCall { .. }
         | tir::ExprKind::Variant { .. }
         | tir::ExprKind::Struct { .. }
@@ -701,12 +703,23 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
         | tir::ExprKind::Unit
         | tir::ExprKind::ReadLine
         | tir::ExprKind::Local(_)
+        | tir::ExprKind::FuncRef { func: _, types: _ }
         | tir::ExprKind::Continue { depth: _ }
         | tir::ExprKind::Break {
             depth: _,
             value: None,
         }
         | tir::ExprKind::Return(None) => {}
+        tir::ExprKind::CallValue {
+            callee,
+            args,
+            modes: _,
+        } => {
+            walk_expr(map, callee);
+            for arg in args {
+                walk_expr(map, arg);
+            }
+        }
         tir::ExprKind::Call {
             func: _,
             types: _,

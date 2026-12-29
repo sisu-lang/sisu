@@ -63,7 +63,7 @@ fn main() {
     assert_eq!(at(src, ds[0].span()), (14, 15));
     assert!(ds[0].secondary().is_empty(), "{:?}", ds[0]);
     assert_eq!(ds[1].code(), Code::MutArgumentType);
-    assert_eq!(at(src, ds[1].span()), (15, 7));
+    assert_eq!(at(src, ds[1].span()), (15, 11));
     assert!(ds[1].secondary().is_empty(), "{:?}", ds[1]);
 }
 
@@ -294,17 +294,21 @@ fn main() {
     assert!(program.is_some());
 
     let bad = "\
-struct NoEq {
+interface Needs {
+    fn go(self)
+}
+
+struct NoNeeds {
     x: i64
 }
 
-fn need_eq<T: Eq>(x: T) -> T {
+fn need<T: Needs>(x: T) -> T {
     x
 }
 
 fn main() {
-    let f: (NoEq) -> NoEq = need_eq
-    let _ = f(NoEq(x: 1))
+    let f: (NoNeeds) -> NoNeeds = need
+    let _ = f(NoNeeds(x: 1))
 }
 ";
     let (program, ds) = check_with_prelude(bad);

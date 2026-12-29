@@ -1003,6 +1003,10 @@ struct Checker<'src> {
     /// The `mut self` methods that a call needs as they are: the call has a diagnostic that
     /// exists only because the method takes `mut self`. The W0002 fix of one is unsafe.
     needs_mut_self: FxHashSet<tir::FuncId>,
+    /// Functions referenced as values anywhere in the program; W0002 skips their `mut` params.
+    used_as_value: FxHashSet<tir::FuncId>,
+    /// Deferred W0002 warnings for `mut` parameters until every body has checked.
+    unused_mut_param: Vec<(tir::FuncId, Diagnostic)>,
     /// The `mut self` names of the calls that `call_shape` did not rank: the context of such a
     /// call gives it no type, which can be E0050. The W0002 fix of a method of the name is unsafe.
     unranked_mut_self: FxHashSet<Symbol>,
@@ -1617,6 +1621,10 @@ pub(crate) fn check<'src>(
 /// `check`, applying `mode` to `main` presence requirements.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "runs each check pass and gathers deferred diagnostics in one place"
+)]
 pub(crate) fn check_with_mode<'src>(
     program: &'src ast::Program,
     prelude: &'src PreludeProgram,
@@ -1700,6 +1708,7 @@ pub(crate) fn check_with_mode<'src>(
     }
     // The pass above marks each method whose W0002 fix would take a W0014 away.
     diagnostics.extend(checker.unused_mut_selves());
+    diagnostics.extend(checker.unused_mut_params());
     diagnostics.sort_by_key(order);
     let interfaces = checker.lowered_interfaces();
     let (enums, structs) = (checker.lowered_enums, checker.lowered_structs);
@@ -1907,6 +1916,8 @@ impl<'src> Checker<'src> {
             pending: Vec::new(),
             unused_mut_self: Vec::new(),
             needs_mut_self: FxHashSet::default(),
+            used_as_value: FxHashSet::default(),
+            unused_mut_param: Vec::new(),
             unranked_mut_self: FxHashSet::default(),
             instantiates: false,
             dbg_shown: Vec::new(),

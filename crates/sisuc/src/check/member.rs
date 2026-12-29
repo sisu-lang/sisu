@@ -70,6 +70,15 @@ pub(super) type FoundField = (FieldOwner, usize, Option<Type>);
 pub(super) enum Found {
     /// A method that the program writes.
     Func(tir::FuncId),
+    /// A struct field holding a function value.
+    FuncField {
+        owner: FieldOwner,
+        index: usize,
+        field_ty: Type,
+        params: TypeArgs,
+        ret: Type,
+        modes: crate::types::ModeList,
+    },
     /// No written `to_string` answers the call, so the `Display` that the compiler writes does.
     /// `listed` is true when the check of the type arguments has reported the call's list of them.
     GeneratedDisplay { listed: bool },
@@ -755,7 +764,28 @@ impl Checker<'_> {
         if let Some(&reported) = self.rejected_methods.get(&name.name) {
             return Err((reported, None));
         }
-        Err(self.missing_method(ty, site, nullary))
+        // Check struct fields once: a function-typed field is callable; any other field reports
+        // `FieldNotMethod` without a second lookup.
+        let field_hit = FieldOwner::of(ty).and_then(|(owner, _)| {
+            self.owner_info(owner)
+                .field(name.name)
+                .map(|index| (owner, index))
+        });
+        if let Some((owner, index)) = field_hit
+            && let Some(field_ty) = self.field_type(ty, index)
+            && let resolved_field = self.resolved(field_ty)
+            && let TypeKind::Function(params, ret, modes) = resolved_field.kind()
+        {
+            return Ok(Found::FuncField {
+                owner,
+                index,
+                field_ty: resolved_field,
+                params,
+                ret,
+                modes,
+            });
+        }
+        Err(self.missing_method(ty, site, nullary, field_hit.is_some()))
     }
 
     /// Reports that `ty` has no method `site.name`, and returns its proof and any suggested method
@@ -765,13 +795,12 @@ impl Checker<'_> {
         ty: Type,
         site: Site<'_>,
         nullary: bool,
+        is_field: bool,
     ) -> (Reported, Option<Symbol>) {
         let name = site.name;
         // A class and a struct name a field that a call writes as a method alike.
         let in_fields = |info: &ClassInfo| {
-            if info.field(name.name).is_some() {
-                // The fix is safe only while no field holds a function: function types are
-                // pending (`docs/reference/closures.md`).
+            if is_field {
                 let parens = site
                     .parens
                     .filter(|_| nullary)

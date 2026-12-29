@@ -443,8 +443,16 @@ impl Checker<'_> {
             && self.names.constant(name).is_none()
             && self.is_function(name)
         {
-            // A function, or a place with a function at its root, is a value: E0105 says so. A
-            // broken function holds the token of its own error, which the count can miss.
+            if matches!(self.names.function(name), Some(super::Declared::Known(_)))
+                && matches!(
+                    self.meaning(name, super::names::Site::value(false)),
+                    super::names::Resolved::Item(super::names::ItemId::Function(_))
+                )
+            {
+                self.checked_alone(arg);
+                return Err((NotPlace::Temporary, None));
+            }
+            // A non-`fn` built-in or poisoned function keeps its own error.
             let (_, failed) = self.checked_alone(arg);
             let failed = failed.or_else(|| self.use_poison(name, root.span));
             return Ok(CheckedPlace::failed(failed));
@@ -1229,15 +1237,13 @@ impl Checker<'_> {
             let want = wants.get(i).copied().flatten();
             let check = found.map(|((_, check), _)| check);
             let fix = self.missing_fix(arg, check, (related || !meets, want));
-            let param = site
-                .names
-                .get(i)
-                .expect("a site that has a `mut` parameter should name every parameter");
+            let param = site.names.get(i);
             self.error(DiagnosticKind::MutMarkerMissing {
                 at: arg.value.span,
-                name: param.name.to_string(),
+                name: param.map(|p| p.name.to_string()),
+                position: i + 1,
                 callee: site.callee.to_string(),
-                declared: Some(param.span).filter(|span| !span.in_prelude()),
+                declared: param.map(|p| p.span).filter(|span| !span.in_prelude()),
                 fix,
             });
         }
@@ -1576,7 +1582,9 @@ impl Checker<'_> {
         }
         let is_move_self_call = matches!(&call.kind, ExprKind::Call { func, .. }
             if self.signatures.get(func.0).is_some_and(|sig| sig.self_mode.is_move()));
-        let (ExprKind::Call { args, .. } | ExprKind::InterfaceCall { args, .. }) = &mut call.kind
+        let (ExprKind::Call { args, .. }
+        | ExprKind::InterfaceCall { args, .. }
+        | ExprKind::CallValue { args, .. }) = &mut call.kind
         else {
             unreachable!("a call with `mut` arguments should be a call of a function or a method")
         };

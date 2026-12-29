@@ -1548,6 +1548,18 @@ impl<'a> Parser<'a> {
         self.ident(what)
     }
 
+    /// A parameter name, which may be `_` to ignore the argument.
+    fn param_name(&mut self) -> Result<Ident, Diagnostic> {
+        if self.at(&TokenKind::Underscore) {
+            Ok(Ident {
+                name: Symbol::intern("_"),
+                span: self.bump().span,
+            })
+        } else {
+            self.name("a parameter name")
+        }
+    }
+
     /// The name a `let` or `for` binds, which may be `_`.
     fn binding(&mut self) -> Result<Ident, Diagnostic> {
         if self.at(&TokenKind::Underscore) {
@@ -3156,7 +3168,7 @@ impl<'a> Parser<'a> {
                     }
                     continue;
                 }
-                let name = self.name("a parameter name")?;
+                let name = self.param_name()?;
                 self.expect(&TokenKind::Colon)?;
                 let ty = self.parse_type()?;
                 self.depth = Height::default();
@@ -7617,11 +7629,14 @@ mod tests {
             ("fn main() {\n    _ = f()\n}", Code::UnderscoreValue, 2, 5),
             ("fn main() {\n    _ += 1\n}", Code::UnderscoreValue, 2, 5),
             ("fn _() {}", Code::UnderscoreName, 1, 4),
-            ("fn f(_: i64) {}", Code::UnderscoreName, 1, 6),
-            ("fn f(a: i64, _: i64) {}", Code::UnderscoreName, 1, 14),
         ] {
             assert_eq!(parse_err(src), (code, line, col), "{src}");
         }
+        assert_eq!(parsed("fn f(_: i64) {}").diagnostics, Vec::new());
+        assert_eq!(
+            parsed("fn f(a: i64, _: i64, _: i64) {}").diagnostics,
+            Vec::new()
+        );
     }
 
     #[test]

@@ -524,6 +524,16 @@ impl Mono {
                     *mode = DynArgMode::Owned;
                 }
             }
+        } else if let ExprKind::CallValue { args, modes, .. } = &mut expr.kind {
+            for (arg, mode) in args.iter().zip(modes.iter_mut()) {
+                if *mode == DynArgMode::MoveOnlyRead
+                    && !arg
+                        .ty
+                        .is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only)
+                {
+                    *mode = DynArgMode::Owned;
+                }
+            }
         }
         expr.each_child_mut(&mut |child| Self::finalize_dyn_expr(child, structs, enums));
     }
@@ -2020,6 +2030,22 @@ impl Mono {
                 if self.failed() {
                     return;
                 }
+                self.exprs(operands, args);
+            }
+            K::FuncRef { func, types } => {
+                let call_args = self.subst_args(*types, args);
+                if self.failed() {
+                    return;
+                }
+                *func = self.function_id(*func, call_args);
+                *types = TypeArgs::NONE;
+            }
+            K::CallValue {
+                callee,
+                args: operands,
+                ..
+            } => {
+                self.expr(callee, args);
                 self.exprs(operands, args);
             }
             K::InterfaceCall {

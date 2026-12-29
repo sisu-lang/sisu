@@ -813,8 +813,8 @@ fn declared_math_should_not_be_the_idiom() {
             Code::TypeAsValue,
             (3, 13),
         ),
-        ("fn math() {}\n", "math.sqrt(x)", Code::TypeAsValue, (3, 13)),
-        ("fn math() {}\n", "math.pi", Code::TypeAsValue, (3, 13)),
+        ("fn math() {}\n", "math.sqrt(x)", Code::NoMember, (3, 18)),
+        ("fn math() {}\n", "math.pi", Code::NoMember, (3, 18)),
         ("const Math = 1\n", "Math.PI", Code::NoMember, (3, 18)),
     ];
     for (item, expr, code, at) in rows {

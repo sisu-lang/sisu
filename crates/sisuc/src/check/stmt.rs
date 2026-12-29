@@ -2253,6 +2253,16 @@ impl Checker<'_> {
         kind: BindingKind,
         keyword: Option<Span>,
     ) -> tir::LocalId {
+        if name.name.as_str() == "_" && matches!(kind, BindingKind::Param | BindingKind::MoveParam)
+        {
+            let local = tir::LocalId(self.body.state.locals.len());
+            self.body.state.locals.push(tir::Local {
+                name: None,
+                ty: ty.unwrap_or(Type::UNIT),
+                mutable: false,
+            });
+            return local;
+        }
         if !self.reserved(name)
             && !name.span.in_prelude()
             && (matches!(self.names.enum_id(name.name), Some(Declared::Known(_)))
@@ -2280,7 +2290,9 @@ impl Checker<'_> {
     ) -> tir::LocalId {
         let local = self.declare(name, ty, BindingKind::Param, None);
         self.body.state.locals[local.0].mutable = true;
-        if let Some(b) = self.lookup(name.name) {
+        if name.name.as_str() != "_"
+            && let Some(b) = self.lookup(name.name)
+        {
             b.kind = BindingKind::Var;
             b.mut_param = true;
         }
@@ -2415,11 +2427,18 @@ impl Checker<'_> {
             None => None,
         };
         if let Some(form) = form {
-            self.warn(DiagnosticKind::NeverReassigned {
+            let is_param = matches!(form, NeverReassignedForm::Param);
+            let d: Diagnostic = DiagnosticKind::NeverReassigned {
                 name: name.to_string(),
                 at: b.span,
                 form,
-            });
+            }
+            .into();
+            if is_param && let Some(Owner::Func(func)) = self.body.state.owner {
+                self.unused_mut_param.push((func, d));
+            } else {
+                self.diagnostics.warn(d);
+            }
         }
     }
 
@@ -2449,6 +2468,14 @@ impl Checker<'_> {
         );
         self.unused_mut_self
             .push((func, name, mut_self.receiver, remove));
+    }
+
+    /// Emits W0002 for `mut` parameters of functions never used as values.
+    pub(super) fn unused_mut_params(&mut self) -> Vec<Diagnostic> {
+        let kept = std::mem::take(&mut self.unused_mut_param);
+        kept.into_iter()
+            .filter_map(|(func, d)| (!self.used_as_value.contains(&func)).then_some(d))
+            .collect()
     }
 
     /// The W0002 of each `mut self` that `warn_unused_mut_self` kept, once every body is checked

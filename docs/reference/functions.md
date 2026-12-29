@@ -134,7 +134,7 @@ fn main() {
 
 A parameter can be named `_`. It binds nothing, and a parameter list can have `_` more than once. Use it for a parameter that the function does not need.
 
-```sisu pending
+```sisu
 fn first(x: i64, _: i64) -> i64 {
     x
 }
