@@ -23548,3 +23548,113 @@ fn open_assoc_deferred_rewrites_should_lower_assert_compare_and_none_dispatch() 
         "deferred None == OptAny assert should set none_on_left = true"
     );
 }
+
+#[test]
+fn open_assoc_eager_unify_should_write_back_normalized_expr_types() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct D<A, B> {
+    a: A
+    b: B
+}
+struct Q<A, B> {
+    a: A
+    b: B
+}
+extend<A: Eq, B: Eq> Q<A, B>: Eq {
+    fn eq(self, other: Q<A, B>) -> bool { self.a == other.a && self.b == other.b }
+}
+extend<A: Ord, B: Ord> Q<A, B>: Ord {
+    fn less(self, other: Q<A, B>) -> bool { self.a < other.a }
+}
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows = [
+        (
+            "derived_eq_settles_n",
+            main_src(
+                "    let n = 5\n    let x: u8 = 5\n    let a = D(a: get(Clash(v: n)), b: n) == D(a: get(Clash(v: n)), b: x)\n    print(a)",
+            ),
+        ),
+        (
+            "bounded_lt_settles_n",
+            main_src(
+                "    let n = 5\n    let x: u8 = 5\n    let a = Q(a: get(Clash(v: n)), b: n) < Q(a: get(Clash(v: n)), b: x)\n    print(a)",
+            ),
+        ),
+        (
+            "assert_eq_and_lt_settle_n",
+            main_src(
+                "    let n = 5\n    let m = 5\n    let x: u8 = 5\n    assert(Q(a: get(Clash(v: n)), b: n) == Q(a: get(Clash(v: n)), b: x))\n    assert(Q(a: get(Clash(v: m)), b: m) < Q(a: get(Clash(v: m)), b: x))",
+            ),
+        ),
+        (
+            "nested_some_array_and_chain_settle_n",
+            main_src(
+                "    let n1 = 5\n    let n2 = 5\n    let n3 = 5\n    let x: u8 = 5\n    let a = Some(Q(a: get(Clash(v: n1)), b: n1)) == Some(Q(a: get(Clash(v: n1)), b: x))\n    let b = [Q(a: get(Clash(v: n2)), b: n2)] == [Q(a: get(Clash(v: n2)), b: x)]\n    let c = Q(a: get(Clash(v: n3)), b: n3) < Q(a: get(Clash(v: n3)), b: x) < Q(a: get(Clash(v: n3)), b: x)\n    print(a)\n    print(b)\n    print(c)",
+            ),
+        ),
+    ];
+    for (row, src) in rows {
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+fn open_assoc_sibling_unification_should_cover_optional_none_and_open_var() {
+    let main_src = |body: &str| format!("{OPEN_ASSOC_ERROR_COMMON}fn main() {{\n{body}\n}}\n");
+    let rows = [
+        (
+            "opt_rhs_double_unwrap",
+            main_src(
+                "    let n = 5\n    let ys = []\n    let a = Some(P(a: get(Clash(v: n)), b: ys)) == Some(Some(P(a: get(Clash(v: n)), b: [\"abc\"])))\n    for y in ys { print(y.len()) }\n    print(a)",
+            ),
+        ),
+        (
+            "local_none_eq_struct",
+            main_src(
+                "    let n = 5\n    let opt = None\n    let a = opt == P(a: get(Clash(v: n)), b: [\"abc\"])\n    if let Some(p) = opt {\n        for s in p.b { print(s.len()) }\n    }\n    print(a)",
+            ),
+        ),
+        (
+            "struct_eq_local_none",
+            main_src(
+                "    let n = 5\n    let opt = None\n    let a = P(a: get(Clash(v: n)), b: [\"abc\"]) == opt\n    if let Some(p) = opt {\n        for s in p.b { print(s.len()) }\n    }\n    print(a)",
+            ),
+        ),
+        (
+            "open_var_eq_struct",
+            main_src(
+                "    let n = 5\n    let y = mk()\n    if false {\n        let a = y == P(a: get(Clash(v: n)), b: [\"abc\"])\n        for s in y.b { print(s.len()) }\n        print(a)\n    }",
+            ),
+        ),
+        (
+            "open_var_lt_struct",
+            main_src(
+                "    let n = 5\n    let y = mk()\n    if false {\n        let a = y < P(a: get(Clash(v: n)), b: [\"abc\"])\n        for s in y.b { print(s.len()) }\n        print(a)\n    }",
+            ),
+        ),
+        (
+            "open_var_middle_chain_lt",
+            main_src(
+                "    let n = 5\n    let ys = []\n    let y = mk()\n    if false {\n        let a = P(a: get(Clash(v: n)), b: ys) < y < P(a: get(Clash(v: n)), b: [\"abc\"])\n        for s in ys { print(s.len()) }\n        print(a)\n    }",
+            ),
+        ),
+        (
+            "opt_lhs_single_unwrap, unchanged",
+            main_src(
+                "    let n = 5\n    let ys = []\n    let a = Some(P(a: get(Clash(v: n)), b: ys)) == P(a: get(Clash(v: n)), b: [\"abc\"])\n    for y in ys { print(y.len()) }\n    print(a)",
+            ),
+        ),
+    ];
+    for (row, src) in rows {
+        clean_row(row, &src);
+    }
+}
