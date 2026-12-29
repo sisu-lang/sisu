@@ -813,12 +813,9 @@ fn leaf_fits_exact(place: Type, ty: Type) -> bool {
         TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
             .zip(nominal(ty))
             .is_some_and(|((p, _), (t, _))| p == t),
-        TypeKind::Function(op, or, om) => {
-            matches!(ty.kind(), TypeKind::Function(tp, tr, tm)
-                if om == tm
-                    && op.get().len() == tp.get().len()
-                    && op.get().iter().zip(tp.get()).all(|(&p, &t)| leaf_fits_exact(p, t))
-                    && leaf_fits_exact(or, tr))
+        TypeKind::Function(op, _, om) => {
+            matches!(ty.kind(), TypeKind::Function(tp, _, tm)
+                if om == tm && op.get().len() == tp.get().len())
         }
         TypeKind::Int(_)
         | TypeKind::Float(_)
@@ -881,12 +878,9 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
         TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
             .zip(nominal(ty))
             .is_some_and(|((p, _), (t, _))| p == t),
-        TypeKind::Function(op, or, om) => {
-            matches!(ty.kind(), TypeKind::Function(tp, tr, tm)
-                if om == tm
-                    && op.get().len() == tp.get().len()
-                    && op.get().iter().zip(tp.get()).all(|(&p, &t)| leaf_fits(p, t, depth - 1))
-                    && leaf_fits(or, tr, depth - 1))
+        TypeKind::Function(op, _, om) => {
+            matches!(ty.kind(), TypeKind::Function(tp, _, tm)
+                if om == tm && op.get().len() == tp.get().len())
         }
         TypeKind::Int(_)
         | TypeKind::Float(_)

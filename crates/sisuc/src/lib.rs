@@ -917,7 +917,7 @@ fn finish_test_list<W: Write>(
 fn build_and_run_tests<W: Write>(
     reporter: &mut Reporter<W>,
     program: Program,
-    diagnostics: Vec<Diagnostic>,
+    mut diagnostics: Vec<Diagnostic>,
     selected: &[test_runner::TestMeta],
     name: &str,
     text: &str,
@@ -942,6 +942,22 @@ fn build_and_run_tests<W: Write>(
                 .collect(),
         );
     }
+    let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Test) {
+        Ok(p) => {
+            let mut gated = Some(p);
+            gate_function_types(&mut gated, &mut diagnostics);
+            if gated.is_none() {
+                reporter.diagnostics(name, text, &diagnostics);
+                return None;
+            }
+            gated?
+        }
+        Err(found) => {
+            let merged = front_end::merge_mono_errors(diagnostics, found);
+            reporter.diagnostics(name, text, &merged);
+            return None;
+        }
+    };
     let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
         |runtime| {
             check_temp_dir()?;
@@ -953,21 +969,11 @@ fn build_and_run_tests<W: Write>(
         Err(message) => {
             reporter.diagnostics(name, text, &diagnostics);
             reporter.tool_error(&message);
-            release(program);
+            release(mono_program);
             return None;
         }
     };
-    let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Test) {
-        Ok(p) => {
-            reporter.diagnostics(name, text, &diagnostics);
-            p
-        }
-        Err(found) => {
-            let merged = front_end::merge_mono_errors(diagnostics, found);
-            reporter.diagnostics(name, text, &merged);
-            return None;
-        }
-    };
+    reporter.diagnostics(name, text, &diagnostics);
     let dir = match run::private_dir(&std::env::temp_dir(), fresh_names("")) {
         Ok(dir) => test_runner::TempDirGuard(dir),
         Err(message) => {
@@ -1580,26 +1586,20 @@ fn run_verify_with<W: Write>(
     };
 
     let cov_map = coverage::number_program(&mut program);
-    let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
-        |runtime| {
-            check_temp_dir()?;
-            link::probe_linker(args.backend.linker.as_deref())?;
-            Ok(runtime)
-        },
-    ) {
-        Ok(runtime) => runtime,
-        Err(message) => {
-            reporter.diagnostics(&name, &text, &diagnostics);
-            reporter.tool_error(&message);
-            release(program);
-            let outcome = build_failure_outcome();
-            return finish_verify(reporter, args, json_mode, start, &outcome);
-        }
-    };
-
     let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Verify) {
         Ok(p) => {
-            reporter.diagnostics(&name, &text, &diagnostics);
+            let mut gated = Some(p);
+            gate_function_types(&mut gated, &mut diagnostics);
+            let Some(p) = gated else {
+                let (err_cnt, warn_cnt, todo_cnt) = count_diagnostics(&diagnostics);
+                reporter.diagnostics(&name, &text, &diagnostics);
+                let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
+                outcome.gates.check = GateState::Fail;
+                outcome.error_count = err_cnt;
+                outcome.warning_count = warn_cnt;
+                outcome.todo_count = todo_cnt;
+                return finish_verify(reporter, args, json_mode, start, &outcome);
+            };
             p
         }
         Err(found) => {
@@ -1614,6 +1614,23 @@ fn run_verify_with<W: Write>(
             return finish_verify(reporter, args, json_mode, start, &outcome);
         }
     };
+    let runtime = match link::runtime_library(args.backend.allocator.unwrap_or_default()).and_then(
+        |runtime| {
+            check_temp_dir()?;
+            link::probe_linker(args.backend.linker.as_deref())?;
+            Ok(runtime)
+        },
+    ) {
+        Ok(runtime) => runtime,
+        Err(message) => {
+            reporter.diagnostics(&name, &text, &diagnostics);
+            reporter.tool_error(&message);
+            release(mono_program);
+            let outcome = build_failure_outcome();
+            return finish_verify(reporter, args, json_mode, start, &outcome);
+        }
+    };
+    reporter.diagnostics(&name, &text, &diagnostics);
 
     let dir = match run::private_dir(&std::env::temp_dir(), fresh_names("")) {
         Ok(dir) => test_runner::TempDirGuard(dir),

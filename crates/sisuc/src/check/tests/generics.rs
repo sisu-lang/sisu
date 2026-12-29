@@ -22025,7 +22025,6 @@ fn function_type_join_should_not_misblame_fitting_open_leaf() {
     // GIVEN a join where `make()` returns `(A) -> unit` matching `[(T?) -> unit]`
     let src = "fn make<A>() -> (A) -> unit { panic(\"x\") }\nfn sink<T>(a: [(T?) -> unit], b: [(T?) -> unit]) {}\nfn run(g: (i64?) -> unit, h: (string?) -> unit) {\n    sink([make(), g], [h])\n}\nfn main() {}\n";
     // WHEN checked
-    // THEN `make()` is not blamed as a misfit; only the `i64` vs `string` conflict at `h` is
-    // reported
-    codes(src, &[(Code::Mismatch, (4, 24))]);
+    // THEN `make()` is not blamed as a misfit; only `g` (`i64`) and `h` (`string`) are blamed
+    diagnostic(src, Code::Mismatch, (4, 5, "sink"), &[(4, 19), (4, 24)]);
 }
