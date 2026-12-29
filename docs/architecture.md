@@ -642,9 +642,10 @@ output, either the existing file or its directory must be writable, and a
 symbolic link is not checked. On macOS, the existing file must be writable,
 because Apple's `ld64` does not replace it. If its directory cannot be
 written, a regular file must also be executable: `ld64` then writes into the
-file and keeps its mode. On Linux, it also checks that
-`cc` finds the linker that `--linker` names. A failed check stops the build at once, not after the
-compile. `--allocator` picks the archive: `libsisu_runtime_mimalloc.a` by
+file and keeps its mode. Without `--linker`, it checks for an executable
+`cc` on `PATH` when `PATH` is set, falling back to `cc --version`. On Linux,
+with `--linker`, it checks that `cc` finds the named linker. A failed check
+stops the build at once, not after the compile. `--allocator` picks the archive: `libsisu_runtime_mimalloc.a` by
 default, `libsisu_runtime_system.a` for `--allocator system`. A build with
 `--sanitize address` uses the System archive, because ASan sees only blocks
 from `malloc`. In that build the optimizer first marks each function with a
