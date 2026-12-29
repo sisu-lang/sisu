@@ -148,6 +148,7 @@ check/operator.rs	<sisuc::check::Checker>::plan_deferred_equal_align
 check/operator.rs	<sisuc::check::Checker>::report_binary_op
 check/operator.rs	<sisuc::check::Checker>::report_compare
 check/operator.rs	<sisuc::check::Checker>::report_equal
+check/operator.rs	<sisuc::check::Checker>::settle_deferred_own_joins
 check/operator.rs	<sisuc::check::Checker>::warn_deferred_nan
 conformance.rs	sisuc::conformance::normalize_with
 types.rs	<sisuc::types::Type>::assoc_wild
