@@ -75,9 +75,9 @@ AXES = ("all", "spec")
 type RiskMode = Literal["all", "unsafe", "soundness"]
 SIGNAL_LIMIT = 15
 WILDCARD_ARM = re.compile(r"\b_\b\s*(?:if\b[^;]*?)?=>")
-IGNORED_UNIFY = re.compile(r"\blet\s+_\s*=.*\.unify\b")
+IGNORED_UNIFY = re.compile(r"\blet\s+_\s*=.*\.unify")
 INLINE_CFG_TESTS = re.compile(
-    r"^#\[cfg\(test\)\]\n(?:#\[(?:[^][]|\[[^]]*\])*\]\n|//[^\n]*\n|\n)*"
+    r"^#\[cfg\(test\)\]\n(?:#\[(?:[^][]|\[[^]]*\])*\]\n|[ \t]*\n)*"
     r"(?:pub(?:\([^)\n]*\))? )?mod \w+ \{",
     re.MULTILINE,
 )
@@ -1157,14 +1157,17 @@ COVERAGE_RELEVANT_FILES = frozenset(
         ".config/nextest.toml",
         "rust-toolchain.toml",
         "scripts/coverage.sh",
+        "scripts/coverage_report.py",
         "scripts/coverage-toolchain",
         "scripts/build-runtime.sh",
+        "docs/register.md",
     }
 )
 COVERAGE_RELEVANT_PREFIXES = (
     "crates/runtime",
     "crates/sisuc/tests/",
     "docs/diagnostics/",
+    "docs/reference/",
     "bench/",
     "site/programs/",
     "selfhost/",
@@ -1188,6 +1191,7 @@ def deleted_test_fixtures(repo: Path | str, base: str, head: str) -> list[str]:
         "-c",
         "core.quotepath=off",
         "diff",
+        "-M100%",
         "--name-only",
         "--diff-filter=D",
         base,
@@ -1214,10 +1218,11 @@ def _added_compiler_matches(  # noqa: PLR0913  one helper for wildcard and ignor
         if raw is None:
             continue
         raw_lines = raw.splitlines()
-        cleaned_lines = strip_rust_preserving_lines(raw).splitlines()
+        cleaned = strip_rust_preserving_lines(raw)
+        cleaned_lines = cleaned.splitlines()
         limit = len(cleaned_lines)
-        if skip_inline_tests and (tests := INLINE_CFG_TESTS.search(raw)):
-            limit = raw[: tests.start()].count("\n")
+        if skip_inline_tests and (tests := INLINE_CFG_TESTS.search(cleaned)):
+            limit = cleaned[: tests.start()].count("\n")
         old_counts = removed.get(path, Counter())
         for lineno in lines:
             idx = lineno - 1
@@ -1253,13 +1258,13 @@ def added_ignored_unify_calls(
 
 
 def _scaling_known_lines(text: str) -> Counter[str]:
-    """Return counts of non-blank, non-comment stripped lines in `KNOWN`."""
+    """Return counts of canonical elements (or non-comment lines) in `KNOWN`."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return Counter()
     for node in tree.body:
-        is_known = (
+        if (
             isinstance(node, ast.AnnAssign)
             and isinstance(node.target, ast.Name)
             and node.target.id == "KNOWN"
@@ -1267,13 +1272,15 @@ def _scaling_known_lines(text: str) -> Counter[str]:
         ) or (
             isinstance(node, ast.Assign)
             and any(isinstance(t, ast.Name) and t.id == "KNOWN" for t in node.targets)
-        )
-        if not is_known or node.end_lineno is None:
-            continue
-        lines = text.splitlines()[node.lineno - 1 : node.end_lineno]
-        return Counter(
-            line.strip() for line in lines if line.strip() and not line.strip().startswith("#")
-        )
+        ):
+            if node.end_lineno is None:
+                continue
+            if isinstance(node.value, (ast.List, ast.Tuple)):
+                return Counter(ast.unparse(elt) for elt in node.value.elts)
+            lines = text.splitlines()[node.lineno - 1 : node.end_lineno]
+            return Counter(
+                line.strip() for line in lines if line.strip() and not line.strip().startswith("#")
+            )
     return Counter()
 
 
@@ -1660,12 +1667,17 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             deleted_fixtures = deleted_test_fixtures(repo, shas[0], shas[1])
             if len(deleted_fixtures) > BULK_FIXTURE_DELETE_LIMIT:
                 covered = "bulk test deletion" in focus_text.lower() or all(
-                    Path(p).name in focus_text for p in deleted_fixtures
+                    re.search(
+                        rf"(?<![A-Za-z0-9_./-]){re.escape(Path(p).name)}"
+                        r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])",
+                        focus_text,
+                    )
+                    for p in deleted_fixtures
                 )
                 if not covered:
                     sys.exit(
                         f"diff_brief: {len(deleted_fixtures)} test fixture files deleted; "
-                        f'explain the reason or say "bulk test deletion" in {focus_file}'
+                        f'name each deleted file or write "bulk test deletion" in {focus_file}'
                     )
         ran = shas[0]
         if a.memory_safety_log:

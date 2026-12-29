@@ -288,6 +288,15 @@ class Brief(Repo):
             text,
         )
 
+    def test_coverage_on_the_base_should_fail(self) -> None:
+        coverage = Path(self.repo) / "coverage.txt"
+        coverage.write_text(f"coverage: measured (HEAD {self.base})\nuncovered: none\n")
+        with self.assertRaises(SystemExit) as stop:
+            self.brief("HEAD~2..HEAD", "--coverage", str(coverage))
+        self.assertIn(
+            f"measured {self.base[:8]}, not the head {self.head[:8]}", str(stop.exception)
+        )
+
     def test_coverage_on_earlier_commit_should_fail_when_later_commit_touches_coverage_input(
         self,
     ) -> None:
@@ -296,8 +305,11 @@ class Brief(Repo):
             "crates/sisuc/src/x.rs",
             "crates/sisuc/src/lang.sisu",
             "docs/diagnostics/E0001.md",
+            "docs/reference/arrays.md",
+            "docs/register.md",
             "bench/x/main.sisu",
             "scripts/coverage.sh",
+            "scripts/coverage_report.py",
         ):
             with self.subTest(path=path):
                 cov_sha = self.sha("HEAD")
@@ -327,18 +339,27 @@ class Brief(Repo):
             "]\n",
         )
         self.assertNotIn("Added `KNOWN` rows", self.brief("HEAD~1..HEAD"))
+        with self.subTest(case="type annotation and inline comment"):
+            self.commit_file(
+                "scripts/scaling.py",
+                "KNOWN: list[tuple[str, str, int | float | str]] = [\n"
+                '    ("moved", "check", 2),  # kept comment\n'
+                '    ("old", "mir", 1),\n'
+                "]\n",
+            )
+            self.assertNotIn("Added `KNOWN` rows", self.brief("HEAD~1..HEAD"))
         self.commit_file(
             "scripts/scaling.py",
-            "KNOWN: list[tuple[str, str, int | str]] = [\n"
-            '    ("moved", "check", 2),\n'
+            "KNOWN: list[tuple[str, str, int | float | str]] = [\n"
+            '    ("moved", "check", 2),  # kept comment\n'
             '    ("old", "mir", 1),\n'
             '    ("new shape", "check", 999),\n'
             "]\n",
         )
         focus = self.brief("HEAD~1..HEAD").split("# Focus", 1)[1]
         self.assertIn("Added `KNOWN` rows in `scripts/scaling.py`", focus)
-        self.assertIn('("new shape", "check", 999),', focus)
-        self.assertNotIn('"old"', focus)
+        self.assertIn("('new shape', 'check', 999)", focus)
+        self.assertNotIn("old", focus)
         self.assertNotIn("Added `KNOWN` rows", self.brief("HEAD~1..HEAD", "--axis", "spec"))
 
     def test_focus_signals_should_flag_added_ignored_unify_calls_in_check(self) -> None:
@@ -347,9 +368,15 @@ class Brief(Repo):
             "fn f() {\n"
             "    // let _ = self.unify(c, d);\n"
             '    let s = "let _ = self.unify(e, f);";\n'
+            '    let doc = r#"\n'
+            "#[cfg(test)]\n"
+            "mod tests {\n"
+            '"#;\n'
             "    let _ = self.unify(a, b);\n"
+            "    let _ = self.unify_use(a, b, span);\n"
             "}\n"
             "#[cfg(test)]\n"
+            "// unit tests\n"
             "mod tests {\n"
             "    fn t() {\n"
             "        let _ = self.unify(g, h);\n"
@@ -358,7 +385,8 @@ class Brief(Repo):
         )
         focus = self.brief("HEAD~1..HEAD").split("# Focus", 1)[1]
         self.assertIn("Added ignored `.unify` calls in `crates/sisuc/src/check/`", focus)
-        self.assertIn("crates/sisuc/src/check/u.rs:4: let _ = self.unify(a, b);", focus)
+        self.assertIn("crates/sisuc/src/check/u.rs:8: let _ = self.unify(a, b);", focus)
+        self.assertIn("crates/sisuc/src/check/u.rs:9: let _ = self.unify_use(a, b, span);", focus)
         self.assertNotIn("self.unify(c, d)", focus)
         self.assertNotIn("self.unify(e, f)", focus)
         self.assertNotIn("self.unify(g, h)", focus)
@@ -371,6 +399,7 @@ class Brief(Repo):
             "fn f() {\n"
             "    if true {\n"
             "        let _ = self.unify(a, b);\n"
+            "        let _ = self.unify_use(a, b, span);\n"
             "    }\n"
             "}\n"
             "#[cfg(test)]\n"
@@ -393,7 +422,8 @@ class Brief(Repo):
         subprocess.run([*self.git, "commit", "-q", "-m", "add fixtures"], check=True, env=ENV)
         base_sha = self.sha("HEAD")
 
-        # Pure renames of 6 fixtures pass without a focus note.
+        # Pure renames of 6 fixtures pass without a focus note even with diff.renames=false.
+        subprocess.run([*self.git, "config", "diff.renames", "false"], check=True, env=ENV)
         for name in names:
             subprocess.run(
                 [
@@ -423,6 +453,7 @@ class Brief(Repo):
         with self.assertRaises(SystemExit) as stop1:
             self.brief(f"{rename_sha}..HEAD")
         self.assertIn("6 test fixture files deleted", str(stop1.exception))
+        self.assertIn('name each deleted file or write "bulk test deletion"', str(stop1.exception))
         self.assertIn("RUN/focus.md", str(stop1.exception))
 
         # Round 2 names RUN/focus-2.md.
@@ -451,6 +482,35 @@ class Brief(Repo):
         # Passing with every deleted fixture's basename succeeds.
         focus.write_text("Deleted: " + ", ".join(f"moved_{n}" for n in names) + ".\n")
         self.brief(f"{rename_sha}..HEAD", "--focus", str(focus))
+
+    def test_replacing_small_fixtures_should_trip_gate_and_require_exact_basename(self) -> None:
+        # Deleting 6 small fixtures while adding 6 different small fixtures still trips the gate.
+        small = ["a.sisu", "b.sisu", "c.sisu", "d.sisu", "e.sisu", "f.sisu"]
+        for i, name in enumerate(small):
+            p = Path(self.repo) / f"crates/sisuc/tests/run/{name}"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"fn main() {{ println({i}) }}\n")
+        subprocess.run([*self.git, "add", "-A"], check=True, env=ENV)
+        subprocess.run([*self.git, "commit", "-q", "-m", "add small"], check=True, env=ENV)
+        small_sha = self.sha("HEAD")
+        for i, name in enumerate(small):
+            (Path(self.repo) / f"crates/sisuc/tests/run/{name}").unlink()
+            p = Path(self.repo) / f"crates/sisuc/tests/run/new_{name}"
+            p.write_text(f"fn main() {{ println({i + 100}) }}\n")
+        subprocess.run([*self.git, "add", "-A"], check=True, env=ENV)
+        subprocess.run([*self.git, "commit", "-q", "-m", "replace small"], check=True, env=ENV)
+        with self.assertRaises(SystemExit) as stop3:
+            self.brief(f"{small_sha}..HEAD")
+        self.assertIn("6 test fixture files deleted", str(stop3.exception))
+
+        # Substring match `extra.sisu` must NOT satisfy deleted `a.sisu`.
+        focus = Path(self.repo) / "focus.md"
+        focus.write_text("Deleted: extra.sisu, b.sisu, c.sisu, d.sisu, e.sisu, f.sisu.\n")
+        with self.assertRaises(SystemExit) as stop4:
+            self.brief(f"{small_sha}..HEAD", "--focus", str(focus))
+        self.assertIn("6 test fixture files deleted", str(stop4.exception))
+        focus.write_text("Deleted: " + ", ".join(small) + ".\n")
+        self.brief(f"{small_sha}..HEAD", "--focus", str(focus))
 
     def test_coverage_with_none_sections_should_pass(self) -> None:
         coverage = Path(self.repo) / "coverage.txt"

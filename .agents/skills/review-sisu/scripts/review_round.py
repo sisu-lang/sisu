@@ -540,7 +540,7 @@ def rulings(run: Path, round_number: int, reports: list[str]) -> int:
                     ruling == "Accept"
                     and field(block, "Severity") == "blocking"
                     and not re.search(
-                        rf"^{re.escape(report_stem)} {n}:\s*([^\s:\n][^:\n]*?):\s*(\S.*)$",
+                        rf"^{re.escape(report_stem)} {n}:[ \t]*([^\s:\n][^:\n]*?):[ \t]*(\S.*)$",
                         retro,
                         flags=re.MULTILINE,
                     )

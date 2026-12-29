@@ -883,6 +883,7 @@ class Rulings(unittest.TestCase):
             ("blank class", "opus 1:  : add a check\n"),
             ("blank check", "opus 1: design:   \n"),
             ("missing check", "opus 1: design:\n"),
+            ("next-line bleed", "opus 1: design:\nopus 2: missing test: add a test\n"),
             ("colon class", "opus 1: : add a check\n"),
         ):
             with self.subTest(bad=label):
