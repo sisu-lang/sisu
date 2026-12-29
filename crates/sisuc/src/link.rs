@@ -1,6 +1,8 @@
 //! Links an object file with the Sisu runtime into an executable. The system C
 //! compiler drives the linker, so it also adds the C startup code and libc.
 
+use std::ffi::OsStr;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
@@ -62,19 +64,20 @@ pub(crate) fn link(objects: &[PathBuf], linking: &Linking<'_>) -> Result<(), Str
     ))
 }
 
-/// Checks, without linking, that `cc` finds `linker`: `cc -fuse-ld=<linker> -Wl,--version` runs
-/// the linker and prints its version. Found before the compile, not by the link after it. Always
-/// `Ok` without a linker.
+/// Checks before the compile that `cc` is available, or that `cc` finds `linker`.
+///
+/// Without `linker`, probes `cc` on `PATH` and falls back to `cc --version`. With `linker`,
+/// runs `cc -fuse-ld=<linker> -Wl,--version` on Linux.
 pub(crate) fn probe_linker(linker: Option<&str>) -> Result<(), String> {
+    let Some(linker) = linker else {
+        return probe_cc();
+    };
     // shortcut: Linux only. Apple's clang looks for `ld64.<name>`, and nobody has checked that it
     // accepts `--version`; macOS keeps the late check in `link`. Probe on macOS after a check on
     // a Mac.
     if !cfg!(target_os = "linux") {
         return Ok(());
     }
-    let Some(linker) = linker else {
-        return Ok(());
-    };
     let out = Command::new("cc")
         .arg(format!("-fuse-ld={linker}"))
         .arg("-Wl,--version")
@@ -120,10 +123,48 @@ fn cc_failure(status: ExitStatus, stderr: &str, linker: Option<&str>) -> String 
     }
 }
 
-/// Whether a directory on PATH holds `program`.
+/// Checks before the compile that `cc` can run when `PATH` is set.
+fn probe_cc() -> Result<(), String> {
+    probe_cc_with(std::env::var_os("PATH").as_deref(), run_cc_version)
+}
+
+/// Checks whether `cc` is on `path`, or runs `fallback` when `path` is set and misses `cc`.
+fn probe_cc_with(
+    path: Option<&OsStr>,
+    fallback: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    if executable_on_path("cc", path) {
+        return Ok(());
+    }
+    fallback()
+}
+
+/// Runs `cc --version` so the OS reports why `cc` cannot run.
+fn run_cc_version() -> Result<(), String> {
+    Command::new("cc")
+        .arg("--version")
+        .output()
+        .map(|_| ())
+        .map_err(|e| format!("cannot run cc: {e}"))
+}
+
+/// Returns whether a directory in a non-empty `path` holds an executable `program` file.
+fn executable_on_path(program: &str, path: &OsStr) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    std::env::split_paths(path).any(|dir| {
+        std::fs::metadata(dir.join(program))
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    })
+}
+
+/// Returns whether a directory on `PATH` holds an executable `program` file.
 fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+    std::env::var_os("PATH").is_some_and(|path| executable_on_path(program, &path))
 }
 
 /// The command in a clone that builds the runtime archive where the running `sisu` looks for it:
@@ -178,7 +219,7 @@ pub(crate) fn test_runtime(allocator: Allocator) -> PathBuf {
 
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn test_runtime_in(env_dir: Option<&std::ffi::OsStr>, exe: &Path, allocator: Allocator) -> PathBuf {
+fn test_runtime_in(env_dir: Option<&OsStr>, exe: &Path, allocator: Allocator) -> PathBuf {
     let archive = archive_name(allocator);
     if let Some(dir) = env_dir {
         let path = Path::new(dir).join(archive);
@@ -267,5 +308,180 @@ mod tests {
                 root.0.join("nowhere").join(name),
             );
         }
+    }
+
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new(label: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("sisu-link-{label}-{}", std::process::id()));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    fn write_file_with_mode(path: &Path, mode: u32) {
+        std::fs::write(path, b"#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn executable_on_path_should_require_an_executable_file_in_a_non_empty_path() {
+        use std::os::unix::fs::symlink;
+        use std::path::Component;
+
+        let root = ScratchDir::new("exec-on-path");
+        let empty_dir = root.0.join("empty");
+        let dir_named_cc = root.0.join("dir_cc");
+        let non_exec_dir = root.0.join("non_exec");
+        let exec_dir = root.0.join("exec");
+        let broken_link_dir = root.0.join("broken_link");
+        let exec_link_dir = root.0.join("exec_link");
+        let non_exec_link_dir = root.0.join("non_exec_link");
+        for dir in [
+            &empty_dir,
+            &dir_named_cc,
+            &non_exec_dir,
+            &exec_dir,
+            &broken_link_dir,
+            &exec_link_dir,
+            &non_exec_link_dir,
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+
+        let cc_dir = dir_named_cc.join("cc");
+        std::fs::create_dir(&cc_dir).unwrap();
+        std::fs::set_permissions(&cc_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let non_exec_cc = non_exec_dir.join("cc");
+        write_file_with_mode(&non_exec_cc, 0o644);
+
+        let exec_cc = exec_dir.join("cc");
+        write_file_with_mode(&exec_cc, 0o755);
+
+        symlink(root.0.join("missing"), broken_link_dir.join("cc")).unwrap();
+        symlink(&exec_cc, exec_link_dir.join("cc")).unwrap();
+        symlink(&non_exec_cc, non_exec_link_dir.join("cc")).unwrap();
+
+        // Relative path to an executable file, so removing `path.is_empty()` fails here.
+        let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let target = exec_cc.canonicalize().unwrap();
+        let mut rel_exec = PathBuf::new();
+        for component in cwd.components() {
+            if matches!(component, Component::Normal(_)) {
+                rel_exec.push("..");
+            }
+        }
+        for component in target.components() {
+            if let Component::Normal(part) = component {
+                rel_exec.push(part);
+            }
+        }
+        let rel_exec = rel_exec.to_str().unwrap();
+
+        assert!(!executable_on_path("cc", OsStr::new("")));
+        assert!(!executable_on_path(rel_exec, OsStr::new("")));
+        assert!(!executable_on_path("cc", empty_dir.as_os_str()));
+        assert!(!executable_on_path("cc", dir_named_cc.as_os_str()));
+        assert!(!executable_on_path("cc", non_exec_dir.as_os_str()));
+        assert!(executable_on_path("cc", exec_dir.as_os_str()));
+
+        let joined = std::env::join_paths([&non_exec_dir, &exec_dir]).unwrap();
+        assert!(executable_on_path("cc", &joined));
+
+        assert!(!executable_on_path("cc", broken_link_dir.as_os_str()));
+        assert!(executable_on_path("cc", exec_link_dir.as_os_str()));
+        assert!(!executable_on_path("cc", non_exec_link_dir.as_os_str()));
+    }
+
+    #[test]
+    fn probe_cc_with_should_skip_unset_path_avoid_fallback_when_found_and_delegate_otherwise() {
+        let root = ScratchDir::new("probe-cc-with");
+        let empty_dir = root.0.join("empty");
+        let non_exec_dir = root.0.join("non_exec");
+        let exec_dir = root.0.join("exec");
+        for dir in [&empty_dir, &non_exec_dir, &exec_dir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        write_file_with_mode(&non_exec_dir.join("cc"), 0o644);
+        write_file_with_mode(&exec_dir.join("cc"), 0o755);
+
+        let mut calls = 0;
+        assert_eq!(
+            probe_cc_with(None, || {
+                calls += 1;
+                Err("should not run".to_owned())
+            }),
+            Ok(())
+        );
+        assert_eq!(calls, 0);
+
+        assert_eq!(
+            probe_cc_with(Some(exec_dir.as_os_str()), || {
+                calls += 1;
+                Err("should not run".to_owned())
+            }),
+            Ok(())
+        );
+        assert_eq!(calls, 0);
+
+        assert_eq!(
+            probe_cc_with(Some(OsStr::new("")), || {
+                calls += 1;
+                Ok(())
+            }),
+            Ok(())
+        );
+        assert_eq!(calls, 1);
+
+        assert_eq!(
+            probe_cc_with(Some(OsStr::new("")), || {
+                calls += 1;
+                Err("missing".to_owned())
+            }),
+            Err("missing".to_owned())
+        );
+        assert_eq!(calls, 2);
+
+        assert_eq!(
+            probe_cc_with(Some(non_exec_dir.as_os_str()), || {
+                calls += 1;
+                Ok(())
+            }),
+            Ok(())
+        );
+        assert_eq!(calls, 3);
+
+        assert_eq!(
+            probe_cc_with(Some(non_exec_dir.as_os_str()), || {
+                calls += 1;
+                Err("denied".to_owned())
+            }),
+            Err("denied".to_owned())
+        );
+        assert_eq!(calls, 4);
+
+        assert_eq!(
+            probe_cc_with(Some(empty_dir.as_os_str()), || {
+                calls += 1;
+                Err("missing".to_owned())
+            }),
+            Err("missing".to_owned())
+        );
+        assert_eq!(calls, 5);
+    }
+
+    #[test]
+    fn run_cc_version_should_succeed_when_cc_is_available() {
+        assert_eq!(run_cc_version(), Ok(()));
     }
 }
