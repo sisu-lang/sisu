@@ -21973,3 +21973,72 @@ fn report_deferred_check_should_dispatch_binary_op_and_report_mismatch() {
     checker.report_deferred_check(id);
     assert_eq!(checker.diagnostics.errors(), 1);
 }
+
+#[test]
+fn generic_and_associated_function_types_should_check_without_panicking() {
+    // GIVEN generic functions, interface methods, and conformances using function types
+    let rows = [
+        (
+            "generic param in function type",
+            "fn apply<T>(f: (T) -> T, x: T) -> T { x }\nfn g(f: (i64) -> i64) -> i64 { apply(f, 1) }\nfn main() {}\n".to_string(),
+            vec![],
+        ),
+        (
+            "assoc type in function type",
+            "interface Source {\n    type Item\n    fn apply(self, f: (Item) -> unit)\n}\nstruct S: Source {\n    type Item = i64\n    fn apply(self, f: (i64) -> unit) {}\n}\nfn main() {}\n".to_string(),
+            vec![],
+        ),
+        (
+            "cycle assoc with function type",
+            "interface Source { type Item }\nstruct Box<T> { x: T }\nextend<T> Box<T>: Source { type Item = (T) -> unit }\nfn main() {}\n".to_string(),
+            vec![],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn function_type_unification_object_safety_and_cycles_should_be_sound() {
+    // GIVEN inference through a function type, `Self` inside `any`, and an infinite recursion
+    let rows = [
+        (
+            "unify function types",
+            "struct Hold<T> { cb: (T) -> unit }\nfn make<T>() -> Hold<T> { panic(\"x\") }\nfn run_fn(f: (i64) -> unit) {\n    let h = make()\n    let a = [h.cb, f]\n    let _ = a\n}\nfn main() {}\n".to_string(),
+            vec![],
+        ),
+        (
+            "any interface rejects Self in function type",
+            "interface Bad { fn run(self, f: () -> Self) }\nfn takes(x: any Bad) {}\nfn main() {}\n".to_string(),
+            vec![(Code::CannotBeAny, (2, 13))],
+        ),
+        (
+            "infinite instantiation through function type",
+            "type FnT<T> = () -> T\nfn recur<T>(n: i64) { if n > 0 { recur<FnT<T>>(n - 1) } }\nfn main() { recur<i64>(1) }\n".to_string(),
+            vec![(Code::InstantiationCycle, (2, 34))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn function_type_bounds_should_report_not_an_interface() {
+    // GIVEN function types in struct conformance, generic bound, and interface inheritance
+    let rows = [
+        (
+            "struct conformance",
+            "struct S: () -> unit {}\nfn main() {}\n".to_string(),
+            vec![(Code::NotAnInterface, (1, 11))],
+        ),
+        (
+            "generic bound",
+            "fn f<T: () -> unit>(x: T) {}\nfn main() {}\n".to_string(),
+            vec![(Code::NotAnInterface, (1, 9))],
+        ),
+        (
+            "interface inheritance",
+            "interface I: () -> unit {}\nfn main() {}\n".to_string(),
+            vec![(Code::NotAnInterface, (1, 14))],
+        ),
+    ];
+    error_rows(&rows);
+}

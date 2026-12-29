@@ -2397,4 +2397,28 @@ mod tests {
             crate::conformance::Generated::Fails
         );
     }
+
+    #[test]
+    fn holds_function_should_read_one_entry_and_truncated_fn_should_not_dangle_arrow() {
+        // GIVEN a deep nested function type
+        let mut deep = Type::I64;
+        for _ in 0..20 {
+            deep = Type::function(&[deep], deep, &[ParamMode::Plain]);
+        }
+        // WHEN `holds_function` is called
+        // THEN it reads a single entry without walking the DAG
+        READS.set(0);
+        assert!(deep.holds_function());
+        assert_eq!(READS.get(), 1);
+        // GIVEN a 6-parameter function type of long struct names exceeding NAME_LIMIT
+        let long_name = "VeryLongStructNameForTruncatedFunctionTypeTest";
+        let s = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
+        let long_fn = Type::function(&[s, s, s, s, s, s], Type::I64, &[ParamMode::Plain; 6]);
+        // WHEN formatted with `write_type`
+        let mut out = String::new();
+        let cut = write_type(&mut out, long_fn, |_| long_name);
+        // THEN truncation does not leave a dangling `) -> `
+        assert!(cut, "{out}");
+        assert!(!out.ends_with(") -> "), "{out}");
+    }
 }

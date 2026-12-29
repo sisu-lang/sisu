@@ -2541,4 +2541,112 @@ mod tests {
             "{broken_diags:?}"
         );
     }
+
+    #[test]
+    fn run_test_and_verify_should_gate_function_types() {
+        // GIVEN a clean @test file holding a function type
+        let dir = std::env::temp_dir().join(format!(
+            "sisu-m9-task1-gate-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock should be after epoch")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("temp dir should be created");
+        let path = dir.join("gate.sisu");
+        fs::write(
+            &path,
+            "@test\nfn t() {\n    let _x: (() -> unit)? = None\n    assert(true)\n}\n",
+        )
+        .expect("probe file should be written");
+        let make_backend = || Backend {
+            level: OptLevel::O0,
+            rc_checks: false,
+            linker: None,
+            allocator: None,
+            sanitize: None,
+            units: None,
+            takes: mir::Takes::On,
+        };
+        let test_args = args::TestArgs {
+            source: Source::File(path.clone()),
+            filter: None,
+            list: false,
+            jobs: 1,
+            timeout_secs: 5,
+            nocapture: false,
+            backend: make_backend(),
+        };
+        let verify_args = args::VerifyArgs {
+            source: Source::File(path),
+            jobs: 1,
+            timeout_secs: 5,
+            since: None,
+            all_coverage: true,
+            min_coverage: 0.0,
+            no_asan: true,
+            backend: make_backend(),
+        };
+        // WHEN `run_test_with` and `run_verify_with` run on it
+        let mut test_out = Vec::new();
+        let test_exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            on_compiler_stack(|| {
+                run_test_with(
+                    Reporter::new(&mut test_out, Format::Text, false),
+                    &test_args,
+                    false,
+                )
+            })
+        }));
+        let mut verify_out = Vec::new();
+        let verify_exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            on_compiler_stack(|| {
+                run_verify_with(
+                    Reporter::new(&mut verify_out, Format::Text, false),
+                    &verify_args,
+                    false,
+                )
+            })
+        }));
+        drop(fs::remove_dir_all(&dir));
+        // THEN both exit with failure and report E0083 instead of panicking in codegen
+        assert_eq!(
+            test_exit.expect("run_test_with should not panic"),
+            ExitCode::FAILURE
+        );
+        let test_text = String::from_utf8(test_out).expect("output should be UTF-8");
+        assert!(test_text.contains("E0083"), "{test_text}");
+        assert_eq!(
+            verify_exit.expect("run_verify_with should not panic"),
+            ExitCode::FAILURE
+        );
+        let verify_text = String::from_utf8(verify_out).expect("output should be UTF-8");
+        assert!(verify_text.contains("E0083"), "{verify_text}");
+    }
+
+    #[test]
+    fn first_function_type_should_skip_prelude_spans() {
+        // GIVEN a clean program instantiating a prelude enum with a function type argument
+        let src = "fn main() {\n    let _x: Result<() -> unit, i64> = Err(1)\n}\n";
+        // WHEN the staging gate runs and formats diagnostics in `check_bytes`
+        let mut out = Vec::new();
+        let checked = on_compiler_stack(|| {
+            check_bytes(
+                &mut Reporter::new(&mut out, Format::Text, false),
+                "probe.sisu",
+                src.as_bytes().to_vec(),
+            )
+        });
+        // THEN it reports E0083 on a user span without panicking in the renderer
+        assert!(checked.program.is_none());
+        let errors: Vec<_> = checked
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code(), Code::ReservedWord);
+        assert!(!errors[0].span().in_prelude(), "{:?}", errors[0].span());
+    }
 }

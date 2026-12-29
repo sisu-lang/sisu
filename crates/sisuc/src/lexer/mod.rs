@@ -5589,6 +5589,7 @@ mod tests {
                 1,
             ),
             ("fn f<T: Convert<(i64)\n    -> unit>>(x: T) {}\n", 1),
+            ("fn f<T: Convert<(i64) -> (unit)\n>>(x: T) {}\n", 1),
             ("@test\nfn _f<T: Convert<(i64) -> Box<i64>\n>>() {}\n", 1),
             ("type F = (i64)\n    -> unit\n", 1),
             ("type F = (i64)\n    -> (i64)\n    -> i64\n", 1),

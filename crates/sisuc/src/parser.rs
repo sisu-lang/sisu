@@ -14488,4 +14488,24 @@ mod tests {
         let missing_arrow = parse_diagnostic("type A = (mut i64)\nfn main() {}\n");
         assert_eq!(missing_arrow.code(), Code::Expected);
     }
+
+    #[test]
+    fn scan_type_should_accept_function_types_and_keep_comparisons() {
+        // GIVEN expression-position generic arguments with function types
+        let ok = [
+            "fn main() { let _ = Option<(i64) -> i64>.None }\n",
+            "fn main() { let _ = Option<() -> unit>.None }\n",
+            "fn ignore<T>() -> i64 { 0 }\nfn main() { print(ignore<() -> unit>()) }\n",
+            "fn main() { let _ = Option<(mut [i64], move File) -> unit>.None }\n",
+            "fn main() { let _ = Option<(i64,) -> unit>.None }\n",
+            "fn main() { let _ = Option<(() -> unit)?>.None }\n",
+            "fn main() { f(a < (b), c > (d)) }\n",
+        ];
+        // WHEN parsed
+        // THEN each parses without diagnostics
+        for src in ok {
+            let p = parsed(src);
+            assert!(p.diagnostics.is_empty(), "{src}: {:?}", p.diagnostics);
+        }
+    }
 }
