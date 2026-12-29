@@ -159,6 +159,7 @@ pub(super) fn walk(
             }
         };
         for (at, stmt) in block.stmts.iter().enumerate() {
+            // drops calls walk on placed mir too; Lowered accepts both states.
             effects::statement(
                 stmt,
                 MirState::Lowered,

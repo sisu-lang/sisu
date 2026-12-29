@@ -22,8 +22,8 @@
 //! The pass walks each block once, in order. Each open member maps to its candidate. Each
 //! candidate keeps the mentions of its members seen so far. It also keeps the root's kills and
 //! the block's clobbers at its copy, which its release compares. The mentions and their effects
-//! come from `effects`. Both passes classify every statement the same way, and the certifier
-//! rejects a wrong removal in debug builds.
+//! come from `effects`. This pass and the certifier classify every statement the same way.
+//! The certifier rejects a wrong removal in debug builds.
 //!
 //! The rewrite keeps the meaning. `t = borrow p` reads the value the copy read, without the
 //! retain: by condition 3 `p.local` still holds it at the release, by condition 4 no `mut` field

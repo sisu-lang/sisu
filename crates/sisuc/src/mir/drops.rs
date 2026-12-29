@@ -154,7 +154,7 @@ impl AbortInfo {
     }
 }
 
-/// Per-local data collected in one pass over `function` via `certify`.
+/// Per-local data collected in one pass over `function` via `effects`.
 struct Collected {
     precise: Vec<bool>,
     has_owned_def: Vec<bool>,
@@ -222,7 +222,7 @@ pub(super) fn place(function: &mut Function) {
         debug_assert_eq!(
             mentions.len(),
             after_rev.len(),
-            "liveness and certify should record the same statements for each precise-drop local"
+            "liveness and drops should record the same statements for each precise-drop local"
         );
         let mut redefined_in_abort = false;
         for (mi, (m, &((lb, la), live_after))) in
@@ -237,7 +237,7 @@ pub(super) fn place(function: &mut Function) {
             debug_assert_eq!(
                 (block, at),
                 (lb, la),
-                "liveness and certify mentions should stay in lockstep order"
+                "liveness and drops mentions should stay in lockstep order"
             );
             if at >= function.blocks[block.0].stmts.len() {
                 continue;

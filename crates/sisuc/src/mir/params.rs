@@ -1,7 +1,7 @@
 //! Borrowed-parameter inference (ADR 0029): a counted parameter is borrowed unless its function
 //! consumes it, and a call passes a borrowed argument in place.
 //!
-//! The walk reads lowered MIR through `effects` with `MirState::Lowered`,
+//! The walk reads lowered mir through `effects` with `MirState::Lowered`,
 //! where a `use` consumes its local as a move does. A local is consumed when it is moved into a
 //! field, an aggregate, a return, a named local, a join's result or an operation that takes its
 //! operand, such as `concat`. One graph covers the whole program. Its nodes are each function's

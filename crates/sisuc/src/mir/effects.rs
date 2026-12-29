@@ -1,4 +1,4 @@
-//! Effect classification for MIR statements, terminators, and borrow chains.
+//! Effect classification for mir statements, terminators, and borrow chains.
 //!
 //! `certify`, `drops`, `liveness`, `pairs`, and `params` share these walks so every pass
 //! classifies reads, writes, consumes, and borrow roots the same way.
