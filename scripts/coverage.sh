@@ -109,6 +109,11 @@ cargo llvm-cov nextest --workspace --locked --no-report "${branch[@]}" \
 mkdir -p "$out"
 cargo llvm-cov report "${branch[@]}" --json --output-path "$out/coverage.json"
 cargo llvm-cov report "${branch[@]}" --lcov --output-path "$out/lcov.info"
+# Clean raw profiles after the report so worktrees do not keep tens of gigabytes of `.profraw`
+# files. Keep them under NO_CLEAN, where callers accumulate runs.
+if [[ -z ${NO_CLEAN:-} && -d $SISU_COVERAGE_TARGET_DIR ]]; then
+	find "$SISU_COVERAGE_TARGET_DIR" -name '*.profraw' -delete
+fi
 git diff --no-color --no-ext-diff -U0 --src-prefix=a/ --dst-prefix=b/ "$base" >"$out/changes.diff"
 
 if [[ -n $partial ]]; then

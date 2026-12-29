@@ -212,3 +212,9 @@ priority = 100
 filter = "binary(cases) & (test(run::) | test(memory::) | test(run_fail::) | test(site_run::) | test(site_run_fail::))"
 priority = 100
 slow-timeout = { period = "60s", terminate-after = 3 }
+
+# These unit tests sweep all seeds, fixtures, or deep alias limits in one test (6 to 30 s each),
+# so they start first instead of extending the tail of `make test`.
+[[profile.default.overrides]]
+filter = "package(sisuc) & kind(lib) & (test(=fuzz_program::tests::join_order_check_should_hold_for_the_fuzz_seeds) | test(=diagnostic::explanations::spans_should_lie_on_char_bounds_after_a_multibyte_comment) | test(=generate::coverage::every_variant_should_be_generated) | test(=fuzz::tests::every_seed_should_pass) | test(=diagnostic::explanations::each_safe_fix_should_remove_exactly_its_diagnostic) | test(=diagnostic::explanations::each_unsafe_fix_should_parse) | test(=fuzz_program::tests::program_should_pass_and_leave_no_directory_behind) | test(=check::tests::aliases::a_plus_that_is_checked_again_should_report_the_limit_at_the_use_of_the_alias) | test(=generate::coverage::walked_programs_should_hold_every_walk_property) | test(=fuzz_program::tests::a_gated_main_should_pass_every_property) | test(=generate::coverage::every_short_input_checks_clean) | test(=diagnostic::explanations::safe_fixes_remove_their_code_in_every_fixture))"
+priority = 100

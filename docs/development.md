@@ -131,7 +131,9 @@ command. Run a script directly for the flags no target passes, such as
 
 The `dev` and `test` profiles build `sisuc` at `opt-level = 1`, with debug
 assertions and overflow checks on, because the tests run the checker thousands
-of times.
+of times. They set `debug = 0` and `lto = "off"` so incremental edits stay
+fast; panics still print file and line, and `CARGO_PROFILE_DEV_DEBUG=2` turns
+full debug info back on for a debugger.
 
 The end-to-end cases are files. The `cases` test binary runs one test per
 `.sisu` file in three directories under `crates/sisuc/tests`:
@@ -416,7 +418,9 @@ CLI flags override the environment variables, and the last flag wins.
 
 `make test`, `make form-matrix`, `make memory-safety`, `make coverage`, `make miri`, `make fuzz`,
 `make fuzz-coverage`, `make fuzz-gaps`, `make bench`, `make compile-speed` and `make scaling`
-hold one lock for all the worktrees of the clone. The lock is `.git/sisu-heavy-run.lock`
+hold one lock for all the worktrees of the clone. `make test`, `make form-matrix` and
+`make memory-safety` compile test binaries before they take the lock, so other worktrees do not
+wait on `rustc`. The lock is `.git/sisu-heavy-run.lock`
 (`scripts/heavy-run.sh`). Two such runs at the same time link hundreds
 of programs at once, and then the disk stops for every other process. So a
 second run prints `heavy-run: waiting for this run to end: <command> in
@@ -491,7 +495,8 @@ coverage-relevant file.
 
 The run uses the nextest `ci` profile, unless `NEXTEST_PROFILE` names another
 one. The kills of the `ci` profile in `.config/nextest.toml` are sized for
-coverage.
+coverage. After writing the reports, a normal run deletes `.profraw` files
+under `target/llvm-cov-target` to save disk space; `NO_CLEAN=1` keeps them.
 
 Programs that the tests compile link an uninstrumented runtime, whose two
 archives are built in `target/llvm-cov-runtime` and copied next to the

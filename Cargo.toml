@@ -59,6 +59,11 @@ redundant_clone = "warn"
 # code calls it over the C ABI; a Rust panic must never unwind into it. Tests
 # ignore this setting.
 panic = "abort"
+# Full DWARF and thin-local LTO on the compiler test build add tens of seconds
+# to each edit. Panics still print file and line; set `CARGO_PROFILE_DEV_DEBUG=2`
+# when you attach a debugger.
+debug = 0
+lto = "off"
 
 # The tests run the checker thousands of times, and at opt-level 1 the checker tests take about
 # half the time.
