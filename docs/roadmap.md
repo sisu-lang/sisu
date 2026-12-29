@@ -590,7 +590,7 @@ and its memory model and everyday ergonomics from Swift (ADR 0004).
 Every later milestone should move real code toward this:
 
 ```
-import std.os
+import std.env
 
 enum Shape {
     Circle(radius: f64)
@@ -614,7 +614,7 @@ fn main() {
 
     print("Total area: {total}")
 
-    let name = os.env("USER") ?? "stranger"
+    let name = env.var("USER") ?? "stranger"
     print("Hello, {name}!")
 }
 ```
@@ -659,7 +659,7 @@ that new targets stay cheap:
 ## Early tooling
 
 These help you learn from the compiler and read Sisu code. Each one is small,
-so it does not wait for the later goals:
+so it does not wait for later horizons:
 
 - One `sisu` binary with subcommands, as with the `go` and `zig` commands.
   One binary means the compiler and the build tool can never be different
@@ -717,7 +717,8 @@ so it does not wait for the later goals:
   `.sisu` file with it, so a change that slows the compiler shows up in the
   change that made it.
 - Editor syntax highlighting moves to a Tree-sitter grammar in Horizon 2.
-  One grammar serves GitHub, VS Code, Neovim, Zed, and Helix.
+  It serves GitHub, Neovim, Zed, and Helix, with a TextMate grammar if VS Code
+  needs one.
 - ARM64 Linux and ARM64 macOS as hosts work: `scripts/install-llvm.sh` picks
   LLVM's `Linux-X64`, `Linux-ARM64` or `macOS-ARM64` build by `uname -s` and
   `uname -m`. CI's "Test (ARM64)" job runs the tests on an `ubuntu-26.04-arm`
@@ -775,7 +776,7 @@ Bug fixes run continuously alongside feature work.
 | 9 | Closures, function types, `Iterator` and `Iterable`, `Range<T>`, and lazy iterator methods (`map`, `filter`, `count`, `sum`, `filter_some`) | Closures first: a function that takes `(i64) -> bool` runs with a capturing closure. Then `words.filter(w => w.len() > 3).count()` runs |
 | 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks |
 | Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return |
-| 10 | Named arguments, default parameters, tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Hash`/`Ord` | Named arguments, defaults, tuples, newtypes, and update syntax run cleanly |
+| 10 | Named arguments, default parameters, tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, tuples, newtypes, and update syntax run cleanly |
 | Core completeness | `where` associated-type constraints, default interface methods, raw/multiline strings (`"""..."""`), byte literals (`b"..."`), checked/saturating integer ops, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | `Iterator.sum()` writes cleanly in Sisu with `where Item == i64`, and binary/text helpers compile |
 | 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map`, `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, and Advent of Code style word/graph tools read like Python |
 
@@ -908,8 +909,8 @@ decision, 2026-10-15). Each milestone's proof program is a few dozen
 lines, too small to show what goes wrong at size: error handling that
 nests, awkward module boundaries, missing collection methods, slow builds.
 So from milestone 8 on, one program grows with the language: Sisu's own
-lexer, written in Sisu, and later its parser. It turns the self-hosting
-stretch goal into steps.
+lexer, written in Sisu, and later its parser. It breaks Horizon 3 self-hosting
+into steps.
 
 - Milestone 8 starts it, with tokens as an enum and the lexer over the
   `chars()` of its input, read from standard input (milestone 5). It waits
@@ -936,8 +937,8 @@ stretch goal into steps.
   - Milestone 11: `char` classification (`is_ascii_digit`,
     `is_ascii_alphabetic`, ...) in the prelude, as Sisu code. The lexer tests
     ranges of `char` until then.
-  - Milestone 11, then 12: `os.exit(code)` (milestone 11) and `main` that
-    returns an error (milestone 12). The lexer sets no exit code, so it panics
+  - Milestone 12, then Horizon 2: `main` returning an error (milestone 12) and
+    `env` exit codes (Horizon 2). The lexer sets no exit code yet, so it panics
     with exit code 101 where it cannot go on.
   - Milestone 10: tuples. `match (brace, resumed)` replaces the nested `if`s
     of the lexer.
@@ -1021,7 +1022,7 @@ once the decisions it needs are settled:
   Tests sit next to the code, as in Rust and Zig, with no test module, and the
   compiler's own `tests/run` cases can use `assert`.
 - **Tooling**: everything under "Early tooling", plus parser error recovery,
-  lints, linking with `lld`, and debug info from Horizon 2.
+  lints, making `lld` the default linker, and debug info from Horizon 2.
 
 Milestone 8 is done, so milestone 12 and the Sisu prelude can start,
 iterator methods once closures are done too, and generated conformances on
@@ -1183,8 +1184,8 @@ Each is small once its milestone's main feature exists:
 ### Modules (milestone 11)
 
 [ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)
-records the design. Part 1 is modules and `pub`; part 2 is the standard
-library.
+records the design. Part 1 is modules and `pub`; part 2 is core primitives
+(`string` methods, `Map`, `Set`, `Deque`, `Heap`, sorting, and `Bytes`).
 
 - One file is one module, and its path from the root names it:
   `report/table.sisu` is `report.table`. A parent file needs no
@@ -1218,38 +1219,33 @@ library.
   ([ADR 0045](adr/0045-codegen-units-split-by-default.md)). Each generated name,
   the reference-count helpers too, carries its module path, so two modules
   with a class of the same name do not clash. `main` keeps its name.
-- Separate compilation and build caching wait until `--time` shows builds
-  are slow. Then a cache needs a stable assignment of functions to units,
-  such as one unit per Sisu module (ADR 0045). Inferred ownership
+- Separate compilation and per-module object caching arrive in Horizon 2.
+  A cache needs a stable assignment of functions to units, such as one unit
+  per Sisu module (ADR 0045). Inferred ownership
   ([ADR 0029](adr/0029-parameters-are-borrowed-unless-consumed.md)) and
   monomorphized generics need the whole program, so a cache key must cover
   more than one file's source.
 - A small prelude is visible in every file without an import, and no module
   may declare a prelude name.
 - Later, with projects: `sisu.toml`, path and Git dependencies chosen by
-  minimal version selection, a lock file of hashes, and script dependencies
-  in a `---` fence at the top of a file (see "Packages" in "Gaps before
-  production").
+  minimal version selection, and a lock file of hashes. Scripts declare
+  dependencies in a `---` fence at the top (see "Packages and projects").
 
 ## Concurrency
 
-Status: proposal, 2026-10-10, revised after a review by gpt-6.1-sol. The
-memory model is ADR 0010 (proposed). The model gets a design session of its
-own before a spec (the user, 2026-10-29), and this section is input to that
-session, not a decision. The session takes two findings from the
-2026-10-29 review. First, an accepted socket cannot cross into a task, so
-the usual server loop that accepts and then spawns does not compile
-(ADR 0027's third program). Second, large read-only data is copied into
-each task until `Shared<T>` exists. Concurrency needs generics for
-`Channel<T>` (milestone 8) and closures for `spawn` (milestone 9).
+Status: core model decided 2026-12-29 for Horizon 2; exact APIs wait for the
+concurrency spec. The memory model is ADR 0010 (proposed). Concurrency needs
+generics for `Channel<T>` (milestone 8) and closures for `spawn` (milestone 9).
+Move-only handles such as sockets cross into a task by a move
+([ADR 0046](adr/0046-structs-replace-classes.md),
+[ADR 0057](adr/0057-move-only-structs.md)).
 
 The model takes isolation from Elixir and typed channels from Go:
 
-- **Tasks share no objects (ADR 0010).** Every value that crosses into another
-  task is copied: a `spawn` capture, a `send`, a `join` result. Channel and
-  task handles are shared. A value that cannot be copied, such as a file
-  handle, is a compile error. Reference counts stay non-atomic, and data races
-  cannot happen.
+- **Tasks share no objects (ADR 0010).** Every copyable value that crosses
+  into another task is copied: a `spawn` capture, a `send`, a `join` result.
+  Move-only handles move across. Channel and task handles are shared.
+  Reference counts stay non-atomic, and data races cannot happen.
 - **Typed, bounded channels.** `Channel<T>(capacity: n)` with `send`, `recv`,
   `close` and `for x in ch`. A full channel makes `send` wait, so a fast
   producer cannot fill memory.
@@ -1258,8 +1254,7 @@ The model takes isolation from Elixir and typed channels from Go:
   task and needs no lock.
 - **Structured tasks.** `scope(s => { s.spawn(...) })` ends only after every
   task it started has ended, as with Kotlin's `coroutineScope`, Swift's
-  `TaskGroup` and Rust's `thread::scope`. No task outlives its scope, and
-  `join()` returns the task's result.
+  `TaskGroup` and Rust's `thread::scope`. No task outlives its scope.
 - **One colorless concurrency model across every scale (decided 2026-12-29).**
   Sisu uses structured tasks (`scope`, `spawn`, `Channel`, `select`,
   cancellation, and timeouts) with no `async`/`await` function coloring.
@@ -1272,11 +1267,11 @@ The model takes isolation from Elixir and typed channels from Go:
   tasks over OS threads. `Shared<T>` shares deeply immutable graphs across
   tasks with zero copies.
 - **Task-isolated panic recovery with `drop` unwinding.** A panicking task
-  unwinds its frames, runs `NoCopy` `drop` blocks, and reports failure to
-  `join`. One failing request never crashes a service process.
+  unwinds its frames, runs `NoCopy` `drop` blocks, and returns a failure from
+  `join()` (`T | Panic`). One failing request never crashes a service process.
 
 ```rust
-fn main() {
+fn main() -> unit | Panic {
     let lines = Channel<string>(capacity: 100)
     let total = scope(s => {
         s.spawn(() => {
@@ -1291,23 +1286,25 @@ fn main() {
                 words
             }))
         }
-        workers.map(w => w.join()).sum()
+        let mut sum = 0
+        for w in workers { sum += w.join()? }
+        sum
     })
     print("words: {total}")
 }
 ```
 
-How it uses the machine:
+How Stage 1 uses the machine:
 
 - **CPU-bound work** wants about one task per core (`cpu_count()`). Linux
   spreads the threads across the cores, so the work runs in parallel.
-- **A blocked task** sleeps on a condition variable and uses no CPU.
-- **Thousands of tasks are practical, not millions.** Rust gives each thread
-  a 2 MiB stack by default, but that is address space: only the pages a task
-  touches use memory. Measured on Linux with Rust `std::thread`
+- **A blocked task** sleeps on a condition variable or reactor wait and uses
+  no CPU.
+- **Stage 1 thread scale.** In Stage 1 (1:1 threads), thousands of tasks are
+  practical, not millions. Measured on Linux with Rust `std::thread`
   (2026-10-10): starting and joining a thread takes about 30 µs, and 1,000
-  waiting threads use about 11 KB of memory each. The cost of copying a value
-  is not yet measured.
+  waiting threads use about 11 KB of memory each. Stage 2's M:N scheduler
+  lifts that limit.
 
 The copy follows ADR 0010. Codegen copies each counted part, using one visited
 map per crossing so shared blocks keep their shape. A move-only value crosses
@@ -1321,34 +1318,22 @@ The spec must settle these before work starts:
   closing by mistake.
 - **Order.** Messages arrive in the order their `send` calls succeeded.
 - **Leaving a scope early** through `return` or `?`. Decide whether the scope
-  waits for its tasks or cancels them. Cancellation can only be cooperative,
-  at a channel wait; forcing a thread to stop is unsafe.
-- **`join`.** `join() -> T` now. When a task can die alone on a panic, add
-  `try_join() -> Result<T, Panic>`, so no program breaks.
+  waits for its tasks or cancels them cooperatively.
+- **`join` failure type.** `join() -> T | Panic` returns the task result or a
+  panic value. The spec settles the `Panic` type and whether a convenience
+  re-panicking helper exists.
 - **What crossing means** for a closure that captures closures, for an
   iterator, and for a value in a top-level `const`.
+- **Stage 2 M:N hazards.** Blocking C calls, thread-local state, stack limits,
+  and loops without yield points behave differently under M:N scheduling.
+  Unwinding across stackful frames must also be settled explicitly.
 - **Lazy iterators.** Milestone 9's `map` is lazy, so mapping `s.spawn` over
   a range and then `join` over the result would start each task and join it
   before starting the next. The example collects the handles first for that
   reason.
 
-The work splits into three milestones: copying across tasks; tasks and
-scopes; channels. The tests cover shared objects and cycles in a copy,
-closures inside closures, messages freed while still queued, a `close` racing
-with `send`, every way to leave a scope, and results passed back by `join`.
-
 Later, each with its own design:
 
-- `select` over several channels, and timeouts.
-- A task that dies alone on a panic. That needs a way to leave its frames and
-  free its objects, and channels and files it holds must be cleaned up. A
-  memory arena per task frees memory but cleans up nothing else.
-- `Shared<T>`, for deeply immutable data read by many tasks without copies.
-  The whole object graph must be safe to share, not only its root.
-- Many tasks on a few threads (M:N), as in Go. Task and channel semantics do
-  not depend on which thread runs a task, but blocking C calls, thread-local
-  state, stack limits and loops with no yield point all behave differently,
-  so this is not a drop-in change.
 - A deadlock report when every live task waits on a channel, `join` or
   `scope`. Nothing outside the program can wake such tasks, but the check
   must run under the runtime's lock, and a task waiting for I/O or a timer
@@ -1370,7 +1355,9 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 
 - **Conditional compilation (`@cfg`).** Compile platform-specific code for OS
   and architecture differences in `std` and C FFI modules (such as
-  `@cfg(os: "linux")` or `@cfg(arch: "arm64")`).
+  `@cfg(os: "linux")`). Its design needs an ADR that amends
+  [ADR 0055](adr/0055-attributes.md) and decides whether every branch is
+  type-checked.
 - **Pattern expressions and `let`-chains.** Allow `x is Some(v)` pattern tests
   and chained conditions such as `if let a = f() && let b = g()`.
 - **Array patterns.** Support slice patterns such as `[first, ..rest]` in
@@ -1380,17 +1367,26 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 
 - **`Arena<T>` with generational IDs.** Value semantics removed classes and
   `weak` ([ADR 0046](adr/0046-structs-replace-classes.md)). A standard library
-  `Arena<T>` gives safe, fast handle-based graphs, ASTs, caches, and game
-  entities without raw pointers or reference cycles.
+  `Arena<T>` gives memory-safe handle-based graphs, ASTs, caches, and game
+  entities without raw pointers or cycles. Per ADR 0046, a copied arena cannot
+  catch a stale ID from its sibling copy.
 - **`FixedArray<T, N>`.** Inline fixed-size arrays on the stack or inside
-  structs with no header, count, or heap allocation. Generic code over `N`
-  joins once Horizon 3 adds `const fn` evaluation.
+  structs with no header, count, or heap allocation
+  ([docs/register.md](register.md)). Generic code over `N` joins once
+  Horizon 3 adds `const fn` evaluation.
 - **Portable SIMD (`Simd<T, N>`).** Fixed-width vector values (such as
   `Simd<f32, 4>` or `Simd<u8, 16>`) lowered directly to LLVM vector IR.
-- **Runtime and LLVM performance.** Link with `lld` (`--linker lld`) and
-  evaluate hot-runtime IR inlining or LTO. Keep `mir` optimizations measured by
-  benchmarks: ADR 0029 borrowed parameters, ADR 0030 box reuse, ADR 0043 takes,
-  and uniqueness or bounds-check analysis.
+- **Runtime and LLVM performance.** Make `lld` the default linker when
+  installed (`--linker lld` already ships) and evaluate hot-runtime IR inlining
+  or LTO. Keep `mir` optimizations measured by benchmarks: ADR 0029 borrowed
+  parameters, ADR 0030 box reuse, ADR 0043 takes, and uniqueness or
+  bounds-check analysis.
+
+### Concurrency and high-scale I/O
+
+Colorless structured tasks, channels, `select`, timeouts, task-isolated panic
+recovery, and the Stage 1 reactor to Stage 2 M:N scheduler upgrade land here
+(see [Concurrency](#concurrency)).
 
 ### Standard library battery
 
@@ -1455,9 +1451,9 @@ dependencies first ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-pri
   helpers), panic stack traces, safe stack-overflow reporting in place of
   `SIGSEGV`, `sisu bench` (`@bench`), and build profiles (`debug`/`release`,
   LTO, strip).
-- **Editor grammar and lints:** a Tree-sitter grammar for GitHub, VS Code,
-  Neovim, Zed, and Helix, plus built-in compiler warnings (unused imports,
-  tuple index lints, `@allow(...)`).
+- **Editor grammar and lints:** a Tree-sitter grammar for GitHub, Neovim, Zed,
+  and Helix (plus TextMate if VS Code needs it). Built-in compiler warnings
+  add unused imports, tuple index lints, and `@allow(...)`.
 - **Targets and proof:** static musl Linux builds, `--target <triple>`
   cross-compilation, and `selfhost/parser.sisu` checked against `--emit ast`.
 
@@ -1511,7 +1507,9 @@ and [ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md
 
 - **Library builds and C ABI exports:** `--lib` compiles static and shared
   libraries without `main` and exports C ABI functions for embedding Sisu into
-  C, Rust, Python, and Swift hosts.
+  C, Rust, Python, and Swift hosts. This work needs the exports and
+  foreign-thread ADR named in
+  [ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md).
 - **WebAssembly (`wasm32-wasip1`):** WASI builds linked with `wasm-ld` and
   tested under `wasmtime`, unlocking an in-browser Sisu playground.
 - **Windows:** native COFF executables linked via `link.exe` or `lld-link`.
@@ -1601,9 +1599,13 @@ on real systems software and self-hosting:
 
 ## Open decisions
 
-- **Before file handles.** Milestone 12 adds file functions but no file handle.
-  User drop code and recovering from a panic are still due before a file
-  handle exists.
+- **Before file handles.** Resolved 2026-12-29. Milestone 12 adds file
+  functions first. Horizon 1 then adds implicit `drop` on `NoCopy` structs,
+  and Horizon 2 adds task-isolated panic unwinding before full file handles.
+- **`Map` iteration order.** Open before milestone 11 part 2: decide whether
+  `Map` keeps insertion order or leaves iteration order unspecified.
+- **`FixedArray<T, N>` literal syntax.** Open before Horizon 2: Rust's
+  `[i64; 3]` clashes with today's `[x; n]` growable array fill syntax.
 - **Same-scope shadowing.** Resolved in milestone 4: allowed. `let n = n.trim()`
   in the same scope declares a new binding, and the old one stays visible to
   its own right-hand side.

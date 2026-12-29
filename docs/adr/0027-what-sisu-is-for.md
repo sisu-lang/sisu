@@ -1,8 +1,8 @@
 # What Sisu is for
 
-Status: proposed, 2026-10-19; amended 2026-12-27, 2026-12-29. This ADR has two
-parts, accepted separately. "What Sisu is for" records the owner's answers and
-is accepted on its own. The 2026-12-27 amendment widens Sisu's long-term target
+Status: accepted, 2026-12-29 (proposed 2026-10-19; amended 2026-12-27,
+2026-12-29). "What Sisu is for" was accepted first, and "Capability horizons"
+is accepted as of 2026-12-29. The 2026-12-27 amendment widens Sisu's target
 domains to general-purpose native software above the operating system kernel.
 The 2026-12-29 amendment replaces the proposed lean 1.0 gate with four
 capability horizons. Sisu builds full systems, verification, metaprogramming,
@@ -33,7 +33,7 @@ well. They arrange data in flat arrays with ids, copy across tasks, and watch
 for hidden copies on writes ([ADR 0046](0046-structs-replace-classes.md)).
 
 Sisu grows through four capability horizons instead of rushing a lean 1.0
-release. Real proof programs test each horizon before Sisu freezes stability.
+release. Real proof programs test the language before Sisu freezes stability.
 
 **Why Sisu.** Native code that reads like Python, strict enough that
 agent-written code is safe to accept, and fast and easy to verify. Agents now
@@ -63,28 +63,33 @@ it. Stability promises start only after Horizons 1 to 3 prove the language.
 
 ## Capability horizons
 
-Sisu organizes its roadmap into four horizons ([Roadmap](../roadmap.md)). Each
-horizon ends with concrete proof programs and verification gates.
+Sisu organizes all planned work into four capability horizons. The
+[Roadmap](../roadmap.md#capability-horizons) holds the full feature lists and
+milestone order.
 
-### Horizon 1: Core language and correctness
+- **Horizon 1: Core language and correctness.** Finishes closures, iterators,
+  `T | E`, `?`, implicit `drop` on `NoCopy`, tuples, newtypes, and core
+  language completeness. It also lands incremental-ready modules and core data
+  primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`).
+- **Horizon 2: Systems and application bring-up.** Adds `Arena<T>`,
+  `FixedArray<T, N>`, `Simd<T, N>`, and the OS and app `std` battery (`io`,
+  `fs`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`,
+  `json`). It also adds colorless high-scale I/O, C FFI
+  ([ADR 0060](0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)),
+  `sisu.toml` packages with capability guards, core DX tools, and
+  `selfhost/parser.sisu`. HTTP, TLS, SQLite, regex, and GUI stay outside `std`.
+- **Horizon 3: Verification, metaprogramming, and self-hosting.** Adds
+  advanced `sisu verify` gates (determinism, `@property`, `@fuzz`, `--mutate`,
+  `where` invariants, offline Z3 verifier, `--report-*`, and `--emit api`).
+  It also adds `const fn` on a MIR interpreter, static compile-time reflection,
+  `--lib` exports, `wasm32-wasip1`, Windows, and full self-hosted `sisuc`.
+- **Horizon 4: Stability and maturity.** Freezes a formal specification (100%
+  [ADR 0050](0050-reference-rules-have-ids-that-tests-name.md) rule IDs plus a
+  grammar page), a stability and editions policy, and stable release promotion.
 
-Finishes everyday language syntax, error handling, resource cleanup, modules,
-and core data primitives:
+### Horizon 2 bring-up proof programs
 
-- **Sequence:** closures and iterators (M9), `T | E` and `?` (M12), implicit
-  `drop` blocks on `NoCopy` structs, named arguments/tuples/newtypes (M10),
-  and incremental-ready modules with `pub` (M11).
-- **Completeness:** `where` associated-type constraints, default interface
-  methods, raw/multiline strings, byte literals, checked/saturating integer
-  operations, and endian byte conversions.
-- **Core primitives:** everyday `string` methods (`split`, `trim`, `find`,
-  `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map`, `Set`, `Deque`,
-  `Heap`, sorting, and `Bytes`/`ByteBuf`.
-
-### Horizon 2: Systems and application bring-up
-
-Makes Sisu practical for real CLI tools, scripts, proxies, services, and
-low-level data tools. Three bring-up proof programs validate it:
+Three concrete programs prove Horizon 2 works in real tools and services:
 
 1. **A file-processing tool:** reads a directory of text files, aggregates
    them, and prints a report. A missing or unreadable file reports its path
@@ -93,59 +98,6 @@ low-level data tools. Three bring-up proof programs validate it:
    subprocesses, parses output, and checks exit status.
 3. **A small service:** a TCP service behind a proxy that handles concurrent
    connections, survives per-task panics, and stops cleanly on signal.
-
-Horizon 2 adds:
-
-- **Systems data and performance:** `Arena<T>`, `FixedArray<T, N>`, and
-  portable `Simd<T, N>` vectors lowered to LLVM vector IR.
-- **Standard library battery:** `io` (`Reader`/`Writer`), `fs`/`path`,
-  `process`, `env`, `signal`, injectable `time`, injectable `rand` (PRNG and
-  OS CSPRNG), `net` (TCP/UDP/Unix), and `json`. HTTP, TLS, SQLite, regex,
-  and GUI stay outside `std` as packages.
-- **Colorless high-scale I/O:** structured tasks (`scope`, `spawn`, `Channel`,
-  `select`, cancellation, timeouts, and task-isolated panic recovery with `drop`
-  unwinding). The runtime starts on 1:1 threads plus a non-blocking reactor,
-  then scales to an M:N work-stealing stackful scheduler with `Shared<T>`.
-- **C FFI ([ADR 0060](0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)):**
-  module-level `import unsafe`, per-call `unsafe`, `CPtr<T>`, `extern struct`,
-  and standalone `sisu-bindgen`.
-- **Packages:** `sisu.toml` with path and Git dependencies, minimal version
-  selection, `sisu.lock`, workspaces, `---` script frontmatter,
-  `@non_exhaustive`, and dependency capability (`import unsafe`) permissions.
-- **Tooling and targets:** `sisu fmt`, `sisu fix`, `sisu lsp`, incremental
-  builds, DWARF debug info, panic stack traces, and stack-overflow reporting.
-  Horizon 2 also adds a Tree-sitter grammar, `sisu bench`, static musl Linux,
-  `--target` cross-compilation, and `selfhost/parser.sisu`.
-
-### Horizon 3: Verification, metaprogramming, and self-hosting
-
-Builds Sisu's standout verification tooling, compile-time power, extra
-targets, and full self-hosting before any stability freeze:
-
-- **Advanced `sisu verify` gates:** determinism (`--repeat`, `--seed`),
-  `@property` with shrinking, `@fuzz`, and user-code mutation testing
-  (`--mutate`). It also adds struct `where` invariants, an optional offline Z3
-  verifier (`requires`/`ensures`, `@checkfree`/`@noalloc` over
-  `--emit mir-json`), `--report-*` checks, and `--emit api`.
-- **Compile-time evaluation and reflection:** explicit `const fn` on a
-  deterministic MIR interpreter, plus static compile-time reflection
-  (`fields_of`, `variants_of`, respecting `pub` with zero runtime metadata).
-- **Targets and embedding:** `--lib` static/shared library builds with C ABI
-  exports, `wasm32-wasip1` (including a browser playground), and Windows.
-- **Self-hosting:** full `sisuc` compiler written in Sisu, targeting LLVM
-  through Horizon 2's C FFI.
-
-### Horizon 4: Stability and maturity
-
-Freezes the language only after Horizons 1 to 3 prove it on real software and
-self-hosting:
-
-- A formal language specification built from `docs/reference/` with 100%
-  [ADR 0050](0050-reference-rules-have-ids-that-tests-name.md) rule IDs and a
-  complete grammar page.
-- A stability, deprecation, and editions policy.
-- Stable release promotion (`releases/latest/` switches from nightly builds to
-  stable releases).
 
 ### Non-goals
 

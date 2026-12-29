@@ -86,5 +86,9 @@ single-binary child-process runner, and compiler-native coverage.
   measured bottleneck on large test suites.
 - `--sanitize address` works on macOS and removes the macOS ASan skip in
   `sisu verify`.
-- Milestone 12 adds file I/O, clock, environment, or randomness and triggers the
-  deferred `determinism` gate.
+- Horizon 2 adds injectable `time` and `rand` and triggers the deferred
+  `determinism` gate in Horizon 3.
+
+Note (2026-12-29): the four-horizon roadmap ([ADR 0027](0027-what-sisu-is-for.md))
+moves the `determinism` gate from milestone 12 to Horizon 3, after Horizon 2
+adds injectable `time` and `rand`. File I/O alone does not trigger it.

@@ -190,8 +190,8 @@ text = "Struct <code>where</code> invariants"
 state = "planned"
 notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
-# source: docs/roadmap.md ("What works today", the sections on decided and proposed work (Map,
-# os.env, os.exit, io), "Open decisions" (substring views)); docs/adr/0009, 0014-0017, 0042
+# source: docs/roadmap.md ("What works today", "Horizon 1", "Horizon 2", "Open decisions"
+# (substring views)); docs/adr/0009, 0014-0017, 0042
 [[area]]
 id = "stdlib"
 name = "Standard library"
