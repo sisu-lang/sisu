@@ -1,0 +1,88 @@
+// GIVEN an enum with boxed `F?` and `F??` fields
+// AND a match arm passing a runtime optional yielding `None` or `Some(None)` into a token-reusing construction
+// WHEN compiled at `-O0` and `-O2` and run under ASan, Valgrind, and `--rc-checks`
+// THEN `-O0` IR emits `box.none` and `layer.none` calling `@sisu_rc.free.`
+// AND `-O2` IR frees the token on dynamic `None` and omits the free when statically `Some`
+// AND the program prints the expected output with 0 leaks and 0 RC faults
+
+enum Chain {
+    End
+    Link(string, Chain?)
+}
+
+enum Nested {
+    End
+    Link(string, Nested??)
+}
+
+fn label(seed: string, name: string) -> string {
+    seed + "-" + name
+}
+
+fn rewrite_chain_opt(c: Chain, drop_next: bool, tag: string) -> Chain {
+    match c {
+        Link(s, Some(n)) => {
+            let next: Chain? = if drop_next { None } else { Some(n) }
+            Chain.Link(s + tag, next)
+        }
+        Link(s, None) => Chain.Link(s + tag, None)
+        End => Chain.End
+    }
+}
+
+fn rewrite_nested_opt(n: Nested, drop_outer: bool, drop_inner: bool, tag: string) -> Nested {
+    match n {
+        Link(s, Some(Some(inner))) => {
+            let next: Nested?? = if drop_outer {
+                None
+            } else if drop_inner {
+                Some(None)
+            } else {
+                Some(Some(inner))
+            }
+            Nested.Link(s + tag, next)
+        }
+        Link(s, Some(None)) => Nested.Link(s + tag, Some(None))
+        Link(s, None) => Nested.Link(s + tag, None)
+        End => Nested.End
+    }
+}
+
+fn chain_text(c: Chain) -> string {
+    match c {
+        End => "end"
+        Link(s, Some(n)) => s + "->" + chain_text(n)
+        Link(s, None) => s + "->none"
+    }
+}
+
+fn nested_text(n: Nested) -> string {
+    match n {
+        End => "end"
+        Link(s, Some(Some(inner))) => s + ">>" + nested_text(inner)
+        Link(s, Some(None)) => s + ">none"
+        Link(s, None) => s + "->none"
+    }
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let empty_flag = seed.len() == 0
+
+    let c1 = Chain.Link(label(seed, "a"), Some(Chain.Link(label(seed, "b"), None)))
+    print(chain_text(rewrite_chain_opt(c1, !empty_flag, "!")))
+    let c2 = Chain.Link(label(seed, "c"), Some(Chain.Link(label(seed, "d"), None)))
+    print(chain_text(rewrite_chain_opt(c2, empty_flag, "?")))
+
+    let c3 = Chain.Link(label(seed, "e"), Some(Chain.Link(label(seed, "f"), None)))
+    let c3_saved = c3
+    print(chain_text(rewrite_chain_opt(c3, !empty_flag, "*")))
+    print(chain_text(c3_saved))
+
+    let n1 = Nested.Link(label(seed, "n1"), Some(Some(Nested.Link(label(seed, "n2"), None))))
+    print(nested_text(rewrite_nested_opt(n1, !empty_flag, empty_flag, "!")))
+    let n2 = Nested.Link(label(seed, "n3"), Some(Some(Nested.Link(label(seed, "n4"), None))))
+    print(nested_text(rewrite_nested_opt(n2, empty_flag, !empty_flag, "?")))
+    let n3 = Nested.Link(label(seed, "n5"), Some(Some(Nested.Link(label(seed, "n6"), None))))
+    print(nested_text(rewrite_nested_opt(n3, empty_flag, empty_flag, "+")))
+}
