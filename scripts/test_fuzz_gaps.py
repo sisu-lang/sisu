@@ -210,8 +210,9 @@ class Gaps(unittest.TestCase):
             run = self.reached(
                 [record("conformance.rs", FN, 1)], [record("conformance.rs", FN, 1)], known
             )
-            self.assertEqual(run.code, 0, run.out)
-            self.assertIn("Warning", run.out)
+            self.assertEqual(run.code, 1, run.out)
+            self.assertNotIn("Warning", run.out)
+            self.assertIn("These known keys match no gap.", run.out)
             self.assertIn(FN_KEY, run.lines)
         for file in (
             "generate/item.rs",
@@ -330,8 +331,10 @@ class Gaps(unittest.TestCase):
             run = self.reached([], [record("m.rs", m_f, 1)], f"## a reason\n{m_g}\n")
             self.assertEqual(run.code, 1, run.out)
             self.assertIn("m.rs\tsisuc::m::f", run.lines)
-            warning = next(i for i, line in enumerate(run.lines) if line.startswith("Warning"))
-            self.assertGreater(run.lines.index(m_g), warning)
+            stale_line = next(
+                i for i, line in enumerate(run.lines) if line.startswith("These known keys")
+            )
+            self.assertGreater(run.lines.index(m_g), stale_line)
         with self.subTest("a key holds its file"):
             run = self.reached([], [record("b.rs", m_f, 1)], "## a reason\na.rs\tsisuc::m::f\n")
             self.assertEqual(run.code, 1, run.out)
@@ -347,7 +350,10 @@ class Gaps(unittest.TestCase):
                 self.assertNotIn("Warning", run.out)
         with self.subTest("no gap, one stale key"):
             run = self.reached([], [record("a.rs", FN, 0)], f"## a reason\n{m_g}\n")
-            self.assertEqual(run.code, 0, run.out)
+            self.assertEqual(run.code, 1, run.out)
+            self.assertNotIn("Warning", run.out)
+            self.assertIn("These known keys match no gap.", run.out)
+            self.assertIn(m_g, run.lines)
             self.assertIn("measured 3 functions", run.out)
             self.assertIn("Known keys: 1", run.out)
 

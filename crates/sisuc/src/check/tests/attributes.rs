@@ -1199,8 +1199,14 @@ fn test_attribute_forms_should_pass_check_without_main() {
         ),
     ];
     for (row, src, timeout_secs, panic, skip) in rows {
-        let (program, ds) =
-            check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+        let (program, ds) = check_with_mode(
+            &parse_ok(src),
+            &prelude,
+            src,
+            &[],
+            tir::CompileMode::Check,
+            false,
+        );
         assert!(ds.is_empty(), "row `{row}`: {ds:?}");
         let program = program.unwrap_or_else(|| panic!("row `{row}` should check"));
         let test = program.functions[0]
@@ -1218,7 +1224,14 @@ fn test_attribute_forms_should_pass_check_without_main() {
 fn returning_value_from_test_should_not_suggest_return_type() {
     let prelude = prelude_program(PRELUDE_SOURCE);
     let src = "@test\nfn t() { return 1 }\nfn main() {}";
-    let (_, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+    let (_, ds) = check_with_mode(
+        &parse_ok(src),
+        &prelude,
+        src,
+        &[],
+        tir::CompileMode::Check,
+        false,
+    );
     let d = ds
         .iter()
         .find(|d| d.code() == Code::UnexpectedReturnValue)
@@ -1298,7 +1311,14 @@ fn invalid_test_attribute_targets_and_args_should_report_errors() {
         ),
     ];
     for (row, src, code, pos) in rows {
-        let (_, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+        let (_, ds) = check_with_mode(
+            &parse_ok(src),
+            &prelude,
+            src,
+            &[],
+            tir::CompileMode::Check,
+            false,
+        );
         let got: Vec<_> = ds
             .iter()
             .filter(|d| d.severity() == Severity::Error)
@@ -1356,7 +1376,14 @@ fn invalid_test_signatures_and_calls_should_report_errors() {
         ),
     ];
     for (row, src, code, pos, secondary) in rows {
-        let (_, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+        let (_, ds) = check_with_mode(
+            &parse_ok(src),
+            &prelude,
+            src,
+            &[],
+            tir::CompileMode::Check,
+            false,
+        );
         let got: Vec<_> = ds
             .iter()
             .filter(|d| d.severity() == Severity::Error)
@@ -1394,7 +1421,7 @@ fn skipped_helper() -> i64 { 3 }\n\
         tir::CompileMode::Test,
         tir::CompileMode::Verify,
     ] {
-        let (program, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], mode);
+        let (program, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], mode, false);
         assert!(program.is_some(), "mode `{mode:?}`: {ds:?}");
         assert!(ds.is_empty(), "mode `{mode:?}`: {ds:?}");
     }
@@ -1412,7 +1439,14 @@ fn main() {
     my_hlpr()
 }
 ";
-    let (_, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+    let (_, ds) = check_with_mode(
+        &parse_ok(src),
+        &prelude,
+        src,
+        &[],
+        tir::CompileMode::Check,
+        false,
+    );
     assert_eq!(ds.len(), 2, "{ds:?}");
     assert_eq!(ds[0].code(), Code::FunctionNotFound);
     assert!(

@@ -16,8 +16,9 @@
 #                                     and seeds, and how many inputs reach codegen
 #   scripts/fuzz.sh --target program --gaps   the functions that a valid program reaches and no
 #                                     fixed seed reaches (scripts/fuzz_gaps.py); exits 1 on a new
-#                                     gap and 2 when the comparison cannot trust a measurement,
-#                                     each with its section appended to fuzz/artifacts/summary.md.
+#                                     gap or a stale known key, and 2 on an untrusted
+#                                     measurement. Each writes its section to
+#                                     fuzz/artifacts/summary.md.
 #                                     A directory with no program exits 2, and a tool that fails
 #                                     gives its own status. Neither writes a section.
 # The seeds of front_end are the .sisu files of the test tree. The seeds of program are 128

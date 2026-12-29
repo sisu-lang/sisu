@@ -3,7 +3,8 @@
 A filter that matches no test does nothing and says nothing: a renamed test then loses its
 override. A `default-filter` is checked the same way. It also must leave out only the memory tests
 (`DEFAULT_FILTER_OUT`) and the form matrix binary (`DEFAULT_FILTER_OUT_BINARY`). Then a loose leaf
-cannot drop other tests from `make test`.
+cannot drop other tests from `make test`. It also checks that `build-runtime` covers each
+`#[cfg(test)]` module in `crates/sisuc/src/` that calls `test_runtime`.
 
 Usage: python3 nextest_filters.py CONFIG LIST_JSON
 CONFIG is .config/nextest.toml. LIST_JSON is the output of
@@ -11,9 +12,10 @@ CONFIG is .config/nextest.toml. LIST_JSON is the output of
 matches no test. It prints one for each leaf that is not `=name` or a substring: nextest also has
 /regex/, ~x and #glob, which this check does not read. It also prints one line for each test that
 the default-filter leaves out and that is no memory test. It does the same for a binary that is
-not the form matrix. It prints one for each memory test that the default-filter keeps. It exits 1
-when it prints a line. It prints each line where a stale leaf is. It skips an override with a
-`platform` key. It prints nothing and exits 0 when every leaf is fine.
+not the form matrix. It prints one for each memory test that the default-filter keeps. It prints
+one line for each `#[cfg(test)]` module calling `test_runtime` without a matching `build-runtime`
+prefix. It exits 1 when it prints a line. It prints each line where a stale leaf is. It skips an
+override with a `platform` key. It prints nothing and exits 0 when every check passes.
 """
 
 import json
@@ -35,6 +37,141 @@ DEFAULT_FILTER_OUT_BINARY = "sisuc::form_matrix"
 TOKEN = re.compile(
     r"""'''.*?'''|\"\"\".*?\"\"\"|'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|#[^\n]*""", re.DOTALL
 )
+# Comments, raw/byte/C/normal string literals, and single-char literals (not lifetimes).
+RUST_NOISE = re.compile(
+    r"""[bc]?r(#*)".*?"\1|[bc]?"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|/\*.*?\*/|//[^\n]*""",
+    re.DOTALL,
+)
+CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+MOD_DECL = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])")
+TEST_RUNTIME_CALL = re.compile(r"\btest_runtime\s*\(")
+FN_KEYWORD = re.compile(r"\bfn$")
+
+
+def strip_rust(text: str) -> str:
+    """Return Rust source with comments and literals replaced by spaces, keeping newlines."""
+    return RUST_NOISE.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), text)
+
+
+def skip_attributes(code: str, start: int) -> int:
+    """Return the index after whitespace and contiguous `#[...]` attributes from `start`."""
+    pos = start
+    length = len(code)
+    while pos < length:
+        while pos < length and code[pos].isspace():
+            pos += 1
+        if pos + 1 < length and code[pos] == "#" and code[pos + 1] == "[":
+            depth = 0
+            pos += 1
+            while pos < length:
+                if code[pos] == "[":
+                    depth += 1
+                elif code[pos] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        pos += 1
+                        break
+                pos += 1
+        else:
+            break
+    return pos
+
+
+def find_matching_brace(code: str, open_index: int) -> int:
+    """Return the index of the `}` matching the `{` at `open_index`, or `len(code)`."""
+    depth = 0
+    for pos in range(open_index, len(code)):
+        if code[pos] == "{":
+            depth += 1
+        elif code[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                return pos
+    return len(code)
+
+
+def _calls_test_runtime(code: str) -> bool:
+    """Return whether stripped Rust code calls `test_runtime(` (not `fn test_runtime`)."""
+    for match in TEST_RUNTIME_CALL.finditer(code):
+        before = code[: match.start()].rstrip()
+        if not FN_KEYWORD.search(before):
+            return True
+    return False
+
+
+def _module_prefix(src_root: Path, path: Path) -> tuple[str, ...]:
+    """Return the crate-relative module path segments for a Rust source file."""
+    rel = path.relative_to(src_root)
+    if rel.name in ("lib.rs", "main.rs"):
+        return ()
+    if rel.name == "mod.rs":
+        return rel.parent.parts
+    return (*rel.parent.parts, rel.stem)
+
+
+def _out_of_line_runtime_files(src_root: Path, sub_dir: Path, mod_name: str) -> list[str]:
+    """Return relative paths of out-of-line files under `mod_name` calling `test_runtime(`."""
+    flat = sub_dir / f"{mod_name}.rs"
+    dir_mod = sub_dir / mod_name / "mod.rs"
+    if flat.is_file():
+        files = [flat]
+    elif dir_mod.is_file():
+        files = sorted(dir_mod.parent.rglob("*.rs"))
+    else:
+        return []
+    return [
+        f.relative_to(src_root).as_posix()
+        for f in files
+        if _calls_test_runtime(strip_rust(f.read_text(encoding="utf-8")))
+    ]
+
+
+def _test_runtime_modules(src_root: Path) -> list[tuple[str, str]]:
+    """Return sorted `(path, prefix::)` pairs for test modules that call `test_runtime(`.
+
+    shortcut: this checks direct `test_runtime(` calls inside `#[cfg(test)]` modules and does
+    not trace indirect standalone `#[cfg(test)] fn` helpers like `fuzz_program::stdout_of`.
+    Upgrade when a second such helper is added.
+    """
+    found: set[tuple[str, str]] = set()
+    for path in sorted(src_root.rglob("*.rs")):
+        code = strip_rust(path.read_text(encoding="utf-8"))
+        base = _module_prefix(src_root, path)
+        sub_dir = (
+            path.parent if path.name in ("mod.rs", "lib.rs", "main.rs") else path.parent / path.stem
+        )
+        for attr in CFG_TEST.finditer(code):
+            pos = skip_attributes(code, attr.end())
+            mod_match = MOD_DECL.match(code, pos)
+            if mod_match is None:
+                continue
+            mod_name, delim = mod_match.group(1), mod_match.group(2)
+            prefix = "::".join((*base, mod_name)) + "::"
+            if delim == "{":
+                open_brace = mod_match.end() - 1
+                close_brace = find_matching_brace(code, open_brace)
+                if _calls_test_runtime(code[open_brace + 1 : close_brace]):
+                    found.add((path.relative_to(src_root).as_posix(), prefix))
+            else:
+                for rel_path in _out_of_line_runtime_files(src_root, sub_dir, mod_name):
+                    found.add((rel_path, prefix))
+    return sorted(found)
+
+
+def runtime_filter_problems(config: dict[str, Any], src_root: Path) -> list[str]:
+    """Return one line per `#[cfg(test)]` module calling `test_runtime(` without `build-runtime`."""
+    runtime_leaves: list[str] = []
+    for entry in config.get("profile", {}).get("default", {}).get("scripts", []):
+        if "platform" not in entry and entry.get("setup") == "build-runtime":
+            runtime_leaves += LEAF.findall(entry.get("filter", ""))
+    lines: list[str] = []
+    for rel_path, prefix in _test_runtime_modules(src_root):
+        if not any(not leaf.startswith("=") and leaf in prefix for leaf in runtime_leaves):
+            lines.append(
+                f"{rel_path}: `#[cfg(test)]` module `{prefix}` calls `test_runtime(` "
+                "but no `build-runtime` setup-script prefix covers it"
+            )
+    return lines
 
 
 def leaves(config: dict[str, Any]) -> list[str]:
@@ -87,22 +224,27 @@ def problem(leaf: str, names: list[str]) -> str | None:
     return None if found else "matches no test; the test was renamed or deleted"
 
 
-def check(config_path: str, list_path: str) -> list[str]:
+def check(config_path: str, list_path: str, src_root: Path | None = None) -> list[str]:
     """Return one line for each bad leaf, and one for each test the default-filter treats wrongly.
 
     A wrong case is a test left out that is not a memory test, or a memory test that is kept.
-    Another wrong case is a whole binary left out that is not the form matrix.
+    Another wrong case is a whole binary left out that is not the form matrix. When `src_root` is
+    given, also report each `#[cfg(test)]` module calling `test_runtime(` without `build-runtime`.
     """
     raw = Path(config_path).read_bytes()
     suites = json.loads(Path(list_path).read_text(encoding="utf-8"))["rust-suites"]
     names = [name for suite in suites.values() for name in suite.get("testcases", {})]
     text = raw.decode("utf-8")
-    wrong = {leaf: why for leaf in leaves(tomllib.loads(text)) if (why := problem(leaf, names))}
+    config = tomllib.loads(text)
+    wrong = {leaf: why for leaf in leaves(config) if (why := problem(leaf, names))}
     where = lines_of(text, set(wrong))
-    return [
+    found = [
         f"{config_path}:{line}: filter leaf `test({leaf})` {wrong[leaf]}"
         for line, leaf in sorted((line, leaf) for leaf in wrong for line in where.get(leaf, {1}))
     ] + default_filter_problems(suites)
+    if src_root is not None:
+        found += runtime_filter_problems(config, src_root)
+    return found
 
 
 def default_filter_problems(suites: dict[str, Any]) -> list[str]:
@@ -138,7 +280,9 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:  # noqa: PLR2004  the config and the list of the usage line
         print(__doc__)
         return 2
-    lines = check(*argv)
+    candidate = Path(argv[0]).resolve().parent.parent / "crates/sisuc/src"
+    src_root = candidate if candidate.is_dir() else None
+    lines = check(*argv, src_root=src_root)
     if lines:
         print("\n".join(lines))
     return 1 if lines else 0
