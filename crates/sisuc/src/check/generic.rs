@@ -3453,10 +3453,10 @@ impl Checker<'_> {
             || expected.ty().is_some_and(Type::holds_infer)
             || self.open_let_call(&call, sig, expected))
             && failed.is_none()
-            && let Some((guide, allow_opt)) = self.pick_guide(call.at)
+            && let Some((guide, mode)) = self.pick_guide(call.at)
         {
-            self.guided_call_bindings(&call, sig, guide, allow_opt)
-                .map(|with| (with, allow_opt))
+            self.guided_call_bindings(&call, sig, guide, mode)
+                .map(|with| (with, mode))
         } else {
             None
         };
@@ -3470,13 +3470,24 @@ impl Checker<'_> {
         order.sort_unstable();
         let outer_waits = self.outer_waits(&call, sig, expected);
         let mut held_ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut late_joins: Vec<(usize, Type)> = Vec::new();
         for (waits, i) in order {
             let arg = &args[i];
             let param =
                 sig.params[i].expect("an argument with no parameter type should be checked");
-            let guided_arg = guided_with.as_ref().and_then(|(with, allow_opt)| {
+            let guided_arg = guided_with.as_ref().and_then(|(with, mode)| {
                 let ty = param.subst(with);
-                (!ty.holds_hole()).then_some((arg.value.span, ty, *allow_opt))
+                let arg_mode = if self.body.hints.flags.safe_call != Some(call.at)
+                    && sig.ret == Some(param)
+                    && let TypeKind::Param(_, t) = param.kind()
+                    && call.bindings.found[t as usize]
+                        .is_none_or(|bound| self.table.is_open_any(self.table.resolve(bound)))
+                {
+                    *mode
+                } else {
+                    mode.inside_container()
+                };
+                (!ty.holds_hole()).then_some((arg.value.span, ty, arg_mode))
             });
             // A method call that waits for its context to pick a method, at a bare parameter that
             // nothing decides: the call cannot infer that parameter, as on `main`. In a member or
@@ -3515,15 +3526,23 @@ impl Checker<'_> {
                 continue;
             }
             if joins(i) {
+                let mut arg_late_member = false;
                 let checked = self.with_pick_guide(guided_arg, |c| {
                     c.late_argument(
                         &call,
                         i,
                         &arg.value,
                         (param, expected),
-                        (&mut deferred_tied[i], &mut late_wrapped[i]),
+                        (
+                            &mut deferred_tied[i],
+                            &mut late_wrapped[i],
+                            &mut arg_late_member,
+                        ),
                     )
                 });
+                if arg_late_member && self.nested_join(&arg.value) {
+                    late_joins.push((i, param));
+                }
                 // A poisoned argument decides nothing, and its report is the call's. A parameter
                 // that it leaves open is poisoned, so a later argument there reports only its own
                 // mistakes, as on `main`.
@@ -3583,6 +3602,87 @@ impl Checker<'_> {
         if failed.is_none() && met.is_none() {
             met = self.meet_context(&call, sig, &decided, (expected, false));
         }
+        let mut failed = failed.or(call.failed);
+        if failed.is_none() {
+            let mut closed_by_target = vec![false; sig.declared.len()];
+            for &(i, param) in &late_joins {
+                let target = self.table.resolve(param.subst(&listed_all(&call)));
+                let target = self.normalize_open(target).unwrap_or(target);
+                let at = args[i].value.span;
+                let (form, head) = self
+                    .own_join(&args[i].value)
+                    .unwrap_or((JoinForm::Array, at));
+                let heading = Heading {
+                    head,
+                    whole: at,
+                    returns: None,
+                };
+                let slot = call.slots[i]
+                    .as_mut()
+                    .expect("a late-join argument of a non-failed call should be checked");
+                let mut member = [JoinMember {
+                    value: slot,
+                    at: Place::Whole,
+                    label: at,
+                }];
+                let mark = self.candidate_snapshot();
+                let needs_target = self
+                    .join_type(&mut member, None, None)
+                    .is_some_and(|own| !self.unify(target, own));
+                self.rollback_candidate(mark);
+                let join_expected = if needs_target {
+                    Expectation::Required(target, call.declarer.origin(i))
+                } else {
+                    Expectation::None
+                };
+                match self.join_form(form, heading, &mut member, join_expected, None) {
+                    Ok(settled) => {
+                        let mut close_target = needs_target;
+                        if !self.unify(target, settled) {
+                            let origin = call.declarer.origin(i);
+                            let slot = call.slots[i].take().expect(
+                                "a late-join argument of a non-failed call should be checked",
+                            );
+                            let (closed, _) = self.close(
+                                &args[i].value,
+                                slot,
+                                Expectation::Required(target, origin),
+                            );
+                            let err = closed.as_ref().err().map(Poisoned::reported);
+                            call.slots[i] = Some(closed);
+                            if let Some(reported) = err {
+                                failed = Some(reported);
+                                break;
+                            }
+                            late_wrapped[i] = true;
+                            close_target = true;
+                        }
+                        if close_target {
+                            for t in index.decided_at(i) {
+                                closed_by_target[t] = true;
+                            }
+                            openable.retain(|&(k, _, _)| !closed_by_target[k]);
+                        } else if expected == Expectation::Member
+                            && !late_wrapped[i]
+                            && let Some(ret) = sig.ret
+                        {
+                            for t in index.decided_at(i) {
+                                if !closed_by_target[t]
+                                    && names_outside_assoc(ret, t)
+                                    && !openable.iter().any(|&(k, _, _)| k == t)
+                                {
+                                    openable.push((t, sig.declared[t], index.members[t].clone()));
+                                }
+                            }
+                        }
+                    }
+                    Err(poisoned) => {
+                        failed = Some(poisoned.reported());
+                        break;
+                    }
+                }
+            }
+        }
         // A broken parameter that nothing decided poisons the call, as on `main`: the arguments
         // and the context are checked first, so a call that decides each parameter does not look
         // at the names.
@@ -3603,7 +3703,6 @@ impl Checker<'_> {
             }
             decided.retain(|&(t, _)| !poisoned(t));
         }
-        let mut failed = failed.or(call.failed);
         // A broken parameter fails the call, but another one that nothing decides is still E0050.
         if failed.is_none() {
             match self.close_call(
@@ -4365,7 +4464,7 @@ impl Checker<'_> {
         i: usize,
         e: &ast::Expr,
         (param, expected): (Type, Expectation),
-        (deferred, late_wrapped): (&mut bool, &mut bool),
+        (deferred, late_wrapped, late_member): (&mut bool, &mut bool, &mut bool),
     ) -> Checked {
         let with: Vec<Type> = (call.bindings.found.iter())
             .map(|&ty| ty.unwrap_or(NO_BINDING))
@@ -4408,12 +4507,10 @@ impl Checker<'_> {
         // context to pick one. An informed place keeps its check.
         let value = block_value(e);
         let open_let = expected == Expectation::None && self.open_let_value(call.at);
-        let guided = self.pick_guide(e.span).is_some();
         let member = (expected == Expectation::Member || open_let)
             && !informed
             && !filled.has_assoc()
-            && (guided
-                || shaped(value)
+            && (shaped(value)
                 || matches!(value.kind, ast::ExprKind::MethodCall { .. })
                     && !self.block_picks_by_context(e));
         if (informed || method) && !member && !filled.has_assoc() {
@@ -4451,6 +4548,7 @@ impl Checker<'_> {
             let checked = mark(self.operand(e, Expectation::Required(filled, origin)));
             return self.refuse_valueless(read_jump(checked));
         }
+        *late_member = member;
         let context = if member {
             Expectation::Member
         } else {
@@ -5179,7 +5277,7 @@ impl Checker<'_> {
         call: &Inference<'_>,
         sig: &GenericSig<'_>,
         guide: Type,
-        allow_opt: bool,
+        mode: super::PickMode,
     ) -> Option<Vec<Type>> {
         let ret = sig.ret?;
         let mark = self.candidate_snapshot();
@@ -5219,7 +5317,7 @@ impl Checker<'_> {
                 || (matches!(guide.kind(), TypeKind::Optional(_))
                     && try_unify(self, payload(guide)))
         };
-        if !matched && allow_opt {
+        if !matched && mode.allows_optional() {
             matched = try_unify(self, Type::optional(guide));
         }
         if matched {
@@ -5297,13 +5395,15 @@ impl Checker<'_> {
                 lhs,
                 rhs,
                 ..
-            } => self.mentions_ambiguous_method(lhs) || self.mentions_ambiguous_method(rhs),
+            }
+            | K::Coalesce { lhs, rhs, .. } => {
+                self.mentions_ambiguous_method(lhs) || self.mentions_ambiguous_method(rhs)
+            }
             K::Binary {
                 op: ast::BinaryOp::Shl | ast::BinaryOp::Shr,
                 lhs,
                 ..
             } => self.mentions_ambiguous_method(lhs),
-            K::Coalesce { rhs, .. } => self.mentions_ambiguous_method(rhs),
             K::Int { .. }
             | K::Float(_)
             | K::Bool(_)
@@ -5698,7 +5798,8 @@ impl Checker<'_> {
                 ..
             } => self.pick_wait(lhs) == PickWait::PureWaiting,
             K::Coalesce { lhs, rhs, .. } => {
-                self.is_pick_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting
+                self.pick_wait(lhs) == PickWait::PureWaiting
+                    || (self.is_pick_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting)
             }
             K::Call { args, .. } => self.call_is_pure_pick_wait(e, args),
             K::MethodCall {
@@ -6053,9 +6154,15 @@ impl Checker<'_> {
             } => self
                 .takes_member_mode(lhs, carried_only)
                 .map(|_| Expectation::Member),
-            K::Coalesce { rhs, .. } => self
-                .takes_member_mode(rhs, carried_only)
-                .map(|_| Expectation::Member),
+            K::Coalesce { lhs, rhs, .. } => {
+                let lhs_ok = if carried_only {
+                    self.takes_member_mode(lhs, true).is_some()
+                } else {
+                    self.pick_wait(lhs) != PickWait::PureWaiting
+                };
+                (lhs_ok && self.takes_member_mode(rhs, carried_only).is_some())
+                    .then_some(Expectation::Member)
+            }
             K::Int { .. }
             | K::Float(_)
             | K::Bool(_)

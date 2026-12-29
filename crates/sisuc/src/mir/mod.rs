@@ -31,8 +31,8 @@
 //! A `DynCall` flags its `mut` arguments (`muts`), as the callee is not known: its table entry has
 //! the out pointers after its value parameters and passes them on to the method.
 //!
-//! The reuse pass (`reuse.rs`) then gives each boxed field of a construction a token of its
-//! enum that every path into it holds, so the box is built into the token's block.
+//! The reuse pass (`reuse.rs`) gives each boxed field of a struct or enum construction a token
+//! of the same type that every path holds.
 //!
 //! The ownership pass (`ownership.rs`) decides them by liveness (`liveness.rs`): a `Use` moves
 //! the local when nothing reads it later and copies it otherwise, and a borrow site reads its
@@ -85,7 +85,7 @@ mod reuse;
 
 pub(crate) use elaborate::flagged;
 #[cfg(test)]
-pub(crate) use lower::{COPIED_UNDER, lower};
+pub(crate) use lower::lower;
 #[cfg(test)]
 pub(crate) use params::TAIL_ARGUMENTS;
 pub(crate) use params::cleanup;
@@ -332,13 +332,15 @@ pub(crate) enum Rvalue {
         span: Span,
         quiet: bool,
     },
-    /// A struct value, which consumes its fields.
+    /// A struct value, which consumes its fields. `reuse` holds one entry per field: `Some(tok)`
+    /// at a boxed `F` or `F?` field builds its box into the token `tok` of `F`.
     Struct {
         id: StructId,
         args: Vec<Operand>,
+        reuse: Vec<Option<LocalId>>,
     },
-    /// `reuse` holds one entry per field: `Some(tok)` at a boxed `F` field builds its box into
-    /// the token `tok` of `F`, which the reuse pass gave it.
+    /// `reuse` holds one entry per field: `Some(tok)` at a boxed `F`, `F?`, or `F??` field builds
+    /// its box into the token `tok` of `F`, which the reuse pass gave it.
     Variant {
         id: EnumId,
         variant: usize,
@@ -541,6 +543,8 @@ pub(crate) enum Statement {
         value: Rvalue,
     },
     /// Moves the place's reference into `dest`; the place owns nothing until its store.
+    /// When `dest` is a reuse token, it releases the old payload or drops the shared count
+    /// and stores the empty box or `null` into `dest`.
     Take {
         dest: LocalId,
         place: Place,
@@ -553,6 +557,8 @@ pub(crate) enum Statement {
     Store {
         place: Place,
         value: Operand,
+        /// Optional reuse token filled by a preceding token `Take` on a boxed field slot.
+        reuse: Option<LocalId>,
     },
     /// Appends the operand, which it consumes, to the array in `place`. A block that nothing else
     /// holds takes the element in place when it has room. A full block grows. A shared block is
@@ -612,7 +618,9 @@ impl Statement {
             Statement::Take { dest, .. } | Statement::MoveOut { dest, .. } => {
                 function.locals[dest.0].counted
             }
-            Statement::Store { value, .. } => certify::counted_value(function, value),
+            Statement::Store { value, reuse, .. } => {
+                reuse.is_some() || certify::counted_value(function, value)
+            }
             Statement::MakeUnique { .. } | Statement::Push { .. } | Statement::Pop { .. } => true,
             Statement::Release(_)
             | Statement::ScopeRelease(_)

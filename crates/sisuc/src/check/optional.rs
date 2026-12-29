@@ -99,7 +99,7 @@ impl Checker<'_> {
                 });
                 let guide = if payload.holds_infer() {
                     self.pick_guide(span)
-                        .map(|(ty, allow)| (e.span, super::payload(ty), allow))
+                        .map(|(ty, mode)| (e.span, super::payload(ty), mode.inside_container()))
                 } else {
                     None
                 };
@@ -116,9 +116,13 @@ impl Checker<'_> {
                 && site.written.is_empty()
                 && plain =>
             {
-                let guide = self
-                    .pick_guide(span)
-                    .map(|(ty, allow)| (args[0].value.span, super::payload(ty), allow));
+                let guide = self.pick_guide(span).map(|(ty, mode)| {
+                    (
+                        args[0].value.span,
+                        super::payload(ty),
+                        mode.inside_container(),
+                    )
+                });
                 let checked = self
                     .with_pick_guide(guide, |c| c.value(&args[0].value, site.expected.payload()));
                 // The type is read only when the argument holds.

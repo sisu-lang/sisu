@@ -88,6 +88,9 @@ pub(super) enum Helper {
     /// `@sisu_rc.unique_box.<F>(slot)`: makes the box in a boxed field's slot the only holder of
     /// its value, as `Unique` does for an array (see `box_unique`).
     UniqueBox,
+    /// `@sisu_rc.drop_box.<F>(slot) -> ptr`: zeroes `slot`, releases its payload if unique (giving
+    /// the box back as a token), or decrements count if shared (returning `null`).
+    DropBox,
     /// `@sisu_show.<T>(sink, value)`: writes the text of a value of an array, an enum or a
     /// struct type into a sink (see `codegen/show.rs`).
     Show,
@@ -119,9 +122,9 @@ pub(super) fn counted_core(ty: Type) -> Option<Type> {
 impl<'ctx> Codegen<'ctx, '_> {
     /// Declares `sisu_rc.<kind>.<name>` (or `sisu_words`, `sisu_show.*`, or
     /// `sisu_assert.format.*`) on first use and queues its body. The `kind` is `retain`,
-    /// `release`, `drop`, `eq`, `unique`, `trim`, `concat`, `words`, `fill`, `walk`, `drain`,
-    /// `eq_component`, `unbox`, `free` or `reuse`. The `name` is a class's or an enum's name,
-    /// `string`, or `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
+    /// `release`, `drop`, `drop_box`, `eq`, `unique`, `trim`, `concat`, `words`, `fill`,
+    /// `walk`, `drain`, `eq_component`, `unbox`, `free` or `reuse`. The `name` is a class's or an
+    /// enum's name, `string`, or `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each kind of helper reads best in one place"
@@ -193,6 +196,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Free => ("free", takes_object),
             Helper::Reuse => ("reuse", ptr_type.fn_type(&[ptr_type.into()], false)),
             Helper::UniqueBox => ("unique_box", takes_object),
+            Helper::DropBox => ("drop_box", ptr_type.fn_type(&[ptr_type.into()], false)),
             Helper::Show => (
                 "",
                 self.context.void_type().fn_type(
@@ -259,6 +263,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             | Helper::Free
             | Helper::Reuse
             | Helper::UniqueBox
+            | Helper::DropBox
             | Helper::ShowComponent => {}
         }
         self.helpers.borrow_mut().insert(key, function);
@@ -278,13 +283,14 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// Gives a helper that takes a value of the type `ty` the facts of a value's length, and
     /// `noinline`. The helpers are `@sisu_rc.trim.[T]`, `@sisu_rc.trim.string`,
     /// `@sisu_rc.concat.string`, `@sisu_words`, `@sisu_rc.fill.[T]`, and
-    /// `@sisu_assert.format.<T>`. The trim point tests the common case itself, so the optimizer
-    /// keeps this call out of line there: the size tests and the copy would be repeated at each
-    /// point. The join helper inlined at each `+` would chain its `phi` nodes through the joins of
-    /// a function again (#633). Keeping `@sisu_words` out of line stops recursive callers from
-    /// absorbing its 256-byte stack span buffer. The fill helper keeps its loop and sharing
-    /// branches out of functions with many fills. Keeping `@sisu_assert.format.<T>` out of line
-    /// moves cold failure formatting out of callers.
+    /// `@sisu_assert.format.<T>`. The trim point tests the whole-block and over-a-quarter fast
+    /// paths itself, so the optimizer keeps this call out of line: the small-block check, static
+    /// string check, and copy stay in one helper per type. The join helper inlined at each `+`
+    /// would chain its `phi` nodes through the joins of a function again (#633). Keeping
+    /// `@sisu_words` out of line stops recursive callers from absorbing its 256-byte stack span
+    /// buffer. The fill helper keeps its loop and sharing branches out of functions with many
+    /// fills. Keeping `@sisu_assert.format.<T>` out of line moves cold failure formatting out of
+    /// callers.
     fn mark_out_of_line(&self, function: FunctionValue<'ctx>, ty: Type) {
         self.mark_len_params(function, 0, &[ty]);
         self.mark_noinline(function);
@@ -408,7 +414,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                 (Helper::Walk | Helper::EqComponent, _) => {
                     unreachable!("only an enum or a struct should be queued for a component helper")
                 }
-                (Helper::Unbox | Helper::Free | Helper::Reuse | Helper::UniqueBox, _) => {
+                (
+                    Helper::Unbox
+                    | Helper::Free
+                    | Helper::Reuse
+                    | Helper::UniqueBox
+                    | Helper::DropBox,
+                    _,
+                ) => {
                     unreachable!("only an enum or a struct should be queued for a box's helper")
                 }
             }

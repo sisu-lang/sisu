@@ -839,33 +839,54 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
     /// and leaves the storage zero. A box with count 1 is freed, its value moved out; a shared
     /// box keeps its value, and the value taken out is retained (`@sisu_rc.unbox.<F>`).
     pub(super) fn take_boxed(&self, slot: PointerValue<'ctx>, ty: Type) -> BasicValueEnum<'ctx> {
-        let value = self.take_layers(slot, ty);
-        self.store_zero(slot, self.box_storage(ty));
+        let (value, token) = self.take_boxed_token(slot, ty);
+        self.call(
+            self.helper(Helper::Free, ty.without_optionals()),
+            &[token.into()],
+        );
         value
     }
 
-    /// `take_boxed` before the storage is zeroed: each layer past the first is its flag around
-    /// the value taken out of the storage inside it.
-    fn take_layers(&self, slot: PointerValue<'ctx>, ty: Type) -> BasicValueEnum<'ctx> {
+    /// Takes the value of a boxed optional `ty` out of `slot` and zeroes `slot`. Returns the value
+    /// and the reuse token pointer (`null` when absent or shared).
+    fn take_boxed_token(
+        &self,
+        slot: PointerValue<'ctx>,
+        ty: Type,
+    ) -> (BasicValueEnum<'ctx>, PointerValue<'ctx>) {
+        let taken = self.take_layers_token(slot, ty);
+        self.store_zero(slot, self.box_storage(ty));
+        taken
+    }
+
+    /// `take_boxed_token` before the storage is zeroed. Each layer past the first wraps its flag
+    /// around the inner value and token.
+    fn take_layers_token(
+        &self,
+        slot: PointerValue<'ctx>,
+        ty: Type,
+    ) -> (BasicValueEnum<'ctx>, PointerValue<'ctx>) {
         // It can take instructions, which go before the branch: a phi comes first in its block.
         let none = self.empty(ty);
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let null_ptr = ptr_type.const_null();
         let function = self.current_function();
         let absent = self.current_block();
         let some = self.context.append_basic_block(function, "take.some");
         let done = self.context.append_basic_block(function, "take.done");
         let one = self.context.bool_type().const_int(1, false);
-        let present = if let Some(payload) = nested(ty) {
+        let (present, token) = if let Some(payload) = nested(ty) {
             self.branch_on(self.load_layer_flag(ty, slot), some, done);
             self.builder.position_at_end(some);
-            let value = self.take_layers(self.layer_place(ty, slot, 1), payload);
-            self.optional(ty, one, value)
+            let (value, token) = self.take_layers_token(self.layer_place(ty, slot, 1), payload);
+            (self.optional(ty, one, value), token)
         } else {
             let TypeKind::Optional(inner) = ty.kind() else {
                 unreachable!("only a boxed optional field should be taken by its storage")
             };
             let boxed = self
                 .builder
-                .build_load(self.context.ptr_type(AddressSpace::default()), slot, "box")
+                .build_load(ptr_type, slot, "box")
                 .expect(POSITIONED)
                 .into_pointer_value();
             let null = self.builder.build_is_null(boxed, "null").expect(POSITIONED);
@@ -885,15 +906,19 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                 .expect(POSITIONED)
                 .try_as_basic_value()
                 .basic()
-                .expect("`unbox` should return a pointer, as `helper` declares it");
-            self.call(self.helper(Helper::Free, inner), &[unique.into()]);
+                .expect("`unbox` should return a pointer, as `helper` declares it")
+                .into_pointer_value();
             let value = self.value_at(value_ty, out, "taken");
-            self.optional(ty, one, value)
+            (self.optional(ty, one, value), unique)
         };
         let from = self.current_block();
         self.branch_to(done);
         self.builder.position_at_end(done);
-        self.phi(none.get_type(), &[(none, absent), (present, from)])
+        let value = self.phi(none.get_type(), &[(none, absent), (present, from)]);
+        let token = self
+            .phi(ptr_type, &[(null_ptr, absent), (token, from)])
+            .into_pointer_value();
+        (value, token)
     }
 
     /// The value of variant `variant` of enum `id` with the evaluated `values` as its fields:
@@ -972,6 +997,51 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         self.widen(payload.ty, value, "variant")
     }
 
+    /// Frees a reuse token if non-null and zeroes a flagged token slot.
+    fn free_token(&self, token: LocalId) {
+        self.call(
+            self.helper(Helper::Free, self.types[token.0]),
+            &[self.load_local(token).into()],
+        );
+        if self.flagged[token.0] {
+            let (slot, ty) = self.slot(token);
+            self.store(slot, ty.const_zero());
+        }
+    }
+
+    /// Takes the box out of `slot`, leaving it zeroed. Releases its payload if unique (returning
+    /// the box as a reuse token), or decrements its count if shared (returning `null`).
+    pub(super) fn drop_boxed(&self, slot: PointerValue<'ctx>, ty: Type) -> PointerValue<'ctx> {
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let null_ptr = ptr_type.const_null();
+        if let Some(payload) = nested(ty) {
+            let function = self.current_function();
+            let flag = self.load_layer_flag(ty, slot);
+            let some = self.context.append_basic_block(function, "drop.some");
+            let done = self.context.append_basic_block(function, "drop.done");
+            let absent = self.current_block();
+            self.branch_on(flag, some, done);
+            self.builder.position_at_end(some);
+            let token = self.drop_boxed(self.layer_place(ty, slot, 1), payload);
+            let from = self.current_block();
+            self.branch_to(done);
+            self.builder.position_at_end(done);
+            let result = self
+                .phi(ptr_type, &[(null_ptr, absent), (token, from)])
+                .into_pointer_value();
+            self.store_zero(slot, self.box_storage(ty));
+            return result;
+        }
+        let inner = ty.without_optionals();
+        self.builder
+            .build_call(self.helper(Helper::DropBox, inner), &[slot.into()], "token")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`drop_box` should return a pointer, as `helper` declares it")
+            .into_pointer_value()
+    }
+
     /// Stores at `place` a new box that holds `value`, of type `F`, or of `F?` when present. An
     /// `F??` stores its flag, and its payload inside it when present; the zeroed slot keeps a
     /// clear flag's storage zero. With a `token`, the box's block comes from
@@ -989,7 +1059,15 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             let function = self.current_function();
             let some = self.context.append_basic_block(function, "layer.some");
             let done = self.context.append_basic_block(function, "layer.done");
-            self.branch_on(flag, some, done);
+            if let Some(token) = token {
+                let none = self.context.append_basic_block(function, "layer.none");
+                self.branch_on(flag, some, none);
+                self.builder.position_at_end(none);
+                self.free_token(token);
+                self.branch_to(done);
+            } else {
+                self.branch_on(flag, some, done);
+            }
             self.builder.position_at_end(some);
             let inner = self.optional_value(ty, value, "layer");
             self.store_boxed(self.layer_place(ty, place, 1), inner, payload, token);
@@ -1002,7 +1080,16 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                 let function = self.current_function();
                 let some = self.context.append_basic_block(function, "box.some");
                 let done = self.context.append_basic_block(function, "box.done");
-                self.branch_on(self.has_value(ty, value, "flag"), some, done);
+                let flag = self.has_value(ty, value, "flag");
+                if let Some(token) = token {
+                    let none = self.context.append_basic_block(function, "box.none");
+                    self.branch_on(flag, some, none);
+                    self.builder.position_at_end(none);
+                    self.free_token(token);
+                    self.branch_to(done);
+                } else {
+                    self.branch_on(flag, some, done);
+                }
                 self.builder.position_at_end(some);
                 (self.optional_value(ty, value, "payload"), Some(done))
             }
@@ -1083,6 +1170,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             Helper::Free => self.define_free(id, function),
             Helper::Reuse => self.define_reuse(id, function),
             Helper::UniqueBox => self.define_unique_box(id, function),
+            Helper::DropBox => self.define_drop_box(id, function),
             Helper::Drop
             | Helper::Unique
             | Helper::Trim
@@ -1404,6 +1492,60 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         self.branch_to(done);
     }
 
+    /// `@sisu_rc.drop_box.<F>(slot) -> ptr`: loads the box pointer from `slot` and stores `null`.
+    /// Returns `null` on `null`. Releases the payload and returns the box when count is 1;
+    /// decrements count and returns `null` when shared.
+    fn define_drop_box(&self, id: Inline, function: FunctionValue<'ctx>) {
+        let slot = param(function);
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let null_ptr = ptr_type.const_null();
+        let block = |name| self.context.append_basic_block(function, name);
+        let (entry, empty, live, unique, shared) = (
+            block("entry"),
+            block("empty"),
+            block("live"),
+            block("unique"),
+            block("shared"),
+        );
+        self.builder.position_at_end(entry);
+        let boxed = self
+            .builder
+            .build_load(ptr_type, slot, "box")
+            .expect(POSITIONED)
+            .into_pointer_value();
+        self.store(slot, null_ptr.into());
+        let is_null = self.builder.build_is_null(boxed, "null").expect(POSITIONED);
+        self.branch_on(is_null, empty, live);
+        self.builder.position_at_end(empty);
+        self.builder
+            .build_return(Some(&null_ptr))
+            .expect(POSITIONED);
+        self.builder.position_at_end(live);
+        let count = self.load_count(boxed, "count");
+        self.check_loaded_count(count, RC_FAULT_RELEASE);
+        let one = self.int_compare(
+            IntPredicate::EQ,
+            count,
+            self.context.i64_type().const_int(1, false),
+        );
+        self.branch_on(one, unique, shared);
+        self.builder.position_at_end(unique);
+        self.call(
+            self.helper(Helper::Release, type_of(id)),
+            &[self.box_value(id, boxed).into()],
+        );
+        self.builder.build_return(Some(&boxed)).expect(POSITIONED);
+        self.builder.position_at_end(shared);
+        let minus_one = self
+            .context
+            .i64_type()
+            .const_int((-1_i64).cast_unsigned(), false);
+        self.add_to_count(boxed, minus_one);
+        self.builder
+            .build_return(Some(&null_ptr))
+            .expect(POSITIONED);
+    }
+
     /// `@sisu_rc.unique_box.<F>(slot)`: makes the box in `slot`, of a boxed field of type `F`, the
     /// only holder of its value. A box with count 1 stays. A shared box keeps its value for its
     /// other holders. A new box with count 1 gets a copy, and each counted part of the copy is
@@ -1465,40 +1607,70 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             out: vec![None],
         };
         for (token, place) in tokens {
-            let slot = match place.projections.split_last() {
-                Some((&Projection::Payload { variant, field }, outer)) => {
-                    let (parent, ty, _) = self.unboxed_at(scrutinee, outer, &unboxed);
-                    self.field_slot(parent, Inline::Enum(enum_of(ty)), variant, field)
-                }
-                Some((&Projection::Some, _)) => {
-                    self.unboxed_at(scrutinee, &place.projections, &unboxed).0
-                }
-                Some((
-                    Projection::Index { .. } | Projection::StructField { .. } | Projection::Box,
-                    _,
-                ))
-                | None => {
-                    unreachable!("lowering should make a token only of a payload or optional")
-                }
-            };
-            let inner = self.types[token.0];
-            let value_ty = self
-                .llvm_type(inner)
-                .expect("a token's enum should have a value type");
-            let out = self.entry_alloca(value_ty, "unboxed");
-            let boxed = self
-                .builder
-                .build_call(
-                    self.helper(Helper::Unbox, inner),
-                    &[slot.into(), out.into()],
-                    "token",
-                )
-                .expect(POSITIONED)
-                .try_as_basic_value()
-                .basic()
-                .expect("`unbox` should return a pointer, as `helper` declares it");
-            self.store(self.slot(*token).0, boxed);
-            unboxed.insert(&place.projections, out, inner);
+            let mut projected_ty = self.types[scrutinee.0];
+            for proj in &place.projections {
+                projected_ty = match *proj {
+                    Projection::Payload { variant, field } => {
+                        let id = enum_of(projected_ty);
+                        self.program.enums[id.0].variants[variant].fields[field].ty
+                    }
+                    Projection::Some => {
+                        let TypeKind::Optional(inner) = projected_ty.kind() else {
+                            unreachable!("`Some` should project an optional type")
+                        };
+                        inner
+                    }
+                    Projection::Index { .. } | Projection::StructField { .. } | Projection::Box => {
+                        unreachable!("lowering should make a token only of a payload or optional")
+                    }
+                };
+            }
+            if matches!(projected_ty.kind(), TypeKind::Optional(..)) {
+                let (slot, _, _) = self.unboxed_at(scrutinee, &place.projections, &unboxed);
+                let value_ty = self
+                    .llvm_type(projected_ty)
+                    .expect("a boxed optional token should have a value type");
+                let out = self.entry_alloca(value_ty, "unboxed");
+                let (value, boxed) = self.take_boxed_token(slot, projected_ty);
+                self.store(self.slot(*token).0, boxed.into());
+                self.store(out, value);
+                unboxed.insert(&place.projections, out, projected_ty);
+            } else {
+                let slot = match place.projections.split_last() {
+                    Some((&Projection::Payload { variant, field }, outer)) => {
+                        let (parent, ty, _) = self.unboxed_at(scrutinee, outer, &unboxed);
+                        self.field_slot(parent, Inline::Enum(enum_of(ty)), variant, field)
+                    }
+                    Some((&Projection::Some, outer)) => {
+                        self.unboxed_at(scrutinee, outer, &unboxed).0
+                    }
+                    Some((
+                        Projection::Index { .. } | Projection::StructField { .. } | Projection::Box,
+                        _,
+                    ))
+                    | None => {
+                        unreachable!("lowering should make a token only of a payload or optional")
+                    }
+                };
+                let inner = self.types[token.0];
+                let value_ty = self
+                    .llvm_type(inner)
+                    .expect("a token's type should have a value type");
+                let out = self.entry_alloca(value_ty, "unboxed");
+                let boxed = self
+                    .builder
+                    .build_call(
+                        self.helper(Helper::Unbox, inner),
+                        &[slot.into(), out.into()],
+                        "token",
+                    )
+                    .expect(POSITIONED)
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("`unbox` should return a pointer, as `helper` declares it");
+                self.store(self.slot(*token).0, boxed);
+                unboxed.insert(&place.projections, out, inner);
+            }
         }
         // Each rest's address, and whether each value keeps a rest.
         let mut kept = vec![false; unboxed.out.len()];
@@ -1513,30 +1685,10 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             let (address, _, value) = self.unboxed_at(scrutinee, &place.projections, &unboxed);
             let (slot, ty) = self.slot(*binding);
             let binding_ty = self.types[binding.0];
-            let boxed_opt = matches!(binding_ty.kind(), TypeKind::Optional(..)) && {
-                let mut outer = place.projections.as_slice();
-                while let Some((Projection::Some, rest_proj)) = outer.split_last() {
-                    outer = rest_proj;
-                }
-                outer.split_last().is_some_and(|(last, parent_proj)| {
-                    if let &Projection::Payload { variant, field } = last {
-                        let (_, parent_ty, _) = self.unboxed_at(scrutinee, parent_proj, &unboxed);
-                        let id = enum_of(parent_ty);
-                        self.program.enums[id.0].variants[variant].fields[field].boxed
-                    } else {
-                        false
-                    }
-                })
-            };
-            let moved = if boxed_opt {
-                self.take_boxed(address, binding_ty)
-            } else {
-                let loaded = self.load_live_place(binding_ty, address, "moved", None);
-                if kept[value] {
-                    self.store_zero(address, ty);
-                }
-                loaded
-            };
+            let moved = self.load_live_place(binding_ty, address, "moved", None);
+            if kept[value] {
+                self.store_zero(address, ty);
+            }
             self.store(slot, moved);
         }
         for (address, ty) in rest {

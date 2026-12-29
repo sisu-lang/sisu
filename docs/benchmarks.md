@@ -714,8 +714,11 @@ prints each known case on stdout. It exits with code 1 when:
 
 The pull request that fixes a known case removes its row. The gaps between
 the numbers keep a row from changing between known and fixed when a change
-moves a ratio a little. `KNOWN` has 23 rows. Six are for mut take width,
-mut take pairs and safe chain writes (#502, #612, #687). One is for nested
+moves a ratio a little. `KNOWN` has 25 rows. Eight are for mut take width,
+mut take pairs, safe chain writes, field move and boxed optional reuse
+(#502, #612, #687, #999). `field move -O2` (#999) is a dominator-tree cost in
+LLVM `GVNPass` after `drop_box` inlining (linear through 400 overwrites, `+12%`
+at 800). One is for nested
 loop moves (`-O0` `optimize` under #612). One is for shift bitset `-O2`
 `object` (#612). Three are for mut exits (#502), in `mir`, `codegen` and
 `object`. Owned exits (#502) is now linear in every stage, so its four rows
@@ -788,6 +791,7 @@ This table lists each feature or path and the benchmark that measures it:
 | Writes to an array with one holder, passed and returned | quicksort |
 | Copy-on-write of an array with a live copy, and `push` onto an array and onto one with a live copy | shared_arrays |
 | A small slice of each of many large arrays kept in a struct field, where the trim pays; slices taken and dropped in a loop, where no trim runs | slice_keep, slice_loop |
+| A generic `StrSplit` cursor finding `"needle"` tokens in a heap haystack, both local and returned from a helper, exercising inline quarter trim checks | str_split |
 | String `==` on array elements and struct fields that stay live | compare |
 | `f64` arithmetic | nbody, mandelbrot |
 | Short loops over small arrays | fannkuch_redux |

@@ -8,6 +8,10 @@ diagnostic/mod.rs	<sisuc::diagnostic::Edit>::replacement
 diagnostic/mod.rs	<sisuc::diagnostic::Fix>::apply
 diagnostic/mod.rs	<sisuc::diagnostic::Fix>::message
 diagnostic/mod.rs	<sisuc::diagnostic::Fix>::safe
+diagnostic/mod.rs	sisuc::diagnostic::apply_sorted
+diagnostic/mod.rs	sisuc::diagnostic::is_sorted_edits
+diagnostic/mod.rs	sisuc::diagnostic::start_key
+diagnostic/mod.rs	sisuc::diagnostic::write_slice
 diagnostic/registry.rs	<sisuc::diagnostic::registry::Code>::explanation
 front_end.rs	sisuc::front_end::added_syntax
 front_end.rs	sisuc::front_end::badness
@@ -30,8 +34,6 @@ source.rs	<sisuc::source::LineIndex>::render_line
 mono.rs	sisuc::mono::prelude_method_of_outside_type
 types.rs	sisuc::types::write_method
 ## Only a value over 256 bytes reaches these: it stays in memory (ADR 0048). The generator makes no type that large; the `wide_enum` cases of `tests/run` reach them.
-codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
-codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::pair_field
 codegen/layout.rs	<sisuc::codegen::Codegen>::zeroed_slot
 ## Only a place with an operand that exits (`return`, `break` or `continue`) is spilled into a block. The generator writes a literal index in a place.
@@ -79,14 +81,17 @@ check/infer.rs	<sisuc::check::Checker>::normalize_place_pair
 check/infer.rs	<sisuc::check::infer::GenericPatTrie>::insert
 check/infer.rs	<sisuc::check::infer::GenericPatTrie>::query
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
+check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
 check/infer.rs	<sisuc::check::infer::PendingWatches>::advance_after_settled
 check/infer.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
 check/infer.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
+check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
 check/infer.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints
 check/infer.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints_in
 check/infer.rs	<sisuc::check::infer::Table>::find_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::held_watched_and_outside
+check/infer.rs	<sisuc::check::infer::Table>::holds_open_any
 check/infer.rs	<sisuc::check::infer::Table>::match_defaulting_type
 check/infer.rs	<sisuc::check::infer::Table>::matches_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::normalize_open_defaulting_with
@@ -102,6 +107,8 @@ check/infer.rs	<sisuc::check::infer::Table>::take_final_done
 check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
 check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
 check/infer.rs	<sisuc::check::infer::Table>::walk_assoc_roots
+check/infer.rs	sisuc::check::infer::outside_roots
+check/infer.rs	sisuc::check::infer::push_outside_roots
 check/join.rs	<sisuc::check::Checker>::drain_final_events
 check/join.rs	<sisuc::check::Checker>::drain_final_unions
 check/join.rs	<sisuc::check::Checker>::register_held_producer
@@ -118,12 +125,16 @@ check/join.rs	<sisuc::check::join::FinalKahn>::next_gen
 check/join.rs	<sisuc::check::join::FinalKahn>::promote
 check/join.rs	<sisuc::check::join::FinalKahn>::push_ready
 check/join.rs	<sisuc::check::join::FinalKahn>::reblock_if_produced
+check/join.rs	<sisuc::check::join::FinalKahn>::register_or_update_producer
 check/join.rs	<sisuc::check::join::FinalKahn>::repromote
 check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
+check/join.rs	sisuc::check::join::cached_open_roots
+check/join.rs	sisuc::check::join::ensure_cached_open_roots
 check/join.rs	sisuc::check::join::pick_held_watch_root
+check/join.rs	sisuc::check::join::pick_watch_root_from
 check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
@@ -138,20 +149,23 @@ check/generic.rs	<sisuc::check::Checker>::is_explicit_some
 check/generic.rs	sisuc::check::generic::ends_in_optional
 ## Only a deferred bound obligation attached to an openable call reaches `Table::settled`. The generator does not emit deferred bound obligations on openable calls. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/infer.rs	<sisuc::check::infer::Table>::settled
-## Only a program with ambiguous interface methods in joins or generic calls reaches these helpers. The generator does not emit two interfaces sharing a method name on one type. `context_pick_joins.sisu` reaches them.
+## Only a program with ambiguous interface methods in joins or generic calls reaches these helpers. The generator does not emit two interfaces sharing a method name on one type. `context_pick_joins.sisu`, `coalesce_lhs_generic_and_branch_pick.sisu`, `coalesce_lhs_inner_generic_settle.sisu`, and `coalesce_lhs_multi_late_and_opt_num.sisu` reach them.
 check/branch.rs	sisuc::check::branch::effective_pick_guide
+check/branch.rs	sisuc::check::branch::match_optional_depth
+check/branch.rs	sisuc::check::branch::optional_depth
 check/generic.rs	<sisuc::check::Checker>::block_is_pick_neutral
+check/generic.rs	<sisuc::check::Checker>::block_picks_by_context
 check/generic.rs	<sisuc::check::Checker>::call_is_pure_pick_wait
+check/generic.rs	<sisuc::check::Checker>::if_let_rank
 check/generic.rs	<sisuc::check::Checker>::is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::meets_late
 check/generic.rs	<sisuc::check::Checker>::meets_whole
+check/generic.rs	sisuc::check::generic::combine_branches
 ## Only printing an open-local field path reaches `ast::dot` on valid programs. The generator prints plain names. `open_assoc_arithmetic_settles.sisu` reaches it.
 ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
 check/infer.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer.rs	<sisuc::check::infer::Table>::unify_speculative
-## Only a generic call whose speculative expected-type check has disagreeing closed members reaches `first_binder`. The generator does not emit disagreeing generic call arguments.
-check/generic.rs	<sisuc::check::Checker>::first_binder
 ## Only `assert` with an interpolated string reaches `AssertTextScan::at_interp_end`. The generator does not emit interpolated strings inside `assert`.
 check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end

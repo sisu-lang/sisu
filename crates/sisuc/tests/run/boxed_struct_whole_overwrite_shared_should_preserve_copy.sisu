@@ -1,0 +1,45 @@
+// GIVEN a struct with boxed fields holding heap strings, copied before overwrite
+// WHEN each whole boxed field is overwritten with a new value
+// THEN the saved copy keeps its old strings and the updated value has the new strings
+
+struct A {
+    p: B
+    _p: B?
+    _pp: B??
+}
+
+struct B {
+    _a: A?
+    label: string
+}
+
+fn heap_label(seed: string, prefix: string, n: i64) -> string {
+    seed + "-" + prefix + "-" + n.to_string()
+}
+
+fn pp_label(pp: B??) -> string {
+    match pp {
+        Some(Some(b)) => b.label
+        _ => "none"
+    }
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let mut s = A(
+        p: B(_a: None, label: heap_label(seed, "old", 1)),
+        _p: Some(B(_a: None, label: heap_label(seed, "opt", 2))),
+        _pp: Some(Some(B(_a: None, label: heap_label(seed, "nest", 3))))
+    )
+    let saved = s
+    s.p = B(_a: None, label: heap_label(seed, "new", 10))
+    s._p = Some(B(_a: None, label: heap_label(seed, "new-opt", 20)))
+    s._pp = Some(Some(B(_a: None, label: heap_label(seed, "new-nest", 30))))
+
+    print(saved.p.label) // ok-old-1
+    print(saved._p?.label ?? "none") // ok-opt-2
+    print(pp_label(saved._pp)) // ok-nest-3
+    print(s.p.label) // ok-new-10
+    print(s._p?.label ?? "none") // ok-new-opt-20
+    print(pp_label(s._pp)) // ok-new-nest-30
+}

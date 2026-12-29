@@ -506,8 +506,10 @@ fields. A field that closes a cycle holds a box, `%sisu.box.<Struct>`, as a
 payload field of an enum does. The struct and the enums on the cycle share the
 pending lists and `sisu_rc.drain`. A struct over 256 bytes stays in memory. In
 `mir`, a struct is an `Rvalue::Struct`, and a field is a `Projection::StructField`.
-A write to a path first makes each array and each box on it unique, from the
-outermost, with `MakeUnique`. So a copy keeps the value that it had.
+A write to a path first makes each outer array and box on it unique, from the
+outermost, with `MakeUnique`. Whole-field overwrites of a boxed struct field
+drop the old box into a reuse token via `sisu_rc.drop_box.<F>`, then store into
+it. So a copy keeps the value that it had.
 
 A drop that recurses through an array, an enum or a struct outside the cycle
 counts its depth ([ADR 0038](adr/0038-deep-drops-defer-past-a-depth-limit.md)).

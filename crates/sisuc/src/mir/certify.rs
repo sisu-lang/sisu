@@ -790,7 +790,18 @@ pub(super) fn statement<'a>(
             self::place(place, Effect::Write, lowered, f);
             f(*dest, Effect::Assign, None);
         }
-        Statement::Store { place, value } | Statement::Push { place, value, .. } => {
+        Statement::Store {
+            place,
+            value,
+            reuse,
+        } => {
+            self::place(place, Effect::Write, lowered, f);
+            consumed(value, lowered, f);
+            if let Some(tok) = reuse {
+                f(*tok, Effect::Reuse, None);
+            }
+        }
+        Statement::Push { place, value, .. } => {
             self::place(place, Effect::Write, lowered, f);
             consumed(value, lowered, f);
         }
@@ -927,7 +938,7 @@ fn rvalue<'a>(
                 }
             }
         }
-        Rvalue::Variant { args, reuse, .. } => {
+        Rvalue::Variant { args, reuse, .. } | Rvalue::Struct { args, reuse, .. } => {
             for op in args {
                 consumed(op, lowered, f);
             }
@@ -935,7 +946,7 @@ fn rvalue<'a>(
                 f(*token, Effect::Reuse, None);
             }
         }
-        Rvalue::Struct { args, .. } | Rvalue::ArrayLit(args) => {
+        Rvalue::ArrayLit(args) => {
             for op in args {
                 consumed(op, lowered, f);
             }
@@ -1386,6 +1397,10 @@ fn mentions(function: &Function, tree: &Tree) -> Result<Vec<Vec<Event>>, Violati
 /// place. A store of a counted value needs its place taken, and a read of a taken place, a
 /// second `take` of it, a change to a local its indexes read, or the end of the block while
 /// it is taken is an error. The last keeps the store's place the one the `take` addressed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps Rule 6 open-take tracking and closing checks in one loop"
+)]
 fn takes(function: &Function, graph: &Graph, tree: &Tree) -> Result<(), Violation> {
     for (b, block) in function.blocks.iter().enumerate() {
         if !tree.reachable(b) {
@@ -1444,7 +1459,12 @@ fn takes(function: &Function, graph: &Graph, tree: &Tree) -> Result<(), Violatio
                 }
             });
             state.note_stmt(stmt);
-            if let Statement::Store { place, value } = stmt {
+            if let Statement::Store {
+                place,
+                value,
+                reuse,
+            } = stmt
+            {
                 let closed = state.by_root.get_mut(&place.local).and_then(|open| {
                     let i = open.iter().position(|t| *t == place)?;
                     Some(open.swap_remove(i))
@@ -1454,7 +1474,8 @@ fn takes(function: &Function, graph: &Graph, tree: &Tree) -> Result<(), Violatio
                         state.by_root.remove(&place.local);
                     }
                     update_index_users(&mut state.index_users, closed, false);
-                } else if counted_value(function, value)
+                } else if reuse.is_some()
+                    || counted_value(function, value)
                     || overlapping(state.by_root.get(&place.local).map(Vec::as_slice), place)
                 {
                     found = found.or(Some(place.local));

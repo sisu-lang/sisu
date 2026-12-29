@@ -1020,8 +1020,9 @@ fn array_drop_should_free_the_size_of_its_capacity() {
 /// GIVEN a constructor and two field stores of an `[i64]`, and a constructor and one field store
 /// of a `string`
 /// WHEN the module is compiled
-/// THEN every trim point calls the trim function of its type (3 calls and 2). The module defines
-/// each once at `-O2`, as `noinline`, and keeps the size tests only in them.
+/// THEN each trim point tests `len > (cap >> 2)` inline before calling its trim helper (3 and 2
+/// calls). Each helper is defined once at `-O2` as `noinline`, keeping the small-block check and
+/// copy out of line.
 #[test]
 fn trim_should_call_one_function_per_type() {
     const FUNCTIONS: [(&str, usize); 2] =
@@ -1042,6 +1043,11 @@ fn trim_should_call_one_function_per_type() {
                     "calls of {symbol} in\n{ir}"
                 );
             }
+            // Each trim point tests `len > (cap >> 2)` inline before calling the helper.
+            assert!(
+                ir.lines().filter(|l| l.contains("lshr i64")).count() >= 5,
+                "expected inline quarter tests before trim helper calls in\n{ir}"
+            );
         },
     );
     let ir = module.print_to_string().to_string();
@@ -1074,8 +1080,8 @@ fn trim_should_call_one_function_per_type() {
         assert!(attributes.contains("noinline"), "{symbol}: {attributes}");
     }
     assert!(
-        !outside.contains("lshr i64"),
-        "a size test outside the functions in\n{outside}"
+        !outside.contains("icmp ult i64") || !outside.contains(", 256"),
+        "small-block test leaked outside trim helpers in\n{outside}"
     );
 }
 
@@ -9408,4 +9414,188 @@ fn main() {}\n";
         u16_body.contains("shl i16 "),
         "as_u16 should emit inline `shl i16`:\n{u16_body}"
     );
+}
+
+/// GIVEN a struct with a boxed field holding a heap string, copied before overwrite
+/// WHEN compiled to LLVM IR at -O0 and -O2 with `@noinline` on `overwrite`
+/// THEN -O0 calls `drop_box` without `unique_box`, and -O2 omits `unique_box`, `retain`,
+/// and count bumps
+#[test]
+fn shared_whole_field_boxed_overwrite_should_call_drop_box_without_unique_box() {
+    let src = "struct A {\n    p: B\n}\n\
+               struct B {\n    _a: A?\n    label: string\n}\n\
+               @noinline\n\
+               fn overwrite(mut a: A, label: string) {\n\
+                   a.p = B(_a: None, label: label)\n\
+               }\n\
+               fn main() {\n\
+                   let seed = read_line() ?? \"old\"\n\
+                   let next = read_line() ?? \"new\"\n\
+                   let mut s = A(p: B(_a: None, label: seed))\n\
+                   let copy = s\n\
+                   overwrite(mut s, next)\n\
+                   print(copy.p.label)\n\
+                   print(s.p.label)\n\
+               }\n";
+    let context = Context::create();
+    let module_o0 = compiled(&context, src);
+    let ir_o0 = module_o0.print_to_string().to_string();
+    let body_o0 = function_body(&ir_o0, "@sisu.overwrite(");
+    assert!(
+        body_o0.contains("@sisu_rc.drop_box."),
+        "O0 overwrite should call @sisu_rc.drop_box.:\n{body_o0}"
+    );
+    assert!(
+        !body_o0.contains("@sisu_rc.unique_box."),
+        "O0 overwrite should omit @sisu_rc.unique_box.:\n{body_o0}"
+    );
+
+    let opt_context = Context::create();
+    let module_o2 = optimized_at(&opt_context, src, OptLevel::O2);
+    let ir_o2 = module_o2.print_to_string().to_string();
+    let body_o2 = function_body(&ir_o2, "@sisu.overwrite(");
+    assert!(
+        !body_o2.contains("@sisu_rc.unique_box."),
+        "O2 overwrite should omit @sisu_rc.unique_box.:\n{body_o2}"
+    );
+    assert!(
+        !body_o2.contains("@sisu_rc.retain."),
+        "O2 overwrite should omit @sisu_rc.retain.:\n{body_o2}"
+    );
+    assert!(
+        !body_o2
+            .lines()
+            .any(|l| l.contains("add nuw i64") && l.ends_with(", 1")),
+        "O2 overwrite should omit count increments:\n{body_o2}"
+    );
+}
+
+const STORE_BOXED_DYNAMIC_NONE_SRC: &str = "enum Chain {\n    End\n    Link(i64, Chain?)\n}\n\
+               struct ChainPair {\n    out: Chain\n    saved: Chain\n}\n\
+               enum Nested {\n    End\n    Link(i64, Nested??)\n}\n\
+               struct NestedPair {\n    out: Nested\n    saved: Nested\n}\n\
+               @noinline\n\
+               fn dyn_opt(c: Chain, drop_next: bool) -> ChainPair {\n\
+                   match c {\n\
+                       Link(n, Some(inner)) => {\n\
+                           let next: Chain? = if drop_next { None } else { Some(Chain.End) }\n\
+                           ChainPair(out: Chain.Link(n + 1, next), saved: inner)\n\
+                       }\n\
+                       other => ChainPair(out: other, saved: Chain.End)\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn dyn_nested(x: Nested, drop_outer: bool, drop_inner: bool) -> NestedPair {\n\
+                   match x {\n\
+                       Link(n, Some(Some(inner))) => {\n\
+                           let next: Nested?? = if drop_outer {\n\
+                               None\n\
+                           } else if drop_inner {\n\
+                               Some(None)\n\
+                           } else {\n\
+                               Some(Some(Nested.End))\n\
+                           }\n\
+                           NestedPair(out: Nested.Link(n + 1, next), saved: inner)\n\
+                       }\n\
+                       other => NestedPair(out: other, saved: Nested.End)\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn static_some(c: Chain) -> ChainPair {\n\
+                   match c {\n\
+                       Link(n, Some(inner)) => ChainPair(out: Chain.Link(n + 1, Some(Chain.End)), saved: inner)\n\
+                       other => ChainPair(out: other, saved: Chain.End)\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn static_nested_some(x: Nested) -> NestedPair {\n\
+                   match x {\n\
+                       Link(n, Some(Some(inner))) => NestedPair(out: Nested.Link(n + 1, Some(Some(Nested.End))), saved: inner)\n\
+                       other => NestedPair(out: other, saved: Nested.End)\n\
+                   }\n\
+               }\n\
+               fn main() {\n\
+                   let seed = read_line() ?? \"ok\"\n\
+                   let drop_flag = seed.len() > 0\n\
+                   print(dyn_opt(Chain.Link(1, Some(Chain.End)), drop_flag).out)\n\
+                   print(dyn_nested(Nested.Link(1, Some(Some(Nested.End))), drop_flag, !drop_flag).out)\n\
+                   print(dyn_nested(Nested.Link(1, Some(Some(Nested.End))), !drop_flag, drop_flag).out)\n\
+                   print(static_some(Chain.Link(1, Some(Chain.End))).out)\n\
+                   print(static_nested_some(Nested.Link(1, Some(Some(Nested.End)))).out)\n\
+               }\n";
+
+/// GIVEN `@noinline` rewrites returning `ChainPair`/`NestedPair` for dynamic `None` or
+/// `Some(None)` and static `Some`/`Some(Some)`
+/// WHEN compiled to LLVM IR at -O0 and -O2
+/// THEN -O0 calls `@sisu_rc.free.` in `box.none` and `layer.none` across all four functions
+/// AND -O2 reaches `@sisu_free` or `@sisu_free_fast` from `box.none` and `layer.none` on dynamic
+/// `None`, while omitting those blocks and all free calls on static `Some`
+#[test]
+fn store_boxed_with_token_should_free_on_dynamic_none() {
+    let has_free = |text: &str| text.contains("@sisu_free(") || text.contains("@sisu_free_fast(");
+    let block_calls_rc_free = |body: &str, label: &str| {
+        let blks = blocks(body);
+        block_lines(&blks, label)
+            .iter()
+            .any(|line| line.contains("@sisu_rc.free."))
+    };
+    let reaches_free = |body: &str, label: &str| {
+        let blks = blocks(body);
+        reachable(&blks, label)
+            .into_iter()
+            .any(|name| block_lines(&blks, name).iter().any(|line| has_free(line)))
+    };
+
+    let context = Context::create();
+    let module_o0 = compiled(&context, STORE_BOXED_DYNAMIC_NONE_SRC);
+    let ir_o0 = module_o0.print_to_string().to_string();
+    let opt_o0 = function_body(&ir_o0, "@sisu.dyn_opt(");
+    let nested_o0 = function_body(&ir_o0, "@sisu.dyn_nested(");
+    let static_o0 = function_body(&ir_o0, "@sisu.static_some(");
+    let static_nested_o0 = function_body(&ir_o0, "@sisu.static_nested_some(");
+    assert!(
+        block_calls_rc_free(opt_o0, "box.none"),
+        "O0 dyn_opt box.none should call @sisu_rc.free.:\n{opt_o0}"
+    );
+    assert!(
+        block_calls_rc_free(nested_o0, "layer.none") && block_calls_rc_free(nested_o0, "box.none"),
+        "O0 dyn_nested layer.none and box.none should call @sisu_rc.free.:\n{nested_o0}"
+    );
+    assert!(
+        block_calls_rc_free(static_o0, "box.none"),
+        "O0 static_some box.none should call @sisu_rc.free. before O2:\n{static_o0}"
+    );
+    assert!(
+        block_calls_rc_free(static_nested_o0, "layer.none")
+            && block_calls_rc_free(static_nested_o0, "box.none"),
+        "O0 static_nested_some layer.none and box.none should call @sisu_rc.free. before O2:\n{static_nested_o0}"
+    );
+
+    let opt_context = Context::create();
+    let module_o2 = optimized_at(&opt_context, STORE_BOXED_DYNAMIC_NONE_SRC, OptLevel::O2);
+    let ir_o2 = module_o2.print_to_string().to_string();
+    let opt_o2 = function_body(&ir_o2, "@sisu.dyn_opt(");
+    let nested_o2 = function_body(&ir_o2, "@sisu.dyn_nested(");
+    let static_o2 = function_body(&ir_o2, "@sisu.static_some(");
+    let static_nested_o2 = function_body(&ir_o2, "@sisu.static_nested_some(");
+    assert!(
+        reaches_free(opt_o2, "box.none"),
+        "O2 dyn_opt box.none should reach @sisu_free or @sisu_free_fast:\n{opt_o2}"
+    );
+    assert!(
+        reaches_free(nested_o2, "layer.none") && reaches_free(nested_o2, "box.none"),
+        "O2 dyn_nested layer.none and box.none should reach @sisu_free or @sisu_free_fast:\n{nested_o2}"
+    );
+    for (name, body) in [
+        ("static_some", static_o2),
+        ("static_nested_some", static_nested_o2),
+    ] {
+        assert!(
+            !body.contains("box.none:")
+                && !body.contains("layer.none:")
+                && !has_free(body)
+                && !body.contains("@sisu_rc.free."),
+            "O2 {name} should omit box.none, layer.none, and all free calls:\n{body}"
+        );
+    }
 }

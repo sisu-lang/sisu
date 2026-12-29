@@ -51,16 +51,39 @@ pub(super) fn expr_to_block(expr: Checked) -> CheckedBlock {
     })
 }
 
-/// Chooses the effective `(guide_type, allow_optional)` from an early member pick and an outer
-/// guide. Falls back to `outer_guide` when `early` is absent, open, or unpickable.
+/// Counts leading `Optional` layers on `ty`.
+fn optional_depth(mut ty: Type) -> usize {
+    let mut depth = 0;
+    while let TypeKind::Optional(inner) = ty.kind() {
+        depth += 1;
+        ty = inner;
+    }
+    depth
+}
+
+/// Wraps `ty` in `Optional` layers until its depth matches `raw`.
+fn match_optional_depth(mut ty: Type, raw: Type) -> Type {
+    for _ in 0..optional_depth(raw).saturating_sub(optional_depth(ty)) {
+        ty = Type::optional(ty);
+    }
+    ty
+}
+
+/// Chooses the effective `(guide_type, mode)` from an early member pick and an outer guide.
+/// When `early` is open with a closed fallback, matches its optional depth and downgrades
+/// `PreferOptional`.
 pub(super) fn effective_pick_guide(
     early: Option<(Type, Option<Type>)>,
-    outer_guide: Option<(Type, bool)>,
-) -> Option<(Type, bool)> {
+    outer_guide: Option<(Type, super::PickMode)>,
+) -> Option<(Type, super::PickMode)> {
     match early {
-        Some((raw, closed)) if !raw.holds_infer() => closed.map(|ty| (ty, true)).or(outer_guide),
-        Some((_, closed)) => outer_guide.or_else(|| closed.map(|ty| (ty, true))),
-        None => outer_guide,
+        Some((raw, closed)) if !raw.holds_infer() => closed
+            .map(|ty| (ty, super::PickMode::AllowOptional))
+            .or(outer_guide),
+        Some((raw, Some(closed))) => outer_guide
+            .map(|(ty, mode)| (match_optional_depth(ty, raw), mode.inside_container()))
+            .or(Some((closed, super::PickMode::AllowOptional))),
+        Some((_, None)) | None => outer_guide,
     }
 }
 
@@ -554,7 +577,7 @@ impl Checker<'_> {
             let expected = match expected {
                 Expectation::Required(want, _)
                     if whole
-                        && (self.bare_variable(want)
+                        && ((self.bare_variable(want) && !self.optional_open_number(want))
                             || self.open_array_local(want)
                             || self.lifted_whole(&members, want)
                             || self.agreed_whole(&members, want)

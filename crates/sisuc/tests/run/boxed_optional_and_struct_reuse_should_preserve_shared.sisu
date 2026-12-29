@@ -1,0 +1,234 @@
+// GIVEN unique and shared values with boxed optional, nested optional, boxed struct, and move-only boxed fields
+// WHEN take-apart rewrites and struct constructions reuse boxes on runtime-seeded heap strings
+// THEN unique and shared copies keep exact expected values with zero leaks or RC faults
+
+enum Chain {
+    End
+    Link(string, Chain?)
+}
+
+enum Nested {
+    End
+    Link(string, Nested??)
+}
+
+struct BoxedS {
+    e: E
+    k: [string]
+}
+
+enum E {
+    A(s: BoxedS, t: string)
+    B
+}
+
+enum Expr {
+    Lit(string)
+    Wrap(Pair)
+    Neg(Expr)
+}
+
+struct Pair {
+    head: Expr
+    tail: Expr?
+}
+
+struct Handle: NoCopy {
+    tag: string
+    fn take_tag(move self) -> string { self.tag }
+}
+
+enum MChain {
+    End
+    Link(Handle, MChain?)
+}
+
+struct MNode: NoCopy {
+    back: MBox?
+    h: Handle
+}
+
+enum MBox {
+    Leaf
+    Hold(MNode)
+}
+
+fn label(seed: string, name: string) -> string {
+    seed + "-" + name
+}
+
+fn rewrite_bind(c: Chain, tag: string) -> Chain {
+    match c {
+        Link(s, next) => Chain.Link(s + tag, next)
+        End => Chain.End
+    }
+}
+
+fn rewrite_some(c: Chain, tag: string) -> Chain {
+    match c {
+        Link(s, Some(n)) => Chain.Link(s + tag, Some(n))
+        Link(s, None) => Chain.Link(s, None)
+        End => Chain.End
+    }
+}
+
+fn rewrite_nested(n: Nested, tag: string) -> Nested {
+    match n {
+        Link(s, Some(Some(inner))) => Nested.Link(s + tag, Some(Some(inner)))
+        Link(s, Some(inner)) => Nested.Link(s + tag, Some(inner))
+        Link(s, next) => Nested.Link(s + tag, next)
+        End => Nested.End
+    }
+}
+
+fn rewrite_nested_opt(n: Nested, use_none: bool, tag: string) -> Nested {
+    let opt: Nested?? = if use_none { None } else { Some(None) }
+    match n {
+        Link(s, Some(Some(_))) => Nested.Link(s + tag, opt)
+        Link(s, Some(None)) => Nested.Link(s + tag, opt)
+        Link(s, None) => Nested.Link(s + tag, opt)
+        End => Nested.End
+    }
+}
+
+fn rebuild_e(e: E, tag: string) -> E {
+    match e {
+        E.A(s, t) => E.A(s: BoxedS(e: rebuild_e(s.e, tag), k: s.k), t: t + tag)
+        E.B => E.B
+    }
+}
+
+fn to_pair(e: Expr, with_tail: bool, seed: string) -> Pair {
+    let tail: Expr? = if with_tail { Some(Expr.Lit(label(seed, "tail"))) } else { None }
+    match e {
+        Expr.Neg(inner) => Pair(head: inner, tail: tail)
+        other => Pair(head: other, tail: tail)
+    }
+}
+
+fn chain_text(c: Chain) -> string {
+    match c {
+        End => "end"
+        Link(s, Some(n)) => s + "->" + chain_text(n)
+        Link(s, None) => s + "->none"
+    }
+}
+
+fn nested_text(n: Nested) -> string {
+    match n {
+        End => "end"
+        Link(s, Some(Some(inner))) => s + ">>" + nested_text(inner)
+        Link(s, Some(None)) => s + ">none"
+        Link(s, None) => s + "->none"
+    }
+}
+
+fn expr_text(e: Expr) -> string {
+    match e {
+        Lit(s) => s
+        Wrap(p) => match p.tail {
+            Some(t) => "(" + expr_text(p.head) + "," + expr_text(t) + ")"
+            None => "(" + expr_text(p.head) + ",-)"
+        }
+        Neg(inner) => "-" + expr_text(inner)
+    }
+}
+
+fn rewrite_mchain(move c: MChain, tag: string) -> MChain {
+    match move c {
+        MChain.Link(h, Some(next)) => MChain.Link(
+            Handle(tag: h.take_tag() + tag),
+            Some(rewrite_mchain(move next, tag))
+        )
+        MChain.Link(h, None) => MChain.Link(Handle(tag: h.take_tag() + tag), None)
+        MChain.End => MChain.End
+    }
+}
+
+fn rewrite_mbox(move b: MBox, tag: string) -> MBox {
+    match move b {
+        MBox.Hold(node) => MBox.Hold(MNode(
+            back: move node.back,
+            h: Handle(tag: node.h.take_tag() + tag)
+        ))
+        MBox.Leaf => MBox.Leaf
+    }
+}
+
+fn mchain_text(move c: MChain) -> string {
+    match move c {
+        MChain.End => "end"
+        MChain.Link(h, Some(next)) => h.take_tag() + ":" + mchain_text(move next)
+        MChain.Link(h, None) => h.take_tag() + ":none"
+    }
+}
+
+fn mbox_text(move b: MBox) -> string {
+    match move b {
+        MBox.Leaf => "leaf"
+        MBox.Hold(node) => match move node.back {
+            Some(inner) => node.h.take_tag() + ">" + mbox_text(move inner)
+            None => node.h.take_tag()
+        }
+    }
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let empty_flag = seed.len() == 0
+
+    let c1 = Chain.Link(label(seed, "a"), Some(Chain.Link(label(seed, "b"), None)))
+    let c1_saved = c1
+    print(chain_text(rewrite_bind(c1, "!"))) // ok-a!->ok-b->none
+    print(chain_text(c1_saved)) // ok-a->ok-b->none
+
+    let c2 = Chain.Link(label(seed, "c"), Some(Chain.Link(label(seed, "d"), None)))
+    print(chain_text(rewrite_some(c2, "?"))) // ok-c?->ok-d->none
+    let c3 = Chain.Link(label(seed, "e"), Some(Chain.Link(label(seed, "f"), None)))
+    let c3_saved = c3
+    print(chain_text(rewrite_some(c3, "+"))) // ok-e+->ok-f->none
+    print(chain_text(c3_saved)) // ok-e->ok-f->none
+
+    let n1 = Nested.Link(label(seed, "n1"), Some(Some(Nested.Link(label(seed, "n2"), Some(None)))))
+    let n1_saved = n1
+    print(nested_text(rewrite_nested(n1, "!"))) // ok-n1!>>ok-n2>none
+    print(nested_text(n1_saved)) // ok-n1>>ok-n2>none
+    let n2 = Nested.Link(label(seed, "n3"), Some(Some(Nested.End)))
+    print(nested_text(rewrite_nested_opt(n2, empty_flag, "*"))) // ok-n3*>none
+    let n3 = Nested.Link(label(seed, "n4"), Some(Some(Nested.End)))
+    print(nested_text(rewrite_nested_opt(n3, !empty_flag, "#"))) // ok-n4#->none
+
+    let e = E.A(
+        s: BoxedS(e: E.A(s: BoxedS(e: E.B, k: [label(seed, "k1")]), t: label(seed, "t1")), k: [label(seed, "k2")]),
+        t: label(seed, "t0")
+    )
+    let e_saved = e
+    let e_new = rebuild_e(e, "!")
+    print(
+        e_new
+    ) // A(s: BoxedS(e: A(s: BoxedS(e: B, k: ["ok-k1"]), t: "ok-t1!"), k: ["ok-k2"]), t: "ok-t0!")
+    print(
+        e_saved
+    ) // A(s: BoxedS(e: A(s: BoxedS(e: B, k: ["ok-k1"]), t: "ok-t1"), k: ["ok-k2"]), t: "ok-t0")
+
+    let p1 = to_pair(Expr.Neg(Expr.Lit(label(seed, "x"))), empty_flag, seed)
+    let ex = Expr.Neg(Expr.Lit(label(seed, "y")))
+    let ex_saved = ex
+    let p2 = to_pair(ex, !empty_flag, seed)
+    print(expr_text(Expr.Wrap(p1))) // (ok-x,-)
+    print(expr_text(Expr.Wrap(p2))) // (ok-y,ok-tail)
+    print(expr_text(ex_saved)) // -ok-y
+
+    let mc = MChain.Link(
+        Handle(tag: label(seed, "m1")),
+        Some(MChain.Link(Handle(tag: label(seed, "m2")), Some(MChain.End)))
+    )
+    print(mchain_text(rewrite_mchain(move mc, "!"))) // ok-m1!:ok-m2!:end
+
+    let mb = MBox.Hold(MNode(
+        back: Some(MBox.Hold(MNode(back: None, h: Handle(tag: label(seed, "mn2"))))),
+        h: Handle(tag: label(seed, "mn"))
+    ))
+    print(mbox_text(rewrite_mbox(move mb, "!"))) // ok-mn!>ok-mn2
+    print(mbox_text(MBox.Leaf)) // leaf
+}

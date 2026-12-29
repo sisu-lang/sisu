@@ -1114,13 +1114,14 @@ impl Checker<'_> {
     }
 
     /// Finds the candidate of `site` at `span`, on a receiver of type `ty`, whose result in `rets`
-    /// matches the context. It picks the only candidate with the expected type, or, if none has it,
-    /// the only one with an expected optional's payload. A result that is `None` cannot be told
-    /// from the others. Otherwise the call is ambiguous, and `interfaces` names the candidates for
-    /// the report. When every result is known and distinct after optional wrapping for `?.`,
-    /// `AmbiguousHelp::Each` names each answer. It also offers unsafe `: <T>` fixes for non-cut
-    /// types when `site` initializes an untyped `let`. Otherwise `AmbiguousHelp::One` suggests a
-    /// `let` for the first unique result when one exists.
+    /// matches the context. It checks the expected type first. With `PreferOptional` on a non-safe
+    /// call, it next checks one extra optional layer, then an expected optional's payload.
+    /// Otherwise it checks the payload first, then one extra optional layer when allowed. A result
+    /// that is `None` cannot be told from the others. Otherwise the call is ambiguous, and
+    /// `interfaces` names the candidates for the report. When every result is known and distinct
+    /// after optional wrapping for `?.`, `AmbiguousHelp::Each` names each answer. It also offers
+    /// unsafe `: <T>` fixes for non-cut types when `site` initializes an untyped `let`. Otherwise
+    /// `AmbiguousHelp::One` suggests a `let` for the first unique result when one exists.
     pub(super) fn pick_among(
         &mut self,
         ty: Type,
@@ -1136,9 +1137,10 @@ impl Checker<'_> {
             .ty()
             .map(|ty| self.table.pick_type(ty))
             .filter(|ty| !ty.holds_infer())
-            .map(|ty| (ty, false))
+            .map(|ty| (ty, super::PickMode::Exact))
             .or_else(|| self.pick_guide(span));
-        if let Some((want, allow_opt)) = guide.filter(|_| !open) {
+        let safe = self.body.hints.flags.safe_call == Some(span);
+        if let Some((want, mode)) = guide.filter(|_| !open) {
             let want = self.table.pick_type(want);
             let matching = |target: Type| {
                 let mut hits = candidate_results(rets)
@@ -1146,20 +1148,23 @@ impl Checker<'_> {
                 let first = hits.next().map(|(i, _)| i);
                 (first, hits.next().is_some())
             };
+            let prefer_opt = mode == super::PickMode::PreferOptional && !safe;
             let (mut first, mut more) = matching(want);
+            if first.is_none() && prefer_opt {
+                (first, more) = matching(Type::optional(want));
+            }
             if first.is_none()
                 && let TypeKind::Optional(payload) = want.kind()
             {
                 (first, more) = matching(payload);
             }
-            if first.is_none() && allow_opt {
+            if first.is_none() && !prefer_opt && mode.allows_optional() {
                 (first, more) = matching(Type::optional(want));
             }
             if let (Some(only), false) = (first, more) {
                 return Ok(only);
             }
         }
-        let safe = self.body.hints.flags.safe_call == Some(span);
         let result_of = |ret: Type| if safe { as_optional(ret) } else { ret };
         let mut counts: FxHashMap<Type, usize> = FxHashMap::default();
         for ret in candidate_results(rets).filter_map(|(_, ret)| ret) {

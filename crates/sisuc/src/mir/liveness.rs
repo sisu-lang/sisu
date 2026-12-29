@@ -284,7 +284,18 @@ fn statement(stmt: &Statement, read: &mut impl FnMut(LocalId)) {
         | Statement::Check(place) => {
             self::place(place, read);
         }
-        Statement::Store { place, value } | Statement::Push { place, value, .. } => {
+        Statement::Store {
+            place,
+            value,
+            reuse,
+        } => {
+            self::place(place, read);
+            operand(value, read);
+            if let Some(tok) = reuse {
+                read(*tok);
+            }
+        }
+        Statement::Push { place, value, .. } => {
             self::place(place, read);
             operand(value, read);
         }
@@ -322,7 +333,7 @@ fn rvalue(value: &Rvalue, read: &mut impl FnMut(LocalId)) {
         Rvalue::Copy(place) | Rvalue::Borrow(place) => self::place(place, read),
         Rvalue::CopyStr(_) | Rvalue::ReadLine | Rvalue::Out { .. } => {}
         // A construction consumes each token it builds into, so it reads it.
-        Rvalue::Variant { args, reuse, .. } => {
+        Rvalue::Variant { args, reuse, .. } | Rvalue::Struct { args, reuse, .. } => {
             for op in args {
                 operand(op, read);
             }
@@ -330,7 +341,6 @@ fn rvalue(value: &Rvalue, read: &mut impl FnMut(LocalId)) {
         }
         Rvalue::Call { args, .. }
         | Rvalue::DynCall { args, .. }
-        | Rvalue::Struct { args, .. }
         | Rvalue::ArrayLit(args)
         | Rvalue::Interpolate { parts: args, .. }
         | Rvalue::Math { operands: args, .. } => {

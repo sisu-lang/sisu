@@ -521,7 +521,8 @@ in `codspeed.yml`:
 
 - the `fib`, `sieve`, `binary_trees`, `quicksort`, `nbody`, `mandelbrot` and
   `fannkuch_redux` programs, at reduced inputs;
-- the `strings`, `enum_match`, `shared_arrays`, `slice_keep`, `slice_loop`, `compare`,
+- the `strings`, `enum_match`, `shared_arrays`, `slice_keep`, `slice_loop`,
+  `str_split`, `compare`,
   `tree_rewrite`, `interp`, `interfaces`, `any_shapes` and `show` programs from
   `bench/features/`;
 - the lexer in Sisu: `selfhost_lexer` runs the `-O2` build of
