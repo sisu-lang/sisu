@@ -23213,3 +23213,338 @@ struct Pair<A, B> {
         measure_if_chain,
     );
 }
+
+const OPEN_ASSOC_ERROR_COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic(\"mk\") }
+";
+
+#[test]
+fn open_assoc_compare_equal_should_cover_own_join_and_quiet_error_branches() {
+    let main_src = |body: &str| format!("{OPEN_ASSOC_ERROR_COMMON}fn main() {{\n{body}\n}}\n");
+
+    // Own-join operands with nested open local associated types defer under `<` and `==`.
+    clean_row(
+        "if_own_join_lt_defers",
+        &main_src(
+            "    let n = 5\n    let a = (if true { get(Clash(v: n)) } else { get(Clash(v: n)) }) < 100\n    let x: u8 = n\n    print(a)\n    print(x)",
+        ),
+    );
+    clean_row(
+        "some_if_own_join_eq_defers",
+        &main_src(
+            "    let n = 5\n    let a = Some(if true { get(Clash(v: n)) } else { get(Clash(v: n)) }) == Some(42)\n    let x: u8 = n\n    print(a)\n    print(x)",
+        ),
+    );
+
+    let err_rows: Vec<(&str, String, Vec<Code>)> = vec![
+        (
+            "array_own_join_lt_missing_ord",
+            main_src(
+                "    let n = 5\n    let _ = [get(Clash(v: n))] < [42]\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![Code::NoOperator],
+        ),
+        (
+            "eq_string_vs_int_reports_cannot_compare",
+            main_src("    let n = 5\n    let _ = get(Clash(v: n)) == 1"),
+            vec![Code::CannotCompare],
+        ),
+        (
+            "compare_prior_reported_open_stays_quiet",
+            main_src(
+                "    let n = 5\n    let y = mk()\n    let _ = get(Clash(v: n)) < y < 1\n    let _ = y.len()",
+            ),
+            vec![Code::CannotInfer],
+        ),
+        (
+            "equal_prior_reported_open_stays_quiet",
+            main_src(
+                "    let n = 5\n    let y = mk()\n    let _ = P(a: get(Clash(v: n)), b: y) == 1\n    let _ = y.len()",
+            ),
+            vec![Code::CannotInfer],
+        ),
+        (
+            "equal_prior_rhs_conflict_stays_quiet",
+            main_src(
+                "    let n = 5\n    let x = mk()\n    let z = mk()\n    let _ = get(Clash(v: n)) == P(a: x, b: z)\n    let a: u8 = x\n    let b: i64 = x\n    let k: i64 = n\n    let c: i64 = z\n    print(a)\n    print(b)\n    print(k)\n    print(c)",
+            ),
+            vec![Code::Mismatch],
+        ),
+        (
+            "compare_open_sibling_reports_open_use",
+            main_src(
+                "    let n = 5\n    let y = []\n    let z = []\n    let _ = P(a: get(Clash(v: n)), b: y) < P(a: get(Clash(v: n)), b: z)",
+            ),
+            vec![Code::CannotInfer],
+        ),
+        (
+            "equal_open_sibling_reports_open_use",
+            main_src(
+                "    let n = 5\n    let y = []\n    let z = []\n    let _ = P(a: get(Clash(v: n)), b: y) == P(a: get(Clash(v: n)), b: z)",
+            ),
+            vec![Code::CannotInfer],
+        ),
+    ];
+    for (row, src, expected) in err_rows {
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = ds.iter().map(Diagnostic::code).collect();
+        assert_eq!(got, expected, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn open_assoc_compare_equal_should_group_chain_and_point_at_non_none() {
+    let main_src = |body: &str| format!("{OPEN_ASSOC_ERROR_COMMON}fn main() {{\n{body}\n}}\n");
+
+    // Multi-operand compare mismatch groups matching operand types (`0` and `1`) into one group.
+    let chain_src = main_src("    let n = 5\n    let _ = 0 < get(Clash(v: n)) < 1");
+    let (_, chain_ds) = checked(&chain_src);
+    assert_eq!(chain_ds.len(), 1, "chain mismatch should emit one error");
+    assert_eq!(chain_ds[0].code(), Code::Mismatch);
+    assert_eq!(
+        chain_ds[0].secondary().len(),
+        3,
+        "chain JoinMismatch should attach all three operand spans across two type groups"
+    );
+
+    // `None == Some(open)` must blame the non-`None` operand span, not `None`.
+    let none_src = main_src(
+        "    let n = 5\n    let y = []\n    let _ = None == Some(P(a: get(Clash(v: n)), b: y))",
+    );
+    let rhs_start = none_src
+        .find("Some(P(")
+        .expect("test source should contain non-None operand");
+    let (_, none_ds) = checked(&none_src);
+    assert_eq!(
+        none_ds.len(),
+        1,
+        "open sibling equality should emit one error"
+    );
+    assert_eq!(none_ds[0].code(), Code::CannotInfer);
+    assert_eq!(
+        none_ds[0].span().start(),
+        rhs_start,
+        "open sibling equality should point at the non-None side"
+    );
+}
+
+const OPEN_ASSOC_REWRITE_COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct Custom { v: i64 }
+extend Custom: Ord { fn less(self, other: Custom) -> bool { self.v < other.v } }
+struct CustomClash<T> { v: T }
+extend CustomClash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend CustomClash<u8>: Source { type Item = Custom; fn get(self) -> Custom { Custom(v: 1) } }
+struct NoEq { _d: any Display }
+struct OptNoEq<T> { v: T }
+extend OptNoEq<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend OptNoEq<u8>: Source { type Item = NoEq?; fn get(self) -> NoEq? { None } }
+struct OptAny<T> { v: T }
+extend OptAny<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend OptAny<u8>: Source { type Item = (any Display)?; fn get(self) -> (any Display)? { None } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+
+fn check_open_assoc_rewrite_main(body: &str) -> tir::Program {
+    let src = format!("{OPEN_ASSOC_REWRITE_COMMON}fn main() {{\n{body}\n}}\n");
+    let (program, ds) = checked(&src);
+    assert!(ds.is_empty(), "program should check cleanly: {ds:?}");
+    program.expect("clean program should produce TIR")
+}
+
+#[test]
+fn open_assoc_deferred_rewrites_should_lower_compare_and_spilled_none() {
+    let find_let_init = |program: &tir::Program, fn_name: &str, local_name: &str| {
+        let func = program
+            .functions
+            .iter()
+            .find(|f| f.name == fn_name)
+            .expect("target function should exist");
+        func.body
+            .stmts
+            .iter()
+            .find_map(|stmt| match stmt {
+                tir::Stmt::Let { local, init }
+                    if func.locals[local.0].name.as_deref() == Some(local_name) =>
+                {
+                    Some(init.clone())
+                }
+                _ => None,
+            })
+            .expect("target let statement should exist")
+    };
+
+    // Settled 3-operand string compare lowers through `string_chain`, not raw `Compare`.
+    let string_prog = check_open_assoc_rewrite_main(
+        "    let n = 5\n    let a = \"a\" < get(Clash(v: n)) < \"z\"\n    print(a)",
+    );
+    let string_init = find_let_init(&string_prog, "main", "a");
+    assert!(
+        matches!(
+            string_init.kind,
+            tir::ExprKind::Block { .. }
+                | tir::ExprKind::Binary {
+                    op: tir::BinaryOp::And,
+                    ..
+                }
+        ),
+        "3-operand settled string compare should lower through string_chain"
+    );
+
+    // Settled written `Ord` compare lowers to a method call through `ordered_chain`.
+    let ord_prog = check_open_assoc_rewrite_main(
+        "    let n = 5\n    let a = get(CustomClash(v: n)) < get(CustomClash(v: n))\n    let x: u8 = n\n    print(a)\n    print(x)",
+    );
+    let ord_init = find_let_init(&ord_prog, "main", "a");
+    assert!(
+        matches!(ord_init.kind, tir::ExprKind::Call { .. }),
+        "settled written Ord compare should lower to a method call"
+    );
+
+    // `None == { if flag { return }; get(OptNoEq(v: n)) }` spills the counted `None` operand.
+    let spill_src = format!(
+        "{OPEN_ASSOC_REWRITE_COMMON}fn f(flag: bool) {{\n    let n = 5\n    let a = None == {{ if flag {{ return }}; get(OptNoEq(v: n)) }}\n    let x: u8 = n\n    print(a)\n    print(x)\n}}\nfn main() {{ f(false) }}\n"
+    );
+    let (spill_prog, spill_ds) = checked(&spill_src);
+    assert!(
+        spill_ds.is_empty(),
+        "spilled none compare should check cleanly: {spill_ds:?}"
+    );
+    let spill_init = find_let_init(
+        &spill_prog.expect("clean spilled program should produce TIR"),
+        "f",
+        "a",
+    );
+    assert!(
+        matches!(spill_init.kind, tir::ExprKind::Block { .. }),
+        "deferred None compare with exiting RHS should spill into a block"
+    );
+
+    // Failed deferred compare on a non-`Ord` type must not clobber operands before move checking.
+    let no_ord_move_src = format!(
+        "{OPEN_ASSOC_REWRITE_COMMON}\
+struct Token: NoCopy {{ v: i64 }}
+struct NoOrd {{ v: i64 }}
+struct NoOrdClash<T> {{ v: T }}
+extend NoOrdClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}
+extend NoOrdClash<u8>: Source {{ type Item = NoOrd; fn get(self) -> NoOrd {{ NoOrd(v: 1) }} }}
+fn take<S: Source>(s: S, move _t: Token) -> S.Item {{ s.get() }}
+fn main() {{
+    let n = 5
+    let t = Token(v: 1)
+    let _ = take(NoOrdClash(v: n), move t) < take(NoOrdClash(v: n), move t)
+    let x: u8 = n
+    print(x)
+}}
+"
+    );
+    let (_, no_ord_ds) = checked(&no_ord_move_src);
+    let no_ord_codes: Vec<Code> = no_ord_ds.iter().map(Diagnostic::code).collect();
+    assert!(
+        no_ord_codes.contains(&Code::NoOperator) && no_ord_codes.contains(&Code::UseAfterMove),
+        "failed deferred non-Ord compare should preserve operands for move checks: {no_ord_ds:?}"
+    );
+}
+
+#[test]
+fn open_assoc_deferred_rewrites_should_lower_assert_compare_and_none_dispatch() {
+    let find_assert_kind = |program: &tir::Program| {
+        let func = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main function should exist");
+        let mut exprs = Vec::new();
+        func.body.exprs(&mut exprs);
+        exprs
+            .into_iter()
+            .find_map(|expr| match &expr.kind {
+                tir::ExprKind::Assert { kind, .. } => Some(kind.clone()),
+                _ => None,
+            })
+            .expect("assert expression should exist")
+    };
+
+    // `assert(string < string)` keeps generated compare dispatch.
+    let assert_str_prog =
+        check_open_assoc_rewrite_main("    let n = 5\n    assert(get(Clash(v: n)) < \"z\")");
+    assert!(
+        matches!(
+            find_assert_kind(&assert_str_prog),
+            tir::AssertKind::Compare {
+                dispatch: tir::AssertCompareDispatch::Generated,
+                ..
+            }
+        ),
+        "deferred string assert compare should keep Generated dispatch"
+    );
+
+    // `assert(Custom < Custom)` rewrites compare dispatch to `Method`.
+    let assert_ord_prog = check_open_assoc_rewrite_main(
+        "    let n = 5\n    assert(get(CustomClash(v: n)) < get(CustomClash(v: n)))\n    let x: u8 = n\n    print(x)",
+    );
+    assert!(
+        matches!(
+            find_assert_kind(&assert_ord_prog),
+            tir::AssertKind::Compare {
+                dispatch: tir::AssertCompareDispatch::Method { .. },
+                ..
+            }
+        ),
+        "deferred written Ord assert compare should rewrite dispatch to Method"
+    );
+
+    // `assert(opt_any == None)` and `assert(None == opt_any)` set `NonePresence` side flags.
+    let assert_none_r = check_open_assoc_rewrite_main(
+        "    let n = 5\n    assert(get(OptAny(v: n)) == None)\n    let x: u8 = n\n    print(x)",
+    );
+    assert!(
+        matches!(
+            find_assert_kind(&assert_none_r),
+            tir::AssertKind::Compare {
+                dispatch: tir::AssertCompareDispatch::NonePresence {
+                    negated: false,
+                    none_on_left: false,
+                },
+                ..
+            }
+        ),
+        "deferred OptAny == None assert should set none_on_left = false"
+    );
+    let assert_none_l = check_open_assoc_rewrite_main(
+        "    let n = 5\n    assert(None == get(OptAny(v: n)))\n    let x: u8 = n\n    print(x)",
+    );
+    assert!(
+        matches!(
+            find_assert_kind(&assert_none_l),
+            tir::AssertKind::Compare {
+                dispatch: tir::AssertCompareDispatch::NonePresence {
+                    negated: false,
+                    none_on_left: true,
+                },
+                ..
+            }
+        ),
+        "deferred None == OptAny assert should set none_on_left = true"
+    );
+}
