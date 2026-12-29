@@ -1,0 +1,14 @@
+// GIVEN `u8`, `u64`, and `f32` source values
+// WHEN exact conversions convert them to `f32` or `f64`
+// THEN each prints its exact rounded result without an optional wrapper
+fn main() {
+    let a: u8 = 200
+    let b: f32 = f32(a)
+    print(b)
+    let c: u64 = 18446744073709551615
+    let d: f32 = f32(c)
+    print(d)
+    let e: f32 = 0.5
+    let f: f64 = f64(e)
+    print(f)
+}

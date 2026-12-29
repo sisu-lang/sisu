@@ -3734,16 +3734,19 @@ fn conditional_release_should_keep_the_null_store() {
     let context = Context::create();
     let ir = compiled(
         &context,
-        "fn keep(p: [i64]) {\n    let kept = p\n}\nfn f(xs: [i64], c: bool) {\n    if c {\n        keep(xs)\n    }\n}\nfn main() {}",
+        "struct Owned: NoCopy {\n    items: [i64]\n}\nfn keep(move p: Owned) {\n    let kept = move p\n}\nfn f(move xs: Owned, c: bool) {\n    if c {\n        keep(move xs)\n    }\n}\nfn main() {}",
     )
     .print_to_string()
     .to_string();
     let body = function_body(&ir, "@sisu.f(");
-    let slot = first_parameter_slot(body);
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let param = parameters(body)
+        .into_iter()
+        .find(|token| !token.starts_with("%sisu."))
+        .unwrap_or_else(|| panic!("no parameter in\n{body}"));
+    let slot = slot_of_built(&lines, param);
     assert!(
-        body.contains(&format!(
-            "store {{ ptr, ptr, i64 }} zeroinitializer, ptr {slot},"
-        )),
+        body.contains(&format!("store %sisu.Owned zeroinitializer, ptr {slot},")),
         "{body}"
     );
 }
@@ -4262,20 +4265,93 @@ fn tail_call_returning_an_array_should_be_a_loop_at_o2() {
     );
 }
 
-/// A function of `locals` strings and `locals + 1` arms. Arm `j` passes the string `j` to `g`,
-/// so the other strings stay live after the call. The last arm makes a text. All arms join in
-/// one return block that holds one `release?` for each string.
+#[test]
+fn match_tail_recursion_with_unused_sibling_should_eliminate_self_call_at_o2() {
+    // GIVEN an owned recursive enum walk that moves `s` out of `Leaf(s)` and ignores siblings.
+    let src = "\
+enum Tree {
+    Leaf(string)
+    Node(Tree, string, Tree)
+}
+fn walk(t: Tree) -> string {
+    match t {
+        Leaf(s) => s
+        Node(l, s, r) => walk(l)
+    }
+}
+fn main() {
+    let seed = read_line() ?? \"ok\"
+    let t = Tree.Node(Tree.Leaf(seed), \"mid\", Tree.Leaf(\"sib\"))
+    print(walk(t))
+}
+";
+    let context = Context::create();
+
+    // WHEN the module is optimized at `-O2`.
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "walk");
+    });
+    let ir = module.print_to_string().to_string();
+    let walk = function_body(&ir, "@sisu.walk(");
+
+    // THEN the IR of `walk` contains no recursive call to `@sisu.walk(`.
+    assert!(
+        !walk.contains("@sisu.walk("),
+        "walk should loop, not call itself:\n{walk}"
+    );
+}
+
+#[test]
+fn unit_tail_recursion_with_dead_local_should_eliminate_self_call_at_o2() {
+    // GIVEN a `unit` recursive function with a copyable local dead on the tail-call branch.
+    let src = "\
+fn walk(n: i64, acc: i64, s: string) {
+    if n <= 0 {
+        print(acc)
+    } else {
+        let dead = \"{s}{n}\"
+        if acc >= 0 {
+            walk(n - 1, acc + 1, s)
+        } else {
+            print(dead)
+        }
+    }
+}
+fn main() {
+    let s = read_line() ?? \"x\"
+    walk(s.len() + 100, 0, s)
+}
+";
+    let context = Context::create();
+
+    // WHEN the module is optimized at `-O2`.
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "walk");
+    });
+    let ir = module.print_to_string().to_string();
+    let walk = function_body(&ir, "@sisu.walk(");
+
+    // THEN the IR of `walk` contains no recursive call to `@sisu.walk(`.
+    assert!(
+        !walk.contains("@sisu.walk("),
+        "walk should loop, not call itself:\n{walk}"
+    );
+}
+
+/// A function of `locals` move-only structs and `locals + 1` arms. Arm `j` passes value `j` to
+/// `g`, so the other locals stay live after the call. The last arm makes a text. All arms join in
+/// one return block that holds one `release?` for each move-only local.
 fn shared_cleanup(locals: usize) -> String {
     let lets = (1..=locals)
-        .map(|i| format!("    let s{i} = \"x\" + k.to_string()\n"))
+        .map(|i| format!("    let s{i} = Owned(text: \"x\" + k.to_string())\n"))
         .collect::<Vec<_>>()
         .concat();
     let arms = (1..=locals)
-        .map(|j| format!("        {j} => g({j}, s{j})\n"))
+        .map(|j| format!("        {j} => g({j}, move s{j})\n"))
         .collect::<Vec<_>>()
         .concat();
     format!(
-        "fn g(k: i64, s: string) -> string {{\n    s + k.to_string()\n}}\n\nfn f(k: i64) -> string {{\n{lets}    match k {{\n{arms}        _ => \"\"\n    }}\n}}\n\nfn main() {{\n    print(f((read_line() ?? \"\").len()).len())\n}}\n"
+        "struct Owned: NoCopy {{\n    text: string\n}}\nfn g(k: i64, move s: Owned) -> string {{\n    s.text + k.to_string()\n}}\n\nfn f(k: i64) -> string {{\n{lets}    match k {{\n{arms}        _ => \"\"\n    }}\n}}\n\nfn main() {{\n    print(f((read_line() ?? \"\").len()).len())\n}}\n"
     )
 }
 
@@ -6483,6 +6559,8 @@ fn compiled_units_at<'ctx>(
                 &machine,
                 level,
                 false,
+                CompileMode::Program,
+                0,
             );
             if let Err(e) = module.verify() {
                 panic!("unit {}: {e}\n{}", unit.index, module.print_to_string());
@@ -8934,6 +9012,94 @@ fn i32_array_should_load_i32_with_four_byte_stride() {
     );
 }
 
+#[test]
+fn f32_array_should_load_float_with_four_byte_stride() {
+    // GIVEN a function indexing `[f32]` and a caller with a run-time index
+    let src = "@noinline\nfn at(xs: [f32], i: i64) -> f32 { xs[i] }\n\
+               fn main(args: [string]) { print(at([1.0, 2.0, 3.0], args.len() - 1)) }";
+    let context = Context::create();
+
+    // WHEN the module is compiled and optimized at -O2
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.at(");
+
+    // THEN the load reads a `float` indexed by 4-byte stride
+    let index_param = body
+        .lines()
+        .next()
+        .and_then(|sig| sig.rsplit_once(')')?.0.split_whitespace().last())
+        .unwrap_or_else(|| panic!("expected index parameter in:\n{body}"));
+    let load_ptr = body
+        .lines()
+        .find_map(|line| line.split("load float, ptr ").nth(1)?.split(',').next())
+        .unwrap_or_else(|| panic!("expected `load float` in:\n{body}"));
+    let gep = body
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(&format!("{load_ptr} = getelementptr ")))
+        .unwrap_or_else(|| panic!("expected GEP defining `{load_ptr}` in:\n{body}"));
+    assert!(
+        (gep.contains("[4 x i8],") || gep.contains("float,"))
+            && gep.ends_with(&format!(", i64 {index_param}")),
+        "expected 4-byte stride GEP by `{index_param}`, got `{gep}`\n{body}"
+    );
+}
+
+#[test]
+fn assert_format_helper_should_stay_noinline_and_cold_at_o2() {
+    // GIVEN a program with a runtime comparison `assert` on `i64`
+    let src = "\
+fn main(args: [string]) {
+    let n = args.len()
+    assert(n != 10000)
+    print(n)
+}
+";
+    let context = Context::create();
+    let noinline = Attribute::get_named_enum_kind_id("noinline");
+    let cold = Attribute::get_named_enum_kind_id("cold");
+
+    // WHEN the module is compiled and optimized at -O2
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        let helper = module
+            .get_function("sisu_assert.format.i64")
+            .expect("the module should define `sisu_assert.format.i64`");
+        assert!(
+            helper
+                .get_enum_attribute(AttributeLoc::Function, noinline)
+                .is_some(),
+            "expected `noinline` on `sisu_assert.format.i64`"
+        );
+        assert!(
+            helper
+                .get_enum_attribute(AttributeLoc::Function, cold)
+                .is_some(),
+            "expected `cold` on `sisu_assert.format.i64`"
+        );
+    });
+    let ir = module.print_to_string().to_string();
+    let main_body = function_body(&ir, "@main(");
+
+    // THEN `@main` calls `@sisu_assert.format.i64` out of line from the cold failure block
+    let calls = main_body
+        .lines()
+        .filter(|line| line.contains("call ") && line.contains("@sisu_assert.format.i64("))
+        .count();
+    assert_eq!(
+        calls, 2,
+        "expected two calls to `@sisu_assert.format.i64` in:\n{main_body}"
+    );
+    assert!(
+        main_body.contains("call void @sisu_panic_assert_cmp("),
+        "expected `@sisu_panic_assert_cmp` call in:\n{main_body}"
+    );
+    assert!(
+        !main_body.contains("alloca [6 x i64]"),
+        "expected formatting sink allocas to stay out of line in:\n{main_body}"
+    );
+}
+
 /// Builds a `Big` struct larger than 256 bytes and a `CallSig` covering all five parameter zones.
 fn with_all_zones_sig(check: impl FnOnce(&Codegen<'_, '_>, Type, &CallSig<'_>)) {
     let fields = (0..33)
@@ -9116,4 +9282,130 @@ fn call_sig_emit_call_should_preserve_assume_len_and_forward_out_ptrs() {
             "expected no `out` alloca with `OutArgs::Forward` in:\n{ir}"
         );
     });
+}
+
+#[test]
+fn constant_and_masked_shifts_should_elide_range_check_and_helper_call() {
+    // GIVEN fixed, masked, foldable-constant, and dynamic shift functions
+    // WHEN compiled in raw IR and optimized at `-O2`
+    // THEN constant and masked shifts emit no helper, panic, or branch; dynamic calls the helper
+    let src = "const W = 9\n\
+@noinline\nfn masked64(x: i64, n: i64) -> i64 { x << (n & 63) }\n\
+@noinline\nfn masked_commuted(x: i64, n: i64) -> i64 { x << (63 & n) }\n\
+@noinline\nfn masked8(b: u8, n: i64) -> u8 { b << (n & 7) }\n\
+@noinline\nfn masked_expr(x: i64, n: i64) -> i64 { x << (n & (3 + 4)) }\n\
+@noinline\nfn fixed(x: i64) -> i64 { x << 3 }\n\
+@noinline\nfn fold_sub(x: i64) -> i64 { x << (W - 1) }\n\
+@noinline\nfn fold_mask(x: i64, n: i64) -> i64 { x << (n & (W - 1)) }\n\
+@noinline\nfn fold_conv(x: i64) -> i64 { x << i64(u8(1) + u8(2)) }\n\
+@noinline\nfn fold_wrap(x: i64) -> i64 { x << i64(wrapping: u64(3)) }\n\
+@noinline\nfn dynamic(x: i64, n: i64) -> i64 { x << n }\n\
+fn main(args: [string]) {\n\
+    let a = args.len()\n\
+    print(masked64(a, a))\n\
+    print(masked_commuted(a, a))\n\
+    print(masked8(u8(1), a))\n\
+    print(masked_expr(a, a))\n\
+    print(fixed(a))\n\
+    print(fold_sub(a))\n\
+    print(fold_mask(a, a))\n\
+    print(fold_conv(a))\n\
+    print(fold_wrap(a))\n\
+    print(dynamic(a, a))\n\
+}\n";
+    let inline_fns = [
+        "masked64",
+        "masked_commuted",
+        "masked8",
+        "masked_expr",
+        "fixed",
+        "fold_sub",
+        "fold_mask",
+        "fold_conv",
+        "fold_wrap",
+    ];
+    for (opt, level) in [("O0", OptLevel::O0), ("O2", OptLevel::O2)] {
+        let context = Context::create();
+        let module = if level == OptLevel::O2 {
+            optimized_at(&context, src, level)
+        } else {
+            compiled_at(&context, src, level)
+        };
+        let ir = module.print_to_string().to_string();
+        for name in inline_fns {
+            let header = format!("@sisu.{name}(");
+            let body = function_body(&ir, &header);
+            assert!(
+                !body.contains("@sisu.shift."),
+                "{opt} {name} should not call shift helper:\n{body}"
+            );
+            assert!(
+                !body.contains("sisu_panic_shift"),
+                "{opt} {name} should not call sisu_panic_shift:\n{body}"
+            );
+            assert!(
+                !body.contains("icmp uge"),
+                "{opt} {name} should not contain a shift range comparison:\n{body}"
+            );
+            if opt == "O2"
+                || matches!(
+                    name,
+                    "masked64" | "masked_commuted" | "masked8" | "fixed" | "fold_wrap"
+                )
+            {
+                assert!(
+                    !body.contains("br i1 "),
+                    "{opt} {name} should not contain a check branch:\n{body}"
+                );
+            }
+        }
+        let dyn_body = function_body(&ir, "@sisu.dynamic(");
+        assert!(
+            dyn_body.contains("@sisu.shift.shl.i64"),
+            "{opt} dynamic should call @sisu.shift.shl.i64:\n{dyn_body}"
+        );
+        let helper = ir
+            .split("\ndefine ")
+            .find(|block| {
+                block
+                    .lines()
+                    .next()
+                    .is_some_and(|head| head.contains("@sisu.shift.shl.i64("))
+            })
+            .unwrap_or_else(|| panic!("{opt} missing @sisu.shift.shl.i64 definition:\n{ir}"))
+            .split("\n}")
+            .next()
+            .unwrap_or("");
+        assert!(
+            helper.contains("sisu_panic_shift"),
+            "{opt} shift helper should call sisu_panic_shift:\n{helper}"
+        );
+    }
+}
+
+#[test]
+fn masked_shift_elision_should_use_settled_width() {
+    // GIVEN open integer shifts masked by 10 settled to u8 and u16
+    // WHEN compiled to LLVM IR
+    // THEN u8 calls the shift helper and u16 emits inline `shl i16`
+    let src = "fn as_u8(n: i64) -> u8 {\n    let x = 1 << (n & 10)\n    x\n}\n\
+fn as_u16(n: i64) -> u16 {\n    let x = 1 << (n & 10)\n    x\n}\n\
+fn main() {}\n";
+    let context = Context::create();
+    let module = compiled_at(&context, src, OptLevel::O0);
+    let ir = module.print_to_string().to_string();
+    let u8_body = function_body(&ir, "@sisu.as_u8(");
+    assert!(
+        u8_body.contains("@sisu.shift.shl.u8"),
+        "as_u8 should call @sisu.shift.shl.u8:\n{u8_body}"
+    );
+    let u16_body = function_body(&ir, "@sisu.as_u16(");
+    assert!(
+        !u16_body.contains("@sisu.shift."),
+        "as_u16 should elide shift helper:\n{u16_body}"
+    );
+    assert!(
+        u16_body.contains("shl i16 "),
+        "as_u16 should emit inline `shl i16`:\n{u16_body}"
+    );
 }

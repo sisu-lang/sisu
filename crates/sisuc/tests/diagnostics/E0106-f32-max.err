@@ -1,0 +1,10 @@
+error[E0106]: math in Sisu is methods and constants on the number types
+ --> E0106-f32-max.sisu:7:11
+  |
+7 |     print(f32.max(a, b))
+  |           ^^^^^^^
+  |
+  = help: write `a.max(b)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0106

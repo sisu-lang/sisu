@@ -7,6 +7,7 @@ pub mod float;
 pub mod show;
 pub mod stack;
 pub mod stdin;
+pub mod test_support;
 pub mod text;
 
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
@@ -44,6 +45,17 @@ pub extern "C" fn sisu_print_int(value: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn sisu_print_u64(value: u64) {
     print_bytes(text::u64_text(value, &mut [0; 20]));
+}
+
+/// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `f32`
+/// argument.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn sisu_print_f32(value: f32) {
+    print_bytes(float::shortest_f32(value, &mut [0; 19]));
 }
 
 /// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `f64`
@@ -88,6 +100,17 @@ pub extern "C" fn sisu_eprint_int(value: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn sisu_eprint_u64(value: u64) {
     eprint_bytes(text::u64_text(value, &mut [0; 20]));
+}
+
+/// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for an `f32`
+/// argument.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn sisu_eprint_f32(value: f32) {
+    eprint_bytes(float::shortest_f32(value, &mut [0; 19]));
 }
 
 /// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for an `f64`
@@ -259,9 +282,10 @@ fn eprint_bytes(bytes: &[u8]) {
 }
 
 fn stdout_panic(error: &std::io::Error) -> ! {
-    exit_with_panic(format_args!(
-        "sisu: panic: standard output could not be written: {error}"
-    ))
+    exit_with_panic(
+        format_args!("sisu: panic: "),
+        format_args!("standard output could not be written: {error}"),
+    )
 }
 
 /// Writes out what `print` has collected; a failed write is the panic of `print_bytes`.
@@ -302,7 +326,13 @@ pub extern "C" fn sisu_flush_stdout() {
 pub unsafe extern "C" fn sisu_panic(msg: *const u8, len: usize) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
     let msg = unsafe { raw_text(msg, len) };
-    exit_with_panic(format_args!("sisu: panic at {msg}"))
+    if let Some((at, payload)) = msg.rsplit_once(": ") {
+        exit_with_panic(
+            format_args!("sisu: panic at {at}: "),
+            format_args!("{payload}"),
+        )
+    }
+    exit_with_panic(format_args!("sisu: panic at "), format_args!("{msg}"))
 }
 
 /// The `len` bytes at `msg` as text, each ill-formed sequence replaced by `U+FFFD`, for a
@@ -342,7 +372,102 @@ pub unsafe extern "C" fn sisu_panic_message(
     let at = unsafe { raw_text(at, at_len) };
     // SAFETY: the same contract gives it for the pair `msg` and `msg_len`.
     let msg = unsafe { raw_text(msg, msg_len) };
-    exit_with_panic(format_args!("sisu: panic at {at}: {msg}"))
+    exit_with_panic(format_args!("sisu: panic at {at}: "), format_args!("{msg}"))
+}
+
+/// Indents continuation lines after `\n` by 9 spaces so they align under `  left:  ` / `  right: `.
+fn indent_after_newlines(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\n') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(text.replace('\n', "\n         "))
+}
+
+/// Prints a plain assertion failure panic to standard error and exits with code 101.
+///
+/// # Safety
+///
+/// - `at`/`at_len` and `expr`/`expr_len` each meet the contract of [`sisu_panic`].
+/// - `msg` is either null (meaning no custom message) or meets the contract of [`sisu_panic`]
+///   with `msg_len`.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_panic_assert(
+    at: *const u8,
+    at_len: usize,
+    expr: *const u8,
+    expr_len: usize,
+    msg: *const u8,
+    msg_len: usize,
+) -> ! {
+    // SAFETY: the caller upholds the `# Safety` contract above for `at` and `expr`.
+    let at = unsafe { raw_text(at, at_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above for `expr`.
+    let expr = unsafe { raw_text(expr, expr_len) };
+    if msg.is_null() {
+        exit_with_panic(
+            format_args!("sisu: panic at {at}: "),
+            format_args!("assertion failed: {expr}"),
+        )
+    }
+    // SAFETY: `msg` is non-null, so the caller upholds the `# Safety` contract for `msg`.
+    let msg = unsafe { raw_text(msg, msg_len) };
+    exit_with_panic(
+        format_args!("sisu: panic at {at}: "),
+        format_args!("assertion failed: {msg}"),
+    )
+}
+
+/// Prints a comparison assertion failure panic to standard error and exits with code 101.
+///
+/// # Safety
+///
+/// - `at`/`at_len`, `expr`/`expr_len`, `left`/`left_len`, and `right`/`right_len` each meet the
+///   contract of [`sisu_panic`].
+/// - `msg` is either null (meaning no custom message) or meets the contract of [`sisu_panic`]
+///   with `msg_len`.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_panic_assert_cmp(
+    at: *const u8,
+    at_len: usize,
+    expr: *const u8,
+    expr_len: usize,
+    msg: *const u8,
+    msg_len: usize,
+    left: *const u8,
+    left_len: usize,
+    right: *const u8,
+    right_len: usize,
+) -> ! {
+    // SAFETY: the caller upholds the `# Safety` contract above for `at`, `expr`, `left`, `right`.
+    let at = unsafe { raw_text(at, at_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above for `expr`.
+    let expr = unsafe { raw_text(expr, expr_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above for `left`.
+    let left = unsafe { raw_text(left, left_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above for `right`.
+    let right = unsafe { raw_text(right, right_len) };
+    let left = indent_after_newlines(&left);
+    let right = indent_after_newlines(&right);
+    if msg.is_null() {
+        exit_with_panic(
+            format_args!("sisu: panic at {at}: "),
+            format_args!("assertion failed: {expr}\n  left:  {left}\n  right: {right}"),
+        )
+    }
+    // SAFETY: `msg` is non-null, so the caller upholds the `# Safety` contract for `msg`.
+    let msg = unsafe { raw_text(msg, msg_len) };
+    exit_with_panic(
+        format_args!("sisu: panic at {at}: "),
+        format_args!("assertion failed: {msg} ({expr})\n  left:  {left}\n  right: {right}"),
+    )
 }
 
 /// Prints `sisu: panic at <msg>: index <index> out of bounds for length <length>` to
@@ -365,9 +490,71 @@ pub unsafe extern "C" fn sisu_panic_bounds(
 ) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
     let msg = unsafe { raw_text(msg, len) };
-    exit_with_panic(format_args!(
-        "sisu: panic at {msg}: index {index} out of bounds for length {length}"
-    ))
+    exit_with_panic(
+        format_args!("sisu: panic at {msg}: "),
+        format_args!("index {index} out of bounds for length {length}"),
+    )
+}
+
+/// Formats the panic message payload for an out-of-range shift amount into `buf`.
+fn format_shift_panic<'a>(buf: &'a mut [u8; 96], amount: i64, ty: &str) -> &'a str {
+    struct BufWriter<'a> {
+        buf: &'a mut [u8],
+        len: usize,
+    }
+    impl core::fmt::Write for BufWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let bytes = s.as_bytes();
+            let space = self.buf.len().saturating_sub(self.len);
+            if bytes.len() > space {
+                return Err(core::fmt::Error);
+            }
+            self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+            Ok(())
+        }
+    }
+    let mut writer = BufWriter { buf, len: 0 };
+    if core::fmt::Write::write_fmt(
+        &mut writer,
+        format_args!("shift amount {amount} is out of range for {ty}"),
+    )
+    .is_err()
+    {
+        return "shift amount out of range";
+    }
+    let len = writer.len;
+    core::str::from_utf8(&buf[..len]).unwrap_or("shift amount out of range")
+}
+
+/// Prints `sisu: panic at <msg>: shift amount <amount> is out of range for <ty>` to standard error
+/// and exits with code 101.
+///
+/// # Safety
+///
+/// `msg`/`len` and `ty`/`ty_len` must point to valid UTF-8 bytes as required by [`sisu_panic`].
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_panic_shift(
+    msg: *const u8,
+    len: usize,
+    amount: i64,
+    ty: *const u8,
+    ty_len: usize,
+) -> ! {
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
+    let msg = unsafe { raw_text(msg, len) };
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
+    let ty = unsafe { raw_text(ty, ty_len) };
+    let mut buf = [0_u8; 96];
+    let payload = format_shift_panic(&mut buf, amount, &ty);
+    exit_with_panic(
+        format_args!("sisu: panic at {msg}: "),
+        format_args!("{payload}"),
+    )
 }
 
 // The `kind` of `sisu_panic_range` is a bit set. Bits 0 and 1 are the check that failed. Codegen
@@ -440,10 +627,10 @@ pub unsafe extern "C" fn sisu_panic_range(
 ) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
     let at = unsafe { raw_text(at, at_len) };
-    exit_with_panic(format_args!(
-        "sisu: panic at {at}: {}",
-        range_text(kind, start, end, len)
-    ))
+    exit_with_panic(
+        format_args!("sisu: panic at {at}: "),
+        format_args!("{}", range_text(kind, start, end, len)),
+    )
 }
 
 // `signal(2)`, declared here to avoid a dependency. `handler` is a function address or
@@ -474,11 +661,13 @@ fn flush_and_ignore_sigpipe() {
     drop(with_stdout(Stdout::flush));
 }
 
-fn exit_with_panic(message: std::fmt::Arguments<'_>) -> ! {
+fn exit_with_panic(prefix: std::fmt::Arguments<'_>, payload: std::fmt::Arguments<'_>) -> ! {
     // Earlier lines come out before the panic line.
     flush_and_ignore_sigpipe();
+    let payload_text = std::fmt::format(payload);
     // `eprintln!` panics on a failed write, which would abort before exit code 101.
-    drop(writeln!(std::io::stderr(), "{message}"));
+    drop(writeln!(std::io::stderr(), "{prefix}{payload_text}"));
+    test_support::finish_report(payload_text.as_bytes());
     std::process::exit(101)
 }
 
@@ -1571,5 +1760,44 @@ mod tests {
         }
         let invalid = invalid.wait_with_output().expect("child should finish");
         assert_eq!(invalid.status.signal(), Some(6), "{:?}", invalid.status);
+    }
+
+    #[test]
+    fn format_shift_panic_should_handle_all_widths_and_extreme_amounts() {
+        // GIVEN every integer width name and extreme signed shift amounts
+        // WHEN `format_shift_panic` formats the panic payload into a fixed stack buffer
+        // THEN each payload matches its exact expected text without overflow
+        let cases = [
+            ("i8", 8_i64, "shift amount 8 is out of range for i8"),
+            ("i16", 16, "shift amount 16 is out of range for i16"),
+            ("i32", 32, "shift amount 32 is out of range for i32"),
+            ("i64", 64, "shift amount 64 is out of range for i64"),
+            ("u8", -1, "shift amount -1 is out of range for u8"),
+            (
+                "u16",
+                i64::MIN,
+                "shift amount -9223372036854775808 is out of range for u16",
+            ),
+            (
+                "u32",
+                i64::MAX,
+                "shift amount 9223372036854775807 is out of range for u32",
+            ),
+            ("u64", 0, "shift amount 0 is out of range for u64"),
+        ];
+        for (ty, amount, expected) in cases {
+            let mut buf = [0_u8; 96];
+            let text = super::format_shift_panic(&mut buf, amount, ty);
+            assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn indent_after_newlines_should_indent_continuations_by_nine_spaces() {
+        assert_eq!(super::indent_after_newlines("single"), "single");
+        assert_eq!(
+            super::indent_after_newlines("a\nb\nc"),
+            "a\n         b\n         c"
+        );
     }
 }

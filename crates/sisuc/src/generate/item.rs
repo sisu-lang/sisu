@@ -11,7 +11,7 @@ use super::scope::{
 use super::stmt::{GROW, Jumps, MUT_FUEL};
 use super::writer::Piece;
 use super::{Answer, BoundSite, Cost, DEPTHS, Gen, Known, MAX_NESTING, MAX_SIZE, NO_BOUND};
-use crate::number::{IntType, NumberType};
+use crate::number::{FloatType, IntType, NumberType};
 
 /// The most items before `main`.
 const MAX_ITEMS: usize = 8;
@@ -844,6 +844,10 @@ impl Gen<'_> {
     /// Writes the program, and returns its cost (decision 5), its known sites (decision 3) and the
     /// lines that the marked statements of `shapes` print (`Generated::expected`). With
     /// `main_args`, `main` takes `gap_args` and prints its length (`MAIN_ARGS_GATE`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "orchestrates top-level program item generation in one sequence"
+    )]
     pub(crate) fn program(&mut self, main_args: bool) -> (u64, Vec<Known>, Vec<String>) {
         // Half the fuel is `main`'s, which the items before it would otherwise often spend.
         let reserve = self.fuel / 2;
@@ -877,6 +881,7 @@ impl Gen<'_> {
             items += 1;
         }
         self.mut_functions();
+        self.test_function();
         self.fuel += reserve;
         self.open_main(main_args);
         let sites: Vec<KnownSite> = (0..self.rewrite_pick(MAX_KNOWN + 1))
@@ -1254,6 +1259,30 @@ impl Gen<'_> {
         self.jumps = Jumps::default();
         self.jumps.ret = true;
         self.w.open();
+    }
+
+    /// Occasionally emits a `@test` function with no parameters and a `unit` body.
+    fn test_function(&mut self) {
+        let kind = self.unit_pick(5);
+        if kind == 0 {
+            return;
+        }
+        let name = self.scope.fresh("test");
+        let attr = match kind {
+            1 => "@test".to_string(),
+            2 => format!("@test(timeout: {})", self.unit_pick(60) + 1),
+            3 => "@test(panic: \"boom\")".to_string(),
+            _ => "@test(skip: \"generated\")".to_string(),
+        };
+        let body = if kind == 3 {
+            "panic(\"boom\")"
+        } else {
+            "assert(true)"
+        };
+        self.w.text(&attr);
+        self.w.line();
+        self.w.text(&format!("fn {name}() {{ {body} }}"));
+        self.w.line();
     }
 
     /// `fn f(depth: i64, params) -> R { if depth <= 0 { return default } ... value }`, or a
@@ -2102,6 +2131,17 @@ impl Gen<'_> {
             "let _ = Choice.One(rank_a) == Choice.One(rank_b)",
             "let _ = [rank_a].contains(rank_b)",
             "let _ = rank_a.eq(rank_b) || rank_a.less(rank_b)",
+            "assert(true)",
+            "assert(true, \"ok\")",
+            "assert(1 == 1)",
+            "assert(1 != 2)",
+            "assert(1 < 2)",
+            "assert(1 <= 1)",
+            "assert(2 > 1)",
+            "assert(2 >= 2)",
+            "assert(rank_m != None)",
+            "assert(rank_a == rank_a)",
+            "assert(rank_a < rank_b)",
         ] {
             calls.push(line);
         }
@@ -3120,7 +3160,7 @@ impl Gen<'_> {
         DEFAULT_CALLS.set(DEFAULT_CALLS.get() + 1);
         match ty {
             Ty::Int(_) => "0".to_string(),
-            Ty::F64 => "0.0".to_string(),
+            Ty::Float(_) => "0.0".to_string(),
             Ty::Bool => "false".to_string(),
             Ty::Char => "'a'".to_string(),
             Ty::String => "\"\"".to_string(),
@@ -3491,7 +3531,10 @@ impl Gen<'_> {
         let ty = self.value_type();
         let name = self.scope.fresh("c");
         self.w.text(&format!("const {name}"));
-        if matches!(ty, Ty::Int(int) if int != IntType::I64) || self.pick(2) == 1 {
+        if matches!(ty, Ty::Int(int) if int != IntType::I64)
+            || matches!(ty, Ty::Float(FloatType::F32))
+            || self.pick(2) == 1
+        {
             self.w.text(&format!(": {ty}"));
         }
         self.w.text(" = ");
@@ -3548,7 +3591,7 @@ impl Gen<'_> {
                 let len = self.upto(max.min(8));
                 (format!("\"{}\"", self.string_text(len, 26)), 0, len)
             }
-            Ty::F64
+            Ty::Float(_)
             | Ty::Bool
             | Ty::Unit
             | Ty::Array(_)
@@ -3607,7 +3650,7 @@ impl Gen<'_> {
                 self.w.text(")");
                 operand
             }
-            (Ty::F64, 0) => {
+            (Ty::Float(_), 0) => {
                 const OPS: &[&str] = &[" + ", " - ", " * ", " / ", " % "];
                 self.w.text("(");
                 self.const_expr(ty, 0);
@@ -3616,15 +3659,15 @@ impl Gen<'_> {
                 self.w.text(")");
                 Folded { value: 0, size: 0 }
             }
-            (Ty::F64, 1) => {
+            (Ty::Float(_), 1) => {
                 self.w.text("(-(");
                 self.const_expr(ty, 0);
                 self.w.text("))");
                 Folded { value: 0, size: 0 }
             }
-            (Ty::F64, _) => {
+            (Ty::Float(float), _) => {
                 // Keep the argument non-literal so SE-0213 does not reject inexact `i64` literals.
-                self.w.text("f64(0 + ");
+                self.w.text(&format!("{}(0 + ", float.name()));
                 self.const_expr(&Ty::Int(IntType::I64), 0);
                 self.w.text(")");
                 Folded { value: 0, size: 0 }
@@ -3670,7 +3713,8 @@ impl Gen<'_> {
                     Ty::Int(IntType::U16),
                     Ty::Int(IntType::U32),
                     Ty::Int(IntType::U64),
-                    Ty::F64,
+                    Ty::Float(FloatType::F32),
+                    Ty::Float(FloatType::F64),
                     Ty::Char,
                     Ty::String,
                 ];

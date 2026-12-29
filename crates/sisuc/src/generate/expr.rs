@@ -9,7 +9,9 @@ use super::scope::{Field, Nodes, RESULT, Scope, Ty, Var};
 use super::stmt::MAX_BLOCKS;
 use super::writer::{Mark, Rewrite, Site, allowed};
 use super::{Gen, LINE, MAX_BOUND, MAX_LOOPS, MAX_NESTING, MAX_SIZE, PART_SIZE};
-use crate::number::{CONVERSIONS, IntType, NumberType};
+use crate::check::{bit_not_int, fold_int_binary};
+use crate::number::{CONVERSIONS, FloatType, IntType, NumberType};
+use crate::tir::BinaryOp;
 
 /// What a rule wrote.
 #[derive(Clone, Copy)]
@@ -69,6 +71,16 @@ impl Info {
 /// The arithmetic operators, as written.
 pub(crate) const OPS: &[&str] = &[" + ", " - ", " * ", " / ", " % "];
 
+/// The bitwise binary operators, as written, with their typed IR ops.
+const BITWISE_OPS: &[(&str, BinaryOp)] = &[
+    (" & ", BinaryOp::BitAnd),
+    (" | ", BinaryOp::BitOr),
+    (" ^ ", BinaryOp::BitXor),
+];
+
+/// The shift operators, as written, with their typed IR ops.
+const SHIFT_OPS: &[(&str, BinaryOp)] = &[(" << ", BinaryOp::Shl), (" >> ", BinaryOp::Shr)];
+
 /// `l OPS[op] r` on an integer `ty`, as the run time has it: the value, or the message it panics
 /// with.
 pub(crate) fn arithmetic_value(ty: &Ty, op: usize, l: i128, r: i128) -> Result<i128, &'static str> {
@@ -123,8 +135,12 @@ enum Rule {
     /// bounds or not.
     SafeElement,
     Negate,
+    BitNot,
     Not,
     Arithmetic,
+    Bitwise,
+    Shift,
+    BitCount,
     Logic,
     Equal,
     Order,
@@ -183,6 +199,12 @@ enum Rule {
 const ROUNDING: &[&str] = &["abs", "sqrt", "floor", "ceil", "trunc", "round"];
 /// The methods of `i64` and `f64` that take arguments of the receiver's type.
 const BOUNDS: &[(&str, usize)] = &[("min", 1), ("max", 1), ("clamp", 2)];
+/// Bit-count methods on any integer width that return `i64`.
+const BIT_COUNT_METHODS: &[&str] = &["count_ones", "leading_zeros", "trailing_zeros"];
+/// Rotate methods on any integer width that take an `i64` amount.
+const INT_I64_METHODS: &[&str] = &["rotate_left", "rotate_right"];
+/// Wrapping arithmetic methods on any integer width.
+const INT_WRAPPING_METHODS: &[&str] = &["wrapping_add", "wrapping_sub", "wrapping_mul"];
 /// The libm methods, whose results are inexact (decision 11), and their argument counts.
 const LIBM: &[(&str, usize)] = &[
     ("sin", 0),
@@ -426,6 +448,13 @@ impl Gen<'_> {
                     rules.push(Rule::Negate);
                 }
                 rules.push(Rule::Arithmetic);
+                rules.extend([
+                    Rule::BitNot,
+                    Rule::Bitwise,
+                    Rule::Bitwise,
+                    Rule::Shift,
+                    Rule::Shift,
+                ]);
                 if has_conversion_source(ty, false) {
                     rules.extend([Rule::Convert, Rule::Convert]);
                 }
@@ -433,13 +462,14 @@ impl Gen<'_> {
                 if has_conversion_source(ty, true) {
                     rules.extend([Rule::Fallible, Rule::Fallible]);
                 }
-                rules.extend([Rule::Math, Rule::Math, Rule::Sum]);
+                rules.extend([Rule::Math, Rule::Math, Rule::Math, Rule::Math, Rule::Sum]);
                 if *int == IntType::I64 {
                     rules.push(Rule::Len);
+                    rules.extend([Rule::BitCount, Rule::BitCount, Rule::BitCount]);
                 }
                 &[]
             }
-            Ty::F64 => &[
+            Ty::Float(_) => &[
                 Rule::Negate,
                 Rule::Arithmetic,
                 Rule::Convert,
@@ -533,6 +563,10 @@ impl Gen<'_> {
     }
 
     /// `synth` passes on to the operand that gives the rule's type.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per expression rule keeps dispatch in one place"
+    )]
     fn rule(&mut self, rule: Rule, ty: &Ty, max: u64, synth: bool) -> Info {
         match rule {
             Rule::Literal => match ty {
@@ -561,7 +595,24 @@ impl Gen<'_> {
                     ..Info::folding(&[operand], 0, pure)
                 }
             }
+            Rule::BitNot => {
+                let Ty::Int(int) = *ty else {
+                    unreachable!("BitNot only targets integer types");
+                };
+                self.w.text("(~(");
+                self.ctx.synth = synth;
+                let operand = self.expr(ty, max);
+                self.w.text("))");
+                let value = operand.value.map(|v| bit_not_int(v, int));
+                Info {
+                    value,
+                    ..Info::folding(&[operand], 0, true)
+                }
+            }
             Rule::Arithmetic => self.arithmetic(ty, synth),
+            Rule::Bitwise => self.bitwise(ty, synth),
+            Rule::Shift => self.shift(ty, synth),
+            Rule::BitCount => self.bit_count(),
             Rule::Logic => {
                 self.w.text("(");
                 let lhs = self.expr(&Ty::Bool, 0);
@@ -577,8 +628,10 @@ impl Gen<'_> {
             Rule::Fallible => self.fallible(ty),
             Rule::Math => self.math(ty),
             Rule::Classify => {
+                let float = self.pick_float();
                 self.w.text("(");
-                let operand = self.expr(&Ty::F64, 0);
+                self.ctx.synth = true;
+                let operand = self.expr(&Ty::Float(float), 0);
                 let method = CLASSIFY[self.pick(CLASSIFY.len())];
                 self.w.text(&format!(").{method}()"));
                 Info::of(&[operand], 0, true)
@@ -883,8 +936,8 @@ impl Gen<'_> {
         self.ctx.synth = true;
         let receiver = self.expr(&Ty::Array(Box::new(ty.clone())), MAX_SIZE);
         self.w.text(").sum())");
-        // An `i64` sum may overflow.
-        Info::of(&[receiver], 0, *ty == Ty::F64)
+        // An integer sum may overflow.
+        Info::of(&[receiver], 0, matches!(ty, Ty::Float(_)))
     }
 
     /// `((a).contains(v))`.
@@ -999,8 +1052,8 @@ impl Gen<'_> {
     }
 
     /// Writes an open expression whose type is inferred from later uses, for `ty` when one
-    /// exists: `None` or `Option.None` for an optional, `[]` or an open fill for an array, or a
-    /// `u8`-range integer literal for `u8` or `i64`.
+    /// exists. Optionals use `None` or `Option.None`, and arrays use `[]` or an open fill.
+    /// Integers (`u8`, `i64`) use a `u8`-range literal, and floats use an exact literal.
     pub(crate) fn open_value(&mut self, ty: &Ty, max: u64) -> Option<Info> {
         match ty {
             Ty::Optional(_) => {
@@ -1051,6 +1104,11 @@ impl Gen<'_> {
                 };
                 self.w.text(&text);
                 Some(Info::literal(0, Some(value)))
+            }
+            Ty::Float(_) => {
+                let text = ["0.25", "0.5", "1.5", "2.5"][self.cu.choose_index(4).unwrap_or(1)];
+                self.w.text(text);
+                Some(Info::literal(0, None))
             }
             _ => None,
         }
@@ -1368,6 +1426,15 @@ impl Gen<'_> {
         self.pick_value_slot(slot)
     }
 
+    /// Picks `f32` or `f64` from `cu` so float-width selection does not shift `u`.
+    pub(crate) fn pick_float(&mut self) -> FloatType {
+        if self.cu.choose_index(2).unwrap_or(1) == 0 {
+            FloatType::F32
+        } else {
+            FloatType::F64
+        }
+    }
+
     fn pick_value_slot(&mut self, slot: usize) -> Ty {
         const OTHER_INTS: &[IntType] = &[
             IntType::U8,
@@ -1381,7 +1448,7 @@ impl Gen<'_> {
         match slot {
             0 => Ty::Int(IntType::I64),
             1 => Ty::Int(OTHER_INTS[self.pick(OTHER_INTS.len())]),
-            2 => Ty::F64,
+            2 => Ty::Float(self.pick_float()),
             3 => Ty::Bool,
             4 => Ty::Char,
             _ => Ty::String,
@@ -1504,10 +1571,12 @@ impl Gen<'_> {
                 self.w.text(&text);
                 (Info::literal(0, Some(value)), !typed)
             }
-            Ty::F64 => {
-                let text = self.float_literal();
+            Ty::Float(float) => {
+                let typed =
+                    !self.ctx.bare && *float == FloatType::F32 && (synth || self.pick(6) == 5);
+                let text = self.float_literal_for(*float, typed);
                 self.w.text(&text);
-                (Info::literal(0, None), true)
+                (Info::literal(0, None), !typed)
             }
             Ty::Bool => {
                 let text = if self.pick(2) == 0 { "false" } else { "true" };
@@ -1652,9 +1721,9 @@ impl Gen<'_> {
         }
     }
 
-    /// An `f64` literal in one of its written forms, a negative one in parentheses, or one of
-    /// `f64`'s constants.
-    pub(crate) fn float_literal(&mut self) -> String {
+    /// A literal of `float` in one of its written forms, or one of its constants. When `typed` is
+    /// true, literal forms are wrapped as SE-0213 `f32(lit)` or `f64(lit)`.
+    pub(crate) fn float_literal_for(&mut self, float: FloatType, typed: bool) -> String {
         const CONSTANTS: &[&str] = &[
             "pi",
             "tau",
@@ -1665,25 +1734,45 @@ impl Gen<'_> {
             "min_positive",
             "epsilon",
         ];
-        match self.pick(8) {
+        let text = match self.pick(8) {
             0 => "0.0".to_string(),
             1 => format!("{}.{}", self.int(0, 100), self.int(0, 99)),
-            2 => format!("{}e{}", self.int(1, 9), self.int(-300, 300)),
+            2 => {
+                let exp = match float {
+                    FloatType::F32 => self.int(-37, 37),
+                    FloatType::F64 => self.int(-300, 300),
+                };
+                format!("{}e{exp}", self.int(1, 9))
+            }
             3 => format!("{}.{}e+{}", self.int(0, 9), self.int(0, 9), self.int(0, 20)),
             4 => format!(
                 "{}.{}",
                 separated(self.int(1_000, 1_000_000)),
                 self.int(0, 9)
             ),
-            5 => [
-                "1.7976931348623157e308",
-                "5e-324",
-                "2.2250738585072014e-308",
-            ][self.pick(3)]
+            5 => match float {
+                FloatType::F32 => ["3.4028235e38", "1.4e-45", "1.1754944e-38"][self.pick(3)],
+                FloatType::F64 => [
+                    "1.7976931348623157e308",
+                    "5e-324",
+                    "2.2250738585072014e-308",
+                ][self.pick(3)],
+            }
             .to_string(),
             6 => format!("(-{}.{})", self.int(0, 100), self.int(0, 9)),
-            _ => format!("f64.{}", CONSTANTS[self.pick(CONSTANTS.len())]),
+            _ => {
+                return format!("{}.{}", float.name(), CONSTANTS[self.pick(CONSTANTS.len())]);
+            }
+        };
+        if !typed {
+            return text;
         }
+        // Drop outer parens on negative literals so typed literals write `f32(-1.5)`.
+        let inner = text
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(&text);
+        format!("{}({inner})", float.name())
     }
 
     /// The text of a string literal of `len` chars, each one of the first `chars` of
@@ -1799,7 +1888,11 @@ impl Gen<'_> {
             .and_then(|(l, r)| arithmetic_value(ty, op, l, r).ok());
         Info {
             value,
-            ..Info::folding(&[lhs, rhs], 0, *ty == Ty::F64 || value.is_some())
+            ..Info::folding(
+                &[lhs, rhs],
+                0,
+                matches!(ty, Ty::Float(_)) || value.is_some(),
+            )
         }
     }
 
@@ -1835,7 +1928,11 @@ impl Gen<'_> {
             .and_then(|(l, r)| arithmetic_value(ty, op, l, r).ok());
         Info {
             value,
-            ..Info::folding(&[lhs, rhs], 0, *ty == Ty::F64 || value.is_some())
+            ..Info::folding(
+                &[lhs, rhs],
+                0,
+                matches!(ty, Ty::Float(_)) || value.is_some(),
+            )
         }
     }
 
@@ -1853,6 +1950,126 @@ impl Gen<'_> {
         self.expr(ty, 0)
     }
 
+    /// Writes an in-range `i64` shift amount for `int`: constant, masked, or clamped dynamic.
+    pub(crate) fn shift_amount(&mut self, int: IntType) -> Info {
+        let mask = i64::try_from(int.bytes() * 8 - 1).expect("bit width should fit in i64");
+        match self.pick(3) {
+            0 => {
+                let n = self.int(0, mask);
+                self.w.text(&n.to_string());
+                Info::literal(0, Some(i128::from(n)))
+            }
+            1 => {
+                let commuted = self.pick(2) == 1;
+                self.w.text("(");
+                if commuted {
+                    self.w.text(&format!("{mask} & "));
+                }
+                let info = self.expr(&Ty::Int(IntType::I64), 0);
+                if !commuted {
+                    self.w.text(&format!(" & {mask}"));
+                }
+                self.w.text(")");
+                Info {
+                    value: info.value.map(|v| v & i128::from(mask)),
+                    ..Info::folding(&[info], 0, true)
+                }
+            }
+            _ => {
+                self.w.text("(");
+                let info = self.expr(&Ty::Int(IntType::I64), 0);
+                self.w.text(&format!(").clamp(0, {mask})"));
+                Info::of(&[info], 0, false)
+            }
+        }
+    }
+
+    fn bitwise(&mut self, ty: &Ty, synth: bool) -> Info {
+        let Ty::Int(int) = *ty else {
+            unreachable!("bitwise only targets integer types");
+        };
+        let operand = |g: &mut Self, first: bool| {
+            if g.pick(4) != 0 {
+                let (text, value) = g.int_literal_for(int, first && synth && int != IntType::I64);
+                g.w.text(&text);
+                Info::literal(0, Some(value))
+            } else {
+                g.ctx.synth = first && synth;
+                g.expr(ty, 0)
+            }
+        };
+        self.w.text("(");
+        let lhs = operand(self, true);
+        let (text, op) = BITWISE_OPS[self.pick(BITWISE_OPS.len())];
+        self.w.text(text);
+        let rhs = operand(self, false);
+        let mut value = lhs
+            .value
+            .zip(rhs.value)
+            .and_then(|(l, r)| fold_int_binary(op, l, r, int));
+        let mut parts = vec![lhs, rhs];
+        // A same-operator chain needs no parentheses and exercises the parser's mix check.
+        if self.pick(4) == 0 {
+            self.w.text(text);
+            let third = operand(self, false);
+            value = value
+                .zip(third.value)
+                .and_then(|(lv, r)| fold_int_binary(op, lv, r, int));
+            parts.push(third);
+        }
+        self.w.text(")");
+        Info {
+            value,
+            ..Info::folding(&parts, 0, true)
+        }
+    }
+
+    fn shift(&mut self, ty: &Ty, synth: bool) -> Info {
+        let Ty::Int(int) = *ty else {
+            unreachable!("shift only targets integer types");
+        };
+        self.w.text("(");
+        let lhs = if self.pick(4) != 0 {
+            let (text, value) = self.int_literal_for(int, synth && int != IntType::I64);
+            self.w.text(&text);
+            Info::literal(0, Some(value))
+        } else {
+            self.ctx.synth = synth;
+            self.expr(ty, 0)
+        };
+        let (text, op) = SHIFT_OPS[self.pick(SHIFT_OPS.len())];
+        self.w.text(text);
+        let rhs = self.shift_amount(int);
+        self.w.text(")");
+        let value = lhs
+            .value
+            .zip(rhs.value)
+            .and_then(|(l, r)| fold_int_binary(op, l, r, int));
+        Info {
+            value,
+            ..Info::folding(&[lhs, rhs], 0, true)
+        }
+    }
+
+    fn bit_count(&mut self) -> Info {
+        let ints: Vec<IntType> = NumberType::ACTIVE
+            .iter()
+            .filter_map(|num| match num {
+                NumberType::Int(int) => Some(*int),
+                NumberType::Float(_) => None,
+            })
+            .collect();
+        let recv = ints[self.pick(ints.len())];
+        let method = BIT_COUNT_METHODS[self.pick(BIT_COUNT_METHODS.len())];
+        self.w.text("(");
+        if recv != IntType::I64 {
+            self.ctx.synth = true;
+        }
+        let operand = self.expr(&Ty::Int(recv), 0);
+        self.w.text(&format!(").{method}()"));
+        Info::of(&[operand], 0, true)
+    }
+
     /// A chain `a < b <= c` or `a > b >= c` of two or three operands of one ordered type.
     fn order(&mut self) -> Info {
         const ORDERED: &[Ty] = &[
@@ -1864,7 +2081,8 @@ impl Gen<'_> {
             Ty::Int(IntType::U16),
             Ty::Int(IntType::U32),
             Ty::Int(IntType::U64),
-            Ty::F64,
+            Ty::Float(FloatType::F32),
+            Ty::Float(FloatType::F64),
             Ty::Char,
             Ty::String,
         ];
@@ -1899,6 +2117,9 @@ impl Gen<'_> {
         if matches!(source, Ty::Int(_)) {
             // Keep the argument non-literal so SE-0213 does not erase the conversion node.
             self.w.text("0 + ");
+        } else if matches!(source, Ty::Float(FloatType::F64)) {
+            // Keep the argument non-literal so SE-0213 does not retype or overflow `f32(...)`.
+            self.w.text("0.0 + ");
         }
         self.ctx.synth = true;
         let operand = self.expr(&source, 0);
@@ -1942,23 +2163,45 @@ impl Gen<'_> {
         Info::of(&[operand, default], 0, true)
     }
 
-    /// An exact method of an integer width or `f64`, or signed `abs` (which can panic).
+    /// An exact method of an integer width, `f32`, or `f64`, or signed `abs` (which can panic).
     fn math(&mut self, ty: &Ty) -> Info {
         let unary: &[&str] = match ty {
-            Ty::F64 => ROUNDING,
+            Ty::Float(_) => ROUNDING,
             Ty::Int(int) if int.is_signed() => &["abs"],
             _ => &[],
         };
-        let choice = self.pick(unary.len() + BOUNDS.len());
+        let int_ty = match *ty {
+            Ty::Int(int) => Some(int),
+            _ => None,
+        };
+        let i64_methods: &[&str] = if int_ty.is_some() {
+            INT_I64_METHODS
+        } else {
+            &[]
+        };
+        let wrapping: &[&str] = if int_ty.is_some() {
+            INT_WRAPPING_METHODS
+        } else {
+            &[]
+        };
+        let has_shr_zero = usize::from(int_ty.is_some_and(IntType::is_signed));
+        let total = unary.len() + BOUNDS.len() + i64_methods.len() + wrapping.len() + has_shr_zero;
+        let choice = self.pick(total);
         self.w.text("(");
-        if matches!(ty, Ty::Int(int) if *int != IntType::I64) {
-            // A receiver has no expected type, so a bare literal would default to `i64`.
+        if ty.inferred() {
+            // A receiver has no expected type, so a bare literal would default to `i64` or `f64`.
             self.ctx.synth = true;
         }
         let mut parts = vec![self.expr(ty, 0)];
+        let mut pure = true;
+        let bounds_end = unary.len() + BOUNDS.len();
+        let i64_end = bounds_end + i64_methods.len();
+        let wrap_end = i64_end + wrapping.len();
         if choice < unary.len() {
             self.w.text(&format!(").{}()", unary[choice]));
-        } else {
+            // Signed `abs` can panic on `T.min`.
+            pure = int_ty.is_none();
+        } else if choice < bounds_end {
             let (method, args) = BOUNDS[choice - unary.len()];
             self.w.text(&format!(").{method}("));
             for arg in 0..args {
@@ -1968,32 +2211,53 @@ impl Gen<'_> {
                 parts.push(self.expr(ty, 0));
             }
             self.w.text(")");
+        } else if choice < i64_end {
+            let method = i64_methods[choice - bounds_end];
+            self.w.text(&format!(").{method}("));
+            parts.push(self.expr(&Ty::Int(IntType::I64), 0));
+            self.w.text(")");
+        } else if choice < wrap_end {
+            let method = wrapping[choice - i64_end];
+            self.w.text(&format!(").{method}("));
+            parts.push(self.expr(ty, 0));
+            self.w.text(")");
+        } else {
+            let int = int_ty.expect("shift_right_zero should only target signed integers");
+            self.w.text(").shift_right_zero(");
+            let amount = self.shift_amount(int);
+            pure = amount.pure;
+            parts.push(amount);
+            self.w.text(")");
         }
-        // Signed `abs` can panic on `T.min`.
-        let panics_on_min = matches!(ty, Ty::Int(int) if int.is_signed()) && choice < unary.len();
-        Info::of(&parts, 0, !panics_on_min)
+        Info::of(&parts, 0, pure)
     }
 
-    /// An inexact `f64` (decision 11): a libm method of an exact `f64` or of another inexact
+    /// An inexact float (decision 11): a libm method of an exact float or of another inexact
     /// one. The caller discards it.
     pub(crate) fn inexact(&mut self) {
+        let float = self.pick_float();
+        self.inexact_for(float);
+    }
+
+    fn inexact_for(&mut self, float: FloatType) {
         let (method, args) = LIBM[self.pick(LIBM.len())];
         self.w.text("(");
-        self.inexact_operand();
+        self.inexact_operand(float);
         self.w.text(&format!(").{method}("));
         if args == 1 {
-            self.inexact_operand();
+            self.inexact_operand(float);
         }
         self.w.text(")");
     }
 
-    fn inexact_operand(&mut self) {
+    fn inexact_operand(&mut self, float: FloatType) {
         if self.nesting < MAX_NESTING && self.spend(1) && self.pick(2) == 1 {
             self.nesting += 1;
-            self.inexact();
+            self.inexact_for(float);
             self.nesting -= 1;
         } else {
-            self.expr(&Ty::F64, 0);
+            self.ctx.synth = true;
+            self.expr(&Ty::Float(float), 0);
         }
     }
 
@@ -2040,19 +2304,26 @@ impl Gen<'_> {
                 .filter(|&slot| match slot {
                     0 => IntType::I64.decimal_bound() <= room,
                     1 => !other_ints.is_empty(),
-                    2 => Ty::F64.printed(0, None, Nodes::default()) <= room,
+                    2 => Ty::Float(FloatType::F32).printed(0, None, Nodes::default()) <= room,
                     3 => Ty::Bool.printed(0, None, Nodes::default()) <= room,
                     4 => Ty::Char.printed(0, None, Nodes::default()) <= room,
                     _ => true,
                 })
                 .collect();
-            // An `f64` comes twice: only it takes every part of a spec.
+            // A float comes twice: only floats take every part of a spec.
             if fitting.contains(&2) {
                 fitting.push(2);
             }
             let slot = fitting[self.pick(fitting.len())];
             let ty = if slot == 1 {
                 Ty::Int(other_ints[self.pick(other_ints.len())])
+            } else if slot == 2 {
+                let float = if FloatType::F64.shortest_bound() <= room {
+                    self.pick_float()
+                } else {
+                    FloatType::F32
+                };
+                Ty::Float(float)
             } else {
                 self.pick_value_slot(slot)
             };
@@ -2124,8 +2395,8 @@ impl Gen<'_> {
     }
 
     /// A format spec `[:#]` or `[:[align][width][.precision]]`, its width, and its precision;
-    /// only an `f64` takes a precision (E0111). A part with no width and no precision gets `#`
-    /// one time in four; every part here is a scalar or a `string`, so `#` changes nothing. A
+    /// only an `f32` or `f64` takes a precision (E0111). A part with no width and no precision gets
+    /// `#` one time in four; every part here is a scalar or a `string`, so `#` changes nothing. A
     /// compound part has its own rule (`interpolate`).
     fn format_spec(&mut self, ty: &Ty) -> (String, u64, Option<u64>) {
         let width = if self.pick(3) == 0 {
@@ -2133,7 +2404,7 @@ impl Gen<'_> {
         } else {
             self.upto(11) + 1
         };
-        let precision = (*ty == Ty::F64 && self.pick(3) != 0).then(|| self.upto(6));
+        let precision = (matches!(ty, Ty::Float(_)) && self.pick(3) != 0).then(|| self.upto(6));
         if width == 0 && precision.is_none() {
             return (["", "", "", ":#"][self.pick(4)].to_string(), 0, None);
         }
@@ -3051,7 +3322,7 @@ impl Gen<'_> {
             }),
             // A struct has no pattern (E0124).
             Ty::Enum { .. }
-            | Ty::F64
+            | Ty::Float(_)
             | Ty::Unit
             | Ty::Array(_)
             | Ty::Optional(_)
@@ -3092,7 +3363,7 @@ fn names<'s>(
 fn ty_to_seed_type(ty: &Ty) -> Option<crate::types::Type> {
     match ty {
         Ty::Int(int) => Some(int.ty()),
-        Ty::F64 => Some(crate::types::Type::F64),
+        Ty::Float(float) => Some(float.ty()),
         Ty::Char => Some(crate::types::Type::CHAR),
         _ => None,
     }
@@ -3101,9 +3372,9 @@ fn ty_to_seed_type(ty: &Ty) -> Option<crate::types::Type> {
 fn seed_type_to_ty(ty: crate::types::Type) -> Option<Ty> {
     match ty.number_type() {
         Some(NumberType::Int(int)) => Some(Ty::Int(int)),
-        Some(NumberType::Float(crate::number::FloatType::F64)) => Some(Ty::F64),
+        Some(NumberType::Float(float)) => Some(Ty::Float(float)),
         None if ty == crate::types::Type::CHAR => Some(Ty::Char),
-        Some(NumberType::Float(crate::number::FloatType::F32)) | None => None,
+        None => None,
     }
 }
 
@@ -3176,8 +3447,8 @@ mod tests {
     use arbitrary::Unstructured;
 
     use super::{
-        Gen, IntType, MAX_BLOCKS, MAX_NESTING, MAX_SIZE, Rule, SAFE_ELEMENT_EVERY, SLICE_EVERY,
-        SLICE_LEN_EVERY, Ty, Var, arithmetic_value,
+        FloatType, Gen, IntType, MAX_BLOCKS, MAX_NESTING, MAX_SIZE, Rule, SAFE_ELEMENT_EVERY,
+        SLICE_EVERY, SLICE_LEN_EVERY, Ty, Var, arithmetic_value,
     };
     use crate::generate::writer::Rewrite;
 
@@ -3708,12 +3979,18 @@ mod tests {
     }
 
     #[test]
-    fn float_negation_and_arithmetic_are_pure() {
-        // Neither panics on an `f64`, whose value the generator does not track.
-        for rule in [Rule::Negate, Rule::Arithmetic] {
-            let mut g = Gen::new(&[]);
-            let info = g.rule(rule, &Ty::F64, MAX_SIZE, false);
-            assert!(info.pure && info.folds, "{rule:?}: {}", g.w.out.program);
+    fn float_negation_and_arithmetic_should_be_pure() {
+        // Neither panics on a float, whose value the generator does not track.
+        for float in [FloatType::F32, FloatType::F64] {
+            for rule in [Rule::Negate, Rule::Arithmetic] {
+                let mut g = Gen::new(&[]);
+                let info = g.rule(rule, &Ty::Float(float), MAX_SIZE, false);
+                assert!(
+                    info.pure && info.folds,
+                    "{float:?} {rule:?}: {}",
+                    g.w.out.program
+                );
+            }
         }
     }
 

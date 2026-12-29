@@ -1,0 +1,8 @@
+error[E0127]: a `f32` position takes only a name or `_`
+ --> E0127-f32-optional.sisu:6:12
+  |
+6 |     if let 1 = x { print(1) }
+  |            ^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0127

@@ -1,0 +1,9 @@
+// GIVEN mutable u8 b = 1 and dynamic shift amount -1
+// WHEN running `b >>= n`
+// THEN it panics at the start of the place naming amount -1 and type u8
+fn main() {
+    let mut b: u8 = 1
+    let n = -1
+    b >>= n
+    print(b)
+}

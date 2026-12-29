@@ -152,14 +152,14 @@ state = "planned"
 notes = [["Roadmap: what can start now", "docs/roadmap.md#what-can-start-now"]]
 
 [[area.feature]]
-text = "All eight integer widths (<code>i8</code> to <code>u64</code>) with wrapping conversions"
+text = "All eight integer widths (<code>i8</code> to <code>u64</code>) with bitwise operators, bit methods, wrapping conversions and wrapping methods"
 state = "works"
-notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"], ["Reference: types", "docs/reference/types.md"]]
+notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"], ["ADR 0059", "docs/adr/0059-bitwise-operators-precedence-and-shifts.md"], ["Reference: operators", "docs/reference/operators.md#bitwise-operators"], ["Reference: types", "docs/reference/types.md"]]
 
 [[area.feature]]
 text = "<code>f32</code> floating-point type"
-state = "planned"
-notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"], ["Roadmap: gaps before production", "docs/roadmap.md#gaps-before-production"]]
+state = "works"
+notes = [["ADR 0056", "docs/adr/0056-number-types-convert-only-when-written.md"], ["Reference: types", "docs/reference/types.md"]]
 
 [[area.feature]]
 text = "Concurrency"

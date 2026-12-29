@@ -4,13 +4,12 @@
 //! is assigned to a destination local on each path to the join.
 //!
 //! Lowering (`lower.rs`) evaluates operands in source order and writes the count work that the
-//! source implies as statements: a `copy` of every string literal, a `release` of every temporary
-//! that a borrowing statement read, a scope release (`release?`) of each source local on every edge
-//! that leaves its scope, and `check`, `make_unique` and `take` for each write through a place. A
-//! `match` arm on an owned enum commits with a `take_apart` (ADR 0030), whose reuse tokens get a
-//! `free` on every edge that leaves their scope. Two forms are left for a later pass to decide:
-//! `Use`, a consuming read of a whole counted local, and a borrow site, a place whose root a
-//! statement reads in place.
+//! source implies as statements. It emits a `copy` for each string literal and a `release` for
+//! each temporary that a borrowing statement read. It emits a scope release (`release?`) for each
+//! move-only non-token local on every edge leaving its scope. It also emits `check`, `make_unique`
+//! and `take` for each write through a place. A `match` arm on an owned enum commits with a
+//! `take_apart` (ADR 0030). Two forms are left for a later pass to decide: `Use`, a consuming read
+//! of a whole counted local, and a borrow site, a place whose root a statement reads in place.
 //!
 //! Inference (`params.rs`) then decides which counted parameters are borrowed: those their
 //! function never consumes, across the whole program's calls (ADR 0029). Each function is lowered
@@ -45,10 +44,16 @@
 //! The hoist (`hoist.rs`) then moves the `make_unique` of an array that a loop writes, and never
 //! shares or replaces, to the loop's pre-header (ADR 0021).
 //!
-//! Elaboration (`elaborate.rs`) then decides each scope release by the set of states that the
-//! certifier's dataflow says reaches it: it removes one where the local is empty on every path,
-//! makes one where it is owned on every path a plain `release`, and keeps every other one as
-//! `release?`.
+//! Precise drops (`drops.rs`) insert `release` for copyable counted locals and `free` for reuse
+//! tokens at exact liveness points. It drops dead owned parameters at entry, unused definitions
+//! and last non-consuming reads after their statements, and dead values on branch edges. It skips
+//! open-borrow regions. It also skips edges into always-aborting subgraphs dominated by the
+//! local's scope when no aborting block redefines the local.
+//!
+//! Elaboration (`elaborate.rs`) decides each remaining scope release (move-only locals and
+//! explicit guarded temporaries) from the states that reach it. It removes any release where the
+//! local is empty on every path. It turns one that is owned on every path into a plain `release`,
+//! and keeps every other one as `release?`.
 //!
 //! Pair removal (`pairs.rs`) then turns a copy that is only read within its block, and released
 //! there, into a borrow, and its release into `end`s: the retain and the release are gone. It
@@ -67,6 +72,7 @@ use crate::tir::{self, BinaryOp, CompareOp, EnumId, Format, FuncId, MathOp, Stre
 pub(crate) use crate::tir::{LocalId, Type, UnaryOp};
 
 mod certify;
+mod drops;
 mod elaborate;
 mod hoist;
 mod liveness;
@@ -117,6 +123,8 @@ pub(crate) struct Function {
     /// owns it and never borrows it.
     pub(crate) move_params: Vec<bool>,
     pub(crate) ret: Type,
+    /// Whether the function is a `@test` entry point.
+    pub(crate) is_test: bool,
     /// Whether the prelude writes the function. Codegen gives it two hidden last parameters, the
     /// location of its caller, which its panics report. They are no locals, so no pass sees them.
     pub(crate) prelude: bool,
@@ -587,6 +595,10 @@ pub(crate) enum Statement {
     },
     /// Frees a token's block, if it holds one; the block's contents were moved out.
     Free(LocalId),
+    /// Increments the runtime assertion counter in `CompileMode::Verify`.
+    RecordAssert,
+    /// Marks coverage point `id` as hit in `@__sisu_cov`.
+    Cover(u32),
 }
 
 impl Statement {
@@ -607,7 +619,9 @@ impl Statement {
             | Statement::Check(_)
             | Statement::End(_)
             | Statement::TakeApart { .. }
-            | Statement::Free(_) => false,
+            | Statement::Free(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => false,
         }
     }
 }
@@ -666,6 +680,13 @@ pub(crate) enum Terminator {
         message: Operand,
         span: Span,
     },
+    /// Fails an `assert` (or comparison `assert` when `sides` is `Some`). Never returns.
+    AssertPanic {
+        at: Span,
+        text: Arc<str>,
+        message: Option<Operand>,
+        sides: Option<(Operand, Operand)>,
+    },
     Unreachable,
 }
 
@@ -686,9 +707,10 @@ impl Terminator {
             Terminator::SwitchValue {
                 arms, otherwise, ..
             } => ([None, None], &[], arms.as_slice(), *otherwise),
-            Terminator::Return(_) | Terminator::Panic { .. } | Terminator::Unreachable => {
-                ([None, None], &[], &[], None)
-            }
+            Terminator::Return(_)
+            | Terminator::Panic { .. }
+            | Terminator::AssertPanic { .. }
+            | Terminator::Unreachable => ([None, None], &[], &[], None),
         };
         fixed
             .into_iter()
@@ -713,15 +735,33 @@ pub(crate) enum Takes {
 /// `free` elaborated, and each retain/release pair within a block removed. A debug build
 /// certifies each function and panics on a violation.
 pub(crate) fn build(program: &tir::Program) -> Program {
-    build_with(program, Takes::On)
+    build_for_mode_with(program, tir::CompileMode::Program, Takes::On)
+}
+
+/// The mir of `program` lowered for `mode`: `CompileMode::Verify` records runtime assertions, and
+/// `CompileMode::Test` / `CompileMode::Verify` allow programs with no `fn main`.
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(crate) fn build_for_mode(program: &tir::Program, mode: tir::CompileMode) -> Program {
+    build_for_mode_with(program, mode, Takes::On)
 }
 
 /// `build` with `takes` choosing whether marked `mut` arguments are taken or copied.
+pub(crate) fn build_with(program: &tir::Program, takes: Takes) -> Program {
+    build_for_mode_with(program, tir::CompileMode::Program, takes)
+}
+
+/// The mir of `program` lowered for `mode` and `takes`.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
-pub(crate) fn build_with(program: &tir::Program, takes: Takes) -> Program {
+pub(crate) fn build_for_mode_with(
+    program: &tir::Program,
+    mode: tir::CompileMode,
+    takes: Takes,
+) -> Program {
     #[cfg(debug_assertions)]
     tir::assert_exit_flags(program);
+    let verify = mode == tir::CompileMode::Verify;
     let assumed = params::assumed(program);
     let mut written = Written::default();
     let (mut functions, (consulted, reuses)): (Vec<_>, (Vec<_>, Vec<_>)) = assumed
@@ -729,23 +769,24 @@ pub(crate) fn build_with(program: &tir::Program, takes: Takes) -> Program {
         .enumerate()
         .map(|(id, borrowed)| {
             let (function, consulted, reuses) =
-                lower::function(program, FuncId(id), borrowed, &mut written, takes);
+                lower::function(program, FuncId(id), borrowed, &mut written, verify, takes);
             (function, (consulted, reuses))
         })
         .unzip();
-    let main = program
-        .functions
-        .iter()
-        .position(|f| f.name == "main")
-        .expect("the checker should reject a program without a `main` function");
-    let modes = params::infer(&functions, FuncId(main), &reuses);
+    let main = program.functions.iter().position(|f| f.name == "main");
+    assert!(
+        mode != tir::CompileMode::Program || main.is_some(),
+        "the checker should reject a program without a `main` function"
+    );
+    let modes = params::infer(&functions, main.map(FuncId), &reuses);
     for (id, consulted) in consulted.iter().enumerate() {
         if consulted
             .iter()
             .zip(&modes[id])
             .any(|(&consulted, &borrowed)| consulted && !borrowed)
         {
-            functions[id] = lower::function(program, FuncId(id), &modes[id], &mut written, takes).0;
+            functions[id] =
+                lower::function(program, FuncId(id), &modes[id], &mut written, verify, takes).0;
         }
     }
     params::rewrite(&mut functions, &modes);
@@ -753,10 +794,7 @@ pub(crate) fn build_with(program: &tir::Program, takes: Takes) -> Program {
         modes_checked(&functions);
     }
     finish(&mut functions, program);
-    Program {
-        functions,
-        main: Some(main),
-    }
+    Program { functions, main }
 }
 
 /// The passes that follow `params::rewrite`. The first four add clobbers, so they run for every
@@ -767,6 +805,7 @@ fn finish(functions: &mut [Function], program: &tir::Program) {
         reuse::reuse(function, program);
         ownership::place(function);
         hoist::hoist(function);
+        drops::place(function);
         elaborate::elaborate(function);
     }
     params::quiet(functions);

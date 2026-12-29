@@ -9148,11 +9148,6 @@ fn multi_argument_and_optional_number_join_controls_should_stay_unchanged() {
             "let _ = [pair_late(Some(if c { take_i64(s.val()) } else { Some(2) }), Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_i64(s.val()) } else { 3 })), Pair(x: Some(Some(Some(4))), y: Some(Some(5)))][0]",
             &[(Code::Mismatch, (body_line, 13))],
         ),
-        (
-            "local optional int array keeps bare assignment mismatch, unchanged",
-            "let n = 1\nlet mut xs = [Some(n)]\nxs = [2, 3]",
-            &[(Code::Mismatch, (body_line + 2, 10))],
-        ),
     ];
     for &(row, body, expected) in reject_rows {
         codes_row(row, &multi_late_program(body), expected);
@@ -9178,6 +9173,11 @@ fn multi_argument_and_optional_number_join_controls_should_stay_unchanged() {
             "first over None and mixed optional if keeps open Any target, unchanged",
             "let _r: i64?? = first(Some(None), Some(if c { Some(1) } else { Some(Some(2)) })) ?? None",
             "(call first<i64???> ",
+        ),
+        (
+            "local optional int array wraps bare element assignment, unchanged",
+            "let n = 1\nlet mut xs = [Some(n)]\nxs = [2, 3]",
+            "(array (wrap 2) (wrap 3))",
         ),
         (
             "local int inside optional array stays open for later u8 assignment, unchanged",

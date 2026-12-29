@@ -1,4 +1,4 @@
-error[E0069]: `sum` needs an `[i8]`, an `[i16]`, an `[i32]`, an `[i64]`, an `[u8]`, an `[u16]`, an `[u32]`, an `[u64]` or an `[f64]`, found `[bool]`
+error[E0069]: `sum` needs an `[i8]`, an `[i16]`, an `[i32]`, an `[i64]`, an `[u8]`, an `[u16]`, an `[u32]`, an `[u64]`, an `[f32]` or an `[f64]`, found `[bool]`
  --> E0069.sisu:3:17
   |
 3 |     print(flags.sum())

@@ -1,0 +1,11 @@
+// GIVEN x = 4
+// WHEN bitwise operators appear next to comparisons and equalities
+// THEN bitwise operators bind before comparisons and print true
+fn main() {
+    let x = 4
+    print(x & 1 == 0)
+    print(x | 1 < 6)
+    print(x ^ 4 == 0)
+    print(x >> 1 == 2)
+    print(1 << 2 == x)
+}

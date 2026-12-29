@@ -30,7 +30,10 @@ source.rs	<sisuc::source::LineIndex>::render_line
 mono.rs	sisuc::mono::prelude_method_of_outside_type
 types.rs	sisuc::types::write_method
 ## Only a value over 256 bytes reaches these: it stays in memory (ADR 0048). The generator makes no type that large; the `wide_enum` cases of `tests/run` reach them.
+codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
+codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::pair_field
+codegen/layout.rs	<sisuc::codegen::Codegen>::zeroed_slot
 ## Only a place with an operand that exits (`return`, `break` or `continue`) is spilled into a block. The generator writes a literal index in a place.
 check/place.rs	sisuc::check::place::spilled_base
 check/place.rs	sisuc::check::place::spilled_index
@@ -76,7 +79,6 @@ check/infer.rs	<sisuc::check::Checker>::normalize_place_pair
 check/infer.rs	<sisuc::check::infer::GenericPatTrie>::insert
 check/infer.rs	<sisuc::check::infer::GenericPatTrie>::query
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
-check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
 check/infer.rs	<sisuc::check::infer::PendingWatches>::advance_after_settled
 check/infer.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
 check/infer.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
@@ -85,7 +87,6 @@ check/infer.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints_in
 check/infer.rs	<sisuc::check::infer::Table>::find_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::held_watched_and_outside
-check/infer.rs	<sisuc::check::infer::Table>::is_open_int
 check/infer.rs	<sisuc::check::infer::Table>::match_defaulting_type
 check/infer.rs	<sisuc::check::infer::Table>::matches_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::normalize_open_defaulting_with
@@ -101,8 +102,6 @@ check/infer.rs	<sisuc::check::infer::Table>::take_final_done
 check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
 check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
 check/infer.rs	<sisuc::check::infer::Table>::walk_assoc_roots
-check/infer.rs	sisuc::check::infer::outside_roots
-check/infer.rs	sisuc::check::infer::push_outside_roots
 check/join.rs	<sisuc::check::Checker>::drain_final_events
 check/join.rs	<sisuc::check::Checker>::drain_final_unions
 check/join.rs	<sisuc::check::Checker>::register_held_producer
@@ -119,16 +118,12 @@ check/join.rs	<sisuc::check::join::FinalKahn>::next_gen
 check/join.rs	<sisuc::check::join::FinalKahn>::promote
 check/join.rs	<sisuc::check::join::FinalKahn>::push_ready
 check/join.rs	<sisuc::check::join::FinalKahn>::reblock_if_produced
-check/join.rs	<sisuc::check::join::FinalKahn>::register_or_update_producer
 check/join.rs	<sisuc::check::join::FinalKahn>::repromote
 check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
-check/join.rs	sisuc::check::join::cached_open_roots
-check/join.rs	sisuc::check::join::ensure_cached_open_roots
 check/join.rs	sisuc::check::join::pick_held_watch_root
-check/join.rs	sisuc::check::join::pick_watch_root_from
 check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
@@ -160,3 +155,7 @@ ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
 check/infer.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer.rs	<sisuc::check::infer::Table>::unify_speculative
+## Only a generic call whose speculative expected-type check has disagreeing closed members reaches `first_binder`. The generator does not emit disagreeing generic call arguments.
+check/generic.rs	<sisuc::check::Checker>::first_binder
+## Only `assert` with an interpolated string reaches `AssertTextScan::at_interp_end`. The generator does not emit interpolated strings inside `assert`.
+check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end

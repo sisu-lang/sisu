@@ -24,7 +24,7 @@ fn main() {
 42
 ```
 
-Only the compiler defines attributes. The three attributes today are `@inline`, `@noinline` and `@deprecated`. Attributes are never read at run time.
+Only the compiler defines attributes. The four attributes today are `@inline`, `@noinline`, `@deprecated` and `@test`. Attributes are never read at run time.
 
 ## Form and placement
 
@@ -70,6 +70,7 @@ This table lists every attribute that `sisu` defines:
 | `@inline` | function, method with a body | none | `@noinline` |
 | `@noinline` | function, method with a body | none | `@inline` |
 | `@deprecated` | function, method, struct, enum, constant, interface, method requirement, type alias | `reason`: string (required) | none |
+| `@test` | top-level function (not `main`) | `timeout`: integer, `panic`: string, `skip`: string (all optional) | none |
 
 A method can be in a struct, an enum or an `extend` block. A method requirement has no body, so `@inline` and `@noinline` cannot go on it. A field, a variant, an associated type, a choice and an `extend` block take no attribute.
 
@@ -135,3 +136,7 @@ Written names that warn include calls, constructors, type annotations, type argu
 - {#attributes.deprecated.requirement} A deprecated method requirement warns at calls through a generic bound or an `any` value. It does not deprecate a conforming type's own method.
 - {#attributes.deprecated.generic-once} A use inside a generic body warns once at its definition, not once per instantiation.
 - {#attributes.deprecated.main} `@deprecated` on `main` is allowed and never warns.
+
+## `@test`
+
+`@test` marks a top-level function as a test function for `sisu test` and `sisu verify`. It accepts optional `timeout`, `panic` and `skip` arguments. Normal `sisu build` and `sisu run` executables omit `@test` functions after checking them. See [Testing and verification](testing.md) for all rules and examples.

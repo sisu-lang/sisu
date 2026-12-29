@@ -1,0 +1,8 @@
+// GIVEN a `u8` binding and conditional member operands in `~` and `<<`
+// WHEN the program evaluates both expressions
+// THEN it prints 253 and 4
+fn main() {
+    let b: u8 = 2
+    print(~(if false { 1 } else { b }))
+    print((if false { 1 } else { b }) << 1)
+}

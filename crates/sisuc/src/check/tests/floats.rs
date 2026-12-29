@@ -927,3 +927,263 @@ fn multiline_help_should_not_contain_raw_newlines() {
         None
     );
 }
+
+#[test]
+fn f32_literals_out_of_range_or_inexact_should_report_e0103_and_e0104() {
+    // GIVEN an integer literal inexact in `f32` and a float literal above `f32.max`
+    let inexact = "fn main() {\n    let x: f32 = 16777217\n    print(x)\n}";
+    let overflow = "fn main() {\n    let x: f32 = 1e39\n    print(x)\n}";
+
+    // WHEN checked
+    // THEN E0104 reports with the nearest `f32` fix and E0103 reports at the overflow literal
+    let d_inexact = diagnostic(inexact, Code::NotExactlyF64, (2, 18, "16777217"), &[]);
+    assert_eq!(
+        fixes(inexact, &d_inexact),
+        [(true, vec![(2, 18, "16777217", "16777216.0".to_string())])]
+    );
+    fix_removes_its_code(inexact, &d_inexact);
+
+    let d_overflow = diagnostic(overflow, Code::FloatOutOfRange, (2, 18, "1e39"), &[]);
+    assert_eq!(fixes(overflow, &d_overflow), []);
+}
+
+#[test]
+fn f32_should_reject_struct_name_and_type_argument_parse() {
+    // GIVEN `struct f32` and `h(f32.pi < x, x > (1.0))` (parsed as type arguments)
+    let struct_src = "struct f32 {\n    x: i64\n}\nfn main() {}";
+    let compare_src = "fn h(_a: bool, _b: bool) -> bool { true }\n\
+         fn f(x: f32) -> bool { h(f32.pi < x, x > (1.0)) }\n\
+         fn main() {}";
+
+    // WHEN checked
+    // THEN `struct f32` reports E0026 and `f32.pi < x, x >` reports E0137
+    codes(struct_src, &[(Code::BuiltInName, (1, 8))]);
+    codes(compare_src, &[(Code::TypeArguments, (2, 26))]);
+}
+
+#[test]
+fn closed_int_beside_f32_should_report_e0032() {
+    // GIVEN a Rule-J closed integer local `n = 5` beside an `f32` value `x`
+    let cases = [
+        (
+            "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(x + n)\n}",
+            (4, 13),
+        ),
+        (
+            "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(n + x)\n}",
+            (4, 13),
+        ),
+        (
+            "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(x < n)\n}",
+            (4, 13),
+        ),
+        (
+            "fn main() {\n    let n = 5\n    let x: f32 = 2.0\n    print(1 < n < x)\n}",
+            (4, 13),
+        ),
+        (
+            "fn main() {\n    let n = 5\n    let mut x: f32 = 2.0\n    x += n\n}",
+            (4, 7),
+        ),
+    ];
+
+    // WHEN checked
+    // THEN every form reports E0032 instead of panicking in `join_operands`
+    for (src, at) in cases {
+        codes(src, &[(Code::Mismatch, at)]);
+    }
+}
+
+#[test]
+fn settled_f32_and_f64_should_report_e0032() {
+    // GIVEN settled `f32` and `f64` bindings
+    let src = "fn main() {\n    let x: f32 = 2.0\n    let y: f64 = 3.0\n    print(x * y)\n}";
+
+    // WHEN checked
+    // THEN multiplying them reports E0032 at `*` with no autofix
+    let d = diagnostic(src, Code::Mismatch, (4, 13, "*"), &[(4, 11), (4, 15)]);
+    assert_eq!(fixes(src, &d), []);
+}
+
+#[test]
+fn f32_conversion_literal_errors_should_report_e0104_and_e0103() {
+    // GIVEN `f32(16777217)`, `f32(1e39)`, and `f32(-1e39)`
+    let inexact = "fn main() {\n    let _ = f32(16777217)\n}";
+    let pos_overflow = "fn main() {\n    let _ = f32(1e39)\n}";
+    let neg_overflow = "fn main() {\n    let _ = f32(-1e39)\n}";
+
+    // WHEN checked
+    // THEN E0104 reports for the inexact integer and E0103 for both overflows
+    let d = diagnostic(inexact, Code::NotExactlyF64, (2, 17, "16777217"), &[]);
+    assert_eq!(
+        fixes(inexact, &d),
+        [(true, vec![(2, 17, "16777217", "16777216.0".to_string())])]
+    );
+    codes(pos_overflow, &[(Code::FloatOutOfRange, (2, 17))]);
+    codes(neg_overflow, &[(Code::FloatOutOfRange, (2, 18))]);
+}
+
+#[test]
+fn open_float_and_mixed_int_literals_should_delay_e0103_and_e0104() {
+    // GIVEN open float literals and mixed open int+float arithmetic settled later to `f32`
+    let delayed_e0103 = "fn main() {\n    let x = 1e39\n    let y: f32 = x\n    print(y)\n}";
+    let delayed_neg_e0103 = "fn main() {\n    let x = -1e39\n    let y: f32 = x\n    print(y)\n}";
+    let delayed_e0104 =
+        "fn main() {\n    let x = 16777217 + 0.5\n    let y: f32 = x\n    print(y)\n}";
+    let default_e0104 = "fn main() {\n    let x = 9007199254740993 + 0.5\n    print(x)\n}";
+    let ok_f64_default = "fn main() {\n    let x = 1e39\n    print(x)\n}";
+
+    // WHEN checked
+    // THEN E0103/E0104 wait for settlement at the literal token; default `f64` accepts `1e39`
+    codes(delayed_e0103, &[(Code::FloatOutOfRange, (2, 13))]);
+    codes(delayed_neg_e0103, &[(Code::FloatOutOfRange, (2, 14))]);
+    codes(delayed_e0104, &[(Code::NotExactlyF64, (2, 13))]);
+    codes(default_e0104, &[(Code::NotExactlyF64, (2, 13))]);
+    clean(ok_f64_default);
+}
+
+#[test]
+fn open_float_dispatch_and_rule_j_isolation_should_hold() {
+    // GIVEN open floats, receivers, conversions, chained comparisons, and Rule-J closed integers
+    let receiver_settles =
+        "fn main() {\n    let x = 0.5\n    let _ = x.sqrt()\n    let y: f32 = x\n    print(y)\n}";
+    let f64_conv_settles =
+        "fn main() {\n    let x = 0.5\n    let _ = f64(x)\n    let y: f32 = x\n    print(y)\n}";
+    let i32_conv_settles =
+        "fn main() {\n    let x = 0.5\n    let _ = i32(x)\n    let y: f32 = x\n    print(y)\n}";
+    let chain_n_then_float = "fn main() {\n    let n = 5\n    print(1 < n < 0.5)\n}";
+    let chain_float_then_n = "fn main() {\n    let n = 5\n    print(1 < 0.5 < n)\n}";
+    let deferred_any_to_float = "fn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 0.5\n    let y = id(x)\n    print(y + 1.5)\n}";
+    let deferred_any_to_f32 = "fn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 0.5\n    let y = id(x)\n    let z: f32 = y\n    print(z)\n}";
+    let eq_settles_with_f32 = "struct Box<T> {\n    v: T\n}\n\
+        extend Box<f64>: Eq {\n    fn eq(self, other: Box<f64>) -> bool { self.v == other.v }\n}\n\
+        extend Box<f32>: Eq {\n    fn eq(self, other: Box<f32>) -> bool { self.v == other.v }\n}\n\
+        fn main() {\n    let a = Box(v: 0.5)\n    let b = Box(v: 1.5)\n    print(a == b)\n    let c: Box<f32> = a\n    print(c.v)\n}";
+    let eq_stays_open_generic = "struct Box<T> {\n    v: T\n}\n\
+        extend<T> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool { true }\n}\n\
+        fn main() {\n    let a = Box(v: 0.5)\n    let b = Box(v: 1.5)\n    print(a == b)\n    let c: Box<f32> = a\n    print(c.v)\n}";
+    let eq_only_f32 = "struct Box<T> {\n    v: T\n}\n\
+        extend Box<f32>: Eq {\n    fn eq(self, other: Box<f32>) -> bool { self.v == other.v }\n}\n\
+        fn main() {\n    let a = Box(v: 0.5)\n    let b = Box(v: 1.5)\n    print(a == b)\n    let c: Box<f32> = a\n    print(c.v)\n}";
+    let rule_j_array_int_first = "fn main() {\n    let n = 5\n    print([n, 0.5])\n}";
+    let rule_j_array_float_first = "fn main() {\n    let n = 5\n    print([0.5, n])\n}";
+    let deferred_final_any_to_float = "interface Tag {\n    type Out\n    fn out(self) -> Self.Out\n}\n\
+        struct Box<T> {\n    v: T\n}\n\
+        extend Box<f64?>: Tag {\n    type Out = f64\n    fn out(self) -> f64 { self.v ?? 0.0 }\n}\n\
+        fn take<T: Tag>(b: T, x: T.Out) -> T.Out { x }\n\
+        fn main() {\n    let mut b = Box(v: None)\n    let r = take(b, 2.5)\n    b = Box(v: Some(0.5))\n    print(r)\n}";
+
+    // WHEN checked
+    // THEN receivers and conversions settle open float to `f64`, chains reject Rule-J mix,
+    // and deferred `Any` resolving to open `Float` settles cleanly
+    codes(receiver_settles, &[(Code::Mismatch, (4, 18))]);
+    codes(
+        f64_conv_settles,
+        &[(Code::AlreadyConverted, (3, 17)), (Code::Mismatch, (4, 18))],
+    );
+    codes(i32_conv_settles, &[(Code::Mismatch, (4, 18))]);
+    codes(chain_n_then_float, &[(Code::Mismatch, (3, 13))]);
+    codes(chain_float_then_n, &[(Code::Mismatch, (3, 13))]);
+    clean(deferred_any_to_float);
+    clean(deferred_any_to_f32);
+    codes(eq_settles_with_f32, &[(Code::Mismatch, (14, 23))]);
+    clean(eq_stays_open_generic);
+    codes(eq_only_f32, &[(Code::Mismatch, (11, 23))]);
+    codes(rule_j_array_int_first, &[(Code::Mismatch, (3, 11))]);
+    codes(rule_j_array_float_first, &[(Code::Mismatch, (3, 11))]);
+    clean(deferred_final_any_to_float);
+}
+
+#[test]
+fn generic_float_conformance_defaulting_should_match_and_reject_mismatched_types() {
+    // GIVEN a generic conformance `extend<T> Pair<T, T>: Item`
+    let decls = "interface Item {\n    type Out\n    fn out(self) -> Self.Out\n}\n\
+        struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        extend<T> Pair<T, T>: Item {\n    type Out = T\n    fn out(self) -> T { self.a }\n}\n\
+        fn get<P: Item>(p: P) -> P.Out { p.out() }\n";
+    let two_open_floats = format!("{decls}fn main() {{\n    print(get(Pair(a: 0.5, b: 1.5)))\n}}");
+    let open_and_f64 =
+        format!("{decls}fn main() {{\n    print(get(Pair(a: 0.5, b: f64(1.5))))\n}}");
+    let open_float_and_int =
+        format!("{decls}fn main() {{\n    let n = 1\n    print(get(Pair(a: 0.5, b: n)))\n}}");
+    let held_pair = "interface Tag {\n    type Out\n    fn out(self) -> Self.Out\n}\n\
+        struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        extend<T> Pair<T, T>: Tag {\n    type Out = T\n    fn out(self) -> T { self.a }\n}\n\
+        fn take<P: Tag>(p: P, x: P.Out) -> P.Out { x }\n\
+        fn main() {\n    let a = 0.5\n    let b: f64 = 1.5\n    print(take(Pair(a: a, b: b), 2.5))\n}";
+
+    // WHEN checked
+    // THEN matching open floats and `f64` default via `Item`, while `Float` vs `Integer` fails
+    clean(&two_open_floats);
+    clean(&open_and_f64);
+    codes(&open_float_and_int, &[(Code::NotConform, (16, 15))]);
+    clean(held_pair);
+}
+
+#[test]
+fn parenthesized_negated_int_and_open_float_conflict_root_should_check() {
+    // GIVEN parenthesized negated integer literals under float targets and an unbound `Kind::Float`
+    // sibling beside a conflicting `None` field
+    let valid_neg =
+        "fn main() {\n    let a: f32 = -(3)\n    let b: f64 = -(3)\n    print(\"{a} {b}\")\n}";
+    let inexact_neg = "fn main() {\n    let a: f32 = -(16777217)\n    print(a)\n}";
+    let conflict = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        fn take_int(_x: i64?) {}\n\
+        fn take_str(_x: string?) {}\n\
+        fn main() {\n    let p = Pair(a: 0.5, b: None)\n    take_int(p.b)\n    take_str(p.b)\n    print(p)\n}";
+
+    // WHEN checked
+    // THEN valid negated literals pass, inexact `f32` reports E0104, and conflict reports E0032
+    clean(valid_neg);
+    codes(inexact_neg, &[(Code::NotExactlyF64, (2, 20))]);
+    diagnostic(conflict, Code::Mismatch, (10, 14, "p.b"), &[(9, 14)]);
+}
+
+#[test]
+fn e0100_mixed_int_float_and_single_rounded_f32_should_not_panic_or_double_round() {
+    // GIVEN fallible constant conversions over mixed int/float and single-rounded `f32` operands
+    let mixed_f64 = "const C = i64(1 + 1.0)\nfn main() {\n    print(C)\n}";
+    let mixed_f32 = "const C = i64(1 + f32(1.0))\nfn main() {\n    print(C)\n}";
+    let single_round = "const C = i64(1.0000000596046448 + f32(0.0))\nfn main() {\n    print(C)\n}";
+
+    // WHEN checked
+    // THEN each reports E0100 cleanly, and the non-whole `f32` expression emits no fix
+    codes(mixed_f64, &[(Code::ConversionInConstant, (1, 11))]);
+    codes(mixed_f32, &[(Code::ConversionInConstant, (1, 11))]);
+    let d = diagnostic(
+        single_round,
+        Code::ConversionInConstant,
+        (1, 11, "i64(1.0000000596046448 + f32(0.0))"),
+        &[],
+    );
+    assert_eq!(fixes(single_round, &d), []);
+}
+
+#[test]
+fn open_float_patterns_should_report_e0127_and_e0124() {
+    // GIVEN open `Some(0.5)` and `0.5` scrutinees in `if let` and `match` patterns
+    let if_let_lit =
+        "fn main() {\n    let x = Some(0.5)\n    if let 1 = x {\n        print(1)\n    }\n}";
+    let if_let_range =
+        "fn main() {\n    let x = Some(0.5)\n    if let 0..10 = x {\n        print(1)\n    }\n}";
+    let if_let_or =
+        "fn main() {\n    let x = Some(0.5)\n    if let 1 | 2 = x {\n        print(1)\n    }\n}";
+    let match_some_none = "fn main() {\n    let x = Some(0.5)\n    match x {\n        Some(None) => print(1)\n        _ => print(2)\n    }\n}";
+    let match_open_float = "fn main() {\n    let x = 0.5\n    match x {\n        1 => print(1)\n        _ => print(2)\n    }\n}";
+    let valid_bind = "fn main() {\n    let x = Some(0.5)\n    if let v = x {\n        let y: f32 = v\n        print(y)\n    }\n}";
+
+    // WHEN checked
+    // THEN non-name patterns report E0127, `match` reports only E0124, and binding stays open
+    codes(if_let_lit, &[(Code::OnlyNamePosition, (3, 12))]);
+    codes(if_let_range, &[(Code::OnlyNamePosition, (3, 12))]);
+    codes(
+        if_let_or,
+        &[
+            (Code::OnlyNamePosition, (3, 12)),
+            (Code::OnlyNamePosition, (3, 16)),
+        ],
+    );
+    codes(match_some_none, &[(Code::OnlyNamePosition, (4, 14))]);
+    codes(match_open_float, &[(Code::CannotMatch, (3, 11))]);
+    clean(valid_bind);
+}

@@ -1,0 +1,60 @@
+// GIVEN a copyable array consumed inside an `if` without `else`.
+// AND a local reassigned after an element store, and a struct with `MoveOut` and field write.
+// WHEN `main` runs every branch with runtime heap strings
+// THEN each prints the expected value with no leak or double free
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+struct Holder {
+    file: File
+    tag: string
+}
+
+fn consume(xs: [i64]) -> i64 {
+    let kept = xs
+    kept.len()
+}
+
+fn critical_edge(c: bool, seed: i64) -> i64 {
+    let xs = [seed, seed + 1, seed + 2]
+    let mut n = 0
+    if c {
+        n = consume(xs)
+    }
+    n
+}
+
+fn reassign_after_store(seed: i64) -> i64 {
+    let mut a = [seed, seed + 1]
+    a[0] = 9
+    a = [seed + 3, seed + 4]
+    a[0]
+}
+
+fn move_out_and_write_field(move h: Holder, drop_file: bool, suffix: string) -> i64 {
+    let mut h = move h
+    let mut n = 0
+    if drop_file {
+        let f = move h.file
+        n = f.close()
+    } else {
+        h.tag = "updated-{h.tag.len()}-{suffix}"
+        n = h.tag.len()
+    }
+    n
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let n = seed.len()
+    let yes = n > 0
+    let no = n < 0
+    print(critical_edge(yes, n)) // 3
+    print(critical_edge(no, n)) // 0
+    print(reassign_after_store(n)) // 5
+    print(move_out_and_write_field(Holder(file: File(name: "{seed}_alpha"), tag: "{seed}_hi"), yes, seed)) // 8
+    print(move_out_and_write_field(Holder(file: File(name: "{seed}_beta"), tag: "{seed}_hi"), no, seed)) // 12
+}

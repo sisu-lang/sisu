@@ -31,7 +31,8 @@ fn main() {
 
 - A `let` always has a value. Without a type name, the binding gets the type of its value.
 - When the value leaves a part open, such as `None`, `[]`, or an integer literal, later uses settle it ([Types](types.md#type-names)).
-- An integer literal at a `let` without a type name stays an integer. A later use can settle it to any integer type, never an `f64`.
+- An integer literal at a `let` without a type name stays an integer. A later use can settle it to any integer type, never an `f32` or `f64`.
+- A float literal at a `let` without a type name stays a float. A later use can settle it to `f32` or `f64`.
 - With a type name, the value must have that type. [E0032](../diagnostics/E0032.md)
 - When the type name is a `T?`, a `T` value becomes a `T?` ([Types](types.md#optionals)).
 - The value must be an expression that has a value. [Expressions](expressions.md#expressions-as-statements) lists the expressions without one. [E0043](../diagnostics/E0043.md)
@@ -299,7 +300,7 @@ fn main() {
 
 ### Compound assignment
 
-A *compound assignment* `place op= value` is `place = place op value`. The operators are `+=`, `-=`, `*=`, `/=` and `%=`.
+A *compound assignment* `place op= value` is `place = place op value`. The operators are `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`.
 
 ```sisu
 fn main() {
@@ -308,6 +309,13 @@ fn main() {
     n *= 2
     n %= 7
     print(n)                     // 2
+    let mut bits = 13
+    bits &= 6
+    bits |= 1
+    bits ^= 3
+    bits <<= 2
+    bits >>= 1
+    print(bits)                  // 12
     let mut text = "sau"
     text += "na"
     print(text)                  // sauna
@@ -316,15 +324,18 @@ fn main() {
 
 **How it runs**
 
-- The operator follows the rules of its [arithmetic operator](operators.md#arithmetic). `+=` on a `string` joins two strings.
+- Arithmetic operators follow the rules of [arithmetic](operators.md#arithmetic). `+=` on a `string` joins two strings.
+- Bitwise operators follow the rules of [bitwise operators](operators.md#bitwise-operators). The right operand of `<<=` and `>>=` is always `i64`.
 - The program calculates the place once. So in `xs[next()] += 1`, `next` runs once.
+- On a `?.` place, the right operand runs only when every `?.` step holds a value.
 - It reads the place before it calculates the value. So an index that is out of bounds panics before the value is calculated.
-- An integer overflow or an integer division by zero stops the program with a panic, as the operator does ([Operators](operators.md#overflow)).
+- An integer overflow, a division by zero, or a shift out of range stops the program with a panic ([Operators](operators.md#overflow)). For `<<=` and `>>=`, the panic location is the start of the place.
 
 **Errors**
 
-- The place cannot be an optional, such as an `i64?`. [E0032](../diagnostics/E0032.md)
+- An optional place gives [E0032](../diagnostics/E0032.md) for arithmetic compound assignments and [E0159](../diagnostics/E0159.md) for bitwise compound assignments.
 - A compound assignment to a `char` is an error, because arithmetic does not apply to a `char`. [E0094](../diagnostics/E0094.md)
+- A bitwise compound assignment on a non-integer type is an error. [E0159](../diagnostics/E0159.md)
 
 ```sisu
 fn main() {
@@ -351,8 +362,8 @@ fn main() {
 
 **The type and the value**
 
-- A constant is any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f64`, `bool`, `char` or `string`. [E0085](../diagnostics/E0085.md)
-- The value can use literals, operators, conversions returning a plain type, the [constants of integer types and `f64`](types.md#constants) and the constants above it. [E0086](../diagnostics/E0086.md)
+- A constant is any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f32`, `f64`, `bool`, `char` or `string`. [E0085](../diagnostics/E0085.md)
+- The value can use literals, operators, conversions returning a plain type, the [constants of integer types, `f32` and `f64`](types.md#constants) and the constants above it. [E0086](../diagnostics/E0086.md)
 - A call, a binding, an array, an `if`, a block or an interpolation in the value is an error. This applies also to a side of `&&` or `||` that the program would skip. [E0086](../diagnostics/E0086.md)
 - A constant can use only the constants that are declared above it, and not itself. [E0087](../diagnostics/E0087.md)
 - A value that would panic, such as an integer overflow, is an error when the program builds ([Operators](operators.md#arithmetic-in-a-constant)).

@@ -3409,7 +3409,7 @@ impl Checker<'_> {
                         Expectation::Required(want, origin),
                         None,
                     ) {
-                        Ok(_) if self.open_join_target(want) => {
+                        Ok(_) if self.bare_variable(want) && !self.optional_open_number(want) => {
                             if let Some(slot) = call.slots[i].take() {
                                 let (closed, _) = self.close(
                                     &args[i].value,
@@ -5085,7 +5085,7 @@ impl Checker<'_> {
                 .value
                 .as_deref_mut()
                 .is_some_and(|v| self.holds_open_or_wrap(v)),
-            tir::ExprKind::Loop { body, crossed } => {
+            tir::ExprKind::Loop { body, crossed, .. } => {
                 let mut found = false;
                 super::join::loop_break_values(body, *crossed, &mut |val| {
                     found |= self.holds_open_or_wrap(val);
@@ -5142,7 +5142,8 @@ impl Checker<'_> {
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
-            | tir::ExprKind::MutCall { .. } => false,
+            | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Assert { .. } => false,
         })
     }
 
@@ -5358,7 +5359,7 @@ impl Checker<'_> {
                 .iter()
                 .any(|arm| self.arm_mentions_ambiguous_method(arm)),
             K::Unary {
-                op: ast::UnaryOp::Neg,
+                op: ast::UnaryOp::Neg | ast::UnaryOp::BitNot,
                 operand,
             }
             | K::Move { operand, .. } => self.mentions_ambiguous_method(operand),
@@ -5368,14 +5369,22 @@ impl Checker<'_> {
                     | ast::BinaryOp::Sub
                     | ast::BinaryOp::Mul
                     | ast::BinaryOp::Div
-                    | ast::BinaryOp::Rem,
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor,
                 lhs,
                 rhs,
                 ..
             }
-            | K::Coalesce { lhs, rhs } => {
+            | K::Coalesce { lhs, rhs, .. } => {
                 self.mentions_ambiguous_method(lhs) || self.mentions_ambiguous_method(rhs)
             }
+            K::Binary {
+                op: ast::BinaryOp::Shl | ast::BinaryOp::Shr,
+                lhs,
+                ..
+            } => self.mentions_ambiguous_method(lhs),
             K::Int { .. }
             | K::Float(_)
             | K::Bool(_)
@@ -5619,7 +5628,9 @@ impl Checker<'_> {
                             .unwrap_or_else(|| self.is_pick_neutral(&arm.body))
                     }
                 }),
-                K::Coalesce { lhs, rhs } => self.is_pick_neutral(lhs) && self.is_pick_neutral(rhs),
+                K::Coalesce { lhs, rhs, .. } => {
+                    self.is_pick_neutral(lhs) && self.is_pick_neutral(rhs)
+                }
                 K::Call { types, args, .. } => types.is_empty() && call_neutral(self, args),
                 K::MethodCall {
                     receiver,
@@ -5741,7 +5752,7 @@ impl Checker<'_> {
                 })
             }
             K::Unary {
-                op: ast::UnaryOp::Neg,
+                op: ast::UnaryOp::Neg | ast::UnaryOp::BitNot,
                 operand,
             }
             | K::Move { operand, .. } => self.pick_wait(operand) == PickWait::PureWaiting,
@@ -5751,7 +5762,10 @@ impl Checker<'_> {
                     | ast::BinaryOp::Sub
                     | ast::BinaryOp::Mul
                     | ast::BinaryOp::Div
-                    | ast::BinaryOp::Rem,
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor,
                 lhs,
                 rhs,
                 ..
@@ -5759,7 +5773,12 @@ impl Checker<'_> {
                 self.pick_wait(lhs) == PickWait::PureWaiting
                     && self.pick_wait(rhs) == PickWait::PureWaiting
             }
-            K::Coalesce { lhs, rhs } => {
+            K::Binary {
+                op: ast::BinaryOp::Shl | ast::BinaryOp::Shr,
+                lhs,
+                ..
+            } => self.pick_wait(lhs) == PickWait::PureWaiting,
+            K::Coalesce { lhs, rhs, .. } => {
                 self.pick_wait(lhs) == PickWait::PureWaiting
                     || (self.is_pick_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting)
             }
@@ -5888,8 +5907,10 @@ impl Checker<'_> {
             .get(&(scrutinee.span, false))
             .and_then(|&index| match &self.body.memos.ahead[index].1 {
                 Some(Ahead::Receiver(checked)) => {
-                    let ty =
-                        type_of(checked).filter(|&ty| matchable(ty) || self.table.is_open_var(ty));
+                    let ty = type_of(checked).filter(|&ty| {
+                        matchable(ty)
+                            || (self.table.is_open_var(ty) && !self.table.is_open_float(ty))
+                    });
                     let raw_ty = checked.as_ref().ok().and_then(|e| self.raw_expr_type(e));
                     Some((ty, raw_ty))
                 }
@@ -6086,7 +6107,7 @@ impl Checker<'_> {
                 ok.then_some(Expectation::Member)
             }
             K::Unary {
-                op: ast::UnaryOp::Neg,
+                op: ast::UnaryOp::Neg | ast::UnaryOp::BitNot,
                 operand,
             } => self
                 .takes_member_mode(operand, carried_only)
@@ -6097,14 +6118,24 @@ impl Checker<'_> {
                     | ast::BinaryOp::Sub
                     | ast::BinaryOp::Mul
                     | ast::BinaryOp::Div
-                    | ast::BinaryOp::Rem,
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor,
                 lhs,
                 rhs,
                 ..
             } => (self.takes_member_mode(lhs, carried_only).is_some()
                 && self.takes_member_mode(rhs, carried_only).is_some())
             .then_some(Expectation::Member),
-            K::Coalesce { lhs, rhs } => {
+            K::Binary {
+                op: ast::BinaryOp::Shl | ast::BinaryOp::Shr,
+                lhs,
+                ..
+            } => self
+                .takes_member_mode(lhs, carried_only)
+                .map(|_| Expectation::Member),
+            K::Coalesce { lhs, rhs, .. } => {
                 let lhs_ok = if carried_only {
                     self.takes_member_mode(lhs, true).is_some()
                 } else {
@@ -6193,7 +6224,7 @@ impl Checker<'_> {
                     }
                 }
             }
-            tir::ExprKind::Loop { body, crossed } => {
+            tir::ExprKind::Loop { body, crossed, .. } => {
                 super::join::loop_break_values(body, *crossed, &mut |val| {
                     self.forget_open_at_closed_place(val);
                 });
@@ -6239,7 +6270,8 @@ impl Checker<'_> {
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
-            | tir::ExprKind::MutCall { .. } => {}
+            | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Assert { .. } => {}
         });
     }
 
@@ -7723,6 +7755,7 @@ impl Checker<'_> {
                 ..Ranked::WAITS
             },
             _ if self.int_literal(e) => Ranked::LITERAL,
+            K::Float(_) => Ranked::LITERAL,
             K::ArrayLit(elements) => {
                 let found = combine(elements.iter().map(|e| self.rank_value(e, fit)));
                 Ranked {
@@ -7821,7 +7854,6 @@ impl Checker<'_> {
             },
             K::Todo { .. } => Ranked::NEVER,
             K::Int { .. }
-            | K::Float(_)
             | K::Bool(_)
             | K::Char(_)
             | K::Str(_)

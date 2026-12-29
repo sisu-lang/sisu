@@ -31,7 +31,16 @@ const LAYERS: &[&[&str]] = &[
     &["mir"],
     &["codegen"],
     &["link"],
-    &["crate", "front_end", "timings", "report", "run", "args"],
+    &[
+        "crate",
+        "front_end",
+        "coverage",
+        "timings",
+        "report",
+        "run",
+        "args",
+        "test_runner",
+    ],
     &["fuzz", "fuzz_program", "generate"],
 ];
 
@@ -1049,7 +1058,7 @@ fn infer_matches_should_not_grow() {
         ("check/generic.rs", 18),
         ("check/join.rs", 3),
         ("check/join/join_report.rs", 2),
-        ("check/operator.rs", 6),
+        ("check/operator.rs", 3),
         ("conformance.rs", 4),
         ("payload_limit.rs", 1),
         ("tir.rs", 2),

@@ -221,14 +221,15 @@ fn literals_switch_on_the_value() {
     );
 }
 
-/// A binding borrows its part of the scrutinee while the test runs. The commit ends the borrow
-/// and takes the scrutinee apart at once, before the body, moving the binding out; no exit of
-/// the arm releases the scrutinee again.
 #[test]
-fn bindings_borrow_then_commit_takes_apart() {
+fn bindings_should_borrow_then_commit_takes_apart() {
+    // GIVEN an owned `match` whose `Full` arm takes the scrutinee apart and whose `Empty` arm
+    // leaves it unused.
     let src = "enum Box {\n    Full(string)\n    Empty\n}\n\
          fn f(bs: [Box], c: bool) -> string {\n    match bs[0] {\n        Full(x) => {\n            if c {\n                return x\n            }\n            x\n        }\n        Empty => \"\"\n    }\n}";
-    let printed = lowered(src);
+    // WHEN `mir::build` runs on `src`.
+    let printed = built(src);
+    // THEN `Full` borrows then takes apart, and only `Empty` releases the scrutinee.
     has(
         &printed,
         "f",
@@ -237,8 +238,7 @@ fn bindings_borrow_then_commit_takes_apart() {
             "end x#2\n    take_apart _: x#2 = (_ as 0).0\n    branch c#1",
         ],
     );
-    // The `Empty` arm's scope release of the scrutinee, and no other: `Full`'s took it apart.
-    assert_eq!(function(&printed, "f").matches("release? _").count(), 1);
+    assert_eq!(function(&printed, "f").matches("release _").count(), 1);
     let program = lowered_program(src);
     let f = func(&program, "f");
     let Terminator::SwitchTag { place, .. } = &f.blocks[0].term else {
@@ -276,15 +276,17 @@ fn guard_false_goes_to_next_arm_or_retry() {
     assert_ne!(retry, dispatch_of(h, tried));
 }
 
-/// The failure edge from a guard to the next arm ends each binding's borrow. A `break` out of a
-/// guard ends them too, before its releases, and releases no binding.
 #[test]
-fn failure_edge_ends_bindings() {
+fn failure_edge_should_end_bindings_without_releasing_them() {
+    // GIVEN matches whose guards fail or `break` out of a loop while bindings are open.
+    // WHEN lowering runs on both functions.
     let program = lowered_program(
         "enum P {\n    Two(string, string)\n    Zero\n}\n\
          fn f(p: P, c: bool) -> i64 {\n    match p {\n        Two(x, y) if c => 1\n        _ => 0\n    }\n}\n\
          fn g(ps: [P], c: bool) -> i64 {\n    for p in ps {\n        match p {\n            Two(x, y) if (if c { break } else { true }) => print(x)\n            _ => print(0)\n        }\n    }\n    0\n}",
     );
+    // THEN both the fail edge and the `break` edge emit `End` for each binding and no
+    // `ScopeRelease` for either binding.
     let fails = func(&program, "f");
     let bindings = [named(fails, "x"), named(fails, "y")];
     let next_arm = &fails.blocks[else_of_branch_on(fails, named(fails, "c")).0].stmts;
@@ -311,13 +313,7 @@ fn failure_edge_ends_bindings() {
     };
     let stmts = &breaks.blocks[exit.0].stmts;
     assert!(
-        matches!(stmts[..], [Statement::End(first), Statement::End(second), Statement::ScopeRelease(_), ..] if [first, second] == bindings),
-        "{stmts:?}"
-    );
-    assert!(
-        !stmts
-            .iter()
-            .any(|stmt| matches!(stmt, Statement::ScopeRelease(local) if bindings.contains(local))),
+        matches!(stmts.as_slice(), [Statement::End(first), Statement::End(second)] if [*first, *second] == bindings),
         "{stmts:?}"
     );
 }

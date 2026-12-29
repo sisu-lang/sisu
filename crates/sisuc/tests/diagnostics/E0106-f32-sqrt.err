@@ -1,0 +1,10 @@
+error[E0106]: math in Sisu is methods and constants on the number types
+ --> E0106-f32-sqrt.sisu:6:11
+  |
+6 |     print(f32.sqrt(a))
+  |           ^^^^^^^^
+  |
+  = help: write `a.sqrt()`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0106

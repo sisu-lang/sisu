@@ -1,0 +1,19 @@
+// GIVEN open float bindings, binary float arithmetic, mixed int/float literals, and comparisons
+// WHEN later `f32` annotations settle them
+// THEN each settles to `f32` with single rounding and no double rounding
+fn main() {
+    let x = 0.1
+    let y: f32 = x
+    print(f64(y))
+    let z = 0.1 / 0.3
+    let w: f32 = z
+    print(w)
+    let m = 1 + 0.5
+    let n: f32 = m
+    print(n)
+    let c = 0.1
+    if c < 0.2 {
+        let d: f32 = c
+        print(d)
+    }
+}

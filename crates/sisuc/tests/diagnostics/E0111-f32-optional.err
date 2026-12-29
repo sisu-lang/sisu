@@ -1,0 +1,10 @@
+error[E0111]: needs a float
+ --> E0111-f32-optional.sisu:6:14
+  |
+6 |     print("{n:.2}")
+  |              ^^^ the value is `f32?`
+  |
+  = help: give a default with `??` first, for example `{n ?? 0.0:.2}`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0111

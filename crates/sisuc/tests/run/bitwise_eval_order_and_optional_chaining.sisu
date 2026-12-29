@@ -1,0 +1,27 @@
+// GIVEN a tagged helper `show` and an optional struct holding `bits: i64`
+// WHEN bitwise ops, shifts, methods, and optional compound writes execute
+// THEN operands evaluate left-to-right and skipped `?.` writes do not evaluate rhs
+struct Box {
+    bits: i64
+}
+
+fn show(tag: string, v: i64) -> i64 {
+    print(tag)
+    v
+}
+
+fn main() {
+    print(show("A", 12) & show("B", 10))
+    print(show("C", 12) | show("D", 10))
+    print(show("E", 12) ^ show("F", 10))
+    print(show("L", 3) << show("R", 2))
+    print(show("G", 16) >> show("H", 2))
+    print(show("X", 8).rotate_left(show("N", 1)))
+    let mut _o: Box? = None
+    _o?.bits |= show("skip1", 1)
+    _o?.bits <<= show("skip2", 1)
+    let mut p: Box? = Box(bits: 4)
+    p?.bits |= show("run1", 1)
+    p?.bits <<= show("run2", 1)
+    print(p?.bits ?? 0)
+}

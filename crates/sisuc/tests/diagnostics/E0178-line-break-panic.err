@@ -1,0 +1,10 @@
+error[E0178]: `panic` is more than one line
+ --> E0178-line-break-panic.sisu:4:14
+  |
+4 | @test(panic: "a\nb")
+  |              ^^^^^^ holds a line break
+  |
+  = help: keep it to one line
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

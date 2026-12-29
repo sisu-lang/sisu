@@ -2542,3 +2542,252 @@ fn integer_constant_before_less_than_should_report_e0137() {
         "fn h(_b: bool) {}\nfn main() {\n    let x: i32 = 1\n    h(i32.max < x, x > (1))\n}\n";
     codes(src, &[(Code::TypeArguments, (4, 7))]);
 }
+
+#[test]
+fn assert_should_check_arguments_never_const_and_hints() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        ("one bool", "fn main() { assert(true) }", &[]),
+        ("two args", "fn main() { assert(1 < 2, \"ordered\") }", &[]),
+        (
+            "optional no W0015",
+            "fn main() { let o: i64? = None; assert(o == None) }",
+            &[],
+        ),
+        (
+            "zero args",
+            "fn main() { assert() }",
+            &[(Code::ArgumentCount, (1, 13))],
+        ),
+        (
+            "three args",
+            "fn main() { assert(true, \"a\", \"b\") }",
+            &[(Code::ArgumentCount, (1, 13))],
+        ),
+        (
+            "labeled arg",
+            "fn main() { assert(cond: true) }",
+            &[(Code::LabeledArgument, (1, 20))],
+        ),
+        (
+            "mut arg",
+            "fn main() { let mut b = true; assert(mut b) }",
+            &[(Code::MutMarkerNotMut, (1, 38))],
+        ),
+        (
+            "non-bool condition",
+            "fn main() { assert(1) }",
+            &[(Code::Mismatch, (1, 20))],
+        ),
+        (
+            "non-string message",
+            "fn main() { assert(true, 42) }",
+            &[(Code::Mismatch, (1, 26))],
+        ),
+        (
+            "never condition",
+            "fn main() { assert(panic(\"x\")) }",
+            &[(Code::NoValue, (1, 20))],
+        ),
+        (
+            "never message",
+            "fn main() { assert(false, panic(\"x\")) }",
+            &[(Code::NoValue, (1, 27))],
+        ),
+        (
+            "in const",
+            "const X = assert(true)\nfn main() {}",
+            &[(Code::ConstantNotKnown, (1, 11))],
+        ),
+        (
+            "assert_eq hint",
+            "fn main() { assert_eq(1, 2) }",
+            &[(Code::FunctionNotFound, (1, 13))],
+        ),
+        (
+            "assert_ne hint",
+            "fn main() { assert_ne(1, 2) }",
+            &[(Code::FunctionNotFound, (1, 13))],
+        ),
+    ];
+    for &(row, src, expected) in rows {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+fn assert_name_should_reject_top_level_shadowing_and_allow_locals() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "top-level fn",
+            "fn assert(x: bool) {}\nfn main() {}",
+            &[(Code::DefinedTwice, (1, 4))],
+        ),
+        (
+            "top-level struct",
+            "struct assert { x: i64 }\nfn main() {}",
+            &[(Code::DefinedTwice, (1, 8))],
+        ),
+        (
+            "top-level enum",
+            "enum assert { A }\nfn main() {}",
+            &[(Code::DefinedTwice, (1, 6))],
+        ),
+        (
+            "top-level const",
+            "const assert = 1\nfn main() {}",
+            &[(Code::DefinedTwice, (1, 7))],
+        ),
+        (
+            "local and field",
+            "struct S { assert: i64 }\nfn main() { let assert = S(assert: 1); print(assert.assert) }",
+            &[],
+        ),
+    ];
+    for &(row, src, expected) in rows {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+fn assert_compare_should_report_cycle_and_allow_none_check() {
+    let eq_cycle = "\
+struct Wrap<T>: Eq {
+    v: T
+    fn eq(self, other: Self) -> bool {
+        assert(Wrap(v: [self.v]) == Wrap(v: [other.v]))
+        true
+    }
+}
+fn main() {
+    let a = Wrap(v: 1)
+    let b = Wrap(v: 1)
+    assert(a == b)
+}
+";
+    let ord_cycle = "\
+struct Wrap<T>: Ord {
+    v: T
+    fn less(self, other: Self) -> bool {
+        assert(Wrap(v: [self.v]) < Wrap(v: [other.v]))
+        false
+    }
+}
+fn main() {
+    let a = Wrap(v: 1)
+    let b = Wrap(v: 2)
+    assert(a < b)
+}
+";
+    let display_cycle = "\
+struct Wrap<T>: Eq, Display {
+    v: T
+    fn eq(self, other: Self) -> bool {
+        true
+    }
+    fn to_string(self) -> string {
+        assert(Wrap(v: [self.v]) == Wrap(v: [self.v]))
+        \"w\"
+    }
+}
+fn main() {
+    let a = Wrap(v: 1)
+    assert(a == a)
+}
+";
+    let none_ok = "\
+struct Holder<T: Eq>: Eq {
+    v: T
+    fn eq(self, other: Self) -> bool {
+        let opt: Holder<[T]>? = None
+        assert(opt == None)
+        self.v == other.v
+    }
+}
+fn main() {
+    let a = Holder(v: 1)
+    assert(a == a)
+}
+";
+    for (row, src) in [
+        ("eq cycle", eq_cycle),
+        ("ord cycle", ord_cycle),
+        ("display cycle", display_cycle),
+    ] {
+        let ds = diags(src);
+        assert!(
+            ds.iter().any(|d| d.code() == Code::InstantiationCycle),
+            "row `{row}` should report E0140, got: {ds:?}"
+        );
+    }
+    clean(none_ok);
+}
+
+#[test]
+fn assert_should_accept_no_copy_values_and_reject_invalid_comparisons() {
+    let no_copy = "\
+struct Tok: NoCopy, Eq, Ord {
+    id: i64
+    fn eq(self, other: Tok) -> bool { self.id == other.id }
+    fn less(self, other: Tok) -> bool { self.id < other.id }
+}
+fn main() {
+    let a = Tok(id: 1)
+    let b = Tok(id: 2)
+    assert(a.id == 1)
+    assert(a.id == 1, \"id matches\")
+    assert(a == a)
+    assert(a == a, \"eq msg\")
+    assert(a < b)
+    assert(a < b, \"lt msg\")
+}
+";
+    clean(no_copy);
+
+    let bad_cmp = "\
+struct Plain { id: i64 }
+fn main() {
+    assert(1 < \"a\")
+    let p = Plain(id: 1)
+    assert(p < p)
+}
+";
+    let ds = diags(bad_cmp);
+    let found: Vec<(Code, (usize, usize))> = ds
+        .iter()
+        .map(|d| (d.code(), at(bad_cmp, d.span())))
+        .collect();
+    assert_eq!(
+        found,
+        vec![(Code::Mismatch, (3, 14)), (Code::NoOperator, (5, 12))],
+        "{ds:?}"
+    );
+}
+
+#[test]
+fn assert_compare_and_coalesce_should_skip_comments_in_operator_span() {
+    let src = "\
+fn main() {
+    let a = 1
+    assert(a // <
+        < \"bad\")
+}
+";
+    let ds = diags(src);
+    let found: Vec<(Code, (usize, usize))> =
+        ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+    assert_eq!(found, vec![(Code::Mismatch, (4, 9))], "{ds:?}");
+
+    let coalesce = "\
+fn main() {
+    let a: i64? = 1
+    let _ = (a // ??
+        ?? \"bad\")
+}
+";
+    let ds = diags(coalesce);
+    let found: Vec<(Code, (usize, usize))> = ds
+        .iter()
+        .map(|d| (d.code(), at(coalesce, d.span())))
+        .collect();
+    assert_eq!(found, vec![(Code::Mismatch, (4, 9))], "{ds:?}");
+}

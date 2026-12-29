@@ -572,7 +572,7 @@ impl Checker<'_> {
                 pattern,
                 value,
                 else_block,
-            } => self.let_else(*mutable, pattern, value, else_block.as_ref()),
+            } => self.let_else(stmt.span, *mutable, pattern, value, else_block.as_ref()),
             StmtKind::While {
                 label,
                 keyword,
@@ -595,6 +595,7 @@ impl Checker<'_> {
                 let nan = self.body.state.nans != nans;
                 let frame =
                     LoopFrame::new(LoopKind::While, *keyword, label.clone(), Expectation::None);
+                let body_ast_span = body.span;
                 let (checked, frame) = self.loop_body(frame, |c| {
                     c.body.hints.flags.dropped = Some(body.span);
                     c.block(body, Expectation::None)
@@ -637,6 +638,7 @@ impl Checker<'_> {
                         ExprKind::Loop {
                             body,
                             crossed: false,
+                            cover: None,
                         },
                         ty,
                         stmt.span,
@@ -646,13 +648,22 @@ impl Checker<'_> {
                 if !nan && !starts_in(&self.parse_errors, cond_ast.span.to(stmt.span)) {
                     self.unchanged_condition(cond_ast.span, &cond, before);
                 }
+                let loop_cover = Box::new(tir::LoopCover {
+                    span: *keyword,
+                    header_span: keyword.to(cond_ast.span),
+                    body_span: body_ast_span,
+                    body_id: None,
+                    exit_id: None,
+                });
                 Ok(tir::Stmt::Expr(lower_loop(
                     body,
                     stmt.span,
+                    Some(loop_cover),
                     |then_block, exit| ExprKind::If {
                         cond: Box::new(cond),
                         then_block,
-                        else_block: Some(exit),
+                        else_block: Some(Box::new(exit)),
+                        cover: None,
                     },
                 )))
             }
@@ -672,6 +683,7 @@ impl Checker<'_> {
                     label.clone(),
                     Expectation::None,
                 );
+                let body_ast_span = body.span;
                 let ((bound, checked), _) = self.loop_body(frame, |c| {
                     c.body.hints.flags.dropped = Some(body.span);
                     c.let_block(Unwrap::WhileLet, &form, pattern, body, Expectation::None)
@@ -683,17 +695,26 @@ impl Checker<'_> {
                     (Ok(scrutinee), Ok(body)) => (scrutinee, body),
                     (Err(failed), _) | (_, Err(failed)) => return Err(unit(failed)),
                 };
+                let loop_cover = Box::new(tir::LoopCover {
+                    span: *keyword,
+                    header_span: keyword.to(value.span),
+                    body_span: body_ast_span,
+                    body_id: None,
+                    exit_id: None,
+                });
                 let pattern = match bound {
                     LetPattern::Some { bind } => {
                         return Ok(tir::Stmt::Expr(lower_loop(
                             body,
                             stmt.span,
+                            Some(loop_cover),
                             |then_block, exit| ExprKind::IfSome {
                                 origin: Box::new(tir::IfSomeOrigin::IfLet),
                                 bind,
                                 scrutinee: Box::new(scrutinee),
                                 then_block,
-                                else_block: Some(exit),
+                                else_block: Some(Box::new(exit)),
+                                cover: None,
                             },
                         )));
                     }
@@ -709,8 +730,9 @@ impl Checker<'_> {
                 Ok(tir::Stmt::Expr(lower_loop(
                     body,
                     stmt.span,
+                    Some(loop_cover),
                     |then_block, exit| {
-                        self.if_let_match(scrutinee, pattern, then_block, Some(exit))
+                        self.if_let_match(scrutinee, pattern, then_block, Some(exit), None)
                     },
                 )))
             }
@@ -746,6 +768,7 @@ impl Checker<'_> {
     /// checks the statement.
     fn let_else(
         &mut self,
+        stmt_span: Span,
         mutable: Option<Span>,
         pattern: &ast::Pattern,
         value: &ast::Expr,
@@ -755,6 +778,7 @@ impl Checker<'_> {
         let Some(else_block) = else_block else {
             return self.let_without_else(pattern, value);
         };
+        let else_ast_span = else_block.span;
         let word = Unwrap::LetElse;
         let (scrutinee, form, _) = self.let_value(word, pattern, value);
         let before = self.diagnostics.len();
@@ -816,10 +840,25 @@ impl Checker<'_> {
                 ));
             }
         };
+        let let_kw = self.source.head(stmt_span, "let".len());
+        let else_kw = self
+            .source
+            .token_in_gap(Span::new(value.span.end(), else_ast_span.start()), "else");
+        let cover = Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::LetElse,
+            then_span: let_kw,
+            then_body: Some(let_kw.to(value.span)),
+            else_span: else_kw,
+            else_body: Some(else_ast_span),
+            header_span: Some(let_kw.to(value.span)),
+            then_id: None,
+            else_id: None,
+        }));
         Ok(tir::Stmt::LetElse {
             scrutinee,
             test,
             else_block,
+            cover,
         })
     }
 
@@ -873,7 +912,7 @@ impl Checker<'_> {
     /// the fresh ones, then the loop variable.
     #[expect(
         clippy::too_many_lines,
-        reason = "handles both preserved array loops and range loops in one place"
+        reason = "handles preserved array loops, range loops, and coverage metadata in one place"
     )]
     fn for_loop(
         &mut self,
@@ -940,17 +979,26 @@ impl Checker<'_> {
             if let Ok(body_checked) = &body_checked {
                 self.discard_tail(body, body_checked);
             }
+            let ast_body_span = body.span;
             let (iterable, body) = match (checked, body_checked) {
                 (Ok(iterable), Ok(body)) => (iterable, body),
                 (Err(reported), _) | (_, Err(Poisoned { reported, .. })) => {
                     return Err(Poisoned::typed(Type::UNIT, reported));
                 }
             };
+            let cover = Some(Box::new(tir::LoopCover {
+                span: keyword,
+                body_span: ast_body_span,
+                header_span: keyword.to(e.span),
+                body_id: None,
+                exit_id: None,
+            }));
             return Ok(tir::Stmt::ForArray {
                 item: x,
                 iterable,
                 body,
                 span,
+                cover,
             });
         }
         let ast::ForSource::Range(range) = source else {
@@ -958,6 +1006,7 @@ impl Checker<'_> {
         };
         let (header, bound) = self.in_header(keyword, label.cloned(), |c| c.for_range(span, range));
         let frame = LoopFrame::new(LoopKind::For, keyword, label.cloned(), Expectation::None);
+        let for_body_span = body.span;
         let ((x, checked), _) = self.loop_body(frame, |c| {
             c.body.hints.flags.dropped = Some(body.span);
             c.unwrapping_block("for", name, bound, body, Expectation::None)
@@ -987,11 +1036,13 @@ impl Checker<'_> {
             op: tir::BinaryOp::AddUnchecked,
             lhs: Box::new(at(counter)),
             rhs: Box::new(expr(ExprKind::Int(1), Type::I64)),
+            cover: None,
         };
         let step = tir::Stmt::Assign {
             place: tir::Place::Local(counter),
             value: expr(next, Type::I64),
             span,
+            cover: None,
         };
         let block = |stmts| tir::Block {
             stmts,
@@ -1012,12 +1063,14 @@ impl Checker<'_> {
                     place: tir::Place::Local(go),
                     value: expr(last, Type::BOOL),
                     span,
+                    cover: None,
                 },
                 tir::Stmt::Expr(expr(
                     ExprKind::If {
                         cond: Box::new(flag()),
                         then_block: block(vec![step]),
                         else_block: None,
+                        cover: None,
                     },
                     Type::UNIT,
                 )),
@@ -1027,6 +1080,7 @@ impl Checker<'_> {
             let cond = ExprKind::Compare {
                 operands: vec![at(counter), at(limit)],
                 ops: vec![tir::CompareOp::Lt],
+                cover: Vec::new(),
             };
             (vec![step], cond)
         };
@@ -1037,13 +1091,26 @@ impl Checker<'_> {
         then_stmts.extend(moves);
         then_stmts.push(tir::Stmt::Expr(expr(ExprKind::Block(body), body_ty)));
         let then_block = block(then_stmts);
+        let source_end = match source {
+            ast::ForSource::Array(e) => e.span.end(),
+            ast::ForSource::Range(range) => range.span.end(),
+        };
+        let loop_cover = Box::new(tir::LoopCover {
+            span: keyword,
+            header_span: Span::new(keyword.start(), source_end),
+            body_span: for_body_span,
+            body_id: None,
+            exit_id: None,
+        });
         stmts.push(tir::Stmt::Expr(lower_loop(
             then_block,
             span,
+            Some(loop_cover),
             |then_block, exit| ExprKind::If {
                 cond: Box::new(expr(cond, Type::BOOL)),
                 then_block,
-                else_block: Some(exit),
+                else_block: Some(Box::new(exit)),
+                cover: None,
             },
         )));
         Ok(tir::Stmt::Expr(block_expr(stmts, None, Type::UNIT, span)))
@@ -1090,6 +1157,7 @@ impl Checker<'_> {
             let some = ExprKind::Compare {
                 operands: vec![at(counter), at(limit)],
                 ops: vec![tir::CompareOp::Le],
+                cover: Vec::new(),
             };
             stmts.push(tir::Stmt::Let {
                 local: go,
@@ -1214,7 +1282,7 @@ impl Checker<'_> {
             Some(Declared::Poisoned(_)) => true,
             None => false,
         };
-        let free = !main && !self.named_for_requirement.contains(&f);
+        let free = !main && sig.facts.test.is_none() && !self.named_for_requirement.contains(&f);
         Some(NoReturn {
             name: own_name(&sig.name).to_owned(),
             at: sig.span,
@@ -1760,6 +1828,7 @@ impl Checker<'_> {
                 ExprKind::Loop {
                     body,
                     crossed: frame.crossed,
+                    cover: None,
                 },
                 ty,
                 span,
@@ -2605,6 +2674,7 @@ fn stmt_type(stmt: &tir::Stmt) -> Type {
 fn lower_loop(
     body: tir::Block,
     span: Span,
+    cover: Option<Box<tir::LoopCover>>,
     branch: impl FnOnce(tir::Block, tir::Block) -> ExprKind,
 ) -> tir::Expr {
     let expr = |kind, ty| tir::Expr::new(kind, ty, span);
@@ -2631,6 +2701,7 @@ fn lower_loop(
     let loop_kind = ExprKind::Loop {
         body: looped,
         crossed: false,
+        cover,
     };
     expr(loop_kind, Type::UNIT)
 }

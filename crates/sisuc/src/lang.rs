@@ -11,7 +11,7 @@
 //! `!a.less(b)`. Operands run from left to right in every case.
 
 use crate::source::Span;
-use crate::tir::{BinaryOp, Block, UnaryOp};
+use crate::tir::{BinaryOp, Block, BranchCover, UnaryOp};
 use crate::tir::{CompareOp, Expr, ExprKind, FuncId, Local, LocalId, Stmt, Type, TypeArgs};
 
 /// How an operator runs for one operand type.
@@ -81,12 +81,14 @@ pub(crate) fn ordered(
     operands: Vec<Expr>,
     ops: &[CompareOp],
     span: Span,
+    cover: &[BranchCover],
 ) -> ExprKind {
     match dispatch {
         // Numbers compare in one node; `string`s do too when two compare.
         Dispatch::Generated if ty != Type::STRING || ops.len() == 1 => ExprKind::Compare {
             operands,
             ops: ops.to_vec(),
+            cover: cover.to_vec(),
         },
         Dispatch::Generated => chain(
             cx,
@@ -95,12 +97,13 @@ pub(crate) fn ordered(
             ops,
             ty,
             span,
+            cover,
         ),
         Dispatch::Method { func, types } => {
             let pair = |op, a, b| less(func, types, op, a, b, span);
             match <[Expr; 2]>::try_from(operands) {
                 Ok([a, b]) => single(cx, &pair, ops[0], a, b, span),
-                Err(operands) => chain(cx, &pair, operands, ops, ty, span),
+                Err(operands) => chain(cx, &pair, operands, ops, ty, span, cover),
             }
         }
     }
@@ -151,6 +154,7 @@ fn chain(
     ops: &[CompareOp],
     ty: Type,
     span: Span,
+    cover: &[BranchCover],
 ) -> ExprKind {
     let mut lets = Vec::new();
     let reads: Vec<(LocalId, Span)> = operands
@@ -169,7 +173,8 @@ fn chain(
     for i in (1..ops.len()).rev() {
         let bind = lets.pop().expect("each operand should have its `let`");
         let inner = block(vec![bind], rest, span);
-        rest = and(link(i - 1), inner, span);
+        let link_cover = cover.get(i - 1).cloned().map(Box::new);
+        rest = and(link(i - 1), inner, span, link_cover);
     }
     block(lets, rest, span).kind
 }
@@ -189,6 +194,7 @@ fn compare(op: CompareOp, a: Expr, b: Expr, span: Span) -> Expr {
         ExprKind::Compare {
             operands: vec![a, b],
             ops: vec![op],
+            cover: Vec::new(),
         },
         Type::BOOL,
         span,
@@ -235,12 +241,13 @@ fn not(operand: Expr, span: Span) -> Expr {
     )
 }
 
-fn and(lhs: Expr, rhs: Expr, span: Span) -> Expr {
+fn and(lhs: Expr, rhs: Expr, span: Span, cover: Option<Box<BranchCover>>) -> Expr {
     Expr::new(
         ExprKind::Binary {
             op: BinaryOp::And,
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
+            cover,
         },
         Type::BOOL,
         span,

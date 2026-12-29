@@ -1,0 +1,7 @@
+// GIVEN a failing comparison assertion with a custom message
+// WHEN the program runs
+// THEN it exits 101 and writes the formatted comparison failure to stderr
+fn main() {
+    let total = 41
+    assert(total == 42, "sum mismatch")
+}

@@ -1,0 +1,9 @@
+// GIVEN an open float literal formatted with precision before a later `f32` use settles it
+// WHEN the program is built and run
+// THEN both interpolations format with precision 2
+fn main() {
+    let x = 0.5
+    print("{x:.2}")
+    let y: f32 = x
+    print("{y:.2}")
+}

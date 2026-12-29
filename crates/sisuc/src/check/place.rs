@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::array::{innermost, is_optional_array, must_unwrap, optional_element};
-use super::expr::{if_some, local, operator};
+use super::expr::{if_some, local};
 use super::member::{Access, FieldOwner, FoundField, safe_value};
 use super::names::{Resolved, Site};
 use super::reports::Reported;
@@ -33,8 +33,8 @@ pub(super) enum PathStep {
     Field(usize),
     /// The element at the index.
     Index(tir::Expr),
-    /// Unwraps an optional value (`?.`).
-    Some,
+    /// Unwraps an optional value (`?.`), storing the operator span.
+    Some(Span),
 }
 
 impl Path {
@@ -53,8 +53,8 @@ impl Path {
         }
     }
 
-    pub(super) fn push_some(&mut self) {
-        self.steps.push(PathStep::Some);
+    pub(super) fn push_some(&mut self, op_span: Span) {
+        self.steps.push(PathStep::Some(op_span));
         self.has_some = true;
     }
 
@@ -72,7 +72,7 @@ impl Path {
                     operands.push(index);
                     ShapeStep::Index
                 }
-                PathStep::Some => ShapeStep::Some,
+                PathStep::Some(op_span) => ShapeStep::Some(op_span),
             })
             .collect();
         let shape = Shape {
@@ -87,7 +87,7 @@ impl Path {
 enum ShapeStep {
     Field(usize),
     Index,
-    Some,
+    Some(Span),
 }
 
 /// A path with its operands taken out.
@@ -98,10 +98,15 @@ pub(super) struct Shape {
 }
 
 impl Shape {
+    pub(super) fn first_some_span(&self) -> Option<Span> {
+        self.steps.iter().find_map(|step| match *step {
+            ShapeStep::Some(op_span) => Some(op_span),
+            ShapeStep::Field(_) | ShapeStep::Index => None,
+        })
+    }
+
     fn has_some(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|step| matches!(step, ShapeStep::Some))
+        self.first_some_span().is_some()
     }
 
     /// The path again, with `operands` in the order that `Path::split` gave them.
@@ -113,10 +118,10 @@ impl Shape {
                 ShapeStep::Index => PathStep::Index(
                     (operands.next()).expect("each index of a path should have its operand"),
                 ),
-                ShapeStep::Some => PathStep::Some,
+                ShapeStep::Some(op_span) => PathStep::Some(op_span),
             })
             .collect();
-        let has_some = steps.iter().any(|step| matches!(step, PathStep::Some));
+        let has_some = steps.iter().any(|step| matches!(step, PathStep::Some(_)));
         Path {
             root: self.root,
             steps,
@@ -232,6 +237,7 @@ impl Change {
 pub(super) struct Guard {
     bind: tir::LocalId,
     scrutinee: Checked,
+    cover: Option<Box<tir::BranchCover>>,
 }
 
 pub(super) struct CheckedPlace {
@@ -634,10 +640,6 @@ impl Checker<'_> {
     /// the call, and the place waits for `push`. Else the call is a method of whatever the place
     /// holds. The result is then `Err` of the place read as a value (`pushed_value`), as a `?.`
     /// reads a receiver.
-    #[expect(
-        clippy::result_large_err,
-        reason = "checker passes Checked directly without boxing on the error path"
-    )]
     pub(super) fn safe_push_receiver(
         &mut self,
         receiver: &ast::Expr,
@@ -708,7 +710,11 @@ impl Checker<'_> {
             self.read_pushed(read, receiver);
         }
         match place.guard {
-            Some(Guard { bind, scrutinee }) => safe_value(receiver.span, bind, scrutinee, read),
+            Some(Guard {
+                bind,
+                scrutinee,
+                cover,
+            }) => safe_value(receiver.span, bind, scrutinee, read, cover),
             None => read,
         }
     }
@@ -780,7 +786,7 @@ impl Checker<'_> {
                         None
                     }
                 }
-                PathStep::Some => Some(payload(cur)),
+                PathStep::Some(_) => Some(payload(cur)),
             };
         }
     }
@@ -876,6 +882,7 @@ impl Checker<'_> {
                     method,
                 ),
                 want,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
@@ -959,7 +966,7 @@ impl Checker<'_> {
             && place
                 .ty
                 .is_some_and(|ty| matches!(ty.kind(), TypeKind::Optional(_)));
-        Ok(self.pushed(span, path, (some, place.guard), value))
+        Ok(self.pushed(span, receiver_expr.span, path, (some, place.guard), value))
     }
 
     /// `receiver.pop()`: removes and returns the last element of an array place as `T?`, or `None`.
@@ -1014,14 +1021,16 @@ impl Checker<'_> {
     fn pushed(
         &mut self,
         span: Span,
+        receiver_span: Span,
         path: Path,
         (some, guard): (bool, Option<Guard>),
         value: tir::Expr,
     ) -> tir::Expr {
         let (shape, mut operands) = path.split();
+        let has_some = shape.has_some();
         let mut stmts;
         let mut value = value;
-        if some || shape.has_some() {
+        if some || has_some {
             // The value runs after the test that the optional holds an array, which mir puts
             // in front of it, so it stays in the `Push`. Only the path is bound, where an exit
             // in the value comes after a counted operand.
@@ -1034,11 +1043,24 @@ impl Checker<'_> {
                 .pop()
                 .expect("`spill` should return one operand per input");
         }
+        let first_some = shape.first_some_span();
         let mut place = build(shape.path(operands));
+        let op_span = first_some.or_else(|| {
+            some.then(|| {
+                self.source
+                    .token_in_gap(Span::new(receiver_span.end(), span.end()), "?.")
+            })
+        });
+        let cover = op_span.map(|op| Box::new(optional_chain_cover(receiver_span, span, op)));
         if some {
             place = tir::Place::Some(Box::new(place));
         }
-        stmts.push(tir::Stmt::Push { place, value, span });
+        stmts.push(tir::Stmt::Push {
+            place,
+            value,
+            span,
+            cover,
+        });
         let block = block_expr(stmts, None, Type::UNIT, span);
         guarded(guard, block, span)
     }
@@ -1086,25 +1108,12 @@ impl Checker<'_> {
                     .expect("a place with no type should have failed"),
             ));
         };
-        if ty == Type::CHAR {
+        if !op.is_bitwise() && ty == Type::CHAR {
             let reported = self.char_compound(op_span, value);
             return Err(unit(reported));
         }
-        let (ast_op, (op, _)) = (
-            op,
-            operator(op).expect(
-                "the parser should produce only arithmetic operators for a compound assignment",
-            ),
-        );
         if place.path.as_ref().is_some_and(Path::has_some) {
-            return self.compound_assign_some(
-                span,
-                ((ast_op, op), op_span),
-                target,
-                place,
-                ty,
-                value,
-            );
+            return self.compound_assign_some(span, (op, op_span), target, place, ty, value);
         }
         let mut lets = Vec::new();
         let path = place.path.map(|path| {
@@ -1147,7 +1156,7 @@ impl Checker<'_> {
                     .expect("a place with no path should have failed"),
             )),
         };
-        let value = self.compound_value(span, ((ast_op, op), op_span), target, value, (ty, read));
+        let value = self.compound_value(span, (op, op_span), target, value, (ty, read));
         let failed = (value.as_ref().err().map(Poisoned::reported)).or(place.reported);
         let (Some((shape, temps)), Ok(value), true) = (path, value, place.writable) else {
             return Err(unit(failed.expect(
@@ -1165,7 +1174,7 @@ impl Checker<'_> {
     fn compound_assign_some(
         &mut self,
         span: Span,
-        ((ast_op, op), op_span): ((ast::BinaryOp, tir::BinaryOp), Span),
+        (ast_op, op_span): (ast::BinaryOp, Span),
         target: &ast::Expr,
         place: CheckedPlace,
         ty: Type,
@@ -1174,7 +1183,7 @@ impl Checker<'_> {
         let unit = |reported| Poisoned::typed(Type::UNIT, reported);
         let dummy = self.fresh(ty);
         let read = Ok(local(dummy, ty, target.span));
-        let value = self.compound_value(span, ((ast_op, op), op_span), target, value, (ty, read));
+        let value = self.compound_value(span, (ast_op, op_span), target, value, (ty, read));
         let failed = (value.as_ref().err().map(Poisoned::reported)).or(place.reported);
         let (Some(path), Ok(value), true) = (place.path, value, place.writable) else {
             return Err(unit(failed.expect(
@@ -1183,18 +1192,22 @@ impl Checker<'_> {
         };
         let (op, rhs) = unwrap_compound_rhs(value);
         let (shape, operands) = path.split();
+        let first_some = shape.first_some_span();
         let (mut stmts, operands) = self.spill_place_before(operands, rhs.exits());
         let place_tir = build(shape.path(operands));
+        let cover = first_some.map(|op| Box::new(optional_chain_cover(target.span, span, op)));
         let stmt = match op {
             None => tir::Stmt::Append {
                 place: place_tir,
                 value: rhs,
+                cover,
             },
             Some(op) => tir::Stmt::Compound {
                 place: place_tir,
                 op,
                 value: rhs,
                 span,
+                cover,
             },
         };
         let write = if stmts.is_empty() {
@@ -1227,7 +1240,7 @@ impl Checker<'_> {
         // A `char` has no arithmetic, and a rewrite of the statement would break the
         // assignment: `target` stands for the value, which `assign` accepts.
         let local_ty = self.lookup(name).and_then(|b| b.ty);
-        if local_ty.map(|ty| self.resolve_local(ty)) == Some(Type::CHAR) {
+        if !op.is_bitwise() && local_ty.map(|ty| self.resolve_local(ty)) == Some(Type::CHAR) {
             self.char_compound(op_span, value);
             return self.assign(span, target, target);
         }
@@ -1266,12 +1279,12 @@ impl Checker<'_> {
     fn compound_value(
         &mut self,
         span: Span,
-        ((ast_op, op), op_span): ((ast::BinaryOp, tir::BinaryOp), Span),
+        (ast_op, op_span): (ast::BinaryOp, Span),
         target: &ast::Expr,
         value: &ast::Expr,
         (ty, read): (Type, Checked),
     ) -> Checked {
-        if payload(ty) == Type::STRING && op == tir::BinaryOp::Add {
+        if payload(ty) == Type::STRING && ast_op == ast::BinaryOp::Add {
             let start = self.diagnostics.len();
             // A `string?` place is what `binary` reports first, and the value is checked with no
             // expected type.
@@ -2020,6 +2033,7 @@ impl Checker<'_> {
         let Some(Guard {
             bind,
             scrutinee: Ok(scrutinee),
+            cover,
         }) = guard
         else {
             return body;
@@ -2039,6 +2053,7 @@ impl Checker<'_> {
             value,
             none,
             span,
+            cover,
         )
     }
 
@@ -2092,6 +2107,7 @@ impl Checker<'_> {
                 guard: Some(Guard {
                     bind,
                     scrutinee: Ok(scrutinee),
+                    cover: None,
                 }),
                 reported: ty.is_none().then(|| self.proof(name.span)), // proof: declaration
                 ..CheckedPlace::failed(None)
@@ -2131,10 +2147,13 @@ impl Checker<'_> {
                 ..CheckedPlace::failed(None)
             };
         }
-        let (mut path, guard, base_opt) =
-            try_unread_chain(scrutinee, base).expect("`is_chain_path` should have found a path");
+        let (mut path, guard, base_opt) = try_unread_chain(&self.source, scrutinee, base)
+            .expect("`is_chain_path` should have found a path");
         if base_opt {
-            path.push_some();
+            let op_span = self
+                .source
+                .token_in_gap(Span::new(base.span.end(), name.span.start()), "?.");
+            path.push_some(op_span);
         }
         path.steps.push(PathStep::Field(index));
         let written = change.of_part();
@@ -2198,6 +2217,7 @@ impl Checker<'_> {
             value,
             none,
             at,
+            None,
         ))
     }
 
@@ -2374,45 +2394,20 @@ impl Checker<'_> {
     /// Reads a `Path` that may contain `PathStep::Some` steps into a `tir::Expr`, wrapping each
     /// `Some` step in `IfSome` with `None` on the absent edge.
     pub(super) fn read_safe_path(&mut self, path: Path, span: Span) -> tir::Expr {
-        enum SafeReadStep {
-            Some,
-            Field(usize),
-            Index(tir::Expr),
-        }
-        let mut steps = Vec::new();
-        let mut cur = build(path);
-        let root = loop {
-            match cur {
-                tir::Place::Some(base) => {
-                    steps.push(SafeReadStep::Some);
-                    cur = *base;
-                }
-                tir::Place::StructField { base, index } => {
-                    steps.push(SafeReadStep::Field(index));
-                    cur = *base;
-                }
-                tir::Place::Index { base, index } => {
-                    steps.push(SafeReadStep::Index(index));
-                    cur = *base;
-                }
-                root @ tir::Place::Local(_) => break root,
-            }
-        };
-        steps.reverse();
-        let mut expr = self.read(root, span);
+        let mut expr = self.read(tir::Place::Local(path.root), span);
         let mut binds = Vec::new();
-        for step in steps {
+        for step in path.steps {
             match step {
-                SafeReadStep::Some => {
+                PathStep::Some(op_span) => {
                     let TypeKind::Optional(payload) = expr.ty.kind() else {
-                        unreachable!("`Place::Some` should unwrap an optional expression");
+                        unreachable!("`PathStep::Some` should unwrap an optional expression");
                     };
                     let bind = self.fresh(payload);
                     let inner = local(bind, payload, span);
-                    binds.push((bind, expr));
+                    binds.push((bind, expr, op_span));
                     expr = inner;
                 }
-                SafeReadStep::Field(index) => {
+                PathStep::Field(index) => {
                     if let TypeKind::Struct(id, _) = expr.ty.kind() {
                         self.record(Used::StructField(id, index), span);
                     }
@@ -2428,7 +2423,7 @@ impl Checker<'_> {
                         span,
                     );
                 }
-                SafeReadStep::Index(index) => {
+                PathStep::Index(index) => {
                     let TypeKind::Array(element) = expr.ty.kind() else {
                         panic!("an indexed place should hold an array, as `element` checked")
                     };
@@ -2445,9 +2440,10 @@ impl Checker<'_> {
         } else {
             wrap(expr, opt_ty)
         };
-        for (bind, scrutinee) in binds.into_iter().rev() {
+        for (bind, scrutinee, op_span) in binds.into_iter().rev() {
             let none = Some(tir::Expr::new(ExprKind::None, opt_ty, span));
             let source = scrutinee.span;
+            let cover = Some(Box::new(optional_chain_cover(span, span, op_span)));
             wrapped = if_some(
                 tir::IfSomeOrigin::SafeAccess { source },
                 bind,
@@ -2455,6 +2451,7 @@ impl Checker<'_> {
                 wrapped,
                 none,
                 span,
+                cover,
             );
         }
         wrapped
@@ -2466,7 +2463,9 @@ impl Checker<'_> {
     /// instead; nothing in it can exit, so nothing spills.
     fn write(&mut self, span: Span, place_span: Span, path: Path, value: tir::Expr) -> tir::Stmt {
         let (shape, mut operands) = path.split();
-        let (mut stmts, value) = if shape.has_some() {
+        let first_some = shape.first_some_span();
+        let has_some = first_some.is_some();
+        let (mut stmts, value) = if has_some {
             let (stmts, ops) = self.spill_place_before(operands, value.exits());
             operands = ops;
             (stmts, value)
@@ -2485,12 +2484,18 @@ impl Checker<'_> {
         let append = !matches!(place, tir::Place::Local(_))
             && matches!(&value.kind, ExprKind::Concat { lhs, rhs }
                 if !rhs.exits() && same_place(&place, lhs));
+        let cover = first_some.map(|op| Box::new(optional_chain_cover(place_span, span, op)));
         let assign = match value.kind {
-            ExprKind::Concat { rhs, .. } if append => tir::Stmt::Append { place, value: *rhs },
+            ExprKind::Concat { rhs, .. } if append => tir::Stmt::Append {
+                place,
+                value: *rhs,
+                cover,
+            },
             _ => tir::Stmt::Assign {
                 place,
                 value,
                 span: place_span,
+                cover,
             },
         };
         if stmts.is_empty() {
@@ -2568,7 +2573,11 @@ fn guarded(guard: Option<Guard>, block: tir::Expr, span: Span) -> tir::Expr {
         Some(Guard {
             bind,
             scrutinee: Ok(scrutinee),
+            mut cover,
         }) => {
+            if let Some(cover) = cover.as_deref_mut() {
+                cover.then_body = Some(Span::new(cover.then_span.end(), span.end()));
+            }
             let source = scrutinee.span;
             if_some(
                 tir::IfSomeOrigin::SafeAccess { source },
@@ -2577,6 +2586,7 @@ fn guarded(guard: Option<Guard>, block: tir::Expr, span: Span) -> tir::Expr {
                 block,
                 None,
                 span,
+                cover,
             )
         }
         _ => block,
@@ -2818,7 +2828,11 @@ fn is_chain_path(read: &tir::Expr, e: &ast::Expr) -> bool {
 
 /// Like `try_unread`, but also walks `?.` chains made by `safe_value`. Returns the path, an
 /// optional class guard, and whether `e` itself holds an optional to unwrap.
-fn try_unread_chain(read: tir::Expr, e: &ast::Expr) -> Option<(Path, Option<Guard>, bool)> {
+fn try_unread_chain(
+    source: &super::Source<'_>,
+    read: tir::Expr,
+    e: &ast::Expr,
+) -> Option<(Path, Option<Guard>, bool)> {
     #[cfg(test)]
     super::PATH_STEPS.set(super::PATH_STEPS.get() + 1);
     match &e.kind {
@@ -2834,7 +2848,7 @@ fn try_unread_chain(read: tir::Expr, e: &ast::Expr) -> Option<(Path, Option<Guar
             ..
         } => {
             if let ExprKind::StructField { base, index } = read.kind {
-                let (mut path, guard, _) = try_unread_chain(*base, inner)?;
+                let (mut path, guard, _) = try_unread_chain(source, *base, inner)?;
                 path.steps.push(PathStep::Field(index));
                 return Some((path, guard, true));
             }
@@ -2842,13 +2856,13 @@ fn try_unread_chain(read: tir::Expr, e: &ast::Expr) -> Option<(Path, Option<Guar
         }
         ast::ExprKind::Index { base: inner, .. } => {
             if let ExprKind::Index { base, index } = read.kind {
-                let (mut path, guard, _) = try_unread_chain(*base, inner)?;
+                let (mut path, guard, _) = try_unread_chain(source, *base, inner)?;
                 path.steps.push(PathStep::Index(*index));
                 return Some((path, guard, true));
             }
             if let ExprKind::Block(block) = read.kind {
                 let (base, index) = spilled_index(block)?;
-                let (mut path, guard, _) = try_unread_chain(base, inner)?;
+                let (mut path, guard, _) = try_unread_chain(source, base, inner)?;
                 path.steps.push(PathStep::Index(index));
                 return Some((path, guard, true));
             }
@@ -2856,15 +2870,20 @@ fn try_unread_chain(read: tir::Expr, e: &ast::Expr) -> Option<(Path, Option<Guar
         }
         ast::ExprKind::Field {
             base: inner,
+            name,
             safe: true,
-            ..
-        } => unread_safe_chain(read, inner),
+        } => unread_safe_chain(source, read, inner, name),
         _ => None,
     }
 }
 
 /// Unreads one `inner?.field` step produced by `safe_value`.
-fn unread_safe_chain(read: tir::Expr, inner: &ast::Expr) -> Option<(Path, Option<Guard>, bool)> {
+fn unread_safe_chain(
+    source: &super::Source<'_>,
+    read: tir::Expr,
+    inner: &ast::Expr,
+    name: &ast::Ident,
+) -> Option<(Path, Option<Guard>, bool)> {
     let ExprKind::IfSome {
         bind,
         scrutinee,
@@ -2894,14 +2913,33 @@ fn unread_safe_chain(read: tir::Expr, inner: &ast::Expr) -> Option<(Path, Option
         && matches!(b.kind, ExprKind::Local(id) if id == bind)
     {
         let index = *index;
-        let (mut path, guard, base_opt) = try_unread_chain(*scrutinee, inner)?;
+        let (mut path, guard, base_opt) = try_unread_chain(source, *scrutinee, inner)?;
         if base_opt {
-            path.push_some();
+            let op_span = source.token_in_gap(Span::new(inner.span.end(), name.span.start()), "?.");
+            path.push_some(op_span);
         }
         path.steps.push(PathStep::Field(index));
         return Some((path, guard, !wrapped));
     }
     None
+}
+
+/// Coverage metadata for an optional-chain step at `op_span` inside `place_span` / `whole_span`.
+pub(super) fn optional_chain_cover(
+    place_span: Span,
+    whole_span: Span,
+    op_span: Span,
+) -> tir::BranchCover {
+    tir::BranchCover {
+        origin: tir::CoverOrigin::OptionalChain,
+        then_span: op_span,
+        then_body: Some(Span::new(op_span.end(), whole_span.end())),
+        else_span: op_span,
+        else_body: Some(Span::new(place_span.start(), op_span.end())),
+        header_span: Some(Span::new(place_span.start(), op_span.end())),
+        then_id: None,
+        else_id: None,
+    }
 }
 
 /// The place that `path` names.
@@ -2917,7 +2955,7 @@ pub(super) fn build(path: Path) -> tir::Place {
                 base: Box::new(place),
                 index,
             },
-            PathStep::Some => tir::Place::Some(Box::new(place)),
+            PathStep::Some(_) => tir::Place::Some(Box::new(place)),
         };
     }
     place

@@ -121,7 +121,9 @@ impl Placer<'_> {
             | Statement::ScopeRelease(_)
             | Statement::End(_)
             | Statement::TakeApart { .. }
-            | Statement::Free(_) => {}
+            | Statement::Free(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => {}
         }
     }
 
@@ -195,6 +197,15 @@ impl Placer<'_> {
             | Terminator::SwitchValue { operand: op, .. }
             | Terminator::Return(Some(op))
             | Terminator::Panic { message: op, .. } => self.operand(op),
+            Terminator::AssertPanic { message, sides, .. } => {
+                if let Some(op) = message {
+                    self.operand(op);
+                }
+                if let Some((lhs, rhs)) = sides {
+                    self.operand(lhs);
+                    self.operand(rhs);
+                }
+            }
             Terminator::SwitchTag { place, .. }
             | Terminator::TestPresent { place, .. }
             | Terminator::TestPresentChain { place, .. } => {

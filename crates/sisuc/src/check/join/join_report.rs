@@ -964,16 +964,22 @@ impl Checker<'_> {
             .chain(parts.iter().map(|&(at, _)| at))
             .collect();
         let uses = self.join_earlier_uses(members, &all_leaves, site.heading.whole);
-        let closed_int_beside_float = matches!(
+        let closed_int_beside_float = if matches!(
             site.form,
             JoinForm::Operator | JoinForm::Compare | JoinForm::Compound { .. }
         ) && shown.len() == 2
             && parts.is_empty()
-            && ((shown[0].ty == Type::I64 && shown[1].ty == Type::F64)
-                || (shown[0].ty == Type::F64 && shown[1].ty == Type::I64));
+        {
+            match (shown[0].ty, shown[1].ty) {
+                (Type::I64, other) | (other, Type::I64) => other.float_type(),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let mut integer_literal = None;
         let mut fix = fix;
-        if closed_int_beside_float
+        if let Some(float) = closed_int_beside_float
             && let Some((label, float_fix)) =
                 self.join_closed_int_literal(members, &all_leaves, site.heading.whole)
         {
@@ -981,7 +987,11 @@ impl Checker<'_> {
             if fix.is_none()
                 && let Some((at, text)) = float_fix
             {
-                fix = Some(JoinFix::FloatLiteral { at, text });
+                fix = Some(JoinFix::FloatLiteral {
+                    at,
+                    ty: float.name(),
+                    text,
+                });
             }
         }
         DiagnosticKind::JoinMismatch {
@@ -2004,6 +2014,7 @@ mod tests {
                 place,
                 value,
                 span: at(1),
+                cover: None,
             };
             let block = tir::Block {
                 stmts: vec![stmt],

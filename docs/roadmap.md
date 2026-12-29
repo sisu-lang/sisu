@@ -27,9 +27,8 @@ before milestone 9.
 
 `sisu` compiles:
 
-- `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` and `bool`, with `let` for
-  immutable bindings, `let mut` for variables, and inferred types. `f32`
-  follows in Part 3 of number types
+- `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` and `bool`, with `let` for
+  immutable bindings, `let mut` for variables, and inferred types
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - functions and recursion
 - statements, fields, variants and arms that end at a line break, or at a `;`
@@ -56,6 +55,17 @@ before milestone 9.
 - comparison chains such as `0 <= i < n`, and short-circuit `&&` and `||`
 - integer arithmetic that panics on overflow and division by zero instead of
   wrapping
+- bitwise operators (`&`, `|`, `^`, `~`, `<<`, `>>`) and compound forms
+  (`&=`, `|=`, `^=`, `<<=`, `>>=`) across all eight integer widths, with `i64`
+  shift amounts. `<<` drops high bits without panicking, and `>>` is arithmetic
+  on signed types and logical on unsigned types. Bitwise operators sit above
+  comparisons and require parentheses beside arithmetic, `??`, different
+  bitwise operators, another shift, or two comparisons (`E0195`). Out-of-range
+  known shifts are `E0196`, and dynamic shifts check at run time. All eight
+  widths have `count_ones`, `leading_zeros`, `trailing_zeros`, `rotate_left`,
+  `rotate_right`, `wrapping_add`, `wrapping_sub` and `wrapping_mul`; signed
+  types also have `shift_right_zero`
+  ([ADR 0059](adr/0059-bitwise-operators-precedence-and-shifts.md))
 - optionals such as `i64?` and `Node?`, with `None`, `?.`, `??`, `if let` and
   `while let`; `T?` is short for the prelude enum `Option<T>`, with the bare
   names `Some` and `None`; an optional can hold an optional, such as `i64??`,
@@ -203,13 +213,15 @@ before milestone 9.
   interpolation show an `f64` as the shortest text that reads back the same
   (`1.0`, `1e16`, `inf`, `nan`)
 - format specs in interpolation, `{x:>8.2}`: an alignment (`<`, `>`, `^`), a
-  width in code points, and a precision of decimals on an `f64`; a spec is
+  width in code points, and a precision of decimals on an `f32` or `f64`; a spec is
   `[align][width][.precision]`, and the interpolation still allocates once
 - all eight integer widths (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`,
-  `u64`). Their arithmetic panics on overflow like `i64`'s. They have
-  `min`/`max` constants, `min`/`max`/`clamp` methods and signed `abs`. They
-  also have direct conversions, wrapping conversions (`T(wrapping: x)`), and
-  typed literal arguments (`u32(5)`). `f32` follows in Part 3
+  `u64`) and both float types (`f32`, `f64`). Integer arithmetic panics on
+  overflow like `i64`'s. Integers have `min`/`max` constants,
+  `min`/`max`/`clamp` methods and signed `abs`. `f32` and `f64` have all 25
+  methods and 8 constants, IEEE 754 arithmetic, and `[f32].sum()`/`[f64].sum()`.
+  Number types have direct conversions, wrapping conversions (`T(wrapping: x)`),
+  and typed literal arguments (`u32(5)`, `f32(0.1)`)
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - arrays such as `[i64]` and `[[bool]]`, built with `[1, 2, 3]` or `[0; n]`,
   read and written by index, compared with `==`, and walked with `for x in xs`
@@ -260,8 +272,17 @@ before milestone 9.
 - attributes, `@name` or `@name(label: value)` on a line above a declaration,
   with a `;` allowed to separate them on one line
   ([ADR 0055](adr/0055-attributes.md)). Only the compiler defines attributes.
-  The first three are `@inline`, `@noinline` and `@deprecated(reason: "...")`
-  (warning `W0017` at each written use). Errors are `E0176` to `E0182`
+  The four attributes are `@inline`, `@noinline`, `@deprecated(reason: "...")`
+  (warning `W0017` at each written use), and `@test` (with optional `timeout`,
+  `panic` and `skip`). Errors are `E0176` to `E0182` and `E0192` to `E0194`
+- testing and verification ([ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md)):
+  `assert(condition)` and `assert(condition, message)` print both values on
+  failing 2-operand comparisons and stay active at every optimization level.
+  `sisu test` compiles one test binary and runs each `@test` function in its
+  own child process. `sisu verify` enforces six gates (`check`,
+  `tests_present`, `no_skipped`, `tests` with `--rc-checks` and ASan on Linux,
+  `assertions`, and diff-scoped `coverage`). Both commands write JSON Lines to
+  stdout under `--format json`
 - error messages in the style of `rustc`, pointing at the code, each with a
   stable code that `sisu explain` describes, a JSON form, and fixes where
   the checker can offer one
@@ -373,10 +394,10 @@ These came out of the milestone 2 design and are now part of its spec:
 - Floats follow IEEE 754: `f64` arithmetic, methods and comparisons never
   panic, `nan` is not equal to itself, and `-0.0` equals `0.0`
   ([ADR 0017](adr/0017-floats-follow-ieee-754.md)).
-- A conversion that can fail returns an optional, and none panics: `i64(x)`
-  on an `f64` is `None` unless `x` is a whole number in range (`i64(2.7)` is
-  `None`), `u8(n)` and `char(n)` are `u8?` and `char?`, and `f64(n)` rounds to
-  the nearest `f64`
+- A conversion that can fail returns an optional, and none panics. `i64(x)`
+  on an `f32` or `f64` is `None` unless `x` is a whole number in range
+  (`i64(2.7)` is `None`). `u8(n)` and `char(n)` are `u8?` and `char?`, and
+  `f64(n)` rounds to the nearest `f64`
   ([ADR 0018](adr/0018-a-conversion-that-can-fail-returns-an-optional.md)).
 - Methods and constants live on `f64` (`x.sqrt()`, `f64.pi`), not in a `math`
   module. `f64` prints as the shortest text that reads back the same, with
@@ -519,14 +540,17 @@ how to avoid it. Each milestone keeps the table current.
 | `+ - *`, unary `-` on any integer type | the result overflows | check the range first; checked arithmetic is a gap |
 | `/` and `%` on any integer type | the divisor is zero, or a signed minimum divided by `-1` | check the divisor first |
 | `x.abs()` on a signed integer type | `x` is the type's minimum | check `x != T.min` first |
+| `x << n`, `x >> n`, `x <<= n`, `x >>= n`, `x.shift_right_zero(n)` | `n` is negative, or at or above the bit width | mask (`n & 63` for 64-bit) or test `0 <= n < width` first |
 | `xs[i]`, `xs[i] = v` | `i` is outside the array | check `0 <= i < xs.len()`, or call `xs.get(i)`, which gives `None` |
 | `[v; n]` | `n` is negative, or the array would be too large to allocate (`[0; 9223372036854775807]`) | check `n` first, and keep it to a size the program can use |
 | `xs.sum()` on an integer array | the sum overflows | gap |
 | `panic(msg)`, `todo` | always | they are the deliberate panics |
+| `assert(cond)`, `assert(cond, msg)` | `cond` is `false` | check the condition first |
 | `print`, `eprint`, `read_line` | the write or read fails | none for these; file functions return results (milestone 12) |
 | Conversions | never | they return an optional |
-| `f64` arithmetic, methods, comparisons | never | IEEE 754 ([ADR 0017](adr/0017-floats-follow-ieee-754.md)) |
+| `f32` and `f64` arithmetic, methods, comparisons | never | IEEE 754 ([ADR 0017](adr/0017-floats-follow-ieee-754.md)) |
 | `x.clamp`, `x.min`, `x.max` | never | |
+| `rotate_left`, `rotate_right`, `wrapping_add`, `wrapping_sub`, `wrapping_mul` | never | |
 
 Out-of-memory aborts and stack overflow are not panics.
 
@@ -656,7 +680,7 @@ so it does not wait for the later goals:
   source, its path (panic messages print it), the build flags, and the
   compiler's commit, not only its version number. Scripts that drive other
   programs (ADR 0027) run often and change rarely.
-  `sisu fmt`, `sisu test` and `sisu lsp` are still later. No manifest at
+  `sisu fmt` and `sisu lsp` are still later. No manifest at
   first: a single file, or a directory whose entry point is `main.sisu`,
   builds without one. A `sisu.toml` arrives only when a project needs
   dependencies.
@@ -975,11 +999,11 @@ once the decisions it needs are settled:
   Scheduled right after milestone 6: tests in the source file, ordinary
   functions marked `@test`, with a built-in `assert`
   ([ADR 0055](adr/0055-attributes.md)). A normal build drops `@test` functions;
-  `sisu test` builds a `main` that runs each one and reports which panicked.
-  A test is in the same module, so it sees private names. A panic ends the
-  whole process (`sisu_panic`), so the spec decides how the other tests still
-  run: one child process per test, or stopping at the first failure. Tests
-  sit next to the code, as in Rust and Zig, with no test module, and the
+  `sisu test` builds one test binary and runs each `@test` function in its own
+  child process. A `sisu verify` gate checks warnings, skips, assertions,
+  `--rc-checks`, ASan on Linux, and diff-scoped coverage
+  ([ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md)).
+  Tests sit next to the code, as in Rust and Zig, with no test module, and the
   compiler's own `tests/run` cases can use `assert`.
 - **Tooling**: everything under "Early tooling", and from "Later and stretch
   goals" parser error recovery, the lints whose features exist, linking with
@@ -1012,8 +1036,8 @@ Each is small once its milestone's main feature exists:
   and `f64` get no `Hash` (see "Open decisions").
 - Milestone 8: a prelude written in Sisu, compiled with every program before
   modules exist. Done in milestone 8, stage 7: `i64`'s `min`, `max` and
-  `clamp`, array `sum` on an `[i64]` and an `[f64]`, and array `contains` on
-  any element with `Eq` are Sisu code in the prelude, in `extend` blocks of
+  `clamp`, array `sum` on any number type, and array `contains` on any element
+  with `Eq` are Sisu code in the prelude. They live in `extend` blocks of
   built-in types that only the prelude may write. A prelude function takes its
   caller's location, so a panic in it names the user's call. The string
   methods (milestone 4) are still built into the checker and codegen. What
@@ -1586,10 +1610,10 @@ stretch goals" with no date. Each gap gets a milestone once a definition of
     FFI.
   - Before libraries ship: re-exports, project-level visibility, and enums
     that may gain variants without breaking users. Workspaces are open.
-- **Number types.** Done for all eight integer widths (`i8`, `i16`, `i32`,
-  `i64`, `u8`, `u16`, `u32`, `u64`) and `f64`
-  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md)). `f32`
-  follows in Part 3. A size type moves to the C FFI design.
+- **Number types.** Done for all ten number types (`i8`, `i16`, `i32`, `i64`,
+  `u8`, `u16`, `u32`, `u64`, `f32`, `f64`)
+  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md)). A size type
+  moves to the C FFI design.
 - **Distributing `sisu`.** One line installs the newest nightly build on x86-64
   and ARM64 Linux and ARM64 macOS ([The nightly
   build](development.md#the-nightly-build)). The tarball holds `sisu`, the two
@@ -1919,19 +1943,19 @@ accepted.
   - Structs: [ADR 0046](adr/0046-structs-replace-classes.md) superseded
     [ADR 0022](adr/0022-classes-compare-by-identity.md). A copyable struct has
     generated `==` when every field has `Eq`.
-  - Floats: [ADR 0017](adr/0017-floats-follow-ieee-754.md) settles them. `f64`
-    conforms to `Eq` and `Ord` with IEEE semantics, so NaN is not equal to
+  - Floats: [ADR 0017](adr/0017-floats-follow-ieee-754.md) settles them. `f32`
+    and `f64` conform to `Eq` and `Ord` with IEEE semantics, so NaN is not equal to
     itself and `-0.0 == 0.0`, and it gets no `Hash`.
   - `Hash`'s shape is decided for milestone 11:
     `interface Hash: Eq { fn hash(self, h: mut Hasher) }`.
   - Function values: whether they have `==` and `print`, and so what a
     struct that holds one gets.
 - **Integer widths and wrapping.** Closed by
-  [ADR 0056](adr/0056-number-types-convert-only-when-written.md). All eight
-  integer widths are implemented, with explicit direct conversions and
-  `T(wrapping: x)` wrapping conversions. `f32` follows in Part 3.
-  `wrapping_add`, `wrapping_sub` and `wrapping_mul` wait for the bitwise
-  operators spec.
+  [ADR 0056](adr/0056-number-types-convert-only-when-written.md) and
+  [ADR 0059](adr/0059-bitwise-operators-precedence-and-shifts.md). All eight
+  integer widths, `f32` and `f64` are implemented, with explicit direct
+  conversions, `T(wrapping: x)` wrapping conversions, bitwise operators, bit
+  methods and `wrapping_add`, `wrapping_sub` and `wrapping_mul`.
 - **Comprehensions.** Open again (the user's decision, 2026-10-27);
   milestone 3 had ruled them out. A form that fits the map literal is
   `[w: w.len() for w in words if w.len() > 3]`, sugar for an iterator chain

@@ -205,12 +205,18 @@ pub(crate) fn exported(
     inlining: &[tir::Inlining],
     pinned: &[bool],
     main: Option<usize>,
+    is_test: &[bool],
 ) -> Vec<bool> {
     let mut exported: Vec<bool> = (0..unit_of.len())
         .map(|function| pinned.get(function).copied().unwrap_or(false))
         .collect();
     if let Some(main) = main {
         exported[main] |= unit_of[main] != 0;
+    }
+    for (function, &test) in is_test.iter().enumerate() {
+        if test {
+            exported[function] |= unit_of[function] != 0;
+        }
     }
     // A function that a unit emits calls `callee`, which another unit owns. An `@inline` callee
     // gets an internal copy in every unit that calls it, so it stays internal unless pinned or
@@ -307,9 +313,12 @@ pub(crate) fn partition(
     let unit_of_group = assign(&totals, count);
     let owner: Vec<usize> = group.iter().map(|&root| unit_of_group[root]).collect();
     let inlining: Vec<tir::Inlining> = mir.functions.iter().map(|f| f.inlining).collect();
+    let is_test: Vec<bool> = mir.functions.iter().map(|f| f.is_test).collect();
     let copied = copies(sizes, &inlining, &callees, &owner, count, level);
-    let exported: Arc<[bool]> =
-        exported(&owner, &copied, &callees, &inlining, pinned, mir.main).into();
+    let exported: Arc<[bool]> = exported(
+        &owner, &copied, &callees, &inlining, pinned, mir.main, &is_test,
+    )
+    .into();
     copied
         .into_iter()
         .enumerate()
@@ -1177,6 +1186,7 @@ fn main() {
             &inlining,
             &[],
             None,
+            &[],
         );
         assert_eq!(exported, [false, true, false]);
     }
@@ -1192,6 +1202,7 @@ fn main() {
             &inlining,
             &[],
             None,
+            &[],
         );
         assert_eq!(exported, [false, false, false]);
     }
@@ -1209,6 +1220,7 @@ fn main() {
             &inlining,
             &[],
             None,
+            &[],
         );
         assert_eq!(exported, [true, false, true]);
     }
@@ -1226,11 +1238,32 @@ fn main() {
                 &inlining,
                 &[],
                 Some(main),
+                &[],
             )
         };
         // The C `main` is in unit 0.
         assert_eq!(at(0), [false, false]);
         assert_eq!(at(1), [false, true]);
+    }
+
+    #[test]
+    fn exported_should_mark_test_functions_outside_unit_zero() {
+        let callees = [vec![], vec![], vec![]];
+        let inlining = [
+            tir::Inlining::Default,
+            tir::Inlining::Always,
+            tir::Inlining::Default,
+        ];
+        let exported = exported(
+            &[0, 1, 1],
+            &[vec![], vec![]],
+            &callees,
+            &inlining,
+            &[],
+            None,
+            &[true, true, false],
+        );
+        assert_eq!(exported, [false, true, false]);
     }
 
     #[test]
@@ -1244,6 +1277,7 @@ fn main() {
             &inlining,
             &[false, true],
             None,
+            &[],
         );
         assert_eq!(exported, [false, true]);
     }
@@ -1264,6 +1298,7 @@ fn main() {
             &inlining,
             &[false, false, true],
             None,
+            &[],
         );
         assert_eq!(exported, [false, false, true]);
     }
@@ -1545,6 +1580,7 @@ fn main() {
                     move_params: Vec::new(),
                     muts: Vec::new(),
                     ret: tir::Type::UNIT,
+                    is_test: false,
                     prelude: false,
                     quiet: false,
                     inlining: tir::Inlining::Always,

@@ -1,0 +1,15 @@
+// GIVEN a file where a failing `@test` is declared before `helper` and `main`
+// WHEN `sisu run` runs on it
+// THEN it exits 0 and prints `ok` on stdout
+@test
+fn t() {
+    assert(false)
+}
+
+fn helper() -> string {
+    "ok"
+}
+
+fn main() {
+    print(helper())
+}

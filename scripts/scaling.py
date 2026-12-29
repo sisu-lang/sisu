@@ -45,10 +45,10 @@ from compile_speed import Deadline, Fail
 STAGES = [
     ("lex", "sisuc::lexer::lex"),
     ("parse", "sisuc::parser::parse"),
-    ("check", "sisuc::check::check"),
-    ("mono", "sisuc::mono::instantiate"),
-    ("mir", "sisuc::mir::build_with"),
-    ("codegen", "sisuc::codegen::compile"),
+    ("check", "sisuc::check::check_with_mode"),
+    ("mono", "sisuc::mono::instantiate_with_mode"),
+    ("mir", "sisuc::mir::build_for_mode_with"),
+    ("codegen", "sisuc::codegen::compile_unit"),
     # The LLVM stages count the LLVM C functions that `codegen::optimize` and `codegen::object_code`
     # call: a release build can inline those two functions, and their own work is small.
     ("optimize", "LLVMRunPasses"),
@@ -76,6 +76,7 @@ O2_SHAPES = (
     "string words",
     "struct writes",
     "struct ==",
+    "asserts",
     "mut take pairs",
     "any mut self",
     "safe chain depth",
@@ -83,6 +84,8 @@ O2_SHAPES = (
     "safe chain mut self",
     "array pop",
     "field move",
+    "shift chain",
+    "shift bitset",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
 # is the error code that each of their programs above size 0 must give.
@@ -99,11 +102,13 @@ AS_AT_O0 = "as at -O0"
 KNOWN: list[tuple[str, str, int | str]] = [
     ("mut exits", "mir", 502),
     ("mut exits", "codegen", 502),
-    ("owned exits", "mir", 502),
-    ("owned exits", "codegen", 502),
     ("mut exits", "object", 502),
-    ("owned exits", "optimize", 502),
-    ("owned exits", "object", 502),
+    # `k` locals stay live across `k` panics or matches, so `sum_x |live_blocks(x)|` is O(k^2) in
+    # `mir::liveness::walk` (called by `drops::place` and `ownership::place`). Skipping
+    # scope-dominated always-aborting blocks keeps `codegen`, `optimize`, and `object` linear
+    # (r3 <= 2.04).
+    ("live locals panics", "mir", "docs/register.md"),
+    ("live locals matches", "mir", "docs/register.md"),
     # The next two rows are LLVM's cost, not Sisu's. Clang at -O0 grows the same way on a C
     # function with n parameters: the list scheduler of the SelectionDAG. #612 is closed.
     ("mut call width", "object", 612),
@@ -146,6 +151,9 @@ KNOWN: list[tuple[str, str, int | str]] = [
     # LLVM `-O0` `PromoteMemToReg` / `IDFCalculatorBase` scales superlinearly on 120 nested loops
     # mutating loop locals, matching the LLVM `-O0` category of #612.
     ("nested loop moves", "optimize", 612),
+    # LLVM 23's `Machine InstCombiner` and `Two-Address instruction pass` grow superlinearly.
+    # Plain C `x = x | f(n ^ i)` and `x = x + f(n ^ i)` do the same at -O2.
+    ("shift bitset -O2", "object", 612),
 ]
 ANNOTATE = ["callgrind_annotate", "--inclusive=yes", "--threshold=100", "--show=Ir", "--auto=no"]
 DIAGNOSTIC = re.compile(r"^(error|warning)\[([EW]\d{4})\]")
@@ -828,6 +836,36 @@ def field_move(k: int) -> str:
     )
 
 
+def shift_chain(k: int) -> str:
+    """Return a program with a chain of `k + 1` dynamic left shifts `x = x << n_i`."""
+    # Distinct `args.len() ^ tag(i + 1)` amounts avoid folding, mask elision, and LLVM CSE.
+    # Size 0 keeps one step so `x` and `n` stay used without warnings.
+    steps = "".join(f"    x = x << (n ^ {tag(i + 1)})\n" for i in range(k + 1))
+    return (
+        "fn main(args: [string]) {\n"
+        "    let n: i64 = args.len()\n"
+        "    let mut x: i64 = 1\n"
+        f"{steps}"
+        '    print("{x}")\n'
+        "}\n"
+    )
+
+
+def shift_bitset(k: int) -> str:
+    """Return a program with `k + 1` dynamic shifted bits `x = x | (1 << n_i)`."""
+    # Distinct `args.len() ^ tag(i + 1)` amounts avoid folding, mask elision, and LLVM CSE.
+    # Size 0 keeps one step so `x` and `n` stay used without warnings.
+    steps = "".join(f"    x = x | (1 << (n ^ {tag(i + 1)}))\n" for i in range(k + 1))
+    return (
+        "fn main(args: [string]) {\n"
+        "    let n: i64 = args.len()\n"
+        "    let mut x: i64 = 0\n"
+        f"{steps}"
+        '    print("{x}")\n'
+        "}\n"
+    )
+
+
 def mut_exits(k: int) -> str:
     """Return a program with a function that has `k` `mut` parameters and `k` early returns."""
     # `many` has k `mut` parameters and k early returns, and each return stores every `mut`
@@ -849,8 +887,8 @@ def mut_exits(k: int) -> str:
 
 def owned_exits(k: int) -> str:
     """Return a program with a function that has `k` owned locals and an early return after each."""
-    # `owned` has k owned locals and an early return after each, and each return releases every
-    # local in scope, so `mir` and `codegen` grow with k squared (#502).
+    # `owned` has k copyable owned locals and an early return after each. This guards the #502 fix:
+    # `mir::drops` releases each local at its last use, so every stage stays linear.
     body = "".join(
         f"    let x{tag(i)} = [0]\n    if x{tag(i)}.len() == stop {{\n"
         f"        return x{tag(i)}.len()\n    }}\n"
@@ -859,6 +897,52 @@ def owned_exits(k: int) -> str:
     return (
         f"fn owned(stop: i64) -> i64 {{\n{body}    return stop\n}}\n\n"
         "fn main() {\n    print(owned(1))\n}\n"
+    )
+
+
+def live_locals_panics(k: int) -> str:
+    """Return a program with `k` inner-scoped live locals across `k` joined panics."""
+    # Each local sits after an early `return`, so its scope is not `bb0`.
+    # Each panic message has a `??` join. Without dominator-span skipping, each panic path gets
+    # `k` releases, so `codegen`, `optimize` and `object` grow with k squared.
+    locals_ = "".join(f"    let live{tag(i)} = [stop]\n" for i in range(k))
+    panics = "".join(
+        f'    if stop == {1000 + i} {{\n        panic("stop {{name ?? "none"}}")\n    }}\n'
+        for i in range(k)
+    )
+    uses = "".join(f"    total += live{tag(i)}.len()\n" for i in range(k))
+    return (
+        "fn main(args: [string]) {\n"
+        "    let stop = args.len()\n"
+        "    let name = args.get(0)\n"
+        "    let mut total = 0\n"
+        '    total += (name ?? "").len()\n'
+        "    if stop == 77 {\n"
+        "        return\n"
+        "    }\n" + locals_ + panics + uses + '    print("{total}")\n}\n'
+    )
+
+
+def live_locals_matches(k: int) -> str:
+    """Return a program with `k` live locals across `k` exhaustive matches."""
+    # Each local stays live past all `k` matches. Each match ends in an `Unreachable` fail block.
+    locals_ = "".join(f"    let live{tag(i)} = [0]\n" for i in range(k))
+    one_match = (
+        "    match t {\n        Tag.A(v) => total += v\n        Tag.B(v) => total += v\n    }\n"
+    )
+    matches = one_match * k
+    uses = "".join(f"    total += live{tag(i)}.len()\n" for i in range(k))
+    return (
+        "enum Tag {\n    A(i64)\n    B(i64)\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let stop = args.len()\n"
+        "    let t = if stop == 0 { Tag.A(1) } else { Tag.B(2) }\n"
+        "    let mut total = stop\n"
+        + one_match
+        + locals_
+        + matches
+        + uses
+        + '    print("{total}")\n}\n'
     )
 
 
@@ -1110,6 +1194,25 @@ def inline_chain(k: int) -> str:
     return "\n".join(parts)
 
 
+def asserts(k: int) -> str:
+    """Return a program whose `main` runs `k` comparison `assert` statements side by side."""
+    # Exercises comparison `assert` branches and cold failure formatting at -O2.
+    # `@noinline` `val` gives each check a distinct SSA value so LLVM's InstCombine
+    # `isKnownNonEqual` does not scan all earlier conditions on one shared value.
+    lines = "".join(f"    assert(val(n) != 1{tag(i)})\n" for i in range(k))
+    return (
+        "@noinline\n"
+        "fn val(x: i64) -> i64 {\n"
+        "    x\n"
+        "}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let n = val(args.len())\n"
+        f"{lines}"
+        '    print("{n}")\n'
+        "}\n"
+    )
+
+
 # The name of a shape, its `n` and the program at a size. The sizes are 0, n, 2n, 4n and 8n.
 SHAPES = {
     "functions": (250, functions),
@@ -1149,6 +1252,8 @@ SHAPES = {
     "mut self chain": (10, mut_self_chain),
     "mut exits": (25, mut_exits),
     "owned exits": (25, owned_exits),
+    "live locals panics": (25, live_locals_panics),
+    "live locals matches": (25, live_locals_matches),
     "alias chain": (12, alias_chain),
     "optional depth": (24, optional_depth),
     "prints": (250, prints),
@@ -1188,6 +1293,9 @@ SHAPES = {
     # n = 300: each level adds 9 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
     # from depth 282. Every non-zero size marks `sisu.main` `optnone` on the second size check.
     "inline chain": (300, inline_chain),
+    "shift chain": (100, shift_chain),
+    "shift bitset": (100, shift_bitset),
+    "asserts": (250, asserts),
 }
 
 

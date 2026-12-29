@@ -1,0 +1,10 @@
+error[E0178]: `skip` holds a control character
+ --> E0178-control-char-skip.sisu:4:13
+  |
+4 | @test(skip: "a\t")
+  |             ^^^^^ control character
+  |
+  = help: write only printable text
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

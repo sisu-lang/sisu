@@ -1,0 +1,8 @@
+// GIVEN a constant `f32` multiplication that exceeds `f32.max`
+// WHEN folded at compile time and printed
+// THEN IEEE 754 folding yields `inf`
+const INF: f32 = 3e38 * 10.0
+
+fn main() {
+    print(INF)
+}

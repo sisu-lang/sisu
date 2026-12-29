@@ -13,6 +13,7 @@ mod any;
 mod any_edges;
 mod arrays;
 mod attributes;
+mod bitwise;
 mod chars;
 mod conformances;
 mod constants;

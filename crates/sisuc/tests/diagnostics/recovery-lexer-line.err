@@ -1,13 +1,8 @@
-error[E0010]: unexpected character `&`
+error[E0010]: unexpected character `$`
  --> recovery-lexer-line.sisu:2:15
   |
-2 |     let a = 1 &
+2 |     let a = 1 $
   |               ^
-  |
-help: if you meant logical and, use `&&`
-  |
-2 |     let a = 1 &&
-  |                +
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0010

@@ -1,0 +1,8 @@
+// GIVEN an i16 and dynamic shift amount 16
+// WHEN shifting left by 16
+// THEN it panics with exit code 101 naming amount 16 and type i16
+fn main() {
+    let x: i16 = 1
+    let n = 16
+    print(x << n)
+}

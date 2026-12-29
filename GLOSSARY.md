@@ -93,7 +93,7 @@ A function that calls itself on every path, so it can never return; the
 compiler warns about it.
 
 **Live code**:
-Code that `main`, or a function, method or constant whose name starts with `_`,
+Code that `main`, a **Test function**, or a function, method or constant whose name starts with `_`,
 can reach through calls and constant names. Only a use in live code counts as a
 use for the unused-name warnings.
 
@@ -136,6 +136,14 @@ An integer type or a float type.
 The number of bits of a number type (8 for `i8`, 32 for `f32`, 64 for `u64`).
 _Avoid_: width alone
 
+**Bitwise operator**:
+`&`, `|`, `^`, `~`, `<<` or `>>`, working on the bits of an **Integer type**.
+`~` is the unary one.
+
+**Shift amount**:
+The right operand of `<<` or `>>`, or the argument of `shift_right_zero`. It is
+always an `i64`.
+
 **Exact conversion**:
 A conversion between number types whose target holds every source value with no
 rounding or loss. That covers wider same-sign integers, unsigned to wider
@@ -161,10 +169,10 @@ in the prelude file, `crates/sisuc/src/prelude.sisu`, which the compiler checks
 and builds into every program.
 The file declares `Option` and `Result`. It also extends built-in types.
 All eight integer types have `min`, `max` and `clamp`. Signed integers also
-have `abs`. Arrays of any integer type or of `f64` have `sum`, and `[T]` has
+have `abs`. Arrays of any number type have `sum`, and `[T]` has
 `contains` when `T: Eq`. A user's file may not extend a built-in type (E0155).
 A panic in a function of the prelude names the call in the user's file.
-The names `print`, `eprint`, `panic`, `read_line` and `dbg` stay built in: the
+The names `print`, `eprint`, `panic`, `read_line`, `dbg` and `assert` stay built in: the
 checker and codegen write them. The **Language interface**s are in `lang.sisu`,
 which the compiler checks before the prelude.
 
@@ -672,6 +680,24 @@ A line that binds a module, or `pub` items of a module, in a file:
 The mark that makes an item, a field or a method visible to other modules.
 Without it, a name is private to its module.
 _Avoid_: export, public
+
+## Testing
+
+**Test function**:
+A top-level function marked `@test` that takes no parameters and returns `unit`.
+`sisu test` and `sisu verify` run each one in isolation, and normal builds omit it.
+_Avoid_: test case, unit test (when naming the declaration)
+
+**Verification gate**:
+One check that `sisu verify` must pass before the target is accepted, such as
+clean compilation, assertions, RC checks or coverage.
+_Avoid_: check (alone), verify step
+
+**Coverage point**:
+One tracked execution point in non-test code — a function entry, `if` branch,
+`match` **Arm**, loop outcome or short-circuit path — that `sisu verify` records
+when tests run.
+_Avoid_: branch (for non-`if` sites), coverage region
 
 ## Compiler
 

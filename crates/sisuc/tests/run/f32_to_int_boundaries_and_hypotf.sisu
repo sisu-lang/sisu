@@ -1,0 +1,38 @@
+// GIVEN `f32` boundary values for integer conversions and `hypot`
+// WHEN converted to `i32`, `u32`, `i64`, and `u64` and passed to `hypot`
+// THEN boundaries convert or return `None`, and `hypot` avoids intermediate overflow
+fn main() {
+    let lo_i32: f32 = -2147483648.0
+    print(i32(lo_i32) ?? 99)
+    let hi_i32: f32 = 2147483520.0
+    print(i32(hi_i32) ?? 99)
+    let over_i32: f32 = 2147483648.0
+    print(i32(over_i32) ?? 99)
+    let under_i32: f32 = -2147483904.0
+    print(i32(under_i32) ?? 99)
+    let neg_zero: f32 = -0.0
+    print(i32(neg_zero) ?? 99)
+    print(u32(neg_zero) ?? 99)
+    let frac: f32 = 1.5
+    print(i32(frac) ?? 99)
+    let hi_u32: f32 = 4294967040.0
+    print(u32(hi_u32) ?? 99)
+    let over_u32: f32 = 4294967296.0
+    print(u32(over_u32) ?? 99)
+    let lo_i64: f32 = -9223372036854775808.0
+    print(i64(lo_i64) ?? 99)
+    let hi_i64: f32 = 9223371487098961920.0
+    print(i64(hi_i64) ?? 99)
+    let over_i64: f32 = 9223372036854775808.0
+    print(i64(over_i64) ?? 99)
+    let hi_u64: f32 = 18446742974197923840.0
+    print(u64(hi_u64) ?? 99)
+    let over_u64: f32 = 18446744073709551616.0
+    print(u64(over_u64) ?? 99)
+    let h1: f32 = 3.0
+    let h2: f32 = 4.0
+    print(h1.hypot(h2))
+    let big1: f32 = 3e30
+    let big2: f32 = 4e30
+    print(big1.hypot(big2))
+}

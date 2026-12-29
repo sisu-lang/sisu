@@ -163,10 +163,18 @@ impl ConstantSite {
     /// The literal that replaces the conversion `to(arg)` at `call`: only when the call is the
     /// whole value, any declared type is `to`, and `arg` converts to a value that a literal shows
     /// with no escape. An `f64` converts when it is a whole number in `i64`'s range.
-    pub(super) fn literal(&self, call: Span, to: Type, arg: &tir::Expr) -> Option<TypedLiteral> {
+    pub(super) fn literal(
+        &self,
+        call: Span,
+        to: Type,
+        mut arg: tir::Expr,
+        table: &super::infer::Table,
+    ) -> Option<TypedLiteral> {
         if call != self.value || self.declared.is_some_and(|ty| ty != to) {
             return None;
         }
+        arg.each_type_mut(&mut |ty| *ty = table.resolve(*ty));
+        super::infer::float_literals(&mut arg, table);
         let mut has_infer = false;
         arg.visit_nodes(&mut |node| {
             if let tir::Node::Expr(expr) = node {
@@ -176,7 +184,7 @@ impl ConstantSite {
         if has_infer {
             return None;
         }
-        let n = match evaluate(arg, &mut FxHashMap::default()).ok()? {
+        let n = match evaluate(&arg, &mut FxHashMap::default()).ok()? {
             Constant::Float(x, _) => whole(x)?,
             value => value.int(),
         };
@@ -445,8 +453,7 @@ fn evaluate(
             Constant::of(*n, e.ty).expect("the checker should fit a literal in its type")
         }
         tir::ExprKind::Float(x) => match e.ty.float_type() {
-            Some(FloatType::F64) => Constant::Float(*x, FloatType::F64),
-            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
+            Some(float_ty) => Constant::Float(*x, float_ty),
             None => unreachable!("the checker should give a float literal a float type"),
         },
         tir::ExprKind::Bool(b) => Constant::Bool(*b),
@@ -462,9 +469,23 @@ fn evaluate(
             let operand = evaluate(operand, locals)?;
             match op {
                 UnaryOp::Not => Constant::Bool(!operand.bool()),
+                UnaryOp::BitNot => {
+                    let int_ty =
+                        e.ty.int_type()
+                            .or_else(|| e.ty.holds_infer().then_some(IntType::I64))
+                            .expect("the checker should give `~` an integer type");
+                    Constant::Int(bit_not_int(operand.int(), int_ty), int_ty)
+                }
                 UnaryOp::Neg => match e.ty.float_type() {
+                    Some(FloatType::F32) =>
+                    {
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            reason = "the operand is stored as a widened `f32`"
+                        )]
+                        Constant::Float(f64::from(-(operand.float() as f32)), FloatType::F32)
+                    }
                     Some(FloatType::F64) => Constant::Float(-operand.float(), FloatType::F64),
-                    Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
                     None => int(operand.int().checked_neg())?,
                 },
             }
@@ -473,13 +494,27 @@ fn evaluate(
             op: BinaryOp::And,
             lhs,
             rhs,
+            ..
         } => Constant::Bool(evaluate(lhs, locals)?.bool() && evaluate(rhs, locals)?.bool()),
         tir::ExprKind::Binary {
             op: BinaryOp::Or,
             lhs,
             rhs,
+            ..
         } => Constant::Bool(evaluate(lhs, locals)?.bool() || evaluate(rhs, locals)?.bool()),
-        tir::ExprKind::Binary { op, lhs, rhs } if e.ty.is_float() => match e.ty.float_type() {
+        tir::ExprKind::Binary { op, lhs, rhs, .. } if e.ty.is_float() => match e.ty.float_type() {
+            Some(FloatType::F32) => {
+                let l = evaluate(lhs, locals)?.float();
+                let r = evaluate(rhs, locals)?.float();
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "both operands are stored as widened `f32` values"
+                )]
+                Constant::Float(
+                    f64::from(float32_binary(*op, l as f32, r as f32)),
+                    FloatType::F32,
+                )
+            }
             Some(FloatType::F64) => {
                 let l = evaluate(lhs, locals)?.float();
                 Constant::Float(
@@ -487,17 +522,42 @@ fn evaluate(
                     FloatType::F64,
                 )
             }
-            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
             None => unreachable!("is_float should return a FloatType"),
         },
-        tir::ExprKind::Binary { op, lhs, rhs } => {
+        tir::ExprKind::Binary { op, lhs, rhs, .. } => {
             let (l, r) = (evaluate(lhs, locals)?.int(), evaluate(rhs, locals)?.int());
-            if matches!(op, BinaryOp::Div | BinaryOp::Rem) && r == 0 {
-                return Err(panic(Panic::DivisionByZero));
-            }
             let int_ty =
                 e.ty.int_type()
                     .or_else(|| e.ty.holds_infer().then_some(IntType::I64));
+            if matches!(
+                op,
+                BinaryOp::Shl
+                    | BinaryOp::ShlUnchecked
+                    | BinaryOp::Shr
+                    | BinaryOp::ShrUnchecked
+                    | BinaryOp::ShrZero
+                    | BinaryOp::ShrZeroUnchecked
+            ) {
+                let int_ty = int_ty.expect("a shift should have an integer type");
+                let width = i128::from(int_ty.bytes() * 8);
+                if r < 0 || r >= width {
+                    return Err(DiagnosticKind::ShiftOutOfRange {
+                        at: rhs.span,
+                        amount: r,
+                        ty: int_ty.name(),
+                        max: u8::try_from(width - 1).expect("bit width should fit in u8"),
+                    }
+                    .into());
+                }
+                return Ok(Constant::Int(
+                    fold_int_binary(*op, l, r, int_ty)
+                        .expect("an in-range shift should always fold"),
+                    int_ty,
+                ));
+            }
+            if matches!(op, BinaryOp::Div | BinaryOp::Rem) && r == 0 {
+                return Err(panic(Panic::DivisionByZero));
+            }
             if let Some(int_ty) = int_ty
                 && int_ty.is_signed()
                 && matches!(op, BinaryOp::Div | BinaryOp::Rem)
@@ -512,6 +572,10 @@ fn evaluate(
                 BinaryOp::Mul => l.checked_mul(r),
                 BinaryOp::Div => l.checked_div(r),
                 BinaryOp::Rem => l.checked_rem(r),
+                BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
+                    let int_ty = int_ty.expect("a bitwise operator should have an integer type");
+                    fold_int_binary(*op, l, r, int_ty)
+                }
                 BinaryOp::AddUnchecked => {
                     unreachable!(
                         "the checker should step only a for loop's counter, never a constant"
@@ -520,9 +584,17 @@ fn evaluate(
                 BinaryOp::And | BinaryOp::Or => {
                     unreachable!("`&&` and `||` should take the arms above")
                 }
+                BinaryOp::Shl
+                | BinaryOp::ShlUnchecked
+                | BinaryOp::Shr
+                | BinaryOp::ShrUnchecked
+                | BinaryOp::ShrZero
+                | BinaryOp::ShrZeroUnchecked => {
+                    unreachable!("shifts should take the arm above")
+                }
             })?
         }
-        tir::ExprKind::Compare { operands, ops } => {
+        tir::ExprKind::Compare { operands, ops, .. } => {
             let mut lhs = evaluate(&operands[0], locals)?;
             for (op, operand) in ops.iter().zip(&operands[1..]) {
                 let rhs = evaluate(operand, locals)?;
@@ -557,13 +629,40 @@ fn evaluate(
                     .expect("a wrapping conversion target should be an integer");
             Constant::Int(wrap_int(evaluate(operand, locals)?.int(), int_ty), int_ty)
         }
-        tir::ExprKind::Convert { operand, .. } if e.ty.is_float() => match e.ty.float_type() {
-            Some(FloatType::F64) => {
-                Constant::Float(rounded(evaluate(operand, locals)?.int()), FloatType::F64)
+        tir::ExprKind::Convert { operand, .. } if e.ty.is_float() => {
+            let value = evaluate(operand, locals)?;
+            match e.ty.float_type() {
+                Some(FloatType::F32) => {
+                    let x = match value {
+                        Constant::Int(n, _) => rounded_f32(n),
+                        Constant::Float(x, _) => {
+                            #[expect(
+                                clippy::cast_possible_truncation,
+                                reason = "`f32(x)` narrows to the nearest `f32`, as `fptrunc`"
+                            )]
+                            {
+                                x as f32
+                            }
+                        }
+                        Constant::Bool(_) | Constant::Char(_) | Constant::Str(_) => {
+                            unreachable!("the checker should convert only numbers to `f32`")
+                        }
+                    };
+                    Constant::Float(f64::from(x), FloatType::F32)
+                }
+                Some(FloatType::F64) => {
+                    let x = match value {
+                        Constant::Int(n, _) => rounded(n),
+                        Constant::Float(x, _) => x,
+                        Constant::Bool(_) | Constant::Char(_) | Constant::Str(_) => {
+                            unreachable!("the checker should convert only numbers to `f64`")
+                        }
+                    };
+                    Constant::Float(x, FloatType::F64)
+                }
+                None => unreachable!("is_float should return a FloatType"),
             }
-            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
-            None => unreachable!("is_float should return a FloatType"),
-        },
+        }
         tir::ExprKind::Convert { operand, .. } => {
             let int_ty =
                 e.ty.int_type()
@@ -572,6 +671,32 @@ fn evaluate(
         }
         _ => unreachable!("the gate should let only literals, operators and conversions through"),
     })
+}
+
+/// `l op r` on `f32`s, as LLVM's `fadd`, `fsub`, `fmul`, `fdiv` and `frem` give it.
+fn float32_binary(op: BinaryOp, l: f32, r: f32) -> f32 {
+    match op {
+        BinaryOp::Add => l + r,
+        BinaryOp::Sub => l - r,
+        BinaryOp::Mul => l * r,
+        BinaryOp::Div => l / r,
+        // The remainder has the sign of `l`, as LLVM's `frem` and C's `fmodf`.
+        BinaryOp::Rem => l % r,
+        BinaryOp::AddUnchecked => unreachable!("the checker should step only `i64` counters"),
+        BinaryOp::And
+        | BinaryOp::Or
+        | BinaryOp::BitAnd
+        | BinaryOp::BitOr
+        | BinaryOp::BitXor
+        | BinaryOp::Shl
+        | BinaryOp::ShlUnchecked
+        | BinaryOp::Shr
+        | BinaryOp::ShrUnchecked
+        | BinaryOp::ShrZero
+        | BinaryOp::ShrZeroUnchecked => {
+            unreachable!("non-float binary operators should not reach `float32_binary`")
+        }
+    }
 }
 
 /// `l op r` on `f64`s, as LLVM's `fadd`, `fsub`, `fmul`, `fdiv` and `frem` give it.
@@ -584,14 +709,86 @@ fn float_binary(op: BinaryOp, l: f64, r: f64) -> f64 {
         // The remainder has the sign of `l`, as LLVM's `frem` and C's `fmod`.
         BinaryOp::Rem => l % r,
         BinaryOp::AddUnchecked => unreachable!("the checker should step only `i64` counters"),
-        BinaryOp::And | BinaryOp::Or => {
-            unreachable!("`&&` and `||` should take the `bool` arms of `evaluate`")
+        BinaryOp::And
+        | BinaryOp::Or
+        | BinaryOp::BitAnd
+        | BinaryOp::BitOr
+        | BinaryOp::BitXor
+        | BinaryOp::Shl
+        | BinaryOp::ShlUnchecked
+        | BinaryOp::Shr
+        | BinaryOp::ShrUnchecked
+        | BinaryOp::ShrZero
+        | BinaryOp::ShrZeroUnchecked => {
+            unreachable!("non-float binary operators should not reach `float_binary`")
         }
     }
 }
 
+/// Inverts the bits of `value` within `int_ty`'s width.
+pub(crate) fn bit_not_int(value: i128, int_ty: IntType) -> i128 {
+    wrap_int(!value, int_ty)
+}
+
+/// Folds a binary integer operation at `int_ty`'s exact width, returning `None` on overflow,
+/// division by zero, or an out-of-range shift amount.
+pub(crate) fn fold_int_binary(op: BinaryOp, l: i128, r: i128, int_ty: IntType) -> Option<i128> {
+    let bits = int_ty.bytes() * 8;
+    let width = i128::from(bits);
+    let contains = |v: i128| int_ty.contains(v).then_some(v);
+    match op {
+        BinaryOp::Add | BinaryOp::AddUnchecked => l.checked_add(r).and_then(contains),
+        BinaryOp::Sub => l.checked_sub(r).and_then(contains),
+        BinaryOp::Mul => l.checked_mul(r).and_then(contains),
+        BinaryOp::Div => {
+            if r == 0 || (int_ty.is_signed() && l == int_ty.min() && r == -1) {
+                return None;
+            }
+            l.checked_div(r).and_then(contains)
+        }
+        BinaryOp::Rem => {
+            if r == 0 || (int_ty.is_signed() && l == int_ty.min() && r == -1) {
+                return None;
+            }
+            l.checked_rem(r).and_then(contains)
+        }
+        BinaryOp::BitAnd => Some(wrap_int(l & r, int_ty)),
+        BinaryOp::BitOr => Some(wrap_int(l | r, int_ty)),
+        BinaryOp::BitXor => Some(wrap_int(l ^ r, int_ty)),
+        BinaryOp::Shl | BinaryOp::ShlUnchecked => {
+            if r < 0 || r >= width {
+                return None;
+            }
+            Some(wrap_int(l << r, int_ty))
+        }
+        BinaryOp::Shr | BinaryOp::ShrUnchecked => {
+            if r < 0 || r >= width {
+                return None;
+            }
+            Some(wrap_int(wrap_int(l, int_ty) >> r, int_ty))
+        }
+        BinaryOp::ShrZero | BinaryOp::ShrZeroUnchecked => {
+            if r < 0 || r >= width {
+                return None;
+            }
+            let mask = (1_u128 << bits) - 1;
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "logical shift right operates on masked two's-complement bits"
+            )]
+            let low = (l as u128) & mask;
+            #[expect(
+                clippy::cast_possible_wrap,
+                reason = "target width is at most 64 bits, fitting in i128"
+            )]
+            Some(wrap_int((low >> r) as i128, int_ty))
+        }
+        BinaryOp::And | BinaryOp::Or => None,
+    }
+}
+
 /// Keeps the low bits of `value` for `to`, sign-extending when `to` is signed.
-fn wrap_int(value: i128, to: IntType) -> i128 {
+pub(super) fn wrap_int(value: i128, to: IntType) -> i128 {
     let bits = to.bytes() * 8;
     let mask = (1_u128 << bits) - 1;
     #[expect(
@@ -619,6 +816,16 @@ fn wrap_int(value: i128, to: IntType) -> i128 {
             low as i128
         }
     }
+}
+
+/// `f32(n)`: the `f32` nearest `n`, as `sitofp` or `uitofp` gives it.
+fn rounded_f32(n: i128) -> f32 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "`f32(n)` rounds to the nearest `f32`, as the language defines it"
+    )]
+    let x = n as f32;
+    x
 }
 
 /// `f64(n)`: the `f64` nearest `n`, as `sitofp` gives it.
@@ -704,6 +911,7 @@ mod tests {
                     op,
                     lhs: Box::new(tir::Expr::new(tir::ExprKind::Int(lhs), ty, span)),
                     rhs: Box::new(tir::Expr::new(tir::ExprKind::Int(rhs), ty, span)),
+                    cover: None,
                 },
                 ty,
                 span,
@@ -755,5 +963,62 @@ mod tests {
             folded,
             Ok(Constant::Int(9_223_372_036_854_775_808, IntType::U64))
         ));
+    }
+
+    #[test]
+    fn fold_int_binary_and_shift_out_of_range_should_handle_edge_cases() {
+        use super::fold_int_binary;
+
+        // GIVEN an out-of-range shift expression for i64
+        let rhs_span = Span::new(5, 7);
+        let expr = tir::Expr::new(
+            tir::ExprKind::Binary {
+                op: BinaryOp::Shl,
+                lhs: Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(1),
+                    IntType::I64.ty(),
+                    Span::new(0, 1),
+                )),
+                rhs: Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(64),
+                    IntType::I64.ty(),
+                    rhs_span,
+                )),
+                cover: None,
+            },
+            IntType::I64.ty(),
+            Span::new(0, 7),
+        );
+
+        // WHEN evaluate runs on the shift
+        let Err(err) = evaluate(&expr, &mut FxHashMap::default()) else {
+            panic!("shift by 64 should fail");
+        };
+        // THEN it reports ShiftOutOfRange at the amount span
+        assert_eq!(err.code(), Code::ShiftOutOfRange);
+        assert_eq!(err.span(), rhs_span);
+
+        // WHEN fold_int_binary receives division, remainder, shift, or logical guards
+        // THEN each invalid case returns None and valid shifts fold
+        assert_eq!(fold_int_binary(BinaryOp::Div, 1, 0, IntType::I8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Div, -128, -1, IntType::I8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Rem, 1, 0, IntType::I8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Rem, -128, -1, IntType::I8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Shl, 1, -1, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Shl, 1, 8, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Shr, 1, -1, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::Shr, 1, 8, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::ShrZero, 1, -1, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::ShrZero, 1, 8, IntType::U8), None);
+        assert_eq!(fold_int_binary(BinaryOp::And, 1, 1, IntType::I64), None);
+        assert_eq!(fold_int_binary(BinaryOp::Or, 1, 1, IntType::I64), None);
+        assert_eq!(
+            fold_int_binary(BinaryOp::Shr, -16, 2, IntType::I8),
+            Some(-4)
+        );
+        assert_eq!(
+            fold_int_binary(BinaryOp::ShrZero, -1, 4, IntType::I8),
+            Some(15)
+        );
     }
 }

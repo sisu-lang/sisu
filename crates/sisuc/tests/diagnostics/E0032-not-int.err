@@ -1,0 +1,10 @@
+error[E0032]: expected `bool`, found `i64`
+ --> E0032-not-int.sisu:6:15
+  |
+6 |     let _m = !n
+  |               ^ `!` takes a `bool`
+  |
+  = help: use `~` to invert the bits of an integer: `~n`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

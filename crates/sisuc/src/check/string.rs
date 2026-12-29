@@ -84,7 +84,7 @@ fn patch_deferred_formats(expr: &mut tir::Expr, updates: &DeferredFormatUpdates)
                 pad.by_type = by_type;
             }
             fmt.pretty = pretty && makes_group(resolved);
-            if fmt.precision.is_some() && resolved != Type::F64 {
+            if fmt.precision.is_some() && !resolved.is_float() {
                 fmt.precision = None;
             }
         }
@@ -441,12 +441,14 @@ impl Checker<'_> {
         span: Span,
         operands: Vec<tir::Expr>,
         ops: &[CompareOp],
+        cover: &[tir::BranchCover],
     ) -> tir::Expr {
         if let [op] = ops {
             return self.spilled(span, Type::BOOL, operands, |operands| {
                 tir::ExprKind::Compare {
                     operands,
                     ops: vec![*op],
+                    cover: Vec::new(),
                 }
             });
         }
@@ -468,6 +470,7 @@ impl Checker<'_> {
                 tir::ExprKind::Compare {
                     operands: vec![read(i), read(i + 1)],
                     ops: vec![ops[i]],
+                    cover: Vec::new(),
                 },
                 Type::BOOL,
                 span,
@@ -478,7 +481,8 @@ impl Checker<'_> {
         for i in (1..ops.len()).rev() {
             let bind = lets.pop().expect("each operand should have its `let`");
             let inner = block_expr(vec![bind], Some(rest), Type::BOOL, span);
-            rest = and(pair(i - 1), inner, span);
+            let link_cover = cover.get(i - 1).cloned().map(Box::new);
+            rest = and(pair(i - 1), inner, span, link_cover);
         }
         block_expr(lets, Some(rest), Type::BOOL, span)
     }
@@ -517,6 +521,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(Type::STRING, method.name.as_str()),
                 want: 0,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };
@@ -580,6 +585,7 @@ impl Checker<'_> {
             let reported = self.error(DiagnosticKind::ArgumentCount {
                 name: to.to_string(),
                 want: 1,
+                want_max: None,
                 found: args.len(),
                 at: span,
             });
@@ -703,10 +709,12 @@ impl Checker<'_> {
                 .into(),
             },
             _ if fails && self.body.state.in_constant.is_some() => {
-                let fix = self.body.state.in_constant.as_ref().and_then(|site| {
-                    let arg = checked.as_ref().ok()?;
-                    site.literal(span, to, arg)
-                });
+                let fix = self
+                    .body
+                    .state
+                    .in_constant
+                    .as_ref()
+                    .and_then(|site| site.literal(span, to, checked.ok()?, &self.table));
                 let reported = self.error(DiagnosticKind::ConversionInConstant {
                     to: self.type_name(to),
                     at: span,
@@ -860,7 +868,7 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
         | ExprKind::Index { .. }
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. } => true,
-        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Coalesce { lhs, rhs } => {
+        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Coalesce { lhs, rhs, .. } => {
             e.span != lhs.span.to(rhs.span)
         }
         // A `bool`, which no conversion holds: never reached, and grouping is always right.
@@ -891,12 +899,18 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
 }
 
 /// `lhs && rhs`, at `span`.
-fn and(lhs: tir::Expr, rhs: tir::Expr, span: Span) -> tir::Expr {
+fn and(
+    lhs: tir::Expr,
+    rhs: tir::Expr,
+    span: Span,
+    cover: Option<Box<tir::BranchCover>>,
+) -> tir::Expr {
     tir::Expr::new(
         tir::ExprKind::Binary {
             op: tir::BinaryOp::And,
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
+            cover,
         },
         Type::BOOL,
         span,

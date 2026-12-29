@@ -3339,3 +3339,27 @@ fn two_sf(mut s: string, mut f: File) { s = \"s\"; f.name = \"f\" }";
     ];
     check_rows("mixed_move_only_copyable_overlap", &rows);
 }
+
+#[test]
+fn use_after_move_in_assert_should_report_e0184() {
+    let base = "\
+struct Tok: NoCopy { id: i64 }
+fn take(move t: Tok) -> i64 { t.id }";
+    let rows = vec![
+        (
+            "compare assert with message after move",
+            format!(
+                "{base}\nfn main() {{ let t = Tok(id: 1); let _ = take(move t); assert(t.id == 1, \"{{t.id}}\") }}"
+            ),
+            vec![UseAfterMove, UseAfterMove],
+        ),
+        (
+            "bool assert after move",
+            format!(
+                "{base}\nfn main() {{ let t = Tok(id: 1); let _ = take(move t); assert(t.id > 0 && t.id < 2) }}"
+            ),
+            vec![UseAfterMove, UseAfterMove],
+        ),
+    ];
+    check_rows("use_after_move_in_assert", &rows);
+}

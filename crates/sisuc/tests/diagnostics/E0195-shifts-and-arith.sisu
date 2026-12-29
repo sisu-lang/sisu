@@ -1,0 +1,10 @@
+// GIVEN integer bindings a, b, c, and d
+// WHEN two shifts and `+` appear without parentheses
+// THEN it reports E0195 saying `>>` and the operators on each side need parentheses
+fn main() {
+    let a = 1
+    let b = 2
+    let c = 3
+    let d = 4
+    print(a << b >> c + d)
+}

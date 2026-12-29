@@ -1,0 +1,15 @@
+// GIVEN `f32` values including fractions, whole numbers, `2^31`, NaN, and infinity
+// WHEN fallible conversions convert them to `i32` or `u32`
+// THEN in-range whole values yield `Some` and others yield `None`
+fn main() {
+    let a: f32 = 2.5
+    print(i32(a) ?? 99)
+    let b: f32 = 42.0
+    print(i32(b) ?? 99)
+    let c: f32 = 2147483648.0
+    print(i32(c) ?? 99)
+    let d: f32 = f32.nan
+    print(i32(d) ?? 99)
+    let e: f32 = f32.infinity
+    print(u32(e) ?? 99)
+}

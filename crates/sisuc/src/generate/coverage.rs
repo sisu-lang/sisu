@@ -85,12 +85,63 @@ const EXCLUDED: &[(&str, &str)] = &[
         "only an item with a syntax error is broken",
     ),
     (
+        "ast::Broken.has_test = false",
+        "only an item with a syntax error is broken",
+    ),
+    (
+        "ast::Broken.has_test = true",
+        "only an item with a syntax error is broken",
+    ),
+    (
         "ast::Bound::Name",
         "a named range bound is an error (E0126)",
     ),
     ("ast::AttrValue::Word", "only a mistake has one"),
-    ("ast::AttrValue::Int", "no attribute takes one yet"),
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
+    (
+        "tir::CompileMode::Check",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Program",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Test",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CompileMode::Verify",
+        "a build mode, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::If",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LetElse",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LogicalAnd",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::LogicalOr",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::Coalesce",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::OptionalChain",
+        "coverage metadata, not a program construct",
+    ),
+    (
+        "tir::CoverOrigin::CompareChain",
+        "coverage metadata, not a program construct",
+    ),
     (
         "ast::Part.bad_spec = true",
         "only a format spec with an error sets it",
@@ -465,6 +516,11 @@ const REACH: &[&str] = &[
     "reach: a move-only value swaps through exchange",
     "reach: a move-only value crosses a dynamic call",
     "reach: a move-only value moves inside a branch and reassigns in a loop",
+    "reach: compound &=",
+    "reach: compound |=",
+    "reach: compound ^=",
+    "reach: compound <<=",
+    "reach: compound >>=",
 ];
 
 /// The keys that the forms of `Gen::gap_forms` mark. `Generated::plain` leaves the forms out, so
@@ -857,7 +913,33 @@ fn universe() -> FxHashSet<String> {
     let number =
         syn::parse_file(include_str!("../check/number.rs")).expect("number.rs should parse");
     for row in const_rows(&number, "METHODS") {
-        universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+        match row.get(1).map(String::as_str) {
+            Some("Float") => {
+                universe.insert(format!("tir::MathOp::{} on F32", row[0]));
+                universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+            }
+            Some("AnyInt") => {
+                for num in NumberType::ACTIVE {
+                    if let NumberType::Int(int) = num {
+                        universe.insert(format!(
+                            "tir::MathOp::{} on {}",
+                            row[0],
+                            kind_name(int.ty())
+                        ));
+                    }
+                }
+            }
+            other => panic!("unexpected receiver class in METHODS: {other:?}"),
+        }
+    }
+    for num in NumberType::ACTIVE {
+        if let NumberType::Int(int) = num
+            && int.is_signed()
+        {
+            let kind = kind_name(int.ty());
+            universe.insert(format!("tir::BinaryOp::ShrZero on {kind}"));
+            universe.insert(format!("tir::BinaryOp::ShrZeroUnchecked on {kind}"));
+        }
     }
     // The prelude's methods of a built-in type, as the typed tree names them.
     for item in &prelude_program(PRELUDE_SOURCE).program.items {
@@ -871,15 +953,22 @@ fn universe() -> FxHashSet<String> {
         }
     }
     for num in NumberType::ACTIVE {
-        if let NumberType::Int(int) = num {
-            let name = int.name();
-            universe.insert(format!("{name}.min"));
-            universe.insert(format!("{name}.max"));
-            universe.insert(format!("typed literal {name}"));
-            universe.insert(format!("wrapping conversion {name}"));
+        match num {
+            NumberType::Int(int) => {
+                let name = int.name();
+                universe.insert(format!("{name}.min"));
+                universe.insert(format!("{name}.max"));
+                universe.insert(format!("typed literal {name}"));
+                universe.insert(format!("wrapping conversion {name}"));
+            }
+            NumberType::Float(FloatType::F32) => {
+                universe.insert("typed literal f32".to_string());
+            }
+            NumberType::Float(FloatType::F64) => {}
         }
     }
     for row in const_rows(&number, "CONSTANTS") {
+        universe.insert(format!("f32.{}", row[0]));
         universe.insert(format!("f64.{}", row[0]));
     }
     let prelude =
@@ -1455,6 +1544,11 @@ impl Walk {
                 ast::BrokenKind::Alias => "ast::BrokenKind::Alias",
                 ast::BrokenKind::Interface => "ast::BrokenKind::Interface",
                 ast::BrokenKind::Extend => "ast::BrokenKind::Extend",
+            });
+            self.mark(if broken.has_test {
+                "ast::Broken.has_test = true"
+            } else {
+                "ast::Broken.has_test = false"
             });
         }
         for item in &program.items {
@@ -2054,7 +2148,7 @@ impl Walk {
         } else {
             cond
         };
-        let counted = if let ast::ExprKind::Compare { operands, ops } = &start.kind
+        let counted = if let ast::ExprKind::Compare { operands, ops, .. } = &start.kind
             && ops[..] == [ast::CompareOp::Gt]
             && int(&operands[1]) == Some(0)
         {
@@ -2532,6 +2626,10 @@ impl Walk {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per statement kind keeps the AST walk in one place"
+    )]
     fn ast_stmt(&mut self, stmt: &ast::Stmt) {
         match &stmt.kind {
             ast::StmtKind::Let {
@@ -2604,6 +2702,22 @@ impl Walk {
                 if matches!(target.kind, ast::ExprKind::Field { .. }) {
                     self.mark("reach: a compound assignment targets a field");
                 }
+                match op {
+                    ast::BinaryOp::BitAnd => self.mark("reach: compound &="),
+                    ast::BinaryOp::BitOr => self.mark("reach: compound |="),
+                    ast::BinaryOp::BitXor => self.mark("reach: compound ^="),
+                    ast::BinaryOp::Shl => self.mark("reach: compound <<="),
+                    ast::BinaryOp::Shr => self.mark("reach: compound >>="),
+                    ast::BinaryOp::Add
+                    | ast::BinaryOp::Sub
+                    | ast::BinaryOp::Mul
+                    | ast::BinaryOp::Div
+                    | ast::BinaryOp::Rem
+                    | ast::BinaryOp::And
+                    | ast::BinaryOp::Or
+                    | ast::BinaryOp::Eq
+                    | ast::BinaryOp::Ne => {}
+                }
                 self.binary_op(*op);
                 self.target(target);
                 self.ast_expr(value);
@@ -2629,6 +2743,11 @@ impl Walk {
             ast::BinaryOp::Mul => "ast::BinaryOp::Mul",
             ast::BinaryOp::Div => "ast::BinaryOp::Div",
             ast::BinaryOp::Rem => "ast::BinaryOp::Rem",
+            ast::BinaryOp::BitAnd => "ast::BinaryOp::BitAnd",
+            ast::BinaryOp::BitOr => "ast::BinaryOp::BitOr",
+            ast::BinaryOp::BitXor => "ast::BinaryOp::BitXor",
+            ast::BinaryOp::Shl => "ast::BinaryOp::Shl",
+            ast::BinaryOp::Shr => "ast::BinaryOp::Shr",
             ast::BinaryOp::And => "ast::BinaryOp::And",
             ast::BinaryOp::Or => "ast::BinaryOp::Or",
             ast::BinaryOp::Eq => "ast::BinaryOp::Eq",
@@ -2729,19 +2848,41 @@ impl Walk {
                     self.mark("reach: an object is built through an alias");
                 }
                 if let [arg] = args.as_slice()
-                    && let Some(int) =
-                        crate::number::active_by_name(callee).and_then(Type::int_type)
+                    && let Some(num) = crate::number::active_by_name(callee)
                 {
-                    if arg
-                        .label
-                        .as_ref()
-                        .is_some_and(|l| l.name.as_str() == "wrapping")
-                    {
-                        self.mark(&format!("wrapping conversion {}", int.name()));
-                    } else if arg.label.is_none()
-                        && matches!(&arg.value.kind, ast::ExprKind::Int { .. })
-                    {
-                        self.mark(&format!("typed literal {}", int.name()));
+                    match num.number_type() {
+                        Some(NumberType::Int(int)) => {
+                            if arg
+                                .label
+                                .as_ref()
+                                .is_some_and(|l| l.name.as_str() == "wrapping")
+                            {
+                                self.mark(&format!("wrapping conversion {}", int.name()));
+                            } else if arg.label.is_none()
+                                && matches!(&arg.value.kind, ast::ExprKind::Int { .. })
+                            {
+                                self.mark(&format!("typed literal {}", int.name()));
+                            }
+                        }
+                        Some(NumberType::Float(FloatType::F32)) => {
+                            let is_lit = matches!(
+                                &arg.value.kind,
+                                ast::ExprKind::Float(_) | ast::ExprKind::Int { .. }
+                            ) || matches!(
+                                &arg.value.kind,
+                                ast::ExprKind::Unary {
+                                    op: ast::UnaryOp::Neg,
+                                    operand,
+                                } if matches!(
+                                    &operand.kind,
+                                    ast::ExprKind::Float(_) | ast::ExprKind::Int { .. }
+                                )
+                            );
+                            if arg.label.is_none() && is_lit {
+                                self.mark("typed literal f32");
+                            }
+                        }
+                        Some(NumberType::Float(FloatType::F64)) | None => {}
                     }
                 }
                 self.mark(&format!("prelude {callee}"));
@@ -2779,14 +2920,20 @@ impl Walk {
                 if enum_name(base) == Some("Option") && name.name.as_str() == "None" {
                     self.mark("reach: `Option.None` or `Option<..>.None`");
                 }
-                if matches!(&base.kind, ast::ExprKind::Name(n) if n.as_str() == "f64") {
-                    self.mark(&format!("f64.{}", name.name.as_str()));
-                } else if let ast::ExprKind::Name(n) = &base.kind
-                    && let Some(int) =
-                        crate::number::active_by_name(n.as_str()).and_then(Type::int_type)
-                    && matches!(name.name.as_str(), "min" | "max")
-                {
-                    self.mark(&format!("{}.{}", int.name(), name.name.as_str()));
+                if let ast::ExprKind::Name(n) = &base.kind {
+                    match n.as_str() {
+                        "f32" | "f64" => {
+                            self.mark(&format!("{}.{}", n.as_str(), name.name.as_str()));
+                        }
+                        name_str => {
+                            if let Some(int) =
+                                crate::number::active_by_name(name_str).and_then(Type::int_type)
+                                && matches!(name.name.as_str(), "min" | "max")
+                            {
+                                self.mark(&format!("{}.{}", int.name(), name.name.as_str()));
+                            }
+                        }
+                    }
                 }
                 self.ast_expr(base);
             }
@@ -2847,6 +2994,7 @@ impl Walk {
                 self.mark(match op {
                     ast::UnaryOp::Neg => "ast::UnaryOp::Neg",
                     ast::UnaryOp::Not => "ast::UnaryOp::Not",
+                    ast::UnaryOp::BitNot => "ast::UnaryOp::BitNot",
                 });
                 self.ast_expr(operand);
             }
@@ -2886,7 +3034,7 @@ impl Walk {
                 self.ast_expr(lhs);
                 self.ast_expr(rhs);
             }
-            ast::ExprKind::Compare { operands, ops } => {
+            ast::ExprKind::Compare { operands, ops, .. } => {
                 self.mark("ast::ExprKind::Compare");
                 for op in ops {
                     self.mark(match op {
@@ -2900,7 +3048,7 @@ impl Walk {
                     self.ast_expr(operand);
                 }
             }
-            ast::ExprKind::Coalesce { lhs, rhs } => {
+            ast::ExprKind::Coalesce { lhs, rhs, .. } => {
                 self.mark("ast::ExprKind::Coalesce");
                 if self.is_open_let_name(lhs) {
                     self.mark(OPEN_JOIN_COALESCE);
@@ -3664,7 +3812,7 @@ impl Walk {
                     self.place(place);
                     self.tir_expr(value, Parent::Other);
                 }
-                tir::Stmt::Append { place, value } => {
+                tir::Stmt::Append { place, value, .. } => {
                     self.mark("tir::Stmt::Append");
                     // `+=` and `a.f = a.f + e` both give an `Append`.
                     if matches!(place, tir::Place::StructField { .. }) && value.ty == Type::STRING {
@@ -3702,6 +3850,7 @@ impl Walk {
                     scrutinee,
                     test,
                     else_block,
+                    ..
                 } => {
                     self.mark("tir::Stmt::LetElse");
                     match scrutinee.ty.kind() {
@@ -4075,6 +4224,50 @@ impl Walk {
                 self.mark("tir::ExprKind::Dbg");
                 self.tir_expr(operand, Parent::Other);
             }
+            tir::ExprKind::Assert { kind, message, .. } => {
+                self.mark("tir::ExprKind::Assert");
+                self.mark("prelude assert");
+                match kind {
+                    tir::AssertKind::Bool(cond) => {
+                        self.mark("tir::AssertKind::Bool");
+                        self.tir_expr(cond, Parent::Other);
+                    }
+                    tir::AssertKind::Compare {
+                        op,
+                        dispatch,
+                        lhs,
+                        rhs,
+                    } => {
+                        self.mark("tir::AssertKind::Compare");
+                        let op_key = match op {
+                            tir::AssertCompareOp::Eq => "tir::AssertCompareOp::Eq",
+                            tir::AssertCompareOp::Ne => "tir::AssertCompareOp::Ne",
+                            tir::AssertCompareOp::Lt => "tir::AssertCompareOp::Lt",
+                            tir::AssertCompareOp::Le => "tir::AssertCompareOp::Le",
+                            tir::AssertCompareOp::Gt => "tir::AssertCompareOp::Gt",
+                            tir::AssertCompareOp::Ge => "tir::AssertCompareOp::Ge",
+                        };
+                        self.mark(op_key);
+                        let disp_key = match dispatch {
+                            tir::AssertCompareDispatch::Generated => {
+                                "tir::AssertCompareDispatch::Generated"
+                            }
+                            tir::AssertCompareDispatch::NonePresence { .. } => {
+                                "tir::AssertCompareDispatch::NonePresence"
+                            }
+                            tir::AssertCompareDispatch::Method { .. } => {
+                                "tir::AssertCompareDispatch::Method"
+                            }
+                        };
+                        self.mark(disp_key);
+                        self.tir_expr(lhs, Parent::Other);
+                        self.tir_expr(rhs, Parent::Other);
+                    }
+                }
+                if let Some(message) = message {
+                    self.tir_expr(message, Parent::Other);
+                }
+            }
             tir::ExprKind::Panic(message) => {
                 self.mark("tir::ExprKind::Panic");
                 self.tir_expr(message, Parent::Other);
@@ -4128,6 +4321,7 @@ impl Walk {
                 self.mark(match op {
                     ast::UnaryOp::Neg => "ast::UnaryOp::Neg",
                     ast::UnaryOp::Not => "ast::UnaryOp::Not",
+                    ast::UnaryOp::BitNot => "ast::UnaryOp::BitNot",
                 });
                 self.tir_expr(operand, Parent::Other);
             }
@@ -4139,9 +4333,9 @@ impl Walk {
                 self.mark("tir::ExprKind::Pop");
                 self.place(place);
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.mark("tir::ExprKind::Binary");
-                self.mark(match op {
+                let op_name = match op {
                     tir::BinaryOp::Add => "tir::BinaryOp::Add",
                     tir::BinaryOp::AddUnchecked => "tir::BinaryOp::AddUnchecked",
                     tir::BinaryOp::Sub => "tir::BinaryOp::Sub",
@@ -4150,7 +4344,20 @@ impl Walk {
                     tir::BinaryOp::Rem => "tir::BinaryOp::Rem",
                     tir::BinaryOp::And => "tir::BinaryOp::And",
                     tir::BinaryOp::Or => "tir::BinaryOp::Or",
-                });
+                    tir::BinaryOp::BitAnd => "tir::BinaryOp::BitAnd",
+                    tir::BinaryOp::BitOr => "tir::BinaryOp::BitOr",
+                    tir::BinaryOp::BitXor => "tir::BinaryOp::BitXor",
+                    tir::BinaryOp::Shl => "tir::BinaryOp::Shl",
+                    tir::BinaryOp::ShlUnchecked => "tir::BinaryOp::ShlUnchecked",
+                    tir::BinaryOp::Shr => "tir::BinaryOp::Shr",
+                    tir::BinaryOp::ShrUnchecked => "tir::BinaryOp::ShrUnchecked",
+                    tir::BinaryOp::ShrZero => "tir::BinaryOp::ShrZero",
+                    tir::BinaryOp::ShrZeroUnchecked => "tir::BinaryOp::ShrZeroUnchecked",
+                };
+                self.mark(op_name);
+                if matches!(op, tir::BinaryOp::ShrZero | tir::BinaryOp::ShrZeroUnchecked) {
+                    self.receiver(op_name, lhs);
+                }
                 self.operands(e, lhs, rhs);
                 self.tir_expr(lhs, Parent::Other);
                 self.tir_expr(rhs, Parent::Other);
@@ -4241,6 +4448,7 @@ impl Walk {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => {
                 self.mark("tir::ExprKind::If");
                 self.tir_expr(cond, Parent::Other);
@@ -4690,7 +4898,7 @@ fn length_guards(cond: &ast::Expr, out: &mut Vec<(String, i128)>) {
             length_guards(lhs, out);
             length_guards(rhs, out);
         }
-        ast::ExprKind::Compare { operands, ops } => {
+        ast::ExprKind::Compare { operands, ops, .. } => {
             if let ([len, bound], [ast::CompareOp::Gt]) = (&operands[..], &ops[..])
                 && let (Some(target), Some(k)) = (length_guard_target(len), int(bound))
             {
@@ -4863,7 +5071,15 @@ fn kind(op: tir::MathOp) -> Parent {
         | tir::MathOp::Round
         | tir::MathOp::Min
         | tir::MathOp::Max
-        | tir::MathOp::Clamp => Parent::Other,
+        | tir::MathOp::Clamp
+        | tir::MathOp::CountOnes
+        | tir::MathOp::LeadingZeros
+        | tir::MathOp::TrailingZeros
+        | tir::MathOp::RotateLeft
+        | tir::MathOp::RotateRight
+        | tir::MathOp::WrappingAdd
+        | tir::MathOp::WrappingSub
+        | tir::MathOp::WrappingMul => Parent::Other,
     }
 }
 
@@ -6122,15 +6338,34 @@ fn printed_should_be_the_longest_text_of_a_scalar() {
     assert_eq!(Ty::Bool.printed(0, None, Nodes::default()), chars("false"));
     assert_eq!(Ty::Char.printed(0, None, Nodes::default()), 1);
     assert_eq!(Ty::String.printed(7, None, Nodes::default()), 7);
-    // `print` writes an `f64` as Rust's `{:?}`, and with a precision as `{:.p$}`
+    // `print` writes an `f32` or `f64` as Rust's `{:?}`, and with a precision as `{:.p$}`
     // (`crates/runtime/src/float.rs`).
     assert_eq!(
-        Ty::F64.printed(0, None, Nodes::default()),
+        Ty::Float(FloatType::F32).printed(0, None, Nodes::default()),
+        19
+    );
+    assert_eq!(
+        Ty::Float(FloatType::F32).printed(0, Some(0), Nodes::default()),
+        chars(&format!("{:.0}", f64::from(-f32::MAX))) + 1
+    );
+    for p in 1..=6 {
+        let longest = format!(
+            "{:.p$}",
+            f64::from(-f32::MAX),
+            p = usize::try_from(p).expect("a precision should fit a `usize`")
+        );
+        assert_eq!(
+            Ty::Float(FloatType::F32).printed(0, Some(p), Nodes::default()),
+            chars(&longest)
+        );
+    }
+    assert_eq!(
+        Ty::Float(FloatType::F64).printed(0, None, Nodes::default()),
         chars(&format!("{:?}", -2.225_073_858_507_201_4e-308))
     );
     // With no decimals, the point goes too: one char under the bound.
     assert_eq!(
-        Ty::F64.printed(0, Some(0), Nodes::default()),
+        Ty::Float(FloatType::F64).printed(0, Some(0), Nodes::default()),
         chars(&format!("{:.0}", -f64::MAX)) + 1
     );
     for p in 1..=6 {
@@ -6140,7 +6375,7 @@ fn printed_should_be_the_longest_text_of_a_scalar() {
             p = usize::try_from(p).expect("a precision should fit a `usize`")
         );
         assert_eq!(
-            Ty::F64.printed(0, Some(p), Nodes::default()),
+            Ty::Float(FloatType::F64).printed(0, Some(p), Nodes::default()),
             chars(&longest)
         );
     }
@@ -6289,7 +6524,13 @@ fn longest_values() -> Vec<Longest> {
             8,
             [110, 0],
         ),
-        entry("array of f64", array(Ty::F64), many(F64, 8), 8, [105, 105]),
+        entry(
+            "array of f64",
+            array(Ty::Float(FloatType::F64)),
+            many(F64, 8),
+            8,
+            [105, 105],
+        ),
         entry(
             "array of bool",
             array(Ty::Bool),
@@ -6480,11 +6721,20 @@ fn printed_should_bound_the_text_of_the_longest_values() {
 }
 
 #[test]
-fn a_part_whose_spec_does_not_fit_is_written_without_it() {
-    // One `f64` part, `0.0`, with 6 decimals: up to 317 chars, over a room of 30. The part is
-    // written without its spec and counts the 24 chars of the longest `f64`.
+fn a_part_whose_spec_does_not_fit_should_be_written_without_it() {
+    // An `f32` part, `f32(0.0)`, with 6 decimals: up to 47 chars, over a room of 30. The part is
+    // written without its spec and counts the 19 chars of the longest `f32`.
     let data = [0, 0, 2, 0, 0, 0, 1, 6];
     let mut g = Gen::new(&data);
+    let info = g.interpolate(30);
+    assert_eq!(
+        (g.w.out.program.as_str(), info.size),
+        ("\"{f32(0.0)}\"", 19)
+    );
+    // An `f64` part, `0.0`, with 6 decimals: up to 317 chars, over a room of 30. The part is
+    // written without its spec and counts the 24 chars of the longest `f64`.
+    let mut g = Gen::new(&data);
+    g.cu = Unstructured::new(&[0, 1]);
     let info = g.interpolate(30);
     assert_eq!((g.w.out.program.as_str(), info.size), ("\"{0.0}\"", 24));
 }
@@ -9277,7 +9527,7 @@ fn a_type_should_nest_at_most_twice() {
         match ty {
             Ty::Array(inner) | Ty::Optional(inner) => 1 + depth(inner),
             Ty::Int(_)
-            | Ty::F64
+            | Ty::Float(_)
             | Ty::Bool
             | Ty::Char
             | Ty::String
@@ -10406,6 +10656,7 @@ fn pure_prelude_names_should_derive_only_non_panicking_prelude_methods() {
         "u64.min",
         "u64.max",
         "u64.clamp",
+        "[f32].sum",
         "[f64].sum",
     ]
     .into_iter()
@@ -10550,7 +10801,7 @@ impl<'f> Lets<'f> {
         match stmt {
             tir::Stmt::Let { init, .. } | tir::Stmt::Expr(init) => self.expr(init),
             tir::Stmt::Assign { place, value, .. }
-            | tir::Stmt::Append { place, value }
+            | tir::Stmt::Append { place, value, .. }
             | tir::Stmt::Push { place, value, .. }
             | tir::Stmt::Compound { place, value, .. } => {
                 self.place(place);
@@ -10654,6 +10905,18 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Unary { operand: x, .. }
             | tir::ExprKind::Move { operand: x } => self.expr(x),
             tir::ExprKind::Pop { place, .. } => self.place(place),
+            tir::ExprKind::Assert { kind, message, .. } => {
+                match kind {
+                    tir::AssertKind::Bool(cond) => self.expr(cond),
+                    tir::AssertKind::Compare { lhs, rhs, .. } => {
+                        self.expr(lhs);
+                        self.expr(rhs);
+                    }
+                }
+                if let Some(message) = message {
+                    self.expr(message);
+                }
+            }
             tir::ExprKind::ArrayFill { value: a, len: b }
             | tir::ExprKind::Index { base: a, index: b }
             | tir::ExprKind::Concat { lhs: a, rhs: b }
@@ -10669,7 +10932,7 @@ impl<'f> Lets<'f> {
                     self.expr(bound);
                 }
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 self.expr(lhs);
                 if matches!(op, tir::BinaryOp::And | tir::BinaryOp::Or) {
                     self.conditionally(|walk| walk.expr(rhs));
@@ -10691,6 +10954,7 @@ impl<'f> Lets<'f> {
                 cond: scrutinee,
                 then_block,
                 else_block,
+                ..
             }
             | tir::ExprKind::IfSome {
                 scrutinee,
@@ -10763,6 +11027,10 @@ impl<'f> Lets<'f> {
 
     /// Whether `e` has no effect and cannot panic; and, unless `reads`, reads no field and no
     /// mutable local either.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per TIR expression kind keeps purity rules in one place"
+    )]
     fn pure(&self, e: &tir::Expr, reads: bool) -> bool {
         let int = matches!(e.ty.kind(), TypeKind::Int(_));
         let all = |parts: &[tir::Expr]| parts.iter().all(|part| self.pure(part, reads));
@@ -10782,6 +11050,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Dbg { .. }
             | tir::ExprKind::Panic(_)
+            | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
@@ -10793,12 +11062,24 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Move { .. }
             | tir::ExprKind::Pop { .. } => false,
             // An `i64` negation or arithmetic whose value is not known may overflow.
+            // Checked shifts may panic when the amount is out of range.
             tir::ExprKind::Unary { op, operand } => {
-                (!int || *op == tir::UnaryOp::Not || self.value(e).is_some())
+                (!int
+                    || matches!(op, tir::UnaryOp::Not | tir::UnaryOp::BitNot)
+                    || self.value(e).is_some())
                     && self.pure(operand, reads)
             }
-            tir::ExprKind::Binary { op, lhs, rhs } => {
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
                 (!int
+                    || matches!(
+                        op,
+                        tir::BinaryOp::BitAnd
+                            | tir::BinaryOp::BitOr
+                            | tir::BinaryOp::BitXor
+                            | tir::BinaryOp::ShlUnchecked
+                            | tir::BinaryOp::ShrUnchecked
+                            | tir::BinaryOp::ShrZeroUnchecked
+                    )
                     || (*op == tir::BinaryOp::Add && matches!(lhs.kind, tir::ExprKind::Int(0)))
                     || self.value(e).is_some())
                     && self.pure(lhs, reads)
@@ -10831,6 +11112,7 @@ impl<'f> Lets<'f> {
                 cond: scrutinee,
                 then_block,
                 else_block,
+                ..
             }
             | tir::ExprKind::IfSome {
                 scrutinee,
@@ -10883,7 +11165,14 @@ impl<'f> Lets<'f> {
         } = &e.kind
         {
             self.value(operand)?.checked_neg()
-        } else if let tir::ExprKind::Binary { op, lhs, rhs } = &e.kind {
+        } else if let tir::ExprKind::Unary {
+            op: tir::UnaryOp::BitNot,
+            operand,
+        } = &e.kind
+        {
+            let int = e.ty.int_type()?;
+            Some(check::bit_not_int(self.value(operand)?, int))
+        } else if let tir::ExprKind::Binary { op, lhs, rhs, .. } = &e.kind {
             let (l, r) = (self.value(lhs)?, self.value(rhs)?);
             if let Some(int) = e.ty.int_type()
                 && int.is_signed()
@@ -10899,6 +11188,17 @@ impl<'f> Lets<'f> {
                 tir::BinaryOp::Mul => l.checked_mul(r),
                 tir::BinaryOp::Div => l.checked_div(r),
                 tir::BinaryOp::Rem => l.checked_rem(r),
+                tir::BinaryOp::BitAnd
+                | tir::BinaryOp::BitOr
+                | tir::BinaryOp::BitXor
+                | tir::BinaryOp::Shl
+                | tir::BinaryOp::ShlUnchecked
+                | tir::BinaryOp::Shr
+                | tir::BinaryOp::ShrUnchecked
+                | tir::BinaryOp::ShrZero
+                | tir::BinaryOp::ShrZeroUnchecked => {
+                    check::fold_int_binary(*op, l, r, e.ty.int_type()?)
+                }
                 tir::BinaryOp::And | tir::BinaryOp::Or => None,
             }
         } else if let tir::ExprKind::Block(block) = &e.kind
@@ -10923,6 +11223,7 @@ fn lets_value_should_reject_each_overflowing_step() {
                 op,
                 lhs: Box::new(tir::Expr::new(tir::ExprKind::Int(lhs), Type::I64, span)),
                 rhs: Box::new(tir::Expr::new(tir::ExprKind::Int(rhs), Type::I64, span)),
+                cover: None,
             },
             Type::I64,
             span,
@@ -10940,6 +11241,56 @@ fn lets_value_should_reject_each_overflowing_step() {
         lets.value(&bin(tir::BinaryOp::Rem, i64_min + 1, -1)),
         Some(0)
     );
+}
+
+#[test]
+fn lets_value_should_fold_bitwise_not_and_and_inside_negation_and_arithmetic() {
+    // GIVEN an empty Lets tracker and i64 expression helpers
+    let lets = Lets::new(&[], &[]);
+    let span = crate::source::Span::new(0, 1);
+    let lit = |n| tir::Expr::new(tir::ExprKind::Int(n), Type::I64, span);
+    let unary = |op, operand| {
+        tir::Expr::new(
+            tir::ExprKind::Unary {
+                op,
+                operand: Box::new(operand),
+            },
+            Type::I64,
+            span,
+        )
+    };
+    let bin = |op, lhs, rhs| {
+        tir::Expr::new(
+            tir::ExprKind::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                cover: None,
+            },
+            Type::I64,
+            span,
+        )
+    };
+
+    // WHEN evaluating `~0` and `1 & 2` inside negation and addition
+    let bit_not_zero = unary(tir::UnaryOp::BitNot, lit(0));
+    let neg_bit_not_zero = unary(tir::UnaryOp::Neg, bit_not_zero.clone());
+    let bit_and = bin(tir::BinaryOp::BitAnd, lit(1), lit(2));
+    let add_bit_and = bin(tir::BinaryOp::Add, bit_and.clone(), lit(3));
+    let shift_left = bin(tir::BinaryOp::ShlUnchecked, lit(1), lit(4));
+    let shift_right = bin(tir::BinaryOp::ShrUnchecked, lit(-16), lit(2));
+    let shr_zero_expr = bin(tir::BinaryOp::ShrZeroUnchecked, lit(-16), lit(60));
+    let shl_out_of_range = bin(tir::BinaryOp::Shl, lit(1), lit(64));
+
+    // THEN each valid bitwise step folds and out-of-range shifts return None
+    assert_eq!(lets.value(&bit_not_zero), Some(-1));
+    assert_eq!(lets.value(&neg_bit_not_zero), Some(1));
+    assert_eq!(lets.value(&bit_and), Some(0));
+    assert_eq!(lets.value(&add_bit_and), Some(3));
+    assert_eq!(lets.value(&shift_left), Some(16));
+    assert_eq!(lets.value(&shift_right), Some(-4));
+    assert_eq!(lets.value(&shr_zero_expr), Some(15));
+    assert_eq!(lets.value(&shl_out_of_range), None);
 }
 
 #[test]
@@ -13182,7 +13533,14 @@ fn coverage_should_track_each_active_number_type_independently() {
                 );
                 format!("types::TypeKind::Int({name})")
             }
-            NumberType::Float(float) => format!("types::TypeKind::Float({})", float.name()),
+            NumberType::Float(FloatType::F32) => {
+                assert!(
+                    keys.contains("typed literal f32"),
+                    "missing coverage key `typed literal f32`"
+                );
+                "types::TypeKind::Float(f32)".to_string()
+            }
+            NumberType::Float(FloatType::F64) => "types::TypeKind::Float(f64)".to_string(),
         };
         assert!(keys.contains(&key), "missing coverage feature `{key}`");
     }

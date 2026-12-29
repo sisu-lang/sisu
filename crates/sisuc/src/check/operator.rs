@@ -60,32 +60,11 @@ impl Checker<'_> {
         // Any other open operand waits for its type: `-` gives that type, and the check of a `u8`
         // waits with it. An `Any` variable is an integer here, as no other open type has a `-`.
         let mut checked = checked;
-        // An open operand is a join of one member: a nested join's members take part.
-        if let Some(ty) = type_of(&checked)
-            .filter(|&ty| matches!(self.table.resolve(ty).kind(), TypeKind::Infer(_)))
-        {
-            // A conflict of the branches of an `if` or a `match` is theirs: it reports at their
-            // head, as with no `-`.
-            let (form, head) = self
-                .own_join(operand)
-                .unwrap_or_else(|| (JoinForm::Operator, self.source.head(span, "-".len())));
-            let values = std::slice::from_mut(&mut checked);
-            match self.join_operands(form, head, (&[operand], values), None, |_, _, _| None) {
-                Ok(joined) => {
-                    self.unify(ty, joined);
-                }
-                Err(reported) => return Err(Poisoned::untyped(reported)),
-            }
-        }
-        // A failed operand keeps its type for the checks below, as a valid one does.
-        match &mut checked {
-            Ok(value) => value.ty = self.resolved(value.ty),
-            Err(failed) => {
-                failed.ty = failed.ty.map(|ty| self.resolved(ty));
-            }
+        if let Err(reported) = self.join_member_operand(span, "-", operand, &mut checked) {
+            return Err(Poisoned::untyped(reported));
         }
         if let Some(ty) = type_of(&checked)
-            && (matches!(ty.kind(), TypeKind::Infer(_)) || self.is_open_local_assoc(ty))
+            && (self.table.is_open_var(ty) || self.is_open_local_assoc(ty))
         {
             let open_assoc = self.is_open_local_assoc(ty);
             let number = (!open_assoc)
@@ -115,6 +94,8 @@ impl Checker<'_> {
                     if !negation {
                         self.table.negation(ty, span);
                     }
+                    ty
+                } else if !open_assoc && self.table.default_open(ty) == Type::F64 {
                     ty
                 } else if self.table.holds_local(ty) {
                     self.table_state.deferred_ops.push(DeferredOp::Neg {
@@ -291,19 +272,31 @@ impl Checker<'_> {
         {
             return self.valued(values, *first);
         }
-        // Operands of one closed number type and open `Int`s, as `i + 1`, join as they unify. A
-        // literal that does not fit reports when its variable settles, as in the join.
+        // Operands of one closed number type, open `Int`s, and open `Float`s join as they unify.
+        // Never mix a Rule-J closed `Kind::Integer` with a float target or an open `Kind::Float`.
         let closed = |ty: &Option<Type>| ty.is_some_and(Type::is_number);
-        let int = |c: &Self, ty: &Option<Type>, target: Type| {
-            ty.is_some_and(|ty| {
-                matches!(ty.kind(), TypeKind::Infer(_))
-                    && c.table.default_open(ty) == Type::I64
-                    && (target != Type::F64 || !c.table.closed_int(ty))
-            })
+        let is_open_int = |c: &Self, ty: &Option<Type>| {
+            ty.is_some_and(|ty| c.table.is_open_var(ty) && c.table.default_open(ty) == Type::I64)
         };
-        if let Some(Some(target)) = (types.iter().find(|ty| closed(ty))).or_else(|| types.first())
-            && (types.iter())
-                .all(|ty| (*ty == Some(*target) && closed(ty)) || int(self, ty, *target))
+        let is_open_float =
+            |c: &Self, ty: &Option<Type>| ty.is_some_and(|ty| c.table.is_open_float(ty));
+        let has_float = types
+            .iter()
+            .any(|ty| ty.is_some_and(Type::is_float) || is_open_float(self, ty));
+        let has_closed_int = has_float
+            && types.iter().any(|ty| {
+                ty.is_some_and(|ty| {
+                    !ty.is_number() && !self.table.is_open_float(ty) && self.table.closed_int(ty)
+                })
+            });
+        if !(has_float && has_closed_int)
+            && let Some(Some(target)) =
+                (types.iter().find(|ty| closed(ty))).or_else(|| types.first())
+            && (types.iter()).all(|ty| {
+                (*ty == Some(*target) && closed(ty))
+                    || is_open_int(self, ty)
+                    || (is_open_float(self, ty) && !target.is_int())
+            })
         {
             let target_span = types
                 .iter()
@@ -316,7 +309,10 @@ impl Checker<'_> {
                     continue;
                 }
                 let unified = self.unify_use(ty, *target, target_span).is_ok();
-                debug_assert!(unified, "an `Int` should unify with a number or an `Int`");
+                debug_assert!(
+                    unified,
+                    "a numeric variable should unify with a compatible number or numeric variable"
+                );
             }
             return self.valued(values, self.table.resolve(*target));
         }
@@ -401,10 +397,27 @@ impl Checker<'_> {
         let op = |i: usize| ops[i.saturating_sub(1)].text();
         // The join reports at the first operator token.
         let gap = Span::new(operands[0].span.end(), operands[1].span.start());
-        let text = ops[0].text();
-        let head = (self.source.text(gap).find(text)).map_or(gap, |at| {
-            Span::new(gap.start() + at, gap.start() + at + text.len())
-        });
+        let head = self.source.token_in_gap(gap, ops[0].text());
+        let cover = if ops.len() >= 2 {
+            (0..ops.len() - 1)
+                .map(|k| {
+                    let op_gap = Span::new(operands[k].span.end(), operands[k + 1].span.start());
+                    let op_span = self.source.token_in_gap(op_gap, ops[k].text());
+                    tir::BranchCover {
+                        origin: tir::CoverOrigin::CompareChain,
+                        then_span: op_span,
+                        then_body: Some(op_span.to(operands[k + 1].span)),
+                        else_span: op_span,
+                        else_body: Some(operands[k].span.to(op_span)),
+                        header_span: Some(operands[k].span.to(operands[k + 1].span)),
+                        then_id: None,
+                        else_id: None,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let (checked, ty, mismatched) = self.integers(
             &operands,
             (span, head, Expectation::None),
@@ -414,9 +427,11 @@ impl Checker<'_> {
         let operands = checked.into_iter().collect::<Result<Vec<_>, _>>();
         match (operands, ty) {
             (Ok(operands), Some(Type::STRING)) if !mismatched => {
-                Ok(self.string_chain(span, operands, ops))
+                Ok(self.string_chain(span, operands, ops, &cover))
             }
-            (Ok(operands), Some(ty)) if !mismatched => self.ordered_chain(span, ty, operands, ops),
+            (Ok(operands), Some(ty)) if !mismatched => {
+                self.ordered_chain(span, ty, operands, ops, &cover)
+            }
             (operands, _) => typed(
                 span,
                 Type::BOOL,
@@ -425,6 +440,7 @@ impl Checker<'_> {
                     .map(|operands| tir::ExprKind::Compare {
                         operands,
                         ops: ops.to_vec(),
+                        cover: Vec::new(),
                     })
                     .map_err(|failed| failed.reported()),
             ),
@@ -441,6 +457,7 @@ impl Checker<'_> {
         ty: Type,
         operands: Vec<tir::Expr>,
         ops: &[CompareOp],
+        cover: &[tir::BranchCover],
     ) -> Checked {
         // `integers` gives a type with `Ord`, which it has here only through a broken block.
         let Operation::Run(dispatch) = self.operator_dispatch(ty, self.lang.ord, span) else {
@@ -450,7 +467,7 @@ impl Checker<'_> {
         let mut cx = lang::Cx {
             locals: &mut self.body.state.locals,
         };
-        let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span);
+        let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span, cover);
         if matches!(dispatch, Dispatch::Method { .. }) {
             let written = Lowered::Operator(self.lang.ord, ops[0].text());
             self.spellings.insert(span, written);
@@ -555,12 +572,24 @@ impl Checker<'_> {
         expected: Expectation,
         (compound, read): (bool, Option<Checked>),
     ) -> Checked {
+        if op.is_bitwise() {
+            return match op {
+                ast::BinaryOp::Shl | ast::BinaryOp::Shr => {
+                    self.shift_binary(span, (op, op_span), lhs, rhs, expected, (compound, read))
+                }
+                ast::BinaryOp::BitAnd | ast::BinaryOp::BitOr | ast::BinaryOp::BitXor => {
+                    self.bitwise_binary(span, (op, op_span), lhs, rhs, expected, (compound, read))
+                }
+                _ => unreachable!("`is_bitwise` covers `&`, `|`, `^`, `<<`, and `>>`"),
+            };
+        }
         let Some((tir_op, want)) = operator(op) else {
             return self.equal(span, (op == ast::BinaryOp::Ne, op_span), lhs, rhs);
         };
         if want == Type::BOOL {
+            let lhs_span = lhs.span;
             let lhs = self.operand(lhs, Expectation::Required(want, Origin::None));
-            return self.logical(span, tir_op, lhs, rhs);
+            return self.logical(span, op_span, lhs_span, tir_op, lhs, rhs);
         }
         let operator = if tir_op == tir::BinaryOp::Add {
             Operator::Plus { compound }
@@ -613,6 +642,7 @@ impl Checker<'_> {
                         op: tir_op,
                         lhs: Box::new(lhs),
                         rhs: Box::new(rhs),
+                        cover: None,
                     }
                 }));
             }
@@ -624,6 +654,7 @@ impl Checker<'_> {
                     op: tir_op,
                     lhs: Box::new(l),
                     rhs: Box::new(r),
+                    cover: None,
                 })
             })
             .map_err(|failed| failed.reported());
@@ -712,7 +743,7 @@ impl Checker<'_> {
             _ => None,
         });
         let mut checked =
-            self.check_integer_operands(operands, expr_span, required_pick, literals, read);
+            self.check_integer_operands(operands, expr_span, required_pick, literals, read, false);
         // A `None` has no number to be. Beside a `char` the operator is the mistake. Beside a
         // `unit` a comparison holds it to `unit`. Beside a `string?` it is one, so that the
         // `string?` is the mistake. Else it meets the operator's number.
@@ -772,7 +803,14 @@ impl Checker<'_> {
                 joined = (self.join_operands(form, head, (&es, &mut values), None, |_, _, _| None))
                     .ok()
                     .map(|ty| self.table.resolve(ty))
-                    .filter(|ty| !ty.holds_infer() && typed.iter().any(|&i| own[i].is_some()));
+                    .filter(|ty| {
+                        (!ty.holds_infer() || self.table.is_open_float(*ty))
+                            && typed.iter().enumerate().any(|(pos, &i)| {
+                                own[i].is_some()
+                                    || type_of(&values[pos])
+                                        .is_some_and(|t| self.table.is_open_float(t))
+                            })
+                    });
                 for (&i, value) in typed.iter().zip(values) {
                     checked[i] = value;
                 }
@@ -798,7 +836,9 @@ impl Checker<'_> {
                 }
                 return (fail_all(checked, reported), None, none_failed);
             }
-            if let Some(ty) = joined.filter(|ty| operator.takes().contains(ty)) {
+            if let Some(ty) =
+                joined.filter(|ty| operator.takes().contains(&self.table.default_open(*ty)))
+            {
                 return (checked, Some(ty), false);
             }
             return (fail_all(checked, reported), None, none_failed);
@@ -941,7 +981,7 @@ impl Checker<'_> {
         let ty = if arithmetic
             && (open_assoc
                 || (matches!(ty.kind(), TypeKind::Infer(_))
-                    && self.table.default_open(ty) != Type::I64))
+                    && !self.table.default_open(ty).is_number()))
         {
             if self.table.holds_local(ty) {
                 self.table_state.deferred_ops.push(DeferredOp::Binary {
@@ -1027,18 +1067,47 @@ impl Checker<'_> {
             .or_else(|| (0..pre_pick.len()).find(|&i| pre_pick[i] == Some(ty_open)))
             .unwrap_or(0);
         let ord = self.lang.ord;
-        let d = self.missing_operator(operands[at].span, ty, op(at), ord);
+        let d = self.missing_operator(operands[at].span, ty_open, op(at), ord);
         let reported = self.diagnostics.error(d);
         checked[at] = Err(Poisoned::untyped(reported));
         (checked, None, true)
+    }
+
+    /// Returns the expectation for operand `e` beside `beside` (or `required_pick` for bitwise
+    /// `~` operands so `bit_not` suppresses `!` help when an integer is expected).
+    fn operand_expectation(
+        &self,
+        e: &ast::Expr,
+        beside: Option<Type>,
+        required_pick: Option<Type>,
+        bitwise: bool,
+    ) -> Expectation {
+        if bitwise
+            && matches!(
+                e.kind,
+                ExprKind::Unary {
+                    op: ast::UnaryOp::BitNot,
+                    ..
+                }
+            )
+            && let Some(int_ty) = beside
+                .or(required_pick)
+                .map(|ty| self.table.resolve(ty))
+                .filter(|&t| self.table.default_open(t).is_int())
+        {
+            return Expectation::Required(int_ty, Origin::None);
+        }
+        self.beside_closed(e, beside)
     }
 
     /// Checks the operands of `integers` left to right when no operand waits for a context pick.
     fn check_plain_operands(
         &mut self,
         operands: &[&ast::Expr],
+        required_pick: Option<Type>,
         literals: Option<(Type, Origin)>,
         mut read: Option<Checked>,
+        bitwise: bool,
     ) -> Vec<Checked> {
         let mut checked: Vec<Checked> = Vec::with_capacity(operands.len());
         for e in operands {
@@ -1047,7 +1116,7 @@ impl Checker<'_> {
                 checked.push(read);
                 continue;
             }
-            checked.push(if self.none_operand(e) {
+            checked.push(if !bitwise && self.none_operand(e) {
                 Ok(unit_value(e.span)) // replaced below
             } else {
                 let expected = match (literals, &e.kind) {
@@ -1055,7 +1124,12 @@ impl Checker<'_> {
                     (Some((ty, origin)), ExprKind::Binary { .. }) => {
                         Expectation::Required(ty, origin)
                     }
-                    _ => self.beside_closed(e, checked.first().and_then(type_of)),
+                    _ => self.operand_expectation(
+                        e,
+                        checked.first().and_then(type_of),
+                        required_pick,
+                        bitwise,
+                    ),
                 };
                 self.value(e, expected)
             });
@@ -1071,9 +1145,10 @@ impl Checker<'_> {
         required_pick: Option<Type>,
         literals: Option<(Type, Origin)>,
         mut read: Option<Checked>,
+        bitwise: bool,
     ) -> Vec<Checked> {
         if self.ambiguous_methods.is_empty() || literals.is_some() {
-            return self.check_plain_operands(operands, literals, read);
+            return self.check_plain_operands(operands, required_pick, literals, read, bitwise);
         }
         self.ranked(|c| {
             let mut slots: Vec<Option<Checked>> = (0..operands.len()).map(|_| None).collect();
@@ -1090,7 +1165,7 @@ impl Checker<'_> {
                     early_indices.push(i);
                     continue;
                 }
-                if c.none_operand(e) {
+                if !bitwise && c.none_operand(e) {
                     slots[i] = Some(Ok(unit_value(e.span)));
                     continue;
                 }
@@ -1105,7 +1180,7 @@ impl Checker<'_> {
                     }
                     PickWait::Ready => {}
                 }
-                let expected = c.beside_closed(e, first_ty);
+                let expected = c.operand_expectation(e, first_ty, required_pick, bitwise);
                 let val = c.value(e, expected);
                 if first_ty.is_none() {
                     first_ty = type_of(&val);
@@ -1428,6 +1503,8 @@ impl Checker<'_> {
     fn logical(
         &mut self,
         span: Span,
+        op_span: Span,
+        lhs_span: Span,
         op: tir::BinaryOp,
         (l, l_mismatched): (Checked, bool),
         rhs: &ast::Expr,
@@ -1435,12 +1512,28 @@ impl Checker<'_> {
         let expected = Expectation::or_poisoned(type_of(&l).and(Some(Type::BOOL)), Origin::None);
         let checked = self.value(rhs, expected);
         let (r, r_mismatched) = self.settled(rhs, checked, expected);
+        let origin = if op == tir::BinaryOp::And {
+            tir::CoverOrigin::LogicalAnd
+        } else {
+            tir::CoverOrigin::LogicalOr
+        };
+        let rhs_span = rhs.span;
         let kind = l
             .and_then(|l| {
                 r.map(|r| tir::ExprKind::Binary {
                     op,
                     lhs: Box::new(l),
                     rhs: Box::new(r),
+                    cover: Some(Box::new(tir::BranchCover {
+                        origin,
+                        then_span: op_span,
+                        then_body: Some(rhs_span),
+                        else_span: op_span,
+                        else_body: Some(lhs_span.to(op_span)),
+                        header_span: Some(lhs_span.to(op_span)),
+                        then_id: None,
+                        else_id: None,
+                    })),
                 })
             })
             .map_err(|failed| failed.reported());
@@ -1464,6 +1557,128 @@ impl Checker<'_> {
         .into()
     }
 
+    /// Checks a 2-operand comparison inside `assert`, returning `AssertKind::Compare` without
+    /// emitting `W0015` on optional comparisons.
+    pub(super) fn compare_for_assert(
+        &mut self,
+        span: Span,
+        operands: &[ast::Expr],
+        ops: &[CompareOp],
+    ) -> Result<tir::AssertKind, Poisoned> {
+        let [lhs_ast, rhs_ast] = operands else {
+            unreachable!("`assert_call` should pass two operands to `compare_for_assert`")
+        };
+        let op = ops[0];
+        let refs = [lhs_ast, rhs_ast];
+        let op_text = |_: usize| op.text();
+        let head = operator_head(&self.source, [lhs_ast.span, rhs_ast.span], op.text());
+        let (checked, ty, mismatched) = self.integers(
+            &refs,
+            (span, head, Expectation::None),
+            Operator::Compare,
+            (&op_text, None),
+        );
+        let operands = checked
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|failed| Poisoned::typed(Type::BOOL, failed.reported()))?;
+        let Some(ty) = ty.filter(|_| !mismatched) else {
+            return Err(Poisoned::typed(Type::BOOL, self.proof(span))); // proof: mismatch reported by `integers`
+        };
+        let resolved_ty = self.table.resolve(ty);
+        if self.is_move_only(resolved_ty) {
+            return self
+                .ordered_chain(span, ty, operands, ops, &[])
+                .map(|expr| tir::AssertKind::Bool(Box::new(expr)));
+        }
+        let dispatch = if ty == Type::STRING {
+            tir::AssertCompareDispatch::Generated
+        } else {
+            let Operation::Run(dispatch) = self.operator_dispatch(ty, self.lang.ord, span) else {
+                return Err(Poisoned::untyped(self.proof(span))); // proof: declaration
+            };
+            match dispatch {
+                Dispatch::Generated => tir::AssertCompareDispatch::Generated,
+                Dispatch::Method { func, types } => {
+                    let written = Lowered::Operator(self.lang.ord, op.text());
+                    self.spellings.insert(span, written);
+                    tir::AssertCompareDispatch::Method { func, types }
+                }
+            }
+        };
+        let [lhs, rhs]: [tir::Expr; 2] = operands
+            .try_into()
+            .expect("`compare_for_assert` should check two operands");
+        let assert_op = match op {
+            CompareOp::Lt => tir::AssertCompareOp::Lt,
+            CompareOp::Le => tir::AssertCompareOp::Le,
+            CompareOp::Gt => tir::AssertCompareOp::Gt,
+            CompareOp::Ge => tir::AssertCompareOp::Ge,
+        };
+        self.dbg_shown.push((
+            self.body.state.owner,
+            lhs.ty,
+            span,
+            crate::diagnostic::ShownBy::Assert,
+        ));
+        Ok(tir::AssertKind::Compare {
+            op: assert_op,
+            dispatch,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        })
+    }
+
+    /// Checks `lhs == rhs` or `lhs != rhs` inside `assert`, returning `AssertKind::Compare`
+    /// without emitting `W0015` on optional comparisons.
+    pub(super) fn equal_for_assert(
+        &mut self,
+        span: Span,
+        (negated, head): (bool, Span),
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+    ) -> Result<tir::AssertKind, Poisoned> {
+        let (dispatch, none, lhs, rhs) = self.equal_parts(span, (negated, head), lhs, rhs)?;
+        if self.is_move_only(self.table.resolve(lhs.ty)) {
+            let expr = self.spilled(span, Type::BOOL, vec![lhs, rhs], |operands| {
+                let [lhs, rhs]: [tir::Expr; 2] = operands.try_into().expect(
+                    "`spilled` should hand its closure one operand per input, and there are two",
+                );
+                lang::equal(dispatch, negated, Box::new(lhs), Box::new(rhs), span)
+            });
+            return Ok(tir::AssertKind::Bool(Box::new(expr)));
+        }
+        let dispatch = match none {
+            Some(i) => tir::AssertCompareDispatch::NonePresence {
+                negated,
+                none_on_left: i == 0,
+            },
+            None => match dispatch {
+                Dispatch::Generated => tir::AssertCompareDispatch::Generated,
+                Dispatch::Method { func, types } => {
+                    tir::AssertCompareDispatch::Method { func, types }
+                }
+            },
+        };
+        let op = if negated {
+            tir::AssertCompareOp::Ne
+        } else {
+            tir::AssertCompareOp::Eq
+        };
+        self.dbg_shown.push((
+            self.body.state.owner,
+            lhs.ty,
+            span,
+            crate::diagnostic::ShownBy::Assert,
+        ));
+        Ok(tir::AssertKind::Compare {
+            op,
+            dispatch,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        })
+    }
+
     /// `lhs == rhs`, or `!=`, its token at `head`. Each side is a member of one join (ADR 0052),
     /// so neither side is checked against the other. Before the join, these rules read the own
     /// type of each side.
@@ -1475,10 +1690,6 @@ impl Checker<'_> {
     ///
     /// Sides that do not join report at `head` when both are numbers, else E0047. A side that is
     /// `f64.nan` is warned about.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the checks of one operator, in the order that they report"
-    )]
     fn equal(
         &mut self,
         span: Span,
@@ -1486,6 +1697,26 @@ impl Checker<'_> {
         lhs: &ast::Expr,
         rhs: &ast::Expr,
     ) -> Checked {
+        let (dispatch, _, lhs, rhs) = self.equal_parts(span, (negated, head), lhs, rhs)?;
+        Ok(self.spilled(span, Type::BOOL, vec![lhs, rhs], |operands| {
+            let [lhs, rhs]: [tir::Expr; 2] = operands.try_into().expect(
+                "`spilled` should hand its closure one operand per input, and there are two",
+            );
+            lang::equal(dispatch, negated, Box::new(lhs), Box::new(rhs), span)
+        }))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the checks of one operator, in the order that they report"
+    )]
+    fn equal_parts(
+        &mut self,
+        span: Span,
+        (negated, head): (bool, Span),
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+    ) -> Result<(Dispatch, Option<usize>, tir::Expr, tir::Expr), Poisoned> {
         let sides = [lhs, rhs];
         // Each side is checked once, as a member: a call that cannot infer its parameter there
         // stays open, and the join of the two sides gives it the type of the other. A side that
@@ -1699,9 +1930,8 @@ impl Checker<'_> {
         if let (Ok(a), Ok(b)) = (&mut l, &mut r) {
             (a.ty, b.ty) = (ty, ty);
         }
-        self.compared(span, l, r, |lhs, rhs| {
-            lang::equal(dispatch, negated, lhs, rhs, span)
-        })
+        let (l, r) = self.align_compared(span, l, r)?;
+        Ok((dispatch, none, l, r))
     }
 
     /// Records that `==` reads the values of the two sides of types `types`, which are
@@ -1715,15 +1945,14 @@ impl Checker<'_> {
         }
     }
 
-    /// The `bool` node `kind` makes of `l` and `r`, of one type once a `T` beside a `T?` is
-    /// wrapped; other types that differ are reported.
-    fn compared(
+    /// Aligns the two sides of a comparison to one type, wrapping a `T` beside a `T?` or
+    /// converting to `any`.
+    fn align_compared(
         &mut self,
         span: Span,
         l: Checked,
         r: Checked,
-        kind: impl FnOnce(Box<tir::Expr>, Box<tir::Expr>) -> tir::ExprKind,
-    ) -> Checked {
+    ) -> Result<(tir::Expr, tir::Expr), Poisoned> {
         let l_span = l.as_ref().ok().map_or(span, |e| e.span);
         let r_span = r.as_ref().ok().map_or(span, |e| e.span);
         let (l, r) = match (type_of(&l), type_of(&r)) {
@@ -1785,12 +2014,7 @@ impl Checker<'_> {
             _ => (l, r),
         };
         match (l, r) {
-            (Ok(l), Ok(r)) => Ok(self.spilled(span, Type::BOOL, vec![l, r], |operands| {
-                let [lhs, rhs]: [tir::Expr; 2] = operands.try_into().expect(
-                    "`spilled` should hand its closure one operand per input, and there are two",
-                );
-                kind(Box::new(lhs), Box::new(rhs))
-            })),
+            (Ok(l), Ok(r)) => Ok((l, r)),
             (Err(failed), _) | (_, Err(failed)) => {
                 Err(Poisoned::typed(Type::BOOL, failed.reported()))
             }
@@ -2042,6 +2266,16 @@ impl Checker<'_> {
                 // The node takes the type of the read, which the join may have closed.
                 value.ty = self.table.resolve(value.ty);
                 self.body.memos.settled_joins.insert(span);
+                let cover = Some(Box::new(tir::BranchCover {
+                    origin: tir::CoverOrigin::Coalesce,
+                    then_span: head,
+                    then_body: Some(lhs.span),
+                    else_span: head,
+                    else_body: Some(rhs.span),
+                    header_span: Some(lhs.span.to(head)),
+                    then_id: None,
+                    else_id: None,
+                }));
                 Ok(if_some(
                     tir::IfSomeOrigin::Coalesce,
                     bind,
@@ -2049,6 +2283,7 @@ impl Checker<'_> {
                     value,
                     Some(other),
                     span,
+                    cover,
                 ))
             }
             (Err(failed), ..) | (_, Err(failed), _) | (.., Err(failed)) => {
@@ -2071,8 +2306,8 @@ pub(super) struct DeferredBinaryOp {
     pub(super) pending: super::infer::PendingWatches,
 }
 
-/// An arithmetic operator or unary `-` on open `Any` local operands whose type check and `+`
-/// string lowering wait for `with_table` write-back.
+/// An operator on open `Any` local operands. Type checking and `+` string lowering wait for
+/// `with_table` write-back.
 #[derive(Clone, Copy)]
 pub(super) enum DeferredOp {
     Binary {
@@ -2086,6 +2321,32 @@ pub(super) enum DeferredOp {
         operand_span: Span,
         ty: Type,
     },
+    BitNot {
+        operand_span: Span,
+        ty: Type,
+    },
+    Bitwise {
+        op: &'static str,
+        compound: bool,
+        lhs_span: Span,
+        ty: Type,
+    },
+}
+
+/// Shift bound waiting for an open integer left operand to settle.
+#[derive(Clone, Copy)]
+enum ShiftBound {
+    Exact(i128),
+    Mask(i128),
+}
+
+/// Deferred shift range check or masked-shift elision queued for `with_table` write-back.
+#[derive(Clone, Copy)]
+pub(super) struct DeferredShift {
+    lhs_ty: Type,
+    shift_span: Span,
+    amount_span: Span,
+    bound: ShiftBound,
 }
 
 impl Checker<'_> {
@@ -2260,6 +2521,10 @@ impl Checker<'_> {
 
     /// Validates deferred arithmetic operators after `write_back_with_locals` and rewrites
     /// `Binary::Add` on settled `string` operands to `Concat`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates each deferred operator kind in one loop"
+    )]
     pub(super) fn finish_deferred_ops(
         &mut self,
         table: &super::infer::Table,
@@ -2332,6 +2597,77 @@ impl Checker<'_> {
                         self.diagnostics.error(d);
                     }
                 }
+                DeferredOp::BitNot { operand_span, ty } => {
+                    let resolved = self.normalize_concrete(table.default_open(ty));
+                    if resolved.holds_infer()
+                        || table.reported_open(ty)
+                        || table.first_conflict_in(ty).is_some()
+                    {
+                        continue;
+                    }
+                    if resolved.int_type().is_none() {
+                        let form = if resolved == Type::BOOL {
+                            crate::diagnostic::NoOperatorForm::BoolBitNot
+                        } else {
+                            crate::diagnostic::NoOperatorForm::Operator { make: None }
+                        };
+                        self.error(DiagnosticKind::NoOperator {
+                            ty: self.type_name(resolved),
+                            op: "~".to_string(),
+                            at: operand_span,
+                            leaf: None,
+                            form,
+                            needs: None,
+                        });
+                    }
+                }
+                DeferredOp::Bitwise {
+                    op,
+                    compound,
+                    lhs_span,
+                    ty,
+                } => {
+                    let resolved = self.normalize_concrete(table.default_open(ty));
+                    if resolved.holds_infer()
+                        || table.reported_open(ty)
+                        || table.first_conflict_in(ty).is_some()
+                    {
+                        continue;
+                    }
+                    if resolved.int_type().is_none() {
+                        let shown_op = if compound {
+                            format!("{op}=")
+                        } else {
+                            op.to_string()
+                        };
+                        let form = if resolved == Type::BOOL && compound {
+                            match op {
+                                "&" => crate::diagnostic::NoOperatorForm::BoolCompound {
+                                    logical: "&&",
+                                    place: self.source.quote(lhs_span),
+                                },
+                                "|" => crate::diagnostic::NoOperatorForm::BoolCompound {
+                                    logical: "||",
+                                    place: self.source.quote(lhs_span),
+                                },
+                                "^" => crate::diagnostic::NoOperatorForm::BoolCompoundXor,
+                                _ => crate::diagnostic::NoOperatorForm::Operator { make: None },
+                            }
+                        } else if resolved == Type::BOOL && matches!(op, "&" | "|" | "^") {
+                            crate::diagnostic::NoOperatorForm::BoolBitwise { op }
+                        } else {
+                            crate::diagnostic::NoOperatorForm::Operator { make: None }
+                        };
+                        self.error(DiagnosticKind::NoOperator {
+                            ty: self.type_name(resolved),
+                            op: shown_op,
+                            at: lhs_span,
+                            leaf: None,
+                            form,
+                            needs: None,
+                        });
+                    }
+                }
             }
         }
         if need_concat {
@@ -2339,6 +2675,855 @@ impl Checker<'_> {
             super::reached("finish_deferred_ops");
             rewrite(&mut rewrite_string_add, &mut rewrite_string_compound);
         }
+    }
+
+    /// Evaluates `expr` as a compile-time integer constant using settled `IntType`s, memoized per
+    /// `Span` in `TableState::known_ints`.
+    pub(super) fn known_int(&mut self, expr: &tir::Expr) -> Option<(i128, IntType)> {
+        if let Some(&cached) = self.table_state.known_ints.get(&expr.span) {
+            return cached;
+        }
+        #[cfg(test)]
+        super::SHIFT_FOLD_STEPS.set(super::SHIFT_FOLD_STEPS.get() + 1);
+        let result = self.compute_known_int(expr);
+        if self
+            .table_state
+            .known_ints
+            .insert(expr.span, result)
+            .is_none()
+        {
+            self.table_state.known_int_log.push(expr.span);
+        }
+        result
+    }
+
+    fn compute_known_int(&mut self, expr: &tir::Expr) -> Option<(i128, IntType)> {
+        let int_ty = self.resolved(expr.ty).int_type()?;
+        match &expr.kind {
+            tir::ExprKind::Int(n) => int_ty.contains(*n).then_some((*n, int_ty)),
+            tir::ExprKind::Unary { op, operand } => {
+                let (v, _) = self.known_int(operand)?;
+                match op {
+                    tir::UnaryOp::Neg => {
+                        let neg = v.checked_neg()?;
+                        int_ty.contains(neg).then_some((neg, int_ty))
+                    }
+                    tir::UnaryOp::BitNot => Some((super::constant::bit_not_int(v, int_ty), int_ty)),
+                    tir::UnaryOp::Not => None,
+                }
+            }
+            tir::ExprKind::Binary { op, lhs, rhs, .. } => {
+                // `shift_right_zero` is a method rejected in `const` (E0086).
+                if matches!(op, tir::BinaryOp::ShrZero | tir::BinaryOp::ShrZeroUnchecked) {
+                    return None;
+                }
+                let (l, _) = self.known_int(lhs)?;
+                let (r, _) = self.known_int(rhs)?;
+                super::constant::fold_int_binary(*op, l, r, int_ty).map(|v| (v, int_ty))
+            }
+            tir::ExprKind::Convert { operand, wrapping } => {
+                let v = if let tir::ExprKind::Char(c) = &operand.kind {
+                    i128::from(u32::from(*c))
+                } else {
+                    self.known_int(operand)?.0
+                };
+                if *wrapping {
+                    Some((super::constant::wrap_int(v, int_ty), int_ty))
+                } else {
+                    int_ty.contains(v).then_some((v, int_ty))
+                }
+            }
+            tir::ExprKind::Float(_)
+            | tir::ExprKind::Bool(_)
+            | tir::ExprKind::Char(_)
+            | tir::ExprKind::Str(_)
+            | tir::ExprKind::None
+            | tir::ExprKind::Unit
+            | tir::ExprKind::Local(_)
+            | tir::ExprKind::Call { .. }
+            | tir::ExprKind::InterfaceCall { .. }
+            | tir::ExprKind::Variant { .. }
+            | tir::ExprKind::Struct { .. }
+            | tir::ExprKind::StructField { .. }
+            | tir::ExprKind::Wrap(_)
+            | tir::ExprKind::ToAny(_)
+            | tir::ExprKind::DynCall { .. }
+            | tir::ExprKind::Print { .. }
+            | tir::ExprKind::Dbg { .. }
+            | tir::ExprKind::Panic(_)
+            | tir::ExprKind::ReadLine
+            | tir::ExprKind::ArrayLit(_)
+            | tir::ExprKind::ArrayFill { .. }
+            | tir::ExprKind::Index { .. }
+            | tir::ExprKind::Slice { .. }
+            | tir::ExprKind::Len(_)
+            | tir::ExprKind::Chars(_)
+            | tir::ExprKind::Bytes(_)
+            | tir::ExprKind::Words(_)
+            | tir::ExprKind::FromChars(_)
+            | tir::ExprKind::Math { .. }
+            | tir::ExprKind::Move { .. }
+            | tir::ExprKind::Interpolate { .. }
+            | tir::ExprKind::Concat { .. }
+            | tir::ExprKind::Compare { .. }
+            | tir::ExprKind::Equal { .. }
+            | tir::ExprKind::If { .. }
+            | tir::ExprKind::IfSome { .. }
+            | tir::ExprKind::Match { .. }
+            | tir::ExprKind::Loop { .. }
+            | tir::ExprKind::Break { .. }
+            | tir::ExprKind::Continue { .. }
+            | tir::ExprKind::Return(_)
+            | tir::ExprKind::Block(_)
+            | tir::ExprKind::Pop { .. }
+            | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Assert { .. } => None,
+        }
+    }
+
+    /// Returns the known constant mask `c` when `expr` is `e & c` or `c & e`.
+    fn known_mask(&mut self, expr: &tir::Expr) -> Option<i128> {
+        let tir::ExprKind::Binary {
+            op: tir::BinaryOp::BitAnd,
+            lhs,
+            rhs,
+            ..
+        } = &expr.kind
+        else {
+            return None;
+        };
+        if let Some((c, _)) = self.known_int(rhs) {
+            return Some(c);
+        }
+        self.known_int(lhs).map(|(c, _)| c)
+    }
+
+    /// Checks a shift amount against `lhs_ty` and returns the unchecked shift variant when the
+    /// amount or mask is proven in range. Defers the decision when `lhs_ty` is still open.
+    pub(super) fn check_shift_amount(
+        &mut self,
+        base_op: tir::BinaryOp,
+        shift_span: Span,
+        lhs_ty: Type,
+        rhs: &tir::Expr,
+    ) -> tir::BinaryOp {
+        let unchecked = unchecked_shift(base_op);
+        let resolved_lhs = self.resolved(lhs_ty);
+        if let Some((amount, _)) = self.known_int(rhs) {
+            if let Some(int_ty) = resolved_lhs.int_type() {
+                let width = i128::from(int_ty.bytes() * 8);
+                if amount < 0 || amount >= width {
+                    self.error(DiagnosticKind::ShiftOutOfRange {
+                        at: rhs.span,
+                        amount,
+                        ty: int_ty.name(),
+                        max: u8::try_from(width - 1).expect("bit width should fit in u8"),
+                    });
+                    return base_op;
+                }
+                return unchecked;
+            }
+            if resolved_lhs.holds_infer() || self.is_open_local_assoc(resolved_lhs) {
+                self.table_state.deferred_shifts.push(DeferredShift {
+                    lhs_ty,
+                    shift_span,
+                    amount_span: rhs.span,
+                    bound: ShiftBound::Exact(amount),
+                });
+            }
+            return base_op;
+        }
+        if let Some(mask) = self.known_mask(rhs) {
+            if let Some(int_ty) = resolved_lhs.int_type() {
+                let width = i128::from(int_ty.bytes() * 8);
+                return if mask >= 0 && mask < width {
+                    unchecked
+                } else {
+                    base_op
+                };
+            }
+            if resolved_lhs.holds_infer() || self.is_open_local_assoc(resolved_lhs) {
+                self.table_state.deferred_shifts.push(DeferredShift {
+                    lhs_ty,
+                    shift_span,
+                    amount_span: rhs.span,
+                    bound: ShiftBound::Mask(mask),
+                });
+            }
+        }
+        base_op
+    }
+
+    /// Resolves deferred shift range checks and upgrades in-range open shifts to unchecked ops
+    /// across both `ExprKind::Binary` and `Stmt::Compound`.
+    pub(super) fn finish_deferred_shifts(
+        &mut self,
+        table: &super::infer::Table,
+        shifts: Vec<DeferredShift>,
+        rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr), &mut dyn FnMut(&mut tir::Stmt)),
+    ) {
+        let mut to_unchecked = rustc_hash::FxHashSet::default();
+        for entry in shifts {
+            if table.reported_open(entry.lhs_ty) || table.first_conflict_in(entry.lhs_ty).is_some()
+            {
+                continue;
+            }
+            let Some(int_ty) = self
+                .normalize_concrete(table.default_open(entry.lhs_ty))
+                .int_type()
+            else {
+                continue;
+            };
+            let width = i128::from(int_ty.bytes() * 8);
+            match entry.bound {
+                ShiftBound::Exact(amount) => {
+                    if amount < 0 || amount >= width {
+                        self.error(DiagnosticKind::ShiftOutOfRange {
+                            at: entry.amount_span,
+                            amount,
+                            ty: int_ty.name(),
+                            max: u8::try_from(width - 1).expect("bit width should fit in u8"),
+                        });
+                    } else {
+                        to_unchecked.insert(entry.shift_span);
+                    }
+                }
+                ShiftBound::Mask(mask) => {
+                    if mask >= 0 && mask < width {
+                        to_unchecked.insert(entry.shift_span);
+                    }
+                }
+            }
+        }
+        if !to_unchecked.is_empty() {
+            rewrite(
+                &mut |expr| upgrade_shift_expr(expr, &to_unchecked),
+                &mut |stmt| upgrade_shift_stmt(stmt, &to_unchecked),
+            );
+        }
+    }
+
+    /// Joins an open `Expectation::Member` operand so branch conflicts report at their head.
+    fn join_member_operand(
+        &mut self,
+        span: Span,
+        op_text: &str,
+        operand: &ast::Expr,
+        checked: &mut Checked,
+    ) -> Result<(), Reported> {
+        if let Some(ty) = type_of(checked).filter(|&ty| self.table.is_open_var(ty)) {
+            let (form, head) = self
+                .own_join(operand)
+                .unwrap_or_else(|| (JoinForm::Operator, self.source.head(span, op_text.len())));
+            let values = std::slice::from_mut(checked);
+            let joined =
+                self.join_operands(form, head, (&[operand], values), None, |_, _, _| None)?;
+            self.unify(ty, joined);
+        }
+        match checked {
+            Ok(value) => value.ty = self.resolved(value.ty),
+            Err(failed) => {
+                failed.ty = failed.ty.map(|ty| self.resolved(ty));
+            }
+        }
+        Ok(())
+    }
+
+    /// Poisons `open` and reports `NoOperator` for `op` against an open float's default type.
+    fn reject_open_float(&mut self, ty: Type, op: String, at: Span, open: &[Checked]) -> Reported {
+        let closed = self.normalize_concrete(self.table.default_open(ty));
+        self.poison_open(open);
+        self.error(DiagnosticKind::NoOperator {
+            ty: self.type_name(closed),
+            op,
+            at,
+            leaf: None,
+            form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+            needs: None,
+        })
+    }
+
+    /// Checks unary bitwise `~`.
+    pub(super) fn bit_not(
+        &mut self,
+        span: Span,
+        operand: &ast::Expr,
+        expected: Expectation,
+    ) -> Result<(Type, (Checked, bool)), Poisoned> {
+        let given = match expected.ty().and_then(Type::int_type) {
+            Some(int_ty) if matches!(operand.kind, ExprKind::Int { .. }) => {
+                Expectation::Required(int_ty.ty(), Origin::None)
+            }
+            _ => Expectation::Member,
+        };
+        let guide = expected
+            .ty()
+            .map(payload)
+            .filter(|ty| ty.is_int())
+            .or_else(|| {
+                self.pick_guide(span)
+                    .map(|(ty, _)| payload(ty))
+                    .filter(|ty| ty.is_int())
+            })
+            .map(|ty| (operand.span, ty, super::PickMode::Exact));
+        let checked = self.with_pick_guide(guide, |c| c.value(operand, given));
+        let mut checked = self.refuse_unit(operand, checked);
+        if let Err(reported) = self.join_member_operand(span, "~", operand, &mut checked) {
+            return Err(Poisoned::untyped(reported));
+        }
+        if let Err(ref failed) = checked
+            && failed.ty.is_none()
+        {
+            return Err(checked.expect_err("matched Err above"));
+        }
+        if let Some(ty) = type_of(&checked)
+            && (self.table.is_open_var(ty) || self.is_open_local_assoc(ty))
+        {
+            let open_assoc = self.is_open_local_assoc(ty);
+            if self.table.first_conflict_in(ty).is_some() {
+                return Err(Poisoned::untyped(self.proof(span)));
+            }
+            if self.table.is_open_float(ty) {
+                return Err(Poisoned::untyped(self.reject_open_float(
+                    ty,
+                    "~".to_string(),
+                    operand.span,
+                    &[checked],
+                )));
+            }
+            let target = expected
+                .ty()
+                .filter(|_| !open_assoc)
+                .and_then(Type::int_type);
+            if let Some(int_ty) = target
+                && self.unify_use(ty, int_ty.ty(), operand.span).is_ok()
+            {
+                let ty = int_ty.ty();
+                match &mut checked {
+                    Ok(value) => value.ty = ty,
+                    Err(failed) => failed.ty = Some(ty),
+                }
+                return Ok((ty, (checked, false)));
+            }
+            let ty = if !open_assoc && self.table.default_open(ty) == Type::I64 {
+                self.table.narrow_to_integer(ty);
+                ty
+            } else if self.table.holds_local(ty) {
+                self.table_state.deferred_ops.push(DeferredOp::BitNot {
+                    operand_span: operand.span,
+                    ty,
+                });
+                ty
+            } else {
+                let int = self.table.fresh(Kind::Integer, span);
+                self.unify(ty, int);
+                int
+            };
+            let ty = self.close_number(ty, (span, span), expected)?;
+            return Ok((ty, (checked, false)));
+        }
+        let checked = self.close_open(checked, Expectation::None);
+        let Some(ty) = type_of(&checked) else {
+            return Err(checked.expect_err("failed operand should carry error"));
+        };
+        if ty.has_param() {
+            return Err(Poisoned::untyped(self.param_lacks(operand.span, ty, "~")));
+        }
+        if ty.int_type().is_some() {
+            return Ok((ty, (checked, false)));
+        }
+        let form = if ty == Type::BOOL
+            && !expected
+                .ty()
+                .is_some_and(|t| self.table.default_open(t).is_int())
+        {
+            crate::diagnostic::NoOperatorForm::BoolBitNot
+        } else {
+            crate::diagnostic::NoOperatorForm::Operator { make: None }
+        };
+        let reported = self.error(DiagnosticKind::NoOperator {
+            ty: self.type_name(ty),
+            op: "~".to_string(),
+            at: operand.span,
+            leaf: None,
+            form,
+            needs: None,
+        });
+        Err(Poisoned::untyped(reported))
+    }
+
+    /// Checks binary `&`, `|`, `^`, and compound `&=`, `|=`, `^=`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "implements the numbered operand precedence rules for bitwise ops in one place"
+    )]
+    fn bitwise_binary(
+        &mut self,
+        span: Span,
+        (op, op_span): (ast::BinaryOp, Span),
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        expected: Expectation,
+        (compound, read): (bool, Option<Checked>),
+    ) -> Checked {
+        let tir_op = match op {
+            ast::BinaryOp::BitAnd => tir::BinaryOp::BitAnd,
+            ast::BinaryOp::BitOr => tir::BinaryOp::BitOr,
+            ast::BinaryOp::BitXor => tir::BinaryOp::BitXor,
+            _ => unreachable!("only `&`, `|`, and `^` call `bitwise_binary`"),
+        };
+        let op_text = op.text();
+        let shown_op = if compound {
+            format!("{op_text}=")
+        } else {
+            op_text.to_string()
+        };
+        let number = match expected {
+            Expectation::Required(ty, origin) if !compound && payload(ty).is_int() => {
+                Some((payload(ty), origin))
+            }
+            _ => None,
+        };
+        let read = if compound {
+            let l = match read {
+                Some(r) => r,
+                None => self.value(lhs, Expectation::Member),
+            };
+            let l = self.refuse_unit(lhs, l);
+            let l_ty_opt = type_of(&l).map(|t| self.resolved(t));
+            if let Some(l_ty) = l_ty_opt
+                && !l_ty.holds_infer()
+                && !self.is_open_local_assoc(l_ty)
+            {
+                if l_ty.has_param() {
+                    drop(self.expr(rhs, Expectation::Poisoned));
+                    return Err(Poisoned::untyped(
+                        self.param_lacks(lhs.span, l_ty, &shown_op),
+                    ));
+                }
+                if l_ty.int_type().is_none() {
+                    let r = self.value(rhs, Expectation::Poisoned);
+                    let r = self.refuse_unit(rhs, r);
+                    if let Err(ref failed) = r
+                        && failed.ty.is_none()
+                    {
+                        return r;
+                    }
+                    if let Some(r_ty) = type_of(&r).filter(|t| t.has_param()) {
+                        return Err(Poisoned::untyped(
+                            self.param_lacks(rhs.span, r_ty, &shown_op),
+                        ));
+                    }
+                    let form = if l_ty == Type::BOOL {
+                        match op {
+                            ast::BinaryOp::BitAnd => {
+                                crate::diagnostic::NoOperatorForm::BoolCompound {
+                                    logical: "&&",
+                                    place: self.source.quote(lhs.span),
+                                }
+                            }
+                            ast::BinaryOp::BitOr => {
+                                crate::diagnostic::NoOperatorForm::BoolCompound {
+                                    logical: "||",
+                                    place: self.source.quote(lhs.span),
+                                }
+                            }
+                            ast::BinaryOp::BitXor => {
+                                crate::diagnostic::NoOperatorForm::BoolCompoundXor
+                            }
+                            _ => unreachable!("only `&`, `|`, `^` call `bitwise_binary`"),
+                        }
+                    } else {
+                        crate::diagnostic::NoOperatorForm::Operator { make: None }
+                    };
+                    let reported = self.error(DiagnosticKind::NoOperator {
+                        ty: self.type_name(l_ty),
+                        op: shown_op,
+                        at: lhs.span,
+                        leaf: None,
+                        form,
+                        needs: None,
+                    });
+                    return Err(Poisoned::untyped(reported));
+                }
+                let r = self.value(rhs, Expectation::Required(l_ty, Origin::None));
+                let r = self.refuse_unit(rhs, r);
+                let (r, r_mismatch) = if let Some(r_ty) = type_of(&r).filter(|t| t.has_param()) {
+                    (
+                        Err(Poisoned::untyped(
+                            self.param_lacks(rhs.span, r_ty, &shown_op),
+                        )),
+                        true,
+                    )
+                } else {
+                    self.settled(rhs, r, Expectation::Required(l_ty, Origin::None))
+                };
+                let kind = l
+                    .and_then(|l| {
+                        r.map(|r| tir::ExprKind::Binary {
+                            op: tir_op,
+                            lhs: Box::new(l),
+                            rhs: Box::new(r),
+                            cover: None,
+                        })
+                    })
+                    .map_err(|failed| failed.reported());
+                return typed(span, l_ty, r_mismatch, kind);
+            }
+            Some(l)
+        } else {
+            read
+        };
+        let [l, r]: [Checked; 2] = self
+            .check_integer_operands(&[lhs, rhs], span, number.map(|(t, _)| t), None, read, true)
+            .try_into()
+            .unwrap_or_else(|_| {
+                panic!("`check_integer_operands` should return one result per operand")
+            });
+        let mut checked = [self.refuse_unit(lhs, l), self.refuse_unit(rhs, r)];
+        if let Some(reported) = checked.iter().find_map(untyped) {
+            self.poison_open(&checked);
+            return Err(Poisoned::untyped(reported));
+        }
+        if checked
+            .iter()
+            .filter_map(type_of)
+            .any(|ty| self.table.first_conflict_in(ty).is_some())
+        {
+            self.poison_open(&checked);
+            return Err(Poisoned::untyped(self.proof(op_span))); // proof: quiet reader after conflict
+        }
+        let pre: [Type; 2] = [
+            type_of(&checked[0]).map_or(Type::UNIT, |t| self.resolved(t)),
+            type_of(&checked[1]).map_or(Type::UNIT, |t| self.resolved(t)),
+        ];
+        if let Some((err_span, ty)) = [(lhs.span, pre[0]), (rhs.span, pre[1])]
+            .into_iter()
+            .find(|(_, ty)| ty.has_param())
+        {
+            self.poison_open(&checked);
+            return Err(Poisoned::untyped(self.param_lacks(err_span, ty, &shown_op)));
+        }
+        let pre_is_open_int: [bool; 2] = [
+            self.table.is_open_var(pre[0]) && self.table.default_open(pre[0]) == Type::I64,
+            self.table.is_open_var(pre[1]) && self.table.default_open(pre[1]) == Type::I64,
+        ];
+        let pre_is_open_float: [bool; 2] = [
+            self.table.is_open_float(pre[0]),
+            self.table.is_open_float(pre[1]),
+        ];
+        if let Some(bool_span) = if pre[0] == Type::BOOL
+            && (pre[1] == Type::BOOL || pre[1].is_int() || pre_is_open_int[1])
+        {
+            Some(lhs.span)
+        } else if pre[1] == Type::BOOL && (pre[0].is_int() || pre_is_open_int[0]) {
+            Some(rhs.span)
+        } else {
+            None
+        } {
+            self.poison_open(&checked);
+            let form = if compound {
+                crate::diagnostic::NoOperatorForm::Operator { make: None }
+            } else {
+                crate::diagnostic::NoOperatorForm::BoolBitwise { op: op_text }
+            };
+            let reported = self.error(DiagnosticKind::NoOperator {
+                ty: "bool".to_string(),
+                op: shown_op,
+                at: bool_span,
+                leaf: None,
+                form,
+                needs: None,
+            });
+            return Err(Poisoned::untyped(reported));
+        }
+        let form = if compound {
+            JoinForm::Compound { assigned: 0 }
+        } else {
+            JoinForm::Operator
+        };
+        let joined = self.join_operands(
+            form,
+            op_span,
+            (&[lhs, rhs], &mut checked),
+            number,
+            |c, _, own| {
+                if let Some((bad_span, bad_ty)) =
+                    if pre_is_open_int[0] && own[1].is_some_and(|t| !t.is_int()) {
+                        Some((rhs.span, own[1]?))
+                    } else if pre_is_open_int[1] && own[0].is_some_and(|t| !t.is_int()) {
+                        Some((lhs.span, own[0]?))
+                    } else {
+                        None
+                    }
+                {
+                    return Some(c.error(DiagnosticKind::NoOperator {
+                        ty: c.type_name(bad_ty),
+                        op: shown_op.clone(),
+                        at: bad_span,
+                        leaf: None,
+                        form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+                        needs: None,
+                    }));
+                }
+                None
+            },
+        );
+        let ty = match joined {
+            Ok(ty) => self.table.resolve(ty),
+            Err(reported) => {
+                self.poison_open(&checked);
+                return Err(Poisoned::untyped(reported));
+            }
+        };
+        let open_assoc = self.is_open_local_assoc(ty);
+        let ty = if open_assoc || self.table.is_open_var(ty) {
+            if self.table.is_open_float(ty) {
+                let bad_span = if pre_is_open_float[0] {
+                    lhs.span
+                } else if pre_is_open_float[1] {
+                    rhs.span
+                } else {
+                    lhs.span
+                };
+                return Err(Poisoned::untyped(
+                    self.reject_open_float(ty, shown_op, bad_span, &checked),
+                ));
+            }
+            if !open_assoc && self.table.default_open(ty) == Type::I64 {
+                self.table.narrow_to_integer(ty);
+                ty
+            } else if self.table.holds_local(ty) {
+                self.table_state.deferred_ops.push(DeferredOp::Bitwise {
+                    op: op_text,
+                    compound,
+                    lhs_span: lhs.span,
+                    ty,
+                });
+                ty
+            } else {
+                let int = self.table.fresh(Kind::Integer, op_span);
+                let _ = self.unify(ty, int);
+                self.table.resolve(ty)
+            }
+        } else {
+            let closed = self.normalize_concrete(self.table.default_open(ty));
+            if closed.int_type().is_none() {
+                let bad_span = if !pre[0].is_int() && !pre_is_open_int[0] {
+                    lhs.span
+                } else if !pre[1].is_int() && !pre_is_open_int[1] {
+                    rhs.span
+                } else {
+                    lhs.span
+                };
+                self.poison_open(&checked);
+                let reported = self.error(DiagnosticKind::NoOperator {
+                    ty: self.type_name(closed),
+                    op: shown_op,
+                    at: bad_span,
+                    leaf: None,
+                    form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+                    needs: None,
+                });
+                return Err(Poisoned::untyped(reported));
+            }
+            closed
+        };
+        let out_ty = if open_assoc || ty.holds_infer() {
+            self.close_number(ty, (op_span, span), expected)?
+        } else {
+            ty
+        };
+        let [l, r] = checked;
+        let kind = l
+            .and_then(|l| {
+                r.map(|r| tir::ExprKind::Binary {
+                    op: tir_op,
+                    lhs: Box::new(l),
+                    rhs: Box::new(r),
+                    cover: None,
+                })
+            })
+            .map_err(|failed| failed.reported());
+        typed(span, out_ty, false, kind)
+    }
+
+    /// Checks shift operators `<<`, `>>`, and compound `<<=`, `>>=`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks lhs rules, open-var deferral, rhs rules, and shift bounds in one place"
+    )]
+    fn shift_binary(
+        &mut self,
+        span: Span,
+        (op, op_span): (ast::BinaryOp, Span),
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        expected: Expectation,
+        (compound, read): (bool, Option<Checked>),
+    ) -> Checked {
+        let base_op = match op {
+            ast::BinaryOp::Shl => tir::BinaryOp::Shl,
+            ast::BinaryOp::Shr => tir::BinaryOp::Shr,
+            _ => unreachable!("only `<<` and `>>` call `shift_binary`"),
+        };
+        let shown_op = if compound {
+            format!("{}=", op.text())
+        } else {
+            op.text().to_string()
+        };
+        let guide = (!compound)
+            .then(|| {
+                expected
+                    .ty()
+                    .map(payload)
+                    .filter(|ty| ty.is_int())
+                    .or_else(|| {
+                        self.pick_guide(span)
+                            .map(|(ty, _)| payload(ty))
+                            .filter(|ty| ty.is_int())
+                    })
+            })
+            .flatten()
+            .map(|ty| (lhs.span, ty, super::PickMode::Exact));
+        let mut l = match read {
+            Some(r) => r,
+            None => self.with_pick_guide(guide, |c| c.value(lhs, Expectation::Member)),
+        };
+        l = self.refuse_unit(lhs, l);
+        if !compound && let Err(reported) = self.join_member_operand(span, op.text(), lhs, &mut l) {
+            return Err(Poisoned::untyped(reported));
+        }
+        let l_ty_opt = type_of(&l).map(|t| self.resolved(t));
+        if let Some(l_ty) = l_ty_opt {
+            if l_ty.has_param() {
+                drop(self.expr(rhs, Expectation::Poisoned));
+                return Err(Poisoned::untyped(
+                    self.param_lacks(lhs.span, l_ty, &shown_op),
+                ));
+            }
+            if (!self.table.is_open_var(l_ty)
+                && !self.is_open_local_assoc(l_ty)
+                && l_ty.int_type().is_none())
+                || self.table.is_open_float(l_ty)
+            {
+                let closed_ty = if self.table.is_open_float(l_ty) {
+                    self.poison_open(std::slice::from_ref(&l));
+                    self.normalize_concrete(self.table.default_open(l_ty))
+                } else {
+                    let l_closed = self.close_open(l, Expectation::None);
+                    let closed_ty = type_of(&l_closed).unwrap_or(l_ty);
+                    l = l_closed;
+                    closed_ty
+                };
+                let r = self.value(rhs, Expectation::Poisoned);
+                let r = self.refuse_unit(rhs, r);
+                if let Err(ref failed) = r
+                    && failed.ty.is_none()
+                {
+                    return r;
+                }
+                if let Err(ref failed) = l
+                    && failed.ty.is_none()
+                {
+                    return l;
+                }
+                let reported = self.error(DiagnosticKind::NoOperator {
+                    ty: self.type_name(closed_ty),
+                    op: shown_op,
+                    at: lhs.span,
+                    leaf: None,
+                    form: crate::diagnostic::NoOperatorForm::Operator { make: None },
+                    needs: None,
+                });
+                return Err(Poisoned::untyped(reported));
+            }
+        }
+        let l_ty = l_ty_opt.map(|ty| {
+            let open_assoc = self.is_open_local_assoc(ty);
+            if open_assoc || self.table.is_open_var(ty) {
+                if !open_assoc && self.table.default_open(ty) == Type::I64 {
+                    self.table.narrow_to_integer(ty);
+                    ty
+                } else if self.table.holds_local(ty) {
+                    self.table_state.deferred_ops.push(DeferredOp::Bitwise {
+                        op: op.text(),
+                        compound,
+                        lhs_span: lhs.span,
+                        ty,
+                    });
+                    ty
+                } else {
+                    let int = self.table.fresh(Kind::Integer, op_span);
+                    let _ = self.unify(ty, int);
+                    self.table.resolve(ty)
+                }
+            } else {
+                ty
+            }
+        });
+        let r = self.value(rhs, Expectation::Required(Type::I64, Origin::ShiftAmount));
+        let r = self.refuse_unit(rhs, r);
+        let (r, r_mismatch) = if let Some(r_ty) = type_of(&r).filter(|t| t.has_param()) {
+            self.poison_open(&[l]);
+            return Err(Poisoned::untyped(
+                self.param_lacks(rhs.span, r_ty, &shown_op),
+            ));
+        } else {
+            self.settled(
+                rhs,
+                r,
+                Expectation::Required(Type::I64, Origin::ShiftAmount),
+            )
+        };
+        if let Err(ref failed) = l
+            && failed.ty.is_none()
+        {
+            return l;
+        }
+        let Some(out_ty) = l_ty else {
+            return Err(l.expect_err("failed left operand should carry error"));
+        };
+        let kind = l
+            .and_then(|l| {
+                r.map(|r| {
+                    let final_op = self.check_shift_amount(base_op, span, l.ty, &r);
+                    tir::ExprKind::Binary {
+                        op: final_op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        cover: None,
+                    }
+                })
+            })
+            .map_err(|failed| failed.reported());
+        typed(span, out_ty, r_mismatch, kind)
+    }
+}
+
+fn unchecked_shift(op: tir::BinaryOp) -> tir::BinaryOp {
+    match op {
+        tir::BinaryOp::Shl => tir::BinaryOp::ShlUnchecked,
+        tir::BinaryOp::Shr => tir::BinaryOp::ShrUnchecked,
+        tir::BinaryOp::ShrZero => tir::BinaryOp::ShrZeroUnchecked,
+        other => other,
+    }
+}
+
+fn upgrade_shift_expr(expr: &mut tir::Expr, to_unchecked: &rustc_hash::FxHashSet<Span>) {
+    expr.each_child_mut(&mut |child| upgrade_shift_expr(child, to_unchecked));
+    if to_unchecked.contains(&expr.span)
+        && let tir::ExprKind::Binary { op, .. } = &mut expr.kind
+    {
+        *op = unchecked_shift(*op);
+    }
+}
+
+fn upgrade_shift_stmt(stmt: &mut tir::Stmt, to_unchecked: &rustc_hash::FxHashSet<Span>) {
+    if let tir::Stmt::Compound { op, span, .. } = stmt
+        && to_unchecked.contains(span)
+    {
+        *op = unchecked_shift(*op);
     }
 }
 
@@ -2358,8 +3543,18 @@ fn rewrite_string_compound(stmt: &mut tir::Stmt) {
             Span::new(0, 0),
         ));
         let old = std::mem::replace(stmt, placeholder);
-        if let tir::Stmt::Compound { place, value, .. } = old {
-            *stmt = tir::Stmt::Append { place, value };
+        if let tir::Stmt::Compound {
+            place,
+            value,
+            cover,
+            ..
+        } = old
+        {
+            *stmt = tir::Stmt::Append {
+                place,
+                value,
+                cover,
+            };
         }
     }
 }
@@ -2481,12 +3676,9 @@ const NEGATABLE_TYPES: [Type; NEGATABLE_COUNT] = {
 pub(super) const NEGATABLE: &[Type] = &NEGATABLE_TYPES;
 
 /// The span of the operator token `text` between the operands at `left` and `right`: the head of
-/// their join. The gap holds no other token, but it can hold a comment after the token.
+/// their join. Skips whitespace and `//` comments so comment text cannot take the span.
 fn operator_head(source: &super::Source<'_>, [left, right]: [Span; 2], text: &str) -> Span {
-    let gap = Span::new(left.end(), right.start());
-    (source.text(gap).find(text)).map_or(gap, |at| {
-        Span::new(gap.start() + at, gap.start() + at + text.len())
-    })
+    source.token_in_gap(Span::new(left.end(), right.start()), text)
 }
 
 /// A `unit` value at `span`, in the place of a value that is not checked yet.

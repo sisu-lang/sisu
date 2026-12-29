@@ -72,7 +72,7 @@ codes! {
     UnexpectedClosingBracket = "E0007",
     DigitSeparator = "E0008",
     IntegerTooLarge = "E0009",
-    UnexpectedCharacter | LogicalOperatorWritten = "E0010",
+    UnexpectedCharacter = "E0010",
     Expected | JumpTakesBlock | LetTakesNoType | RangeBoundMissing = "E0011",
     Var = "E0013",
     FieldComma = "E0015",
@@ -243,6 +243,11 @@ codes! {
     MoveSelfInRequirement = "E0189",
     NoCopyNotAllowed = "E0190",
     CannotDisplay = "E0191",
+    TestOnMain = "E0192",
+    TestSignature = "E0193",
+    CallToTest = "E0194",
+    NeedsParentheses = "E0195",
+    ShiftOutOfRange = "E0196",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -430,8 +435,12 @@ pub(crate) enum DiagnosticKind {
     FloatNeedsDigits { at: Span, fix: Span },
     /// The exponent at `at`, from its `e` or `E` through its sign, with no digit after it.
     ExponentNeedsDigits { at: Span },
-    /// A float literal at `at` that rounds to infinity in `f64`.
-    FloatOutOfRange { at: Span },
+    /// A float literal at `at` that rounds to infinity in `ty`.
+    FloatOutOfRange {
+        ty: &'static str,
+        at: Span,
+        use_at: Option<Span>,
+    },
     /// The base prefix at `at` (`0` and `prefix`, an upper case `X`, `B` or `O`). `safe` is
     /// false when the lower case literal may still be rejected, as a bare 2^63 is. It is `None`
     /// after a `.` or `?.`, where the parser takes only a name, so no change of the prefix gives
@@ -447,9 +456,6 @@ pub(crate) enum DiagnosticKind {
     DigitOutsideBase { digit: char, radix: u32, at: Span },
     /// The character `c` at `at`, which Sisu does not use.
     UnexpectedCharacter { c: char, at: Span },
-    /// The `&` or `|` `c` at `at`, between two operands: logical and and logical or are `&&` and
-    /// `||`.
-    LogicalOperatorWritten { c: char, at: Span },
     /// The token `found` at `at`, where `what` should stand.
     Expected {
         what: String,
@@ -670,6 +676,18 @@ pub(crate) enum DiagnosticKind {
         is_param: bool,
         can_extend: bool,
     },
+    /// Bitwise operators mixed without parentheses (`NeedsParentheses`).
+    NeedsParentheses {
+        at: Span,
+        form: NeedsParenthesesForm,
+    },
+    /// Known shift amount out of range for an integer type (`ShiftOutOfRange`).
+    ShiftOutOfRange {
+        at: Span,
+        amount: i128,
+        ty: &'static str,
+        max: u8,
+    },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -711,6 +729,20 @@ pub(crate) enum DiagnosticKind {
         decl: String,
         at: Span,
         first: Span,
+    },
+    /// `@test` at `attr` placed on `main`, whose name is at `at`.
+    TestOnMain { at: Span, attr: Span },
+    /// A `@test` function at `attr` with an invalid signature part at `at`.
+    TestSignature {
+        at: Span,
+        attr: Span,
+        form: TestForm,
+    },
+    /// A direct call at `at` to a `@test` function named `name`, marked at `defined`.
+    CallToTest {
+        name: String,
+        at: Span,
+        defined: Span,
     },
     /// A use at `at` of the deprecated `kind` named `name`, marked `@deprecated` at `attr` with
     /// `reason`.
@@ -980,11 +1012,12 @@ pub(crate) enum DiagnosticKind {
         use_at: Option<Span>,
         extra_help: Option<IntegerFitHelp>,
     },
-    /// The integer literal `text` as written, at `at`, which the `f64` its position expects
-    /// does not hold exactly; `nearest` is the text of the `f64` it rounds to.
+    /// The integer literal `text` as written, at `at`, which the `ty` its position expects
+    /// does not hold exactly; `nearest` is the text of the `ty` it rounds to.
     NotExactlyF64 {
         text: String,
         nearest: String,
+        ty: &'static str,
         at: Span,
     },
     /// A `self` at `at`, outside a method.
@@ -1086,10 +1119,12 @@ pub(crate) enum DiagnosticKind {
         what: &'static str,
         at: Span,
     },
-    /// A call at `at` of `name`, which takes `want` arguments, with `found`.
+    /// A call at `at` of `name`, which takes `want` arguments (or `want..=want_max` when
+    /// `want_max` is `Some`), with `found`.
     ArgumentCount {
         name: String,
         want: usize,
+        want_max: Option<usize>,
         found: usize,
         at: Span,
     },
@@ -1671,13 +1706,13 @@ pub(crate) enum DiagnosticKind {
         uses: Vec<(Span, UsedBy, String)>,
     },
     /// The field or variant `name` (its `kind`), whose name in its declaration is at `at`, which
-    /// no live code reads or builds; `uses` are as `UnusedItem`'s. `shown` is the `dbg` call that
-    /// shows a field, which is not a read.
+    /// no live code reads or builds; `uses` are as `UnusedItem`'s. `shown` is the `dbg` or
+    /// `assert` call that shows a field, which is not a read.
     UnusedMember {
         kind: Definition,
         name: String,
         at: Span,
-        shown: Option<Span>,
+        shown: Option<(Span, ShownBy)>,
         uses: Vec<(Span, UsedBy, String)>,
     },
     /// The local `name`, or the parameter when `param`, declared at `at`, which nothing reads;
@@ -1688,9 +1723,10 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         fix: Vec<Span>,
     },
-    /// The comparison at `at`, `!=` when `negated`, one side of which is `f64.nan`, which no
-    /// number equals; `fix` is its `is_nan` test, when the other side is an `f64`.
+    /// The comparison at `at`, `!=` when `negated`, one side of which is `{ty}.nan`, which no
+    /// number equals; `fix` is its `is_nan` test, when the other side is a `{ty}`.
     NanComparison {
+        ty: &'static str,
         at: Span,
         negated: bool,
         fix: Option<NanFix>,
@@ -2252,14 +2288,21 @@ impl Definition {
     }
 }
 
+/// The construct that shows a field without reading it, for the `W0013` secondary label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShownBy {
+    Dbg,
+    Assert,
+}
+
 /// The W0012 or W0013 of the item or member `name`, whose name is at `at`. `shown` is the `dbg`
-/// call that shows it. `named` is the first type that names a struct or an enum.
+/// or `assert` call that shows it. `named` is the first type that names a struct or an enum.
 fn unused_name(
     code: Code,
     kind: Definition,
     name: &str,
     at: Span,
-    shown: Option<Span>,
+    shown: Option<(Span, ShownBy)>,
     named: Option<Span>,
     uses: Vec<(Span, UsedBy, String)>,
 ) -> Diagnostic {
@@ -2282,9 +2325,13 @@ fn unused_name(
     .with_label(format!("never {verb}"))
     .with_help(help);
     let d = match shown {
-        Some(call) => d.with_secondary(
+        Some((call, ShownBy::Dbg)) => d.with_secondary(
             call,
             format!("`dbg` can show `{name}` here, but `dbg` is not a read"),
+        ),
+        Some((call, ShownBy::Assert)) => d.with_secondary(
+            call,
+            format!("`assert` can show `{name}` on failure, but `assert` is not a read"),
         ),
         None => d,
     };
@@ -2477,6 +2524,10 @@ pub(crate) enum MismatchOrigin {
     PlaceIndex,
     /// The argument at `at` gave the type parameter `param` the type `ty`.
     Inferred { at: Span, param: String, ty: String },
+    /// The rule that `!` takes a `bool`, with optional help for an integer operand.
+    LogicalNot { help: Option<String> },
+    /// The rule that a shift amount is an `i64`.
+    ShiftAmount,
 }
 
 impl MismatchOrigin {
@@ -2508,6 +2559,8 @@ impl MismatchOrigin {
                 Some(at),
                 format!("this argument gives `{param}` the type `{ty}`"),
             ),
+            Self::LogicalNot { .. } => (None, "`!` takes a `bool`".to_string()),
+            Self::ShiftAmount => (None, "a shift amount is an `i64`".to_string()),
         }
     }
 }
@@ -2626,7 +2679,11 @@ pub(crate) enum JoinFix {
     /// Write the type `ty` after the name of a `let` that is at `name`.
     Declare { name: Span, ty: String },
     /// Write the integer literal at `at` as the float literal `text`.
-    FloatLiteral { at: Span, text: String },
+    FloatLiteral {
+        at: Span,
+        ty: &'static str,
+        text: String,
+    },
 }
 
 /// A rewrite or help that would give a mismatched value the type expected.
@@ -3395,6 +3452,16 @@ pub(crate) enum UnknownAttributeHelp {
     List(Vec<String>),
 }
 
+/// Which part of a `@test` function's signature is invalid (`TestSignature`).
+pub(crate) enum TestForm {
+    /// Type parameters (`<T>`) are not allowed on `@test`.
+    TypeParams,
+    /// Value parameters (`(x: i64)`) are not allowed on `@test`.
+    Params,
+    /// Return types other than `unit` are not allowed on `@test`.
+    ReturnType,
+}
+
 /// How an attribute argument does not fit (`AttributeArgument`).
 pub(crate) enum AttributeArgumentKind {
     /// An interpolated string in an attribute argument.
@@ -3419,12 +3486,18 @@ pub(crate) enum AttributeArgumentKind {
         attr: &'static str,
         label: &'static str,
     },
-    /// A `reason` string that is empty or holds only whitespace.
-    EmptyReason,
-    /// A `reason` string that holds a line break.
-    LineBreakInReason,
-    /// A `reason` string that holds a control character other than a line break.
-    ControlCharInReason,
+    /// An integer argument whose value is outside `min..=max`.
+    IntOutOfRange {
+        label: &'static str,
+        min: u64,
+        max: u64,
+    },
+    /// A string argument that is empty or holds only whitespace.
+    EmptyString { label: &'static str },
+    /// A string argument that holds a line break.
+    LineBreakInString { label: &'static str },
+    /// A string argument that holds a control character other than a line break.
+    ControlCharInString { label: &'static str },
     /// An argument label written twice on the same attribute.
     LabelTwice { label: &'static str, first: Span },
     /// An argument value whose kind does not match the parameter's kind.
@@ -3596,6 +3669,35 @@ pub(crate) enum NoOperatorForm {
     /// An operator of the type, with the help to make `make` conform: the type itself, or the
     /// part inside a type whose conformance has a bound that fails.
     Operator { make: Option<Make> },
+    /// `&`, `|`, or `^` on `bool`.
+    BoolBitwise { op: &'static str },
+    /// `~` on `bool` where no integer is expected.
+    BoolBitNot,
+    /// `&=` or `|=` on a `bool` place.
+    BoolCompound {
+        logical: &'static str,
+        place: Option<String>,
+    },
+    /// `^=` on a `bool` place.
+    BoolCompoundXor,
+}
+
+/// Shape of a `NeedsParentheses` diagnostic (`E0195`).
+#[derive(Clone)]
+pub(crate) enum NeedsParenthesesForm {
+    /// A bitwise operator mixed with arithmetic, `??`, a different bitwise operator, or a shift.
+    Mix {
+        outer: &'static str,
+        inner: Vec<(&'static str, Span)>,
+        two_shifts: bool,
+    },
+    /// A bitwise operator flanked by two comparison or equality operators.
+    BetweenComparisons {
+        op: &'static str,
+        left_cmp: Span,
+        right_cmp: Span,
+        detail: Option<(String, String)>,
+    },
 }
 
 /// Where a missing bound goes.
@@ -4018,8 +4120,12 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::ExponentNeedsDigits { at } => {
                 Diagnostic::coded(code, at, "an exponent needs digits")
             }
-            DiagnosticKind::FloatOutOfRange { at } => {
-                Diagnostic::coded(code, at, "literal out of range for `f64`")
+            DiagnosticKind::FloatOutOfRange { ty, at, use_at } => {
+                let mut d = Diagnostic::coded(code, at, format!("literal out of range for `{ty}`"));
+                if let Some(use_at) = use_at {
+                    d = d.with_secondary(use_at, format!("this use makes it an `{ty}`"));
+                }
+                d
             }
             DiagnosticKind::BasePrefixUpperCase {
                 prefix,
@@ -4063,14 +4169,6 @@ impl From<DiagnosticKind> for Diagnostic {
                     }),
                     _ => d,
                 }
-            }
-            DiagnosticKind::LogicalOperatorWritten { c, at } => {
-                let d = Diagnostic::coded(code, at, format!("unexpected character {}", shown(c)));
-                d.with_fix(match c {
-                    '&' => unsafe_fix("if you meant logical and, use `&&`", at, "&&"),
-                    '|' => unsafe_fix("if you meant logical or, use `||`", at, "||"),
-                    _ => unreachable!("a logical operator should be `&` or `|`"),
-                })
             }
             DiagnosticKind::Expected { what, found, at } => {
                 Diagnostic::coded(code, at, format!("expected {what}, found {found}"))
@@ -4529,6 +4627,42 @@ impl From<DiagnosticKind> for Diagnostic {
                         format!("`{ty}` has no `{op}`{}", since.unwrap_or_default()),
                         format!("this has type `{ty}`"),
                         conform_help(None, make.as_ref()),
+                    ),
+                    NoOperatorForm::BoolBitwise { op: raw } => {
+                        let help = match raw {
+                            "&" => "if you meant logical and, use `&&`",
+                            "|" => "if you meant logical or, use `||`",
+                            "^" => "use `!=` for exclusive or of two `bool`s",
+                            _ => unreachable!("only `&`, `|`, and `^` use BoolBitwise"),
+                        };
+                        (
+                            format!("`{ty}` has no `{op}`"),
+                            format!("this has type `{ty}`"),
+                            Some(help.to_string()),
+                        )
+                    }
+                    NoOperatorForm::BoolBitNot => (
+                        format!("`{ty}` has no `{op}`"),
+                        format!("this has type `{ty}`"),
+                        Some("use `!` for a `bool`".to_string()),
+                    ),
+                    NoOperatorForm::BoolCompound { logical, place } => {
+                        let help = match place {
+                            Some(place) => {
+                                format!("Sisu has no `{logical}=`; write `{place} = {place} {logical} ...`")
+                            }
+                            None => format!("Sisu has no `{logical}=`; assign with `{logical}`"),
+                        };
+                        (
+                            format!("`{ty}` has no `{op}`"),
+                            format!("this has type `{ty}`"),
+                            Some(help),
+                        )
+                    }
+                    NoOperatorForm::BoolCompoundXor => (
+                        format!("`{ty}` has no `{op}`"),
+                        format!("this has type `{ty}`"),
+                        Some("use `!=` for exclusive or of two `bool`s".to_string()),
                     ),
                 };
                 let d = Diagnostic::coded(code, at, message).with_label(label);
@@ -5285,6 +5419,79 @@ impl From<DiagnosticKind> for Diagnostic {
                     }
                 }
             }
+            DiagnosticKind::NeedsParentheses { at, form } => match form {
+                NeedsParenthesesForm::Mix {
+                    outer,
+                    inner,
+                    two_shifts,
+                } => {
+                    let (message, label, secondary_prefix) = if inner.len() > 1 {
+                        (
+                            format!("`{outer}` and the operators on each side of it need parentheses"),
+                            format!("this `{outer}` and the operators on each side can group in more than one way"),
+                            "mixed with this",
+                        )
+                    } else if two_shifts {
+                        (
+                            "two shifts need parentheses".to_string(),
+                            "two shifts can group in two ways".to_string(),
+                            "shifted again after this",
+                        )
+                    } else {
+                        let first = inner[0].0;
+                        (
+                            format!("`{outer}` and `{first}` need parentheses"),
+                            format!("this `{outer}` and the `{first}` next to it can group in two ways"),
+                            "mixed with this",
+                        )
+                    };
+                    let mut d = Diagnostic::coded(code, at, message).with_label(label);
+                    for (op, span) in inner {
+                        d = d.with_secondary(span, format!("{secondary_prefix} `{op}`"));
+                    }
+                    d.with_help("add parentheses to show which runs first")
+                }
+                NeedsParenthesesForm::BetweenComparisons {
+                    op,
+                    left_cmp,
+                    right_cmp,
+                    detail,
+                } => {
+                    let label = match detail {
+                        Some((lhs, rhs)) => {
+                            format!("this `{op}` joins `{lhs}` and `{rhs}`, not the two comparisons")
+                        }
+                        None => format!("this `{op}` sits between two comparisons"),
+                    };
+                    let help = match op {
+                        "&" => "add parentheses, or use `&&` to join two comparisons",
+                        "|" => "add parentheses, or use `||` to join two comparisons",
+                        "^" => "add parentheses, or use `!=` for exclusive or of two comparisons",
+                        "<<" | ">>" => "add parentheses around the shift",
+                        _ => unreachable!("only bitwise operators trigger BetweenComparisons"),
+                    };
+                    Diagnostic::coded(
+                        code,
+                        at,
+                        format!("`{op}` between two comparisons needs parentheses"),
+                    )
+                    .with_label(label)
+                    .with_secondary(left_cmp, "comparison here")
+                    .with_secondary(right_cmp, "comparison here")
+                    .with_help(help)
+                }
+            },
+            DiagnosticKind::ShiftOutOfRange {
+                at,
+                amount,
+                ty,
+                max,
+            } => Diagnostic::coded(
+                code,
+                at,
+                format!("shift amount {amount} is out of range for `{ty}`"),
+            )
+            .with_label(format!("the amount must be from 0 to {max}")),
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
                     Diagnostic::coded(code, at, "attribute on the same line as what follows it")
@@ -5401,20 +5608,60 @@ impl From<DiagnosticKind> for Diagnostic {
                         .with_label(format!("no `{label}`"))
                         .with_help(help)
                 }
-                AttributeArgumentKind::EmptyReason => {
-                    Diagnostic::coded(code, at, "the reason is empty")
+                AttributeArgumentKind::IntOutOfRange { label, min, max } => Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{label}` must be between {min} and {max}"),
+                )
+                .with_label("out of range")
+                .with_help(format!("use a value from {min} to {max}")),
+                AttributeArgumentKind::EmptyString { label } => {
+                    let message = if label == "reason" {
+                        "the reason is empty".to_string()
+                    } else {
+                        format!("`{label}` is empty")
+                    };
+                    let help = match label {
+                        "reason" => "give a reason that says what to use instead",
+                        "panic" => "give text that the panic message must contain",
+                        "skip" => "give a short reason why the test is skipped",
+                        _ => "give a non-empty value",
+                    };
+                    Diagnostic::coded(code, at, message)
                         .with_label("empty")
-                        .with_help("give a reason that says what to use instead")
+                        .with_help(help)
                 }
-                AttributeArgumentKind::LineBreakInReason => {
-                    Diagnostic::coded(code, at, "the reason is more than one line")
+                AttributeArgumentKind::LineBreakInString { label } => {
+                    let (message, help) = if label == "reason" {
+                        (
+                            "the reason is more than one line".to_string(),
+                            "keep it to one line; it is printed in a one-line warning",
+                        )
+                    } else {
+                        (
+                            format!("`{label}` is more than one line"),
+                            "keep it to one line",
+                        )
+                    };
+                    Diagnostic::coded(code, at, message)
                         .with_label("holds a line break")
-                        .with_help("keep it to one line; it is printed in a one-line warning")
+                        .with_help(help)
                 }
-                AttributeArgumentKind::ControlCharInReason => {
-                    Diagnostic::coded(code, at, "the reason holds a control character")
+                AttributeArgumentKind::ControlCharInString { label } => {
+                    let (message, help) = if label == "reason" {
+                        (
+                            "the reason holds a control character".to_string(),
+                            "write only printable text; the reason is printed to the terminal",
+                        )
+                    } else {
+                        (
+                            format!("`{label}` holds a control character"),
+                            "write only printable text",
+                        )
+                    };
+                    Diagnostic::coded(code, at, message)
                         .with_label("control character")
-                        .with_help("write only printable text; the reason is printed to the terminal")
+                        .with_help(help)
                 }
                 AttributeArgumentKind::LabelTwice { label, first } => {
                     Diagnostic::coded(code, at, format!("`{label}` given twice"))
@@ -5486,6 +5733,43 @@ impl From<DiagnosticKind> for Diagnostic {
             .with_label(format!("conflicts with `@{first_name}`"))
             .with_secondary(first, format!("`@{first_name}` is here"))
             .with_help("keep one of them"),
+            DiagnosticKind::TestOnMain { at, attr } => {
+                Diagnostic::coded(code, at, "`main` cannot carry `@test`")
+                    .with_label("program entry point")
+                    .with_secondary(attr, "marked as a test here")
+                    .with_help("move the test into a separate `@test` function")
+            }
+            DiagnosticKind::TestSignature { at, attr, form } => {
+                let (message, label, help) = match form {
+                    TestForm::TypeParams => (
+                        "a `@test` function takes no type parameters",
+                        "type parameters not allowed",
+                        "call a generic helper function from a non-generic `@test` function",
+                    ),
+                    TestForm::Params => (
+                        "a `@test` function takes no parameters",
+                        "parameters not allowed",
+                        "remove the parameters or move the logic into a helper function",
+                    ),
+                    TestForm::ReturnType => (
+                        "a `@test` function must return `unit`",
+                        "expected `unit`",
+                        "remove the return type",
+                    ),
+                };
+                Diagnostic::coded(code, at, message)
+                    .with_label(label)
+                    .with_secondary(attr, "marked as a test here")
+                    .with_help(help)
+            }
+            DiagnosticKind::CallToTest {
+                name,
+                at,
+                defined,
+            } => Diagnostic::coded(code, at, format!("cannot call `@test` function `{name}`"))
+                .with_label("test function")
+                .with_secondary(defined, "defined as a test here")
+                .with_help("move the shared logic into a normal helper function"),
             DiagnosticKind::Deprecated {
                 kind,
                 name,
@@ -5830,12 +6114,19 @@ impl From<DiagnosticKind> for Diagnostic {
                     Diagnostic::coded(code, at, format!("expected {want}, found `{got}`"));
                 // A rule labels the mistake. No diagnostic points into the prelude, so a fact
                 // there is a note.
+                let not_int_help = match &origin {
+                    Some(MismatchOrigin::LogicalNot { help }) => help.clone(),
+                    _ => None,
+                };
                 d = match origin.map(|origin| origin.text(&want)) {
                     Some((None, text)) => d.with_label(text),
                     Some((Some(at), text)) if at.in_prelude() => d.with_note(text),
                     Some((Some(at), text)) => d.with_secondary(at, text),
                     None => d,
                 };
+                if let Some(help) = not_int_help {
+                    d = d.with_help(help);
+                }
                 if conversion {
                     d = d.with_help(
                         "a conversion that can fail gives an optional: give a default with `??`, or unwrap it with `if let`",
@@ -5982,8 +6273,8 @@ impl From<DiagnosticKind> for Diagnostic {
                             replacement: format!(": {ty}"),
                         }],
                     }),
-                    Some(JoinFix::FloatLiteral { at, text }) => d.with_fix(Fix {
-                        message: format!("if this should be an `f64`, write `{text}`"),
+                    Some(JoinFix::FloatLiteral { at, ty, text }) => d.with_fix(Fix {
+                        message: format!("if this should be an `{ty}`, write `{text}`"),
                         safe: false,
                         edits: vec![Edit {
                             span: at,
@@ -6158,18 +6449,21 @@ impl From<DiagnosticKind> for Diagnostic {
                 }
                 d.with_help(help)
             }
-            DiagnosticKind::NotExactlyF64 { text, nearest, at } => {
-                Diagnostic::coded(code, at, format!("`{text}` is not exactly an `f64`")).with_fix(
-                    Fix {
-                        message: format!("write `{nearest}`"),
-                        safe: true,
-                        edits: vec![Edit {
-                            span: at,
-                            replacement: nearest,
-                        }],
-                    },
-                )
-            }
+            DiagnosticKind::NotExactlyF64 {
+                text,
+                nearest,
+                ty,
+                at,
+            } => Diagnostic::coded(code, at, format!("`{text}` is not exactly an `{ty}`")).with_fix(
+                Fix {
+                    message: format!("write `{nearest}`"),
+                    safe: true,
+                    edits: vec![Edit {
+                        span: at,
+                        replacement: nearest,
+                    }],
+                },
+            ),
             DiagnosticKind::SelfOutsideMethod { at } => {
                 Diagnostic::coded(code, at, "`self` is only available in a method")
             }
@@ -6381,26 +6675,39 @@ impl From<DiagnosticKind> for Diagnostic {
                 name,
                 at,
                 suggestion,
-            } => similar(
-                Diagnostic::coded(code, at, format!("cannot find function `{name}`")),
-                at,
-                suggestion,
-            ),
+            } => {
+                let d = similar(
+                    Diagnostic::coded(code, at, format!("cannot find function `{name}`")),
+                    at,
+                    suggestion,
+                );
+                match name.as_str() {
+                    "assert_eq" => d.with_help(
+                        "Sisu uses `assert(a == b)` and prints both values on failure",
+                    ),
+                    "assert_ne" => d.with_help(
+                        "Sisu uses `assert(a != b)` and prints both values on failure",
+                    ),
+                    _ => d,
+                }
+            }
             DiagnosticKind::NotAFunction { name, what, at } => {
                 Diagnostic::coded(code, at, format!("`{name}` is {what}, not a function"))
             }
             DiagnosticKind::ArgumentCount {
                 name,
                 want,
+                want_max,
                 found,
                 at,
             } => {
-                let plural = if want == 1 { "" } else { "s" };
-                Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`{name}` takes {want} argument{plural}, found {found}"),
-                )
+                let message = if let Some(max) = want_max {
+                    format!("`{name}` takes {want} or {max} arguments, found {found}")
+                } else {
+                    let plural = if want == 1 { "" } else { "s" };
+                    format!("`{name}` takes {want} argument{plural}, found {found}")
+                };
+                Diagnostic::coded(code, at, message)
             }
             DiagnosticKind::AlreadyConverted {
                 value,
@@ -7207,7 +7514,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 let d = Diagnostic::coded(code, at, "Sisu has no `**`").with_help("use `x.pow(y)`");
                 match fix {
                     Some(PowerFix { left, right }) => d.with_fix(Fix {
-                        message: "try a `pow` call, which needs an `f64` on the left".to_string(),
+                        message: "try a `pow` call, which needs a float on the left".to_string(),
                         safe: false,
                         edits: vec![
                             Edit {
@@ -8108,12 +8415,17 @@ impl From<DiagnosticKind> for Diagnostic {
             )
             .with_label(format!("`{holder}` is {limit} types deep here"))
             .with_help("a type that nests this deep may instantiate itself without end"),
-            DiagnosticKind::NanComparison { at, negated, fix } => {
+            DiagnosticKind::NanComparison {
+                ty,
+                at,
+                negated,
+                fix,
+            } => {
                 let always = if negated { "true" } else { "false" };
                 let d = Diagnostic::coded(
                     code,
                     at,
-                    format!("comparison with `f64.nan` is always {always}"),
+                    format!("comparison with `{ty}.nan` is always {always}"),
                 )
                 .with_help("`nan` is not equal to any number, itself included; test for it with `is_nan()`");
                 match fix {

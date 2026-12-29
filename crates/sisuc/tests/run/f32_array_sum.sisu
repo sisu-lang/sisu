@@ -1,0 +1,7 @@
+// GIVEN an `[f32]` array `[0.5, 0.25]`
+// WHEN `.sum()` is called
+// THEN it prints `0.75`
+fn main() {
+    let xs: [f32] = [0.5, 0.25]
+    print(xs.sum())
+}

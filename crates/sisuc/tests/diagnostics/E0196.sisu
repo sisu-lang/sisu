@@ -1,0 +1,7 @@
+// GIVEN an i64 shift by known amount 64
+// WHEN checked
+// THEN it reports E0196 for i64
+fn main() {
+    let x = 1
+    print(x << 64)
+}

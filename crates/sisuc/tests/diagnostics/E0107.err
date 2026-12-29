@@ -5,7 +5,7 @@ error[E0107]: Sisu has no `**`
   |             ^^
   |
   = help: use `x.pow(y)`
-help: try a `pow` call, which needs an `f64` on the left
+help: try a `pow` call, which needs a float on the left
   |
 3 -     print(x ** 2)
 3 +     print(x.pow(2))

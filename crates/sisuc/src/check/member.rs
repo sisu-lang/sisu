@@ -138,6 +138,19 @@ impl Checker<'_> {
                 return Err(Poisoned::untyped(reported));
             }
         };
+        let op_span = self
+            .source
+            .token_in_gap(Span::new(receiver.span.end(), name.span.start()), "?.");
+        let cover = Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::OptionalChain,
+            then_span: op_span,
+            then_body: Some(Span::new(op_span.end(), span.end())),
+            else_span: op_span,
+            else_body: Some(receiver.span.to(op_span)),
+            header_span: Some(receiver.span.to(op_span)),
+            then_id: None,
+            else_id: None,
+        }));
         let bind = self.fresh(payload);
         // Flatten chained `?.` accesses (`o?.f?.size()`, `o?.f?.name`) so intermediate move-only
         // fields stay read in place instead of being wrapped into a temporary optional value.
@@ -179,6 +192,7 @@ impl Checker<'_> {
                     b,
                     member_scrutinee.expect("member_scrutinee should be Some when bind is Some"),
                     member,
+                    cover,
                 ),
                 None => member.map(|m| {
                     let opt_ty = as_optional(m.ty);
@@ -218,9 +232,9 @@ impl Checker<'_> {
                                 });
                                 return wrap_safe_chain(member, chain);
                             }
-                            safe_value(span, b, Ok(inner), member)
+                            safe_value(span, b, Ok(inner), member, cover)
                         } else {
-                            safe_value(span, b, scrutinee, member)
+                            safe_value(span, b, scrutinee, member, cover)
                         }
                     }
                     None => member.map(|m| {
@@ -1288,6 +1302,7 @@ pub(super) fn safe_value(
     bind: tir::LocalId,
     scrutinee: Checked,
     member: Checked,
+    cover: Option<Box<tir::BranchCover>>,
 ) -> Checked {
     let ty = match known_type(&member) {
         Ok(ty) => as_optional(ty),
@@ -1318,15 +1333,22 @@ pub(super) fn safe_value(
         value,
         none,
         span,
+        cover,
     ))
 }
 
+/// One peeled `SafeAccess` guard entry from `unwrap_safe_chain`.
+type SafeChainEntry = (
+    tir::IfSomeOrigin,
+    tir::LocalId,
+    tir::Expr,
+    Span,
+    Option<Box<tir::BranchCover>>,
+);
+
 /// Peels nested `SafeAccess` `IfSome` nodes whose `then_block` is a single value and whose
 /// `else_block` is `None`, returning the innermost value and recording the outer guards.
-fn unwrap_safe_chain(
-    mut expr: tir::Expr,
-    chain: &mut Vec<(tir::IfSomeOrigin, tir::LocalId, tir::Expr, Span)>,
-) -> tir::Expr {
+fn unwrap_safe_chain(mut expr: tir::Expr, chain: &mut Vec<SafeChainEntry>) -> tir::Expr {
     loop {
         let is_plain_safe = matches!(
             &expr.kind,
@@ -1353,12 +1375,13 @@ fn unwrap_safe_chain(
             bind,
             scrutinee,
             then_block,
+            cover,
             ..
         } = expr.kind
         else {
             unreachable!("checked by `is_plain_safe` above");
         };
-        chain.push((*origin, bind, *scrutinee, span));
+        chain.push((*origin, bind, *scrutinee, span, cover));
         expr = *then_block
             .value
             .expect("a plain safe-access node should carry a value");
@@ -1366,15 +1389,12 @@ fn unwrap_safe_chain(
 }
 
 /// Re-wraps `result` inside the `SafeAccess` guards popped by `unwrap_safe_chain`.
-fn wrap_safe_chain(
-    result: Checked,
-    chain: Vec<(tir::IfSomeOrigin, tir::LocalId, tir::Expr, Span)>,
-) -> Checked {
+fn wrap_safe_chain(result: Checked, chain: Vec<SafeChainEntry>) -> Checked {
     let mut expr = result?;
     let ty = expr.ty;
-    for (origin, bind, scrutinee, span) in chain.into_iter().rev() {
+    for (origin, bind, scrutinee, span, cover) in chain.into_iter().rev() {
         let none = Some(tir::Expr::new(tir::ExprKind::None, ty, span));
-        expr = if_some(origin, bind, scrutinee, expr, none, span);
+        expr = if_some(origin, bind, scrutinee, expr, none, span, cover);
     }
     Ok(expr)
 }

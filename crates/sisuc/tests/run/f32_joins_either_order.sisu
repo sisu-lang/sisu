@@ -1,0 +1,18 @@
+// GIVEN a generic `pick`, an `f32` value `x`, and open float literals in every join form
+// WHEN the program is built and run
+// THEN each join settles the float literal to `f32` in either order
+fn pick<T>(_a: T, b: T) -> T { b }
+
+fn main() {
+    let x: f32 = 2.0
+    print(x * 0.1)
+    print([x, 1.5])
+    print([1.5, x])
+    print(if x > 1.0 { x } else { 0.5 })
+    print(if let _ = Some(x) { 0.5 } else { x })
+    print(match x > 1.0 { true => 0.5; false => x })
+    print({ let o: f32? = None; o ?? 0.5 })
+    print(loop { if x < 0.0 { break 0.5 }; break x })
+    print({ let mut t = 0.5; t += x; t })
+    print(pick(0.5, x))
+}

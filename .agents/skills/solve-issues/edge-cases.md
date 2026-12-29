@@ -38,18 +38,16 @@ A failure for a missing file or a missing git repository does not count.
 
 ## Mutation triage
 
-When `make mutation-test` stops at once with more than 300 mutants:
+Choose files by risk every time, not only above 300 mutants:
 
-- Choose the files that earn a run (`docs/development.md`, Build and test).
-- Test them in one run, with one `--file` for each and the same `LOG=`. The log then holds the summary that step 7.5 passes to `review-sisu`.
-- A diff that only moves code can have no file that earns a run. Record that in the ledger and omit `--mutation-log` in step 7.5.
+- Run `scripts/mutants.sh <base> --list` to see the mutant count per file.
+- Target new algorithms and accept/reject rules, at roughly 100 mutants or fewer, using one `--file` per file (`docs/development.md`, Build and test).
+- A diff that only moves or renames code can have no file that earns a run. Record `no risk-selected files` in the ledger and skip the run.
 - Use `MUTANTS_MAX=<n>` only when the user asks for all of them.
 
-Start with `ARGS=--pass1-only` for a diff over about 100 mutants or many expected unit-test misses. Use `make mutation-test LOG=<log> ARGS=--pass1-only` or `--pass1-only` on `scripts/mutants.sh` to skip pass 2. When pass 1 misses 1 to 25 or times out, run `make mutation-test` without `--pass1-only`. When the log prints `mutation-test: pass 1 (unit tests) missed N` with `N > 25`:
+`make mutation-test` runs pass 1 (unit tests) by default. Add `--pass2` or a quoted filtered run (`ARGS="--file <a> -- -E 'test(<name>)'"`) only for `mir/` and `codegen/`, where end-to-end tests matter most.
 
-1. Stop the run.
-2. Read pass 1's misses from the `MISSED` lines above that line (`grep -a '^MISSED' <log>`).
-3. Add unit tests for the real misses, commit them, and run `make mutation-test` without `--pass1-only`. That runs pass 2 before step 7.5. Or run `scripts/mutants.sh --log <same log> <base> --file <a> ... -- -E <filter>` once. The last line of the new run is the summary for step 7.5.
+Read pass 1 misses and timeouts from the log (`grep -aE '^(MISSED|TIMEOUT)' <log>`). Add a test only when a survivor changes output, acceptance, or complexity class (`CODING_STANDARDS.md`, Tests). Otherwise record a one-line note (equivalent, redundant code, or extra linear work) and move on. Keep `review-sisu/edge-cases.md` rule 6: a survivor alone never justifies deleting code. Record one tally line in the ledger: `mutants: <gaps> gaps, <redundant> redundant, <equiv> equiv, <bugs> bugs`.
 
 Before you commit a mutant-killing test, verify that it fails against its target mutant. Apply the mutant edit locally, run the targeted `cargo nextest` test, and restore the source byte for byte. `scripts/mutants.sh` refuses uncommitted `.rs` changes.
 

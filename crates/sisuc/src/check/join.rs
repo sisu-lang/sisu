@@ -320,7 +320,11 @@ impl Checker<'_> {
         // is no candidate: the members join by themselves, and the context gives the variable
         // their type.
         let required = match expected {
-            Expectation::Required(ty, _) if self.open_join_target(ty) => None,
+            Expectation::Required(ty, _)
+                if self.bare_variable(ty) && !self.optional_open_number(ty) =>
+            {
+                None
+            }
             Expectation::Required(ty, origin) => Some((ty, origin)),
             Expectation::None | Expectation::Poisoned | Expectation::Member => None,
         };
@@ -610,7 +614,7 @@ fn pick_watch_root_from(table: &Table, roots: &[u32]) -> Option<u32> {
     roots
         .iter()
         .copied()
-        .find(|&root| !table.is_open_int(root))
+        .find(|&root| table.default_numeric_ty(root).is_none())
         .or_else(|| roots.first().copied())
 }
 
@@ -1593,7 +1597,7 @@ impl Checker<'_> {
                             Some(want) if self.table.open_assoc_to_watch(want).is_none() => {
                                 debug_assert!(
                                     !self.table.holds_open_any(want),
-                                    "Int-only defaulting should not produce an open Any target"
+                                    "numeric-only defaulting should not produce an open Any target"
                                 );
                                 held.want = want;
                                 non_assoc_ready.push_back(HeldIdx(idx));
@@ -1607,7 +1611,7 @@ impl Checker<'_> {
                                     bound_any
                                         && want.holds_infer()
                                         && !self.table.holds_open_any(want),
-                                    "shifted defaulting target should stay open Int-only after binding a root"
+                                    "shifted defaulting target should stay open numeric-only after binding a root"
                                 );
                                 held.want = want;
                                 let root = pick_held_watch_root(&self.table, want)
@@ -1851,10 +1855,13 @@ impl Checker<'_> {
         if taking.is_empty() && !left_out {
             return Ok(Joined::Never);
         }
-        // Without its poisoned member, a join is typed only by a required type or by a member that
-        // states its type.
+        // Without its poisoned member, a join needs a required type or a member with a stated
+        // type. An open `Kind::Float` literal counts as stated.
         let stated = |c: &Self, i: usize| {
-            member_type(members[i].value).is_some_and(|ty| !c.table.resolve(ty).holds_infer())
+            member_type(members[i].value).is_some_and(|ty| {
+                let resolved = c.table.resolve(ty);
+                !resolved.holds_infer() || c.table.is_open_float(resolved)
+            })
         };
         if required.is_none() && left_out && !taking.iter().any(|&i| stated(self, i)) {
             return Ok(Joined::Untyped);
@@ -3205,7 +3212,8 @@ impl Checker<'_> {
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
-            | ExprKind::MutCall { .. } => None,
+            | ExprKind::MutCall { .. }
+            | ExprKind::Assert { .. } => None,
         }
     }
 
@@ -3493,7 +3501,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         ExprKind::ArrayFill { value, .. }
         | ExprKind::Wrap(value)
         | ExprKind::Dbg { operand: value, .. } => f(value),
-        ExprKind::Loop { body, crossed } => {
+        ExprKind::Loop { body, crossed, .. } => {
             let crossed = *crossed;
             each_loop_break_block_mut(
                 body,
@@ -3566,6 +3574,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::Concat { .. }
         | ExprKind::Compare { .. }
         | ExprKind::Equal { .. }
+        | ExprKind::Assert { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. }
         | ExprKind::Return(_)
@@ -3634,7 +3643,7 @@ pub(super) fn each_loop_break_block_mut(
                 each_loop_break_expr_mut(e, depth, crossed, on_before, on_after, on_for_array);
             }
             tir::Stmt::Assign { place, value, .. }
-            | tir::Stmt::Append { place, value }
+            | tir::Stmt::Append { place, value, .. }
             | tir::Stmt::Push { place, value, .. }
             | tir::Stmt::Compound { place, value, .. } => {
                 place.each_expr_mut(&mut |e| {
@@ -3713,6 +3722,7 @@ pub(super) fn each_loop_break_expr_mut(
             cond,
             then_block,
             else_block,
+            ..
         } = &mut e.kind
         {
             each_loop_break_expr_mut(cond, inner, crossed, on_before, on_after, on_for_array);
@@ -4101,7 +4111,8 @@ mod tests {
         let kind = ExprKind::If {
             cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
             then_block: block(then),
-            else_block: Some(block(other)),
+            else_block: Some(Box::new(block(other))),
+            cover: None,
         };
         tir::Expr::new(kind, ty, at(n))
     }
@@ -4122,6 +4133,7 @@ mod tests {
             cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
             then_block,
             else_block: None,
+            cover: None,
         };
         tir::Expr::new(kind, Type::UNIT, at(n))
     }

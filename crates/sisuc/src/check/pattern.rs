@@ -248,9 +248,15 @@ impl Checker<'_> {
         let raw_scrutinee = checked.as_ref().ok().and_then(|e| self.raw_expr_type(e));
         let mut position = type_of(&checked);
         let cannot = position
-            .take_if(|&mut ty| !matchable(ty) && !self.table.is_open_var(ty))
+            .take_if(|&mut ty| {
+                !matchable(ty) && (!self.table.is_open_var(ty) || self.table.is_open_float(ty))
+            })
             .map(|ty| {
-                let ty = self.type_name(ty);
+                let shown = self.table.default_open(ty);
+                if self.table.is_open_float(ty) {
+                    self.table.poison(ty);
+                }
+                let ty = self.type_name(shown);
                 self.error(DiagnosticKind::CannotMatch {
                     ty,
                     at: scrutinee.span,
@@ -446,13 +452,18 @@ impl Checker<'_> {
             .zip(guards)
             .zip(blocks)
             .zip(reachable)
-            .map(|(((pattern, guard), body), reachable)| {
+            .zip(arms.iter())
+            .map(|((((pattern, guard), body), reachable), arm_ast)| {
                 let pattern = pattern.expect("`join` should bind the pattern of every arm");
                 let (pattern, bindings) = pattern.map_err(|own| {
                     own.or(unmatched).expect(
                         "a pattern with no error of its own should be at an `Error` position",
                     )
                 })?;
+                let cover_guard_if = arm_ast.guard.as_ref().map(|g| {
+                    self.source
+                        .token_in_gap(Span::new(arm_ast.pattern.span.end(), g.span.start()), "if")
+                });
                 Ok(tir::Arm {
                     pattern,
                     bindings,
@@ -460,15 +471,22 @@ impl Checker<'_> {
                     body: body.map_err(|p| p.reported())?,
                     reachable,
                     made: false,
+                    cover_arm: None,
+                    cover_guard_false: None,
+                    cover_span: Some(arm_ast.pattern.span.to(arm_ast.body.span)),
+                    cover_guard_if,
                 })
             })
             .collect();
+        let scrutinee_span = scrutinee.span;
         match (checked, arms, ty) {
             (Ok(scrutinee), Ok(arms), Ok(ty)) => Ok(tir::Expr::new(
                 tir::ExprKind::Match {
                     temp: self.fresh(scrutinee.ty),
                     scrutinee: Box::new(scrutinee),
                     arms,
+                    cover: None,
+                    cover_header: Some(keyword.to(scrutinee_span)),
                 },
                 ty,
                 span,
@@ -905,7 +923,7 @@ impl Checker<'_> {
         if let TypeKind::Optional(payload) = ty.kind() {
             return self.optional_pattern(p, ty, payload, raw_ty, keyword, bound);
         }
-        let open = self.table.is_open_var(ty);
+        let open = self.table.is_open_var(ty) && !self.table.is_open_float(ty);
         let names_only = !matchable(ty) && !open;
         match &p.kind {
             ast::PatternKind::None
@@ -2027,7 +2045,11 @@ impl Checker<'_> {
 
     /// "a `ty` position takes only a name or `_`", at `at`.
     fn only_names(&mut self, ty: Type, at: Span) -> Reported {
-        let ty = self.type_name(ty);
+        let shown = self.table.default_open(ty);
+        if self.table.is_open_float(ty) {
+            self.table.poison(ty);
+        }
+        let ty = self.type_name(shown);
         self.error(DiagnosticKind::OnlyNamePosition { ty, at })
     }
 
@@ -2177,6 +2199,7 @@ impl Checker<'_> {
         (pattern, bindings): (tir::Pattern, Vec<tir::LocalId>),
         then_block: tir::Block,
         else_block: Option<tir::Block>,
+        cover: Option<Box<tir::BranchCover>>,
     ) -> tir::ExprKind {
         let span = pattern.span;
         let other = tir::Pattern {
@@ -2194,6 +2217,10 @@ impl Checker<'_> {
                     body: then_block,
                     reachable: true,
                     made: false,
+                    cover_arm: None,
+                    cover_guard_false: None,
+                    cover_span: None,
+                    cover_guard_if: None,
                 },
                 tir::Arm {
                     pattern: other,
@@ -2202,8 +2229,14 @@ impl Checker<'_> {
                     made: else_block.is_none(),
                     body: else_block.unwrap_or_else(empty_block),
                     reachable: true,
+                    cover_arm: None,
+                    cover_guard_false: None,
+                    cover_span: None,
+                    cover_guard_if: None,
                 },
             ],
+            cover,
+            cover_header: None,
         }
     }
 }

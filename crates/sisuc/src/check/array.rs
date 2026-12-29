@@ -245,7 +245,9 @@ impl Checker<'_> {
     fn element_expectation(&self, expected: Expectation) -> Expectation {
         match expected {
             Expectation::Required(..) => match expected_element(expected.ty()) {
-                Some(element) if !self.open_join_target(element) => {
+                Some(element)
+                    if !self.bare_variable(element) || self.optional_open_number(element) =>
+                {
                     Expectation::Required(element, expected.origin())
                 }
                 _ => Expectation::None,
@@ -667,6 +669,7 @@ impl Checker<'_> {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, name),
                 want: arity,
+                want_max: None,
                 found: args.len(),
                 at: span,
             };

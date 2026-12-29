@@ -1,0 +1,16 @@
+error[E0159]: `string` has no `<<=`
+  --> E0159-deferred-compound.sisu:10:5
+   |
+10 |     x <<= 1
+   |     ^ this has type `string`
+
+error[E0159]: `bool` has no `&=`
+  --> E0159-deferred-compound.sisu:13:5
+   |
+13 |     y &= y
+   |     ^ this has type `bool`
+   |
+   = help: Sisu has no `&&=`; write `y = y && ...`
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0159

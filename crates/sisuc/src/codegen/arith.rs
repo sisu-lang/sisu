@@ -1,15 +1,35 @@
 //! Checked integer operations: arithmetic that panics on overflow or a zero divisor, and
 //! comparisons.
 
+use inkwell::AddressSpace;
 use inkwell::intrinsics::Intrinsic;
-use inkwell::values::{BasicValueEnum, FloatValue, IntValue};
+use inkwell::module::Linkage;
+use inkwell::values::{BasicValueEnum, FloatValue, FunctionValue, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
-use super::{Codegen, POSITIONED};
+use super::{Codegen, POSITIONED, abi};
 use crate::diagnostic::Panic;
 use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{BinaryOp, CompareOp, Type, TypeKind};
+
+/// Shift instruction emitted by an internal `noinline` shift helper.
+#[derive(Clone, Copy)]
+enum ShiftKind {
+    Shl,
+    Ashr,
+    Lshr,
+}
+
+impl ShiftKind {
+    fn name(self) -> &'static str {
+        match self {
+            ShiftKind::Shl => "shl",
+            ShiftKind::Ashr => "ashr",
+            ShiftKind::Lshr => "lshr",
+        }
+    }
+}
 
 impl<'ctx> Codegen<'ctx, '_> {
     /// Emits `lhs op rhs` for two evaluated operands of type `ty`.
@@ -44,7 +64,16 @@ impl<'ctx> Codegen<'ctx, '_> {
             | BinaryOp::Sub
             | BinaryOp::Mul
             | BinaryOp::Div
-            | BinaryOp::Rem => {}
+            | BinaryOp::Rem
+            | BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::ShlUnchecked
+            | BinaryOp::Shr
+            | BinaryOp::ShrUnchecked
+            | BinaryOp::ShrZero
+            | BinaryOp::ShrZeroUnchecked => {}
         }
         let int = match ty
             .number_type()
@@ -74,11 +103,171 @@ impl<'ctx> Codegen<'ctx, '_> {
             BinaryOp::Sub => self.checked(&intrinsic("sub"), l, r, span),
             BinaryOp::Mul => self.checked(&intrinsic("mul"), l, r, span),
             BinaryOp::Div | BinaryOp::Rem => self.division(op == BinaryOp::Rem, signed, l, r, span),
+            BinaryOp::BitAnd => self.builder.build_and(l, r, "band").expect(POSITIONED),
+            BinaryOp::BitOr => self.builder.build_or(l, r, "bor").expect(POSITIONED),
+            BinaryOp::BitXor => self.builder.build_xor(l, r, "bxor").expect(POSITIONED),
+            BinaryOp::ShlUnchecked => {
+                let amt = self.trunc_shift_amount(r, int);
+                self.builder
+                    .build_left_shift(l, amt, "shl")
+                    .expect(POSITIONED)
+            }
+            BinaryOp::ShrUnchecked => {
+                let amt = self.trunc_shift_amount(r, int);
+                self.builder
+                    .build_right_shift(l, amt, signed, "shr")
+                    .expect(POSITIONED)
+            }
+            BinaryOp::ShrZeroUnchecked => {
+                let amt = self.trunc_shift_amount(r, int);
+                self.builder
+                    .build_right_shift(l, amt, false, "lshr")
+                    .expect(POSITIONED)
+            }
+            BinaryOp::Shl => self.call_shift_helper(ShiftKind::Shl, int, l, r, span),
+            BinaryOp::Shr => self.call_shift_helper(
+                if signed {
+                    ShiftKind::Ashr
+                } else {
+                    ShiftKind::Lshr
+                },
+                int,
+                l,
+                r,
+                span,
+            ),
+            BinaryOp::ShrZero => self.call_shift_helper(ShiftKind::Lshr, int, l, r, span),
             BinaryOp::And | BinaryOp::Or => {
                 unreachable!("`&&` and `||` should be handled above")
             }
         }
         .into()
+    }
+
+    /// Truncates an `i64` shift amount to `int`'s LLVM integer width when narrower than 64 bits.
+    fn trunc_shift_amount(&self, amount: IntValue<'ctx>, int: IntType) -> IntValue<'ctx> {
+        let target = self.int_llvm_type(int);
+        if int.bytes() < 8 {
+            self.builder
+                .build_int_truncate(amount, target, "shamt")
+                .expect(POSITIONED)
+        } else {
+            amount
+        }
+    }
+
+    /// Calls the internal `noinline` shift helper for `(kind, int)` with the panic site of `span`.
+    fn call_shift_helper(
+        &self,
+        kind: ShiftKind,
+        int: IntType,
+        lhs: IntValue<'ctx>,
+        rhs: IntValue<'ctx>,
+        span: Span,
+    ) -> IntValue<'ctx> {
+        let helper = self.shift_helper(kind, int);
+        let (loc_ptr, loc_len) = match self.caller.get() {
+            Some(caller) => caller,
+            None => self.text(&self.location(span)),
+        };
+        self.builder
+            .build_call(
+                helper,
+                &[lhs.into(), rhs.into(), loc_ptr.into(), loc_len.into()],
+                "shift",
+            )
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("shift helper should return an integer")
+            .into_int_value()
+    }
+
+    /// Looks up or emits `@sisu.shift.{shl,ashr,lshr}.{name}` as an internal `noinline` helper.
+    fn shift_helper(&self, kind: ShiftKind, int: IntType) -> FunctionValue<'ctx> {
+        let symbol = format!("sisu.shift.{}.{}", kind.name(), int.name());
+        if let Some(existing) = self.module.get_function(&symbol) {
+            return existing;
+        }
+        let int_ty = self.int_llvm_type(int);
+        let i64_ty = self.context.i64_type();
+        let ptr_ty = self.context.ptr_type(AddressSpace::default());
+        let fn_ty = int_ty.fn_type(
+            &[int_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
+            false,
+        );
+        let func = self
+            .module
+            .add_function(&symbol, fn_ty, Some(Linkage::Internal));
+        self.mark_noinline(func);
+
+        let saved = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(func, "entry");
+        let panic_bb = self.context.append_basic_block(func, "panic");
+        let ok_bb = self.context.append_basic_block(func, "ok");
+
+        let x = func
+            .get_nth_param(0)
+            .expect("shift helper should take param 0")
+            .into_int_value();
+        let n = func
+            .get_nth_param(1)
+            .expect("shift helper should take param 1")
+            .into_int_value();
+        let loc_ptr = func
+            .get_nth_param(2)
+            .expect("shift helper should take param 2")
+            .into_pointer_value();
+        let loc_len = func
+            .get_nth_param(3)
+            .expect("shift helper should take param 3")
+            .into_int_value();
+
+        self.builder.position_at_end(entry);
+        let width = i64_ty.const_int(int.bytes() * 8, false);
+        let oob = self
+            .builder
+            .build_int_compare(IntPredicate::UGE, n, width, "oob")
+            .expect(POSITIONED);
+        self.builder
+            .build_conditional_branch(oob, panic_bb, ok_bb)
+            .expect(POSITIONED);
+
+        self.builder.position_at_end(panic_bb);
+        let panic_fn = self
+            .module
+            .get_function("sisu_panic_shift")
+            .unwrap_or_else(|| abi::declare(&self.module, abi::row("sisu_panic_shift")));
+        let (ty_ptr, ty_len) = self.text(int.name());
+        self.builder
+            .build_call(
+                panic_fn,
+                &[
+                    loc_ptr.into(),
+                    loc_len.into(),
+                    n.into(),
+                    ty_ptr.into(),
+                    ty_len.into(),
+                ],
+                "",
+            )
+            .expect(POSITIONED);
+        self.builder.build_unreachable().expect(POSITIONED);
+
+        self.builder.position_at_end(ok_bb);
+        let amt = self.trunc_shift_amount(n, int);
+        let res = match kind {
+            ShiftKind::Shl => self.builder.build_left_shift(x, amt, "shl"),
+            ShiftKind::Ashr => self.builder.build_right_shift(x, amt, true, "ashr"),
+            ShiftKind::Lshr => self.builder.build_right_shift(x, amt, false, "lshr"),
+        }
+        .expect(POSITIONED);
+        self.builder.build_return(Some(&res)).expect(POSITIONED);
+
+        if let Some(block) = saved {
+            self.builder.position_at_end(block);
+        }
+        func
     }
 
     /// `lhs op rhs` on `f64`s, to IEEE 754: no overflow or zero divisor check, and no fast-math
@@ -99,8 +288,18 @@ impl<'ctx> Codegen<'ctx, '_> {
             BinaryOp::AddUnchecked => {
                 unreachable!("the checker should step only `i64` counters, never `f64`")
             }
-            BinaryOp::And | BinaryOp::Or => {
-                unreachable!("the checker should type `and` and `or` `bool`, never `f64`")
+            BinaryOp::And
+            | BinaryOp::Or
+            | BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::ShlUnchecked
+            | BinaryOp::Shr
+            | BinaryOp::ShrUnchecked
+            | BinaryOp::ShrZero
+            | BinaryOp::ShrZeroUnchecked => {
+                unreachable!("non-float binary operators should not reach `float_binary`")
             }
         }
         .expect(POSITIONED)
@@ -279,8 +478,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.int_compare(predicate, lhs.into_int_value(), rhs.into_int_value())
     }
 
-    /// Converts `value` from `from` to `to` for active integer, `f64`, and `char` pairs.
-    /// Fallible targets return an optional with no branch; `f32` panics until Part 3 lands.
+    /// Converts `value` from `from` to `to` for active integer, float, and `char` pairs.
+    /// Fallible targets return an optional with no branch.
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive scalar conversion dispatch keeps every pair in one match"
@@ -292,25 +491,46 @@ impl<'ctx> Codegen<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
     ) -> BasicValueEnum<'ctx> {
         let (fits, payload) = match (from.kind(), to.kind()) {
-            (TypeKind::Float(FloatType::F64), TypeKind::Optional(inner)) => {
+            (TypeKind::Float(_), TypeKind::Optional(inner)) => {
                 if let Some(to_int) = inner.int_type() {
                     let (fits, n) = self.float_to_int(value.into_float_value(), to_int);
                     return self.optional(to, fits, n.into());
                 }
                 unreachable!("the checker should give no conversion from `{from}` to `{to}`");
             }
-            (TypeKind::Int(from_int), TypeKind::Float(FloatType::F64)) => {
+            (TypeKind::Int(from_int), TypeKind::Float(to_float)) => {
                 let int_value = value.into_int_value();
-                let f64_type = self.context.f64_type();
+                let float_type = match to_float {
+                    FloatType::F32 => self.context.f32_type(),
+                    FloatType::F64 => self.context.f64_type(),
+                };
                 return if from_int.is_signed() {
                     self.builder
-                        .build_signed_int_to_float(int_value, f64_type, "float")
+                        .build_signed_int_to_float(int_value, float_type, "float")
                 } else {
                     self.builder
-                        .build_unsigned_int_to_float(int_value, f64_type, "float")
+                        .build_unsigned_int_to_float(int_value, float_type, "float")
                 }
                 .expect(POSITIONED)
                 .into();
+            }
+            (TypeKind::Float(FloatType::F32), TypeKind::Float(FloatType::F64)) => {
+                return self
+                    .builder
+                    .build_float_ext(value.into_float_value(), self.context.f64_type(), "widened")
+                    .expect(POSITIONED)
+                    .into();
+            }
+            (TypeKind::Float(FloatType::F64), TypeKind::Float(FloatType::F32)) => {
+                return self
+                    .builder
+                    .build_float_trunc(
+                        value.into_float_value(),
+                        self.context.f32_type(),
+                        "narrowed",
+                    )
+                    .expect(POSITIONED)
+                    .into();
             }
             (TypeKind::Char, TypeKind::Int(IntType::I64)) => {
                 return self
@@ -342,23 +562,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                 };
                 return self.int_to_int_fallible(from_int, to_int, to, value.into_int_value());
             }
-            (TypeKind::Float(FloatType::F32), _)
-            | (
-                TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char,
-                TypeKind::Float(FloatType::F32),
-            ) => unreachable!("f32 conversions land in part 3"),
             (
                 TypeKind::Char,
-                TypeKind::Int(_)
-                | TypeKind::Optional(_)
-                | TypeKind::Char
-                | TypeKind::Float(FloatType::F64),
+                TypeKind::Int(_) | TypeKind::Optional(_) | TypeKind::Char | TypeKind::Float(_),
             )
-            | (TypeKind::Int(_) | TypeKind::Float(FloatType::F64), TypeKind::Char)
-            | (
-                TypeKind::Float(FloatType::F64),
-                TypeKind::Int(_) | TypeKind::Float(FloatType::F64),
-            ) => {
+            | (TypeKind::Int(_) | TypeKind::Float(_), TypeKind::Char)
+            | (TypeKind::Float(_), TypeKind::Int(_))
+            | (TypeKind::Float(FloatType::F32), TypeKind::Float(FloatType::F32))
+            | (TypeKind::Float(FloatType::F64), TypeKind::Float(FloatType::F64)) => {
                 unreachable!("the checker should give no conversion from `{from}` to `{to}`")
             }
             (TypeKind::Infer(_), _)
@@ -498,7 +709,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         target: IntType,
     ) -> (IntValue<'ctx>, IntValue<'ctx>) {
         let target_type = self.int_llvm_type(target);
-        let f64_type = self.context.f64_type();
+        let float_type = x.get_type();
         let bits = target.bytes() * 8;
         let (lo, hi, intrinsic) = if target.is_signed() {
             let bound = (1_u128 << (bits - 1)) as f64;
@@ -507,11 +718,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             let bound = (1_u128 << bits) as f64;
             (0.0, bound, "llvm.fptoui.sat")
         };
-        let above = self.float_compare(FloatPredicate::OGE, x, f64_type.const_float(lo));
-        let below = self.float_compare(FloatPredicate::OLT, x, f64_type.const_float(hi)); // spellchecker:disable-line
+        let above = self.float_compare(FloatPredicate::OGE, x, float_type.const_float(lo));
+        let below = self.float_compare(FloatPredicate::OLT, x, float_type.const_float(hi)); // spellchecker:disable-line
         let saturating = Intrinsic::find(intrinsic)
             .expect("LLVM should provide `llvm.fpto*i.sat` by name")
-            .get_declaration(&self.module, &[target_type.into(), f64_type.into()])
+            .get_declaration(&self.module, &[target_type.into(), float_type.into()])
             .expect("`llvm.fpto*i.sat` should be overloaded on its result and operand types");
         let n = self
             .builder
@@ -522,10 +733,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("`llvm.fpto*i.sat` should return an integer")
             .into_int_value();
         let back = if target.is_signed() {
-            self.builder.build_signed_int_to_float(n, f64_type, "back")
+            self.builder
+                .build_signed_int_to_float(n, float_type, "back")
         } else {
             self.builder
-                .build_unsigned_int_to_float(n, f64_type, "back")
+                .build_unsigned_int_to_float(n, float_type, "back")
         }
         .expect(POSITIONED);
         let whole = self.float_compare(FloatPredicate::OEQ, back, x);

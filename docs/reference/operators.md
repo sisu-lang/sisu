@@ -30,9 +30,10 @@ This table lists the operators from the highest precedence to the lowest:
 | Operators | Kind | Grouping |
 | --- | --- | --- |
 | `.`, `?.`, `[]`, a call `f(...)` | Postfix | From left to right |
-| `-`, `!` | Unary prefix | From right to left |
+| `-`, `!`, `~` | Unary prefix | From right to left |
 | `*`, `/`, `%` | Multiplication | From left to right |
 | `+`, `-` | Addition | From left to right |
+| `&`, `\|`, `^`, `<<`, `>>` | Bitwise | From left to right ([Parentheses](#parentheses)) |
 | `??` | Default value | From right to left |
 | `<`, `<=`, `>`, `>=` | Comparison | A chain |
 | `==`, `!=` | Equality | Does not chain |
@@ -47,6 +48,8 @@ This table lists the operators from the highest precedence to the lowest:
 - `??` applies before a comparison. So `o ?? 0 < 5` is `(o ?? 0) < 5`.
 - `a ?? b ?? c` is `a ?? (b ?? c)`.
 - A comparison and an equality do not group from left to right ([Comparison chains](#comparison-chains), [Equality](#equality)).
+- Bitwise operators apply before comparisons, so `x & 1 == 0` is `(x & 1) == 0`.
+- Mixing a bitwise operator with arithmetic, `??`, another bitwise operator, another shift, or two comparisons needs parentheses ([E0195](../diagnostics/E0195.md)).
 
 ```sisu
 fn main() {
@@ -64,7 +67,7 @@ A `..` or `..=` range is not an operator. It binds looser than every operator, s
 
 ## Arithmetic
 
-`+`, `-`, `*`, `/` and `%` take two numbers of one type: any of the eight integer types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`) or `f64`. The result has that type. `+` also joins two `string`s.
+`+`, `-`, `*`, `/` and `%` take two numbers of one type: any of the eight integer types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f32` or `f64`. The result has that type. `+` also joins two `string`s.
 
 ```sisu
 fn main() {
@@ -83,7 +86,7 @@ fn main() {
 - Arithmetic does not apply to a `char`. [E0094](../diagnostics/E0094.md)
 - Arithmetic does not apply to a `bool`, an optional or an array. [E0032](../diagnostics/E0032.md)
 - A `+` with a `string` and another type is an error. Use interpolation, such as `"n = {n}"`. [E0032](../diagnostics/E0032.md)
-- Sisu has no `**` operator. For a power, use the `f64` method `pow` ([Types](types.md#methods-on-numbers)). [E0107](../diagnostics/E0107.md)
+- Sisu has no `**` operator. For a power, use the `f32` or `f64` method `pow` ([Types](types.md#methods-on-numbers)). [E0107](../diagnostics/E0107.md)
 
 ```sisu
 fn main() {
@@ -107,7 +110,7 @@ fn main() {
 }
 ```
 
-On `f64`, `/` is the IEEE 754 division. `%` gives the remainder of a division that rounds toward zero, with the sign of the left operand.
+On `f32` and `f64`, `/` is the IEEE 754 division. `%` gives the remainder of a division that rounds toward zero, with the sign of the left operand.
 
 ```sisu
 fn main() {
@@ -119,7 +122,7 @@ fn main() {
 
 ### Overflow
 
-At run time, an integer `+`, `-` or `*` whose result is outside the range of its type stops the program with a panic. Sisu never wraps a result. This holds on every integer width. These operations also panic with an overflow:
+At run time, an integer `+`, `-` or `*` whose result is outside the range of its type stops the program with a panic. Sisu never wraps a result. This holds on every integer width. For wrapping arithmetic, use `wrapping_add`, `wrapping_sub` and `wrapping_mul` ([Methods on numbers](types.md#methods-on-numbers)). These operations also panic with an overflow:
 
 - a unary `-` or `.abs()` on a signed type's minimum value (`T.min`)
 - `/` and `%` when the left operand is a signed type's minimum value and the right operand is `-1`
@@ -149,7 +152,7 @@ fn main() {
 sisu: panic at example.sisu:4:11: integer overflow
 ```
 
-`f64` arithmetic never panics. A result that is too large is an infinity ([Types](types.md#floating-point-numbers)).
+`f32` and `f64` arithmetic never panics. A result that is too large is an infinity ([Types](types.md#floating-point-numbers)).
 
 ### Division by zero
 
@@ -166,7 +169,7 @@ fn main() {
 sisu: panic at example.sisu:3:11: division by zero
 ```
 
-On `f64`, a division by zero does not panic. It gives an infinity or NaN.
+On `f32` and `f64`, a division by zero does not panic. It gives an infinity or NaN.
 
 ```sisu
 fn main() {
@@ -201,7 +204,7 @@ fn main() {
 
 ## Unary operators
 
-A unary `-` changes the sign of a signed integer (`i8`, `i16`, `i32`, `i64`) or an `f64`. `!` gives the opposite of a `bool`.
+A unary `-` changes the sign of a signed integer (`i8`, `i16`, `i32`, `i64`), an `f32` or an `f64`. `!` gives the opposite of a `bool`. `~` inverts each bit of any integer type.
 
 ```sisu
 fn main() {
@@ -210,6 +213,8 @@ fn main() {
     print(-n)                    // -5
     print(-x)                    // -2.5
     print(!true)                 // false
+    print(~0)                    // -1
+    print(~~12)                  // 12
 }
 ```
 
@@ -217,11 +222,130 @@ fn main() {
 
 - A unary `-` on any unsigned integer type (`u8`, `u16`, `u32`, `u64`) is an error. [E0042](../diagnostics/E0042.md)
 - `!` takes only a `bool`. [E0032](../diagnostics/E0032.md)
+- `~` takes only an integer type. [E0159](../diagnostics/E0159.md)
 - A `-` directly before an integer literal makes one negative literal ([Literals](literals.md#integer-literals)).
+- Unlike `-`, `~` does not group with an integer literal: `let x: i8 = ~0x80` reports an error on `0x80`. [E0040](../diagnostics/E0040.md)
+
+## Bitwise operators
+
+All eight integer types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`) support every bitwise operator.
+
+| Operator | Operands | Result |
+| --- | --- | --- |
+| `a & b` | two values of one integer type `T` | Each bit set in both |
+| `a \| b` | two values of one integer type `T` | Each bit set in one or both |
+| `a ^ b` | two values of one integer type `T` | Each bit set in one only |
+| `~a` | one value of integer type `T` | Each bit of `T` inverted |
+| `a << n` | `a`: integer type `T`; `n`: `i64` | Bits moved `n` places up, zeros in |
+| `a >> n` | `a`: integer type `T`; `n`: `i64` | Bits moved `n` places down |
+
+```sisu
+fn main() {
+    let a = 12
+    let b = 10
+    print(a & b)                 // 8
+    print(a | b)                 // 14
+    print(a ^ b)                 // 6
+    print(1 << 4)                // 16
+    print(-16 >> 2)              // -4
+    print(a | b | 1)             // 15
+    print(~a & b)                // 2
+    print(a & 1 == 0)            // true
+    let byte: u8 = 0b1010_0000
+    print(byte >> 4)             // 10
+    print(byte << 1)             // 64
+    let s: i8 = -16
+    print(s >> 2)                // -4
+}
+```
+
+**Rules**
+
+- The result has the type of `a`.
+- `&`, `|` and `^` take two values of one integer type. Sisu does not convert between widths. [E0032](../diagnostics/E0032.md)
+- A bitwise result stays an integer type. It never settles to `f64`. [E0032](../diagnostics/E0032.md)
+- `<<` drops bits moved above the bit width with no overflow error or panic.
+- `>>` copies the sign bit on signed types. It fills with zeros on unsigned types.
+- For a logical right shift on a signed integer, call `shift_right_zero` ([Methods on numbers](types.md#methods-on-numbers)).
+- A bitwise operator on a non-integer type is an error. [E0159](../diagnostics/E0159.md)
+- Bitwise operators fold in [constants](statements.md#constants). Bit and wrapping methods do not. [E0086](../diagnostics/E0086.md)
+
+The program calculates the left operand first, then the right operand. For shifts, it checks the shift amount before computing the result.
+
+### Shift amounts
+
+The shift amount `n` is always an `i64`, for every width of the left operand. [E0032](../diagnostics/E0032.md)
+
+An amount below `0`, or at or above the bit width, is out of range:
+
+| Types | Bit width | Valid shift amounts |
+| --- | --- | --- |
+| `i8`, `u8` | 8 | 0 to 7 |
+| `i16`, `u16` | 16 | 0 to 15 |
+| `i32`, `u32` | 32 | 0 to 31 |
+| `i64`, `u64` | 64 | 0 to 63 |
+
+A known amount out of range is a build error. [E0196](../diagnostics/E0196.md)
+
+```sisu
+fn main() {
+    let x = 1
+    print(x << 64)               // error[E0196]
+}
+```
+
+At run time, a dynamic amount out of range stops the program with a panic and exit code 101.
+
+```sisu panics
+fn main() {
+    let n = 64
+    print(1 << n)
+}
+```
+
+```stderr
+sisu: panic at example.sisu:3:11: shift amount 64 is out of range for i64
+```
+
+To keep a dynamic shift amount in range, mask it or test it first. Masking with an in-range constant, such as `n & 63` for `i64` or `n & 7` for `u8`, needs no range check.
+
+```sisu
+fn checked(x: i64, n: i64) -> i64 {
+    if 0 <= n < 64 { x << n } else { 0 }
+}
+
+fn main() {
+    let n = 67
+    print(1 << (n & 63))         // 8
+    print(checked(1, n))         // 0
+    print(checked(1, 3))         // 8
+}
+```
+
+### Parentheses
+
+Bitwise operators need parentheses where the grouping could be unclear. [E0195](../diagnostics/E0195.md)
+
+- Next to `+`, `-`, `*`, `/`, `%` or `??`, in either order: `a + b << 2`, `o ?? a | b`.
+- Next to a different bitwise operator: `a & b | c`, `a << n & m`.
+- Next to another shift: `a << b << c`, `a << b >> c`.
+- Between two comparisons or equalities: `a > 0 & b > 0`, `a == 1 | b != 2`.
+
+```sisu
+fn main() {
+    let a = 1
+    let b = 2
+    print(a + b << 2)            // error[E0195]
+}
+```
+
+A chain of one of `&`, `|` or `^` needs no parentheses, so `a | b | c` is `(a | b) | c`. A unary operator binds before any binary operator, so `~a & b` is `(~a) & b`. A comparison on one side only needs no parentheses: `x & 1 == 0` and `0 <= i < 1 << n` are valid.
+
+For `count_ones`, `leading_zeros`, `trailing_zeros`, rotations, wrapping arithmetic and `shift_right_zero`, see [Methods on numbers](types.md#methods-on-numbers).
 
 ## Comparison
 
-`<`, `<=`, `>` and `>=` compare two values of one type and give a `bool`. The built-in types are the eight integer types, `f64`, `char` and `string`.
+`<`, `<=`, `>` and `>=` compare two values of one type and give a `bool`. The built-in types are the eight integer types, `f32`, `f64`, `char` and `string`.
 
 ```sisu
 fn main() {
@@ -236,7 +360,7 @@ fn main() {
 
 - A `char` compares by its code point.
 - A `string` compares byte by byte, which is the order of the code points. So the ASCII upper case letters come before the ASCII lower case letters, and a prefix comes before the longer string.
-- An `f64` comparison follows IEEE 754: a comparison with NaN is false.
+- An `f32` or `f64` comparison follows IEEE 754: a comparison with NaN is false.
 
 **Errors**
 
@@ -287,7 +411,7 @@ fn main() {
 - Two [enum](enums.md#enum-values) values are equal when they are the same variant and their payloads are equal.
 - A `T` beside a `T?` becomes a `T?`. Two optionals are equal when both are `None`, or both hold equal values.
 - `x == None` and `x != None` test whether the optional `x` holds a value.
-- An `f64` follows IEEE 754: NaN is not equal to itself, and `-0.0 == 0.0` is true. So an array that holds NaN is not equal to itself.
+- An `f32` or `f64` follows IEEE 754: NaN is not equal to itself, and `-0.0 == 0.0` is true. So an array that holds NaN is not equal to itself.
 
 **Errors**
 

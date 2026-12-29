@@ -27,12 +27,13 @@ fn release_of_an_owned_local_is_static() {
     assert!(!f.contains("release? s#1"), "{f}");
 }
 
-/// Moved on one path, owned on the other: still conditional.
 #[test]
-fn release_after_a_move_on_one_path_stays_conditional() {
-    let printed = built(&format!(
-        "{KEEP}fn f(xs: [i64], c: bool) {{\n    if c {{\n        keep(xs)\n    }}\n}}"
-    ));
+fn release_after_a_move_on_one_path_should_stay_conditional() {
+    // GIVEN a move-only local moved on the `then` branch and kept on the `else` path.
+    let src = "struct Owned: NoCopy {\n    items: [i64]\n}\nfn keep(move p: Owned) {\n    let kept = move p\n}\nfn f(move xs: Owned, c: bool) {\n    if c {\n        keep(move xs)\n    }\n}";
+    // WHEN `mir::build` runs on the function.
+    let printed = built(src);
+    // THEN the lexical scope release stays conditional (`release?`).
     assert_eq!(function(&printed, "f").matches("release? xs#0").count(), 1);
 }
 

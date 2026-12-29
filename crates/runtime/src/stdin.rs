@@ -89,9 +89,10 @@ pub unsafe extern "C" fn sisu_read_line(len: *mut usize) -> *const u8 {
             line.as_ptr()
         }
         Ok(None) => std::ptr::null(),
-        Err(error) => crate::exit_with_panic(format_args!(
-            "sisu: panic: standard input could not be read: {error}"
-        )),
+        Err(error) => crate::exit_with_panic(
+            format_args!("sisu: panic: "),
+            format_args!("standard input could not be read: {error}"),
+        ),
     }
 }
 
