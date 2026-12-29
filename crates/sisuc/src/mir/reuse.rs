@@ -1,5 +1,6 @@
-//! The reuse pass: each boxed `F` field of a construction takes a token of `F` that every path
-//! into the construction holds, and its box is built into the token's block (ADR 0030).
+//! The reuse pass gives each boxed field (`F`, `F?`, or `F??`) of a construction a token of `F`
+//! (ADR 0030). Non-optional fields take tokens before optional fields, and literal `None`
+//! arguments take none.
 //!
 //! It is one forward walk in reverse post-order. A block's tokens on entry are the intersection
 //! of its predecessors' tokens on exit. A block with a predecessor that is not earlier in the

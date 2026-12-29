@@ -84,6 +84,7 @@ O2_SHAPES = (
     "safe chain mut self",
     "array pop",
     "field move",
+    "boxed optional reuse",
     "shift chain",
     "shift bitset",
 )
@@ -148,6 +149,12 @@ KNOWN: list[tuple[str, str, int | str]] = [
     # Side-by-side `?.` writes and compound writes on a boxed optional struct trigger the same
     # LLVM alias-analysis cost at -O2 as `struct writes -O2` and `mut take pairs -O2`.
     ("safe chain writes -O2", "optimize", 687),
+    # Side-by-side whole-field boxed struct overwrites emit branchy `drop_boxed`/`store_boxed`
+    # blocks that trigger LLVM DominatorTree updates (`SemiNCAInfo::DeleteReachable`) at -O2.
+    ("field move -O2", "optimize", 687),
+    # Side-by-side boxed `F?` reuse steps trigger LLVM `SmallPtrSetImplBase`/`getUnderlyingObjects`/
+    # `IDFCalculatorBase` growth in `LLVMRunPasses` at -O2, the same class of cost as #687.
+    ("boxed optional reuse -O2", "optimize", 687),
     # LLVM `-O0` `PromoteMemToReg` / `IDFCalculatorBase` scales superlinearly on 120 nested loops
     # mutating loop locals, matching the LLVM `-O0` category of #612.
     ("nested loop moves", "optimize", 612),
@@ -836,6 +843,34 @@ def field_move(k: int) -> str:
     )
 
 
+def boxed_optional_reuse(k: int) -> str:
+    """Return a program that rewrites boxed optional fields in `k + 1` `match` steps."""
+    # `args.len()` keeps the optional branch runtime-unknown so -O2 retains token reuse and free.
+    # Size 0 keeps one step so `cur` and `args` stay used without warnings.
+    steps = "".join(
+        "    cur = match cur {\n"
+        "        Link(v, next) => {\n"
+        "            let keep: Chain? = if (args.len() + v) % 2 == 0 { next } else { None }\n"
+        "            Chain.Link(v + 1, keep)\n"
+        "        }\n"
+        "        End => Chain.End\n"
+        "    }\n"
+        for _ in range(k + 1)
+    )
+    return (
+        "enum Chain {\n    Link(i64, Chain?)\n    End\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let mut cur = Chain.Link(0, Some(Chain.Link(1, None)))\n"
+        f"{steps}"
+        "    let out = match cur {\n"
+        "        Link(v, _) => v\n"
+        "        End => 0\n"
+        "    }\n"
+        '    print("{out}")\n'
+        "}\n"
+    )
+
+
 def shift_chain(k: int) -> str:
     """Return a program with a chain of `k + 1` dynamic left shifts `x = x << n_i`."""
     # Distinct `args.len() ^ tag(i + 1)` amounts avoid folding, mask elision, and LLVM CSE.
@@ -1289,6 +1324,7 @@ SHAPES = {
     "mixed index overlap": (25, mixed_index_overlap),
     "array pop": (100, array_pop),
     "field move": (100, field_move),
+    "boxed optional reuse": (50, boxed_optional_reuse),
     "string words": (50, string_words),
     # n = 300: each level adds 9 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
     # from depth 282. Every non-zero size marks `sisu.main` `optnone` on the second size check.

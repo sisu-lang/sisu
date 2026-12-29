@@ -31,8 +31,8 @@
 //! A `DynCall` flags its `mut` arguments (`muts`), as the callee is not known: its table entry has
 //! the out pointers after its value parameters and passes them on to the method.
 //!
-//! The reuse pass (`reuse.rs`) then gives each boxed field of a construction a token of its
-//! enum that every path into it holds, so the box is built into the token's block.
+//! The reuse pass (`reuse.rs`) gives each boxed field of a struct or enum construction a token
+//! of the same type that every path holds.
 //!
 //! The ownership pass (`ownership.rs`) decides them by liveness (`liveness.rs`): a `Use` moves
 //! the local when nothing reads it later and copies it otherwise, and a borrow site reads its

@@ -7,7 +7,8 @@
 //! place, and `p` tests the value inside through `Projection::Some`. The first arm whose pattern
 //! and guard hold commits. When `temp` is a counted enum and the arm binds a counted name or tests
 //! a box, the commit takes `temp` apart. An `|` that binds or tests stops it. Each binding moves
-//! its part out. Each boxed field (`F`, `F?`, or `F??`) becomes a reuse token. The parts nothing
+//! its part out. Each boxed field (`F`, `F?`, or `F??`) that the pattern binds or inspects becomes
+//! a reuse token. The parts nothing
 //! moved are released. Otherwise each counted binding copies its value and `temp` is released. Only
 //! move-only non-token locals leave or join the scope stack; `mir::drops` releases copyable
 //! bindings and temporaries and frees tokens at their last live points. Each edge that leaves a
@@ -454,11 +455,10 @@ impl Lowering<'_> {
     }
 
     /// `match scrutinee { arms }`, with the scrutinee in `temp`, or tested in place when it is a
-    /// borrowed place. A `match` on a borrowed parameter of an enum type marks it in `reuses` when
-    /// the scrutinee holds the parameter's last mention, no loop encloses the `match`, and an arm
-    /// would take a box of an enum `F` apart in the owned form and its body builds a
-    /// `Variant` with a boxed `F` field: the arm notes `F`'s count in `built` before its body, and
-    /// the count differs after.
+    /// borrowed place. A `match` on a borrowed parameter marks it in `reuses` when the scrutinee
+    /// holds the parameter's last mention and no loop encloses it. An arm must take a box of an
+    /// enum or struct `F` apart and build a `Variant` or `Struct` with a non-`None` boxed `F`
+    /// field. The arm compares `built` before and after its body.
     #[expect(
         clippy::too_many_lines,
         reason = "keeps match lowering, reuse seeding, and Or commit together"
@@ -609,9 +609,9 @@ impl Lowering<'_> {
         true
     }
 
-    /// The commit of an arm whose pattern and guard held. With `parts`, it takes `temp` apart. Each
-    /// boxed `F?` or struct binding copies its value, and each other counted binding's borrow ends.
-    /// `take_apart` moves those bindings out, makes each tested box a token and releases each rest.
+    /// The commit of an arm whose pattern and guard held. With `parts`, it takes `temp` apart.
+    /// Each counted binding's borrow ends. `take_apart` moves those bindings out, makes each bound
+    /// or tested box (`F`, `F?`, or `F??`) a token, and releases each rest.
     /// A move-only `temp` leaves the scope stack with no release. Otherwise each counted binding
     /// copies its borrowed value. When `counted`, a move-only `temp` emits `ScopeRelease` and
     /// leaves the scope stack, and a copyable `temp` emits `Release`. Only move-only non-token
@@ -1349,7 +1349,7 @@ struct Parts {
 }
 
 impl Parts {
-    /// Records the box at `place`, of the enum `ty`, as tested: a token, and a value of its own.
+    /// Records the box at `place`, of the enum or struct `ty`, as a token and a value of its own.
     fn token(&mut self, ty: Type, place: &Place) -> usize {
         self.tokens.push((ty, place.clone()));
         self.rest.push(place.clone());

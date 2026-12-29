@@ -752,8 +752,9 @@ empty. Distinct from the language's **Move** (`move x`).
 _Avoid_: transfer
 
 **Reuse token**:
-The block of a box that a `match` took apart while it held the box's only
-reference. The arm builds a new box of the same enum into it, or frees it.
+The block of a box that a `match` took apart, or a whole-field overwrite
+dropped, while it held the box's only reference. A later construction or store
+builds a new box of the same enum or struct into it, or frees it.
 _Avoid_: reset, hole
 
 **Out slot**:

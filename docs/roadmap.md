@@ -430,13 +430,13 @@ These came out of the milestone 2 design and are now part of its spec:
 - `match` owns its scrutinee: arms are tested in order, straight into basic
   blocks, with backtracking for alternatives and guards. An arm that commits on
   an owned enum takes the scrutinee apart: a counted binding moves into its
-  name, and a box held alone becomes a reuse token, which a construction of the
-  same enum in the arm builds into
+  name, and a box held alone becomes a reuse token. A construction of the same
+  enum or struct builds into that token
   ([ADR 0030](adr/0030-match-takes-its-scrutinee-apart.md), which supersedes
-  ADR 0019's rule that `match` moves nothing out). Two cases are not taken
-  apart like that. An arm whose `|` alternative binds a counted name or tests
-  a box keeps ADR 0019's copying commit. A boxed `F?` binding is copied before
-  the take-apart, so its box is never reused; the rest of that arm still moves.
+  ADR 0019's rule that `match` moves nothing out). Boxed `F?`, `F??`, and
+  boxed struct bindings produce reuse tokens too. An arm whose `|` alternative
+  binds a counted name or tests a box keeps ADR 0019's copying commit,
+  including counted `|` bindings inside `Some(...)`.
 - `match` is checked for exhaustiveness and reachability in one pass. A
   guarded arm may not match, so it never covers a value. `i64`, `u8` and
   `char` are finite domains, so ranges can cover them. A missing value is an
@@ -1393,22 +1393,19 @@ These do not make code nicer to write, so they wait:
   function called through a closure keeps owned parameters.
 - Reusing a box in `match`. Built as part 5 of mir
   ([ADR 0030](adr/0030-match-takes-its-scrutinee-apart.md)); it awaits its
-  measured verdict. Milestone 7 boxes the enum fields that close a cycle. When
-  a `match` takes apart the last reference to a box, and its arm builds a box
-  of the same enum type, as `Add(l, r) => Expr.Add(simplify(l), simplify(r))`
-  does, the new box is built into the old one's block in place of a
-  `sisu_free` and a `sisu_alloc`. Koka (Perceus) and Roc call this reuse. Enums
-  have no identity, so a program cannot tell. Classes stay out, because `is`
-  sees identity. The arm's commit moves the fields out of a box with count 1
-  and keeps the block as a reuse token, which an arm that builds nothing frees
-  on every exit; a shared box gives no token. A parameter whose `match` would
-  reuse its box stays owned in part 4's inference when that `match` holds the
-  parameter's last mention and is in no loop (narrowed in #145), which is what
-  lets `tree_rewrite` allocate nothing after its first tree. Two cases are
-  deferred.
-  An arm whose `|` alternative binds a counted name or tests a box keeps the
-  copying commit. A boxed `F?` binding is copied before the take-apart, so its
-  box is never reused, and the rest of its arm still moves.
+  measured verdict. Milestone 7 boxes the enum fields that close a cycle. A
+  `match` takes apart the last reference to a box. A new box of the same enum
+  or struct type reuses the old block. This
+  covers boxed `F?` and `F??` fields, boxed struct fields, and whole-field
+  boxed struct overwrites. Koka (Perceus) and Roc call this reuse. Values
+  have no identity, so a program cannot tell. The arm's commit moves the
+  fields out of a box with count 1 and keeps the block as a reuse token. An
+  unused token is freed at its last live point; a shared box gives no token.
+  A parameter whose `match` reuses its box stays owned in part 4's inference.
+  This applies outside loops when that `match` holds the last mention (#145).
+  That lets `tree_rewrite` allocate nothing after
+  its first tree. One case stays deferred: an arm whose `|` alternative binds
+  a counted name or tests a box keeps the copying commit.
 - Handing over an array held in a field or an element. The last-use rule
   moves only locals, so `self.cells = step(self.cells)` and
   `grid[i] = f(grid[i])` share the array with the call, and the first write

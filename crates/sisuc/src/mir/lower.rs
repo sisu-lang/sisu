@@ -126,9 +126,9 @@ struct Lowering<'a> {
     mut_params: Vec<usize>,
     /// Per parameter, whether its flag decided the form of a `match` or an `if let`.
     consulted: Vec<bool>,
-    /// Per parameter, whether a `match` on it has an arm that would take a box of some enum `F`
-    /// apart in the owned form, and whose body builds a `Variant` with a boxed `F` field. Only a
-    /// `match` that holds the parameter's last mention and is in no loop counts.
+    /// Per parameter, whether a `match` on it takes a box of `F` apart and builds a `Variant` or
+    /// `Struct` with a non-`None` boxed `F` field. `F` is an enum or struct. Only a `match` that
+    /// holds the parameter's last mention and is in no loop counts.
     reuses: Vec<bool>,
     /// Per enum or struct seen so far, constructions with a non-`None` boxed field of that type,
     /// paired with the last construction or arm stamp. Missing entries have count zero.
@@ -485,7 +485,7 @@ impl<'a> Lowering<'a> {
         LocalId(self.locals.len() - 1)
     }
 
-    /// A new reuse token for a box of the enum `ty`, whose scope is the current block.
+    /// A new reuse token for a box of the enum or struct `ty`, whose scope is the current block.
     fn token(&mut self, ty: Type) -> LocalId {
         let scope = self.here();
         self.locals.push(Local {
