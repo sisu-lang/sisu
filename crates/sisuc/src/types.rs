@@ -112,7 +112,6 @@ const FLAG_REJECTED: u16 = 1 << 2;
 const FLAG_ASSOC_WILD: u16 = 1 << 3;
 const FLAG_ASSOC: u16 = 1 << 4;
 const FLAG_ANY: u16 = 1 << 5;
-const FLAG_FUNCTION: u16 = 1 << 6;
 const FLAG_INFER: u16 = 1 << 7;
 const FLAG_OPTIONAL: u16 = 1 << 8;
 
@@ -209,9 +208,7 @@ impl TypeKind {
                 };
                 inner.with(FLAG_ANY)
             }
-            TypeKind::Function(params, ret, _) => {
-                params.names().or(ret.names()).deeper().with(FLAG_FUNCTION)
-            }
+            TypeKind::Function(params, ret, _) => params.names().or(ret.names()).deeper(),
             TypeKind::Struct(_, args) | TypeKind::Enum(_, args) if args == TypeArgs::NONE => {
                 Names::default()
             }
@@ -1390,13 +1387,6 @@ impl Type {
             ModeList::intern(modes),
         ))
     }
-
-    /// Whether `self` is a function type or contains one anywhere inside it.
-    #[cfg(test)]
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub(crate) fn holds_function(self) -> bool {
-        self.names().has(FLAG_FUNCTION)
-    }
 }
 
 /// As the kind, so a failing test names the type, not a table index.
@@ -2354,9 +2344,6 @@ mod tests {
             show(Type::function(&[], Type::optional(Type::UNIT), &[])),
             "() -> unit?"
         );
-        assert!(plain.holds_function());
-        assert!(Type::optional(plain).holds_function());
-        assert!(!Type::I64.holds_function());
         assert!(!mixed.is_move_only(|_| true, |_| true));
         let any_i = Type::intern(TypeKind::Any(InterfaceId(3), TypeArgs::NONE));
         assert_eq!(
@@ -2399,17 +2386,7 @@ mod tests {
     }
 
     #[test]
-    fn holds_function_should_read_one_entry_and_truncated_fn_should_not_dangle_arrow() {
-        // GIVEN a deep nested function type
-        let mut deep = Type::I64;
-        for _ in 0..20 {
-            deep = Type::function(&[deep], deep, &[ParamMode::Plain]);
-        }
-        // WHEN `holds_function` is called
-        // THEN it reads a single entry without walking the DAG
-        READS.set(0);
-        assert!(deep.holds_function());
-        assert_eq!(READS.get(), 1);
+    fn truncated_fn_should_not_dangle_arrow() {
         // GIVEN a 7-parameter function type of long struct names exceeding NAME_LIMIT inside
         // `Step::FnRest`
         let long_name = "VeryLongStructNameForTruncatedFunctionTypeTest";

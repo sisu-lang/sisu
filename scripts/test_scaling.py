@@ -935,7 +935,7 @@ class ScalingTest(unittest.TestCase):
             "string fills": (lambda t: t.count("[s; n]"), 0),
             "int fills": (lambda t: t.count("[1; n]"), 0),
             "any mut self": (lambda t: t.count("a.add()"), 1),
-            "call value chain": (lambda t: t.count("x = f(x)"), 1),
+            "call value chain": (lambda t: t.count("x = f({ f = pick(x); x })"), 1),
             "safe chain depth": (lambda t: t.count(".next?"), 2),
             "safe chain writes": (lambda t: t.count("a?.next?.n += 2"), 1),
             "safe chain mut self": (lambda t: t.count("k?.add()"), 1),

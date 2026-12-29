@@ -696,9 +696,7 @@ impl<'a> Lowering<'a> {
         opt_ty: Type,
         dest: Option<LocalId>,
     ) -> Lowered {
-        let (ExprKind::Call { .. } | ExprKind::DynCall { .. } | ExprKind::CallValue { .. }) =
-            &call.kind
-        else {
+        let (ExprKind::Call { .. } | ExprKind::DynCall { .. }) = &call.kind else {
             panic!(
                 "the call of a `?.` `mut self` call should be a call of a function or through a table"
             );
@@ -753,12 +751,9 @@ impl<'a> Lowering<'a> {
             self.current = Some(join);
             return Some(dest);
         };
-        let (ExprKind::Call { args, .. }
-        | ExprKind::DynCall { args, .. }
-        | ExprKind::CallValue { args, .. }) = &call.kind
-        else {
+        let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
             panic!(
-                "the call of a `mut` argument should be a call of a function or through a table"
+                "the call of a `?.` `mut self` call should be a call of a function or through a table"
             );
         };
         let root0 = safe.plain.is_none().then_some(root.local);
@@ -1169,28 +1164,25 @@ impl<'a> Lowering<'a> {
         reason = "keeps mut-call argument evaluation order and receiver snapshotting in one place"
     )]
     fn eval_mut_call_prelude(&mut self, call: &Expr, muts: &[tir::MutArg]) -> Option<CallPrelude> {
-        let (callee_expr, args) =
-            if let ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. } = &call.kind {
-                (None, args.as_slice())
-            } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
-                (Some(callee.as_ref()), args.as_slice())
-            } else {
-                panic!(
-                    "the call of a `mut` argument should be a call of a function or through a table"
-                );
-            };
+        let (callee_expr, args) = if let ExprKind::Call { args, .. }
+        | ExprKind::DynCall { args, .. } = &call.kind
+        {
+            (None, args.as_slice())
+        } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
+            (Some(callee.as_ref()), args.as_slice())
+        } else {
+            panic!(
+                "the call of a `mut` argument should be a call of a function, through a table, or of a function value"
+            );
+        };
         let callee = if let Some(callee) = callee_expr {
-            if self.counted(callee.ty) {
-                let t = self.temp(callee.ty);
-                self.locals[t.0].scope = self.here();
-                self.into(callee, Some(t))?;
-                if self.tracks_scope(t) {
-                    self.scope.push((t, false));
-                }
-                Some(ArgPrelude::Temp(t))
-            } else {
-                Some(ArgPrelude::None)
+            let t = self.temp(callee.ty);
+            self.locals[t.0].scope = self.here();
+            self.into(callee, Some(t))?;
+            if self.tracks_scope(t) {
+                self.scope.push((t, false));
             }
+            Some(t)
         } else {
             None
         };
@@ -1442,18 +1434,15 @@ impl<'a> Lowering<'a> {
             }
             return Some(out);
         } else if let ExprKind::CallValue {
-            callee,
+            callee: _,
             args,
             modes,
         } = &call.kind
         {
-            let callee_op = match &prelude_temps.callee {
-                Some(ArgPrelude::Temp(t)) => Operand::Read(whole(*t)),
-                Some(ArgPrelude::None) | None => self.operand(callee)?,
-                Some(ArgPrelude::IndexTemps(_)) => {
-                    unreachable!("a function value callee should not hold index temps")
-                }
-            };
+            let callee_local = prelude_temps
+                .callee
+                .expect("eval_mut_call_prelude should save a function value callee");
+            let callee_op = Operand::Read(whole(callee_local));
             let mut ops = Vec::with_capacity(args.len());
             let mut temps = Vec::new();
             for ((arg, pt), &mode) in args.iter().zip(&prelude_temps.args).zip(modes) {
@@ -1492,7 +1481,7 @@ impl<'a> Lowering<'a> {
             return Some(out);
         } else {
             panic!(
-                "the call of a `mut` argument should be a call of a function or through a table"
+                "the call of a `mut` argument should be a call of a function, through a table, or of a function value"
             );
         };
         Some(self.assign(call.ty, dest, value))
@@ -1641,7 +1630,7 @@ impl<'a> Lowering<'a> {
         | ExprKind::CallValue { args, .. }) = &call.kind
         else {
             panic!(
-                "the call of a `mut` argument should be a call of a function or through a table"
+                "the call of a `mut` argument should be a call of a function, through a table, or of a function value"
             );
         };
         let take_flags = self.mut_take_flags(muts, None);
@@ -2440,15 +2429,12 @@ impl<'a> Lowering<'a> {
             } => {
                 let track = args.iter().any(Expr::exits);
                 let mark = self.scope.len();
-                let (callee_op, mut temps) = if self.counted(callee.ty) {
-                    let temp = self.temp_of(callee)?;
-                    if track && self.tracks_scope(temp) {
-                        self.scope.push((temp, false));
-                    }
-                    (Operand::Read(whole(temp)), vec![temp])
-                } else {
-                    (self.operand(callee)?, Vec::new())
-                };
+                let temp = self.temp_of(callee)?;
+                if track && self.tracks_scope(temp) {
+                    self.scope.push((temp, false));
+                }
+                let callee_op = Operand::Read(whole(temp));
+                let mut temps = vec![temp];
                 let mut call_args = Vec::with_capacity(args.len());
                 let mut failed = false;
                 for (i, (arg, &mode)) in args.iter().zip(modes).enumerate() {
@@ -4933,7 +4919,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
 
 /// Prelude evaluation recorded for one argument of a `MutCall`.
 struct CallPrelude {
-    callee: Option<ArgPrelude>,
+    callee: Option<LocalId>,
     args: Vec<ArgPrelude>,
 }
 

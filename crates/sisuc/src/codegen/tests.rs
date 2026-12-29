@@ -9840,11 +9840,19 @@ fn main() {{\n\
     );
     let main_body = function_body(&ir, "@sisu.main(");
     assert!(
-        main_body.contains("alloca { ptr, ptr }"),
-        "optional function value should keep two-pointer Pair niche:\n{main_body}"
+        !main_body.contains("{ i1, { ptr, ptr } }"),
+        "optional function value should use Pair niche, not a tagged tuple:\n{main_body}"
     );
     assert!(
-        main_body.contains("call void %") && main_body.contains("%result"),
-        "indirect >256-byte return should pass a result slot:\n{main_body}"
+        main_body.contains("icmp ne ptr "),
+        "optional function value should test slot-0 null niche:\n{main_body}"
+    );
+    assert_eq!(
+        main_body
+            .lines()
+            .filter(|line| line.contains("call void %") && line.contains("%result"))
+            .count(),
+        1,
+        "indirect >256-byte return should pass a result slot on one call:\n{main_body}"
     );
 }

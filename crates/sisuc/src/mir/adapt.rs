@@ -93,10 +93,6 @@ pub(super) fn build(
 }
 
 /// Builds a `<name>.value` or `<name>.value.<k>` thunk around `target`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "keeps parameter forwarding, release, and out-slot wiring in one place"
-)]
 fn make_value_thunk(
     program: &tir::Program,
     target: &Function,
@@ -104,17 +100,7 @@ fn make_value_thunk(
     span: Span,
     suffix: &str,
 ) -> Function {
-    let mut locals: Vec<Local> = target.locals[..target.params]
-        .iter()
-        .map(|p| Local {
-            name: p.name.clone(),
-            ty: p.ty,
-            counted: p.counted,
-            move_only: p.move_only,
-            scope: BlockId(0),
-            token: false,
-        })
-        .collect();
+    let mut locals = param_locals(target);
 
     let mut thunk_borrowed = vec![false; target.params];
     let mut args = Vec::with_capacity(target.params);
@@ -155,18 +141,7 @@ fn make_value_thunk(
         }
     }
 
-    let ret_dest = valued(target.ret).then(|| {
-        let id = LocalId(locals.len());
-        locals.push(Local {
-            name: None,
-            ty: target.ret,
-            counted: target.ret.is_counted(&program.enums, &program.structs),
-            move_only: false,
-            scope: BlockId(0),
-            token: false,
-        });
-        id
-    });
+    let ret_dest = push_ret_dest(program, &mut locals, target.ret);
 
     let mut stmts = Vec::new();
     stmts.push(Statement::Assign {
@@ -199,11 +174,7 @@ fn make_value_thunk(
         });
     }
 
-    let term = if target.ret == Type::NEVER {
-        Terminator::Unreachable
-    } else {
-        Terminator::Return(ret_dest.map(Operand::Move))
-    };
+    let term = ret_term(target.ret, ret_dest);
 
     Function {
         name: format!("{}{suffix}", target.name),
@@ -244,17 +215,7 @@ fn maybe_borrow_adapter(
         return None;
     }
 
-    let mut locals: Vec<Local> = target.locals[..target.params]
-        .iter()
-        .map(|p| Local {
-            name: p.name.clone(),
-            ty: p.ty,
-            counted: p.counted,
-            move_only: p.move_only,
-            scope: BlockId(0),
-            token: false,
-        })
-        .collect();
+    let mut locals = param_locals(target);
     let borrowed: Vec<bool> = locals.iter().map(|p| p.counted).collect();
     let mut stmts = Vec::new();
     let mut args = Vec::with_capacity(target.params);
@@ -280,18 +241,7 @@ fn maybe_borrow_adapter(
         }
     }
 
-    let ret_dest = valued(target.ret).then(|| {
-        let id = LocalId(locals.len());
-        locals.push(Local {
-            name: None,
-            ty: target.ret,
-            counted: target.ret.is_counted(&program.enums, &program.structs),
-            move_only: false,
-            scope: BlockId(0),
-            token: false,
-        });
-        id
-    });
+    let ret_dest = push_ret_dest(program, &mut locals, target.ret);
     stmts.push(Statement::Assign {
         dest: ret_dest,
         value: Rvalue::Call {
@@ -302,11 +252,7 @@ fn maybe_borrow_adapter(
             quiet: false,
         },
     });
-    let term = if target.ret == Type::NEVER {
-        Terminator::Unreachable
-    } else {
-        Terminator::Return(ret_dest.map(Operand::Move))
-    };
+    let term = ret_term(target.ret, ret_dest);
 
     let adapter = Function {
         name: format!("{}.borrow", target.name),
@@ -329,6 +275,46 @@ fn maybe_borrow_adapter(
     let id = FuncId(functions.len());
     functions.push(adapter);
     Some(id)
+}
+
+fn param_locals(target: &Function) -> Vec<Local> {
+    target.locals[..target.params]
+        .iter()
+        .map(|p| Local {
+            name: p.name.clone(),
+            ty: p.ty,
+            counted: p.counted,
+            move_only: p.move_only,
+            scope: BlockId(0),
+            token: false,
+        })
+        .collect()
+}
+
+fn push_ret_dest(program: &tir::Program, locals: &mut Vec<Local>, ret: Type) -> Option<LocalId> {
+    valued(ret).then(|| {
+        let id = LocalId(locals.len());
+        locals.push(Local {
+            name: None,
+            ty: ret,
+            counted: ret.is_counted(&program.enums, &program.structs),
+            move_only: ret.is_move_only(
+                |s| program.structs[s.0].move_only,
+                |e| program.enums[e.0].move_only,
+            ),
+            scope: BlockId(0),
+            token: false,
+        });
+        id
+    })
+}
+
+fn ret_term(ret: Type, ret_dest: Option<LocalId>) -> Terminator {
+    if ret == Type::NEVER {
+        Terminator::Unreachable
+    } else {
+        Terminator::Return(ret_dest.map(Operand::Move))
+    }
 }
 
 const fn whole(local: LocalId) -> Place {

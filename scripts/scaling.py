@@ -687,11 +687,19 @@ def mut_self_chain(k: int) -> str:
 
 def call_value_chain(k: int) -> str:
     """Return a program with `k + 1` sequential indirect `CallValue` calls."""
-    # Each call releases its held function-value temporary via `@sisu_rc.release.fn`.
-    calls = "".join("    x = f(x)\n" for _ in range(k + 1))
+    # `pick` chooses between `@noinline` functions from runtime input, so `-O2` keeps all `k + 1`
+    # indirect calls (inlined into `@main`). MIR emits `k + 2` function `release` statements in
+    # `main` (plus 1 for `args`). All `env` pointers are `null`, so LLVM IPSCCP elides
+    # `@sisu_rc.release.fn` at `-O2`.
+    calls = "".join("    x = f({ f = pick(x); x })\n" for _ in range(k + 1))
     return (
-        "fn step(n: i64) -> i64 {\n    n + 1\n}\n\n"
-        "fn main() {\n    let f: (i64) -> i64 = step\n    let mut x = 0\n"
+        "@noinline\nfn inc(n: i64) -> i64 {\n    n + 1\n}\n\n"
+        "@noinline\nfn dec(n: i64) -> i64 {\n    n - 1\n}\n\n"
+        "@noinline\nfn pick(n: i64) -> (i64) -> i64 {\n"
+        "    if n % 2 == 0 { inc } else { dec }\n}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let mut x = args.len()\n"
+        "    let mut f = pick(x)\n"
         f"{calls}    print(x)\n}}\n"
     )
 
