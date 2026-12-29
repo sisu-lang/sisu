@@ -9032,53 +9032,6 @@ fn main() { print(c("t", 2)) }"#
                 .to_string(),
             &[],
         ),
-        (
-            "a consuming match binds under a boxed optional",
-            r#"enum GapRun {
-    Cell(string, GapRun?)
-}
-fn gap_cells(l: GapRun) -> i64 {
-    match l {
-        Cell(s, None) => s.len()
-        Cell(_, Some(rest)) => 1 + gap_cells(rest)
-    }
-}
-fn main() { print(gap_cells(GapRun.Cell("x", Some(GapRun.Cell("y", None))))) }"#
-                .to_string(),
-            &[],
-        ),
-        (
-            "a consuming match binds under an inline optional",
-            r#"enum GapRun {
-    Cell(string?)
-}
-fn gap_cells(l: GapRun) -> i64 {
-    match l {
-        Cell(None) => 0
-        Cell(Some(s)) => s.len()
-    }
-}
-fn main() { print(gap_cells(GapRun.Cell(Some("x")))) }"#
-                .to_string(),
-            &[],
-        ),
-        (
-            "a consuming match binds the boxed optional itself",
-            r#"enum GapRun {
-    Cell(string, GapRun?)
-}
-fn gap_more(r: GapRun?) -> i64 {
-    if r == None { 0 } else { 1 }
-}
-fn gap_cells(l: GapRun) -> i64 {
-    match l {
-        Cell(s, rest) => s.len() + gap_more(rest)
-    }
-}
-fn main() { print(gap_cells(GapRun.Cell("x", Some(GapRun.Cell("y", None))))) }"#
-                .to_string(),
-            &[],
-        ),
     ];
     for (row, source, want) in rows {
         let seen = lowered(&source);

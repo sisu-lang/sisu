@@ -12,6 +12,6 @@ A(s: BoxedS(e: A(s: BoxedS(e: B, k: ["ok-k1"]), t: "ok-t1"), k: ["ok-k2"]), t: "
 (ok-x,-)
 (ok-y,ok-tail)
 -ok-y
-ok-m1:ok-m2:end
-ok-mn>ok-mn2
+ok-m1!:ok-m2!:end
+ok-mn!>ok-mn2
 leaf

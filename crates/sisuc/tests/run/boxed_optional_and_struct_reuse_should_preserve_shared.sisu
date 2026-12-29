@@ -44,7 +44,7 @@ enum MChain {
 }
 
 struct MNode: NoCopy {
-    next: MNode?
+    back: MBox?
     h: Handle
 }
 
@@ -84,7 +84,9 @@ fn rewrite_nested(n: Nested, tag: string) -> Nested {
 fn rewrite_nested_opt(n: Nested, use_none: bool, tag: string) -> Nested {
     let opt: Nested?? = if use_none { None } else { Some(None) }
     match n {
-        Link(s, _) => Nested.Link(s + tag, opt)
+        Link(s, Some(Some(_))) => Nested.Link(s + tag, opt)
+        Link(s, Some(None)) => Nested.Link(s + tag, opt)
+        Link(s, None) => Nested.Link(s + tag, opt)
         End => Nested.End
     }
 }
@@ -132,6 +134,27 @@ fn expr_text(e: Expr) -> string {
     }
 }
 
+fn rewrite_mchain(move c: MChain, tag: string) -> MChain {
+    match move c {
+        MChain.Link(h, Some(next)) => MChain.Link(
+            Handle(tag: h.take_tag() + tag),
+            Some(rewrite_mchain(move next, tag))
+        )
+        MChain.Link(h, None) => MChain.Link(Handle(tag: h.take_tag() + tag), None)
+        MChain.End => MChain.End
+    }
+}
+
+fn rewrite_mbox(move b: MBox, tag: string) -> MBox {
+    match move b {
+        MBox.Hold(node) => MBox.Hold(MNode(
+            back: move node.back,
+            h: Handle(tag: node.h.take_tag() + tag)
+        ))
+        MBox.Leaf => MBox.Leaf
+    }
+}
+
 fn mchain_text(move c: MChain) -> string {
     match move c {
         MChain.End => "end"
@@ -143,8 +166,8 @@ fn mchain_text(move c: MChain) -> string {
 fn mbox_text(move b: MBox) -> string {
     match move b {
         MBox.Leaf => "leaf"
-        MBox.Hold(node) => match move node.next {
-            Some(inner) => node.h.take_tag() + ">" + inner.h.take_tag()
+        MBox.Hold(node) => match move node.back {
+            Some(inner) => node.h.take_tag() + ">" + mbox_text(move inner)
             None => node.h.take_tag()
         }
     }
@@ -196,12 +219,12 @@ fn main() {
         Handle(tag: label(seed, "m1")),
         Some(MChain.Link(Handle(tag: label(seed, "m2")), Some(MChain.End)))
     )
-    print(mchain_text(move mc))
+    print(mchain_text(rewrite_mchain(move mc, "!")))
 
     let mb = MBox.Hold(MNode(
-        next: Some(MNode(next: None, h: Handle(tag: label(seed, "mn2")))),
+        back: Some(MBox.Hold(MNode(back: None, h: Handle(tag: label(seed, "mn2"))))),
         h: Handle(tag: label(seed, "mn"))
     ))
-    print(mbox_text(move mb))
+    print(mbox_text(rewrite_mbox(move mb, "!")))
     print(mbox_text(MBox.Leaf))
 }

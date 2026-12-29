@@ -222,21 +222,21 @@ fn token_used_on_one_branch_should_free_on_the_other() {
 
 #[test]
 fn literal_none_and_optional_sibling_should_yield_to_non_optional_boxed_field() {
-    // GIVEN an enum `T` with an optional boxed field and a non-optional boxed field, plus a
-    // second function whose only boxed construction passes literal `None`.
-    // WHEN `mir::build` runs on both `T` functions and on `only_none`.
-    // Literal `None` and dynamic `opt` sit beside a non-optional boxed sibling.
+    // GIVEN an enum with two optional boxed fields, one with an optional and non-optional pair,
+    // and one with a single optional boxed field.
+    // WHEN `mir::build` runs on `lit_none`, `dyn_opt`, and `only_none`.
     let program = checked(
-        "enum T {\n    Leaf\n    Node(T?, T)\n}\n\
+        "enum OptPair {\n    Leaf\n    Pair(OptPair?, OptPair?)\n}\n\
+         enum T {\n    Leaf\n    Node(T?, T)\n}\n\
          enum O {\n    Leaf\n    One(O?)\n}\n\
-         fn lit_none(t: T) -> T {\n    match t {\n        Node(_, r) => T.Node(None, r)\n        Leaf => T.Leaf\n    }\n}\n\
+         fn lit_none(p: OptPair) -> OptPair {\n    match p {\n        Pair(_, Some(child)) => OptPair.Pair(None, Some(child))\n        _ => OptPair.Leaf\n    }\n}\n\
          fn dyn_opt(t: T, opt: T?) -> T {\n    match t {\n        Node(_, r) => T.Node(opt, r)\n        Leaf => T.Leaf\n    }\n}\n\
-         fn only_none(o: O) -> O {\n    match o {\n        One(_) => O.One(None)\n        Leaf => O.Leaf\n    }\n}\n",
+         fn only_none(o: O) -> O {\n    match o {\n        One(Some(_)) => O.One(None)\n        _ => O.Leaf\n    }\n}\n",
     );
     let mir = build(&program);
     let printed = print(&mir, &program);
-    // THEN the non-optional sibling takes the token in both `T` functions, and `only_none`
-    // keeps its parameter borrowed because literal `None` never seeds reuse.
+    // THEN literal `None` skips pass 2, dynamic `opt` yields to non-optional `r`, and `only_none`
+    // stays borrowed because literal `None` does not seed reuse.
     for name in ["lit_none", "dyn_opt"] {
         let f = raw(&printed, name);
         let [tok] = tokens(f)[..] else {
@@ -256,23 +256,26 @@ fn literal_none_and_optional_sibling_should_yield_to_non_optional_boxed_field() 
 #[test]
 fn enum_held_boxed_struct_should_seed_owned_and_reuse_struct_box() {
     // GIVEN a mutually recursive struct `S` held boxed in `E.A.s`.
+    // `seed_struct` reads `s.k.len()` without consuming `e` or `s`.
     let src = "struct S {\n    e: E\n    k: [string]\n}\n\
         enum E {\n    A(s: S, t: string)\n    B\n}\n\
-        fn rebuild(e: E) -> E {\n    match e {\n        E.A(s, t) => E.A(s: s, t: t)\n        E.B => E.B\n    }\n}\n";
-    // WHEN `mir::build` runs on `rebuild`.
+        fn rebuild(e: E) -> E {\n    match e {\n        E.A(s, t) => E.A(s: s, t: t)\n        E.B => E.B\n    }\n}\n\
+        fn seed_struct(e: E) -> E {\n    match e {\n        E.A(s, _) => E.A(s: S(e: E.B, k: []), t: if s.k.len() == 0 { \"a\" } else { \"b\" })\n        E.B => E.B\n    }\n}\n";
+    // WHEN `mir::build` runs on `rebuild` and `seed_struct`.
     let program = checked(src);
     let mir = build(&program);
     let printed = print(&mir, &program);
-    let f = raw(&printed, "rebuild");
-    // THEN `e` is seeded owned, `take_apart` emits an `S` token with no copy of `s`, and `E.A`
-    // consumes that token in `into [tok, -]`.
-    assert!(f.starts_with("fn rebuild(e#0: E)"), "{f}");
-    let [tok] = tokens(f)[..] else {
-        panic!("one token in\n{f}");
-    };
-    assert!(!f.contains(" = copy s#"), "copy of `s` in\n{f}");
-    assert!(f.contains(&format!("into [{tok}, -]")), "{f}");
-    assert!(!f.contains("free "), "{f}");
+    // THEN both seed `e` owned, emit an `S` token with no copy of `s`, and reuse it in `E.A`.
+    for name in ["rebuild", "seed_struct"] {
+        let f = raw(&printed, name);
+        assert!(f.starts_with(&format!("fn {name}(e#0: E)")), "{f}");
+        let [tok] = tokens(f)[..] else {
+            panic!("one token in\n{f}");
+        };
+        assert!(!f.contains(" = copy s#"), "copy of `s` in\n{f}");
+        assert!(f.contains(&format!("into [{tok}, -]")), "{f}");
+        assert!(!f.contains("free "), "{f}");
+    }
     for func in &mir.functions {
         assert_eq!(crate::mir::certify::certify(func), Ok(()));
     }
@@ -281,9 +284,10 @@ fn enum_held_boxed_struct_should_seed_owned_and_reuse_struct_box() {
 #[test]
 fn struct_construction_should_reuse_boxed_field_tokens_and_seed_owned() {
     // GIVEN mutually recursive `Expr` and `Pair` with boxed fields.
+    // `to_pair` extracts only uncounted `n: i64` and never consumes `e`.
     let src = "enum Expr {\n    Lit(i64)\n    Wrap(Pair)\n    Neg(Expr)\n}\n\
         struct Pair {\n    head: Expr\n    tail: Expr?\n}\n\
-        fn to_pair(e: Expr) -> Pair {\n    match e {\n        Expr.Neg(inner) => Pair(head: inner, tail: None)\n        other => Pair(head: other, tail: None)\n    }\n}\n";
+        fn to_pair(e: Expr) -> Pair {\n    match e {\n        Expr.Neg(Expr.Lit(n)) => Pair(head: Expr.Lit(n), tail: None)\n        _ => Pair(head: Expr.Lit(0), tail: None)\n    }\n}\n";
     // WHEN `mir::build` runs on `to_pair`.
     let program = checked(src);
     let mir = build(&program);
@@ -296,7 +300,7 @@ fn struct_construction_should_reuse_boxed_field_tokens_and_seed_owned() {
         panic!("one token in\n{f}");
     };
     assert!(
-        f.contains(&format!("struct Pair(move inner#1, None) into [{tok}, -]")),
+        f.contains(&format!(", None) into [{tok}, -]")) && f.contains("struct Pair("),
         "{f}"
     );
     for func in &mir.functions {

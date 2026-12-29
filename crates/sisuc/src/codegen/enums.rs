@@ -859,8 +859,8 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         taken
     }
 
-    /// `take_boxed_token` before the storage is zeroed: each layer past the first is its flag
-    /// around the value and token taken out of the storage inside it.
+    /// `take_boxed_token` before the storage is zeroed. Each layer past the first wraps its flag
+    /// around the inner value and token.
     fn take_layers_token(
         &self,
         slot: PointerValue<'ctx>,
