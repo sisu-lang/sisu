@@ -60,7 +60,7 @@ exempt=(
   # `exempt` skips both checks for this file; `pairs.rs` compares MIR `Block` Debug text and never
   # touches `Diagnostic`.
   crates/sisuc/src/mir/tests/pairs.rs
-  # `pattern.rs` inspects MIR `Statement` Debug text and never touches `Diagnostic`.
+  # `pattern.rs` inspects mir `Statement` Debug text and never touches `Diagnostic`.
   crates/sisuc/src/mir/tests/pattern.rs
 )
 files=()

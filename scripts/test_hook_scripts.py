@@ -446,6 +446,21 @@ class UnitTestGuards(unittest.TestCase):
                     self.assertEqual(check_unit_tests.main([str(path)]), 0)
                 self.assertEqual(out_buf.getvalue(), "")
 
+        with self.subTest(case="tests_dir_file"), tempfile.TemporaryDirectory() as d:
+            path = Path(d, "tests/timing.rs")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fn t() {\n    let _ = Instant::now();\n}\n", encoding="utf-8")
+            out_buf = io.StringIO()
+            with contextlib.redirect_stdout(out_buf):
+                self.assertEqual(check_unit_tests.main([str(path)]), 1)
+            self.assertIn("tests/timing.rs:2: unit test calls Instant::now", out_buf.getvalue())
+
+        with self.subTest(case="standalone_test_module"):
+            standalone = "#[test]\nfn t() {\n    let _ = Instant::now();\n}\n"
+            code, out = run(check_unit_tests.main, standalone, "coverage.rs")
+            self.assertEqual(code, 1)
+            self.assertIn("coverage.rs:3: unit test calls Instant::now", out)
+
     def test_certify_rejects_without_positive_twin_should_fail_and_stale_baseline_should_fail(
         self,
     ) -> None:
@@ -502,37 +517,43 @@ class UnitTestGuards(unittest.TestCase):
 
 class DiagExplanations(unittest.TestCase):
     def test_stale_json_explanation_should_fail_and_matching_should_pass(self) -> None:
+        for rel_dir in (
+            "crates/sisuc/tests/diagnostics",
+            "site/programs/diagnostics",
+            "site/programs/explanations",
+        ):
+            with self.subTest(snap_dir=rel_dir), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                doc = root / "docs/diagnostics/E0001.md"
+                doc.parent.mkdir(parents=True)
+                doc.write_text("# E0001: new text\n", encoding="utf-8")
+                snap_dir = root / rel_dir
+                snap_dir.mkdir(parents=True)
+                snap = snap_dir / "case.json"
+                snap.write_text(
+                    '{"kind":"summary","explanations":{"E0001":"# E0001: old text\\n"}}\n',
+                    encoding="utf-8",
+                )
+                stale_out = io.StringIO()
+                with contextlib.redirect_stdout(stale_out):
+                    self.assertEqual(check_diag_explanations.main([str(doc)], root=root), 1)
+                self.assertIn(
+                    f"{rel_dir}/case.json: stale explanation for E0001; run make bless",
+                    stale_out.getvalue(),
+                )
+
+                snap.write_text(
+                    '{"kind":"summary","explanations":{"E0001":"# E0001: new text\\n"}}\n',
+                    encoding="utf-8",
+                )
+                match_out = io.StringIO()
+                with contextlib.redirect_stdout(match_out):
+                    self.assertEqual(check_diag_explanations.main([str(doc)], root=root), 0)
+                self.assertEqual(match_out.getvalue(), "")
+
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            doc = root / "docs/diagnostics/E0001.md"
-            doc.parent.mkdir(parents=True)
-            doc.write_text("# E0001: new text\n", encoding="utf-8")
-            snap_dir = root / "crates/sisuc/tests/diagnostics"
-            snap_dir.mkdir(parents=True)
-            snap = snap_dir / "case.json"
-            snap.write_text(
-                '{"kind":"summary","explanations":{"E0001":"# E0001: old text\\n"}}\n',
-                encoding="utf-8",
-            )
-            stale_out = io.StringIO()
-            with contextlib.redirect_stdout(stale_out):
-                self.assertEqual(check_diag_explanations.main([str(doc)], root=root), 1)
-            self.assertIn(
-                "crates/sisuc/tests/diagnostics/case.json: stale explanation for E0001; run make bless",
-                stale_out.getvalue(),
-            )
-
-            snap.write_text(
-                '{"kind":"summary","explanations":{"E0001":"# E0001: new text\\n"}}\n',
-                encoding="utf-8",
-            )
-            match_out = io.StringIO()
-            with contextlib.redirect_stdout(match_out):
-                self.assertEqual(check_diag_explanations.main([str(doc)], root=root), 0)
-            self.assertEqual(match_out.getvalue(), "")
-
             self.assertEqual(
-                check_diag_explanations.main(["docs/diagnostics/README.md"], root=root), 0
+                check_diag_explanations.main(["docs/diagnostics/README.md"], root=Path(d)), 0
             )
 
 

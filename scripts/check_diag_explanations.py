@@ -29,8 +29,8 @@ def _check_json_file(path: Path, expected: dict[str, str], root: Path) -> int:
         explanations = obj.get("explanations", {})
         if not isinstance(explanations, dict):
             continue
-        for code, want in expected.items():
-            if code in explanations and explanations[code] != want:
+        for code, actual in explanations.items():
+            if (want := expected.get(code)) is not None and actual != want:
                 rel_path = path.relative_to(root)
                 print(f"{rel_path}: stale explanation for {code}; run make bless")
                 bad = 1

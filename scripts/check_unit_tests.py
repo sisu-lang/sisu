@@ -11,15 +11,9 @@ import re
 import sys
 from pathlib import Path
 
-# The tests: an inline `#[cfg(test)] mod name {`, which clippy's items_after_test_module keeps at
-# the end of the file. A `#[cfg(test)]` step counter or helper before it is production code.
-# shortcut: between the two, the pattern takes blank lines, `//` comments and attributes with one
-# level of inner brackets, not a `/* */` comment; add the form when a file uses it.
-TESTS = re.compile(
-    r"^#\[cfg\(test\)\]\n(?:#\[(?:[^][]|\[[^]]*\])*\]\n|//[^\n]*\n|\n)*"
-    r"(?:pub(?:\([^)\n]*\))? )?mod \w+ \{",
-    re.MULTILINE,
-)
+from registry_debug_format import TESTS
+
+TOP_LEVEL_TEST = re.compile(r"^#\[test\](?:\s|$)", re.MULTILINE)
 
 INSTANT_NOW = re.compile(r"\bInstant::now\b")
 INSTANT_EXEMPT = (
@@ -196,9 +190,11 @@ def unit_test_slice(path: str, text: str) -> tuple[str, int]:
     ):
         return text, 0
     match = TESTS.search(text)
-    if match is None:
-        return "", 0
-    return text[match.start() :], text.count("\n", 0, match.start())
+    if match is not None:
+        return text[match.start() :], text.count("\n", 0, match.start())
+    if TOP_LEVEL_TEST.search(strip_comments_and_strings(text)) is not None:
+        return text, 0
+    return "", 0
 
 
 def check_instant_now(path: str, text: str) -> int:
