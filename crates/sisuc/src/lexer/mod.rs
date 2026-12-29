@@ -5562,4 +5562,39 @@ mod tests {
             assert_eq!(kind.describe(), format!("`{expected}`"));
         }
     }
+
+    #[test]
+    fn function_type_and_fat_arrow_layout_should_continue_cleanly() {
+        // GIVEN multiline function-type parameters, arrow continuations, `=>` continuations,
+        // and ADR 0055 attributes before generic headers that hold function types
+        let cases = [
+            ("fn f(g: (\n    i64,\n    mut [i64]\n) -> unit) {}\n", 1),
+            (
+                "@inline\nfn f(g: (\n    i64,\n    mut [i64]\n) -> unit) {}\n",
+                2,
+            ),
+            ("fn f<T: Convert<(i64) -> unit\n>>(x: T) {}\n", 1),
+            (
+                "fn f<T: Convert<(\n    i64,\n    mut [i64]\n) -> unit\n>>(x: T) {}\n",
+                1,
+            ),
+            ("fn f<T: Convert<(i64)\n    -> unit>>(x: T) {}\n", 1),
+            ("@test\nfn _f<T: Convert<(i64) -> Box<i64>\n>>() {}\n", 2),
+            ("type F = (i64)\n    -> unit\n", 1),
+            ("type F = (i64)\n    -> (i64)\n    -> i64\n", 1),
+            ("fn main() {\n    let f = x =>\n        x + 1\n}\n", 2),
+        ];
+        // WHEN each source is lexed
+        // THEN no line break splits the function type, bound list, or `=>` body
+        for (src, expected) in cases {
+            let lexed = lex(src).expect("the lexer should accept the source");
+            assert_eq!(lexed.diagnostics, [], "{src}");
+            let breaks = lexed
+                .tokens
+                .iter()
+                .filter(|t| t.kind == TokenKind::Newline)
+                .count();
+            assert_eq!(breaks, expected, "{src}: {:?}", lexed.tokens);
+        }
+    }
 }

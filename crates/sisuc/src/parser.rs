@@ -14360,4 +14360,49 @@ mod tests {
             assert_eq!(d.code(), Code::NeedsParentheses, "{expr}");
         }
     }
+
+    #[test]
+    fn function_types_should_parse_modes_grouping_and_optional_niches() {
+        // GIVEN type aliases covering empty params, right-associative arrows, optional niches,
+        // parenthesized single types, parameter modes, and `unit`
+        let cases = [
+            ("() -> unit", "() -> unit"),
+            ("(i64) -> (i64) -> i64", "(i64) -> (i64) -> i64"),
+            ("(() -> unit)?", "(() -> unit)?"),
+            ("() -> unit?", "() -> unit?"),
+            ("(T)", "T"),
+            (
+                "(mut [i64], move File) -> unit",
+                "(mut [i64], move File) -> unit",
+            ),
+            ("(unit) -> unit", "(unit) -> unit"),
+            ("(i64,) -> unit", "(i64) -> unit"),
+        ];
+        // WHEN parsed as `type A = <ty>`
+        // THEN each alias parses without diagnostics and formats cleanly
+        for (written, expected) in cases {
+            let src = format!("type A = {written}\nfn main() {{}}\n");
+            let p = parsed(&src);
+            assert!(p.diagnostics.is_empty(), "{written}: {:?}", p.diagnostics);
+            let Item::Alias(alias) = &p.program.items[0] else {
+                panic!("expected type alias for {written}");
+            };
+            assert_eq!(alias.ty.to_string(), expected, "{written}");
+        }
+        // Check `(() -> unit)?` puts `?` on the outer `TypeExpr`, while `() -> unit?` puts it on
+        // `ret`.
+        let opt_fn = parsed("type A = (() -> unit)?\nfn main() {}\n");
+        let Item::Alias(opt_fn_alias) = &opt_fn.program.items[0] else {
+            panic!("expected type alias");
+        };
+        assert_eq!(opt_fn_alias.ty.optional, 1);
+        let opt_ret = parsed("type A = () -> unit?\nfn main() {}\n");
+        let Item::Alias(opt_ret_alias) = &opt_ret.program.items[0] else {
+            panic!("expected type alias");
+        };
+        assert_eq!(opt_ret_alias.ty.optional, 0);
+        // Check `(mut i64)` without `->` fails cleanly.
+        let missing_arrow = parse_diagnostic("type A = (mut i64)\nfn main() {}\n");
+        assert_eq!(missing_arrow.code(), Code::Expected);
+    }
 }
