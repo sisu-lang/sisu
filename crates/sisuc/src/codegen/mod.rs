@@ -2464,8 +2464,14 @@ mod test_mode_tests {
         let parsed = parser::parse(lexed, false);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         let prelude = front_end::prelude_program(front_end::PRELUDE_SOURCE);
-        let (checked, check_diags) =
-            check::check_with_mode(&parsed.program, &prelude, src, &[], CompileMode::Verify);
+        let (checked, check_diags) = check::check_with_mode(
+            &parsed.program,
+            &prelude,
+            src,
+            &[],
+            CompileMode::Verify,
+            false,
+        );
         assert!(check_diags.is_empty(), "{check_diags:?}");
         let checked = checked.expect("test-only program should check in Verify mode");
         let mono = mono::instantiate_with_mode(checked, CompileMode::Verify)
@@ -2629,8 +2635,14 @@ fn third_divides_by_zero() {
         let parsed = parser::parse(lexed, false);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         let prelude = front_end::prelude_program(front_end::PRELUDE_SOURCE);
-        let (checked, check_diags) =
-            check::check_with_mode(&parsed.program, &prelude, src, &[], CompileMode::Test);
+        let (checked, check_diags) = check::check_with_mode(
+            &parsed.program,
+            &prelude,
+            src,
+            &[],
+            CompileMode::Test,
+            false,
+        );
         assert!(check_diags.is_empty(), "{check_diags:?}");
         let checked = checked.expect("test-only program should check in Test mode");
         let mono = mono::instantiate_with_mode(checked, CompileMode::Test)

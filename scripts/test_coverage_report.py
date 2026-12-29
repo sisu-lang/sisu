@@ -332,6 +332,14 @@ class Branches(unittest.TestCase):
         self.assertEqual(lines[-1], lines[0])
         self.assertLess(out.index("Missed branches"), out.rindex("Coverage:"))
 
+    def test_report_should_place_missed_branches_before_advisory_regions(self) -> None:
+        out = run(branch_export(), branch_lcov("a.rs", n3=[1, 0]), diff(start=3))
+        touching_at = out.index("Uncovered regions touching changed code:")
+        branches_at = out.index("Missed branches on changed lines:")
+        advisory_at = out.index("Other uncovered regions in changed files (advisory):")
+        self.assertLess(touching_at, branches_at)
+        self.assertLess(branches_at, advisory_at)
+
 
 def source(*lines: str) -> Callable[[str, int], str]:
     """A line reader over `lines`, numbered from 1; a line outside them is empty."""

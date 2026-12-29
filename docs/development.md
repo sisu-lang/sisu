@@ -437,14 +437,14 @@ another number.
 ## Coverage and performance
 
 `make coverage [BASE=<base>]` runs the tests under `cargo-llvm-cov` and prints
-a `Coverage:` line, then two lists, and a third when it measures branches.
-"Uncovered regions touching changed code"
-names regions that a changed line touches. "Other uncovered regions in changed
-files (advisory)" names the rest of those files, and any region on an
-`unreachable!` or `panic!` line, whose message states an invariant no test
-should reach. It also names a region on an `assert!`, `assert_eq!` or
-`assert_ne!` line that ran (or a `debug_` one): such a region is the message,
-which runs only when the assert fails. Test code is left out:
+a `Coverage:` line, then two lists, or three when it measures branches.
+First, "Uncovered regions touching changed code" names regions that a changed
+line touches. When it measures branches, "Missed branches on changed lines"
+comes next. Last, "Other uncovered regions in changed files (advisory)" names
+the rest of those files. It also names any region on an `unreachable!` or
+`panic!` line, whose message states an invariant no test should reach. It also
+names a region on an `assert!`, `assert_eq!` or `assert_ne!` line that ran (or a
+`debug_` one): such a region is the message, which runs only when the assert fails. Test code is left out:
 `crates/*/tests/`, and unit-test modules in their own file, `src/**/tests.rs`
 or under `src/**/tests/`. With the nightly toolchain, the `#[cfg(test)]`
 modules and functions are left out too (see below). The `Coverage:` line comes again as the last line,
@@ -458,8 +458,8 @@ unstable, so the run uses the nightly toolchain that
 `rustup toolchain install $(cat scripts/coverage-toolchain) --profile minimal --component llvm-tools-preview`.
 When that toolchain is not installed, or has no `llvm-tools-preview`, the run
 prints one warning line with this command and measures lines and regions only.
-A run with branches adds `branches X.X%` to the `Coverage:` line and a third list, "Missed branches on
-changed lines". It gives one line for each changed line that has a branch
+A run with branches adds `branches X.X%` to the `Coverage:` line and prints
+"Missed branches on changed lines" between the two region lists. It gives one line for each changed line that has a branch
 outcome which no test took: `path:line: missed N of M: <source>`. M is the
 number of outcomes of the line (two for each condition, such as an `if` or a
 side of `&&` or `||`). The list leaves out `assert!` lines and `unreachable!` or
@@ -470,7 +470,7 @@ can leave out a line. It also leaves out these lines:
 the other lines of a multi-line `assert!`; a line that ends in `else {` and
 whose next line is such a panic; the lines of an inline `#[cfg(test)] mod` in the same
 file. The region lists keep their own rules for these. It says `(none)` when no
-line qualifies. A run with lines only has no third list. The nightly `Coverage` job
+line qualifies. A run with lines only skips that list. The nightly `Coverage` job
 of CI measures branches too and prints `Branch coverage (exact)`. It fails when
 line coverage is below 98.0%, when branch coverage is below 95.0%, or when the
 branch figure is missing. The figures are of product code. Each `#[cfg(test)]`
@@ -976,8 +976,8 @@ instances of a generic function merge. A closure counts for its enclosing
 function. The check leaves out `generate/`, `fuzz.rs`, `fuzz_program.rs`,
 `report.rs`, `diagnostic/json.rs` and `diagnostic/render.rs`. The comparison
 prints a section `## Generator gaps`, and `--gaps` appends it to
-`fuzz/artifacts/summary.md`. `--gaps` exits 0 when no gap is new, 1 when a gap
-is new, and 2 when it cannot trust a measurement. A directory with no program
+`fuzz/artifacts/summary.md`. `--gaps` exits 0 when no gap is new and no key is stale. It exits 1 when a
+gap is new or a key is stale. It exits 2 when it cannot trust a measurement. A directory with no program
 stops the script with exit 2. A failed `find`, build, `cargo fuzz coverage` or
 `llvm-cov` stops it with the status of that tool. In both cases it stops before
 the comparison and writes no section. On CI the step then writes a section that
@@ -990,12 +990,11 @@ its key to `fuzz/known_gaps.txt` under a reason. The list has sections. A
 section is a line `## <reason>`, and then one key on each line: the file, a
 TAB, and the name, as the check prints it. A key has no line number, so an edit
 above a function does not change it. A key before the first section, or
-a section with an empty reason, gives exit 2. A key that matches no gap gives a
-warning, and you remove it. A key that matches two definitions gives exit 2:
+a section with an empty reason, gives exit 2. A key that matches no gap exits 1, and you remove it. A key that matches two definitions gives exit 2:
 remove it and add a generator rule.
 
 After a change to the generator or to `tests/run`, run `make fuzz-gaps`, and
-remove each key that it warns about. On a pull request, CI runs the check only
+remove each stale key that it reports. On a pull request, CI runs the check only
 with a `fuzz-program` label. `review-sisu` runs it on the final diff of a branch.
 A nightly tells you otherwise.
 
@@ -1008,6 +1007,15 @@ The check has three limits:
 - The reference compiles at O0 through whole-module IR. Code that only the O2
   and multi-unit builds reach is outside the check, and every run of the
   program target still reaches it.
+
+### Add a new expression operator
+
+When you add a new expression operator, check these four sites:
+
+- `Expectation::Member` propagation in `join_operands` (`crates/sisuc/src/check/operator.rs`).
+- Composite `holds_infer()` rejection in `integers` and `equal_parts` (`crates/sisuc/src/check/operator.rs`).
+- E0156 walks in `mentions_ambiguous_method` (`crates/sisuc/src/check/generic.rs`).
+- `Lets::value` in `crates/sisuc/src/generate/coverage.rs`.
 
 ### Add a rule for a new language feature
 

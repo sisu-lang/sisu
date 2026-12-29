@@ -35,6 +35,8 @@ pub(crate) struct Parsed {
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// Whether every item is named, so that no use of a lost item can read as "cannot find".
     pub(crate) checkable: bool,
+    /// Whether a top-level `fn` item had a `@test(...)` attribute with malformed arguments.
+    pub(crate) has_broken_test_attr: bool,
 }
 
 /// Parses `lexed`, whose tokens end with `Eof` and whose brackets balance. An item with a
@@ -73,6 +75,7 @@ pub(crate) fn parse(lexed: Lexed<'_>, prelude: bool) -> Parsed {
         breaks: &breaks,
         attrs: Vec::new(),
         attribute_errors: Vec::new(),
+        broken_test_attr: false,
         attr_start: None,
         checked_end: None,
         recovered: Vec::new(),
@@ -695,6 +698,10 @@ enum LetHead {
     Qualified,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool tracks one independent parser flag"
+)]
 struct Parser<'a> {
     /// The text the token spans index.
     source: Source<'a>,
@@ -717,6 +724,8 @@ struct Parser<'a> {
     attrs: Vec<Attribute>,
     /// Parser errors inside attribute lists, which survive a broken item.
     attribute_errors: Vec<Diagnostic>,
+    /// Whether the current top-level item has a `@test(...)` attribute with malformed arguments.
+    broken_test_attr: bool,
     /// The byte offset of the first `@` of the current item or member, for lexer checks.
     attr_start: Option<usize>,
     /// The exclusive end token index of the item or member being parsed, when inside one.
@@ -1072,12 +1081,14 @@ impl<'a> Parser<'a> {
         }
         let (args, parens) =
             if !self.has_break(last_end, self.peek().span.start()) && self.at(&TokenKind::LParen) {
-                match self.parse_attr_args(at_span.start()) {
-                    Some((args, span)) => {
-                        last_end = span.end();
-                        (args, Some(span))
+                if let Some((args, span)) = self.parse_attr_args(at_span.start()) {
+                    last_end = span.end();
+                    (args, Some(span))
+                } else {
+                    if !in_body && path.len() == 1 && path[0].name.as_str() == "test" {
+                        self.broken_test_attr = true;
                     }
-                    None => return None,
+                    return None;
                 }
             } else {
                 (Vec::new(), None)
@@ -1975,6 +1986,7 @@ impl<'a> Parser<'a> {
         let mut broken = Vec::new();
         let mut diagnostics = Vec::new();
         let mut checkable = true;
+        let mut has_broken_test_attr = false;
         // Where the items lie; each reports the lexer diagnostics inside it itself.
         let mut covered = Vec::new();
         self.skip_newlines();
@@ -1983,6 +1995,7 @@ impl<'a> Parser<'a> {
             let tokens = self.tokens;
             let previous = tokens[..self.pos].last();
             let first_at = self.at(&TokenKind::At).then(|| self.peek().span.start());
+            self.broken_test_attr = false;
             self.attrs = self.attributes(false);
             if self.at(&TokenKind::Eof) {
                 for attr in self.attrs.drain(..) {
@@ -1997,6 +2010,9 @@ impl<'a> Parser<'a> {
                 break;
             }
             let start = self.pos;
+            if self.broken_test_attr && self.tokens[start].kind == TokenKind::Fn {
+                has_broken_test_attr = true;
+            }
             let header = self.header(start);
             // An `extend` block has no name of its own: its target may be no name at all, and
             // the block is intact.
@@ -2092,6 +2108,7 @@ impl<'a> Parser<'a> {
             },
             diagnostics,
             checkable,
+            has_broken_test_attr,
         }
     }
 
@@ -2797,6 +2814,7 @@ impl<'a> Parser<'a> {
             breaks: self.breaks,
             attrs: Vec::new(),
             attribute_errors: Vec::new(),
+            broken_test_attr: false,
             attr_start: None,
             checked_end: None,
             recovered: Vec::new(),
@@ -8592,6 +8610,7 @@ mod tests {
             breaks: &lexed.breaks,
             attrs: Vec::new(),
             attribute_errors: Vec::new(),
+            broken_test_attr: false,
             attr_start: None,
             checked_end: None,
             recovered: Vec::new(),

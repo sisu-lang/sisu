@@ -3,7 +3,9 @@
 import contextlib
 import io
 import json
+import re
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from typing import Any
@@ -292,6 +294,129 @@ class NextestFilters(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 self.assertEqual(nf.main([str(config), str(tests)]), 0)
         self.assertEqual(out.getvalue(), "")
+
+    def test_runtime_filter_should_fail_for_unlisted_test_runtime_module(self) -> None:
+        def config_with(filter_expr: str) -> dict[str, Any]:
+            return {
+                "profile": {
+                    "default": {
+                        "scripts": [{"filter": filter_expr, "setup": "build-runtime"}],
+                    }
+                }
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            (src / "foo.rs").write_text(
+                "#[cfg(test)]\n"
+                "#[cfg_attr(coverage_nightly, coverage(off))]\n"
+                "mod tests {\n"
+                "    fn one() { let _ = test_runtime(A); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "bar").mkdir()
+            (src / "bar/mod.rs").write_text(
+                "#[cfg(test)]\nmod extra_tests;\n",
+                encoding="utf-8",
+            )
+            (src / "bar/extra_tests.rs").write_text(
+                "fn run() { let _ = crate::link::test_runtime(A); }\n",
+                encoding="utf-8",
+            )
+            (src / "check/tests").mkdir(parents=True)
+            (src / "check/mod.rs").write_text(
+                "#[cfg(test)]\npub(crate) mod tests;\n",
+                encoding="utf-8",
+            )
+            (src / "check/tests/mod.rs").write_text(
+                "mod sub;\n",
+                encoding="utf-8",
+            )
+            (src / "check/tests/sub.rs").write_text(
+                "fn run() { let _ = crate::link::test_runtime(A); }\n",
+                encoding="utf-8",
+            )
+            (src / "link.rs").write_text(
+                "pub(crate) fn test_runtime() { test_runtime_in(); }\n"
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    fn t() { test_runtime_in(); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            with self.subTest("unlisted inline, out-of-line, and directory modules fail"):
+                found = nf.runtime_filter_problems(config_with("kind(test)"), src)
+                self.assertEqual(len(found), 3)
+                self.assertIn("bar/extra_tests.rs", found[0])
+                self.assertIn("bar::extra_tests::", found[0])
+                self.assertIn("check/tests/sub.rs", found[1])
+                self.assertIn("check::tests::", found[1])
+                self.assertIn("foo.rs", found[2])
+                self.assertIn("foo::tests::", found[2])
+
+            with self.subTest("exact leaf does not cover module prefix"):
+                found = nf.runtime_filter_problems(
+                    config_with(
+                        "test(=foo::tests::one) | test(bar::extra_tests::) | test(check::tests::)"
+                    ),
+                    src,
+                )
+                self.assertEqual(len(found), 1)
+                self.assertIn("foo::tests::", found[0])
+
+            with self.subTest("prefix leaf covers all submodules and link.rs is ignored"):
+                found = nf.runtime_filter_problems(
+                    config_with("test(foo::) | test(bar::extra_tests::) | test(check::tests::)"),
+                    src,
+                )
+                self.assertEqual(found, [])
+
+    def test_main_should_check_test_runtime_modules_in_repo_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / ".config/nextest.toml"
+            list_json = root / "list.json"
+            src_file = root / "crates/sisuc/src/foo.rs"
+            config.parent.mkdir(parents=True)
+            src_file.parent.mkdir(parents=True)
+            src_file.write_text(
+                "#[cfg(test)]\nmod tests {\n    fn t() { test_runtime(A); }\n}\n",
+                encoding="utf-8",
+            )
+            list_json.write_text(
+                json.dumps({"rust-suites": {"sisuc": {"testcases": {"foo::tests::t": {}}}}}),
+                encoding="utf-8",
+            )
+
+            def run_with(script_filter: str) -> tuple[int, str]:
+                config.write_text(
+                    "[[profile.default.scripts]]\n"
+                    f"filter = '{script_filter}'\n"
+                    "setup = 'build-runtime'\n",
+                    encoding="utf-8",
+                )
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    status = nf.main([str(config), str(list_json)])
+                return status, out.getvalue()
+
+            status, output = run_with("kind(test)")
+            self.assertEqual(status, 1)
+            self.assertIn("foo::tests::", output)
+            self.assertEqual(run_with("test(foo::tests::)"), (0, ""))
+
+    def test_repo_nextest_config_should_cover_all_test_runtime_modules(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        config = tomllib.loads((root / ".config/nextest.toml").read_text(encoding="utf-8"))
+        self.assertEqual(nf.runtime_filter_problems(config, root / "crates/sisuc/src"), [])
+        prek = (root / "prek.toml").read_text(encoding="utf-8")
+        block = prek[prek.index('id = "python-tests"') :]
+        files_match = re.search(r"^files = '(.*)'$", block, re.MULTILINE)
+        self.assertIsNotNone(files_match)
+        assert files_match is not None
+        self.assertRegex(".config/nextest.toml", files_match[1])
 
 
 if __name__ == "__main__":

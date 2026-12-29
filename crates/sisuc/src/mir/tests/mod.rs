@@ -964,7 +964,8 @@ fn mir_build_should_emit_record_assert_only_in_verify_mode() {
     ];
     for (mode, src, want) in cases {
         let parsed = crate::parser::parse_ok(src);
-        let (checked, diags) = crate::check::check_with_mode(&parsed, &prelude, src, &[], mode);
+        let (checked, diags) =
+            crate::check::check_with_mode(&parsed, &prelude, src, &[], mode, false);
         assert!(diags.is_empty(), "{mode:?}: {diags:?}");
         let checked = checked.expect("source should check");
         let mono =

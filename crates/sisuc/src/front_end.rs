@@ -152,7 +152,14 @@ pub(crate) fn checked_timed_with_mode(
         None => default_prelude(),
     };
     let (program, checked) = timings.time(Stage::Check, || {
-        check::check_with_mode(&parsed.program, prelude, source, &parsed.diagnostics, mode)
+        check::check_with_mode(
+            &parsed.program,
+            prelude,
+            source,
+            &parsed.diagnostics,
+            mode,
+            parsed.has_broken_test_attr,
+        )
     });
     if let Some(d) = checked.iter().find(|d| points_into_prelude(d)) {
         internal_error(d);
@@ -4072,6 +4079,54 @@ fn main() {
             got.iter().any(|(code, _)| *code == Code::NoMain),
             "non-test file without main should still report E0028: {got:?}"
         );
+    }
+
+    #[test]
+    fn malformed_test_attr_args_should_suppress_no_main_only_before_fn() {
+        let check_codes = |src: &str| -> Vec<Code> {
+            checked_timed_with_mode(
+                PRELUDE_SOURCE,
+                src,
+                &mut Timings::off(),
+                tir::CompileMode::Check,
+            )
+            .1
+            .iter()
+            .map(Diagnostic::code)
+            .collect()
+        };
+        let cases = [
+            ("before intact fn", "@test(1 + 2)\nfn a() {}\n", false),
+            (
+                "before broken fn",
+                "@test(1 + 2)\nfn a() { let = 1 }\n",
+                false,
+            ),
+            ("before struct", "@test(1 + 2)\nstruct S {}\n", true),
+            ("before eof", "@test(1 + 2)\n", true),
+            (
+                "qualified test attr before fn",
+                "@test.foo(1 + 2)\nfn a() {}\n",
+                true,
+            ),
+            (
+                "in struct body",
+                "struct S {\n    @test(1 + 2)\n    fn a(self) {}\n}\n",
+                true,
+            ),
+        ];
+        for (name, src, expect_no_main) in cases {
+            let got = check_codes(src);
+            assert!(
+                got.iter().any(|code| *code != Code::NoMain),
+                "{name}: expected attribute syntax error, got {got:?}"
+            );
+            assert_eq!(
+                got.contains(&Code::NoMain),
+                expect_no_main,
+                "{name}: unexpected NoMain result in {got:?}"
+            );
+        }
     }
 
     #[test]

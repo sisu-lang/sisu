@@ -21,8 +21,116 @@ from pathlib import Path
 from typing import Any, override
 from unittest import mock
 
+import nextest_filters as nf
 import scaling as sc
 from compile_speed import Fail
+
+ATTR_START = re.compile(r"#\s*\[")
+ITEM_AFTER_ATTR = re.compile(
+    r"(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern)\s+)*(mod|fn)\s+\w+\b"
+)
+
+
+def _read_attr_stack(code: str, start: int) -> tuple[int, bool]:
+    """Return `(end_index, has_cfg_test)` for contiguous `#[...]` attributes at `start`."""
+    pos = start
+    length = len(code)
+    has_cfg_test = False
+    while pos < length:
+        while pos < length and code[pos].isspace():
+            pos += 1
+        if (attr_match := ATTR_START.match(code, pos)) is not None:
+            attr_start = pos
+            depth = 0
+            pos = attr_match.end() - 1
+            while pos < length:
+                if code[pos] == "[":
+                    depth += 1
+                elif code[pos] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        pos += 1
+                        break
+                pos += 1
+            if nf.CFG_TEST.fullmatch(code[attr_start:pos]):
+                has_cfg_test = True
+        else:
+            break
+    return pos, has_cfg_test
+
+
+def _skip_item_body(code: str, after_name: int, kind: str) -> int | None:
+    """Return the index after a `mod { ... }` or `fn ... { ... }` item, or None."""
+    if kind == "mod":
+        brace = re.match(r"\s*\{", code[after_name:])
+        if brace is None:
+            return None
+        return nf.find_matching_brace(code, after_name + brace.end() - 1) + 1
+    depth = 0
+    for pos in range(after_name, len(code)):
+        ch = code[pos]
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(depth - 1, 0)
+        elif depth == 0 and ch in ";{":
+            return pos + 1 if ch == ";" else nf.find_matching_brace(code, pos) + 1
+    return None
+
+
+def _strip_cfg_test_items(code: str) -> str:
+    """Remove `#[cfg(test)]` inline modules and standalone functions from stripped Rust code."""
+    out: list[str] = []
+    pos = 0
+    length = len(code)
+    while pos < length:
+        match = ATTR_START.search(code, pos)
+        if match is None:
+            out.append(code[pos:])
+            break
+        start = match.start()
+        out.append(code[pos:start])
+        stack_end, has_cfg_test = _read_attr_stack(code, start)
+        if has_cfg_test and (item := ITEM_AFTER_ATTR.match(code, stack_end)) is not None:
+            end = _skip_item_body(code, item.end(), item.group(1))
+            if end is not None:
+                pos = end
+                continue
+        out.append(code[start:stack_end])
+        pos = stack_end
+    return "".join(out)
+
+
+def find_non_test_stage_function(src_root: Path, stage_symbol: str) -> bool:
+    """Return whether `sisuc::mod::fn` exists outside `#[cfg(test)]` items under `src_root`."""
+    parts = stage_symbol.split("::")
+    mod_parts, fn_name = parts[1:-1], parts[-1]
+    candidates = (
+        [src_root / "lib.rs"]
+        if not mod_parts
+        else [
+            src_root.joinpath(*mod_parts).with_suffix(".rs"),
+            src_root.joinpath(*mod_parts, "mod.rs"),
+        ]
+    )
+    pattern = re.compile(rf"\bfn\s+{re.escape(fn_name)}\b")
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        code = _strip_cfg_test_items(nf.strip_rust(candidate.read_text(encoding="utf-8")))
+        if pattern.search(code) is not None:
+            return True
+    return False
+
+
+def missing_stage_functions(src_root: Path, stages: list[tuple[str, str]]) -> list[str]:
+    """Return `sisuc::` stage symbols missing a non-test Rust function definition."""
+    return [
+        symbol
+        for _label, symbol in stages
+        if symbol.startswith("sisuc::") and not find_non_test_stage_function(src_root, symbol)
+    ]
+
 
 # These are lines of a real `callgrind_annotate --inclusive=yes --threshold=100 --show=Ir
 # --auto=no` run. The run was on the release `sisu build --codegen-units 1 FILE -o OUT` of a program
@@ -1281,6 +1389,42 @@ class ScalingTest(unittest.TestCase):
         for row, k in zip(profiled[5:], sizes, strict=True):
             self.assertIn(f"/callgrind-{k}-o2.out ", row)
             self.assertIn(" -O2 ", row)
+
+    def test_stages_should_name_existing_non_test_rust_functions(self) -> None:
+        self.assertEqual(missing_stage_functions(sc.ROOT / "crates/sisuc/src", sc.STAGES), [])
+        cases = (
+            ("missing function", "pub(crate) fn other() {}\n", False),
+            (
+                "function inside cfg(test) module",
+                (
+                    "#[cfg(test)]\n#[cfg_attr(coverage_nightly, coverage(off))]\n"
+                    "mod tests {\n    fn foo() {}\n}\n"
+                ),
+                False,
+            ),
+            (
+                "standalone cfg(test) function with interleaved attributes",
+                (
+                    "#[inline(never)]\n#[cfg(test)]\n#[cfg_attr(coverage_nightly, coverage(off))]\n"
+                    "pub(crate) fn foo<'a>() {}\n"
+                ),
+                False,
+            ),
+            (
+                "cfg(test) with whitespace between # and [",
+                "# [cfg(test)]\nfn foo() {}\n",
+                False,
+            ),
+            ("non-test generic function", "pub(crate) fn foo<'a>() {}\n", True),
+        )
+        for label, source, expected in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp)
+                (src / "sample.rs").write_text(source, encoding="utf-8")
+                self.assertEqual(
+                    find_non_test_stage_function(src, "sisuc::sample::foo"),
+                    expected,
+                )
 
 
 if __name__ == "__main__":
