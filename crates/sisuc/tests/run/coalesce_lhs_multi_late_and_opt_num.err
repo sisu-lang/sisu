@@ -1,0 +1,2 @@
+coalesce_lhs_multi_late_and_opt_num.sisu:143:36: if c { take_i64(s.val()) } else { 1 } = 1
+coalesce_lhs_multi_late_and_opt_num.sisu:143:80: if c { take_i64(s.val()) } else { Some(2) } = 1

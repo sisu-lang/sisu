@@ -9211,3 +9211,113 @@ fn multi_argument_and_optional_number_join_controls_should_stay_unchanged() {
         &[(Code::NotConform, (11, 19))],
     );
 }
+
+const BARE_OPT_LATE_JOIN_EXTRA: &str = "\
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_and_plain<T>(a: T??, _b: [T]) -> T?? { a }
+fn two_tri_opt_a<T>(a: T???, _b: T???) -> T??? { a }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
+fn dbl_opt_box<T>(a: T??) -> Boxed<T??> { Boxed(v: a) }
+";
+
+fn bare_opt_late_program(body: &str) -> String {
+    let extra = format!(
+        "{INNER_GENERIC_SETTLE_EXTRA}{MULTI_LATE_AND_OPT_NUM_EXTRA}{BARE_OPT_LATE_JOIN_EXTRA}"
+    );
+    coalesce_lhs_pick_program(&extra, body)
+}
+
+#[test]
+fn bare_optional_late_nested_join_should_wrap_fewer_layer_arguments() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "two_dbl_opt_b wraps single-optional first argument to double optional",
+            "let _r: i64?? = [two_dbl_opt_b(Some(if c { s.val() } else { 1 }), Some(if c { s.val() } else { Some(2) }))][0]",
+            "(call two_dbl_opt_b<i64> (wrap (wrap (if ",
+        ),
+        (
+            "two_opt_b wraps plain dbg-if first argument to optional",
+            "let _r: i64?? = [two_opt_b(dbg(if c { take_i64(s.val()) } else { 1 }), dbg(if c { take_i64(s.val()) } else { Some(2) }))][0]",
+            "(call two_opt_b<i64> (wrap (dbg ",
+        ),
+        (
+            "dbl_opt_id wraps single-optional argument in array join",
+            "let _r: i64?? = [dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })), Some(Some(2))][0]",
+            "(call dbl_opt_id<i64> (wrap (wrap (if ",
+        ),
+        (
+            "dbl_opt_id wraps single-optional argument on coalesce left side",
+            "let _r: i64? = dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })) ?? None",
+            "(call dbl_opt_id<i64> (wrap (wrap (if ",
+        ),
+        (
+            "dbl_opt_id stays closed at i64 and outer array wraps call result once",
+            "let _r: i64??? = [dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })), Some(Some(Some(2)))][0]",
+            "(wrap (call dbl_opt_id<i64> (wrap (wrap (if ",
+        ),
+        (
+            "two_dbl_opt_b wraps heap string single-optional first argument to double optional",
+            "let _r: string?? = [two_dbl_opt_b(Some(if c { s.sval() } else { \"c\" + \"d\" }), Some(if c { s.sval() } else { Some(\"e\" + \"f\") }))][0]",
+            "(call two_dbl_opt_b<string> (wrap (wrap (if ",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, expected)| (row, bare_opt_late_program(body), expected))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap() {
+    with_prelude();
+    let body_line = bare_opt_late_program("").lines().count() - 1;
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "two_dbl_opt_a rejects mismatched string second argument after i64 first argument",
+            "let _r: string?? = [two_dbl_opt_a(Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_str(s.sval()) } else { Some(\"z\" + \"w\") }))][0]",
+            &[
+                (Code::Mismatch, (body_line, 96)),
+                (Code::Mismatch, (body_line, 129)),
+            ],
+        ),
+        (
+            "dbl_and_plain rejects mismatched string array after i64 double-optional first argument",
+            "let _r: string?? = [dbl_and_plain(Some(if c { take_i64(s.val()) } else { 1 }), [take_str(s.sval()), \"x\" + \"y\"])][0]",
+            &[
+                (Code::Mismatch, (body_line, 85)),
+                (Code::Mismatch, (body_line, 105)),
+            ],
+        ),
+        (
+            "two_tri_opt_a rejects two-layer lift from single optional to triple optional",
+            "let _r: i64??? = [two_tri_opt_a(Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { Some(Some(take_i64(s.val()))) } else { Some(Some(2)) }))][0]",
+            &[(Code::Mismatch, (body_line, 37))],
+        ),
+        (
+            "two_dbl_opt_a rejects two-layer lift from plain dbg-if to double optional",
+            "let _r: i64?? = [two_dbl_opt_a(dbg(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_i64(s.val()) } else { Some(2) }))][0]",
+            &[(Code::Mismatch, (body_line, 36))],
+        ),
+        (
+            "dbl_opt_id closed by target rejects four-layer optional sibling in outer array",
+            "let _r = [dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })), Some(Some(Some(Some(2))))][0]",
+            &[(Code::Mismatch, (body_line, 14))],
+        ),
+        (
+            "dbl_opt_box closed by target rejects reopening in outer array join",
+            "let _r = [dbl_opt_box(Some(if c { take_i64(s.val()) } else { 1 })), Boxed(v: Some(Some(Some(2))))][0]",
+            &[(Code::Mismatch, (body_line, 14))],
+        ),
+        (
+            "dbl_opt_id closed by target rejects reopening array element type in outer array",
+            "let _r = [dbl_opt_id(Some(if c { [s.val(), 1] } else { [2] })), Some(Some([Some(2)]))][0]",
+            &[(Code::Mismatch, (body_line, 14))],
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        codes_row(row, &bare_opt_late_program(body), expected);
+    }
+}

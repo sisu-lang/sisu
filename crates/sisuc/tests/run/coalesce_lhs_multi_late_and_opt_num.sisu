@@ -53,6 +53,9 @@ fn first<T>(a: T, _b: T) -> T { a }
 fn second<T>(_a: T, b: T) -> T { b }
 fn take_i64(x: i64) -> i64 { x }
 fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
 fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
 fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
 fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> {
@@ -62,6 +65,7 @@ fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> {
 fn main() {
     let s = S()
     let c = [1].len() == 1
+    let f = [1].len() == 2
     let k: i64 = 0
 
     let m1: string?? = [two_opt_b(Some(if c { s.sopt() } else { Some(Some("g" + "h")) }), Some(if c { s.sopt() } else { Some("e" + "f") })), None][0] ?? None
@@ -132,4 +136,31 @@ fn main() {
 
     let o14: i64? = second(Some(Some(1)), Some(match k { 0 => s.val(); _ => 1 })) ?? None
     print(o14 ?? 0) // 1
+
+    let b5: i64?? = [two_dbl_opt_b(Some(if c { s.val() } else { 1 }), Some(if c { s.val() } else { Some(2) }))][0]
+    print((b5 ?? Some(0)) ?? 0) // 1
+
+    let b6: i64?? = [two_opt_b(dbg(if c { take_i64(s.val()) } else { 1 }), dbg(if c { take_i64(s.val()) } else { Some(2) }))][0]
+    print((b6 ?? Some(0)) ?? 0) // 1
+
+    let b7: i64?? = [dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })), Some(Some(2))][0]
+    print((b7 ?? Some(0)) ?? 0) // 1
+
+    let b8: i64? = dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })) ?? None
+    print(b8 ?? 0) // 1
+
+    let b9: i64??? = [dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })), Some(Some(Some(2)))][0]
+    print(((b9 ?? Some(Some(0))) ?? Some(0)) ?? 0) // 1
+
+    let b10: string?? = [two_dbl_opt_b(Some(if c { s.sval() } else { "c" + "d" }), Some(if c { s.sval() } else { Some("e" + "f") }))][0]
+    print((b10 ?? Some("n")) ?? "n") // ab
+
+    let b11: string?? = [two_dbl_opt_b(Some(if f { s.sval() } else { "c" + "d" }), Some(if f { s.sval() } else { Some("e" + "f") }))][0]
+    print((b11 ?? Some("n")) ?? "n") // ef
+
+    let b12: string?? = [two_dbl_opt_a(Some(if c { s.sval() } else { "c" + "d" }), Some(if c { s.sval() } else { Some("e" + "f") }))][0]
+    print((b12 ?? Some("n")) ?? "n") // ab
+
+    let b13: string?? = [two_dbl_opt_a(Some(if f { s.sval() } else { "c" + "d" }), Some(if f { s.sval() } else { Some("e" + "f") }))][0]
+    print((b13 ?? Some("n")) ?? "n") // cd
 }
