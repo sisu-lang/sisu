@@ -4109,6 +4109,11 @@ fn main() {
                 "@test.foo(1 + 2)\nfn a() {}\n",
                 true,
             ),
+            (
+                "in struct body",
+                "struct S {\n    @test(1 + 2)\n    fn a(self) {}\n}\n",
+                true,
+            ),
         ];
         for (name, src, expect_no_main) in cases {
             let got = check_codes(src);
