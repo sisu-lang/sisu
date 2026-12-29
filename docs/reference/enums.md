@@ -74,11 +74,11 @@ A variant is a name, and then a payload in `(` and `)` when it holds values. The
 
 **Warnings**
 
-- An enum that no live code builds builds with a warning. [W0012](../diagnostics/W0012.md)
+- `sisu` warns about an enum that no live code uses to make a value. [W0012](../diagnostics/W0012.md)
 - A variant that no live code builds also builds with a warning. [W0013](../diagnostics/W0013.md)
 - A pattern that names a variant does not build it.
 
-A method follows the rules of a [method of a struct](structs.md#methods): it has `self` as its first parameter. `self` is the value of the enum. An enum has no method without `self` ([E0017](../diagnostics/E0017.md)). A method can take `mut self` to change the place that it is called on, as a [method of a struct](structs.md#mut-self) does.
+A method follows the rules of a [method of a struct](structs.md#methods): it has `self` as its first parameter. `self` is the value of the enum. An enum has no method without `self` ([E0017](../diagnostics/E0017.md)). Inside an enum body or an `extend` block, `Self` names the enum itself ([E0149](../diagnostics/E0149.md)). A method can take `mut self` to change the place that it is called on, as a [method of a struct](structs.md#mut-self) does.
 
 A payload can name the enum itself, as `Cons(i64, List)` does below. Some value of the enum must be possible to build ([E0027](../diagnostics/E0027.md)). In this example, `Nil` does it. An optional or an array in a payload does it too.
 
@@ -212,6 +212,26 @@ fn main() {
 
 - An enum value has no fields to read or write. A `match` names the values of a payload. [E0121](../diagnostics/E0121.md)
 
+**Printing an enum**
+
+A copyable enum prints its variant name and payload, without the enum name ([Text of other types](strings.md#text-of-other-types)). Payload labels show, and strings and characters are quoted. A written `to_string` method replaces this text.
+
+```sisu
+enum Shape {
+    Dot
+    Circle(f64)
+    Rect(w: i64, h: i64)
+    Name(string)
+}
+
+fn main() {
+    print(Shape.Dot)                 // Dot
+    print(Shape.Circle(2.0))         // Circle(2.0)
+    print(Shape.Rect(w: 3, h: 4))    // Rect(w: 3, h: 4)
+    print(Shape.Name("a\"b"))        // Name("a\"b")
+}
+```
+
 **Comparing values**
 
 - Two values of an enum are equal when they are the same variant and their payloads are equal ([Operators](operators.md#equality)).
@@ -245,7 +265,7 @@ fn main() {
 200
 ```
 
-An arm is a pattern, an optional [guard](#guards), `=>`, and a body. The body is an expression, a block, an assignment, `return`, `break` or `continue`. The names that the pattern binds are in scope in the guard and the body of the arm, and nowhere else.
+An arm is a pattern, an optional [guard](#guards), `=>`, and a body. The body is an expression, a block or an assignment, such as `total += n`. `return`, `break` and `continue` are expressions. The names that the pattern binds are in scope in the guard and the body of the arm, and nowhere else.
 
 ```sisu
 enum Event {
@@ -672,7 +692,7 @@ stop
 wait 2
 ```
 
-`while let pattern = value { ... }` calculates the value, and runs its block while the pattern accepts the value. The program calculates the value again for each turn.
+`while let pattern = value { ... }` calculates the value, and runs its block while the pattern accepts the value. The program calculates the value again for each pass.
 
 ```sisu
 enum Step {

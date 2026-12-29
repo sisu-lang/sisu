@@ -35,7 +35,7 @@ When the program binds a value, passes it, stores it or returns it, the value be
 | A [struct](structs.md) value | Behaves as a copy |
 | An [enum](enums.md#enum-values) value | Behaves as a copy |
 | An optional `T?` | Copies it as for `T` |
-| A move-only struct | Moves with `move` ([Move-only structs](structs.md#move-only-structs)) |
+| A move-only struct | Moves with `move` ([Ownership and move-only values](ownership.md)) |
 
 ```sisu
 struct Box {
@@ -66,7 +66,7 @@ fn main() {
 
 ## Calls
 
-A call does not copy its arguments. A plain parameter cannot change ([Parameters](functions.md#parameters)), so a function cannot change a value that it gets as an argument.
+A call does not copy a plain argument. A plain parameter cannot change ([Parameters](functions.md#parameters)), so a function cannot change a value that it gets as an argument.
 
 A `mut` parameter is different. The call moves or copies the caller's place in. It stores the last value back into that place ([`mut` parameters](functions.md#mut-parameters)). The caller sees the change, and no other holder of the old value does.
 

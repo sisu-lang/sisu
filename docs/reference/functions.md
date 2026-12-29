@@ -37,7 +37,7 @@ fn double(n: i64) -> i64 {
 
 **Names**
 
-- Functions, structs, enums and constants share one set of names. Each name is declared once. [E0034](../diagnostics/E0034.md)
+- Functions, structs, enums, interfaces, type aliases and constants share one set of names. Each name is declared once. [E0034](../diagnostics/E0034.md)
 - A function cannot take the name of a built-in type, such as `i64`, or `Option`, `Result`, `Some`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
 - A function cannot take the name `print`, `eprint`, `panic`, `read_line`, `dbg`, `exchange` or `assert` ([Input and output](io.md), [Testing and verification](testing.md)). The section [Files](errors.md#files) is in development, and it changes this rule. [E0034](../diagnostics/E0034.md)
 - A function cannot be named `_`. [E0080](../diagnostics/E0080.md)
@@ -83,7 +83,7 @@ fn main() {
 
 **Changing a parameter**
 
-- A parameter cannot change, unless it is `mut` ([`mut` parameters](#mut-parameters)). An assignment to another parameter is an error. [E0001](../diagnostics/E0001.md)
+- A parameter cannot change, unless it is `mut` ([`mut` parameters](#mut-parameters)). A `move` parameter takes ownership of its argument ([Ownership and move-only values](ownership.md#parameters)). An assignment to a plain parameter is an error. [E0001](../diagnostics/E0001.md)
 - To change the value for the body only, copy it into a `let mut` binding. A `let` can shadow a parameter ([Shadowing](statements.md#shadowing)).
 
 **Names and arguments**
@@ -233,7 +233,7 @@ fn main() {
 A call with `mut` arguments runs in this order:
 
 1. It calculates the arguments from left to right. For a `mut` argument, it calculates each index along the place, once, and keeps the values. It reads no element of the place yet.
-2. It moves or copies in each `mut` argument, in order. It follows the place from its root and reads the value of the place. An index that is out of range stops the program with a panic, as `xs[i]` does. The compiler takes the value out with no copy when the place starts at a local root. Its steps can be struct fields, array elements and boxes. A root's `mut` arguments also copy in when another one on that root is uncounted (such as `i64`). When two `mut` arguments on one root can name the same element, the call tests their indexes at run time. If any tested pair matches, all `mut` arguments of the call copy in. More than 6 `mut` arguments on one root also copy in.
+2. It moves or copies in each `mut` argument, in order. An index that is out of range stops the program with a panic, as `xs[i]` does.
 3. It runs the function. Code that reads the place during the call sees the value from step 2.
 4. It stores back the last value of each `mut` parameter, in order. Each store-back writes the value into the place with the indexes from step 1. It runs on each way out of the function, `return` included. When two places are one, the last store-back wins.
 
@@ -258,7 +258,7 @@ fn main() {
 
 ### exchange
 
-`exchange(mut place, with)` stores `with` in the place, and gives the value that the place held. It is a function of the prelude, so a program cannot declare a top-level item with its name ([E0034](../diagnostics/E0034.md)).
+`fn exchange<T: NoCopy>(mut place: T, move with: T) -> T` stores a new value in `place` and returns the value that `place` held. Both arguments are positional: writing a label such as `with:` is an error ([E0055](../diagnostics/E0055.md)). It is a function of the prelude, so a program cannot declare a top-level item with its name ([E0034](../diagnostics/E0034.md)). See [Ownership and move-only values](ownership.md#exchange) for moving values into `exchange`.
 
 ```sisu
 struct Board {
@@ -461,6 +461,28 @@ fn main() {
 ```stderr
 sisu: panic at example.sisu:3:20: no value
 ```
+
+### What panics
+
+These are all the ways a Sisu program can panic, and how to avoid each one:
+
+| Operation | Panics when | Without the panic |
+| --- | --- | --- |
+| `+`, `-`, `*`, unary `-` on an integer type | the result overflows | check the range first, or use `wrapping_add`, `wrapping_sub`, `wrapping_mul` |
+| `/`, `%` on an integer type | the divisor is zero, or `T.min` divided by `-1` | check the divisor and `T.min` first |
+| `x.abs()` on a signed integer type | `x` is `T.min` | check `x != T.min` first |
+| `<<`, `>>`, `<<=`, `>>=`, `shift_right_zero` | the shift amount is negative or at or above the bit width | mask (`n & 63` for 64-bit) or check `0 <= n < width` first |
+| `xs[i]`, `xs[i] = v` | `i` is outside the array | check `0 <= i < xs.len()`, or call `xs.get(i)` |
+| `xs[a..b]` | the range is outside `0 <= start <= end <= xs.len()` | check the bounds first |
+| `s[a..b]` | the range is out of bounds or splits a UTF-8 character | call `s.get(a..b)`, which gives `None` |
+| `[v; n]` | `n` is negative, or the byte size exceeds an `i64` | check `n` first |
+| `xs.sum()` on an integer array | the sum overflows the element type | widen elements into a larger integer in a loop |
+| `panic(msg)`, `todo` | always | deliberate panics |
+| `assert(cond)`, `assert(cond, msg)` | `cond` is `false` | check the condition first |
+| `print`, `eprint`, `read_line` | a write to stdout or a read fails (except SIGPIPE or closed stdout) | none for these |
+| Conversions, `f32`/`f64` math, `min`, `max`, `clamp`, rotations, wrapping methods, `pop` | never | conversions return an optional when they can fail |
+
+Out-of-memory aborts and stack overflow are not panics.
 
 ## todo
 

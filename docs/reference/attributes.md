@@ -76,7 +76,7 @@ A method can be in a struct, an enum or an `extend` block. A method requirement 
 
 ## `@inline` and `@noinline`
 
-`@inline` sets LLVM's `alwaysinline` attribute on the function or method. `@noinline` sets LLVM's `noinline` attribute. Without `-O2`, `sisu` runs LLVM's `always-inline` pass before `mem2reg`. At every level, `sisu` copies an `@inline` callee into each codegen unit that calls it with internal linkage.
+`@inline` asks `sisu` to inline calls to the function or method, even without `-O2`. `@noinline` asks `sisu` not to inline calls to it, even with `-O2`.
 
 ```sisu
 @inline
@@ -95,7 +95,7 @@ fn main() {
 }
 ```
 
-An `@inline` function may not be inlined when it calls itself directly or when a call goes through an `any` value. At `-O0`, it also stays a call when it passes the `mem2reg` size limit. A chain of `@inline` functions that each call the next twice can grow LLVM IR exponentially ([ADR 0055](../adr/0055-attributes.md)).
+An `@inline` function may not be inlined when it calls itself directly or when a call goes through an `any` value. A chain of `@inline` functions that each call the next twice can grow generated code exponentially ([ADR 0055](../adr/0055-attributes.md)).
 
 **Rules**
 

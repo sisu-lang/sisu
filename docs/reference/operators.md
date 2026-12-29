@@ -63,11 +63,18 @@ fn main() {
 
 The program calculates the operands of a binary operator from left to right, then applies the operator. `&&`, `||` and `??` can skip their right operand, as their sections tell.
 
-A `..` or `..=` range is not an operator. It binds looser than every operator, so `a + 1..b * 2` is `(a + 1)..(b * 2)`. It is part of a [`for` loop](statements.md#for), a [pattern](enums.md#literals-and-ranges), a [range index](arrays.md#range-indexes) such as `xs[1..3]`, or the argument of a [string's `get`](strings.md#substrings), and is an error in other places ([E0023](../diagnostics/E0023.md)). A range with a missing bound, such as `..5` or `2..`, is valid in a range index and in a string's `get` only; it is an error in a `for` loop. The section [Loops over iterables](statements.md#loops-over-iterables) is in development, and it makes a range a value.
+A `..` or `..=` range is not a value. It binds looser than every operator, so `a + 1..b * 2` is `(a + 1)..(b * 2)`. It is valid only in these places ([E0023](../diagnostics/E0023.md)):
+
+- a [`for` loop](statements.md#for)
+- a [pattern](enums.md#literals-and-ranges)
+- a [range index](arrays.md#range-indexes), such as `xs[1..3]`
+- the argument of a [string's `get`](strings.md#substrings)
+
+Only a range index and `get` accept a missing bound, such as `..5` or `2..`. The section [Loops over iterables](statements.md#loops-over-iterables) is in development, and it makes a range a value.
 
 ## Arithmetic
 
-`+`, `-`, `*`, `/` and `%` take two numbers of one type: any of the eight integer types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f32` or `f64`. The result has that type. `+` also joins two `string`s.
+`+`, `-`, `*`, `/` and `%` take two numbers of one type: any integer type, `f32` or `f64`. The result has that type. `+` also joins two `string`s.
 
 ```sisu
 fn main() {
@@ -180,7 +187,7 @@ fn main() {
 
 ### Arithmetic in a constant
 
-The program calculates a [constant](statements.md#constants) when it builds. So an integer overflow or an integer division by zero in a constant is an error, not a panic ([E0088](../diagnostics/E0088.md)).
+`sisu` calculates a [constant](statements.md#constants) when it builds the program. So an integer overflow or an integer division by zero in a constant is an error, not a panic ([E0088](../diagnostics/E0088.md)).
 
 ```sisu
 const LIMIT = 9223372036854775807 + 1    // error[E0088]
@@ -228,7 +235,7 @@ fn main() {
 
 ## Bitwise operators
 
-All eight integer types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`) support every bitwise operator.
+Every integer type supports every bitwise operator.
 
 | Operator | Operands | Result |
 | --- | --- | --- |
@@ -345,7 +352,7 @@ For `count_ones`, `leading_zeros`, `trailing_zeros`, rotations, wrapping arithme
 
 ## Comparison
 
-`<`, `<=`, `>` and `>=` compare two values of one type and give a `bool`. The built-in types are the eight integer types, `f32`, `f64`, `char` and `string`.
+`<`, `<=`, `>` and `>=` compare two values of one type and give a `bool`. The built-in types with `Ord` are every integer type, `f32`, `f64`, `char`, `string` and `unit` ([Display, Eq and Ord](generics.md#display-eq-and-ord)).
 
 ```sisu
 fn main() {
@@ -408,9 +415,11 @@ fn main() {
 **When two values are equal**
 
 - Two [arrays](arrays.md#equality) are equal when they have the same length and their elements are equal, in order.
+- A copyable [struct](structs.md#equality-and-text) has `==` when each of its fields has it. It compares fields in order, stopping at the first difference.
 - Two [enum](enums.md#enum-values) values are equal when they are the same variant and their payloads are equal.
 - A `T` beside a `T?` becomes a `T?`. Two optionals are equal when both are `None`, or both hold equal values.
 - `x == None` and `x != None` test whether the optional `x` holds a value.
+- All `unit` values are equal.
 - An `f32` or `f64` follows IEEE 754: NaN is not equal to itself, and `-0.0 == 0.0` is true. So an array that holds NaN is not equal to itself.
 
 **Errors**
@@ -418,7 +427,7 @@ fn main() {
 - `x == None` is an error when `x` is not optional. [E0044](../diagnostics/E0044.md)
 - Values of two types cannot be compared. `1 == "a"` is an error. [E0047](../diagnostics/E0047.md)
 - `<`, `<=`, `>` and `>=` report a type mismatch instead. `1 < "a"` is an error. [E0032](../diagnostics/E0032.md)
-- A copyable struct has `==` when each of its fields has it. It compares fields in order, stopping at the first difference. A field of an `any` type or a `NoCopy` struct has no generated `==`. [E0159](../diagnostics/E0159.md)
+- A type without `Eq` has no `==`. This includes `any I`, move-only structs without a written `Eq`, and containers of them ([Display, Eq and Ord](generics.md#display-eq-and-ord)). [E0159](../diagnostics/E0159.md)
 - `==` and `!=` do not chain: `a == b == c` is an error. Join two tests with `&&`. [E0024](../diagnostics/E0024.md)
 
 ```sisu

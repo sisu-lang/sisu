@@ -1,79 +1,109 @@
 [[page]]
 file = "README"
+group = "Basics"
 description = "How the language reference is organized and how to read it."
 
 [[page]]
 file = "lexical"
-description = "Source text, comments, names, keywords, line breaks and semicolons."
+group = "Basics"
+description = "Source text, comments, names, keywords, brackets, line breaks and semicolons."
 
 [[page]]
 file = "literals"
+group = "Basics"
 description = "Integer, float, character, string and boolean literals, and their escapes."
 
 [[page]]
 file = "types"
-description = "The built-in types, optionals, never and the conversions between types."
+group = "Basics"
+description = "Built-in types, number methods, unit, Option and Result, never and conversions."
 
 [[page]]
 file = "operators"
-description = "Each operator, its precedence, comparison chains, overflow and division by zero."
+group = "Basics"
+description = "Arithmetic, bitwise operators, comparisons, equality, logical operators, ??, ?. and precedence."
 
 [[page]]
 file = "expressions"
-description = "Blocks, if, match and loop as expressions, calls, fields, indexes and the order of evaluation."
+group = "Basics"
+description = "Blocks, if, match, joins, loop as expressions, calls, fields, indexes and evaluation order."
 
 [[page]]
 file = "statements"
-description = "Bindings, assignment, constants, loops, loop labels, break, continue, return and reachability."
+group = "Basics"
+description = "Bindings, shadowing, let ... else, assignment, constants, loops, labels, jumps and reachability."
 
 [[page]]
 file = "functions"
-description = "Declarations, parameters, return types, recursion, main, panic and todo."
-
-[[page]]
-file = "attributes"
-description = "Attribute form, placement, @inline, @noinline, @deprecated and @test."
-
-[[page]]
-file = "testing"
-description = "Test functions with @test, assert with comparison diagnostics, sisu test and sisu verify."
+group = "Basics"
+description = "Declarations, parameters, mut parameters, exchange, return types, recursion, main, panic and todo."
 
 [[page]]
 file = "structs"
-description = "Struct values, copies, what can change, generated == and print, and links that close a cycle."
+group = "Data"
+description = "Struct values, copies, what can change, equality, methods, mut self and move-only structs."
 
 [[page]]
 file = "enums"
+group = "Data"
 description = "Enums, variants, match, every pattern form, guards, coverage, if let and while let."
 
 [[page]]
 file = "arrays"
-description = "Array literals, filled arrays, indexes, for, methods, equality and copy-on-write."
-
-[[page]]
-file = "values"
-description = "What is copied, copy-on-write, equality and memory lifetime."
+group = "Data"
+description = "Array literals, filled arrays, indexes, range indexes, for, methods, equality and copy-on-write."
 
 [[page]]
 file = "strings"
-description = "Strings and bytes, the methods of a string, how a value becomes text, and format specs."
+group = "Data"
+description = "Strings and bytes, substrings, methods, how values become text, and format specs."
 
 [[page]]
-file = "io"
-description = "print, eprint, read_line, program arguments and the exit code."
+file = "values"
+group = "Data"
+description = "What is copied, copy-on-write, equality and memory lifetime."
+
+[[page]]
+file = "ownership"
+group = "Data"
+description = "Move-only structs, NoCopy, move, empty places, parameters, arrays, generics and exchange."
 
 [[page]]
 file = "generics"
-description = "Type parameters and arguments, inference, what a generic body can do, bounds, interfaces, type aliases and interface values."
+group = "Abstraction"
+description = "Type parameters, inference, bounds, interfaces, Display, Eq, Ord, type aliases and any values."
+
+[[page]]
+file = "io"
+group = "Programs and tools"
+description = "print, eprint, dbg, read_line, program arguments and exit codes."
+
+[[page]]
+file = "attributes"
+group = "Programs and tools"
+description = "Attribute form, placement, @inline, @noinline, @deprecated and @test."
+
+[[page]]
+file = "testing"
+group = "Programs and tools"
+description = "Test functions with @test, assert with comparison diagnostics, sisu test and sisu verify."
+
+[[page]]
+file = "cli"
+group = "Programs and tools"
+description = "The sisu command line: build, run, check, test, verify, explain, flags and exit codes."
 
 [[page]]
 file = "closures"
+group = "In development"
 description = "Function types, closures, captures, iterators and the iterator methods."
 
 [[page]]
 file = "errors"
-description = "Results written T | E, fail, the ? operator, handling a failure, unused results, a main that fails and files."
+group = "In development"
+description = "Results written T | E, AnyError, Convert, @from, fail, ?, context and files."
 
 [[page]]
 file = "modules"
+group = "In development"
 description = "Modules, packages and the root, imports, pub and private names, and where a conformance lives."

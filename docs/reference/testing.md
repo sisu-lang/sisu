@@ -79,13 +79,15 @@ sisu: panic at example.sisu:3:5: assertion failed: total == 42
   right: 42
 ```
 
+**Rules**
+
 - `condition` has type `bool`. A `never` expression is an error. [E0043](../diagnostics/E0043.md)
 - The optional `message` has type `string`. It runs only when `condition` is `false`.
-- `assert` takes one or two positional arguments, with no label and no `mut`. [E0053](../diagnostics/E0053.md)
+- `assert` takes one or two positional arguments. A wrong argument count is [E0053](../diagnostics/E0053.md). A label is [E0055](../diagnostics/E0055.md). A `mut` argument is [E0167](../diagnostics/E0167.md).
 - A 2-operand comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) on a copyable type evaluates each side once and prints `left:` and `right:` on failure. Strings and characters are quoted. Structs and enums show through `Display`.
 - Non-comparison conditions, comparison chains (`a < b < c`), and move-only comparisons print only `assertion failed: ...`.
 - `assert` cannot be shadowed at top level. Locals, parameters, fields and methods may use the name. [E0034](../diagnostics/E0034.md)
-- `assert` cannot run in a `const` initializer.
+- `assert` cannot run in a `const` initializer. [E0086](../diagnostics/E0086.md)
 - `assert` on an optional comparison, such as `assert(opt == None)`, emits no optional-print warning ([W0015](../diagnostics/W0015.md)).
 - Calls to `assert_eq` and `assert_ne` report [E0052](../diagnostics/E0052.md) with help text that points to `assert(a == b)` and `assert(a != b)`.
 
@@ -103,23 +105,37 @@ sisu test --format json math.sisu
 sisu test -e '@test; fn ok() { assert(true) }'
 ```
 
+Sample output:
+
+```text
+running 2 tests (math.sisu)
+  ok   adds_two_numbers (10 ms)
+  skip skipped_check (waiting for later work)
+
+sisu test: 1 passed, 0 failed, 1 skipped (76 ms)
+```
+
+**Rules**
+
 - Results print in declaration order, even when tests run in parallel with `-j`.
+- `-j` defaults to the number of available processors.
 - Each child starts with closed standard input (`read_line()` returns `None`).
 - `--timeout` sets the default per-test timeout in seconds (default `10`). `@test(timeout: N)` overrides it for one test.
 - `--nocapture` prints captured stdout and stderr for passing tests too.
 - `--list` prints matching test names without building or running.
+- `sisu test` exits `0` when all matching tests pass, `1` when any test fails or times out, and `2` on usage errors.
 - When a non-empty filter matches zero tests, `sisu test` exits `1`.
 - On a file with no `@test` functions and no filter, `sisu test` exits `0`.
-- `sisu test` also accepts `-O`, `--rc-checks`, `--sanitize`, `--allocator`, `--linker`, `--codegen-units` and `--format json`.
+- `sisu test` also accepts the shared build flags: `-O`, `--rc-checks`, `--sanitize`, `--allocator`, `--linker`, `--codegen-units` and `--format json` ([The command line](cli.md)).
 - With `--format json`, all JSON Lines write to stdout and stderr stays empty ([JSON output](../diagnostics/README.md#json-output)).
 
 ## `sisu verify`
 
-`sisu verify` is a strict acceptance gate with six gates:
+`sisu verify` is a strict acceptance gate with six gates. The text report writes hyphenated names (`tests-present`, `no-skipped`), and the JSON report writes underscores (`tests_present`, `no_skipped`):
 
 1. `check`: zero compile errors, zero warnings and zero `todo`.
-2. `tests_present`: at least one `@test` function exists.
-3. `no_skipped`: no test carries `@test(skip: ...)`.
+2. `tests-present` (`tests_present`): at least one `@test` function exists.
+3. `no-skipped` (`no_skipped`): no test carries `@test(skip: ...)`.
 4. `tests`: every non-skipped test passes with `--rc-checks` enabled, plus AddressSanitizer on Linux unless `--no-asan` is set.
 5. `assertions`: every passing non-panic test executes at least one `assert`.
 6. `coverage`: required coverage points meet `--min-coverage` (default `100`).
@@ -131,11 +147,28 @@ sisu verify --all-coverage --min-coverage 90 math.sisu
 sisu verify --format json math.sisu
 ```
 
-- `sisu verify` builds at `-O0` with compiler-native coverage instrumentation in `@__sisu_cov`.
+Sample output:
+
+```text
+sisu verify: math.sisu (asan=enabled, rc-checks=on, min-coverage=100%)
+  check          PASS (0 errors, 0 warnings, 0 todo)
+  tests-present  PASS (1 test)
+  no-skipped     PASS (0 skipped)
+  tests          PASS (1/1 passed)
+  assertions     PASS (1/1 non-panic tests asserted)
+  coverage       PASS (100.0% — 1/1 coverage points, need 100%)
+
+sisu verify: PASSED (73 ms)
+```
+
+**Rules**
+
+- `sisu verify` builds at `-O0` with compiler-native coverage instrumentation.
 - It tracks function and method entries and control-flow outcomes in user code. It excludes `prelude.sisu`, `lang.sisu`, compiler-generated conformances, `@test` bodies, `main`, and expressions inside `assert`.
 - By default, coverage scopes to `git diff` against `HEAD`. Clean, untracked, non-git, or `-e` inputs fall back to whole-file coverage.
 - `--since <REV>` checks coverage against another Git revision. It conflicts with `--all-coverage` and `-e`.
 - `--no-asan` disables AddressSanitizer on Linux. On macOS, `asan` is recorded as `"unsupported"`.
+- `sisu verify` also accepts `-j`, `--timeout`, `--linker` and `--codegen-units` ([The command line](cli.md)).
 - `sisu verify` rejects test filters.
 - It exits `0` when every gate passes, `1` when any gate fails or a tool error occurs, and `2` on usage errors.
 - With `--format json`, all JSON Lines write to stdout and stderr stays empty ([JSON output](../diagnostics/README.md#json-output)).

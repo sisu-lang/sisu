@@ -113,7 +113,7 @@ fn main() {
 }
 ```
 
-A range index copies no element. The new array shares its elements with `xs`, and a write or a `push` to either array does not change the other. Changing a part of an array in place, such as `xs[1..3] = ys`, is an error, because a range index gives a new array ([E0021](../diagnostics/E0021.md)). A range index is not a place. A `push` to one is an error too; keep the part in a `let mut` variable and push to that.
+A range index copies no element until the slice is stored in another value ([When an array is copied](#when-an-array-is-copied)). The new array shares its elements with `xs`, and a write or a `push` to either array does not change the other. Changing a part of an array in place, such as `xs[1..3] = ys`, is an error, because a range index gives a new array ([E0021](../diagnostics/E0021.md)). A range index is not a place. A `push` to one is an error too; keep the part in a `let mut` variable and push to that.
 
 The range must satisfy `0 <= start <= end <= length`, where `a..=b` ends at `b + 1`. A range that does not stops the program with a panic, as a bad index does. The panic names the first check that fails, in this order: a negative start, an end past the length, and a start past the end.
 
@@ -160,7 +160,9 @@ Hello, Aino
 Hello, Eero
 ```
 
-`print` takes an array, and writes it as `[1, 2]` ([Text of other types](strings.md#text-of-other-types)). An interpolation takes an array too: `"{xs}"` writes the same text, and `xs.to_string()` gives it as a `string`. A `string` or a `char` in an array is quoted: `["a", "b"]`.
+## Printing
+
+`print` takes an array of copyable elements, and writes it as `[1, 2]` ([Text of other types](strings.md#text-of-other-types)). An interpolation takes it too: `"{xs}"` writes the same text, and `xs.to_string()` gives it as a `string`. A `string` or a `char` in an array is quoted: `["a", "b"]`. An array of move-only elements has no `Display` ([E0191](../diagnostics/E0191.md)).
 
 ## Methods
 
@@ -189,7 +191,9 @@ fn main() {
     print(xs.contains(4))        // true
     print(maybe.contains(None))  // true
     print(xs.first() ?? 0)       // 3
+    print(xs.last() ?? 0)        // 4
     print(xs.get(3) ?? -1)       // -1
+    print(xs.is_empty())         // false
 }
 ```
 
@@ -203,8 +207,7 @@ fn main() {
 
 **Where the methods come from**
 
-- The prelude writes `sum` in Sisu for every integer array type, `[f32]` and `[f64]`. It writes `contains` in an `extend<T: Eq> [T]` block, and `first`, `last` and `get` in an `extend<T> [T]` block.
-- The compiler writes `len`.
+- The prelude writes `sum` in Sisu for every number array type. It writes `contains` in an `extend<T: Eq> [T]` block, and `first`, `last` and `get` in an `extend<T> [T]` block.
 - A program cannot write an `extend` block for an array. Only the prelude can.
 
 **sum**
@@ -240,26 +243,20 @@ fn main() {
 - On a slice they read the slice ([Range index](#range-indexes)).
 - `get` takes an `i64`, not a range. `xs.get(1..3)` is an error: write `xs[1..3]`, which stops the program when the range is out of bounds. [E0032](../diagnostics/E0032.md)
 
-**push**
+**push and pop**
 
-- `push` writes the array, as `xs[i] = x` does. It needs a place that can change: a `let mut` variable, a `mut` parameter, `mut self`, or a field or element of one.
+- `push` and `pop` write the array, as `xs[i] = x` does. They need a place that can change: a `let mut` variable, a `mut` parameter, `mut self`, or a field or element of one.
 - A `let` binding, a plain parameter and a field of one are errors. [E0001](../diagnostics/E0001.md)
-- A value that is not stored, such as `f().push(1)`, is an error. [E0021](../diagnostics/E0021.md)
-- `push` gives a `unit` value.
-- The argument has the element type, so `push(1)` on an `[i64?]` adds `Some(1)`. [E0032](../diagnostics/E0032.md)
-- `push` takes exactly one argument. [E0053](../diagnostics/E0053.md)
-- A `push` onto an array that another variable holds does not change that variable. Arrays are values ([Arrays are values](#arrays-are-values)).
+- A value that is not stored, such as `f().push(1)` or `f().pop()`, is an error. [E0021](../diagnostics/E0021.md)
+- `push` takes one argument of the element type and returns `unit`. On an `[i64?]`, `push(1)` adds `Some(1)`. [E0032](../diagnostics/E0032.md) [E0053](../diagnostics/E0053.md)
+- `pop` takes no arguments and returns `T?`. It gives `None` when the array is empty. An unused `xs.pop()` builds with a warning. [W0004](../diagnostics/W0004.md)
+- A `push` or `pop` on an array that another variable holds does not change that variable. Arrays are values ([Arrays are values](#arrays-are-values)).
 
 **Optional arrays**
 
 - On an optional array, call a method with `?.` ([Optional chaining](operators.md#optional-chaining)).
-- `xs?.push(x)` adds `x` when `xs` holds an array. When `xs` is `None`, nothing happens and `x` is not computed.
-- `xs?.pop()` is an error. Unwrap `xs` first. [E0062](../diagnostics/E0062.md)
-- The call tests `xs` again after it computes `x`. When `x` made `xs` `None`, the call adds nothing.
-- The place follows the rules above, so `xs` is a `let mut` variable. `bag?.items?.push(x)` goes through an optional struct when `bag` can change.
-- A `?.` step before an index, such as `o?.xs[0] = 2`, is an error. [E0062](../diagnostics/E0062.md)
+- `xs?.push(x)` follows the rules for writes through `?.`. `xs?.pop()` is an error: unwrap `xs` first. [E0062](../diagnostics/E0062.md)
 - `gs[i]?.push(x)` on an array `gs` of optional arrays checks `i` before it computes `x`. So a bad index stops the program before `x` runs.
-- An assignment can go through `?.` too. `bag?.items = []` writes only when `bag` holds a value ([Optional chaining](operators.md#optional-chaining)).
 
 ```sisu
 fn main() {
@@ -270,7 +267,7 @@ fn main() {
 
 ### More methods
 
-`xs.push(x)` adds `x` after the last element of `xs`. It writes the array, as `xs[i] = x` does. An array also has the [iterator methods](closures.md#iterator-methods).
+`xs.push(x)` adds `x` after the last element, and `xs.pop()` removes and returns the last element.
 
 ```sisu
 fn main() {
@@ -278,6 +275,9 @@ fn main() {
     xs.push(3)
     print(xs.len())                    // 3
     print(xs)                          // [1, 2, 3]
+    print(xs.pop() ?? 0)               // 3
+    print(xs.last() ?? 0)              // 2
+    print(xs.is_empty())               // false
 }
 ```
 
@@ -300,6 +300,10 @@ fn main() {
     print(bag?.items ?? [])            // [1, 2]
 }
 ```
+
+### Iterator methods
+
+An array will also have the [iterator methods](closures.md#iterator-methods).
 
 ```sisu pending
 fn main() {
@@ -359,8 +363,6 @@ fn main() {
     print(before[2])             // 3
 }
 ```
-
-Sisu does not copy the elements when the program binds or passes an array. A small slice, such as `xs[1..3]` of a long array, can go into a struct field, an enum payload, an array or an `any I`. That store copies the slice. So the slice does not keep the long array alive ([ADR 0042](../adr/0042-a-slice-shares-its-block.md)). Other stores do not copy the elements. The holders share the elements until a write to one of them. That write copies the elements first, and a loop that writes the array can copy them before it starts. A program cannot see when the copy occurs.
 
 ## When an array is copied
 

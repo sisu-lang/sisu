@@ -10,11 +10,11 @@ fn main() {
 
 Each page is about one part of the language. A section gives the everyday form first, then the exact rules and the edge cases. You can stop after its first paragraph.
 
-A page states a rule only when `sisu` follows it today. A test checks every example. When an example runs, the test compares its output with the page.
+A page states a rule only when `sisu` follows it today, except in a section marked "In development". A test checks every example. When an example runs, the test compares its output with the page.
 
 ## How to read an example
 
-Every example is a full program with a [`main` function](functions.md#main), except the example of the error for a program without `main` and the files of a program of several files ([Modules](modules.md)).
+Every example is a full program with a [`main` function](functions.md#main). There are two exceptions: the example of a missing `main`, and programs of several files ([Modules](modules.md)).
 
 ### Output comments
 
@@ -36,7 +36,7 @@ When the output does not follow the order of the source, for example in a loop, 
 
 ```sisu
 fn main() {
-    // Each turn of the loop prints one line.
+    // Each pass of the loop prints one line.
     for i in 1..4 {
         print(i * 10)
     }
