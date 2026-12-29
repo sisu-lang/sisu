@@ -2567,9 +2567,9 @@ fn main() {}
 #[test]
 fn open_compound_and_assoc_operators_should_report_once_and_keep_comparison_open() {
     // GIVEN an open compound local `Box<?a>` used in `+` and an open `TwoItem` element used in `<`
-    // WHEN checked with later settlement
-    // THEN `Box<?a> + Box<?a>` reports one E0032 and `item < item` reports one E0050 without
-    //      queuing a deferred arithmetic op
+    // WHEN checked with and without later settlement
+    // THEN `Box<?a> + Box<?a>` reports one E0032, settled `item < item` checks clean, and
+    //      unsettled `item < item` reports one E0050 without defaulting to `i64`
     let add_box_src = "\
 struct Box<T> {
     v: T?
@@ -2587,7 +2587,7 @@ fn main() {
         "Box<?a> + Box<?a> should report one E0032, got {add_ds:?}"
     );
 
-    let cmp_assoc_src = "\
+    let cmp_settled_src = "\
 interface Has {
     type Item
 }
@@ -2611,11 +2611,30 @@ fn main() {
     let _s: Wrap<string>? = x
 }
 ";
-    let (_, cmp_ds) = checked(cmp_assoc_src);
+    clean_row("settled open assoc ordering comparison", cmp_settled_src);
+
+    let cmp_unsettled_src = "\
+interface Has {
+    type Item
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+fn main() {
+    let x = None
+    let ps = [TwoItem(a: x, b: None)]
+    if let Some(item) = ps[0].b {
+        let _cmp = item < item
+    }
+}
+";
+    let (_, cmp_ds) = checked(cmp_unsettled_src);
     assert_eq!(
         cmp_ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
         [Code::CannotInfer],
-        "open assoc ordering comparison should report only E0050, got {cmp_ds:?}"
+        "unsettled open assoc ordering comparison should report only E0050, got {cmp_ds:?}"
     );
 }
 

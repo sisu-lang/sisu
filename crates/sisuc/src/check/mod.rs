@@ -1956,10 +1956,6 @@ impl<'src> Checker<'src> {
     /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
     /// value of a constant call it. No other code takes the table, and each of them has its own
     /// variables.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "runs table write-back and deferred passes together"
-    )]
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_state = std::mem::take(&mut self.table_state);
@@ -2021,10 +2017,7 @@ impl<'src> Checker<'src> {
                 });
             }
             if !deferred_ops.is_empty() {
-                self.finish_deferred_ops(&table, deferred_ops, |walk_expr, walk_stmt| {
-                    result.each_root_mut(&mut |e| walk_expr(e));
-                    result.each_stmt_mut(&mut |s| walk_stmt(s));
-                });
+                self.finish_deferred_ops(&table, deferred_ops, &mut result);
             }
             if !deferred_shifts.is_empty() {
                 self.finish_deferred_shifts(&table, deferred_shifts, |walk_expr, walk_stmt| {

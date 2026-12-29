@@ -1462,8 +1462,8 @@ enum LateMatch {
 /// associated type.
 pub(super) struct TiedArgCheck {
     pub(super) at: Span,
-    pub(super) arg_ty: Type,
-    pub(super) want: Type,
+    /// `[want, arg_ty]`.
+    pub(super) tys: [Type; 2],
     pub(super) origin: Origin,
     pub(super) wrapped: bool,
     pub(super) pending: super::infer::PendingWatches,
@@ -1530,16 +1530,20 @@ pub(super) enum DeferredCheck {
     MutArg(super::mut_args::DeferredMutArg),
     TiedArg(TiedArgCheck),
     BinaryOp(super::operator::DeferredBinaryOp),
+    Compare(super::operator::DeferredCompare),
+    Equal(super::operator::DeferredEqual),
 }
 
 impl DeferredCheck {
-    /// Returns the span and expected/actual type pair for deferred value checks handled by
-    /// `FinalKahn` and `report_left_waiting`.
-    pub(super) fn deferred_pair(&self) -> Option<(Span, Type, Type)> {
+    /// Returns the span and watched type slice for deferred value checks handled by `FinalKahn`
+    /// and `report_left_waiting`.
+    pub(super) fn deferred_types(&self) -> Option<(Span, &[Type])> {
         match self {
-            Self::MutArg(entry) => Some((entry.arg_span, entry.want, entry.write)),
-            Self::TiedArg(entry) => Some((entry.at, entry.want, entry.arg_ty)),
-            Self::BinaryOp(entry) => Some((entry.op_span, entry.lhs_ty, entry.rhs_ty)),
+            Self::MutArg(entry) => Some((entry.arg_span, &entry.tys)),
+            Self::TiedArg(entry) => Some((entry.at, &entry.tys)),
+            Self::BinaryOp(entry) => Some((entry.op_span, &entry.tys)),
+            Self::Compare(entry) => Some((entry.expr_span, &entry.operand_tys)),
+            Self::Equal(entry) => Some((entry.expr_span, &entry.tys)),
             Self::Bound(_) | Self::Copy(_) | Self::Display(_) => None,
         }
     }
@@ -1550,6 +1554,8 @@ impl DeferredCheck {
             Self::MutArg(entry) => Some(&mut entry.pending),
             Self::TiedArg(entry) => Some(&mut entry.pending),
             Self::BinaryOp(entry) => Some(&mut entry.pending),
+            Self::Compare(entry) => Some(&mut entry.pending),
+            Self::Equal(entry) => Some(&mut entry.pending),
             Self::Bound(_) | Self::Copy(_) | Self::Display(_) => None,
         }
     }
@@ -3354,8 +3360,7 @@ impl Checker<'_> {
                             watch,
                             TiedArgCheck {
                                 at: args[i].value.span,
-                                arg_ty: ty,
-                                want,
+                                tys: [want, ty],
                                 origin: call.declarer.origin(i),
                                 wrapped: false,
                                 pending,
@@ -5001,8 +5006,8 @@ impl Checker<'_> {
             match self.table_state.obligations.get(id.0) {
                 Some(DeferredCheck::TiedArg(entry)) => (
                     entry.at,
-                    entry.want,
-                    entry.arg_ty,
+                    entry.tys[0],
+                    entry.tys[1],
                     entry.origin,
                     entry.wrapped,
                 ),
@@ -5011,7 +5016,9 @@ impl Checker<'_> {
                     | DeferredCheck::Copy(_)
                     | DeferredCheck::Display(_)
                     | DeferredCheck::MutArg(_)
-                    | DeferredCheck::BinaryOp(_),
+                    | DeferredCheck::BinaryOp(_)
+                    | DeferredCheck::Compare(_)
+                    | DeferredCheck::Equal(_),
                 )
                 | None => return,
             };
@@ -5028,8 +5035,7 @@ impl Checker<'_> {
             }
             if let Some(DeferredCheck::TiedArg(stored)) = self.table_state.obligations.get_mut(id.0)
             {
-                stored.want = want;
-                stored.arg_ty = arg_ty;
+                stored.tys = [want, arg_ty];
                 stored.pending = pending;
             }
             let snapshot = self.table.snapshot();
@@ -5054,12 +5060,15 @@ impl Checker<'_> {
         self.diagnostics.error(d);
     }
 
-    /// Dispatches a deferred value check (`MutArg`, `TiedArg`, or `BinaryOp`) for `FinalKahn`.
+    /// Dispatches a deferred value check (`MutArg`, `TiedArg`, `BinaryOp`, `Compare`, or `Equal`)
+    /// for `FinalKahn`.
     pub(super) fn report_deferred_check(&mut self, id: ObligationId) {
         match self.table_state.obligations.get(id.0) {
             Some(DeferredCheck::MutArg(_)) => self.report_mut_arg(id),
             Some(DeferredCheck::TiedArg(_)) => self.report_tied_arg(id),
             Some(DeferredCheck::BinaryOp(_)) => self.report_binary_op(id),
+            Some(DeferredCheck::Compare(_)) => self.report_compare(id),
+            Some(DeferredCheck::Equal(_)) => self.report_equal(id),
             Some(DeferredCheck::Bound(_) | DeferredCheck::Copy(_) | DeferredCheck::Display(_))
             | None => {}
         }
@@ -5243,8 +5252,7 @@ impl Checker<'_> {
                     watch,
                     TiedArgCheck {
                         at,
-                        arg_ty: ty,
-                        want: filled,
+                        tys: [filled, ty],
                         origin,
                         wrapped,
                         pending,

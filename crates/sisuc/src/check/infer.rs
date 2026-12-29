@@ -481,6 +481,14 @@ impl PendingWatches {
         }
         self.take_next(table)
     }
+
+    /// Whether any queued watch subterm holds a local inference variable.
+    pub(super) fn has_local(&self, table: &Table) -> bool {
+        self.any[self.any_cursor..]
+            .iter()
+            .chain(&self.ints[self.int_cursor..])
+            .any(|&watch| table.holds_local(watch))
+    }
 }
 
 /// Substitutes only the parameter indices in `bindings`, memoized by `Type`.
@@ -1804,18 +1812,25 @@ impl Table {
         })
     }
 
-    /// Collects all open `Assoc` watch subterms in `(a, b)` in one linear DAG pass, partitioned
+    /// Collects all open `Assoc` watch subterms across `tys` in one linear DAG pass, partitioned
     /// into `Kind::Any`-holding subterms and `Int`-only subterms.
-    pub(super) fn open_assocs_to_watch(&self, a: Type, b: Type) -> PendingWatches {
+    pub(super) fn open_assocs_to_watch_slice(&self, tys: &[Type]) -> PendingWatches {
         let mut pending = PendingWatches::default();
         let mut seen = FxHashSet::default();
         let mut seen_watches = FxHashSet::default();
-        for ty in [self.resolve(a), self.resolve(b)] {
+        for &ty in tys {
+            let ty = self.resolve(ty);
             if ty.has_assoc() && ty.holds_infer() {
                 self.collect_open_assocs_in(ty, &mut seen, &mut seen_watches, &mut pending);
             }
         }
         pending
+    }
+
+    /// Collects all open `Assoc` watch subterms in `(a, b)` in one linear DAG pass, partitioned
+    /// into `Kind::Any`-holding subterms and `Int`-only subterms.
+    pub(super) fn open_assocs_to_watch(&self, a: Type, b: Type) -> PendingWatches {
+        self.open_assocs_to_watch_slice(&[a, b])
     }
 
     fn collect_open_assocs_in(
@@ -3800,9 +3815,14 @@ impl Table {
         if has_any { all_any_done } else { all_poisoned }
     }
 
+    /// Whether any type in `tys` holds an open variable that already reported an error.
+    pub(super) fn slice_reported_open(&self, tys: &[Type]) -> bool {
+        tys.iter().any(|&ty| self.reported_open(ty))
+    }
+
     /// Whether either type holds an open variable that already reported an error.
     pub(super) fn pair_reported_open(&self, a: Type, b: Type) -> bool {
-        self.reported_open(a) || self.reported_open(b)
+        self.slice_reported_open(&[a, b])
     }
 
     /// Marks each open `Any` variable in `ty` as reported without poisoning it against later
@@ -6832,6 +6852,14 @@ impl Checker<'_> {
                 self.report_binary_op(id);
                 return;
             }
+            super::generic::DeferredCheck::Compare(_) => {
+                self.report_compare(id);
+                return;
+            }
+            super::generic::DeferredCheck::Equal(_) => {
+                self.report_equal(id);
+                return;
+            }
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
@@ -6898,10 +6926,14 @@ impl Checker<'_> {
                 }
                 super::generic::DeferredCheck::MutArg(_)
                 | super::generic::DeferredCheck::TiedArg(_)
-                | super::generic::DeferredCheck::BinaryOp(_) => {
-                    if let Some((_, want, arg_ty)) = entry.deferred_pair() {
-                        self.table.poison_non_local(want);
-                        self.table.poison_non_local(arg_ty);
+                | super::generic::DeferredCheck::BinaryOp(_)
+                | super::generic::DeferredCheck::Compare(_)
+                | super::generic::DeferredCheck::Equal(_) => {
+                    if let Some((_, tys)) = entry.deferred_types() {
+                        let tys: Vec<Type> = tys.to_vec();
+                        for ty in tys {
+                            self.table.poison_non_local(ty);
+                        }
                     }
                     continue;
                 }
@@ -7095,7 +7127,9 @@ impl Checker<'_> {
             }
             super::generic::DeferredCheck::MutArg(_)
             | super::generic::DeferredCheck::TiedArg(_)
-            | super::generic::DeferredCheck::BinaryOp(_) => return false,
+            | super::generic::DeferredCheck::BinaryOp(_)
+            | super::generic::DeferredCheck::Compare(_)
+            | super::generic::DeferredCheck::Equal(_) => return false,
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return false;

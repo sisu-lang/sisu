@@ -1150,20 +1150,17 @@ impl Checker<'_> {
         repromote: bool,
         kahn: &mut FinalKahn,
     ) {
-        let Some((arg_span, entry_want, entry_write)) = self
+        let Some((arg_span, entry_tys)) = self
             .table_state
             .obligations
             .get(id.0)
-            .and_then(super::generic::DeferredCheck::deferred_pair)
+            .and_then(super::generic::DeferredCheck::deferred_types)
         else {
             return;
         };
         let watched = if kahn.mark_registered(id) {
-            let resolved_want = self.table.resolve(entry_want);
-            let resolved_write = self.table.resolve(entry_write);
-            let (inside, outside) = self
-                .table
-                .assoc_and_outside_roots(&[resolved_want, resolved_write]);
+            let resolved: Vec<Type> = entry_tys.iter().map(|&ty| self.table.resolve(ty)).collect();
+            let (inside, outside) = self.table.assoc_and_outside_roots(&resolved);
             kahn.register_or_update_producer(FallbackId::Check(id), outside, &self.table);
             inside
         } else {
@@ -1195,7 +1192,7 @@ impl Checker<'_> {
                 .table_state
                 .obligations
                 .get(id.0)
-                .and_then(super::generic::DeferredCheck::deferred_pair)
+                .and_then(super::generic::DeferredCheck::deferred_types)
                 .is_none()
             {
                 continue;
@@ -1398,21 +1395,18 @@ impl Checker<'_> {
         let mut initial_checks: Vec<(super::infer::ObligationId, Type, Vec<u32>, Span)> =
             Vec::new();
         for (ob_idx, id, watch) in self.table.active_obligations() {
-            let Some((arg_span, entry_want, entry_write)) = self
+            let Some((arg_span, entry_tys)) = self
                 .table_state
                 .obligations
                 .get(id.0)
-                .and_then(super::generic::DeferredCheck::deferred_pair)
+                .and_then(super::generic::DeferredCheck::deferred_types)
             else {
                 continue;
             };
             kahn.set_live_ob(id, ob_idx);
             kahn.mark_registered(id);
-            let resolved_want = self.table.resolve(entry_want);
-            let resolved_write = self.table.resolve(entry_write);
-            let (inside, outside) = self
-                .table
-                .assoc_and_outside_roots(&[resolved_want, resolved_write]);
+            let resolved: Vec<Type> = entry_tys.iter().map(|&ty| self.table.resolve(ty)).collect();
+            let (inside, outside) = self.table.assoc_and_outside_roots(&resolved);
             kahn.register_or_update_producer(FallbackId::Check(id), outside, &self.table);
             initial_checks.push((id, watch, inside, arg_span));
         }
@@ -1507,7 +1501,7 @@ impl Checker<'_> {
                         .table_state
                         .obligations
                         .get(id.0)
-                        .and_then(super::generic::DeferredCheck::deferred_pair)
+                        .and_then(super::generic::DeferredCheck::deferred_types)
                         .is_none()
                     {
                         kahn.retire(FallbackId::Check(id), &self.table);
@@ -2759,8 +2753,7 @@ impl Checker<'_> {
                         watch,
                         super::generic::TiedArgCheck {
                             at: e.span,
-                            arg_ty: settled_ty,
-                            want: target,
+                            tys: [target, settled_ty],
                             origin,
                             wrapped: false,
                             pending,
@@ -3462,7 +3455,7 @@ pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, tir
     clippy::too_many_lines,
     reason = "matches every value-producing expression shape alongside loop-break walking"
 )]
-fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
+pub(super) fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
     #[cfg(test)]
     VALUE_STEPS.set(VALUE_STEPS.get() + 1);
     let span = e.span;

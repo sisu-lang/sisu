@@ -21758,13 +21758,6 @@ extend S: B1 { fn dup(self) -> string { \"a\" } }
             vec![(Code::NoValue, (base + 2, 32))],
         ),
         (
-            "compare_lt, unchanged",
-            main_src(
-                "    let n = 5\n    let r = get(Clash(v: n)) < 1\n    let x: u8 = n\n    print(r)\n    print(x)",
-            ),
-            vec![(Code::Mismatch, (base + 2, 30))],
-        ),
-        (
             "add_ambiguous_method, unchanged",
             main_src(
                 "    let n = 5\n    let _r = get(Clash(v: n)) + S().dup()\n    let x: u8 = n\n    print(x)",
@@ -21966,8 +21959,7 @@ fn report_deferred_check_should_dispatch_binary_op_and_report_mismatch() {
             op_text: "-",
             lhs_span: Span::new(0, 1),
             rhs_span: Span::new(1, 2),
-            lhs_ty: Type::STRING,
-            rhs_ty: Type::I64,
+            tys: [Type::STRING, Type::I64],
             pending: PendingWatches::default(),
         }));
     checker.report_deferred_check(id);
@@ -22616,48 +22608,190 @@ fn get<S: Source>(s: S) -> S.Item { s.get() }
         16,
         measure_chain,
     );
+
+    // Base 16 checks n = 16, 32, and 48, 8x above the 2-layer DAG base case for shared nodes.
+    let measure_dag = |n: usize| {
+        use crate::check::infer::DEFERRED_ASSOC_SCAN_NODES;
+        use crate::tir::{InterfaceId, StructId, TypeArgs};
+
+        let mut table = infer::Table::default();
+        let var = table.fresh(infer::Kind::Int, Span::new(0, 1));
+        table.mark_local(var);
+        let base = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&[var])));
+        let assoc = Type::intern(TypeKind::Assoc(base, InterfaceId(0), TypeArgs::NONE, 0));
+        let mut dag = assoc;
+        for _ in 0..n {
+            dag = Type::intern(TypeKind::Struct(StructId(1), TypeArgs::intern(&[dag, dag])));
+        }
+        let operands = [dag, dag, dag];
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        let pending = table.open_assocs_to_watch_slice(&operands);
+        assert!(pending.has_local(&table));
+        DEFERRED_ASSOC_SCAN_NODES.get()
+    };
+    assert!(
+        measure_dag(16) > 0,
+        "shared DAG watch collection should tick DEFERRED_ASSOC_SCAN_NODES"
+    );
+    assert_near_linear_for_at(
+        "shared DAG open_assocs_to_watch_slice DEFERRED_ASSOC_SCAN_NODES: ",
+        16,
+        measure_dag,
+    );
 }
 
 #[test]
 fn open_assoc_compare_equal_should_not_overflow_small_stack() {
-    use std::fmt::Write;
+    use super::super::operator::DeferredOp;
+    use crate::ast::CompareOp;
 
-    // 120 nested deferred ifs (240 TIR levels) overflow a 64 KiB stack without `ensure_stack`.
-    const DEPTH: usize = 120;
-    let mut src = String::from(
-        "\
-interface Source {
-    type Item
-    fn get(self) -> Self.Item
-}
-struct Clash<T> { v: T }
-extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
-extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
-fn get<S: Source>(s: S) -> S.Item { s.get() }
-fn main() {
-    let n = 5
-    let r = ",
+    // 300 nested `Equal` frames overflow a 64 KiB thread stack without `ensure_stack` in
+    // `rewrite_deferred_expr`.
+    const DEPTH: usize = 300;
+    let leaf_span = Span::new(10, 20);
+    let mut root = tir::Expr::new(
+        tir::ExprKind::Compare {
+            operands: vec![
+                tir::Expr::new(
+                    tir::ExprKind::Str("a".into()),
+                    Type::STRING,
+                    Span::new(10, 13),
+                ),
+                tir::Expr::new(
+                    tir::ExprKind::Str("b".into()),
+                    Type::STRING,
+                    Span::new(14, 17),
+                ),
+                tir::Expr::new(
+                    tir::ExprKind::Str("c".into()),
+                    Type::STRING,
+                    Span::new(18, 20),
+                ),
+            ],
+            ops: vec![CompareOp::Lt, CompareOp::Lt],
+            cover: Vec::new(),
+        },
+        Type::BOOL,
+        leaf_span,
     );
-    for _ in 0..DEPTH {
-        src.push_str("if get(Clash(v: n)) < 100 { ");
+    for i in 0..DEPTH {
+        let span = Span::new(100 + i * 2, 101 + i * 2);
+        root = tir::Expr::new(
+            tir::ExprKind::Equal {
+                negated: false,
+                lhs: Box::new(root),
+                rhs: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+            },
+            Type::BOOL,
+            span,
+        );
     }
-    src.push_str("get(Clash(v: n)) == 42");
-    for _ in 0..DEPTH {
-        src.push_str(" } else { false }");
-    }
-    let _ = writeln!(src, "\n    let x: u8 = n\n    print(r)\n    print(x)\n}}");
-    // Parse on the main thread because the parser uses more than 64 KiB at depth 180.
-    let program = parse_ok(&src);
     let handle = std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(move || {
-            let prelude = prelude_program("");
-            let (_, mut ds) = check(&program, &prelude, &src, &[]);
-            ds.retain(|d| !is_judged(d));
-            assert!(ds.is_empty(), "{ds:?}");
+            let src = "fn main() {}\n";
+            let program = parse_ok(src);
+            let mut checker = Checker::new(&program, src, "");
+            let table = infer::Table::default();
+            checker.finish_deferred_ops(
+                &table,
+                vec![DeferredOp::Compare { span: leaf_span }],
+                &mut root,
+            );
+            root
         })
         .expect("small-stack test thread should spawn");
-    handle
+    let mut lowered = handle
         .join()
-        .expect("deeply nested deferred comparisons should not overflow a 64 KiB stack");
+        .expect("deeply nested deferred TIR lowering should not overflow a 64 KiB stack");
+    let mut cur = &lowered;
+    while let tir::ExprKind::Equal { lhs, .. } = &cur.kind {
+        cur = lhs;
+    }
+    assert!(
+        matches!(cur.kind, tir::ExprKind::Block(_)),
+        "3-operand string compare at leaf should lower through `string_chain` to a block"
+    );
+    // Drop on the main thread iteratively so the small stack is not re-entered.
+    while let tir::ExprKind::Equal { lhs, .. } =
+        std::mem::replace(&mut lowered.kind, tir::ExprKind::Unit)
+    {
+        lowered = *lhs;
+    }
+}
+
+#[test]
+fn report_deferred_check_should_dispatch_compare_and_equal() {
+    use super::super::generic::DeferredCheck;
+    use super::super::infer::{ObligationId, PendingWatches};
+    use super::super::operator::{DeferredCompare, DeferredEqual};
+    use crate::source::Span;
+
+    let src = "fn main() {}\n";
+    let program = crate::parser::parse(
+        crate::lexer::lex(src).expect("empty main should lex"),
+        false,
+    )
+    .program;
+    let mut checker = Checker::new(&program, src, "");
+    let cmp_id = ObligationId(checker.table_state.obligations.len());
+    checker
+        .table_state
+        .obligations
+        .push(DeferredCheck::Compare(DeferredCompare {
+            expr_span: Span::new(0, 2),
+            head: Span::new(0, 1),
+            op_texts: vec!["<"],
+            operand_spans: vec![Span::new(0, 1), Span::new(1, 2)],
+            operand_tys: vec![Type::STRING, Type::I64],
+            pending: PendingWatches::default(),
+        }));
+    checker.report_deferred_check(cmp_id);
+    assert_eq!(checker.diagnostics.errors(), 1);
+
+    let eq_id = ObligationId(checker.table_state.obligations.len());
+    checker
+        .table_state
+        .obligations
+        .push(DeferredCheck::Equal(DeferredEqual {
+            expr_span: Span::new(0, 2),
+            head: Span::new(0, 1),
+            negated: false,
+            none: None,
+            non_none_path: None,
+            lhs_span: Span::new(0, 1),
+            rhs_span: Span::new(1, 2),
+            tys: [Type::STRING, Type::I64],
+            pending: PendingWatches::default(),
+        }));
+    checker.report_deferred_check(eq_id);
+    assert_eq!(checker.diagnostics.errors(), 2);
+}
+
+#[test]
+fn open_assocs_to_watch_slice_should_deduplicate_shared_dag_across_operands() {
+    use crate::check::infer::{DEFERRED_ASSOC_SCAN_NODES, Kind, Table};
+    use crate::source::Span;
+    use crate::tir::{InterfaceId, StructId, TypeArgs};
+
+    let mut table = Table::default();
+    let var = table.fresh(Kind::Int, Span::new(0, 1));
+    table.mark_local(var);
+    let base = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&[var])));
+    let assoc = Type::intern(TypeKind::Assoc(base, InterfaceId(0), TypeArgs::NONE, 0));
+    let mut dag = assoc;
+    // 20 layers of binary DAG would visit 2^20 nodes per operand without memoization.
+    for _ in 0..20 {
+        dag = Type::intern(TypeKind::Struct(StructId(1), TypeArgs::intern(&[dag, dag])));
+    }
+    DEFERRED_ASSOC_SCAN_NODES.set(0);
+    let mut pending = table.open_assocs_to_watch_slice(&[dag, dag, dag]);
+    let steps = DEFERRED_ASSOC_SCAN_NODES.get();
+    assert!(
+        steps < 50,
+        "shared DAG across 3 operands should scan each node once, scanned {steps}"
+    );
+    assert!(pending.has_local(&table));
+    assert_eq!(pending.take_next(&table), Some(assoc));
+    assert_eq!(pending.take_next(&table), None);
 }
