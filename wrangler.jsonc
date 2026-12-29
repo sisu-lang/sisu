@@ -1,0 +1,11 @@
+// Serves the built site at https://sisu-lang.org/ with Cloudflare Workers Static Assets.
+// Build it first: `make site`. site/build.py also writes `_headers` and `_redirects`.
+{
+  "name": "sisu-site",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./site/_site",
+    "not_found_handling": "404-page",
+    "html_handling": "none"
+  }
+}

@@ -1,0 +1,18 @@
+struct Lease: NoCopy {
+    host: string
+    id: u32
+
+    fn commit(move self) -> string {
+        "committed #{self.id} on {self.host}"
+    }
+}
+
+fn hand_off(move lease: Lease) -> string {
+    lease.commit()
+}
+
+fn main() {
+    let lock = Lease(host: "eu-north-1", id: 42)
+    print(hand_off(move lock))
+    // Using `lock` again here is a compile error (E0184).
+}

@@ -1,5 +1,5 @@
-// Shared behaviour: theme toggle, mobile nav, code highlighting, copy buttons, interactive
-// diagnostics demo, diagnostics search and site-wide search modal.
+// Shared behaviour: theme toggle, mobile nav, contents lists, heading links, code highlighting,
+// copy buttons, tabs, diagnostics search and site-wide search modal.
 (() => {
   const root = document.documentElement;
   const siteRoot = document.body.dataset.root || '';
@@ -9,7 +9,13 @@
   if (themeBtn) {
     const mq = matchMedia('(prefers-color-scheme: dark)');
     const dark = () => root.dataset.theme ? root.dataset.theme === 'dark' : mq.matches;
-    const label = () => themeBtn.setAttribute('aria-label', dark() ? 'Use light theme' : 'Use dark theme');
+    // Without a choice, each theme-color meta follows its own media query. A choice sets both.
+    const metas = [...document.querySelectorAll('meta[name="theme-color"]')];
+    const colours = { light: metas[0]?.content, dark: metas[1]?.content };
+    const label = () => {
+      themeBtn.setAttribute('aria-label', dark() ? 'Use light theme' : 'Use dark theme');
+      if (root.dataset.theme) metas.forEach(meta => { meta.content = colours[root.dataset.theme]; });
+    };
     label();
     mq.addEventListener?.('change', label);
     themeBtn.addEventListener('click', () => {
@@ -47,11 +53,61 @@
     siteNav.querySelectorAll('a').forEach(a => a.addEventListener('click', () => setOpen(false)));
   }
 
+  // Contents lists. They start open for readers without scripts. A narrow screen shows them closed;
+  // a wide one shows them open, with a heading that does nothing.
+  [['.toc, .ref-nav, .dx aside', '(max-width: 860px)'], ['.ref-toc', '(max-width: 1100px)']].forEach(([lists, query]) => {
+    const narrow = matchMedia(query);
+    const parts = [...document.querySelectorAll(lists)].map(el => el.querySelector('details')).filter(Boolean);
+    const fit = () => parts.forEach(part => {
+      part.open = !narrow.matches;
+      part.querySelector('summary').tabIndex = narrow.matches ? 0 : -1;
+    });
+    fit();
+    narrow.addEventListener('change', fit);
+    parts.forEach(part => part.addEventListener('click', e => {
+      if (narrow.matches && e.target.closest('a[href^="#"]')) part.open = false;
+    }));
+  });
+
+  // A link on each section heading, to copy or share.
+  document.querySelectorAll('main h2[id], main h3[id]').forEach(heading => {
+    const link = document.createElement('a');
+    link.className = 'permalink';
+    link.href = `#${heading.id}`;
+    link.textContent = '#';
+    link.setAttribute('aria-label', 'Link to this section');
+    heading.append(link);
+  });
+
+  // Scroll-spy: mark the last heading that has passed the top quarter of the window.
+  const spied = [...document.querySelectorAll('.toc a[href^="#"], .ref-toc a[href^="#"]')]
+    .map(link => ({ link, heading: document.getElementById(decodeURIComponent(link.hash.slice(1))) }))
+    .filter(entry => entry.heading);
+  if (spied.length) {
+    const mark = () => {
+      const atEnd = innerHeight + scrollY >= root.scrollHeight - 2;
+      const passed = spied.filter(({ heading }) => heading.getBoundingClientRect().top < innerHeight / 4);
+      const current = atEnd ? spied.at(-1) : passed.at(-1);
+      spied.forEach(entry => {
+        if (entry === current) entry.link.setAttribute('aria-current', 'true');
+        else entry.link.removeAttribute('aria-current');
+      });
+    };
+    let queued = false;
+    addEventListener('scroll', () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; mark(); });
+    }, { passive: true });
+    mark();
+  }
+
   // Highlighting. Write code as plain escaped text in <pre data-lang="sisu|sh|out|json">.
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const KW = 'fn|let|mut|var|const|if|else|while|for|loop|in|return|break|continue|class|struct|enum|interface|extend|type|any|pub|import|weak|match|is|self|true|false|None|todo|fail|move';
-  const sisuRe = new RegExp(`(\\/\\/.*$)|("(?:[^"\\\\]|\\\\.)*")|('(?:[^'\\\\]|\\\\.)')|(@[a-z_]\\w*)|\\b(${KW})\\b|\\b([A-Z]\\w*|string|f64|i64|bool|char|u8|unit|never)\\b|\\b(\\d[\\d_]*(?:\\.\\d+)?)\\b`, 'g');
-  const hlStr = s => `<span class="st">${s.replace(/\{([^{}]+)\}/g, '<span class="in">{$1}</span>')}</span>`;
+  const KW = 'fn|let|mut|var|const|if|else|while|for|loop|in|return|break|continue|struct|enum|interface|extend|type|any|pub|import|match|self|true|false|None|todo|fail|move';
+  const sisuRe = new RegExp(`(\\/\\/.*$)|("(?:[^"\\\\]|\\\\.)*")|('(?:[^'\\\\]|\\\\.)')|(@[a-z_]\\w*)|\\b(${KW})\\b|\\b([A-Z]\\w*|string|[iu](?:8|16|32|64)|f32|f64|bool|char|unit|never)\\b|\\b(0x[\\da-fA-F_]+|0b[01_]+|0o[0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)\\b`, 'g');
+  // `{{` and `}}` are escaped braces: they are two characters, and an inserted value is longer.
+  const hlStr = s => `<span class="st">${s.replace(/\{\{|\}\}|\{[^{}]+\}/g, m => m.length > 2 ? `<span class="in">${m}</span>` : m)}</span>`;
   const hlSisu = line => esc(line).replace(sisuRe, (m, c, s, ch, at, k, t, n) =>
     c ? `<span class="cm">${c}</span>`
     : s ? hlStr(s)
@@ -77,7 +133,7 @@
     pre.innerHTML = raw.split('\n').map((l, i) => `<span class="ln${i + 1 === mark ? ' hl' : ''}">${f(l)}</span>`).join('');
   });
 
-  // Copy buttons on captioned code panels, plus keyboard-scrollable <pre> accessibility.
+  // Copy buttons on code panels, plus keyboard-scrollable <pre> accessibility.
   const copyText = pre => {
     const raw = pre.dataset.raw ?? pre.textContent.replace(/^\n|\n$/g, '');
     if (pre.dataset.lang === 'sh') {
@@ -89,10 +145,8 @@
   document.querySelectorAll('figure.code').forEach(fig => {
     const cap = fig.querySelector(':scope > figcaption.cap');
     const pre = fig.querySelector(':scope > pre');
-    if (!cap || !pre) return;
-    const lang = pre.dataset.lang;
-    if (pre.dataset.copy === 'none' || !lang || lang === 'out') return;
-    const targetName = (cap.firstElementChild ?? cap).textContent.trim();
+    if (!pre || pre.dataset.copy === 'none') return;
+    const targetName = cap ? (cap.firstElementChild ?? cap).textContent.trim() : 'code';
     const baseLabel = `Copy ${targetName}`;
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -112,23 +166,30 @@
         setTimeout(() => { btn.textContent = 'Copy'; btn.setAttribute('aria-label', baseLabel); }, 1600);
       }
     });
-    cap.appendChild(btn);
+    // With no caption, the button floats over the top right corner of the code.
+    if (cap) cap.append(btn);
+    else fig.append(btn);
   });
 
+  // A <pre> that scrolls sideways takes focus, so the arrow keys can scroll it.
   const markScrollablePres = () => {
     document.querySelectorAll('pre').forEach(pre => {
-      if (pre.scrollWidth > pre.clientWidth + 2) {
+      const scrolls = pre.scrollWidth > pre.clientWidth + 2;
+      if (scrolls && !pre.dataset.scrolls) {
+        pre.dataset.scrolls = 'true';
         pre.tabIndex = 0;
         pre.setAttribute('role', 'region');
-        if (!pre.getAttribute('aria-label')) pre.setAttribute('aria-label', 'Scrollable code block');
+        pre.setAttribute('aria-label', 'Scrollable code block');
+      } else if (!scrolls && pre.dataset.scrolls) {
+        ['data-scrolls', 'tabindex', 'role', 'aria-label'].forEach(name => pre.removeAttribute(name));
       }
     });
   };
   markScrollablePres();
   window.addEventListener('resize', markScrollablePres, { passive: true });
 
-  // Interactive diagnostics showcase on the home page (WAI-ARIA APG Tabs).
-  document.querySelectorAll('[data-dx-demo]').forEach(demo => {
+  // Tabs on the home page (WAI-ARIA APG Tabs), and the controls inside a diagnostic panel.
+  document.querySelectorAll('[data-tabs]').forEach(demo => {
     const tabs = [...demo.querySelectorAll('[role="tab"]')];
     const panels = tabs.map(t => document.getElementById(t.getAttribute('aria-controls')));
     const selectTab = (idx, focus) => {
@@ -216,7 +277,7 @@
   const searchBtn = document.querySelector('.search-btn');
   if (searchBtn) {
     const kbd = searchBtn.querySelector('kbd');
-    if (kbd && /Mac|iPhone|iPad/.test(navigator.platform || '')) kbd.textContent = '⌘K';
+    if (kbd && /Mac|iPhone|iPad/.test(navigator.platform || '')) kbd.textContent = '⌘ K';
     let dlg = null;
     let index = null;
 
@@ -225,7 +286,7 @@
       dlg = document.createElement('dialog');
       dlg.className = 'search-dlg';
       dlg.setAttribute('aria-label', 'Search Sisu');
-      dlg.innerHTML = `<div class="sd-head"><input type="search" placeholder="Search pages, reference, or error code (E0166)..." aria-label="Search Sisu"><button type="button" class="sd-close">Esc</button></div><p class="sd-status" role="status">Type to search.</p><ul class="sd-list"></ul>`;
+      dlg.innerHTML = `<div class="sd-head"><input type="search" placeholder="Search a topic or an error code, such as E0166" aria-label="Search Sisu"><button type="button" class="sd-close">Esc</button></div><p class="sd-status" role="status">Type to search.</p><ul class="sd-list"></ul>`;
       document.body.appendChild(dlg);
       const input = dlg.querySelector('input');
       const list = dlg.querySelector('.sd-list');
@@ -246,7 +307,7 @@
           hits = index
             .map(e => {
               const t = e.t.toLowerCase();
-              const hay = `${t} ${e.k.toLowerCase()} ${e.d.toLowerCase()}`;
+              const hay = `${t} ${e.k.toLowerCase()} ${(e.d ?? '').toLowerCase()}`;
               if (!terms.every(w => hay.includes(w))) return null;
               let score = 0;
               if (t.startsWith(q)) score += 4;
@@ -292,7 +353,7 @@
       input.focus();
       input.select();
       if (!index) {
-        d.querySelector('.sd-status').textContent = 'Loading search index...';
+        d.querySelector('.sd-status').textContent = 'Loading the search index.';
         try {
           const res = await fetch(`${siteRoot}assets/search.json`);
           index = await res.json();
@@ -307,7 +368,9 @@
 
     searchBtn.addEventListener('click', openSearch);
     document.addEventListener('keydown', e => {
-      if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) {
+      const typing = e.target.closest?.('input, textarea, select, [contenteditable]');
+      const slash = e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey;
+      if (slash || (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey))) {
         e.preventDefault();
         openSearch();
       }

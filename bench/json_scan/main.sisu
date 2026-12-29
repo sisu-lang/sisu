@@ -1,0 +1,108 @@
+// Scans a JSON document 1,200,000 times (~165 MiB) into tokens and counts each token kind.
+enum Tok {
+    Obj
+    Arr
+    Str(len: i64)
+    Num
+    Bool
+    Null
+    Punct
+}
+
+fn is_digit(b: u8) -> bool {
+    48 <= b <= 57
+}
+
+fn is_num_char(b: u8) -> bool {
+    is_digit(b) || b == 46 || b == 45 || b == 43 || b == 101 || b == 69
+}
+
+fn scan_once(data: [u8], mut totals: [i64]) {
+    let n = data.len()
+    let mut i = 0
+    let mut objs = 0
+    let mut arrs = 0
+    let mut strs = 0
+    let mut str_bytes = 0
+    let mut nums = 0
+    let mut bools = 0
+    let mut nulls = 0
+
+    while i < n {
+        let b = data[i]
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i += 1
+            continue
+        }
+        let tok = if b == 123 {
+            i += 1
+            Tok.Obj
+        } else if b == 91 {
+            i += 1
+            Tok.Arr
+        } else if b == 125 || b == 93 || b == 58 || b == 44 {
+            i += 1
+            Tok.Punct
+        } else if b == 34 {
+            i += 1
+            let start = i
+            while i < n {
+                let c = data[i]
+                if c == 92 {
+                    i += 2
+                } else if c == 34 {
+                    break
+                } else {
+                    i += 1
+                }
+            }
+            let slen = i - start
+            if i < n { i += 1 }
+            Tok.Str(len: slen)
+        } else if b == 116 {
+            i += 4
+            Tok.Bool
+        } else if b == 102 {
+            i += 5
+            Tok.Bool
+        } else if b == 110 {
+            i += 4
+            Tok.Null
+        } else {
+            while i < n && is_num_char(data[i]) {
+                i += 1
+            }
+            Tok.Num
+        }
+
+        match tok {
+            Obj => { objs += 1 }
+            Arr => { arrs += 1 }
+            Str(len) => {
+                strs += 1
+                str_bytes += len
+            }
+            Num => { nums += 1 }
+            Bool => { bools += 1 }
+            Null => { nulls += 1 }
+            Punct => {}
+        }
+    }
+    totals[0] += objs
+    totals[1] += arrs
+    totals[2] += strs
+    totals[3] += str_bytes
+    totals[4] += nums
+    totals[5] += bools
+    totals[6] += nulls
+}
+
+fn main() {
+    let doc = "\{\"id\":1042,\"user\":\"aino\",\"active\":true,\"score\":98.5,\"note\":\"hello \\\"sisu\\\"\",\"tags\":[\"fast\",\"safe\",\"native\"],\"meta\":null,\"ok\":false\}"
+    let data = doc.bytes()
+    let mut totals = [0; 7]
+    for _ in 0..1_200_000 {
+        scan_once(data, mut totals)
+    }
+    print("{totals[0]} {totals[1]} {totals[2]} {totals[3]} {totals[4]} {totals[5]} {totals[6]}")
+}

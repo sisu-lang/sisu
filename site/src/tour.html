@@ -4,11 +4,11 @@ A tour of the Sisu language as it works today, one small program at a time.
   <section class="ph"><div class="w">
     <h1>A tour of Sisu</h1>
     <p class="lede">The language as it works today, one small program at a time, in about ten minutes of reading.</p>
-    <p class="meta">The working programs on this page compile with sisu today. Every output and error shown is what sisu really prints. Checked against the repository at commit 73ed14a6.</p>
+    <p class="meta">The working programs on this page compile with sisu today. Every output and error shown is what sisu really prints. Checked against the repository at commit 6d7902c9.</p>
   </div></section>
 
   <div class="w doc">
-    <nav class="toc" aria-label="On this page"><h2>On this page</h2><ol>
+    <nav class="toc" aria-label="On this page"><details open><summary>On this page</summary><ol>
       <li><a href="#hello">Hello and printing</a></li>
       <li><a href="#values">let and let mut</a></li>
       <li><a href="#functions">Functions and if</a></li>
@@ -20,9 +20,12 @@ A tour of the Sisu language as it works today, one small program at a time.
       <li><a href="#interfaces">Interfaces and any</a></li>
       <li><a href="#arrays">Arrays are values</a></li>
       <li><a href="#overflow">Integers panic on overflow</a></li>
+      <li><a href="#numbers">Number types and bits</a></li>
       <li><a href="#strings">Strings</a></li>
+      <li><a href="#tests">Tests</a></li>
+      <li><a href="#attributes">Attributes</a></li>
       <li><a href="#not-yet">What is not here yet</a></li>
-    </ol></nav>
+    </ol></details></nav>
 
     <article class="prose">
       <h2 id="hello">Hello and printing</h2>
@@ -161,6 +164,17 @@ $ ./factorial
 </pre></figure>
       <!-- source: docs/adr/0003-arithmetic-panics.md, docs/roadmap.md ("What panics", exit code 101), crates/runtime/src/lib.rs (sisu_panic doc comment) -->
 
+      <h2 id="numbers">Number types and bits</h2>
+      <p>There are ten number types: the signed integers <code>i8</code>, <code>i16</code>, <code>i32</code> and <code>i64</code>, the unsigned integers <code>u8</code>, <code>u16</code>, <code>u32</code> and <code>u64</code>, and the floats <code>f32</code> and <code>f64</code>. A whole number is an <code>i64</code>, and a number with a decimal point is an <code>f64</code>, unless the program asks for another type.</p>
+      <figure class="code"><figcaption class="cap">numbers.sisu</figcaption><pre data-lang="sisu">
+{{text programs/run/numbers.sisu}}</pre></figure>
+      <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
+{{text programs/run/numbers.out}}</pre></figure>
+      <p>No conversion is implicit. <code>T(x)</code> converts, and gives an optional when the value may not fit. <code>T(wrapping: x)</code> keeps the low bits instead.</p>
+      <p>The operators <code>&amp;</code>, <code>|</code>, <code>^</code>, <code>~</code>, <code>&lt;&lt;</code> and <code>&gt;&gt;</code> work on every integer type. A bit operator beside <code>+</code> or <code>*</code> needs parentheses, so a reader never has to remember which one runs first. Without them, the program does not compile (<a href="diagnostics/E0195.html">E0195</a>).</p>
+      <p>When a hash or a checksum must wrap, say so: <code>wrapping_add</code>, <code>wrapping_sub</code> and <code>wrapping_mul</code> never panic.</p>
+      <!-- source: docs/reference/types.md, docs/reference/operators.md, docs/adr/0056-number-types-convert-only-when-written.md, docs/adr/0059-bitwise-operators-precedence-and-shifts.md, site/programs/run/numbers.sisu -->
+
       <h2 id="strings">Strings</h2>
       <p>A <code>string</code> is always valid UTF-8, and it is a value like an array. <code>len()</code> counts bytes, and there is no <code>s[i]</code>. <code>s[a..b]</code> is the part of the string between two byte positions, and it shares the bytes of <code>s</code>; <code>s.get(a..b)</code> gives <code>None</code> where that would stop the program. To work on text, take it apart with <code>chars()</code>, <code>bytes()</code> or <code>words()</code>, and build it back with <code>string(cs)</code>.</p>
       <figure class="code"><figcaption class="cap">text.sisu</figcaption><pre data-lang="sisu">
@@ -169,6 +183,43 @@ $ ./factorial
 {{text programs/run/text.out}}</pre></figure>
       <p>A <code>char</code> is one Unicode scalar value. The string has 10 of them in 14 bytes, because each <code>ä</code> and <code>ö</code> takes two bytes.</p>
       <!-- source: docs/adr/0014-strings-are-utf-8-values.md, docs/adr/0042-a-slice-shares-its-block.md, docs/reference/strings.md (Substrings), docs/roadmap.md ("What works today": char, string, text as arrays, words), crates/sisuc/tests/run/text.sisu, crates/sisuc/tests/run/words.sisu -->
+
+      <h2 id="tests">Tests</h2>
+      <p>A test is a function marked <code>@test</code>, in the same file as the code. <code>assert</code> stops the test when its condition is false. <code>sisu build</code> and <code>sisu run</code> check the tests and leave them out of the executable.</p>
+      <figure class="code"><figcaption class="cap">leap.sisu</figcaption><pre data-lang="sisu">
+{{text programs/run/leap.sisu}}</pre></figure>
+      <p><code>sisu test</code> runs each test in its own process, so a test that panics does not stop the others.</p>
+      <figure class="code"><figcaption class="cap">terminal</figcaption><pre data-lang="sh">
+$ sisu test leap.sisu
+running 2 tests (leap.sisu)
+  ok   a_century_is_leap_only_every_400_years (10 ms)
+  ok   every_fourth_year_is_leap (10 ms)
+
+sisu test: 2 passed, 0 failed, 0 skipped (55 ms)</pre></figure>
+      <p><code>sisu verify</code> is the strict gate before you accept a change, for example one that a coding agent wrote. It runs the tests with <code>--rc-checks</code> and, on Linux, AddressSanitizer. Each test must assert something, no test can be skipped, and the tests must cover the lines that your <code>git diff</code> changed.</p>
+      <figure class="code"><figcaption class="cap">terminal</figcaption><pre data-lang="sh">
+$ sisu verify leap.sisu
+sisu verify: leap.sisu (asan=enabled, rc-checks=on, min-coverage=100%)
+  check          PASS (0 errors, 0 warnings, 0 todo)
+  tests-present  PASS (2 tests)
+  no-skipped     PASS (0 skipped)
+  tests          PASS (2/2 passed)
+  assertions     PASS (2/2 non-panic tests asserted)
+  coverage       PASS (100.0% — 5/5 coverage points, need 100%)
+
+sisu verify: PASSED (94 ms)</pre></figure>
+      <p>The options of <code>@test</code> set a time limit, expect a panic or skip the test. <a href="reference/testing.html">The testing reference</a> has them all.</p>
+      <!-- source: docs/reference/testing.md, docs/adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md, site/programs/run/leap.sisu; output of sisu test and sisu verify at commit 6d7902c9 -->
+
+      <h2 id="attributes">Attributes</h2>
+      <p>An attribute stands above a declaration. It changes how the program is built, checked or reported, and never what it computes. There are four:</p>
+      <ul>
+        <li><code>@inline</code> asks the compiler to put the body of the function at each call, also without <code>-O2</code>.</li>
+        <li><code>@noinline</code> asks it to keep the function as a call, also with <code>-O2</code>.</li>
+        <li><code>@deprecated(reason: "use double")</code> gives warning <a href="diagnostics/W0017.html">W0017</a> with your reason at each use.</li>
+        <li><code>@test</code> marks a test, as above.</li>
+      </ul>
+      <!-- source: docs/reference/attributes.md, docs/adr/0055-attributes.md -->
 
       <h2 id="not-yet">What is not here yet</h2>
       <p>Sisu is early, and much of an everyday language is still missing. Some of what is planned:</p>
@@ -179,8 +230,11 @@ $ ./factorial
         <li>Modules <span class="soon">planned</span></li>
         <li>Errors with <code>Result</code> and <code>?</code> <span class="soon">planned</span></li>
       </ul>
+      <p>This is how a failure will look. <code>T | E</code> is a value or an error, <code>?</code> passes an error up to the caller, and <code>fail</code> makes one. <strong>This program does not compile today.</strong></p>
+      <figure class="code"><figcaption class="cap"><span>total.sisu</span><span class="cap-tag">planned, does not compile</span></figcaption><pre data-lang="sisu">
+{{text programs/pending/total.sisu}}</pre></figure>
       <p>Planned work can change and has no promised date. The <a href="status.html">status page</a> lists what works today, what comes next and what is planned.</p>
-      <!-- source: site/data/status.toml (the next and planned features of the Language area) -->
+      <!-- source: site/data/status.toml (the next and planned features of the Language area), site/programs/pending/total.sisu, docs/adr/0051-a-failure-is-written-t-or-e.md -->
     </article>
   </div>
 </main>

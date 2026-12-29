@@ -4,12 +4,12 @@ How to help with Sisu, a one-person learning project at an early stage.
   <section class="ph"><div class="w">
     <h1>Contribute to Sisu</h1>
     <p class="lede">One person builds Sisu, in the open. It is a learning project at an early stage, so there is no team to hand work to yet. This page says what help fits, how to build the compiler, and which checks a change must pass.</p>
-    <p class="meta">Checked against the repository at commit 9f3f97c8.</p>
+    <p class="meta">Checked against the repository at commit 6d7902c9.</p>
   </div></section>
   <!-- source: CONTRIBUTING.md ("Sisu is a solo learning project"), README.md (early, experimental one-person project) -->
 
   <div class="w doc">
-    <nav class="toc" aria-label="On this page"><h2>On this page</h2><ol>
+    <nav class="toc" aria-label="On this page"><details open><summary>On this page</summary><ol>
       <li><a href="#who">Who runs the project</a></li>
       <li><a href="#help">What help fits</a></li>
       <li><a href="#talk">Talk before you build</a></li>
@@ -18,7 +18,7 @@ How to help with Sisu, a one-person learning project at an early stage.
       <li><a href="#standards">Code standards</a></li>
       <li><a href="#review">How a change gets reviewed</a></li>
       <li><a href="#license">License</a></li>
-    </ol></nav>
+    </ol></details></nav>
     <article class="prose">
 
       <h2 id="who">Who runs the project</h2>
@@ -48,28 +48,35 @@ How to help with Sisu, a one-person learning project at an early stage.
       <h2 id="build">Build from source</h2>
       <p>Sisu builds and runs on x86-64 and ARM64 Linux and on ARM64 macOS. You need:</p>
       <ul>
-        <li>The Rust toolchain pinned in <code>rust-toolchain.toml</code> (1.99.0). rustup installs it on first use.</li>
+        <li>The Rust toolchain pinned in <code>rust-toolchain.toml</code> (1.101.0). rustup installs it on first use.</li>
         <li>GNU Make, which runs every command.</li>
         <li>A C compiler on <code>PATH</code> as <code>cc</code>. <code>sisu</code> uses it to link programs.</li>
         <li>On Ubuntu: <code>libzstd-dev</code>, <code>libxml2-dev</code> and <code>zlib1g-dev</code>, which LLVM links against, and on ARM64 also <code>libffi-dev</code>. On macOS: Homebrew's <code>zstd</code>.</li>
-        <li><code>prek</code> for the Git hooks, with <code>typos</code>, <code>cargo-shear</code> and <code>shellcheck</code>, which the hooks run. <code>make setup</code> installs <code>cargo-shear</code>.</li>
+        <li><code>prek</code> for the Git hooks, with <code>typos</code>, <code>cargo-shear</code> and <code>shellcheck</code>, which the hooks run.</li>
         <li><code>cargo-nextest</code> and <code>cargo-deny</code>. On Linux, the end-to-end tests also need Valgrind, and a <code>cc</code> that links <code>-fsanitize=address</code>: the ASan runtime of its C compiler, <code>libasan</code> for GCC or compiler-rt for Clang.</li>
         <li><code>uv</code>, to build the site.</li>
         <li>Python 3.12 or later, which the scripts and the hooks need. prek installs Ruff and Pyrefly at the pinned versions on its first run.</li>
         <li>For <code>make miri</code>, a nightly toolchain with Miri: <code>rustup toolchain install nightly --component miri --component rust-src</code>.</li>
       </ul>
       <p>You do not install LLVM yourself. <code>make setup</code> downloads the official LLVM 23 release and keeps what the build needs in <code>.llvm/23</code>, about 570 MB. The build uses that copy and leaves any system LLVM alone.</p>
+      <p><code>make setup</code> also installs the Git hooks, the nightly toolchain that measures coverage, and four Cargo tools:</p>
+      <ul>
+        <li><code>cargo-shear</code> finds unused dependencies.</li>
+        <li><code>cargo-llvm-cov</code> measures coverage for <code>make coverage</code>.</li>
+        <li><code>cargo-mutants</code> runs <code>make mutation-test</code>.</li>
+        <li><code>cargo-fuzz</code> runs the fuzz targets.</li>
+      </ul>
       <figure class="code"><figcaption class="cap">terminal</figcaption><pre data-lang="sh">
 $ git clone https://github.com/sisu-lang/sisu
 $ cd sisu
-$ make setup     # once per clone: LLVM 23 into .llvm/23, the coverage nightly, the pre-commit and commit-msg hooks
+$ make setup     # once per clone: LLVM 23, the Cargo tools and the Git hooks
 $ make build     # cargo build --workspace: sisu and the two runtime archives
 $ target/debug/sisu build crates/sisuc/tests/run/fib.sisu
 $ ./fib
 {{text ../crates/sisuc/tests/run/fib.out}}</pre></figure>
       <p>Build the whole workspace, not only <code>sisu</code>. Every program links with a runtime archive, <code>libsisu_runtime_mimalloc.a</code> or, with <code>--allocator system</code>, <code>libsisu_runtime_system.a</code>, which <code>sisu</code> looks for next to its own executable; <code>cargo build -p sisuc</code> does not build it. <code>make help</code> lists every target.</p>
       <p><a href="https://github.com/sisu-lang/sisu/blob/main/docs/development.md">Developing Sisu</a> has the full list of prerequisites and commands.</p>
-      <!-- source: docs/development.md ("Prerequisites", "Set up a clone", "Compile and run a program"), rust-toolchain.toml (channel 1.99.0), Makefile (setup, build), scripts/coverage-toolchain, README.md (x86-64 and ARM64 Linux, ARM64 macOS); fib output from crates/sisuc/tests/run/fib.out, which the end-to-end tests check -->
+      <!-- source: docs/development.md ("Prerequisites", "Set up a clone", "Compile and run a program"), rust-toolchain.toml (channel 1.101.0), Makefile (setup, build), scripts/coverage-toolchain, README.md (x86-64 and ARM64 Linux, ARM64 macOS); fib output from crates/sisuc/tests/run/fib.out, which the end-to-end tests check -->
 
       <h2 id="checks">Checks before a pull request</h2>
       <p>The pre-commit hook runs the same checks as CI. Before you open a pull request, run these:</p>
@@ -78,16 +85,19 @@ $ make check     # lint, test and deny, as CI requires
 $ make site      # build and check the website, as CI does
 $ make miri      # only when you change crates/runtime
 $ make memory-safety  # ASan, Valgrind and --rc-checks; after a change to codegen, drops or the runtime
+$ make form-matrix    # after a change to the lexer, parser or checker
 $ make coverage  # coverage of your diff
 </pre></figure>
       <ul>
         <li><code>make test</code> runs the tests with nextest, not <code>cargo test</code>. Its setup script builds the two runtime archives that the end-to-end tests link against. It leaves out the memory tests of the <code>tests/run</code> cases. <code>make memory-safety</code> runs them: on Linux, three AddressSanitizer (ASan) builds of each case and one run under Valgrind. CI runs them on each push to <code>main</code>, and warns about each test over its time budget.</li>
         <li>Clippy and the compiler run with <code>-D warnings</code>, so one warning fails CI. Silence a single site with <code>#[expect(lint, reason = "...")]</code>, never a bare <code>#[allow]</code>.</li>
         <li><code>make miri</code> runs the runtime's unit tests under Miri on nightly, which stops at undefined behaviour. CI runs it too.</li>
+        <li><code>make form-matrix</code> puts each form of the language in each position where it can stand. The compiler must not crash, and a safe fix must not break the program.</li>
+        <li><code>make mutation-test</code> changes your code in small ways and expects a test to fail each time. By default it runs the unit tests. <code>ARGS=--pass2</code> adds the whole suite. It is slow, so run it when a reviewer asks for it.</li>
         <li><code>make coverage</code> lists the uncovered regions and the missed branches that touch your change. Cover or explain each one. It measures branches with the nightly toolchain that <code>make setup</code> installs.</li>
         <li>A change to the rules of the lexer changes <code>selfhost/lexer.sisu</code>, the lexer written in Sisu, in the same pull request. The tests compare its tokens with those of <code>sisu build --emit tokens</code>, so they fail when the two lexers differ.</li>
       </ul>
-      <!-- source: CONTRIBUTING.md (steps 1 and 5), Makefile (check, test, memory-safety, miri, coverage), Cargo.toml (lint comments: CI and the pre-commit hook run clippy with -D warnings; #[expect] with a reason), .github/workflows/ci.yml (RUSTFLAGS="-D warnings"; slow_tests.py warns only; jobs Lint, Test, Memory safety (not on a pull request), Miri, Dependencies, Site), docs/development.md ("Prerequisites": Valgrind and the ASan runtime; the run order; "Coverage and performance"; "The growing proof program"), AGENTS.md (selfhost) -->
+      <!-- source: CONTRIBUTING.md (steps 1 and 5), Makefile (setup, check, test, memory-safety, form-matrix, miri, coverage, mutation-test), Cargo.toml (lint comments: CI and the pre-commit hook run clippy with -D warnings; #[expect] with a reason), .github/workflows/ci.yml (RUSTFLAGS="-D warnings"; slow_tests.py warns only; jobs Lint, Test, Memory safety (not on a pull request), Miri, Dependencies, Site), docs/development.md ("Prerequisites": Valgrind and the ASan runtime; the run order; "Coverage and performance"; "The growing proof program"), AGENTS.md (selfhost) -->
 
       <h2 id="standards">Code standards</h2>
       <p>Clippy, rustfmt and the hooks enforce the mechanical rules. <a href="https://github.com/sisu-lang/sisu/blob/main/CODING_STANDARDS.md">CODING_STANDARDS.md</a> holds the judgement calls that no check can make. Four of them:</p>

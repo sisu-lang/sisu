@@ -164,6 +164,11 @@ HELLO_BUILDS = {
 BENCH_LI = r'<li( class="\w+")?><span>(\w+)</span><span class="track">(.*?)</span><span class="val">(.*?)</span></li>'
 
 
+def bar(width: str) -> str:
+    """The bar of a chart row, `width` percent wide."""
+    return f'<svg aria-hidden="true"><rect width="{width}%" height="100%"/></svg>'
+
+
 def bench_md(
     *tables: str, intro: str = "Commit abc1234, on 2026-10-12.\n\nOn a machine.\n\n"
 ) -> str:
@@ -199,6 +204,9 @@ def fake_site(
     (site / "data").mkdir()
     (site / "data/categories.toml").write_text("category = []\n", encoding="utf-8")
     (site / "data/reference.toml").write_text("page = []\n", encoding="utf-8")
+    for name in build.DIAGRAMS:
+        (site.parent / "docs/architecture").mkdir(parents=True, exist_ok=True)
+        (site.parent / "docs/architecture" / name).write_text("<svg/>", encoding="utf-8")
     for name, text in pages.items():
         (site / "src" / name).write_text(text, encoding="utf-8")
     for name, text in (repo or {}).items():
@@ -309,8 +317,8 @@ def reference_dir(
 def built_site(
     test: unittest.TestCase, pages: Mapping[str, str], listed: list[str] | None = None
 ) -> Path:
-    """The real site built with `pages` as its language reference."""
-    reference_dir(test, pages, listed)
+    """The real site built with `pages` and the page that the tour names as its reference."""
+    reference_dir(test, {**pages, "testing": "# Testing\n\nText.\n"}, listed)
     tmp = tempfile.TemporaryDirectory()
     test.addCleanup(tmp.cleanup)
     out = Path(tmp.name) / "site"
@@ -424,7 +432,8 @@ class Build(unittest.TestCase):
         site = fake_site(
             self,
             {
-                "index.html": 'Sisu\nDesc.\n<h1>Sisu</h1><h2 id="copy">Copy</h2>\n',
+                "index.html": 'Sisu\nDesc.\n<h1>Sisu</h1><h2 id="copy">Copy</h2>'
+                '<h3 id="deep">Deep <code>x</code></h3><h3>No id</h3>\n',
                 "404.html": "Missing\nDesc.\n<h1>Missing</h1>\n",
             },
             {
@@ -438,16 +447,25 @@ class Build(unittest.TestCase):
                 "site/_reference.html": "<h1>{{heading}}</h1>",
                 "site/data/categories.toml": '[[category]]\nid = "a"\nname = "A"\ncodes = ["E0001"]\n',
                 "site/data/reference.toml": '[[page]]\nfile = "README"\ndescription = "Ref."\n',
-                "docs/reference/README.md": "# Language reference\n\n## Rules\n\nText.\n",
+                "docs/reference/README.md": "# Language reference\n\n## Rules\n\n### Fine print\n\nText.\n",
             },
         )
         out = site / "_site"
         build.build(out)
         entries = json.loads((out / "assets/search.json").read_text(encoding="utf-8"))
-        self.assertIn({"t": "Copy", "u": "index.html#copy", "k": "Sisu", "d": ""}, entries)
+        self.assertIn({"t": "Copy", "u": "index.html#copy", "k": "Sisu"}, entries)
+        self.assertIn({"t": "Deep x", "u": "index.html#deep", "k": "Sisu"}, entries)
+        self.assertFalse(any(e["t"] == "No id" for e in entries))
         self.assertIn(
-            {"t": "E0001: Test", "u": "diagnostics/E0001.html", "k": "Diagnostic", "d": ""},
+            {
+                "t": "Fine print",
+                "u": "reference/index.html#fine-print",
+                "k": "Ref · Language reference",
+            },
             entries,
+        )
+        self.assertIn(
+            {"t": "E0001: Test", "u": "diagnostics/E0001.html", "k": "Diagnostic"}, entries
         )
         self.assertIn(
             {"t": "Language reference", "u": "reference/index.html", "k": "Reference", "d": "Ref."},
@@ -462,6 +480,61 @@ class Build(unittest.TestCase):
         ):
             self.assertIn(f"<loc>{url}</loc>", sitemap)
         self.assertNotIn("404.html", sitemap)
+
+    def test_build_should_write_the_files_that_configure_the_host(self) -> None:
+        site = fake_site(self, {"index.html": "Home\nDesc.\n<h1>Home</h1>\n"})
+        out = site / "_site"
+        build.build(out)
+        files = {name: (out / name).read_text(encoding="utf-8") for name in build.HOST_FILES}
+        self.assertEqual(
+            files["robots.txt"],
+            "User-agent: *\nAllow: /\nSitemap: https://sisu-lang.org/sitemap.xml\n",
+        )
+        self.assertEqual(files[".assetsignore"].split(), [build.MARKER])
+        # The host has no index lookup, so the root is a rewrite.
+        self.assertEqual(
+            files["_redirects"],
+            "/ /index.html 200\n"
+            "/reference/ /reference/index.html 200\n"
+            "/reference /reference/index.html 301\n",
+        )
+        everything, fonts = files["_headers"].split("\n\n")
+        self.assertTrue(everything.startswith("/*\n"))
+        for header in (
+            "Cache-Control: public, max-age=0, must-revalidate",
+            "Referrer-Policy: strict-origin-when-cross-origin",
+            "X-Content-Type-Options: nosniff",
+            "X-Frame-Options: DENY",
+        ):
+            self.assertIn(f"\n  {header}", everything)
+        # Two rules that match one file join their values, so the font rule first drops the other.
+        self.assertEqual(
+            fonts.splitlines(),
+            [
+                "/assets/fonts/*",
+                "  ! Cache-Control",
+                "  Cache-Control: public, max-age=31536000, immutable",
+            ],
+        )
+
+    def test_wrangler_config_should_serve_the_built_directory(self) -> None:
+        text = (build.ROOT / "wrangler.jsonc").read_text(encoding="utf-8")
+        config = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.MULTILINE))
+        self.assertEqual(config["name"], "sisu-site")
+        self.assertEqual(
+            config["assets"],
+            {
+                "directory": "./site/_site",
+                "not_found_handling": "404-page",
+                "html_handling": "none",
+            },
+        )
+
+    def test_build_should_copy_the_pipeline_diagrams(self) -> None:
+        site = fake_site(self, {"index.html": "Home\nDesc.\n<h1>Home</h1>\n"})
+        build.build(site / "_site")
+        for name in build.DIAGRAMS:
+            self.assertEqual((site / "_site/assets" / name).read_text(encoding="utf-8"), "<svg/>")
 
     def test_canonical_and_social_meta_should_match_each_page_kind(self) -> None:
         cases = [
@@ -557,7 +630,7 @@ class Build(unittest.TestCase):
         missing = build.assemble(
             "", title="t", description="d", page="404.html", depth=0, context={}
         )
-        self.assertIn('href="/sisu/assets/site.css"', missing)
+        self.assertIn('href="/assets/site.css"', missing)
 
     def test_help_quotes_the_file(self) -> None:
         path = temp_file(self, "  = help: x\nhelp: a `b` <c>\n")
@@ -574,16 +647,16 @@ class Build(unittest.TestCase):
         cases = [
             ('<link rel="stylesheet" href="../assets/site.css">', True),
             ('<a href="../index.html#top">top</a>', True),
-            ('<a href="/sisu/index.html">home</a>', True),
+            ('<a href="/index.html">home</a>', True),
             (
                 '<a href="https://github.com/sisu-lang/sisu/blob/main/docs/development.md">dev</a>',
                 True,
             ),
-            ('<link rel="canonical" href="https://sisu-lang.github.io/sisu/tour.html">', True),
+            ('<link rel="canonical" href="https://sisu-lang.org/tour.html">', True),
             ('<link rel="stylesheet" href="assets/site.css">', False),
             ('<a href="#missing">x</a>', False),
             ('<a href="#">x</a>', False),
-            ('<a href="/sisu/nope.html">x</a>', False),
+            ('<a href="/nope.html">x</a>', False),
             ('<a href="https://github.com/sisu-lang/sisu/blob/main/docs/nope.md">x</a>', False),
             (
                 '<a href="https://github.com/sisu-lang/sisu/blob/main/docs/development.md#nope">x</a>',
@@ -625,23 +698,13 @@ class Build(unittest.TestCase):
                     self.assertEqual(found, [])
                 else:
                     self.assert_fails("assets/site.css", found)
-        # A page's own <style> and style="" are checked too, resolved from the page's directory.
-        styles = [
-            ("<style>body { background: url(https://cdn.example/bg.png); }</style>", False),
-            ('<p style="background: url(https://cdn.example/bg.png)">x</p>', False),
-            ("<style>@font-face { src: url(assets/fonts/f.woff2); }</style>", False),
-            ("<style>@font-face { src: url(../assets/fonts/f.woff2); }</style>", True),
-        ]
-        for body, ok in styles:
+
+    def test_pages_should_hold_no_inline_css(self) -> None:
+        for body in ("<style>p { margin: 0; }</style>", '<p style="margin:0">x</p>'):
             with self.subTest(body):
-                found = problems(
-                    self,
-                    page | {"diagnostics/X.html": PAGE.format(body), "assets/fonts/f.woff2": ""},
-                )
-                if ok:
-                    self.assertEqual(found, [])
-                else:
-                    self.assert_fails("diagnostics/X.html", found)
+                found = problems(self, {"tour.html": PAGE.format(body)})
+                self.assert_fails("tour.html", found)
+                self.assertIn("site.css", found[0])
 
     def test_copy_words(self) -> None:
         cases = [
@@ -785,8 +848,13 @@ class Build(unittest.TestCase):
         ]
         self.assertEqual(counts, ["2 work today · 1 next", "1 work today · 1 planned"])
         self.assertEqual(
-            re.findall(r'<i class="(\w+)" style="flex:(\d+)"', board),
-            [("ok", "2"), ("next", "1"), ("ok", "1"), ("plan", "1")],
+            re.findall(r'<rect class="(\w+)" x="([\d.]+)%" width="([\d.]+)%"', board),
+            [
+                ("ok", "0.00", "66.67"),
+                ("next", "66.67", "33.33"),
+                ("ok", "0.00", "50.00"),
+                ("plan", "50.00", "50.00"),
+            ],
         )
         self.assertEqual(re.findall(r'<details class="area"( open)?>', board), ["", ""])
         self.assertEqual(re.findall(r'<span class="area-name">(.*?)</span>', board), ["One", "Two"])
@@ -808,11 +876,11 @@ class Build(unittest.TestCase):
         self.assertEqual(
             [row[:3] for row in rows],
             [
-                ("Alpha for 1 codes", "ok", "✓ Works today"),
-                ("Beta", "ok", "✓ Works today"),
-                ("Gamma", "next", "● Coming next"),
-                ("Delta", "ok", "✓ Works today"),
-                ("Epsilon", "plan", "○ Planned"),
+                ("Alpha for 1 codes", "ok", "Works today"),
+                ("Beta", "ok", "Works today"),
+                ("Gamma", "next", "Coming next"),
+                ("Delta", "ok", "Works today"),
+                ("Epsilon", "plan", "Planned"),
             ],
         )
         self.assertEqual(
@@ -1185,9 +1253,6 @@ class Build(unittest.TestCase):
             ),
             ("no hello", md_table("fib", FIB), "", "hello"),
             ("only zeros", md_table("fib", dict.fromkeys(FIB, "0.00")), hello, "fib"),
-            # Python is drawn off the scale, which is only true when it is the slowest.
-            ("Python faster than Go", md_table("fib", FIB | {"Python": "0.20"}), hello, "fib"),
-            ("Python level with Go", md_table("fib", FIB | {"Python": "0.28"}), hello, "fib"),
         ]
         for name, fib, hello, program in cases:
             with (
@@ -1195,6 +1260,12 @@ class Build(unittest.TestCase):
                 self.assertRaisesRegex(build.BuildError, rf"docs/benchmarks\.md.*{program}"),
             ):
                 build.bench_charts(bench_md(fib, hello))
+
+    def test_chart_should_draw_python_on_scale_when_not_slowest(self) -> None:
+        hello = md_table("hello", HELLO, HELLO_BUILDS)
+        charts = build.bench_charts(bench_md(md_table("fib", FIB | {"Python": "0.20"}), hello))
+        self.assertIn('<span>Python</span><span class="track"><svg', charts)
+        self.assertNotIn("off the scale", charts)
 
     def test_chart_widths(self) -> None:
         charts = build.bench_charts(
@@ -1211,22 +1282,22 @@ class Build(unittest.TestCase):
         self.assertEqual(
             re.findall(BENCH_LI, fib),
             [
-                ("", "Rust", '<i style="width:60.7%"></i>', "0.17 s"),
-                ("", "C", '<i style="width:64.3%"></i>', "0.18 s"),
-                (' class="sisu"', "Sisu", '<i style="width:92.9%"></i>', "0.26 s"),
-                ("", "Java", '<i style="width:96.4%"></i>', "0.27 s"),
-                ("", "Go", '<i style="width:100%"></i>', "0.28 s"),
+                ("", "Rust", bar("60.7"), "0.17 s"),
+                ("", "C", bar("64.3"), "0.18 s"),
+                (' class="sisu"', "Sisu", bar("92.9"), "0.26 s"),
+                ("", "Java", bar("96.4"), "0.27 s"),
+                ("", "Go", bar("100"), "0.28 s"),
                 (' class="off"', "Python", "off the scale", "5.18 s"),
             ],
         )
         self.assertEqual(
             re.findall(BENCH_LI, hello),
             [
-                ("", "Go", '<i style="width:18.9%"></i>', "0.037 s"),
-                ("", "C", '<i style="width:27%"></i>', "0.053 s"),
-                (' class="sisu"', "Sisu", '<i style="width:29.6%"></i>', "0.058 s"),
-                ("", "Rust", '<i style="width:37.2%"></i>', "0.073 s"),
-                ("", "Java", '<i style="width:100%"></i>', "0.196 s"),
+                ("", "Go", bar("18.9"), "0.037 s"),
+                ("", "C", bar("27"), "0.053 s"),
+                (' class="sisu"', "Sisu", bar("29.6"), "0.058 s"),
+                ("", "Rust", bar("37.2"), "0.073 s"),
+                ("", "Java", bar("100"), "0.196 s"),
                 (' class="off"', "Python", "no build step", "-"),
             ],
         )
@@ -1419,22 +1490,22 @@ class Build(unittest.TestCase):
         self.assertEqual(
             re.findall(BENCH_LI, fib_chart),
             [
-                ("", "Rust", '<i style="width:60.7%"></i>', "0.170 s"),
-                ("", "C", '<i style="width:65%"></i>', "0.182 s *"),
-                ("", "Java", '<i style="width:66.8%"></i>', "0.187 s *"),
-                (' class="sisu"', "Sisu", '<i style="width:96.4%"></i>', "0.270 s *"),
-                ("", "Go", '<i style="width:100%"></i>', "0.280 s"),
+                ("", "Rust", bar("60.7"), "0.170 s"),
+                ("", "C", bar("65"), "0.182 s *"),
+                ("", "Java", bar("66.8"), "0.187 s *"),
+                (' class="sisu"', "Sisu", bar("96.4"), "0.270 s *"),
+                ("", "Go", bar("100"), "0.280 s"),
                 (' class="off"', "Python", "off the scale", "4.700 s *"),
             ],
         )
         self.assertEqual(
             re.findall(BENCH_LI, hello_chart),
             [
-                ("", "Go", '<i style="width:18.9%"></i>', "0.037 s"),
-                (' class="sisu"', "Sisu", '<i style="width:26%"></i>', "0.051 s *"),
-                ("", "C", '<i style="width:27%"></i>', "0.053 s"),
-                ("", "Rust", '<i style="width:37.2%"></i>', "0.073 s"),
-                ("", "Java", '<i style="width:100%"></i>', "0.196 s"),
+                ("", "Go", bar("18.9"), "0.037 s"),
+                (' class="sisu"', "Sisu", bar("26"), "0.051 s *"),
+                ("", "C", bar("27"), "0.053 s"),
+                ("", "Rust", bar("37.2"), "0.073 s"),
+                ("", "Java", bar("100"), "0.196 s"),
                 (' class="off"', "Python", "no build step", "-"),
             ],
         )
@@ -1483,16 +1554,15 @@ class Build(unittest.TestCase):
             ("noisy Python equals Go", {"Go": "0.280", "Python": "0.280 *"}),
             ("Python equals noisy Go", {"Go": "0.280 *", "Python": "0.280"}),
         ]:
-            with (
-                self.subTest(name),
-                self.assertRaisesRegex(build.BuildError, r"docs/benchmarks\.md.*fib.*not above"),
-            ):
-                build.bench_charts(
+            with self.subTest(name):
+                on_scale = build.bench_charts(
                     bench_md(
                         md_new_table("fib", fib_medians | overrides),
                         md_new_table("hello", hello_medians, builds=hello_builds),
                     )
                 )
+                self.assertIn('<span>Python</span><span class="track"><svg', on_scale)
+                self.assertNotIn("off the scale", on_scale)
 
     def test_new_chart_should_sort_by_median_and_keep_noisy_tie_order(self) -> None:
         mins = {
@@ -1878,7 +1948,8 @@ class Build(unittest.TestCase):
         )
         built_site(self, REF_PAGES)
         self.assertEqual(
-            sorted(call.args[1].stem for call in render.call_args_list), sorted(REF_PAGES)
+            sorted(call.args[1].stem for call in render.call_args_list),
+            sorted([*REF_PAGES, "testing"]),
         )
 
     def test_reference_links_should_become_site_links(self) -> None:
@@ -2199,7 +2270,7 @@ class Pages(unittest.TestCase):
         self.assertIn("E0012", retired)
         self.assertEqual(built, explained - retired)
         self.assertTrue((self.out / "diagnostics.html").is_file())
-        self.assertIn('href="/sisu/diagnostics.html"', self.page("404.html"))
+        self.assertIn('href="/diagnostics.html"', self.page("404.html"))
         # The first paragraph of E0130 quotes the error, so the description escapes a `"`.
         rule = (
             (build.ROOT / "docs/diagnostics/E0130.md")
@@ -2240,16 +2311,18 @@ class Pages(unittest.TestCase):
                 self.assertIn(f'<span class="sev">{severity}</span>', page)
 
     def test_fix_badges(self) -> None:
-        cases: list[tuple[str, list[str]]] = [
-            ("E0130", ["Unsafe fix"]),
-            ("E0001", ["Safe fix"]),
+        cases: list[tuple[str, list[tuple[str, str]]]] = [
+            ("E0130", [("unsafe", "Unsafe fix")]),
+            ("E0001", [("safe", "Safe fix")]),
             ("E0032", []),
         ]
         for code, badges in cases:
             with self.subTest(code):
                 page = self.page(f"diagnostics/{code}.html")
                 self.assertIn(f'<span class="id">{code}</span>', page)
-                self.assertEqual(re.findall(r'<span class="badge">(.*?)</span>', page), badges)
+                self.assertEqual(
+                    re.findall(r'<span class="badge (\w+)">(.*?)</span>', page), badges
+                )
 
     def test_search_terms(self) -> None:
         self.assertIn(

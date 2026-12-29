@@ -155,9 +155,9 @@ def diag_html(text: str) -> str:
 
 BLOB = "https://github.com/sisu-lang/sisu/blob/main/"
 STATES = {
-    "works": ("ok", "✓ Works today"),
-    "next": ("next", "● Coming next"),
-    "planned": ("plan", "○ Planned"),
+    "works": ("ok", "Works today"),
+    "next": ("next", "Coming next"),
+    "planned": ("plan", "Planned"),
 }
 
 
@@ -204,6 +204,18 @@ def status_areas() -> list[dict[str, Any]]:
     return areas
 
 
+def status_bar(groups: list[tuple[str, int]]) -> str:
+    """Return a bar with one part for each (class, count) of `groups` that is not empty."""
+    total = sum(count for _, count in groups)
+    starts = accumulate((count for _, count in groups), initial=0)
+    parts = "".join(
+        f'<rect class="{cls}" x="{start / total:.2%}" width="{count / total:.2%}" height="100%"/>'
+        for (cls, count), start in zip(groups, starts, strict=False)
+        if count
+    )
+    return f'<svg class="bar" aria-hidden="true">{parts}</svg>'
+
+
 def status_board() -> str:
     """Return the Home page's board: a bar, counts and the lists for each area, all closed.
 
@@ -220,11 +232,7 @@ def status_board() -> str:
     for area in status_areas():
         works, soon, planned = items(area, "works"), items(area, "next"), items(area, "planned")
         note = f'\n    <p class="note">{expand(area["note"], {})}</p>' if area["note"] else ""
-        bar = "".join(
-            f'<i class="{cls}" style="flex:{len(group)}"></i>'
-            for cls, group in (("ok", works), ("next", soon), ("plan", planned))
-            if group
-        )
+        bar = status_bar([("ok", len(works)), ("next", len(soon)), ("plan", len(planned))])
         counts = " · ".join(
             f'<b class="{cls}">{len(group)}</b> {word}'
             for cls, group, word in (
@@ -239,7 +247,7 @@ def status_board() -> str:
         )
         out.append(f"""<details class="area"><summary>
   <span class="area-name">{escape(area["name"])}</span>
-  <div class="bar" aria-hidden="true">{bar}</div>
+  {bar}
   <span class="counts">{counts}</span>
   <svg class="chev" aria-hidden="true"><use href="#chev"/></svg></summary>
   <div class="detail">
@@ -439,7 +447,8 @@ def code_page(code: str) -> str:
         "heading": MD.renderInline(name),
         "severity": escape(found[0]["severity"].capitalize()),
         "badges": "".join(
-            f'<span class="badge">{"Safe" if safe else "Unsafe"} fix</span>'
+            f'<span class="badge {"safe" if safe else "unsafe"}">'
+            f"{'Safe' if safe else 'Unsafe'} fix</span>"
             for safe in fixes(json_text, code)
         ),
         "categories": category_links("../diagnostics.html", code),
@@ -859,11 +868,18 @@ def reference_page(index: int, pages: list[dict[str, Any]]) -> str:
         return "index.html" if pages[i]["file"] == "README" else f"{pages[i]['file']}.html"
 
     page = pages[index]
-    side = "".join(
-        f'<li><a href="{href(i)}"{' aria-current="page"' if i == index else ""}>'
-        f"{MD.renderInline(p['title'])}{IN_DEVELOPMENT if p['tagged'] else ''}</a></li>"
-        for i, p in enumerate(pages)
-    )
+    side_items: list[str] = []
+    last_group: str | None = None
+    for i, p in enumerate(pages):
+        group = p.get("group")
+        if isinstance(group, str) and group and group != last_group:
+            side_items.append(f'<li class="ref-grp">{escape(group)}</li>')
+            last_group = group
+        side_items.append(
+            f'<li><a href="{href(i)}"{' aria-current="page"' if i == index else ""}>'
+            f"{MD.renderInline(p['title'])}{IN_DEVELOPMENT if p['tagged'] else ''}</a></li>"
+        )
+    side = "".join(side_items)
     toc = "".join(
         f'<li class="h{level}"><a href="#{slug}">{text}</a></li>'
         for level, slug, text, _ in page["headings"]
@@ -897,8 +913,8 @@ def reference_page(index: int, pages: list[dict[str, Any]]) -> str:
         "pager": f'<nav class="pager" aria-label="Previous and next page">{pager}</nav>'
         if pager
         else "",
-        "toc": f'<nav class="ref-toc" aria-label="On this page"><p class="ref-h">On this page</p>'
-        f"<ol>{toc}</ol></nav>"
+        "toc": f'<nav class="ref-toc" aria-label="On this page"><details open>'
+        f"<summary>On this page</summary><ol>{toc}</ol></details></nav>"
         if toc
         else "",
     }
@@ -1082,34 +1098,35 @@ def chart(program: str, table: dict[str, dict[str, str]]) -> str:
     if not largest:
         raise BuildError(f"{BENCHMARKS}: table {program!r}: every {column} is 0")
     python = table["Python"][column]
+    off_scale: tuple[str, str] | None = None
     if program == "hello":
         if python != "-":
             raise BuildError(f"{BENCHMARKS}: table 'hello': Python's {column} is {python!r}, not -")
-        track, val = "no build step", "-"
+        off_scale = ("no build step", "-")
     else:
-        py_value, py_text, py_noisy = parse_seconds(program, "Python", column, python)
-        if py_value <= largest:
-            raise BuildError(
-                f"{BENCHMARKS}: table {program!r}: Python's {column} is not above every other, "
-                "so it is not off the scale"
-            )
-        track, val = "off the scale", format_chart_seconds(py_text, noisy=py_noisy)
+        py_parsed = parse_seconds(program, "Python", column, python)
+        if py_parsed[0] > largest:
+            off_scale = ("off the scale", format_chart_seconds(py_parsed[1], noisy=py_parsed[2]))
+        else:
+            parsed["Python"] = py_parsed
 
     def li(language: str) -> str:
         value, text, noisy = parsed[language]
         width = (value / largest * 100).quantize(Decimal("0.1"), ROUND_HALF_UP)
         cls = ' class="sisu"' if language == "Sisu" else ""
         return (
-            f'<li{cls}><span>{language}</span><span class="track">'
-            f'<i style="width:{str(width).removesuffix(".0")}%"></i></span>'
+            f'<li{cls}><span>{language}</span><span class="track"><svg aria-hidden="true">'
+            f'<rect width="{str(width).removesuffix(".0")}%" height="100%"/></svg></span>'
             f'<span class="val">{format_chart_seconds(text, noisy=noisy)}</span></li>'
         )
 
     items = [li(language) for language in sorted(parsed, key=lambda lang: parsed[lang][0])]
-    items.append(
-        f'<li class="off"><span>Python</span><span class="track">{track}</span>'
-        f'<span class="val">{val}</span></li>'
-    )
+    if off_scale is not None:
+        track, val = off_scale
+        items.append(
+            f'<li class="off"><span>Python</span><span class="track">{track}</span>'
+            f'<span class="val">{val}</span></li>'
+        )
     unit = (
         "build time, seconds: compile one file and link it"
         if program == "hello"
@@ -1176,7 +1193,7 @@ def results_note(markdown: str) -> str:
     raise BuildError(f'{BENCHMARKS} has no paragraph between "## Results" and the first "###"')
 
 
-SITE_URL = "https://sisu-lang.github.io/sisu/"
+SITE_URL = "https://sisu-lang.org/"
 
 
 def first_diagnostic(path: str) -> dict[str, Any]:
@@ -1263,7 +1280,7 @@ def split_source(text: str) -> tuple[str, str, str]:
 def page_title(title: str, page: str) -> str:
     """Return the browser title of a page."""
     if page == "index.html":
-        return "Sisu — Simple to write. Easy to verify."
+        return "Sisu — Simple to write. Fast to run. Easy to verify."
     if title.startswith("Sisu —"):
         return title
     return f"{title} — Sisu"
@@ -1307,7 +1324,7 @@ def assemble(  # noqa: PLR0913  one call site per page, and the keywords name ea
 ) -> str:
     """Return the head, the body and the foot, with `page`'s nav link marked current."""
     # 404.html is served at any depth, so its links start at the site root.
-    root = "/sisu/" if page == "404.html" else "../" * depth
+    root = "/" if page == "404.html" else "../" * depth
     link = f'<a href="{{{{root}}}}{page}">'
     head, foot = (
         read(part).replace(link, link[:-1] + ' aria-current="page">')
@@ -1332,7 +1349,7 @@ COMMENT_LINE = re.compile(r" *<!--.*-->")
 MARKER = ".built-by-build-py"
 
 
-H2_ANCHOR = re.compile(r'<h2\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</h2>', re.DOTALL)
+SECTION = re.compile(r'<(h[23])\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</\1>', re.DOTALL)
 
 
 def _plain_text(fragment: str) -> str:
@@ -1349,14 +1366,14 @@ def _src_search_entries(src_pages: list[tuple[str, str, str, str]]) -> list[dict
         entries.append({"t": title_text, "u": filename, "k": "Page", "d": description})
         if filename == "diagnostics.html":
             continue
-        for slug, raw_heading in H2_ANCHOR.findall(rendered):
+        for _, slug, raw_heading in SECTION.findall(rendered):
             if heading := _plain_text(raw_heading):
-                entries.append({"t": heading, "u": f"{filename}#{slug}", "k": title_text, "d": ""})
+                entries.append({"t": heading, "u": f"{filename}#{slug}", "k": title_text})
     return entries
 
 
 def _ref_search_entries(ref_pages: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """Build search entries for language reference pages and their H2 sections."""
+    """Build search entries for language reference pages and their sections."""
     entries: list[dict[str, str]] = []
     for page in ref_pages:
         url = (
@@ -1364,11 +1381,9 @@ def _ref_search_entries(ref_pages: list[dict[str, Any]]) -> list[dict[str, str]]
         )
         ref_title = plain(MD.parseInline(page["title"])[0])
         entries.append({"t": ref_title, "u": url, "k": "Reference", "d": page["description"]})
-        for level, slug, inline_html, _ in page["headings"]:
-            if level == 2 and (heading := _plain_text(inline_html)):  # noqa: PLR2004  top-level sections keep the index compact
-                entries.append(
-                    {"t": heading, "u": f"{url}#{slug}", "k": f"Ref · {ref_title}", "d": ""}
-                )
+        for _, slug, inline_html, _ in page["headings"]:
+            if heading := _plain_text(inline_html):
+                entries.append({"t": heading, "u": f"{url}#{slug}", "k": f"Ref · {ref_title}"})
     return entries
 
 
@@ -1376,13 +1391,15 @@ def search_entries(
     src_pages: list[tuple[str, str, str, str]],
     ref_pages: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
-    """Build compact search entries for pages, headings, reference topics and diagnostics."""
+    """Build compact search entries for pages, headings, reference topics and diagnostics.
+
+    An entry has a title `t`, a URL `u` and a kind `k`. Only a page also has a description `d`.
+    """
     diag_entries = [
         {
             "t": f"{code}: {plain(MD.parseInline(title(code, explanation(code)))[0])}",
             "u": f"diagnostics/{code}.html",
             "k": "Diagnostic",
-            "d": "",
         }
         for code in explanation_codes()
     ]
@@ -1400,6 +1417,33 @@ def sitemap_xml(urls: list[str]) -> str:
     )
 
 
+# The files that configure the host, Cloudflare Workers Static Assets (see wrangler.jsonc).
+# A font never changes under its name. Every other file keeps its name when it changes, so the
+# browser asks for it again. `!` drops the value of the wider rule: two values would be joined.
+# With `html_handling: "none"`, the host serves only exact paths, so `/` needs a rewrite.
+HOST_FILES = {
+    "_headers": """/*
+  Cache-Control: public, max-age=0, must-revalidate
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+
+/assets/fonts/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+""",
+    "_redirects": (
+        "/ /index.html 200\n"
+        "/reference/ /reference/index.html 200\n"
+        "/reference /reference/index.html 301\n"
+    ),
+    ".assetsignore": f"{MARKER}\n",
+    "robots.txt": f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}sitemap.xml\n",
+}
+# The pipeline diagram of docs/architecture.md, which the Architecture page shows.
+DIAGRAMS = ("sisu-pipeline-light.svg", "sisu-pipeline-dark.svg")
+
+
 def _prepare_out_dir(out: Path) -> None:
     """Reset `out` after checking that it is safe to replace."""
     dest = out.resolve()
@@ -1414,6 +1458,10 @@ def _prepare_out_dir(out: Path) -> None:
             )
         shutil.rmtree(out)
     shutil.copytree(SITE / "assets", out / "assets")
+    for name in DIAGRAMS:
+        shutil.copyfile(ROOT / "docs/architecture" / name, out / "assets" / name)
+    for name, text in HOST_FILES.items():
+        (out / name).write_text(text, encoding="utf-8")
     (out / MARKER).write_text(
         "site/build.py built this directory and replaces it on the next build.\n", encoding="utf-8"
     )
@@ -1482,15 +1530,14 @@ def visible(text: str) -> str:
 
 
 class Tags(HTMLParser):
-    """A page's `href` and `src` values with their tags, its ids, and its inline CSS."""
+    """A page's `href` and `src` values with their tags, its ids, and whether it has inline CSS."""
 
     def __init__(self, text: str) -> None:
         super().__init__()
         self.links: list[tuple[str, str]] = []
         self.resources: list[tuple[str, str]] = []
         self.ids: set[str] = set()
-        self.styles: list[str] = []
-        self.in_style = False
+        self.inline_css = False
         self.feed(text)
         self.close()
 
@@ -1504,18 +1551,10 @@ class Tags(HTMLParser):
                     self.resources.append((tag, value))
             elif name == "id" and value is not None:
                 self.ids.add(value)
-            elif name == "style" and value:
-                self.styles.append(value)
-        self.in_style = tag == "style"
-
-    @override
-    def handle_endtag(self, tag: str) -> None:
-        self.in_style = False
-
-    @override
-    def handle_data(self, data: str) -> None:
-        if self.in_style:
-            self.styles.append(data)
+            elif name == "style":
+                self.inline_css = True
+        if tag == "style":
+            self.inline_css = True
 
 
 def link_problems(
@@ -1539,10 +1578,7 @@ def link_problems(
         file, hash_, anchor = target.partition("#")
         file = file.partition("?")[0]
         if file.startswith("/"):
-            if not file.startswith("/sisu/"):
-                yield f"{target} is outside /sisu/"
-                continue
-            dest = out / file.removeprefix("/sisu/")
+            dest = out / file.removeprefix("/")
         else:
             dest = page.parent / file if file else page
         dest = dest.resolve()
@@ -1560,8 +1596,8 @@ def page_problems(  # noqa: C901, PLR0913  one check after the other, as the pag
     for _tag, url in tags.resources:
         if FOREIGN.match(url):
             yield f"loads {url} from another host"
-    for style in tags.styles:
-        yield from css_problems(out, page.parent, style)
+    if tags.inline_css:
+        yield "holds a <style> or a style attribute; put the CSS in assets/site.css"
     levels = [int(level) for level in HEADING.findall(text)]
     if levels.count(1) != 1:
         yield f"has {levels.count(1)} <h1>, not one"

@@ -1,0 +1,33 @@
+interface Stage {
+    fn mass_ratio(self) -> f64?
+    fn isp(self) -> f64
+}
+
+struct Booster: Stage {
+    wet_kg: f64
+    dry_kg: f64
+    isp_s: f64
+
+    fn mass_ratio(self) -> f64? {
+        if 0.0 < self.dry_kg <= self.wet_kg { self.wet_kg / self.dry_kg } else { None }
+    }
+    fn isp(self) -> f64 { self.isp_s }
+}
+
+fn mission_dv<T: Stage>(stages: [T]) -> f64? {
+    let mut total = 0.0
+    for s in stages {
+        let ratio = s.mass_ratio() ?? return None
+        total += s.isp() * 9.80665 * ratio.ln()
+    }
+    total
+}
+
+fn main() {
+    let rocket = [
+        Booster(wet_kg: 549_000.0, dry_kg: 138_000.0, isp_s: 282.0),
+        Booster(wet_kg: 111_500.0, dry_kg: 19_000.0, isp_s: 348.0)
+    ]
+    let dv = mission_dv(rocket) ?? panic("invalid stage")
+    print("delta-v: {dv:.0} m/s")
+}

@@ -7,103 +7,170 @@ with no per-language tuning.
 
 ## Results
 
-All ran at commit 8d96d34 on 2026-11-05, on an Intel Core i9-14900K under
-Linux 7.0 (Ubuntu 24.04, glibc 2.39), with Sisu built at
-`-O2 --codegen-units 1` as `scripts/bench.sh` does now. Each figure is the
-median of 9 runs. The program runs are pinned to one CPU; the builds are not. Each table runs from fastest to slowest wall time, with Sisu
-in bold. The machine was quiet: its load average was below 2, on 32 CPUs, at
-the start and at the end of the run.
-
-### fib
-
-| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Rust | 0.16 | 0.16 | 1.9 | 329 | 0.116 |
-| C | 0.18 | 0.18 | 1.6 | 14 | 0.059 |
-| Go | 0.27 | 0.27 | 1.8 | 1483 | 0.071 |
-| Java | 0.27 | 0.26 | 39.7 | - | 0.187 |
-| **Sisu** | **0.27** | **0.27** | **5.7** | **555** | **0.050** |
-| Python | 4.70 | 4.70 | 10.9 | - | - |
-
-### sieve
-
-| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Rust | 0.17 | 0.17 | 49.4 | 329 | 0.138 |
-| **Sisu** | **0.18** | **0.18** | **53.8** | **555** | **0.054** |
-| C | 0.19 | 0.19 | 49.1 | 14 | 0.060 |
-| Go | 0.20 | 0.20 | 49.8 | 1483 | 0.045 |
-| Java | 0.24 | 0.23 | 88.6 | - | 0.206 |
-| Python | 2.28 | 2.27 | 392.4 | - | - |
-
-### binary_trees
-
-| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Java | 0.36 | 0.35 | 334.0 | - | 0.198 |
-| **Sisu** | **0.49** | **0.48** | **65.8** | **555** | **0.061** |
-| C | 0.62 | 0.61 | 33.6 | 14 | 0.060 |
-| Rust | 0.72 | 0.72 | 33.9 | 330 | 0.109 |
-| Go | 1.33 | 1.32 | 46.0 | 1487 | 0.076 |
-| Python | 18.34 | 18.33 | 107.5 | - | - |
+All ran at commit 6d7902c91 on 2026-12-29, on an Intel Core i9-14900K under
+Linux 7.0.0-44-generic, with Sisu built at `-O2 --codegen-units 1`. Each table
+reports the min and median of 5 ABBA-interleaved timed runs (1 warmup
+discarded) pinned to P-core CPU 2; `*` marks a spread over 3%. Each table runs
+from fastest to slowest min wall time, with Sisu in bold.
 
 ### hello
 
-| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| C | 0.00 | 0.00 | 1.4 | 14 | 0.053 |
-| Go | 0.00 | 0.00 | 1.8 | 1483 | 0.082 |
-| Python | 0.00 | 0.00 | 10.7 | - | - |
-| Rust | 0.00 | 0.00 | 1.9 | 328 | 0.099 |
-| **Sisu** | **0.00** | **0.00** | **6.0** | **555** | **0.051** |
-| Java | 0.01 | 0.00 | 39.2 | - | 0.191 |
+Stdout SHA-256: `c98c24b677eff44860afea6f493bbaec5bb1c4cbb209c6fc2bbb47f66ff2ad31`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| C | 0.001 | 0.001 | 0.00 | 1.4 | 14 | 0.036 * |
+| Go | 0.001 | 0.002 * | 0.00 | 1.9 | 1483 | 0.027 * |
+| Rust | 0.001 | 0.001 | 0.00 | 1.9 | 329 | 0.048 * |
+| **Sisu** | **0.001** | **0.002** * | **0.00** | **5.8** | **454** | **0.025** * |
+| Python | 0.007 | 0.007 * | 0.00 | 11.0 | - | - |
+| Java | 0.015 | 0.015 * | 0.00 | 38.9 | - | 0.435 * |
+
+### fib
+
+Stdout SHA-256: `a9c936c441fe6280cabd79ab1abac782a93ac7ad3495f87b8040d653a046ff36`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 0.170 | 0.173 * | 0.17 | 1.9 | 329 | 0.050 * |
+| C | 0.174 | 0.179 * | 0.17 | 1.6 | 14 | 0.039 * |
+| Java | 0.274 | 0.277 * | 0.26 | 39.4 | - | 0.455 * |
+| Go | 0.302 | 0.308 * | 0.30 | 1.9 | 1483 | 0.028 * |
+| **Sisu** | **0.309** | **0.313** * | **0.31** | **5.8** | **462** | **0.025** * |
+| Python | 4.723 | 4.892 * | 4.88 | 11.0 | - | - |
+
+### sieve
+
+Stdout SHA-256: `6e5a0e1022ab5153d5b283023cb3fcdd76e46d0f3a91b2930393f69279d3d2d2`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Sisu** | **0.225** | **0.285** * | **0.27** | **53.8** | **466** | **0.028** * |
+| C | 0.266 | 0.297 * | 0.29 | 49.1 | 14 | 0.041 |
+| Go | 0.267 | 0.312 * | 0.30 | 49.9 | 1483 | 0.024 * |
+| Rust | 0.268 | 0.272 * | 0.26 | 49.4 | 329 | 0.061 |
+| Java | 0.325 | 0.398 * | 0.38 | 90.0 | - | 0.444 * |
+| Python | 2.354 | 2.607 * | 2.60 | 392.5 | - | - |
+
+### binary_trees
+
+Stdout SHA-256: `d51a1b9ec0ed89b599a7fbbb9941f661666df309b829b92ab3cd74875b38f6f2`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Java | 0.376 | 0.380 * | 0.36 | 401.3 | - | 0.993 * |
+| **Sisu** | **0.520** | **0.529** * | **0.52** | **37.8** | **466** | **0.036** |
+| C | 0.668 | 0.673 * | 0.66 | 33.6 | 14 | 0.044 * |
+| Rust | 0.760 | 0.772 * | 0.76 | 33.9 | 331 | 0.063 * |
+| Go | 1.362 | 1.400 * | 1.39 | 48.2 | 1487 | 0.024 * |
+| Python | 17.853 | 18.306 * | 18.27 | 107.6 | - | - |
 
 ### quicksort
 
-| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| C | 0.53 | 0.53 | 77.6 | 14 | 0.061 |
-| Go | 0.55 | 0.54 | 78.3 | 1487 | 0.075 |
-| Rust | 0.55 | 0.54 | 77.8 | 330 | 0.143 |
-| **Sisu** | **0.58** | **0.57** | **83.7** | **555** | **0.060** |
-| Java | 0.64 | 0.64 | 117.5 | - | 0.194 |
-| Python | 12.61 | 12.60 | 393.7 | - | - |
+Stdout SHA-256: `e269fcfb243e7658ee2c515b3296b5fe5c5059bc778fca6288af222b644cec2d`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| C | 0.536 | 0.546 | 0.53 | 77.7 | 14 | 0.045 * |
+| **Sisu** | **0.546** | **0.548** | **0.53** | **83.8** | **466** | **0.032** * |
+| Go | 0.557 | 0.558 * | 0.55 | 78.4 | 1487 | 0.025 * |
+| Rust | 0.567 | 0.570 * | 0.56 | 77.9 | 330 | 0.068 |
+| Java | 0.655 | 0.675 * | 0.66 | 119.8 | - | 0.437 * |
+| Python | 12.562 | 12.880 * | 12.86 | 393.7 | - | - |
 
 ### nbody
 
-| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Rust | 0.11 | 0.11 | 1.9 | 358 | 0.118 |
-| C | 0.13 | 0.13 | 1.7 | 14 | 0.062 |
-| **Sisu** | **0.13** | **0.13** | **6.0** | **559** | **0.058** |
-| Java | 0.20 | 0.20 | 43.9 | - | 0.225 |
-| Go | 0.23 | 0.23 | 1.8 | 1495 | 0.075 |
-| Python | 11.18 | 11.17 | 11.2 | - | - |
+Stdout SHA-256: `a209785651d3f855b56ffcac6bce1eda49dff67124f34418aedd4ddb91c384c8`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 0.117 | 0.119 * | 0.11 | 1.9 | 358 | 0.075 |
+| **Sisu** | **0.140** | **0.141** * | **0.13** | **5.8** | **486** | **0.040** |
+| C | 0.141 | 0.145 * | 0.14 | 1.7 | 14 | 0.053 |
+| Go | 0.235 | 0.240 * | 0.23 | 1.9 | 1495 | 0.022 * |
+| Java | 0.237 | 0.242 * | 0.23 | 45.7 | - | 0.478 |
+| Python | 11.293 | 14.418 * | 14.31 | 11.5 | - | - |
 
 ### mandelbrot
 
-| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| C | 0.58 | 0.58 | 1.6 | 14 | 0.057 |
-| Rust | 0.58 | 0.58 | 1.9 | 329 | 0.117 |
-| Go | 0.59 | 0.59 | 1.8 | 1483 | 0.067 |
-| **Sisu** | **0.59** | **0.59** | **6.0** | **555** | **0.053** |
-| Java | 0.61 | 0.60 | 40.5 | - | 0.188 |
-| Python | 17.12 | 17.10 | 10.9 | - | - |
+Stdout SHA-256: `7ac98d4c3f11711b43c1c9da27f1e688f77cc241bc7621fa74bac45bb5bb7d26`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 0.585 | 0.585 | 0.58 | 1.9 | 329 | 0.049 * |
+| C | 0.586 | 0.586 | 0.58 | 1.6 | 14 | 0.035 |
+| Go | 0.590 | 0.590 | 0.58 | 1.9 | 1483 | 0.023 * |
+| Java | 0.603 | 0.608 * | 0.59 | 40.3 | - | 0.419 * |
+| **Sisu** | **0.603** | **0.603** | **0.60** | **5.8** | **462** | **0.025** * |
+| Python | 17.138 | 17.159 * | 17.14 | 11.0 | - | - |
 
 ### fannkuch_redux
 
-| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| C | 0.11 | 0.11 | 1.6 | 14 | 0.062 |
-| **Sisu** | **0.11** | **0.11** | **6.0** | **559** | **0.058** |
-| Go | 0.12 | 0.12 | 1.8 | 1495 | 0.039 |
-| Rust | 0.12 | 0.12 | 1.9 | 331 | 0.147 |
-| Java | 0.17 | 0.16 | 42.8 | - | 0.209 |
-| Python | 2.74 | 2.74 | 11.2 | - | - |
+Stdout SHA-256: `26f4debed9b9f8db7609e17f35756a3f72c1d85d40977a4377a1ef34ffc4d4c8`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Sisu** | **0.113** | **0.113** | **0.11** | **5.8** | **466** | **0.037** |
+| C | 0.120 | 0.120 | 0.11 | 1.6 | 14 | 0.045 |
+| Go | 0.120 | 0.120 * | 0.11 | 1.9 | 1495 | 0.022 * |
+| Rust | 0.122 | 0.122 | 0.12 | 1.9 | 331 | 0.076 |
+| Java | 0.165 | 0.172 * | 0.16 | 42.3 | - | 0.446 |
+| Python | 2.737 | 2.744 | 2.73 | 11.2 | - | - |
+
+### log_aggregate
+
+Stdout SHA-256: `812fac36f8c284f7086af4e2e13a34219fd36b50d12e84d7934bbe530b6b09ba`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| C | 0.046 | 0.046 * | 0.03 | 1.6 | 14 | 0.052 |
+| Go | 0.088 | 0.089 * | 0.08 | 6.6 | 1520 | 0.020 * |
+| Rust | 0.111 | 0.112 * | 0.10 | 1.9 | 339 | 0.102 |
+| **Sisu** | **0.115** | **0.116** | **0.10** | **5.8** | **470** | **0.051** |
+| Python | 0.363 | 0.366 | 0.35 | 12.4 | - | - |
+| Java | 0.387 | 0.397 * | 0.38 | 134.2 | - | 0.528 |
+
+### sha256
+
+Stdout SHA-256: `8b3bec53973cd8c700bf64c5894c524ddb3dc26ddd1339cce8fab9aa9ef4e20c`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 0.027 | 0.027 * | 0.02 | 1.9 | 331 | 0.060 * |
+| **Sisu** | **0.029** | **0.030** * | **0.02** | **5.7** | **462** | **0.046** |
+| C | 0.030 | 0.031 * | 0.02 | 1.6 | 14 | 0.045 * |
+| Go | 0.033 | 0.033 * | 0.03 | 1.9 | 1495 | 0.023 * |
+| Java | 0.087 | 0.089 * | 0.07 | 42.5 | - | 0.511 * |
+| Python | 10.921 | 11.134 * | 11.12 | 11.5 | - | - |
+
+### raytrace
+
+Stdout SHA-256: `88230a50b3bf0a4bcbc7e5e51d20559a315ffddd597103a198748142745313e3`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 0.066 | 0.067 * | 0.06 | 1.9 | 335 | 0.070 |
+| C | 0.071 | 0.071 | 0.06 | 1.7 | 14 | 0.051 |
+| **Sisu** | **0.075** | **0.075** | **0.07** | **5.8** | **466** | **0.041** |
+| Go | 0.079 | 0.079 * | 0.07 | 1.9 | 1503 | 0.022 * |
+| Java | 0.179 | 0.182 * | 0.17 | 110.0 | - | 0.535 |
+| Python | 10.227 | 10.625 * | 10.61 | 14.5 | - | - |
+
+### json_scan
+
+Stdout SHA-256: `e7bbded32ff4db6ff78f1192992eb6b4f6583f523be7c1b6e0bec4672310b5ce`
+
+| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| C | 0.064 | 0.064 | 0.06 | 1.6 | 14 | 0.043 |
+| Rust | 0.077 | 0.078 * | 0.07 | 1.9 | 331 | 0.058 |
+| **Sisu** | **0.131** | **0.136** * | **0.13** | **5.8** | **466** | **0.039** * |
+| Go | 0.187 | 0.192 * | 0.18 | 1.9 | 1495 | 0.024 * |
+| Java | 0.187 | 0.203 * | 0.18 | 68.5 | - | 0.485 * |
+| Python | 6.434 | 6.476 | 6.46 | 11.2 | - | - |
 
 Toolchains: `sisu build -O2 --codegen-units 1` (LLVM 23), Ubuntu clang 18.1.3 with `-O2`, rustc
-1.99.0 with `-C opt-level=3`, Go 1.27.2, OpenJDK 25.0.4.1 (Temurin), Python
+1.101.0 with `-C opt-level=3`, Go 1.27.5, OpenJDK 27.0.1.1 (Temurin), Python
 3.14.5.
 
 ## The programs
@@ -119,12 +186,13 @@ Toolchains: `sisu build -O2 --codegen-units 1` (LLVM 23), Ubuntu clang 18.1.3 wi
 | [mandelbrot](../bench/mandelbrot) | Counts the points of a 4000 by 4000 grid that stay in the Mandelbrot set for 50 iterations, the test of the Benchmarks Game's [mandelbrot](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/mandelbrot.html) without its bitmap output | `f64` arithmetic in a tight loop |
 | [fannkuch_redux](../bench/fannkuch_redux) | The [fannkuch-redux](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/fannkuchredux.html) program of the Benchmarks Game, n = 10 | Reads and writes of small arrays, with short loops |
 | [log_aggregate](../bench/log_aggregate) | Aggregates a generated 50 MiB UTF-8 log stream from stdin by level, service, 5xx status and payload byte length | Streaming line I/O, space splitting, string matching and UTF-8 byte lengths |
+| [sha256](../bench/sha256) | Compresses 200 000 deterministic 64-byte blocks with pure scalar SHA-256 (FIPS 180-4) | `u32` bitwise ops, rotations and wrapping arithmetic |
+| [raytrace](../bench/raytrace) | Traces a 1280 by 960 scene of six spheres with shadows and reflections | Inline value structs (`Vec3`, `Sphere`) and `f64` math |
+| [json_scan](../bench/json_scan) | Scans a JSON document 1 200 000 times into tokens and counts each token kind | Byte scanning, `enum` values and `match` dispatch |
 
 ## What the numbers mean
 
-The `8d96d34` tables above come from an earlier `scripts/bench.sh` with one
-`Wall (s)` column, 9 runs, unpinned builds, and no warmup. The bullets below
-describe the current `scripts/bench.sh`.
+The bullets below describe the `scripts/bench.sh` run above.
 
 - **Min** and **Median** are wall time to the millisecond (`$EPOCHREALTIME`),
   after 1 warmup run. Timed runs execute in ABBA order across languages to
@@ -155,7 +223,7 @@ describe the current `scripts/bench.sh`.
 
 Java is the fastest on binary_trees, because its collector allocates by
 bumping a pointer and frees short-lived objects in bulk. It pays for that with
-five times the memory Sisu holds.
+more than ten times the memory Sisu holds (401.3 MiB against 37.8 MiB).
 
 ## Where binary_trees spends its time
 
@@ -795,7 +863,6 @@ output. If the benchmark reads stdin, add `gen_input.py` with
 an `--out <path>` flag. The script runs it once before warmup and redirects
 that file to stdin. Add the benchmark name to the default list in
 `scripts/bench.sh` when you also update the `## Results` tables in this file.
-`log_aggregate` stays out of the default list until the next full rerun.
 
 CodSpeed tracks Sisu against itself on every pull request that touches the
 code; see [Coverage and performance](development.md#coverage-and-performance).

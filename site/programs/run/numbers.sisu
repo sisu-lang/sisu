@@ -1,0 +1,19 @@
+fn main() {
+    let port: u16 = 8080
+    let half: f32 = 0.5
+    print(half + 0.25)
+
+    // A conversion is always written. One that can fail gives an optional.
+    let n = i64(port) * 1000
+    print(n)
+    print(u16(n) ?? 0)
+
+    // Bits: a mask, a shift and an or, on any integer type.
+    let flags: u8 = 0b1010_0000
+    print(flags >> 4)
+    print((flags | 0x0f) & 0xf0 == flags)
+
+    // Overflow panics, unless the call says to wrap.
+    let top: u8 = 250
+    print(top.wrapping_add(10))
+}
