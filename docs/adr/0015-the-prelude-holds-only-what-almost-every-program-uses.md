@@ -74,7 +74,8 @@ same reason.
   `io` in milestone 11.
 
 Note (2026-11-14, ADR 0051; updated 2026-12-28, 2026-12-29): `Error`, `Convert`
-and `AnyError` live in `lang.sisu`, not in the prelude. `ContextError` lives in
-`prelude.sisu` beside `Result.context`. `io` and `env` now arrive in Horizon 2
-([ADR 0027](0027-what-sisu-is-for.md)). `read_file`, `write_file` and `IoError`
-stay a temporary prelude exception until Horizon 2 moves them into `io`.
+and `AnyError` will live in `lang.sisu`, not in the prelude. `ContextError`
+will live in `prelude.sisu` beside `Result.context`. `io` and `env` now arrive
+in Horizon 2 ([ADR 0027](0027-what-sisu-is-for.md)). `read_file`, `write_file`
+and `IoError` stay a temporary prelude exception until Horizon 2 moves them
+into `io`.

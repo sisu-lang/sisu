@@ -1288,8 +1288,8 @@ fn main() -> unit | Panic {
         }
         let mut sum = 0
         for w in workers { sum += w.join()? }
-        sum
-    })
+        Ok(sum)
+    })?
     print("words: {total}")
 }
 ```
@@ -1322,6 +1322,8 @@ The spec must settle these before work starts:
 - **`join` failure type.** `join() -> T | Panic` returns the task result or a
   panic value. The spec settles the `Panic` type and whether a convenience
   re-panicking helper exists.
+- **A task that nobody joins.** Decide how `scope` reports a panic when its
+  task handle was dropped, and how a channel closes when a producer panics.
 - **What crossing means** for a closure that captures closures, for an
   iterator, and for a value in a top-level `const`.
 - **Stage 2 M:N hazards.** Blocking C calls, thread-local state, stack limits,
