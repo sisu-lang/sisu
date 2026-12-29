@@ -3637,8 +3637,27 @@ impl Checker<'_> {
                 };
                 match self.join_form(form, heading, &mut member, join_expected, None) {
                     Ok(settled) => {
-                        let _ = self.unify(target, settled);
-                        if needs_target {
+                        let mut close_target = needs_target;
+                        if !self.unify(target, settled) {
+                            let origin = call.declarer.origin(i);
+                            let slot = call.slots[i].take().expect(
+                                "a late-join argument of a non-failed call should be checked",
+                            );
+                            let (closed, _) = self.close(
+                                &args[i].value,
+                                slot,
+                                Expectation::Required(target, origin),
+                            );
+                            let err = closed.as_ref().err().map(Poisoned::reported);
+                            call.slots[i] = Some(closed);
+                            if let Some(reported) = err {
+                                failed = Some(reported);
+                                break;
+                            }
+                            late_wrapped[i] = true;
+                            close_target = true;
+                        }
+                        if close_target {
                             for t in index.decided_at(i) {
                                 closed_by_target[t] = true;
                             }
