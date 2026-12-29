@@ -54,12 +54,8 @@ pub(super) struct DeferredNanSide {
 #[derive(Clone, Copy)]
 enum EqualAlign {
     Same,
-    SetLeft,
-    SetRight,
     LiftLeft,
     LiftRight,
-    AnyLeft,
-    AnyRight,
 }
 
 impl Checker<'_> {
@@ -2092,13 +2088,8 @@ impl Checker<'_> {
                             return None;
                         }
                         let checked = checked.as_ref().ok()?;
-                        let (kind, ty) = if let tir::ExprKind::Wrap(inner) = &checked.kind {
-                            (&inner.kind, inner.ty)
-                        } else {
-                            (&checked.kind, checked.ty)
-                        };
-                        matches!(kind, tir::ExprKind::Float(x) if x.is_nan())
-                            .then_some(ty.float_type())
+                        matches!(checked.kind, tir::ExprKind::Float(x) if x.is_nan())
+                            .then_some(checked.ty.float_type())
                             .flatten()
                     };
                     let nan_side = if let Some(nan_ty) = nan_float((lhs, &values[0])) {
@@ -3091,7 +3082,7 @@ impl Checker<'_> {
                     *ty = Type::UNIT;
                 }
             }
-            if tys.iter().any(|&ty| ty != Type::NEVER && !takes_unit(ty)) {
+            if tys.iter().any(|&ty| !takes_unit(ty)) {
                 poison_all(self, &tys);
                 for (&span, &ty) in operand_spans.iter().zip(&tys) {
                     if ty == Type::UNIT {
@@ -3101,7 +3092,7 @@ impl Checker<'_> {
                 return;
             }
             for (&span, &ty) in operand_spans.iter().zip(&tys) {
-                if ty != Type::UNIT && ty != Type::NEVER {
+                if ty != Type::UNIT {
                     poison_all(self, &tys);
                     let d = self.mismatch(span, None, Type::UNIT, ty, Origin::None);
                     self.diagnostics.error(d);
@@ -3113,7 +3104,7 @@ impl Checker<'_> {
         if tys.contains(&Type::CHAR)
             && let Some(i) = tys
                 .iter()
-                .position(|&ty| ty != Type::NEVER && self.table.default_open(ty).is_number())
+                .position(|&ty| self.table.default_open(ty).is_number())
         {
             let got = self.table.default_open(tys[i]);
             poison_all(self, &tys);
@@ -3122,10 +3113,7 @@ impl Checker<'_> {
             return;
         }
         for (&span, &ty) in operand_spans.iter().zip(&tys) {
-            if ty != Type::NEVER
-                && ty != payload(ty)
-                && Operator::Compare.takes().contains(&payload(ty))
-            {
+            if ty != payload(ty) && Operator::Compare.takes().contains(&payload(ty)) {
                 poison_all(self, &tys);
                 let d = self.mismatch(span, None, payload(ty), ty, Origin::None);
                 self.diagnostics.error(d);
@@ -3134,9 +3122,6 @@ impl Checker<'_> {
         }
         let mut unified: Option<(Span, Type)> = None;
         for (&span, &ty) in operand_spans.iter().zip(&tys) {
-            if ty == Type::NEVER {
-                continue;
-            }
             let Some((prev_span, prev)) = unified else {
                 unified = Some((span, ty));
                 continue;
@@ -3160,9 +3145,6 @@ impl Checker<'_> {
             } else {
                 let mut groups: Vec<(String, Vec<Span>)> = Vec::new();
                 for (&op_span, &op_ty) in operand_spans.iter().zip(&tys) {
-                    if op_ty == Type::NEVER {
-                        continue;
-                    }
                     let name = self.open_name(self.table.default_open(op_ty));
                     if let Some((_, spans)) = groups.iter_mut().find(|(n, _)| *n == name) {
                         spans.push(op_span);
@@ -3184,7 +3166,10 @@ impl Checker<'_> {
             }
             return;
         }
-        let ty = unified.map_or(Type::NEVER, |(_, ty)| self.table.resolve(ty));
+        let Some((_, ty)) = unified else {
+            return;
+        };
+        let ty = self.table.resolve(ty);
         if self.table.default_open(ty).holds_infer() {
             let at = operand_spans
                 .iter()
@@ -3194,7 +3179,7 @@ impl Checker<'_> {
             let _ = self.report_open_use(at, ty);
             return;
         }
-        if ty != Type::STRING && ty != Type::NEVER && !self.compares_through_ord(ty, expr_span) {
+        if ty != Type::STRING && !self.compares_through_ord(ty, expr_span) {
             let ty_open = self.normalize_concrete(self.table.default_open(ty));
             let op_text = op_texts.first().copied().unwrap_or("<");
             let d = self.missing_operator(operand_spans[0], ty_open, op_text, self.lang.ord);
@@ -3286,12 +3271,7 @@ impl Checker<'_> {
         let default_r = self.table.default_open(rhs);
         if let Some(unit_span) = [(lhs_span, lhs, default_r), (rhs_span, rhs, default_l)]
             .into_iter()
-            .find(|&(_, ty, beside)| {
-                ty == Type::UNIT
-                    && beside != Type::NEVER
-                    && !takes_unit(beside)
-                    && !open_any(beside)
-            })
+            .find(|&(_, ty, beside)| ty == Type::UNIT && !takes_unit(beside) && !open_any(beside))
             .map(|(span, _, _)| span)
         {
             poison_pair(self);
@@ -3313,10 +3293,7 @@ impl Checker<'_> {
         }
         if let Some(i) = none {
             let other = if i == 0 { rhs } else { lhs };
-            if other != Type::NEVER
-                && !other.holds_infer()
-                && !matches!(other.kind(), TypeKind::Optional(_))
-            {
+            if !other.holds_infer() && !matches!(other.kind(), TypeKind::Optional(_)) {
                 poison_pair(self);
                 self.diagnostics.error(DiagnosticKind::NeverNone {
                     value: non_none_path,
@@ -3338,11 +3315,7 @@ impl Checker<'_> {
             self.diagnostics.error(d);
             return;
         }
-        let ty = if lhs == Type::NEVER {
-            rhs
-        } else if rhs == Type::NEVER {
-            lhs
-        } else if self.unify_use(lhs, rhs, head).is_ok() {
+        let ty = if self.unify_use(lhs, rhs, head).is_ok() {
             self.table.resolve(lhs)
         } else if let TypeKind::Optional(inner) = lhs.kind()
             && self.unify_use(inner, rhs, head).is_ok()
@@ -3627,24 +3600,16 @@ impl Checker<'_> {
     }
 
     /// Computes how two settled equality operand types align, or `None` if incompatible or open.
-    fn plan_deferred_equal_align(&mut self, lt: Type, rt: Type) -> Option<(Type, EqualAlign)> {
+    fn plan_deferred_equal_align(lt: Type, rt: Type) -> Option<(Type, EqualAlign)> {
         if lt.holds_infer() || rt.holds_infer() || lt.has_assoc() || rt.has_assoc() {
             return None;
         }
         if lt == rt {
             Some((lt, EqualAlign::Same))
-        } else if lt == Type::NEVER {
-            Some((rt, EqualAlign::SetLeft))
-        } else if rt == Type::NEVER {
-            Some((lt, EqualAlign::SetRight))
         } else if fits(lt, rt) {
             Some((lt, EqualAlign::LiftRight))
         } else if fits(rt, lt) {
             Some((rt, EqualAlign::LiftLeft))
-        } else if self.converts_to_any(rt, lt) {
-            Some((lt, EqualAlign::AnyRight))
-        } else if self.converts_to_any(lt, rt) {
-            Some((rt, EqualAlign::AnyLeft))
         } else {
             None
         }
@@ -3655,23 +3620,13 @@ impl Checker<'_> {
         &mut self,
         align: EqualAlign,
         settled_ty: Type,
-        mut l: tir::Expr,
-        mut r: tir::Expr,
+        l: tir::Expr,
+        r: tir::Expr,
     ) -> Option<(tir::Expr, tir::Expr)> {
         match align {
             EqualAlign::Same => Some((l, r)),
-            EqualAlign::SetLeft => {
-                l.ty = settled_ty;
-                Some((l, r))
-            }
-            EqualAlign::SetRight => {
-                r.ty = settled_ty;
-                Some((l, r))
-            }
             EqualAlign::LiftLeft => self.lift(l, settled_ty).ok().map(|l| (l, r)),
             EqualAlign::LiftRight => self.lift(r, settled_ty).ok().map(|r| (l, r)),
-            EqualAlign::AnyLeft => self.make_any(l, settled_ty).ok().map(|l| (l, r)),
-            EqualAlign::AnyRight => self.make_any(r, settled_ty).ok().map(|r| (l, r)),
         }
     }
 
@@ -3733,25 +3688,17 @@ impl Checker<'_> {
             if rewrites.compares.contains(&expr.span)
                 && let tir::ExprKind::Compare { operands, .. } = &expr.kind
             {
-                let all_settled = operands
-                    .iter()
-                    .all(|op| !op.ty.holds_infer() && !op.ty.has_assoc());
-                if !all_settled {
+                let Some(first) = operands.first() else {
                     return;
-                }
-                let settled_ty = operands
-                    .iter()
-                    .map(|op| op.ty)
-                    .find(|&ty| ty != Type::NEVER)
-                    .unwrap_or(Type::NEVER);
-                if !operands
-                    .iter()
-                    .all(|op| op.ty == settled_ty || op.ty == Type::NEVER)
+                };
+                let settled_ty = first.ty;
+                if settled_ty.holds_infer()
+                    || settled_ty.has_assoc()
+                    || !operands.iter().all(|op| op.ty == settled_ty)
                 {
                     return;
                 }
                 if settled_ty != Type::STRING
-                    && settled_ty != Type::NEVER
                     && !matches!(self.operation(settled_ty, self.lang.ord), Operation::Run(_))
                 {
                     return;
@@ -3778,7 +3725,7 @@ impl Checker<'_> {
                 && let tir::ExprKind::Equal { lhs, rhs, .. } = &expr.kind
             {
                 let (lt, rt) = (lhs.ty, rhs.ty);
-                let Some((settled_ty, align)) = self.plan_deferred_equal_align(lt, rt) else {
+                let Some((settled_ty, align)) = Self::plan_deferred_equal_align(lt, rt) else {
                     return;
                 };
                 let dispatch = match self.operation(settled_ty, self.lang.eq) {
@@ -3821,11 +3768,11 @@ impl Checker<'_> {
                     if lt.holds_infer() || rt.holds_infer() || lt.has_assoc() || rt.has_assoc() {
                         return;
                     }
-                    let settled_ty = if lt == Type::NEVER { rt } else { lt };
-                    if lt != rt && lt != Type::NEVER && rt != Type::NEVER {
+                    if lt != rt {
                         return;
                     }
-                    let dispatch = if settled_ty == Type::STRING || settled_ty == Type::NEVER {
+                    let settled_ty = lt;
+                    let dispatch = if settled_ty == Type::STRING {
                         Dispatch::Generated
                     } else if let Operation::Run(dispatch) =
                         self.operation(settled_ty, self.lang.ord)
@@ -3851,19 +3798,7 @@ impl Checker<'_> {
                         }
                         return;
                     }
-                    if let tir::AssertKind::Compare {
-                        dispatch: slot,
-                        lhs,
-                        rhs,
-                        ..
-                    } = kind
-                    {
-                        if lhs.ty == Type::NEVER {
-                            lhs.ty = settled_ty;
-                        }
-                        if rhs.ty == Type::NEVER {
-                            rhs.ty = settled_ty;
-                        }
+                    if let tir::AssertKind::Compare { dispatch: slot, .. } = kind {
                         self.dbg_shown.push((
                             self.body.state.owner,
                             settled_ty,
@@ -3883,7 +3818,7 @@ impl Checker<'_> {
                     }
                 } else if let Some(&info) = rewrites.assert_equals.get(&key) {
                     let (lt, rt) = (lhs.ty, rhs.ty);
-                    let Some((settled_ty, align)) = self.plan_deferred_equal_align(lt, rt) else {
+                    let Some((settled_ty, align)) = Self::plan_deferred_equal_align(lt, rt) else {
                         return;
                     };
                     let dispatch = match self.operation(settled_ty, self.lang.eq) {
