@@ -10,6 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import check_diag_explanations
+import check_unit_tests
 import comment_width
 import coverage_off
 import registry_debug_format
@@ -377,6 +379,182 @@ class TestWording(unittest.TestCase):
                     f"{path}:1: has 0 DiagnosticKind:: site(s), baseline says 1: lower or remove its row in scripts/check-test-wording.sh",
                     out_shrink,
                 )
+
+    def test_debug_format_contains_should_fail_in_unit_tests(self) -> None:
+        for expr in (
+            'format!("{d:?}").contains("x")',
+            'format!("{:?}", d).starts_with("x")',
+            'format!("{:#?}", d).ends_with("x")',
+        ):
+            with self.subTest(expr=expr):
+                code, out = run_hook(
+                    "check-test-wording.sh", HEADERS[0] + f"    let _ = {expr};\n}}\n"
+                )
+                self.assertEqual(code, 1)
+                self.assertIn("f.rs:3: a unit test matches Debug text with a string method", out)
+        prod = STEPS + 'let _ = format!("{d:?}").contains("x");\n'
+        self.assertEqual(run_hook("check-test-wording.sh", prod), (0, ""))
+        pattern_path = "crates/sisuc/src/mir/tests/pattern.rs"
+        pattern_text = 'fn t() { let _ = format!("{stmt:?}").contains("x"); }\n'
+        for relative in (False, True):
+            with self.subTest(relative=relative):
+                self.assertEqual(
+                    run_hook(
+                        "check-test-wording.sh", pattern_text, pattern_path, relative=relative
+                    ),
+                    (0, ""),
+                )
+
+
+class UnitTestGuards(unittest.TestCase):
+    def test_instant_now_should_fail_in_unit_tests_and_pass_in_production_and_exempt_files(
+        self,
+    ) -> None:
+        lib_like = (
+            "#[cfg(test)]\n"
+            "fn helper() {}\n"
+            "fn prod() {\n"
+            "    let _ = std::time::Instant::now();\n"
+            "}\n" + HEADERS[0] + "    let _ = Instant::now();\n" + "}\n"
+        )
+        code, out = run(check_unit_tests.main, lib_like, "lib.rs")
+        self.assertEqual(code, 1)
+        self.assertIn("lib.rs:8: unit test calls Instant::now", out)
+        self.assertNotIn("lib.rs:4:", out)
+
+        prod_only = (
+            "#[cfg(test)]\nfn helper() {}\nfn prod() {\n    let _ = std::time::Instant::now();\n}\n"
+        )
+        self.assertEqual(run(check_unit_tests.main, prod_only, "lib.rs"), (0, ""))
+
+        commented = (
+            HEADERS[0]
+            + '    // Instant::now()\n    /* Instant::now() */\n    let _ = "Instant::now()";\n}\n'
+        )
+        self.assertEqual(run(check_unit_tests.main, commented, "f.rs"), (0, ""))
+
+        for exempt in (
+            "crates/sisuc/src/timings.rs",
+            "crates/sisuc/src/fuzz_program.rs",
+        ):
+            with self.subTest(exempt=exempt), tempfile.TemporaryDirectory() as d:
+                path = Path(d, exempt)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(HEADERS[0] + "    let _ = Instant::now();\n}\n", encoding="utf-8")
+                out_buf = io.StringIO()
+                with contextlib.redirect_stdout(out_buf):
+                    self.assertEqual(check_unit_tests.main([str(path)]), 0)
+                self.assertEqual(out_buf.getvalue(), "")
+
+        with self.subTest(case="tests_dir_file"), tempfile.TemporaryDirectory() as d:
+            path = Path(d, "tests/timing.rs")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fn t() {\n    let _ = Instant::now();\n}\n", encoding="utf-8")
+            out_buf = io.StringIO()
+            with contextlib.redirect_stdout(out_buf):
+                self.assertEqual(check_unit_tests.main([str(path)]), 1)
+            self.assertIn("tests/timing.rs:2: unit test calls Instant::now", out_buf.getvalue())
+
+        with self.subTest(case="standalone_test_module"):
+            standalone = "#[test]\nfn t() {\n    let _ = Instant::now();\n}\n"
+            code, out = run(check_unit_tests.main, standalone, "coverage.rs")
+            self.assertEqual(code, 1)
+            self.assertIn("coverage.rs:3: unit test calls Instant::now", out)
+
+    def test_certify_rejects_without_positive_twin_should_fail_and_stale_baseline_should_fail(
+        self,
+    ) -> None:
+        sample = (
+            "    #[test]\n"
+            "    fn bad_should_fail() {\n"
+            "        rejects(&f, 0, LocalId(0), Rule::Leak);\n"
+            "    }\n"
+            "#[test]\n"
+            "fn ok_with_result_should_pass() {\n"
+            "    rejects(&f, 0, LocalId(0), Rule::Leak);\n"
+            "    assert_eq!(certify(&f), Ok(()));\n"
+            "}\n"
+            "#[test]\n"
+            "fn ok_with_certifies_should_pass() {\n"
+            "    rejects(&f, 0, LocalId(0), Rule::Leak);\n"
+            "    certifies(&f);\n"
+            "}\n"
+            "#[test]\n"
+            "fn legacy_should_pass() {\n"
+            "    rejects(&f, 0, LocalId(0), Rule::Leak);\n"
+            "}\n"
+        )
+        out_buf = io.StringIO()
+        with contextlib.redirect_stdout(out_buf):
+            code = check_unit_tests.check_certify_rejects(
+                "certify.rs", sample, frozenset({"legacy_should_pass"})
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("bad_should_fail", out_buf.getvalue())
+        self.assertNotIn("ok_with_result_should_pass", out_buf.getvalue())
+        self.assertNotIn("ok_with_certifies_should_pass", out_buf.getvalue())
+        self.assertNotIn("legacy_should_pass", out_buf.getvalue())
+
+        stale_buf = io.StringIO()
+        with contextlib.redirect_stdout(stale_buf):
+            stale_code = check_unit_tests.check_certify_rejects(
+                "certify.rs",
+                "#[test]\nfn ok_with_result_should_pass() { rejects(&f, 0, LocalId(0), Rule::Leak); assert_eq!(Ok(()), Ok(())); }\n",
+                frozenset({"gone_test", "ok_with_result_should_pass"}),
+            )
+        self.assertEqual(stale_code, 1)
+        self.assertIn("stale CERTIFY_REJECTS_BASELINE entry `gone_test`", stale_buf.getvalue())
+        self.assertIn(
+            "stale CERTIFY_REJECTS_BASELINE entry `ok_with_result_should_pass`",
+            stale_buf.getvalue(),
+        )
+
+        live = Path(__file__).resolve().parent.parent / "crates/sisuc/src/mir/tests/certify.rs"
+        live_buf = io.StringIO()
+        with contextlib.redirect_stdout(live_buf):
+            self.assertEqual(check_unit_tests.main([str(live)]), 0, live_buf.getvalue())
+
+
+class DiagExplanations(unittest.TestCase):
+    def test_stale_json_explanation_should_fail_and_matching_should_pass(self) -> None:
+        for rel_dir in (
+            "crates/sisuc/tests/diagnostics",
+            "site/programs/diagnostics",
+            "site/programs/explanations",
+        ):
+            with self.subTest(snap_dir=rel_dir), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                doc = root / "docs/diagnostics/E0001.md"
+                doc.parent.mkdir(parents=True)
+                doc.write_text("# E0001: new text\n", encoding="utf-8")
+                snap_dir = root / rel_dir
+                snap_dir.mkdir(parents=True)
+                snap = snap_dir / "case.json"
+                snap.write_text(
+                    '{"kind":"summary","explanations":{"E0001":"# E0001: old text\\n"}}\n',
+                    encoding="utf-8",
+                )
+                stale_out = io.StringIO()
+                with contextlib.redirect_stdout(stale_out):
+                    self.assertEqual(check_diag_explanations.main([str(doc)], root=root), 1)
+                self.assertIn(
+                    f"{rel_dir}/case.json: stale explanation for E0001; run make bless",
+                    stale_out.getvalue(),
+                )
+
+                snap.write_text(
+                    '{"kind":"summary","explanations":{"E0001":"# E0001: new text\\n"}}\n',
+                    encoding="utf-8",
+                )
+                match_out = io.StringIO()
+                with contextlib.redirect_stdout(match_out):
+                    self.assertEqual(check_diag_explanations.main([str(doc)], root=root), 0)
+                self.assertEqual(match_out.getvalue(), "")
+
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                check_diag_explanations.main(["docs/diagnostics/README.md"], root=Path(d)), 0
+            )
 
 
 class SessionUrl(unittest.TestCase):

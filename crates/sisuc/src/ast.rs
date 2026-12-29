@@ -1905,6 +1905,12 @@ mod tests {
     }
 
     #[test]
+    fn expr_should_fit_within_192_bytes() {
+        let size = size_of::<Expr>();
+        assert!(size <= 192, "ast::Expr grew to {size} bytes (limit 192)");
+    }
+
+    #[test]
     fn function_type_should_walk_member_queries_and_display() {
         // GIVEN a function type with plain, mut, and move parameters referencing `Self.Item`
         let member = |name: &str| TypeExpr {

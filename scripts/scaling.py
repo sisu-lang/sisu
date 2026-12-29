@@ -63,6 +63,7 @@ LLVM_STAGES = ("optimize", "object")
 # The cause is LLVM's `ConstraintEliminationPass`, which is cubic in the number of function
 # parameters. Clang does the same on C. #621 is closed.
 # `mut take width` is not in it for the same reason (#621): each callee has `n` parameters.
+# `total += a{i}.len()` on a shared runtime count can make LLVM IPSCCP quadratic: see `int_fills`.
 O2_SHAPES = (
     "functions",
     "statements",

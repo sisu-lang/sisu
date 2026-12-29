@@ -195,6 +195,8 @@ def read_known(path: str) -> set[tuple[str, str]]:
             file, tab, name = line.partition("\t")
             if not (tab and file and name):
                 raise Broken(f"line {number} of the known list needs a TAB between file and name")
+            if (file, name) in keys:
+                raise Broken(f"line {number} of the known list repeats {file}\t{name}")
             keys.add((file, name))
     return keys
 

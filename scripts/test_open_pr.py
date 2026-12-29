@@ -45,10 +45,12 @@ class OpenPr(unittest.TestCase):
         self.log = self.dir / "log"
         self.env = dict(ENV, PATH=f"{bin_dir}:{ENV['PATH']}", GH_LOG=str(self.log))
 
-    def open_pr(self, *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
+    def open_pr(
+        self, *extra: str, cwd: Path | None = None, **env: str
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["python3", SCRIPT, "--title", "Add `x`", "--body-file", str(self.body), *extra],
-            cwd=self.repo,
+            cwd=cwd or self.repo,
             capture_output=True,
             text=True,
             check=False,
@@ -120,6 +122,33 @@ class OpenPr(unittest.TestCase):
         self.assertIn("use double backticks", result.stdout)
         self.assertIn("open_pr: FAIL: correct the pull request body", result.stdout)
         self.assertFalse(self.log.exists())
+
+    def test_a_body_pinning_origin_main_sha_should_fail_before_calling_gh(self) -> None:
+        git = ["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True, env=ENV)
+        main_sha = subprocess.run(
+            [*git, "rev-parse", "--short=7", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        subprocess.run(
+            [*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True, env=ENV
+        )
+        for label, line, cwd in (
+            ("origin/main sha", f"Base is `origin/main` (`{main_sha}`).\n", self.repo),
+            ("base ancestor in cwd", f"Run `make coverage BASE={main_sha}`.\n", self.repo),
+            ("base ancestor via root", f"Run `make coverage BASE={main_sha}`.\n", self.dir),
+        ):
+            with self.subTest(case=label):
+                self.body.write_text(line, encoding="utf-8")
+                extra = (str(self.repo),) if cwd != self.repo else ()
+                result = self.open_pr(*extra, cwd=cwd)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(".agents/skills/review-sisu/edge-cases.md", result.stdout)
+                self.assertIn("open_pr: FAIL: correct the pull request body", result.stdout)
+                self.assertFalse(self.log.exists())
 
     def test_a_non_md_body_file_should_report_its_real_path(self) -> None:
         txt = self.dir / "body.txt"

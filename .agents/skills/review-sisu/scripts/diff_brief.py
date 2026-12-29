@@ -28,11 +28,12 @@ the main checkout's gitignored docs/superpowers/ is not in a worktree.
            a log measured at the range's base or before it is accepted as an earlier round's
            log, and Focus says so.
   --coverage  the output of `make coverage` for the diff; Focus names it. Fails when the file does
-           not exist, or when its last `coverage:` line does not name the diff's head commit, or
-           says the run measured uncommitted changes or saw HEAD change. Unlike a mutation log,
-           coverage of an earlier commit is refused: it is cheap to run again at the head.
-           Also fails on an uncovered changed region or missed changed branch unless --focus names
-           its path:line.
+           not exist or its last `coverage:` line names a commit outside the range. Fails when
+           the run measured uncommitted changes or saw HEAD change. Coverage of an earlier commit
+           inside the range passes when later commits touch no coverage-relevant files.
+           Those files include Rust, Cargo, runtime, diagnostic docs, benchmarks, and tests.
+           Focus lists the non-Rust commits after it. Also fails on an uncovered changed region or
+           missed changed branch unless --focus names its path:line.
   --memory-safety-log  the output of `make memory-safety` for the diff; Focus names it with its
            result. Fails as --coverage does, but a log of an earlier commit of the range is
            accepted. With --round above 1, so is a log of the range's base or before it. Focus
@@ -54,6 +55,7 @@ and Focus says so.
 """
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -73,6 +75,14 @@ AXES = ("all", "spec")
 type RiskMode = Literal["all", "unsafe", "soundness"]
 SIGNAL_LIMIT = 15
 WILDCARD_ARM = re.compile(r"\b_\b\s*(?:if\b[^;]*?)?=>")
+IGNORED_UNIFY = re.compile(r"\blet\s+_\s*=.*\.unify")
+INLINE_CFG_TESTS = re.compile(
+    r"^#\[cfg\(test\)\]\n(?:#\[(?:[^][]|\[[^]]*\])*\]\n|[ \t]*\n)*"
+    r"(?:pub(?:\([^)\n]*\))? )?mod \w+ \{",
+    re.MULTILINE,
+)
+FIXTURE_SISU = re.compile(r"^crates/sisuc/tests/(?:run|run-fail|diagnostics)/[^/]+\.sisu$")
+BULK_FIXTURE_DELETE_LIMIT = 5
 STRUCT_DEF = re.compile(r"\bstruct\s+(Checker|Body|Codegen|Gen)\b")
 TARGET_DATE = re.compile(
     r"(?:\*\*)?(?:Date|Decided|Approved)(?::\*\*|\*\*:|:)\s*(?:\*\*)?(\d{4}-\d{2}-\d{2})",
@@ -1140,11 +1150,67 @@ def _added_line_numbers(
     return added, removed
 
 
-def added_ir_wildcards(
-    repo: Path | str, base: str, head: str, changed_files: list[str]
+COVERAGE_RELEVANT_FILES = frozenset(
+    {
+        "crates/sisuc/src/prelude.sisu",
+        "crates/sisuc/src/lang.sisu",
+        ".config/nextest.toml",
+        "rust-toolchain.toml",
+        "scripts/coverage.sh",
+        "scripts/coverage_report.py",
+        "scripts/coverage-toolchain",
+        "scripts/build-runtime.sh",
+        "docs/register.md",
+    }
+)
+COVERAGE_RELEVANT_PREFIXES = (
+    "crates/runtime",
+    "crates/sisuc/tests/",
+    "docs/diagnostics/",
+    "docs/reference/",
+    "bench/",
+    "site/programs/",
+    "selfhost/",
+    ".cargo/",
+)
+
+
+def is_coverage_relevant(path: str) -> bool:
+    """Tell whether changes to `path` can affect `make coverage` results."""
+    return (
+        is_rust_change([path])
+        or path in COVERAGE_RELEVANT_FILES
+        or path.startswith(COVERAGE_RELEVANT_PREFIXES)
+    )
+
+
+def deleted_test_fixtures(repo: Path | str, base: str, head: str) -> list[str]:
+    """Return deleted `.sisu` fixture paths (excluding pure renames) in `base..head`."""
+    deleted = git(
+        repo,
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "-M100%",
+        "--name-only",
+        "--diff-filter=D",
+        base,
+        head,
+        "--",
+    ).splitlines()
+    return [p for p in deleted if FIXTURE_SISU.match(p)]
+
+
+def _added_compiler_matches(  # noqa: PLR0913  one helper for wildcard and ignored-unify scans
+    repo: Path | str,
+    base: str,
+    head: str,
+    files: list[str],
+    pattern: re.Pattern[str],
+    *,
+    skip_inline_tests: bool = False,
 ) -> list[str]:
-    """Return newly added wildcard match arms in non-test compiler source files."""
-    files = [p for p in changed_files if _is_compiler_source(p)]
+    """Return newly added lines matching `pattern` in compiler source `files`."""
     added, removed = _added_line_numbers(repo, base, head, files)
     hits: list[str] = []
     for path, lines in sorted(added.items()):
@@ -1152,19 +1218,88 @@ def added_ir_wildcards(
         if raw is None:
             continue
         raw_lines = raw.splitlines()
-        cleaned_lines = strip_rust_preserving_lines(raw).splitlines()
+        cleaned = strip_rust_preserving_lines(raw)
+        cleaned_lines = cleaned.splitlines()
+        limit = len(cleaned_lines)
+        if skip_inline_tests and (tests := INLINE_CFG_TESTS.search(cleaned)):
+            limit = cleaned[: tests.start()].count("\n")
         old_counts = removed.get(path, Counter())
         for lineno in lines:
             idx = lineno - 1
-            if idx >= len(cleaned_lines):
+            if idx >= limit:
                 continue
             stripped = raw_lines[idx].strip()
             if old_counts[stripped] > 0:
                 old_counts[stripped] -= 1
                 continue
-            if WILDCARD_ARM.search(cleaned_lines[idx]):
+            if pattern.search(cleaned_lines[idx]):
                 hits.append(f"{path}:{lineno}: {stripped[:100]}")
     return hits
+
+
+def added_ir_wildcards(
+    repo: Path | str, base: str, head: str, changed_files: list[str]
+) -> list[str]:
+    """Return newly added wildcard match arms in non-test compiler source files."""
+    files = [p for p in changed_files if _is_compiler_source(p)]
+    return _added_compiler_matches(repo, base, head, files, WILDCARD_ARM)
+
+
+def added_ignored_unify_calls(
+    repo: Path | str, base: str, head: str, changed_files: list[str]
+) -> list[str]:
+    """Return newly added `let _ = ...unify` lines in non-test checker source files."""
+    files = [
+        p
+        for p in changed_files
+        if _is_compiler_source(p) and p.startswith("crates/sisuc/src/check/")
+    ]
+    return _added_compiler_matches(repo, base, head, files, IGNORED_UNIFY, skip_inline_tests=True)
+
+
+def _scaling_known_lines(text: str) -> Counter[str]:
+    """Return counts of canonical elements (or non-comment lines) in `KNOWN`."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return Counter()
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "KNOWN"
+            and node.value is not None
+        ) or (
+            isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "KNOWN" for t in node.targets)
+        ):
+            if node.end_lineno is None:
+                continue
+            if isinstance(node.value, (ast.List, ast.Tuple)):
+                return Counter(ast.unparse(elt) for elt in node.value.elts)
+            lines = text.splitlines()[node.lineno - 1 : node.end_lineno]
+            return Counter(
+                line.strip() for line in lines if line.strip() and not line.strip().startswith("#")
+            )
+    return Counter()
+
+
+def added_scaling_known_rows(
+    repo: Path | str, base: str, head: str, changed_files: list[str]
+) -> list[str]:
+    """Return newly added non-comment lines in `scripts/scaling.py`'s `KNOWN` table."""
+    if "scripts/scaling.py" not in changed_files:
+        return []
+    head_text = _show_text(repo, head, "scripts/scaling.py")
+    if head_text is None:
+        return []
+    old_counts = _scaling_known_lines(_show_text(repo, base, "scripts/scaling.py") or "")
+    added: list[str] = []
+    for line, count in _scaling_known_lines(head_text).items():
+        extra = count - old_counts[line]
+        if extra > 0:
+            added.extend([line[:100]] * extra)
+    return added
 
 
 def _state_struct_ranges(text: str) -> dict[str, set[int]]:
@@ -1308,6 +1443,24 @@ def focus_signals(
                 "Added wildcard match arms in compiler source "
                 "(check exhaustive IR and `Type` match rule):",
                 wildcards,
+            )
+        )
+    if axis == "all" and (known := added_scaling_known_rows(repo, base, head, changed_files)):
+        blocks.append(
+            _capped_block(
+                "Added `KNOWN` rows in `scripts/scaling.py` "
+                "(verify `BASE` vs `HEAD` linearity and issue attribution):",
+                known,
+            )
+        )
+    if axis == "all" and (
+        ignored_unify := added_ignored_unify_calls(repo, base, head, changed_files)
+    ):
+        blocks.append(
+            _capped_block(
+                "Added ignored `.unify` calls in `crates/sisuc/src/check/` "
+                "(verify discarded errors do not hide type mismatches):",
+                ignored_unify,
             )
         )
     return blocks
@@ -1470,18 +1623,62 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             if later:
                 note += f". Commits after it, not mutated: {' '.join(c[:8] for c in later)}"
             focus_lines.append(f"Mutation-test log: {log}{note}")
+        focus_file = "RUN/focus.md" if a.round == 1 else f"RUN/focus-{a.round}.md"
         if a.coverage:
             coverage = Path(a.coverage).resolve()
-            if why := head_mismatch(coverage, repo, shas[1], "coverage"):
+            if why := head_mismatch(coverage, repo, shas[1], "coverage", base=shas[0]):
                 sys.exit(f"diff_brief: {why}")
+            found = last_line(coverage, "coverage")
+            # pyrefly: ignore[unsupported-operation]  `head_mismatch` has found the last line
+            measured = found["sha"]
+            cov_note = ""
+            if measured != shas[1]:
+                trailing = git(
+                    repo,
+                    "-c",
+                    "core.quotepath=off",
+                    "diff",
+                    "--no-renames",
+                    "--name-only",
+                    measured,
+                    shas[1],
+                    "--",
+                ).splitlines()
+                relevant = [p for p in trailing if is_coverage_relevant(p)]
+                if relevant:
+                    sys.exit(
+                        f"diff_brief: {coverage} measured {measured[:8]}, not the head "
+                        f"{shas[1][:8]}; later commits touched coverage-relevant files "
+                        f"({', '.join(relevant[:5])}); run make coverage again at the head"
+                    )
+                later = git(repo, "rev-list", "--reverse", f"{measured}..{shas[1]}").split()
+                cov_note = (
+                    f", measured at {measured[:8]}. Commits after it, non-Rust: "
+                    f"{' '.join(c[:8] for c in later)}"
+                )
             if gaps := unjustified_coverage_gaps(coverage, focus_text):
-                focus_file = "RUN/focus.md" if a.round == 1 else f"RUN/focus-{a.round}.md"
                 sys.exit(
                     "diff_brief: unjustified coverage gaps: "
                     + ", ".join(gaps)
                     + f"; add tests or justify each path:line in {focus_file}"
                 )
-            focus_lines.append(f"Coverage result: {coverage}")
+            focus_lines.append(f"Coverage result: {coverage}{cov_note}")
+        if a.axis == "all":
+            deleted_fixtures = deleted_test_fixtures(repo, shas[0], shas[1])
+            if len(deleted_fixtures) > BULK_FIXTURE_DELETE_LIMIT:
+                covered = "bulk test deletion" in focus_text.lower() or all(
+                    re.search(
+                        rf"(?<![A-Za-z0-9_.-]){re.escape(Path(p).name)}"
+                        r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])",
+                        focus_text,
+                    )
+                    for p in deleted_fixtures
+                )
+                if not covered:
+                    sys.exit(
+                        f"diff_brief: {len(deleted_fixtures)} test fixture files deleted; "
+                        f'name each deleted file or write "bulk test deletion" in {focus_file}'
+                    )
         ran = shas[0]
         if a.memory_safety_log:
             log = Path(a.memory_safety_log).resolve()

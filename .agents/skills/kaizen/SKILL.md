@@ -18,9 +18,8 @@ before you delete the plan workspace, because the ledger is there.
 
 Take the facts from these sources, which hold more than the context after a compaction.
 
-- The ledger: `<main checkout>/.scratch/<feature>/progress.md`, or the plan workspace's `progress.md`.
-  A branch with no ledger uses `<main checkout>/.scratch/<branch name>/` as its `<feature>` folder:
-  create it for `kaizen.md`, and take the facts from the other sources.
+- The ledger: `<main checkout>/.scratch/<feature>/progress.md`, or the plan workspace's
+  `progress.md`, when one exists.
 - Each review run: the rulings, the fix briefs, the reports and `RUN/retro.md`.
   Kept runs are in `<main checkout>/.scratch/reviews/`.
 - When the work has review runs: `python3 .agents/skills/review-sisu/scripts/review_round.py stats <runs>`, on the runs of this work only.
@@ -28,6 +27,8 @@ Take the facts from these sources, which hold more than the context after a comp
   stacked branch.
 - The session itself: each user correction, each rejected proposal, and each
   tool call that was blocked, failed or ran again.
+- The session transcript or logs, when available: look for tool spills,
+  truncated outputs, and repeated or blocked calls.
 
 ## 2. Answer five questions
 
@@ -45,6 +46,19 @@ user's words.
    3. a step or a pointer in a skill, or a line in `AGENTS.md`;
    4. a memory of the agent, for how the agent works with this user;
    5. a GitHub issue, for a defect in `sisu` or in a script.
+
+   Check these seven environment lenses for each lesson:
+   - **Navigation:** missing pointers or hidden dependencies.
+   - **Automated checks:** inspect existing hooks, scripts, and CI first for unwired or broken
+     guardrails. Prefer deterministic checks over prose for mechanical rules.
+   - **Coding standards:** separate mechanical rules from judgement calls. Keep
+     `CODING_STANDARDS.md` for genuine judgement calls.
+   - **`AGENTS.md` and context pressure:** implementation agents carry the highest context
+     pressure. Keep `AGENTS.md` to short navigation pointers. Move detail to
+     `CODING_STANDARDS.md`, docs, or sibling skill files (see `writing-for-agents`).
+   - **Tool economy:** expensive, repeated, or truncated CLI, MCP, or search outputs.
+   - **No-ops:** steering text or templates that did not change behavior, or irrelevant rules.
+   - **Information access:** missing runtime, IR, log, or benchmark output that the agent needed.
 
    Do not propose rules, hooks, or GitHub issues for dropped diagnostic nits (`docs/adr/0054-diagnostics-focus-on-first-error-repair.md`).
 4. **What can we leave in better shape?** Cleanups in the files that this
@@ -66,17 +80,26 @@ question 3, or says `no lesson`.
 
 ## 3. Write and propose
 
-Write the answers to `<main checkout>/.scratch/<feature>/kaizen.md`, or to
-`<ledger folder>/<group>-kaizen.md` in a `solve-issues` batch. Each later run on
-the branch, also one that the user asks for, adds a section with the date
-to the same file. Save
-each lesson of kind 4 as a memory, and name it to the user. An agent with no
+Create a new timestamped file in git-excluded `<main checkout>/.kaizen/`:
+
+```bash
+python3 .agents/skills/kaizen/scripts/kaizen_store.py create <slug> --branch <branch>
+```
+
+Write the answers under the headings of the file that the command prints.
+Each run writes a new file with `status: not-done`. Never overwrite an earlier run.
+Save each lesson of kind 4 as a memory, and name it to the user. An agent with no
 memories proposes it as a line in `AGENTS.md`.
 
-Then give the user each proposal of kinds 1, 2, 3 and 5, each cleanup and each deletion,
-the most severe first. For each one, give the change, the files and the
+Rank each proposal of kinds 1, 2, 3, and 5, each cleanup, and each deletion as
+`High`, `Medium`, or `Low`. Add its category tag (for example `Automated checks`,
+`Tool economy`, or `Navigation`). For each one, give the change, the files and the
 cost. The user picks which ones to make. A picked change goes on its own
 branch and pull request, or into the current branch when the user says so.
 A picked memory change needs no branch: make it in the memory directory.
+
+List pending retros with `python3 .agents/skills/kaizen/scripts/kaizen_store.py list --status not-done`.
+When a retro lands, mark it done with
+`python3 .agents/skills/kaizen/scripts/kaizen_store.py mark-done <file> --pr '#<N>'`.
 
 The step is done when each lesson of question 3 is a proposal or a memory.

@@ -27,6 +27,8 @@ REPO_PATH = re.compile(r"`((?:crates|docs|scripts|\.agents|\.cargo|\.config|\.gi
 RUST_FILE = re.compile(
     r"`(?!(?:crates|docs|scripts|\.agents|\.cargo|\.config|\.github)/)([\w-]+(?:/[\w-]+)*\.rs)`"
 )
+DIAG_FILE = re.compile(r"^([EW]\d{4})\.md$")
+DIAG_REF = re.compile(r"\[([EW]\d{4})\]")
 ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -109,11 +111,61 @@ def targets(text: str) -> Iterator[str]:
             yield value
 
 
+def load_diagnostic_codes(root: Path) -> tuple[set[str], set[str]]:
+    """Return `(live_codes, retired_codes)` from `root/docs/diagnostics`."""
+    live: set[str] = set()
+    retired: set[str] = set()
+    diag_dir = root / "docs" / "diagnostics"
+    if not diag_dir.is_dir():
+        return live, retired
+    for path in diag_dir.glob("*.md"):
+        match = DIAG_FILE.match(path.name)
+        if match is None:
+            continue
+        text = path.read_text(encoding="utf-8")
+        first_heading = next((line for line in text.splitlines() if line.startswith("#")), "")
+        if "retired" in first_heading.lower() or "Status: retired" in text:
+            retired.add(match.group(1))
+        else:
+            live.add(match.group(1))
+    return live, retired
+
+
+def check_diagnostic_refs(
+    md: Path, text: str, root: Path, live_codes: set[str], retired_codes: set[str]
+) -> int:
+    """Flag retired or unknown `[E0001]`-style diagnostic references in live docs."""
+    try:
+        rel = md.resolve().relative_to(root.resolve())
+    except ValueError:
+        return 0
+    parts = rel.parts
+    if len(parts) < 2 or parts[0] != "docs":  # noqa: PLR2004  docs/<section>/...
+        return 0
+    if parts[1] == "diagnostics":
+        file_match = DIAG_FILE.match(md.name)
+        if file_match and file_match.group(1) in retired_codes:
+            return 0
+    elif parts[1] != "reference":
+        return 0
+    bad = 0
+    for code in DIAG_REF.findall(text):
+        if code in retired_codes:
+            print(f"{md}: link to retired diagnostic [{code}]")
+            bad += 1
+        elif code not in live_codes:
+            print(f"{md}: unknown diagnostic [{code}]")
+            bad += 1
+    return bad
+
+
 def main() -> None:
     """Check each file named on the command line, print each broken link and exit."""
+    live_codes, retired_codes = load_diagnostic_codes(ROOT)
     bad = 0
     for md in map(Path, sys.argv[1:]):
-        for target in targets(prose(md)):
+        text = prose(md)
+        for target in targets(text):
             if re.match(r"[a-z][a-z0-9+.-]*:", target):
                 continue
             file, _, anchor = target.split("?")[0].partition("#")
@@ -124,14 +176,15 @@ def main() -> None:
             elif anchor and dest.suffix == ".md" and anchor.lower() not in set(anchors(dest)):
                 print(f"{md}: missing anchor {target}")
                 bad += 1
-        for path in REPO_PATH.findall(prose(md)):
+        for path in REPO_PATH.findall(text):
             if not in_repo(path):
                 print(f"{md}: missing path `{path}`")
                 bad += 1
-        for name in RUST_FILE.findall(prose(md)):
+        for name in RUST_FILE.findall(text):
             if not any(path == name or path.endswith("/" + name) for path in TRACKED):
                 print(f"{md}: no tracked file ends with `{name}`")
                 bad += 1
+        bad += check_diagnostic_refs(md, text, ROOT, live_codes, retired_codes)
     print("broken:", bad)
     sys.exit(1 if bad else 0)
 

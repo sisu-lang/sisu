@@ -266,13 +266,16 @@ class ReviewRound(unittest.TestCase):
                 result = self.script("prepare", "main..feat", "--pr-body", str(body))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_pr_body_that_is_not_markdown_should_stop(self) -> None:
+    def test_a_pr_body_that_is_not_markdown_should_still_check_limits(self) -> None:
         body = self.root / "body.txt"
         body.write_text(f"{LONG}\n")
-        result = self.script("prepare", "main..main", "--pr-body", str(body))
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(".md file", result.stderr)
+        rejected = self.script("prepare", "main..main", "--pr-body", str(body))
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn(f"{body}:1: a sentence has 26 words", rejected.stderr)
         self.assertFalse((self.run_dir / "build-args").exists())
+        body.write_text("Title: Fix\n\nA short sentence.\n")
+        passed = self.script("prepare", "main..main", "--pr-body", str(body))
+        self.assertEqual(passed.returncode, 0, passed.stderr)
 
     def test_a_grown_field_count_should_stop_until_the_focus_or_the_body_names_the_row(
         self,
@@ -860,6 +863,68 @@ class Rulings(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("opus: 2 findings: 1 Accept, 1 Reject", result.stdout)
+
+    def test_rulings_should_require_matching_retro_entry_for_accepted_blocking_finding(
+        self,
+    ) -> None:
+        (self.run_dir / "opus.md").write_text(
+            REPORT
+            + "### 1. Blocking issue\nSeverity: blocking\n"
+            + "### 2. Small nit\nSeverity: nit\n"
+        )
+        (self.run_dir / "rulings-1.md").write_text("opus 1: Accept: x.\nopus 2: Accept: y.\n")
+        cmd = ["python3", SCRIPT, "rulings", self.run_dir, "--report", "opus"]
+
+        missing = subprocess.run(cmd, capture_output=True, text=True, check=False, env=ENV)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("no retro.md entry for accepted blocking finding: opus 1", missing.stdout)
+
+        for label, content in (
+            ("blank class", "opus 1:  : add a check\n"),
+            ("blank check", "opus 1: design:   \n"),
+            ("missing check", "opus 1: design:\n"),
+            ("next-line bleed", "opus 1: design:\nopus 2: missing test: add a test\n"),
+            ("colon class", "opus 1: : add a check\n"),
+        ):
+            with self.subTest(bad=label):
+                (self.run_dir / "retro.md").write_text(content)
+                bad = subprocess.run(cmd, capture_output=True, text=True, check=False, env=ENV)
+                self.assertEqual(bad.returncode, 1)
+                self.assertIn("no retro.md entry for accepted blocking finding: opus 1", bad.stdout)
+
+        (self.run_dir / "retro.md").write_text("opus 1: design: add a check\n")
+        ok = subprocess.run(cmd, capture_output=True, text=True, check=False, env=ENV)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+        (self.run_dir / "retro.md").unlink()
+        (self.run_dir / "rulings-1.md").write_text("opus 1: Reject: x.\nopus 2: Accept: y.\n")
+        nit_ok = subprocess.run(cmd, capture_output=True, text=True, check=False, env=ENV)
+        self.assertEqual(nit_ok.returncode, 0, nit_ok.stdout + nit_ok.stderr)
+
+    def test_rulings_round_two_should_require_round_two_stem_in_retro(self) -> None:
+        (self.run_dir / "opus-2.md").write_text(
+            REPORT + "### 1. Blocking round 2\nSeverity: blocking\n"
+        )
+        (self.run_dir / "rulings-2.md").write_text("opus 1: Accept: x.\n")
+        cmd = [
+            "python3",
+            SCRIPT,
+            "rulings",
+            self.run_dir,
+            "--round",
+            "2",
+            "--report",
+            "opus",
+        ]
+        (self.run_dir / "retro.md").write_text("opus 1: design: brief\n")
+        wrong_round = subprocess.run(cmd, capture_output=True, text=True, check=False, env=ENV)
+        self.assertEqual(wrong_round.returncode, 1)
+        self.assertIn(
+            "no retro.md entry for accepted blocking finding: opus-2 1", wrong_round.stdout
+        )
+        (self.run_dir / "retro.md").write_text("opus-2 1: design: brief\n")
+        ok = subprocess.run(cmd, capture_output=True, text=True, check=False, env=ENV)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
 
 
 class Stats(unittest.TestCase):

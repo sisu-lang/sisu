@@ -56,6 +56,7 @@ Read each target below before you decide it needs no edit.
 | The toolchain or a prerequisite (`rust-toolchain.toml`, `scripts/`, `.cargo/`), a command, how tests run (`crates/sisuc/tests/*.rs`), CI (`.github/workflows/`, `prek.toml`), dependency policy (`deny.toml`) or lint policy (`[workspace.lints]` in `Cargo.toml`) | "Prerequisites" and "Build and test" in `docs/development.md`; "Commands" and "Code rules" in `AGENTS.md`; step 5 of `CONTRIBUTING.md` |
 | A top-level directory or crate | "Repository layout" in `docs/development.md`; the crate list in `AGENTS.md` |
 | What `sisu` prints, or the text of an explanation in `docs/diagnostics/` (each `.json` summary embeds it) | `make bless`, then read the diff under `site/programs/` |
+| When a front-end or checker change alters when an existing diagnostic code fires | The explanation in `docs/diagnostics/<CODE>.md`. Run `make bless` if edited so embedded `.json` snapshots stay in sync. |
 | Compiler stages | The stage list on Home (`site/src/index.html`) and "The pipeline" on Architecture (`site/src/architecture.html`) |
 | `install.sh`, the supported systems, the `cc` requirement or the install lines | "Getting Started" in `README.md`, "Install and run" on Home (`site/src/index.html`), `live-check` in `.github/workflows/nightly-build.yml` |
 | `docs/roadmap.md` | `site/data/status.toml` |
@@ -93,6 +94,7 @@ gitignored, and the docs do not link to it.
 - Probe each example, edge clause, and rule sentence you add or edit in `docs/reference/` or `docs/diagnostics/` as `CODING_STANDARDS.md` (Reviewing) says. Scan the whole page for sibling forms, such as `[None; length]` beside `[]`.
 - Confirm each path, flag and function name in the code. Use CodeGraph when
   `.codegraph/` exists, otherwise grep.
+- When you grep `docs/`, pass `--glob '!docs/superpowers/**'` to skip gitignored specs and plans.
 - Link to a file that exists on `main` or that this change adds. Write a path
   that only another unmerged branch has as code, not as a link.
 - Use the terms in `GLOSSARY.md` as spelled there, for example `tir` and

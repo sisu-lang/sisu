@@ -50,8 +50,8 @@ prepare stops before it builds when a diff starts on main but origin/main is not
 its head: main moved, so the diff is not what will merge. --old-main lets the diff of one task
 through, such as task 1 of a branch, whose base is where the branch left main.
 
---pr-body FILE goes to diff_brief.py as one more --doc. prepare first checks each of its lines with
-origin/main's scripts/text_limits.py, and stops when a line breaks a limit.
+--pr-body FILE goes to diff_brief.py as one more --doc. prepare first checks it with origin/main's
+scripts/text_limits.py --pr-body, and stops when a line breaks a limit or pins origin/main.
 
 prepare also stops when a diff makes an "in N [kind] fields" count of docs/register.md larger.
 The Focus or the pull request body must name the row, such as check::Body or generate::Gen. A
@@ -109,12 +109,6 @@ NOT_REPORTS = {
 FINDING = re.compile(r"^### (\d+)\.(.*?)(?=^### |\Z)", re.MULTILINE | re.DOTALL)
 # A full SHA-1 or SHA-256 commit directory name under RUN/bin/.
 FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-# `origin/main` immediately paired with a commit SHA, excluding `..` / `...` ranges.
-ORIGIN_MAIN_SHA = re.compile(
-    r"\borigin/main`?(?:\s*(?:@\s*|\(\s*|`\s*|:\s*)|\s+)`?([0-9a-fA-F]{7,40})\b"
-)
-# `BASE=<sha>` in PR body prose or commands.
-BASE_SHA = re.compile(r"\bBASE=([0-9a-fA-F]{7,40})\b")
 # User skill roots that agy reviewers read when following AGENTS.md or system skill lists.
 USER_SKILL_ROOTS = (
     ".agents/skills",
@@ -302,43 +296,6 @@ def check_debt(repo: Path, run: Path, target: str, round_number: int, body: Path
             )
 
 
-def _is_commit(repo: Path, token: str) -> bool:
-    """Tell whether TOKEN resolves to a commit in REPO."""
-    return (
-        subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{token}^{{commit}}"],
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
-
-
-def _check_body_refs(repo: Path, body: Path) -> None:
-    """Stop when BODY pins `origin/main` or `BASE=` to an `origin/main` commit SHA."""
-    edge_cases = ".agents/skills/review-sisu/edge-cases.md"
-    for lineno, line in enumerate(body.read_text(encoding="utf-8").splitlines(), 1):
-        for match in ORIGIN_MAIN_SHA.finditer(line):
-            sha = match.group(1)
-            if any(ch.isdigit() for ch in sha) or _is_commit(repo, sha):
-                raise SystemExit(
-                    f"review_round: {body}:{lineno}: do not pair origin/main with commit SHA "
-                    f"{sha}; see {edge_cases}"
-                )
-        for match in BASE_SHA.finditer(line):
-            sha = match.group(1)
-            result = subprocess.run(
-                ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, "origin/main"],
-                capture_output=True,
-                check=False,
-            )
-            if result.returncode == 0:
-                raise SystemExit(
-                    f"review_round: {body}:{lineno}: BASE={sha} is an ancestor of origin/main; "
-                    f"use BASE=origin/main (see {edge_cases})"
-                )
-
-
 def check_body(repo: Path, body: Path | None) -> list[str]:
     """Stop when a line of the pull request body breaks a text limit or pins origin/main.
 
@@ -346,11 +303,8 @@ def check_body(repo: Path, body: Path | None) -> list[str]:
     """
     if body is None:
         return []
-    # text_limits.py reads prose by the file name, so another name would pass with no check.
-    if body.suffix != ".md":
-        raise SystemExit(f"review_round: {body}: the pull request body must be a .md file")
     result = subprocess.run(
-        ["python3", "-", "--whole", str(body)],
+        ["python3", "-", "--pr-body", "--repo", str(repo), str(body)],
         input=git(repo, "show", "origin/main:scripts/text_limits.py"),
         check=False,
         capture_output=True,
@@ -358,7 +312,6 @@ def check_body(repo: Path, body: Path | None) -> list[str]:
     if result.returncode != 0:
         found = (result.stdout + result.stderr).decode()
         raise SystemExit(f"review_round: correct the pull request body:\n{found}")
-    _check_body_refs(repo, body)
     return ["--doc", str(body)]
 
 
@@ -558,14 +511,18 @@ def read_rulings(path: Path, round_number: int) -> dict[str, str]:
 
 
 def rulings(run: Path, round_number: int, reports: list[str]) -> int:
-    """Return 1 when a finding of a report has no ruling. Print the rulings of each reviewer."""
+    """Check rulings and retro entries for each report, and print counts per reviewer."""
     ruled = read_rulings(run / f"rulings-{round_number}.md", round_number)
+    retro_path = run / "retro.md"
+    retro = retro_path.read_text(encoding="utf-8") if retro_path.exists() else ""
     status = 0
     for stem in reports:
-        report = (run / numbered(stem, round_number)).read_text(encoding="utf-8")
-        found = re.findall(r"^### (\d+)\.", report, flags=re.MULTILINE)
+        report_name = numbered(stem, round_number)
+        report = (run / report_name).read_text(encoding="utf-8")
+        report_stem = Path(report_name).stem
+        found = FINDING.findall(report)
         counts: dict[str, int] = {}
-        for n in found:
+        for n, block in found:
             ruling = ruled.get(f"{stem} {n}")
             if ruling is None:
                 print(f"review_round: no ruling: {stem} {n}")
@@ -579,6 +536,20 @@ def rulings(run: Path, round_number: int, reports: list[str]) -> int:
                 status = 1
             else:
                 counts[ruling] = counts.get(ruling, 0) + 1
+                if (
+                    ruling == "Accept"
+                    and field(block, "Severity") == "blocking"
+                    and not re.search(
+                        rf"^{re.escape(report_stem)} {n}:[ \t]*([^\s:\n][^:\n]*?):[ \t]*(\S.*)$",
+                        retro,
+                        flags=re.MULTILINE,
+                    )
+                ):
+                    print(
+                        "review_round: no retro.md entry for accepted blocking finding: "
+                        f"{report_stem} {n}"
+                    )
+                    status = 1
         summary = ", ".join(f"{count} {ruling}" for ruling, count in counts.items())
         print(f"{stem}: {len(found)} findings: {summary or 'none'}")
     return status
