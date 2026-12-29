@@ -27,31 +27,72 @@ pub(super) fn reuse(function: &mut Function, program: &tir::Program) {
     for (block, mut set) in blocks.iter_mut().zip(available) {
         for stmt in &mut block.stmts {
             match stmt {
-                Statement::Assign {
-                    value:
-                        Rvalue::Variant {
-                            id,
-                            variant,
-                            args,
-                            reuse,
-                        },
-                    ..
-                } => {
-                    let fields = &program.enums[id.0].variants[*variant].fields;
-                    take_fields(&mut set, locals, fields, args, |field, token| {
-                        reuse[field] = Some(token);
-                    });
+                Statement::Assign { value, .. } => match value {
+                    Rvalue::Variant {
+                        id,
+                        variant,
+                        args,
+                        reuse,
+                    } => {
+                        let fields = &program.enums[id.0].variants[*variant].fields;
+                        take_fields(&mut set, locals, fields, args, |field, token| {
+                            reuse[field] = Some(token);
+                        });
+                    }
+                    Rvalue::Struct { id, args, reuse } => {
+                        let fields = &program.structs[id.0].fields;
+                        take_fields(&mut set, locals, fields, args, |field, token| {
+                            reuse[field] = Some(token);
+                        });
+                    }
+                    Rvalue::Use(_)
+                    | Rvalue::Copy(_)
+                    | Rvalue::CopyStr(_)
+                    | Rvalue::Borrow(_)
+                    | Rvalue::Unwrap(_)
+                    | Rvalue::Call { .. }
+                    | Rvalue::ArrayLit(_)
+                    | Rvalue::ArrayFill { .. }
+                    | Rvalue::Slice { .. }
+                    | Rvalue::Wrap(_)
+                    | Rvalue::ToAny(_)
+                    | Rvalue::Trim(_)
+                    | Rvalue::DynCall { .. }
+                    | Rvalue::Concat { .. }
+                    | Rvalue::Interpolate { .. }
+                    | Rvalue::ReadLine
+                    | Rvalue::Out { .. }
+                    | Rvalue::SetOut { .. }
+                    | Rvalue::Chars(_)
+                    | Rvalue::Bytes(_)
+                    | Rvalue::Words(_)
+                    | Rvalue::FromChars(_)
+                    | Rvalue::Len(_)
+                    | Rvalue::LenWords(_)
+                    | Rvalue::Convert { .. }
+                    | Rvalue::Math { .. }
+                    | Rvalue::Unary { .. }
+                    | Rvalue::Binary { .. }
+                    | Rvalue::Compare { .. }
+                    | Rvalue::Equal { .. }
+                    | Rvalue::Print { .. }
+                    | Rvalue::Dbg { .. } => {}
+                },
+                Statement::TakeApart { .. } | Statement::Free(_) => {
+                    step(&mut set, stmt, locals, program);
                 }
-                Statement::Assign {
-                    value: Rvalue::Struct { id, args, reuse },
-                    ..
-                } => {
-                    let fields = &program.structs[id.0].fields;
-                    take_fields(&mut set, locals, fields, args, |field, token| {
-                        reuse[field] = Some(token);
-                    });
-                }
-                _ => step(&mut set, stmt, locals, program),
+                Statement::Take { .. }
+                | Statement::MoveOut { .. }
+                | Statement::Store { .. }
+                | Statement::Push { .. }
+                | Statement::Pop { .. }
+                | Statement::Release(_)
+                | Statement::ScopeRelease(_)
+                | Statement::MakeUnique { .. }
+                | Statement::Check(_)
+                | Statement::End(_)
+                | Statement::RecordAssert
+                | Statement::Cover(_) => {}
             }
         }
     }
@@ -96,22 +137,50 @@ pub(super) fn available(function: &Function, program: &tir::Program) -> Vec<Vec<
 /// Applies `stmt` to `set`.
 fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &tir::Program) {
     match stmt {
-        Statement::Assign {
-            value: Rvalue::Variant {
+        Statement::Assign { value, .. } => match value {
+            Rvalue::Variant {
                 id, variant, args, ..
-            },
-            ..
-        } => {
-            let fields = &program.enums[id.0].variants[*variant].fields;
-            take_fields(set, locals, fields, args, |_, _| {});
-        }
-        Statement::Assign {
-            value: Rvalue::Struct { id, args, .. },
-            ..
-        } => {
-            let fields = &program.structs[id.0].fields;
-            take_fields(set, locals, fields, args, |_, _| {});
-        }
+            } => {
+                let fields = &program.enums[id.0].variants[*variant].fields;
+                take_fields(set, locals, fields, args, |_, _| {});
+            }
+            Rvalue::Struct { id, args, .. } => {
+                let fields = &program.structs[id.0].fields;
+                take_fields(set, locals, fields, args, |_, _| {});
+            }
+            Rvalue::Use(_)
+            | Rvalue::Copy(_)
+            | Rvalue::CopyStr(_)
+            | Rvalue::Borrow(_)
+            | Rvalue::Unwrap(_)
+            | Rvalue::Call { .. }
+            | Rvalue::ArrayLit(_)
+            | Rvalue::ArrayFill { .. }
+            | Rvalue::Slice { .. }
+            | Rvalue::Wrap(_)
+            | Rvalue::ToAny(_)
+            | Rvalue::Trim(_)
+            | Rvalue::DynCall { .. }
+            | Rvalue::Concat { .. }
+            | Rvalue::Interpolate { .. }
+            | Rvalue::ReadLine
+            | Rvalue::Out { .. }
+            | Rvalue::SetOut { .. }
+            | Rvalue::Chars(_)
+            | Rvalue::Bytes(_)
+            | Rvalue::Words(_)
+            | Rvalue::FromChars(_)
+            | Rvalue::Len(_)
+            | Rvalue::LenWords(_)
+            | Rvalue::Convert { .. }
+            | Rvalue::Math { .. }
+            | Rvalue::Unary { .. }
+            | Rvalue::Binary { .. }
+            | Rvalue::Compare { .. }
+            | Rvalue::Equal { .. }
+            | Rvalue::Print { .. }
+            | Rvalue::Dbg { .. } => {}
+        },
         Statement::TakeApart { tokens, .. } => {
             set.extend(tokens.iter().map(|(token, _)| *token));
             set.sort_unstable_by_key(|token| token.0);
@@ -119,8 +188,7 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
             set.drain(..set.len().saturating_sub(MAX_OPEN));
         }
         Statement::Free(token) => set.retain(|t| t != token),
-        Statement::Assign { .. }
-        | Statement::Take { .. }
+        Statement::Take { .. }
         | Statement::MoveOut { .. }
         | Statement::Store { .. }
         | Statement::Push { .. }

@@ -6194,4 +6194,24 @@ fn store_with_reuse_token_without_take_should_be_rejected() {
         ret(),
     );
     rejects(&b.finish(), 0, a, Rule::Take);
+
+    let mut ok = Builder::new("ok");
+    let a = ok.param("a", Type::array(Type::I64));
+    let tok = token(&mut ok);
+    ok.block(
+        vec![
+            Statement::Take {
+                dest: tok,
+                place: first(a),
+            },
+            Statement::Store {
+                place: first(a),
+                value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: Some(tok),
+            },
+            Statement::Release(a),
+        ],
+        ret(),
+    );
+    assert_eq!(certify(&ok.finish()), Ok(()));
 }

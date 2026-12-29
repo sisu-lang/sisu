@@ -179,24 +179,24 @@ fn main() {
 
     let c1 = Chain.Link(label(seed, "a"), Some(Chain.Link(label(seed, "b"), None)))
     let c1_saved = c1
-    print(chain_text(rewrite_bind(c1, "!")))
-    print(chain_text(c1_saved))
+    print(chain_text(rewrite_bind(c1, "!"))) // ok-a!->ok-b->none
+    print(chain_text(c1_saved)) // ok-a->ok-b->none
 
     let c2 = Chain.Link(label(seed, "c"), Some(Chain.Link(label(seed, "d"), None)))
-    print(chain_text(rewrite_some(c2, "?")))
+    print(chain_text(rewrite_some(c2, "?"))) // ok-c?->ok-d->none
     let c3 = Chain.Link(label(seed, "e"), Some(Chain.Link(label(seed, "f"), None)))
     let c3_saved = c3
-    print(chain_text(rewrite_some(c3, "+")))
-    print(chain_text(c3_saved))
+    print(chain_text(rewrite_some(c3, "+"))) // ok-e+->ok-f->none
+    print(chain_text(c3_saved)) // ok-e->ok-f->none
 
     let n1 = Nested.Link(label(seed, "n1"), Some(Some(Nested.Link(label(seed, "n2"), Some(None)))))
     let n1_saved = n1
-    print(nested_text(rewrite_nested(n1, "!")))
-    print(nested_text(n1_saved))
+    print(nested_text(rewrite_nested(n1, "!"))) // ok-n1!>>ok-n2>none
+    print(nested_text(n1_saved)) // ok-n1>>ok-n2>none
     let n2 = Nested.Link(label(seed, "n3"), Some(Some(Nested.End)))
-    print(nested_text(rewrite_nested_opt(n2, empty_flag, "*")))
+    print(nested_text(rewrite_nested_opt(n2, empty_flag, "*"))) // ok-n3*>none
     let n3 = Nested.Link(label(seed, "n4"), Some(Some(Nested.End)))
-    print(nested_text(rewrite_nested_opt(n3, !empty_flag, "#")))
+    print(nested_text(rewrite_nested_opt(n3, !empty_flag, "#"))) // ok-n4#->none
 
     let e = E.A(
         s: BoxedS(e: E.A(s: BoxedS(e: E.B, k: [label(seed, "k1")]), t: label(seed, "t1")), k: [label(seed, "k2")]),
@@ -204,27 +204,31 @@ fn main() {
     )
     let e_saved = e
     let e_new = rebuild_e(e, "!")
-    print(e_new)
-    print(e_saved)
+    print(
+        e_new
+    ) // A(s: BoxedS(e: A(s: BoxedS(e: B, k: ["ok-k1"]), t: "ok-t1!"), k: ["ok-k2"]), t: "ok-t0!")
+    print(
+        e_saved
+    ) // A(s: BoxedS(e: A(s: BoxedS(e: B, k: ["ok-k1"]), t: "ok-t1"), k: ["ok-k2"]), t: "ok-t0")
 
     let p1 = to_pair(Expr.Neg(Expr.Lit(label(seed, "x"))), empty_flag, seed)
     let ex = Expr.Neg(Expr.Lit(label(seed, "y")))
     let ex_saved = ex
     let p2 = to_pair(ex, !empty_flag, seed)
-    print(expr_text(Expr.Wrap(p1)))
-    print(expr_text(Expr.Wrap(p2)))
-    print(expr_text(ex_saved))
+    print(expr_text(Expr.Wrap(p1))) // (ok-x,-)
+    print(expr_text(Expr.Wrap(p2))) // (ok-y,ok-tail)
+    print(expr_text(ex_saved)) // -ok-y
 
     let mc = MChain.Link(
         Handle(tag: label(seed, "m1")),
         Some(MChain.Link(Handle(tag: label(seed, "m2")), Some(MChain.End)))
     )
-    print(mchain_text(rewrite_mchain(move mc, "!")))
+    print(mchain_text(rewrite_mchain(move mc, "!"))) // ok-m1!:ok-m2!:end
 
     let mb = MBox.Hold(MNode(
         back: Some(MBox.Hold(MNode(back: None, h: Handle(tag: label(seed, "mn2"))))),
         h: Handle(tag: label(seed, "mn"))
     ))
-    print(mbox_text(rewrite_mbox(move mb, "!")))
-    print(mbox_text(MBox.Leaf))
+    print(mbox_text(rewrite_mbox(move mb, "!"))) // ok-mn!>ok-mn2
+    print(mbox_text(MBox.Leaf)) // leaf
 }

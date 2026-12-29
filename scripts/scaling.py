@@ -149,9 +149,11 @@ KNOWN: list[tuple[str, str, int | str]] = [
     # Side-by-side `?.` writes and compound writes on a boxed optional struct trigger the same
     # LLVM alias-analysis cost at -O2 as `struct writes -O2` and `mut take pairs -O2`.
     ("safe chain writes -O2", "optimize", 687),
-    # Side-by-side whole-field boxed struct overwrites emit branchy `drop_boxed`/`store_boxed`
-    # blocks that trigger LLVM DominatorTree updates (`SemiNCAInfo::DeleteReachable`) at -O2.
-    ("field move -O2", "optimize", 687),
+    # Before `drop_box` inlining, `field move -O2` was linear (`r3 = 2.01`, `3.74G`).
+    # After it, it is cheaper through `4n` (`1.73G` vs `1.86G`) and `+12%` at `8n` (`4.17G`,
+    # `r3 = 2.42`). LLVM `GVNPass::processFoldableCondBr`, `SplitCriticalEdge`, and
+    # `DomTreeBuilder::SemiNCAInfo` (`ApplyNextUpdate`, `DeleteReachable`) cause this growth.
+    ("field move -O2", "optimize", 999),
     # Side-by-side boxed `F?` reuse steps trigger LLVM `SmallPtrSetImplBase`/`getUnderlyingObjects`/
     # `IDFCalculatorBase` growth in `LLVMRunPasses` at -O2, the same class of cost as #687.
     ("boxed optional reuse -O2", "optimize", 687),

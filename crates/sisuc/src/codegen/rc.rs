@@ -122,9 +122,9 @@ pub(super) fn counted_core(ty: Type) -> Option<Type> {
 impl<'ctx> Codegen<'ctx, '_> {
     /// Declares `sisu_rc.<kind>.<name>` (or `sisu_words`, `sisu_show.*`, or
     /// `sisu_assert.format.*`) on first use and queues its body. The `kind` is `retain`,
-    /// `release`, `drop`, `eq`, `unique`, `trim`, `concat`, `words`, `fill`, `walk`, `drain`,
-    /// `eq_component`, `unbox`, `free` or `reuse`. The `name` is a class's or an enum's name,
-    /// `string`, or `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
+    /// `release`, `drop`, `drop_box`, `eq`, `unique`, `trim`, `concat`, `words`, `fill`,
+    /// `walk`, `drain`, `eq_component`, `unbox`, `free` or `reuse`. The `name` is a class's or an
+    /// enum's name, `string`, or `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each kind of helper reads best in one place"

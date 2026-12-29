@@ -2665,8 +2665,7 @@ impl Gen<'_> {
     ///   - `"a b".words().len()`: the word count of a string;
     ///   - `gap_sorted`: a chain of three operands in a generic function, with `T` fixed to
     ///     `string`;
-    ///   - `gap_cells`: a consuming `match` with `Some(x)` under a boxed optional field (kept for
-    ///     coverage parity after `copied under` was removed);
+    ///   - `gap_cells`: a consuming `match` with `Some(x)` under a boxed optional field;
     ///   - `gap_tail`: a self call in tail position that passes a named argument;
     /// - a `never` part of a string, as a statement on a branch that does not run;
     /// - the forms of joins and of type inference, each for a function that `tests/run`

@@ -339,8 +339,8 @@ pub(crate) enum Rvalue {
         args: Vec<Operand>,
         reuse: Vec<Option<LocalId>>,
     },
-    /// `reuse` holds one entry per field: `Some(tok)` at a boxed `F` field builds its box into
-    /// the token `tok` of `F`, which the reuse pass gave it.
+    /// `reuse` holds one entry per field: `Some(tok)` at a boxed `F`, `F?`, or `F??` field builds
+    /// its box into the token `tok` of `F`, which the reuse pass gave it.
     Variant {
         id: EnumId,
         variant: usize,
@@ -543,6 +543,8 @@ pub(crate) enum Statement {
         value: Rvalue,
     },
     /// Moves the place's reference into `dest`; the place owns nothing until its store.
+    /// When `dest` is a reuse token, it releases the old payload or drops the shared count
+    /// and stores the empty box or `null` into `dest`.
     Take {
         dest: LocalId,
         place: Place,
@@ -616,7 +618,9 @@ impl Statement {
             Statement::Take { dest, .. } | Statement::MoveOut { dest, .. } => {
                 function.locals[dest.0].counted
             }
-            Statement::Store { value, .. } => certify::counted_value(function, value),
+            Statement::Store { value, reuse, .. } => {
+                reuse.is_some() || certify::counted_value(function, value)
+            }
             Statement::MakeUnique { .. } | Statement::Push { .. } | Statement::Pop { .. } => true,
             Statement::Release(_)
             | Statement::ScopeRelease(_)

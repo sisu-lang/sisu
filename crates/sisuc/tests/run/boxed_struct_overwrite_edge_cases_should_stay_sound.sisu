@@ -78,7 +78,7 @@ fn main() {
     )
     let saved_sub = s
     s.p.n = 2
-    print("sub {saved_sub.p.n} {s.p.n}")
+    print("sub {saved_sub.p.n} {s.p.n}") // sub 1 2
 
     // mut calls on boxed fields still take values, not reuse tokens.
     let mut m = A(
@@ -90,7 +90,7 @@ fn main() {
     let saved_m = m
     bump_b(mut m.p)
     bump_opt(mut m._p, seed)
-    print("mut {saved_m.p.n} {m.p.n} {saved_m._p?.n ?? -1} {m._p?.n ?? -1}")
+    print("mut {saved_m.p.n} {m.p.n} {saved_m._p?.n ?? -1} {m._p?.n ?? -1}") // mut 3 103 4 54
 
     // Non-taken safe mut call store-back, unique and shared.
     let mut xs_u = [
@@ -108,7 +108,7 @@ fn main() {
         )
     ]
     xs_u[0]._p?.mix(mut xs_u[1])
-    print("mix-u {xs_u[0]._p?.n ?? -1} {xs_u[1].n}")
+    print("mix-u {xs_u[0]._p?.n ?? -1} {xs_u[1].n}") // mix-u 27 21
 
     let mut xs_s = [
         A(
@@ -126,7 +126,9 @@ fn main() {
     ]
     let saved_xs = xs_s
     xs_s[0]._p?.mix(mut xs_s[1])
-    print("mix-s {saved_xs[0]._p?.n ?? -1} {xs_s[0]._p?.n ?? -1} {saved_xs[1].n} {xs_s[1].n}")
+    print(
+        "mix-s {saved_xs[0]._p?.n ?? -1} {xs_s[0]._p?.n ?? -1} {saved_xs[1].n} {xs_s[1].n}"
+    ) // mix-s 9 39 30 31
 
     // Boxed F? overwritten with None and runtime None on unique present and shared boxes.
     let mut o_u = A(
@@ -154,7 +156,9 @@ fn main() {
     )
     let saved_od = o_dyn
     o_dyn._p = maybe_b(runtime_false, seed, 2)
-    print("opt-none {o_u._p?.n ?? -1} {saved_o._p?.n ?? -1} {o_s._p?.n ?? -1} {saved_od._p?.n ?? -1} {o_dyn._p?.n ?? -1}")
+    print(
+        "opt-none {o_u._p?.n ?? -1} {saved_o._p?.n ?? -1} {o_s._p?.n ?? -1} {saved_od._p?.n ?? -1} {o_dyn._p?.n ?? -1}"
+    ) // opt-none -1 12 -1 13 -1
 
     // Boxed F?? overwritten with None, Some(None), dynamic None/Some(None), and Some(Some(b)).
     let mut pp_u = A(
@@ -182,7 +186,9 @@ fn main() {
     pp_s2._pp = None
     let mut pp_s3 = saved_pp
     pp_s3._pp = Some(Some(B(_a: None, label: tag(seed, "ppsp", 4), n: 4)))
-    print("pp {pp_n(pp_u._pp)} {pp_n(saved_pp._pp)} {pp_n(pp_s._pp)} {pp_n(pp_s2._pp)} {pp_n(pp_s3._pp)}")
+    print(
+        "pp {pp_n(pp_u._pp)} {pp_n(saved_pp._pp)} {pp_n(pp_s._pp)} {pp_n(pp_s2._pp)} {pp_n(pp_s3._pp)}"
+    ) // pp 2 3 -1 -1 4
 
     // Array-element whole-box overwrite, unique and shared.
     let mut arr_u = [
@@ -194,17 +200,17 @@ fn main() {
     ]
     let saved_arr = arr_s
     arr_s[0].p = B(_a: None, label: tag(seed, "as", 1), n: 8)
-    print("arr {arr_u[0].p.n} {saved_arr[0].p.n} {arr_s[0].p.n}")
+    print("arr {arr_u[0].p.n} {saved_arr[0].p.n} {arr_s[0].p.n}") // arr 6 7 8
 
     // Re-init after MoveOut reuses box and skips zeroed fields.
     let mut mv = A(p: B(_a: None, label: tag(seed, "mv", 0), n: 21), _p: None, _pp: None, n: 0)
     let old = move mv.p
     mv.p = B(_a: None, label: tag(seed, "mv", 1), n: 22)
-    print("move {old.label} {mv.p.label}")
+    print("move {old.label} {mv.p.label}") // move ok-mv-0 ok-mv-1
 
     // Self-referential overwrites preserve value semantics.
     let mut sr = A(p: B(_a: None, label: tag(seed, "sr", 0), n: 40), _p: None, _pp: None, n: 1)
     sr.p = make_from(sr.p)
     sr.p._a = Some(sr)
-    print("self {sr.p.label} {sr.p.n} {sr.p._a?.p?.n ?? -1}")
+    print("self {sr.p.label} {sr.p.n} {sr.p._a?.p?.n ?? -1}") // self ok-sr-0+1 41 41
 }
