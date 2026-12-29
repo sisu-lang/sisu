@@ -437,14 +437,14 @@ another number.
 ## Coverage and performance
 
 `make coverage [BASE=<base>]` runs the tests under `cargo-llvm-cov` and prints
-a `Coverage:` line, then two lists, and a third when it measures branches.
-"Uncovered regions touching changed code"
-names regions that a changed line touches. "Other uncovered regions in changed
-files (advisory)" names the rest of those files, and any region on an
-`unreachable!` or `panic!` line, whose message states an invariant no test
-should reach. It also names a region on an `assert!`, `assert_eq!` or
-`assert_ne!` line that ran (or a `debug_` one): such a region is the message,
-which runs only when the assert fails. Test code is left out:
+a `Coverage:` line, then two lists, or three when it measures branches.
+First, "Uncovered regions touching changed code" names regions that a changed
+line touches. When it measures branches, "Missed branches on changed lines"
+comes next. Last, "Other uncovered regions in changed files (advisory)" names
+the rest of those files. It also names any region on an `unreachable!` or
+`panic!` line, whose message states an invariant no test should reach. It also
+names a region on an `assert!`, `assert_eq!` or `assert_ne!` line that ran (or a
+`debug_` one): such a region is the message, which runs only when the assert fails. Test code is left out:
 `crates/*/tests/`, and unit-test modules in their own file, `src/**/tests.rs`
 or under `src/**/tests/`. With the nightly toolchain, the `#[cfg(test)]`
 modules and functions are left out too (see below). The `Coverage:` line comes again as the last line,
@@ -458,8 +458,8 @@ unstable, so the run uses the nightly toolchain that
 `rustup toolchain install $(cat scripts/coverage-toolchain) --profile minimal --component llvm-tools-preview`.
 When that toolchain is not installed, or has no `llvm-tools-preview`, the run
 prints one warning line with this command and measures lines and regions only.
-A run with branches adds `branches X.X%` to the `Coverage:` line and a third list, "Missed branches on
-changed lines". It gives one line for each changed line that has a branch
+A run with branches adds `branches X.X%` to the `Coverage:` line and prints
+"Missed branches on changed lines" between the two region lists. It gives one line for each changed line that has a branch
 outcome which no test took: `path:line: missed N of M: <source>`. M is the
 number of outcomes of the line (two for each condition, such as an `if` or a
 side of `&&` or `||`). The list leaves out `assert!` lines and `unreachable!` or
@@ -470,7 +470,7 @@ can leave out a line. It also leaves out these lines:
 the other lines of a multi-line `assert!`; a line that ends in `else {` and
 whose next line is such a panic; the lines of an inline `#[cfg(test)] mod` in the same
 file. The region lists keep their own rules for these. It says `(none)` when no
-line qualifies. A run with lines only has no third list. The nightly `Coverage` job
+line qualifies. A run with lines only skips that list. The nightly `Coverage` job
 of CI measures branches too and prints `Branch coverage (exact)`. It fails when
 line coverage is below 98.0%, when branch coverage is below 95.0%, or when the
 branch figure is missing. The figures are of product code. Each `#[cfg(test)]`
@@ -1013,7 +1013,7 @@ The check has three limits:
 When you add a new expression operator, check these four sites:
 
 - `Expectation::Member` propagation in `join_operands` (`crates/sisuc/src/check/operator.rs`).
-- Composite `holds_infer()` rejection.
+- Composite `holds_infer()` rejection in `integers` and `equal_parts` (`crates/sisuc/src/check/operator.rs`).
 - E0156 walks in `mentions_ambiguous_method` (`crates/sisuc/src/check/generic.rs`).
 - `Lets::value` in `crates/sisuc/src/generate/coverage.rs`.
 

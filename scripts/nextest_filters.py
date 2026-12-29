@@ -3,7 +3,8 @@
 A filter that matches no test does nothing and says nothing: a renamed test then loses its
 override. A `default-filter` is checked the same way. It also must leave out only the memory tests
 (`DEFAULT_FILTER_OUT`) and the form matrix binary (`DEFAULT_FILTER_OUT_BINARY`). Then a loose leaf
-cannot drop other tests from `make test`.
+cannot drop other tests from `make test`. It also checks that `build-runtime` covers each
+`#[cfg(test)]` module in `crates/sisuc/src/` that calls `test_runtime`.
 
 Usage: python3 nextest_filters.py CONFIG LIST_JSON
 CONFIG is .config/nextest.toml. LIST_JSON is the output of
@@ -11,9 +12,10 @@ CONFIG is .config/nextest.toml. LIST_JSON is the output of
 matches no test. It prints one for each leaf that is not `=name` or a substring: nextest also has
 /regex/, ~x and #glob, which this check does not read. It also prints one line for each test that
 the default-filter leaves out and that is no memory test. It does the same for a binary that is
-not the form matrix. It prints one for each memory test that the default-filter keeps. It exits 1
-when it prints a line. It prints each line where a stale leaf is. It skips an override with a
-`platform` key. It prints nothing and exits 0 when every leaf is fine.
+not the form matrix. It prints one for each memory test that the default-filter keeps. It prints
+one line for each `#[cfg(test)]` module calling `test_runtime` without a matching `build-runtime`
+prefix. It exits 1 when it prints a line. It prints each line where a stale leaf is. It skips an
+override with a `platform` key. It prints nothing and exits 0 when every check passes.
 """
 
 import json
@@ -107,8 +109,30 @@ def _module_prefix(src_root: Path, path: Path) -> tuple[str, ...]:
     return (*rel.parent.parts, rel.stem)
 
 
+def _out_of_line_runtime_files(src_root: Path, sub_dir: Path, mod_name: str) -> list[str]:
+    """Return relative paths of out-of-line files under `mod_name` calling `test_runtime(`."""
+    flat = sub_dir / f"{mod_name}.rs"
+    dir_mod = sub_dir / mod_name / "mod.rs"
+    if flat.is_file():
+        files = [flat]
+    elif dir_mod.is_file():
+        files = sorted(dir_mod.parent.rglob("*.rs"))
+    else:
+        return []
+    return [
+        f.relative_to(src_root).as_posix()
+        for f in files
+        if _calls_test_runtime(strip_rust(f.read_text(encoding="utf-8")))
+    ]
+
+
 def _test_runtime_modules(src_root: Path) -> list[tuple[str, str]]:
-    """Return sorted `(path, prefix::)` pairs for test modules that call `test_runtime(`."""
+    """Return sorted `(path, prefix::)` pairs for test modules that call `test_runtime(`.
+
+    shortcut: this checks direct `test_runtime(` calls inside `#[cfg(test)]` modules and does
+    not trace indirect standalone `#[cfg(test)] fn` helpers like `fuzz_program::stdout_of`.
+    Upgrade when a second such helper is added.
+    """
     found: set[tuple[str, str]] = set()
     for path in sorted(src_root.rglob("*.rs")):
         code = strip_rust(path.read_text(encoding="utf-8"))
@@ -129,12 +153,8 @@ def _test_runtime_modules(src_root: Path) -> list[tuple[str, str]]:
                 if _calls_test_runtime(code[open_brace + 1 : close_brace]):
                     found.add((path.relative_to(src_root).as_posix(), prefix))
             else:
-                for candidate in (sub_dir / f"{mod_name}.rs", sub_dir / mod_name / "mod.rs"):
-                    if candidate.is_file():
-                        body = strip_rust(candidate.read_text(encoding="utf-8"))
-                        if _calls_test_runtime(body):
-                            found.add((candidate.relative_to(src_root).as_posix(), prefix))
-                        break
+                for rel_path in _out_of_line_runtime_files(src_root, sub_dir, mod_name):
+                    found.add((rel_path, prefix))
     return sorted(found)
 
 

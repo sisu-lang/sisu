@@ -39,10 +39,10 @@ def _read_attr_stack(code: str, start: int) -> tuple[int, bool]:
     while pos < length:
         while pos < length and code[pos].isspace():
             pos += 1
-        if pos + 1 < length and code[pos] == "#" and code[pos + 1] == "[":
+        if (attr_match := ATTR_START.match(code, pos)) is not None:
             attr_start = pos
             depth = 0
-            pos += 1
+            pos = attr_match.end() - 1
             while pos < length:
                 if code[pos] == "[":
                     depth += 1
@@ -1408,6 +1408,11 @@ class ScalingTest(unittest.TestCase):
                     "#[inline(never)]\n#[cfg(test)]\n#[cfg_attr(coverage_nightly, coverage(off))]\n"
                     "pub(crate) fn foo<'a>() {}\n"
                 ),
+                False,
+            ),
+            (
+                "cfg(test) with whitespace between # and [",
+                "# [cfg(test)]\nfn foo() {}\n",
                 False,
             ),
             ("non-test generic function", "pub(crate) fn foo<'a>() {}\n", True),

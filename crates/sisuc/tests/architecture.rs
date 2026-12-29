@@ -3760,6 +3760,19 @@ impl<'ast> Visit<'ast> for RestPatternGuard {
         }
         visit::visit_pat_struct(self, pat);
     }
+
+    fn visit_pat_tuple_struct(&mut self, pat: &'ast syn::PatTupleStruct) {
+        if pat.elems.iter().any(|p| matches!(p, syn::Pat::Rest(_)))
+            && is_tir_walker_pattern(&pat.path)
+        {
+            self.violations.push(format!(
+                "`{}` uses `..` in `{}`",
+                self.walker,
+                path_text(&pat.path)
+            ));
+        }
+        visit::visit_pat_tuple_struct(self, pat);
+    }
 }
 
 /// Reports every `..` rest pattern over `tir::` struct or variant patterns in the coverage
@@ -3902,13 +3915,13 @@ fn coverage_rest_pattern_and_check_raw_find_guards_should_reject_violations() {
     let dirty_walkers = syn::parse_file(
         "fn walk_stmt(s: tir::Stmt) { match s { tir::Stmt::Let { init, .. } => {} _ => {} } }
          fn walk_place(p: tir::Place) { match p { tir::Place::Local(_) => {} _ => {} } }
-         fn walk_expr(e: tir::ExprKind) { match e { tir::ExprKind::MutCall { call, .. } => {} _ => {} } }",
+         fn walk_expr(e: tir::ExprKind) { match e { tir::ExprKind::MutCall { call, .. } => {} tir::ExprKind::Int(..) => {} _ => {} } }",
     )
     .expect("dirty walker snippet should parse");
     let walker_violations = coverage_walker_rest_patterns(&dirty_walkers);
     assert_eq!(
         walker_violations.len(),
-        2,
+        3,
         "unexpected walker violations: {walker_violations:?}"
     );
     assert!(
@@ -3920,6 +3933,11 @@ fn coverage_rest_pattern_and_check_raw_find_guards_should_reject_violations() {
         walker_violations
             .iter()
             .any(|v| v.contains("walk_expr") && v.contains("tir::ExprKind::MutCall"))
+    );
+    assert!(
+        walker_violations
+            .iter()
+            .any(|v| v.contains("walk_expr") && v.contains("tir::ExprKind::Int"))
     );
 
     let clean_walkers = syn::parse_file(
