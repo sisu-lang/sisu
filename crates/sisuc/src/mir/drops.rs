@@ -556,7 +556,7 @@ fn compute_abort_info(function: &Function, preds: &[Vec<BlockId>]) -> AbortInfo 
         remaining.push(block.term.successors().count());
         if matches!(
             block.term,
-            Terminator::Panic { .. } | Terminator::Unreachable
+            Terminator::Panic { .. } | Terminator::AssertPanic { .. } | Terminator::Unreachable
         ) {
             work.push(BlockId(b));
         }
@@ -989,7 +989,10 @@ fn edge_target_mut(term: &mut Terminator, edge_index: usize) -> &mut BlockId {
                     .expect("switch value edge index should match an arm or otherwise")
             }
         }
-        Terminator::Return(_) | Terminator::Panic { .. } | Terminator::Unreachable => {
+        Terminator::Return(_)
+        | Terminator::Panic { .. }
+        | Terminator::AssertPanic { .. }
+        | Terminator::Unreachable => {
             unreachable!("exit terminator should have no outgoing edge")
         }
     }

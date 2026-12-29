@@ -20,7 +20,9 @@ fn release_locals(block: &Block) -> Vec<LocalId> {
             | Statement::End(_)
             | Statement::TakeApart { .. }
             | Statement::Pop { .. }
-            | Statement::Free(_) => None,
+            | Statement::Free(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => None,
         })
         .collect()
 }
@@ -42,7 +44,9 @@ fn free_locals(block: &Block) -> Vec<LocalId> {
             | Statement::End(_)
             | Statement::TakeApart { .. }
             | Statement::Pop { .. }
-            | Statement::Release(_) => None,
+            | Statement::Release(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => None,
         })
         .collect()
 }
@@ -1145,7 +1149,9 @@ fn moved_out_take_temp_should_keep_guarded_scope_release() {
             | Statement::Check(_)
             | Statement::End(_)
             | Statement::TakeApart { .. }
-            | Statement::Free(_) => None,
+            | Statement::Free(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => None,
         })
         .collect();
     let take_temps: Vec<LocalId> = f
@@ -1166,7 +1172,9 @@ fn moved_out_take_temp_should_keep_guarded_scope_release() {
             | Statement::Check(_)
             | Statement::End(_)
             | Statement::TakeApart { .. }
-            | Statement::Free(_) => None,
+            | Statement::Free(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => None,
         })
         .collect();
     assert!(
@@ -1261,7 +1269,9 @@ fn panicking_and_looping_guards_should_not_release_borrowed_scrutinee() {
                     | Statement::Check(_)
                     | Statement::End(_)
                     | Statement::TakeApart { .. }
-                    | Statement::Free(_) => None,
+                    | Statement::Free(_)
+                    | Statement::RecordAssert
+                    | Statement::Cover(_) => None,
                 })
             })
             .unwrap_or_else(|| panic!("guard borrow should exist in {name}:\n{text}"));
@@ -1327,7 +1337,9 @@ fn move_out_or_binding_should_release_on_dead_branch() {
             | Statement::Check(_)
             | Statement::End(_)
             | Statement::TakeApart { .. }
-            | Statement::Free(_) => None,
+            | Statement::Free(_)
+            | Statement::RecordAssert
+            | Statement::Cover(_) => None,
         })
         .expect("`s` should be defined by MoveOut");
     assert!(
@@ -1351,6 +1363,7 @@ fn move_out_or_binding_should_release_on_dead_branch() {
             | Terminator::Goto(_)
             | Terminator::Return(_)
             | Terminator::Panic { .. }
+            | Terminator::AssertPanic { .. }
             | Terminator::IfPresent { .. }
             | Terminator::SwitchValue { .. }
             | Terminator::SwitchTag { .. }
