@@ -2628,6 +2628,102 @@ mod tests {
     }
 
     #[test]
+    fn run_test_and_verify_should_gate_post_mono_function_types() {
+        // GIVEN clean @test files where TypeKind::Function enters locals only after mono
+        let dir = std::env::temp_dir().join(format!(
+            "sisu-m9-task1-post-mono-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock should be after epoch")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("temp dir should be created");
+        let sources = [
+            (
+                "generic_arg.sisu",
+                "fn foo<T>() {\n    let _x: T? = None\n}\n@test\nfn t() {\n    foo<() -> unit>()\n    assert(true)\n}\n",
+            ),
+            (
+                "assoc_type.sisu",
+                "interface Source { type Item }\nstruct S {}\nextend S: Source { type Item = () -> unit }\nfn use_source<T: Source>() {\n    let _x: T.Item? = None\n}\n@test\nfn t() {\n    use_source<S>()\n    assert(true)\n}\n",
+            ),
+        ];
+        let make_backend = || Backend {
+            level: OptLevel::O0,
+            rc_checks: false,
+            linker: None,
+            allocator: None,
+            sanitize: None,
+            units: None,
+            takes: mir::Takes::On,
+        };
+        let mut results = Vec::new();
+        for (file, src) in sources {
+            let path = dir.join(file);
+            fs::write(&path, src).expect("probe file should be written");
+            let test_args = args::TestArgs {
+                source: Source::File(path.clone()),
+                filter: None,
+                list: false,
+                jobs: 1,
+                timeout_secs: 5,
+                nocapture: false,
+                backend: make_backend(),
+            };
+            let verify_args = args::VerifyArgs {
+                source: Source::File(path),
+                jobs: 1,
+                timeout_secs: 5,
+                since: None,
+                all_coverage: true,
+                min_coverage: 0.0,
+                no_asan: true,
+                backend: make_backend(),
+            };
+            let mut test_out = Vec::new();
+            let test_exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                on_compiler_stack(|| {
+                    run_test_with(
+                        Reporter::new(&mut test_out, Format::Text, false),
+                        &test_args,
+                        false,
+                    )
+                })
+            }));
+            let mut verify_out = Vec::new();
+            let verify_exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                on_compiler_stack(|| {
+                    run_verify_with(
+                        Reporter::new(&mut verify_out, Format::Text, false),
+                        &verify_args,
+                        false,
+                    )
+                })
+            }));
+            results.push((file, test_exit, test_out, verify_exit, verify_out));
+        }
+        drop(fs::remove_dir_all(&dir));
+        // THEN both `run_test_with` and `run_verify_with` return failure with E0083
+        for (file, test_exit, test_out, verify_exit, verify_out) in results {
+            assert_eq!(
+                test_exit.unwrap_or_else(|_| panic!("run_test_with panicked on {file}")),
+                ExitCode::FAILURE,
+                "{file}"
+            );
+            let test_text = String::from_utf8(test_out).expect("output should be UTF-8");
+            assert!(test_text.contains("E0083"), "{file}: {test_text}");
+            assert_eq!(
+                verify_exit.unwrap_or_else(|_| panic!("run_verify_with panicked on {file}")),
+                ExitCode::FAILURE,
+                "{file}"
+            );
+            let verify_text = String::from_utf8(verify_out).expect("output should be UTF-8");
+            assert!(verify_text.contains("E0083"), "{file}: {verify_text}");
+        }
+    }
+
+    #[test]
     fn first_function_type_should_skip_prelude_spans() {
         // GIVEN a clean program instantiating a prelude enum with a function type argument
         let src = "fn main() {\n    let _x: Result<() -> unit, i64> = Err(1)\n}\n";

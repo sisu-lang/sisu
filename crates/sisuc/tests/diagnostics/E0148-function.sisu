@@ -1,0 +1,25 @@
+// GIVEN function types in a struct conformance, a generic bound, an interface inheritance list,
+// and an alias bound
+// WHEN `sisu check` checks the program
+// THEN each reports E0148 saying it is a function type, not an interface
+type Callback = () -> unit
+
+struct S: () -> unit {
+    x: i64
+}
+
+fn _call<T: () -> unit>(_cb: T) {
+    print(1)
+}
+
+interface Sub: () -> unit {
+    fn run(self)
+}
+
+fn _alias<T: Callback>(_cb: T) {
+    print(2)
+}
+
+fn main() {
+    print(3)
+}

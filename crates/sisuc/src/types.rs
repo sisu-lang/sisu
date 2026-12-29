@@ -2408,10 +2408,11 @@ mod tests {
         READS.set(0);
         assert!(deep.holds_function());
         assert_eq!(READS.get(), 1);
-        // GIVEN a 6-parameter function type of long struct names exceeding NAME_LIMIT
+        // GIVEN a 7-parameter function type of long struct names exceeding NAME_LIMIT inside
+        // `Step::FnRest`
         let long_name = "VeryLongStructNameForTruncatedFunctionTypeTest";
         let s = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
-        let long_fn = Type::function(&[s, s, s, s, s, s], Type::I64, &[ParamMode::Plain; 6]);
+        let long_fn = Type::function(&[s, s, s, s, s, s, s], Type::I64, &[ParamMode::Plain; 7]);
         // WHEN formatted with `write_type`
         let mut out = String::new();
         let cut = write_type(&mut out, long_fn, |_| long_name);

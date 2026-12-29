@@ -22021,24 +22021,11 @@ fn function_type_unification_object_safety_and_cycles_should_be_sound() {
 }
 
 #[test]
-fn function_type_bounds_should_report_not_an_interface() {
-    // GIVEN function types in struct conformance, generic bound, and interface inheritance
-    let rows = [
-        (
-            "struct conformance",
-            "struct S: () -> unit {}\nfn main() {}\n".to_string(),
-            vec![(Code::NotAnInterface, (1, 11))],
-        ),
-        (
-            "generic bound",
-            "fn f<T: () -> unit>(x: T) {}\nfn main() {}\n".to_string(),
-            vec![(Code::NotAnInterface, (1, 9))],
-        ),
-        (
-            "interface inheritance",
-            "interface I: () -> unit {}\nfn main() {}\n".to_string(),
-            vec![(Code::NotAnInterface, (1, 14))],
-        ),
-    ];
-    error_rows(&rows);
+fn function_type_join_should_not_misblame_fitting_open_leaf() {
+    // GIVEN a join where `make()` returns `(A) -> unit` matching `[(T?) -> unit]`
+    let src = "fn make<A>() -> (A) -> unit { panic(\"x\") }\nfn sink<T>(a: [(T?) -> unit], b: [(T?) -> unit]) {}\nfn run(g: (i64?) -> unit, h: (string?) -> unit) {\n    sink([make(), g], [h])\n}\nfn main() {}\n";
+    // WHEN checked
+    // THEN `make()` is not blamed as a misfit; only the `i64` vs `string` conflict at `h` is
+    // reported
+    codes(src, &[(Code::Mismatch, (4, 24))]);
 }

@@ -16251,4 +16251,25 @@ mod tests {
         let _inner = table.snapshot();
         table.rollback(outer);
     }
+
+    #[test]
+    fn leaf_fits_should_match_function_head_without_recursing() {
+        use crate::ast::ParamMode;
+        use crate::types::HOLE_INDEX;
+        // GIVEN `(T?) -> unit`, `(_) -> unit`, and mode/arity mismatches
+        let t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let hole = Type::intern(TypeKind::Param(Symbol::intern("_"), HOLE_INDEX));
+        let place = Type::function(&[Type::optional(t)], Type::UNIT, &[ParamMode::Plain]);
+        let got = Type::function(&[hole], Type::UNIT, &[ParamMode::Plain]);
+        let bad_mode = Type::function(&[hole], Type::UNIT, &[ParamMode::Mut]);
+        let bad_arity = Type::function(&[], Type::UNIT, &[]);
+        // WHEN checking `leaf_fits` and `leaf_fits_exact`
+        // THEN matching head/mode/arity fits and mismatches do not
+        assert!(leaf_fits(place, got, 0));
+        assert!(leaf_fits_exact(place, got));
+        assert!(!leaf_fits(place, bad_mode, 0));
+        assert!(!leaf_fits(place, bad_arity, 0));
+        assert!(!leaf_fits_exact(place, bad_mode));
+        assert!(!leaf_fits_exact(place, bad_arity));
+    }
 }
