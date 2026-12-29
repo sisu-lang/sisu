@@ -99,28 +99,12 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("ast::AttrValue::Word", "only a mistake has one"),
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
     (
-        "ast::TypeKind::Function",
-        "function types are gated until Task 4 adds fuzzer rules",
-    ),
-    (
-        "types::TypeKind::Function",
-        "function types are gated until Task 4 adds fuzzer rules",
-    ),
-    (
         "types::Step::FnRest",
-        "private printer step for function types, gated until Task 4",
+        "a private worklist item of `types::write_steps`, which is no type",
     ),
     (
         "types::Step::Arrow",
-        "private printer step for function types, gated until Task 4",
-    ),
-    (
-        "tir::ExprKind::FuncRef",
-        "function values are gated until Task 4 adds fuzzer rules",
-    ),
-    (
-        "tir::ExprKind::CallValue",
-        "indirect calls are gated until Task 4 adds fuzzer rules",
+        "a private worklist item of `types::write_steps`, which is no type",
     ),
     (
         "tir::CompileMode::Check",

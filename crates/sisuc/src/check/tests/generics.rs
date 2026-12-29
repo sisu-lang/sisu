@@ -2850,8 +2850,8 @@ fn other_arguments_should_bind_on_their_own() {
     ]);
 }
 
-/// Whether an argument needs context goes by what its names resolve to: a call's callee by
-/// its declaration, whatever local takes the name, and a local before a variant.
+/// Whether an argument needs context goes by what its names resolve to: the innermost binding
+/// in scope for a call's callee, and a local before a variant.
 #[test]
 fn context_should_follow_name_resolution() {
     codes(
