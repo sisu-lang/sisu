@@ -1,0 +1,168 @@
+// GIVEN inner generic calls, structs, and enums that hold late nested-join arguments
+// WHEN `main` runs those expressions inside outer joins and coalesce expressions
+// THEN each call settles its argument cleanly, wraps values, and prints the expected output
+interface FirstOpt {
+    fn opt(self) -> i64?
+    fn val(self) -> i64
+    fn val_iu(self) -> i64
+    fn sopt(self) -> string?
+}
+
+interface SecondOpt {
+    fn opt(self) -> string
+    fn val(self) -> string
+    fn val_iu(self) -> u8
+    fn sopt(self) -> i64
+}
+
+interface Assoc {
+    type Item
+    fn item(self) -> Self.Item
+}
+
+struct S {}
+
+extend S: FirstOpt {
+    fn opt(self) -> i64? { Some(7) }
+    fn val(self) -> i64 { 1 }
+    fn val_iu(self) -> i64 { 1 }
+    fn sopt(self) -> string? { Some("a" + "b") }
+}
+
+extend S: SecondOpt {
+    fn opt(self) -> string { "no" }
+    fn val(self) -> string { "no" }
+    fn val_iu(self) -> u8 { 2 }
+    fn sopt(self) -> i64 { 9 }
+}
+
+struct AI {}
+
+extend AI: Assoc {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+
+struct Boxed<T> {
+    v: T
+}
+
+enum Wrap<T> {
+    One(T)
+}
+
+struct Pair<T, U> {
+    x: T
+    y: U
+}
+
+fn id<T>(x: T) -> T { x }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn first<T>(a: T, _b: T) -> T { a }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn take_i64(x: i64) -> i64 { x }
+fn fst<T, U>(p: Pair<T, U>?) -> T? {
+    if let Some(v) = p { Some(v.x) } else { None }
+}
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> {
+    Pair(x: a, y: b)
+}
+fn with_assoc_ret<U: Assoc, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? {
+    if let Some(p) = x { Some(p.x) } else { None }
+}
+
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let a = AI()
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 9
+
+    let a1: [i64?] = [id(Some([s.val(), 1])), Some([Some(2)])][0] ?? []
+    print(a1[0] ?? 0) // 1
+
+    let a2: Boxed<[i64?]> = [Some(Boxed(v: [s.val(), 1])), Some(Boxed(v: [Some(2)]))][0] ?? Boxed(v: [])
+    print(a2.v[0] ?? 0) // 1
+
+    let a3: [string??] = [id(Some([s.sopt(), Some("e" + "f")])), Some([Some(Some("z"))])][0] ?? []
+    print((a3[0] ?? Some("n")) ?? "n") // ab
+
+    let a4: [string??] = [Some(id([s.sopt(), Some("e" + "f")])), Some([Some(Some("z"))])][0] ?? []
+    print((a4[0] ?? Some("n")) ?? "n") // ab
+
+    let a5: i64? = [id(Some(if c { s.val() } else { 1 })), Some(Some(2))][0] ?? None
+    print(a5 ?? 0) // 1
+
+    let a6: [i64?] = (if c { id(Some([s.val(), 1])) } else { Some([s.opt()]) }) ?? []
+    print(a6[0] ?? 0) // 1
+
+    let a7: [i64?] = [Some([s.opt()]), id(Some([s.val(), 1]))][1] ?? []
+    print(a7[0] ?? 0) // 1
+
+    let a8: i64? = id(Some(if c { s.val() } else { 1 })) ?? Some(2)
+    print(a8 ?? 0) // 1
+
+    let a9: i64? = id(Some(if c { s.val() } else { 1 })) ?? None
+    print(a9 ?? 0) // 1
+
+    let a10: [string??] = [Some(Boxed(v: [s.sopt(), Some("e" + "f")])), Some(Boxed(v: [Some(Some("z"))]))][0]?.v ?? []
+    print((a10[0] ?? Some("n")) ?? "n") // ab
+
+    let a11: Wrap<[i64?]> = [Some(Wrap.One([s.val(), 1])), Some(Wrap.One([Some(2)]))][0] ?? Wrap.One([])
+    match a11 {
+        Wrap.One(xs) => print(xs[0] ?? 0) // 1
+    }
+
+    let a12: Wrap<[string??]> = [Some(Wrap.One([s.sopt(), Some("e" + "f")])), Some(Wrap.One([Some(Some("z"))]))][0] ?? Wrap.One([])
+    match a12 {
+        Wrap.One(xs) => print((xs[0] ?? Some("n")) ?? "n") // ab
+    }
+
+    let a13: [i64?] = [id_eq(Some([s.val(), 1])), Some([Some(2)])][0] ?? []
+    print(a13[0] ?? 0) // 1
+
+    let a14: [u8?] = [id(Some([s.val_iu(), 1])), Some([Some(u)])][0] ?? []
+    print(a14[0] ?? 0) // 2
+
+    let a15 = id(Some([s.val(), 1]))
+    print((a15 ?? [])[0]) // 1
+
+    let a16: [i64?] = [id(Some([if c { s.val() } else { 1 }; 2])), Some([Some(2)])][0] ?? []
+    print(a16[0] ?? 0) // 1
+
+    let a17: [string??] = first(Some([s.sopt(), Some("e" + "f")]), Some([Some(opt_none(s.val()))])) ?? []
+    print((a17[0] ?? Some("n")) ?? "n") // ab
+
+    let a18: [i64?] = first(Some([s.val(), 1]), Some([opt_none(s.val())])) ?? []
+    print(a18[0] ?? 0) // 1
+
+    let a19: [i64?] = [id(Some([s.val(), Some(1)])), None][0] ?? []
+    print(a19[0] ?? 0) // 1
+
+    let _ = [drop_it(Some([s.val(), 1])), drop_it(Some([1]))]
+    print([to_i64(Some([s.val(), 1])), 1][0]) // 42
+
+    let a20: i64? = [fst(Some(if c { Pair(x: take_i64(s.val()), y: "a") } else { Pair(x: 2, y: "b") })), Some(Some(3))][0] ?? None
+    print(a20 ?? 0) // 1
+
+    let a21: Pair<i64, [i64?]?> = [f_pair2(1, Some([s.val(), 1])), Pair(x: 1, y: Some([Some(2)]))][0]
+    print((a21.y ?? [])[0] ?? 0) // 1
+
+    let a22: [i64?] = [with_assoc_ret(a, Some(if c { Pair(x: [s.val(), 1], y: 1) } else { Pair(x: [2], y: 1) })), Some([Some(3)])][0] ?? []
+    print(a22[0] ?? 0) // 1
+
+    let a23: i64? = [id(Some(dbg(if c { s.val() } else { 1 }))), Some(Some(2))][0] ?? None
+    print(a23 ?? 0) // 1
+
+    let a24: i64? = [id(Some(match k { 0 => s.val(); _ => 1 })), Some(Some(2))][0] ?? None
+    print(a24 ?? 0) // 1
+
+    let a25: i64? = [id(Some(if let Some(_) = os { s.val() } else { 1 })), Some(Some(2))][0] ?? None
+    print(a25 ?? 0) // 1
+
+    let a26: [i64?] = [id(Some([s.val(), loop { break 1 }])), Some([Some(2)])][0] ?? []
+    print(a26[0] ?? 0) // 1
+}

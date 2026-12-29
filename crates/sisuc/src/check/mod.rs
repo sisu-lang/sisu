@@ -1085,8 +1085,8 @@ struct TableState {
     local_let_log: Vec<Span>,
     /// Disjoint maximal spans of dropped held arguments (`start -> end`).
     dropped_held: BTreeMap<usize, usize>,
-    /// Active join-pick guide `(target_span, guide_type, allow_optional)`.
-    pick_guide: Option<(Span, Type, bool)>,
+    /// Active join-pick guide `(target_span, guide_type, mode)`.
+    pick_guide: Option<(Span, Type, PickMode)>,
     /// Expression-level pre-`default_open` type of each `Expectation::Member` join.
     pick_join_tys: FxHashMap<Span, Type>,
     /// Insertion log for `pick_join_tys` so speculative rollbacks undo new entries.
@@ -1119,8 +1119,33 @@ struct TableStateMark {
     let_bindings: FxHashMap<Span, String>,
     open_let_span: Option<Span>,
     dropped_held: BTreeMap<usize, usize>,
-    pick_guide: Option<(Span, Type, bool)>,
+    pick_guide: Option<(Span, Type, PickMode)>,
     pick_join_log: usize,
+}
+
+/// How a context pick guide matches optional return types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PickMode {
+    /// Match the target type, or its payload when the target is optional.
+    Exact,
+    /// Also match one extra optional layer after the target and its payload.
+    AllowOptional,
+    /// On a non-safe call, match one extra optional layer before falling back to payload.
+    PreferOptional,
+}
+
+impl PickMode {
+    pub(super) fn allows_optional(self) -> bool {
+        matches!(self, Self::AllowOptional | Self::PreferOptional)
+    }
+
+    /// Downgrades `PreferOptional` when stepping inside a container (`Some`, `[...]`, `[v; n]`).
+    pub(super) fn inside_container(self) -> Self {
+        match self {
+            Self::PreferOptional => Self::AllowOptional,
+            other => other,
+        }
+    }
 }
 
 impl TableState {
@@ -2233,16 +2258,16 @@ impl Checker<'_> {
     }
 
     /// Returns the active join-pick guide for `span`, when it matches.
-    pub(super) fn pick_guide(&self, span: Span) -> Option<(Type, bool)> {
+    pub(super) fn pick_guide(&self, span: Span) -> Option<(Type, PickMode)> {
         self.table_state
             .pick_guide
-            .and_then(|(target, ty, allow)| (target == span).then_some((ty, allow)))
+            .and_then(|(target, ty, mode)| (target == span).then_some((ty, mode)))
     }
 
     /// Runs `f` with `pick_guide` set to `guide`, then restores the outer guide.
     pub(super) fn with_pick_guide<R>(
         &mut self,
-        guide: Option<(Span, Type, bool)>,
+        guide: Option<(Span, Type, PickMode)>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let outer = self.table_state.pick_guide;
