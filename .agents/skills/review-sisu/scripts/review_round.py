@@ -511,14 +511,18 @@ def read_rulings(path: Path, round_number: int) -> dict[str, str]:
 
 
 def rulings(run: Path, round_number: int, reports: list[str]) -> int:
-    """Return 1 when a finding of a report has no ruling. Print the rulings of each reviewer."""
+    """Check rulings and retro entries for each report, and print counts per reviewer."""
     ruled = read_rulings(run / f"rulings-{round_number}.md", round_number)
+    retro_path = run / "retro.md"
+    retro = retro_path.read_text(encoding="utf-8") if retro_path.exists() else ""
     status = 0
     for stem in reports:
-        report = (run / numbered(stem, round_number)).read_text(encoding="utf-8")
-        found = re.findall(r"^### (\d+)\.", report, flags=re.MULTILINE)
+        report_name = numbered(stem, round_number)
+        report = (run / report_name).read_text(encoding="utf-8")
+        report_stem = Path(report_name).stem
+        found = FINDING.findall(report)
         counts: dict[str, int] = {}
-        for n in found:
+        for n, block in found:
             ruling = ruled.get(f"{stem} {n}")
             if ruling is None:
                 print(f"review_round: no ruling: {stem} {n}")
@@ -532,6 +536,20 @@ def rulings(run: Path, round_number: int, reports: list[str]) -> int:
                 status = 1
             else:
                 counts[ruling] = counts.get(ruling, 0) + 1
+                if (
+                    ruling == "Accept"
+                    and field(block, "Severity") == "blocking"
+                    and not re.search(
+                        rf"^{re.escape(report_stem)} {n}:\s*([^\s:\n][^:\n]*?):\s*(\S.*)$",
+                        retro,
+                        flags=re.MULTILINE,
+                    )
+                ):
+                    print(
+                        "review_round: no retro.md entry for accepted blocking finding: "
+                        f"{report_stem} {n}"
+                    )
+                    status = 1
         summary = ", ".join(f"{count} {ruling}" for ruling, count in counts.items())
         print(f"{stem}: {len(found)} findings: {summary or 'none'}")
     return status

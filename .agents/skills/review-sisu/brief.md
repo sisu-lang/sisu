@@ -88,7 +88,7 @@ languages do, not by what Sisu did before.
 10. **Structure and future tolerance.** A target that breaks a `docs/register.md`
     ruling blocks. A target that grows a debt row blocks unless the target or
     "Focus" names the row. Flag hard-coded assumptions that amplify work for
-    upcoming work in `docs/register.md` (struct migration, closures, `T | E`,
+    upcoming work in `docs/register.md` (closures, `T | E`,
     `FixedArray`, or a new nominal kind). Respect a documented `shortcut:`
     comment unless this diff crosses its upgrade trigger. Flag a `shortcut:`
     whose trigger this diff crosses or whose limit is now stale. Flag a new
