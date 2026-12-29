@@ -48,6 +48,7 @@ fn main() {
 **Fields**
 
 - A field is `name: Type`. A field of a struct has no `mut`, because the root of a write decides what can change (see below). [E0175](../diagnostics/E0175.md)
+- A field takes no `let` before its name. [E0016](../diagnostics/E0016.md)
 - A line break separates two fields. A `;` can separate them too. `struct A { v: i64 }` is valid.
 - A `,` between two fields is an error. [E0015](../diagnostics/E0015.md)
 - Two fields, two methods, or a field and a method of one struct cannot have the same name. [E0034](../diagnostics/E0034.md)
@@ -220,9 +221,7 @@ fn main() {
 
 ## Layout
 
-A struct holds its fields inline, with no count word. An array of structs holds its elements inline.
-
-A struct over 256 bytes stays in memory, and a function takes it by address. A struct, or an enum payload, of 4 GiB or more is an error. [E0160](../diagnostics/E0160.md)
+A struct holds its fields inline, with no count word. An array of structs holds its elements inline. A struct, or an enum payload, of 4 GiB or more is an error. [E0160](../diagnostics/E0160.md)
 
 ### Links
 
@@ -260,7 +259,7 @@ A method is a function in the body of a struct. Its first parameter is `self`, t
 struct Counter {
     n: i64
 
-    fn next(self) -> Counter {
+    fn next(self) -> Self {
         Counter(n: self.n + 1)
     }
 }
@@ -273,7 +272,14 @@ fn main() {
 }
 ```
 
-`extend` adds methods to a struct. An `extend` block can also conform the struct to an interface, as it does for an enum ([Modules](modules.md), [Generics](generics.md#interfaces)).
+**Rules**
+
+- Every method must take `self` as its first parameter. [E0017](../diagnostics/E0017.md)
+- `self` cannot follow another parameter or repeat. [E0020](../diagnostics/E0020.md)
+- `self` outside a method is an error. [E0041](../diagnostics/E0041.md)
+- Inside a struct body or an `extend` block, `Self` names the struct itself, as in `fn next(self) -> Self`. `Self` outside a type, interface or `extend` block is an error. [E0149](../diagnostics/E0149.md)
+
+`extend` adds methods to a struct. An `extend` block can also conform the struct to an interface, as it does for an enum ([Conformance after the declaration](generics.md#conformance-after-the-declaration)).
 
 ### mut self
 
@@ -343,18 +349,13 @@ fn main() {
 
 - The receiver's own operands run first, once, from left to right. Then the arguments run from left to right. Then the receiver's place is read and goes to the call, as a `mut` argument does. So an argument that reads the root sees the place as it was.
 - The receiver is the first `mut` slot of the call. So `p.change(mut p)` is an error, as a second `mut` argument of one place is. [E0171](../diagnostics/E0171.md)
-- A call on a field or an element of a struct path copies nothing. The compiler moves the value out for the call and stores it back after. More than 6 `mut` arguments on one root copy in and out. A root's `mut` arguments also copy in when another one on that root is uncounted (such as `i64`). When no field or literal index keeps two `mut` arguments on one root apart, the call tests their indexes. If any tested pair matches, all `mut` arguments of the call copy in and out.
 
 **Through `?.`**
 
-- A write, compound write, `push` or `mut self` call can go through `?.` on an optional struct, a boxed optional or an `(any K)?`.
-- After a `?.`, write `?.` for each further step, even on a non-optional field: `o?.i?.n = 2` and `o?.xs?.push(1)`. Writing `.` after `?.` is an error. [E0062](../diagnostics/E0062.md)
-- The program tests each `?.` step before the right side or arguments run, and again before it writes or stores back.
-- A `?.` step before an index, such as `o?.xs[0] = 2`, is an error. [E0062](../diagnostics/E0062.md)
-- A write or `mut self` call on a temporary through `?.`, such as `f()?.n = 1`, is an error. [E0021](../diagnostics/E0021.md)
-- A `mut` argument cannot go through `?.`, such as `f(mut o?.n)`. [E0170](../diagnostics/E0170.md)
+- A write, compound write, `push` or `mut self` call can go through `?.` on an optional struct, a boxed optional or an `(any K)?` ([Optional chaining](operators.md#optional-chaining)).
+- After a `?.`, write `?.` for each further step, even on a non-optional field: `o?.i?.n = 2`. Writing `.` after `?.` is an error. [E0062](../diagnostics/E0062.md)
 - A write through a shared boxed optional copies the box first, so other copies stay unchanged.
-- A `?.` `mut self` call on a local root takes the receiver when the take rules hold. Using `--no-take` or an overlapping `mut` argument copies in and tests again on store-back.
+- The call tests the optional again before it stores the value back.
 
 An interface can require `mut self`, and it can be `any`. A `mut self` call through `any` copies the box when another value shares it. Copies share no state. An unshared box changes in place. A method with plain `self` meets a `mut self` requirement, because a read is the smaller demand. A method with `mut self` does not meet a requirement with plain `self`. [E0152](../diagnostics/E0152.md) The [interfaces](generics.md#interfaces) page has an example.
 
@@ -362,9 +363,7 @@ A `mut self` method that never changes `self` builds with a warning, because its
 
 ## Move-only structs
 
-`T: NoCopy` says that this code never copies a `T`, so it works with any type, also one that cannot be copied.
-
-A struct can conform to `NoCopy` to forbid copies. A struct or enum that holds a move-only value is move-only too.
+A struct can conform to `NoCopy` to forbid copies. A struct or enum that holds a move-only value is move-only too. Moving a place writes `move` before it, and `move self` consumes the receiver.
 
 ```sisu
 struct File: NoCopy {
@@ -390,19 +389,7 @@ fn main() {
 }
 ```
 
-**Rules for `move` and `NoCopy`**
-
-- `NoCopy` is valid only on a `struct` declaration and as a generic bound on a function, method, struct, enum or `extend`. Other positions are an error. [E0190](../diagnostics/E0190.md)
-- A function or method declares `move x: T` or `move self` to take ownership of a parameter or receiver.
-- A caller passes `move place` for a place, or a temporary with no mark. A `move self` call takes its receiver with no mark at the call site.
-- A `let`, assignment, constructor, array literal, branch, `break`, `??` or scrutinee uses `move` for a place. Only a function tail or `return` accepts a bare local or `move` parameter.
-- Leaving out `move` on an owned place is an error. [E0183](../diagnostics/E0183.md)
-- Reading or moving a place that is already empty is an error. [E0184](../diagnostics/E0184.md)
-- A plain parameter, plain `self`, read binding, array element or `?.` path cannot move. [E0185](../diagnostics/E0185.md)
-- A `mut` parameter that can be empty on a return path is an error. [E0186](../diagnostics/E0186.md)
-- A read binding from `for`, `if let`, `while let`, `let ... else` or `match` holds its root path until its block ends. A conflicting move, write or take is an error. [E0188](../diagnostics/E0188.md)
-- `exchange(mut place, move with)` swaps a move-only value in place and returns the old value.
-- A move-only value cannot enter `any` or a slice. [E0187](../diagnostics/E0187.md) It can cross an `any` call as a plain, `mut` or `move` parameter.
+See [Ownership and move-only values](ownership.md) for all rules on `move`, empty places, fields, arrays, generic code, `exchange` and diagnostics `E0183` to `E0191`.
 
 ## Warnings
 

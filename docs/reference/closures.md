@@ -1,5 +1,7 @@
 # Closures and iterators
 
+This page describes a planned feature. `sisu` does not build these examples yet.
+
 A *closure* is a function without a name. A program writes it where it needs it, and the closure can use the names around it.
 
 ```sisu pending
@@ -228,7 +230,7 @@ Every iterable has these methods. An *adapter* returns a new iterator and does n
 | `filter(keep)` | An iterator of the elements for which `keep` is true | Adapter |
 | `filter_some()` | For an iterator of `T?`, an iterator of the `T` values | Adapter |
 | `count()` | The number of elements, an `i64` | Uses up |
-| `sum()` | The sum, for elements of type `i64` or `f64` | Uses up |
+| `sum()` | The sum, for elements of any number type | Uses up |
 
 ```sisu pending
 fn main() {

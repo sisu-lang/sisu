@@ -4,5 +4,5 @@ fn main(args: [string]) {
     print("")
     print("sisu compiled welcome.sisu to native code and ran it.")
     print("Run it with your name:  sisu run welcome.sisu Aino")
-    print("Then take the tour:     https://sisu-lang.github.io/sisu/tour.html")
+    print("Then take the tour:     https://sisu-lang.org/tour.html")
 }

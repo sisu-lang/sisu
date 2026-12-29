@@ -347,9 +347,9 @@ fn main() {
 
 **The type of the expression**
 
-- The value of the expression can have any type except `never`. A `unit` value writes `()`.
+- The expression can have any type with a `Display` ([Text of a value](strings.md#text-of-a-value)). A `unit` value writes `()`.
 - The text of an array, a struct or an enum is in [Text of other types](strings.md#text-of-other-types).
-- An optional builds with a warning, because the text can be `None`. [W0015](../diagnostics/W0015.md)
+- An optional builds with a warning ([Text of a value](strings.md#text-of-a-value)). [W0015](../diagnostics/W0015.md)
 
 **The shape of the expression**
 

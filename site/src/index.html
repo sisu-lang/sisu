@@ -1,54 +1,75 @@
 Sisu
-Sisu is a small, statically typed language that compiles to native code. Simple to write, easy to verify, with compiler-guided fixes.
+Sisu is a small, statically typed language that compiles to native code. Simple to write, fast to run, easy to verify, with compiler-guided fixes.
 <main id="main">
-  <div class="w">
-    <section class="hero">
-      <div>
-        <span class="pill">Early &amp; experimental · Linux &amp; ARM64 macOS</span>
-        <h1>Simple to write. Easy to verify.</h1>
-        <p class="lede">A small, statically typed language that compiles to native code. No null, no borrow checker, no hidden mutation. Built for fast tools and for code that people and agents write and verify together.</p>
-        <div class="acts"><a class="btn go" href="#h-try">Install Sisu</a><a class="btn alt" href="tour.html">Take the tour</a><a class="btn-link" href="status.html">See what works →</a></div>
+  <section class="hero"><div class="w">
+      <div class="hero-text">
+        <h1><span>Simple to write.</span> <span>Fast to run.</span> <span>Easy to verify.</span></h1>
+        <p class="lede">Sisu is a small, statically typed language that compiles to native code. It has no null, no borrow checker and no hidden mutation. Use it for fast tools, and for code that people and agents write and verify together.</p>
+        <div class="acts"><a class="btn go" href="#h-try">Install Sisu</a><a class="btn alt" href="tour.html">Take the tour</a></div>
+        <p class="hero-note">Early and experimental, for Linux and ARM64 macOS. <a href="status.html">See what works today</a>.</p>
       </div>
-      <div class="snip">
-        <p class="step">Add up the numbers in a file</p>
-        <figure class="code"><figcaption class="cap"><span>total.sisu</span><span class="cap-tag">preview</span></figcaption><pre data-lang="sisu" data-mark="4">
-{{text programs/pending/total.sisu}}</pre></figure>
-        <figure class="code"><figcaption class="cap"><span>terminal</span></figcaption><pre data-lang="sh" data-copy="none">
-$ sisu run total.sisu prices.txt
-7050
-$ sisu run total.sisu notes.txt
-error: not a number: kymmenen</pre></figure>
-        <p class="snip-note"><code>?</code> passes a failure up to the caller. <code>?? fail</code> turns a word that is not a number into a failure with a message.</p>
+      <div class="hero-code">
+        <svg class="geometry" viewBox="0 0 640 640" aria-hidden="true"><circle cx="320" cy="320" r="300" pathLength="1"/><circle cx="320" cy="320" r="212" pathLength="1"/><circle cx="320" cy="214" r="106" pathLength="1"/><circle cx="320" cy="426" r="106" pathLength="1"/><path d="M320 0V640M0 320H640M94 94L546 546M546 94L94 546" pathLength="1"/></svg>
+        <div class="win" data-tabs>
+          <div class="win-tabs" role="tablist" aria-label="Example programs">
+            <button id="tab-rocket" type="button" role="tab" aria-selected="true" aria-controls="panel-rocket">rocket.sisu</button><button id="tab-lease" type="button" role="tab" aria-selected="false" aria-controls="panel-lease" tabindex="-1">lease.sisu</button><button id="tab-packet" type="button" role="tab" aria-selected="false" aria-controls="panel-packet" tabindex="-1">packet.sisu</button><button id="tab-order" type="button" role="tab" aria-selected="false" aria-controls="panel-order" tabindex="-1">order.sisu <span class="tab-soon">soon</span></button>
+          </div>
+          <div class="win-panels">
+          <div id="panel-rocket" class="win-panel" role="tabpanel" aria-labelledby="tab-rocket">
+            <figure class="code"><pre data-lang="sisu">
+{{text programs/run/rocket.sisu}}</pre>
+              <figure class="panel"><pre data-lang="sh">
+$ sisu run rocket.sisu
+{{text programs/run/rocket.out}}</pre></figure></figure>
+            <p class="win-note">Chained comparisons, generic interfaces and <code>f64?</code> optionals, compiled straight to native code.</p>
+          </div>
+          <div id="panel-lease" class="win-panel" role="tabpanel" aria-labelledby="tab-lease" hidden>
+            <figure class="code"><pre data-lang="sisu">
+{{text programs/run/lease.sisu}}</pre>
+              <figure class="panel"><pre data-lang="sh">
+$ sisu run lease.sisu
+{{text programs/run/lease.out}}</pre></figure></figure>
+            <p class="win-note"><code>NoCopy</code> and explicit <code>move</code> stop double-use at compile time, with no borrow checker.</p>
+          </div>
+          <div id="panel-packet" class="win-panel" role="tabpanel" aria-labelledby="tab-packet" hidden>
+            <figure class="code"><pre data-lang="sisu">
+{{text programs/run/packet.sisu}}</pre>
+              <figure class="panel"><pre data-lang="sh">
+$ sisu test packet.sisu
+running 1 test (packet.sisu)
+  ok   decodes_version_flags_and_length (10 ms)
+
+sisu test: 1 passed, 0 failed, 0 skipped (37 ms)</pre></figure></figure>
+            <p class="win-note">Typed widths, explicit wrapping casts, bitwise unpacking and isolated <code>@test</code> checks.</p>
+          </div>
+          <div id="panel-order" class="win-panel" role="tabpanel" aria-labelledby="tab-order" hidden>
+            <figure class="code"><pre data-lang="sisu">
+{{text programs/pending/order.sisu}}</pre></figure>
+            <p class="win-note">Planned features coming soon: compile-time struct <code>where</code> invariants, zero-cost newtypes, <code>T | E</code> with <code>@from</code> and <code>.context()</code>, and closures.</p>
+          </div>
+          </div>
+        </div>
       </div>
-    </section>
-  </div>
-  <!-- source: site/programs/pending/total.sisu, docs/reference/errors.md (The ? operator, A main that fails), docs/reference/types.md (Parsing a string) -->
+  </div></section>
+  <!-- source: site/programs/run/rocket.sisu, lease.sisu, packet.sisu and their .out files; site/programs/pending/order.sisu (ADR 0051, docs/register.md, docs/reference/closures.md); output of sisu test at commit 6d7902c9 -->
 
   <section class="proof-band" aria-label="Measured highlights"><div class="w">
-    <div class="proof-grid">
-      <a class="proof-item" href="benchmarks.html">
-        <span class="proof-k">Runtime speed</span>
-        <strong class="proof-v">0.49 s</strong>
-        <span class="proof-d"><code>binary_trees</code>: faster than C (0.62 s) and Rust (0.72 s). Java is faster (0.36 s).</span>
-      </a>
-      <a class="proof-item" href="benchmarks.html#h-compile">
-        <span class="proof-k">Compile speed</span>
+    <ul class="proof-grid">
+      <li><a href="benchmarks.html"><span class="proof-k">Run time</span>
+        <strong class="proof-v">0.53 s</strong>
+        <span class="proof-d"><code>binary_trees</code> beats C (0.67 s) and Rust (0.77 s), at a tenth of Java's memory.</span></a></li>
+      <li><a href="benchmarks.html#h-compile"><span class="proof-k">Type check</span>
         <strong class="proof-v">137 ms</strong>
-        <span class="proof-d">Type-checks 143k lines at 5.4M tokens/s. <code>rustc</code> also does MIR and the borrow check.</span>
-      </a>
-      <a class="proof-item" href="diagnostics.html">
-        <span class="proof-k">Diagnostics</span>
+        <span class="proof-d">for 143,000 lines, at 5.4 million tokens a second.</span></a></li>
+      <li><a href="diagnostics.html"><span class="proof-k">Diagnostics</span>
         <strong class="proof-v">{{diagnostic-count}} codes</strong>
-        <span class="proof-d">Every code explained. Many errors carry a safe or unsafe fix in JSON.</span>
-      </a>
-      <a class="proof-item" href="architecture.html#testing">
-        <span class="proof-k">Verification</span>
-        <strong class="proof-v">Lexer in Sisu</strong>
-        <span class="proof-d">A lexer written in Sisu, nightly wrong-code fuzzing, ASan, Valgrind and Miri in CI.</span>
-      </a>
-    </div>
+        <span class="proof-d">Each code has an explanation. Many errors carry a fix that a tool can apply.</span></a></li>
+      <li><a href="tour.html#tests"><span class="proof-k">Verification</span>
+        <strong class="proof-v">Tests built in</strong>
+        <span class="proof-d"><code>@test</code> and <code>assert</code> in the language, <code>sisu test</code> and <code>sisu verify</code> in the tool.</span></a></li>
+    </ul>
   </div></section>
-  <!-- source: docs/benchmarks.md (binary_trees, compile speed), docs/diagnostics/, selfhost/lexer.sisu, docs/development.md -->
+  <!-- source: docs/benchmarks.md (binary_trees at 8d96d34, compile speed at 73860669), docs/diagnostics/, docs/reference/testing.md, selfhost/lexer.sisu, docs/development.md -->
 
   <section class="s tint" aria-labelledby="h-copy"><div class="w">
     <div class="snip row">
@@ -66,7 +87,7 @@ error: not a number: kymmenen</pre></figure>
   <section class="s" aria-labelledby="h-errors"><div class="w">
     <div class="s-h"><h2 id="h-errors">The compiler shows the fix</h2><p>Each error has a stable code and points at the cause. When the fix is clear, the compiler offers it directly in terminal output for people and in <code>--format json</code> for editors and coding agents.</p></div>
 
-    <div class="dx-demo" data-dx-demo>
+    <div class="dx-demo" data-tabs>
       <div class="dx-tabs" role="tablist" aria-label="Diagnostic examples">
         <button id="tab-invite" type="button" role="tab" aria-selected="true" aria-controls="panel-invite"><span class="tab-code">E0166</span> Explicit mutation</button>
         <button id="tab-sum" type="button" role="tab" aria-selected="false" aria-controls="panel-sum" tabindex="-1"><span class="tab-code">E0001</span> Immutable binding</button>
@@ -77,7 +98,7 @@ error: not a number: kymmenen</pre></figure>
         <div class="dx-bar">
           <div class="dx-meta">
             <a class="dx-code-link" href="diagnostics/E0166.html">E0166</a>
-            <span class="dx-safety safe">Safe fix</span>
+            <span class="badge safe">Safe fix</span>
             <span class="dx-why">A call must mark an argument that the function can change.</span>
           </div>
           <div class="dx-ctrls">
@@ -108,7 +129,7 @@ error: not a number: kymmenen</pre></figure>
         <div class="dx-bar">
           <div class="dx-meta">
             <a class="dx-code-link" href="diagnostics/E0001.html">E0001</a>
-            <span class="dx-safety safe">Safe fix</span>
+            <span class="badge safe">Safe fix</span>
             <span class="dx-why"><code>let</code> bindings never change unless declared with <code>let mut</code>.</span>
           </div>
           <div class="dx-ctrls">
@@ -139,7 +160,7 @@ error: not a number: kymmenen</pre></figure>
         <div class="dx-bar">
           <div class="dx-meta">
             <a class="dx-code-link" href="diagnostics/E0062.html">E0062</a>
-            <span class="dx-safety unsafe">Unsafe fix</span>
+            <span class="badge unsafe">Unsafe fix</span>
             <span class="dx-why"><code>first</code> may be <code>None</code>. The edit is marked <code>"safe": false</code> so tools ask before applying it.</span>
           </div>
           <div class="dx-ctrls">
@@ -174,7 +195,15 @@ Compiles with W0015 (printing an optional) and prints: 4 letters</pre></figure><
   <section class="s tint" aria-labelledby="h-try"><div class="w try">
     <div><h2 id="h-try">Install and run</h2>
       <p>Sisu runs on x86-64 and ARM64 Linux (glibc 2.35+) and ARM64 macOS 15+. It links each program with <code>cc</code>, so you need a C compiler on <code>PATH</code>.</p>
-      <p>Try a one-liner right away with <code>sisu run -e</code>, or download and run <code>welcome.sisu</code>.</p>
+      <p>One command does everything:</p>
+      <dl class="cmds">
+        <div><dt>sisu run</dt><dd>compiles a program and runs it</dd></div>
+        <div><dt>sisu check</dt><dd>reports errors without a build</dd></div>
+        <div><dt>sisu explain</dt><dd>explains an error code</dd></div>
+        <div><dt>sisu build</dt><dd>writes a native executable</dd></div>
+        <div><dt>sisu test</dt><dd>runs your <code>@test</code> functions</dd></div>
+        <div><dt>sisu verify</dt><dd>adds memory checks and coverage of your diff</dd></div>
+      </dl>
       <details class="more-note">
         <summary>Checksums, PATH and updates</summary>
         <p>Running the first line again updates Sisu. It checks the tarball against the release's <code>SHA256SUMS</code>, which shows that the file is whole and comes from the same release (it does not prove who made the release). Add the <code>export</code> line to your shell's start-up file to keep <code>sisu</code> on <code>PATH</code>. Include <code>sisu --version --verbose</code> in bug reports.</p>
@@ -182,7 +211,7 @@ Compiles with W0015 (printing an optional) and prints: 4 letters</pre></figure><
       <p class="after"><a class="more" href="contribute.html#build">To contribute: build from a clone</a></p>
     </div>
     <div class="snip">
-      <figure class="code"><figcaption class="cap"><span>install nightly</span></figcaption><pre data-lang="sh">
+      <figure class="code"><figcaption class="cap"><span>install the newest nightly build</span></figcaption><pre data-lang="sh">
 $ curl -fsSL https://github.com/sisu-lang/sisu/releases/latest/download/install.sh | sh
 $ export PATH="$HOME/.sisu/bin:$PATH"
 $ sisu run -e 'fn main() { print(2 * 21) }'
@@ -192,7 +221,7 @@ $ curl -fsSLO https://github.com/sisu-lang/sisu/releases/latest/download/welcome
 $ sisu run welcome.sisu
 {{text programs/run/welcome.out}}</pre></figure>
     </div>
-    <!-- source: README.md (Getting Started), install.sh (the supported systems), site/programs/run/welcome.out -->
+    <!-- source: README.md (Getting Started), install.sh (the supported systems), site/programs/run/welcome.out, sisu --help, docs/reference/testing.md -->
   </div></section>
 
   <section class="s" aria-labelledby="h-stand"><div class="w">
@@ -223,20 +252,20 @@ $ sisu run welcome.sisu
   <section class="s" aria-labelledby="h-from"><div class="w">
     <div class="s-h"><h2 id="h-from">What Sisu takes from each language</h2></div>
     <div class="feats">
-      <div><p class="from">From Python</p><h3>Readability</h3><ul>
-        <li>Minimal syntax</li>
+      <div><h3>Readability from Python</h3><ul>
+        <li>Little syntax</li>
         <li>One obvious way to do a thing</li>
       </ul></div>
-      <div><p class="from">From Rust</p><h3>Correctness</h3><ul>
-        <li>Immutable by default</li>
-        <li>Enums that rule out combinations of values that are not valid</li>
-        <li>No null: optionals instead</li>
+      <div><h3>Correctness from Rust</h3><ul>
+        <li>Values that do not change unless you say so</li>
+        <li>Enums that rule out states that are not valid</li>
+        <li>Optionals instead of null</li>
         <li>Error messages that help you fix the code</li>
       </ul></div>
-      <div><p class="from">From Swift</p><h3>Memory safety, simply</h3><ul>
-        <li>Reference counting: no garbage collector, no borrow checker</li>
-        <li>Every value behaves as a copy: structs, arrays, strings and enums</li>
-        <li>Values cannot form a cycle, so no memory leaks from one</li>
+      <div><h3>Memory from Swift</h3><ul>
+        <li>Reference counting, with no garbage collector and no borrow checker</li>
+        <li>Structs, arrays, strings and enums that behave as copies</li>
+        <li>Copies are made only when a shared value is written</li>
       </ul></div>
     </div>
   </div></section>
@@ -244,30 +273,27 @@ $ sisu run welcome.sisu
 
   <section class="s tint" aria-labelledby="h-how"><div class="w">
     <div class="s-h"><h2 id="h-how">How a program becomes native code</h2><p><code>sisu</code> turns one source file into one executable in one process, with LLVM 23 linked in as a library. Each stage hands the next a simpler form of the program.</p></div>
-    <ol class="flow cards">
+    <ol class="stages">
       <li><a href="architecture.html#lexer"><b>Lexer</b><span class="io">text → tokens</span><span class="what">UTF-8 source into interned names, numbers and symbols.</span></a></li>
       <li><a href="architecture.html#parser"><b>Parser</b><span class="io">tokens → AST</span><span class="what">Builds the syntax tree and resumes after broken items.</span></a></li>
       <li><a href="architecture.html#checker"><b>Checker</b><span class="io">AST → TIR</span><span class="what">Types every expression, checks match coverage and reports fixes.</span></a></li>
       <li><a href="architecture.html#mono"><b>Mono</b><span class="io">TIR → TIR</span><span class="what">Specializes generics so later stages see concrete types.</span></a></li>
-      <li><a href="architecture.html#mir"><b>MIR</b><span class="io">TIR → MIR</span><span class="what">Explicit reference counts, last-use moves and debug verification.</span></a></li>
+      <li><a href="architecture.html#mir"><b>MIR</b><span class="io">TIR → MIR</span><span class="what">Makes each reference count explicit, then removes the ones it can.</span></a></li>
       <li><a href="architecture.html#codegen"><b>Codegen</b><span class="io">MIR → LLVM IR</span><span class="what">Emits typed LLVM IR with overflow and bounds checks.</span></a></li>
       <li><a href="architecture.html#llvm"><b>LLVM</b><span class="io">LLVM IR → object</span><span class="what">Optimizes and writes machine code across threads.</span></a></li>
-      <li><a href="architecture.html#link"><b>Link</b><span class="io">object → binary</span><span class="what">Links with the Sisu runtime and mimalloc via <code>cc</code>.</span></a></li>
+      <li><a href="architecture.html#link"><b>Link</b><span class="io">object → binary</span><span class="what">Links the Sisu runtime and mimalloc, through <code>cc</code>.</span></a></li>
     </ol>
-    <div class="selfhost-card">
-      <div>
-        <p class="selfhost-k">Growing proof program</p>
-        <h3>Sisu already lexes Sisu</h3>
-        <p><code>selfhost/lexer.sisu</code> implements Sisu's lexer for valid source in Sisu itself. CI compiles it and compares its token stream byte-for-byte with <code>sisu build --emit tokens</code>.</p>
-      </div>
-      <div class="acts"><a class="btn alt" href="https://github.com/sisu-lang/sisu/blob/main/selfhost/lexer.sisu">Read lexer.sisu</a><a class="btn-link" href="architecture.html">Full architecture →</a></div>
+    <div class="selfhost">
+      <div><h3>Sisu already reads Sisu</h3>
+        <p><code>selfhost/lexer.sisu</code> is Sisu's lexer, written in Sisu. CI compiles it and compares its tokens, byte for byte, with those of the compiler.</p></div>
+      <div class="acts"><a class="btn alt" href="https://github.com/sisu-lang/sisu/blob/main/selfhost/lexer.sisu">Read lexer.sisu</a><a class="btn alt" href="architecture.html">See the full architecture</a></div>
     </div>
   </div></section>
   <!-- source: docs/architecture.md (The stages), selfhost/lexer.sisu -->
 
   <section class="s" aria-labelledby="h-open"><div class="w cta">
-    <div style="max-width:60ch"><h2 id="h-open">Built in the open</h2><p>One person builds Sisu, in public, one reviewed pull request at a time. Every design choice is written down with its reasons.</p>
+    <div><h2 id="h-open">Built in the open</h2><p>One person builds Sisu, in public, one reviewed pull request at a time. Every design choice is written down with its reasons.</p>
       <p>You can help without knowing the compiler. A small program that gives a wrong answer or crashes <code>sisu</code> can become a test case. An error message that misleads you, or a page that is wrong, is a bug to report. Start with an issue: <a href="contribute.html#help">what help fits</a>.</p></div>
     <div class="acts"><a class="btn go" href="contribute.html">How to contribute</a><a class="btn alt" href="decisions.html">Design decisions</a></div>
-  </div><div class="w"><p class="after">The hand-written text on this page was checked against the repository at commit 73ed14a6.</p></div></section>
+  </div><div class="w"><p class="after">The hand-written text on this page was checked against the repository at commit 6d7902c9.</p></div></section>
 </main>

@@ -1,5 +1,7 @@
 # Errors and Result
 
+This page describes a planned feature. `sisu` does not build these examples yet. See [Results today](types.md#results-today) for what works now.
+
 A function that can fail says so in its return type. The type `T | E` holds a *success* of the type `T`, or a *failure* of the *error type* `E`. A value of that type is a *result*.
 
 ```sisu pending
@@ -72,7 +74,57 @@ fn main() {
 **Names**
 
 - An alias can name a result with a fixed error type: `type IoResult<T> = T | IoError`.
-- A program cannot declare its own top-level `Error`.
+- A program cannot declare its own top-level `Error`, `Convert`, `AnyError`, `ContextError` or `IoError`. [E0026](../diagnostics/E0026.md)
+
+## Error, source and context
+
+The `Error` interface requires `Display` and declares `fn source(self) -> (any Error)?`. A conformance that does not write `source` gets a default that returns `None`.
+
+`AnyError` is the catch-all error type for a function that can fail with more than one error type. Writing `any Error` on the right of `|` is an error whose fix writes `AnyError`.
+
+`result.context(message)` wraps a failure in a `ContextError` that keeps the message and the original error as its `cause`. Before closures exist, `context` takes a `string`; once closures exist, it takes `() -> string` so the message builds only on failure.
+
+```sisu pending
+fn load_port(path: string) -> i64 | AnyError {
+    let text = read_file(path).context("reading {path}")?
+    i64(text) ?? fail "not a number: {text}"
+}
+
+fn main() -> unit | AnyError {
+    print(load_port("port.txt")?)
+}
+```
+
+## Converting errors with `Convert` and `@from`
+
+`Convert<F>` converts a failure of one type into a target error type `F`.
+
+On an enum variant with one copyable payload, `@from` writes a `Convert` conformance from the payload type to the enum. Then `?` and `fail` convert that payload type automatically.
+
+```sisu pending
+enum LoadError: Error {
+    @from
+    Io(IoError)
+    BadPort(text: string)
+}
+
+fn load_port(path: string) -> i64 | LoadError {
+    let text = read_file(path)?
+    i64(text) ?? fail LoadError.BadPort(text: text)
+}
+
+fn main() -> unit | LoadError {
+    print(load_port("port.txt")?)
+}
+```
+
+**Rules for `@from`**
+
+- `@from` takes copyable types only.
+- On an `Error` enum with neither `to_string` nor `source` written, generated `to_string` forwards `@from` variants to `payload.to_string()`.
+- In that case, generated `source` forwards `@from` variants whose payload conforms to `Error` to `payload.source()`.
+- When the enum writes `to_string` only, generated `source` returns `Some(payload)` for those variants.
+- When the enum writes `source` only, generated `to_string` does not forward.
 
 ## A plain value is the success
 
@@ -142,10 +194,13 @@ fn main() -> unit | IoError {
 }
 ```
 
-**Where `?` works**
+**Where `?` and `fail` convert**
 
-- The return type of the enclosing function must be a result `U | F`. When `F` is `E`, the failure passes up as it is.
-- `read_file(path)?` also works in a function that returns a `T | string`.
+- The return type of the enclosing function must be a result `U | F`.
+- `?` and `fail` convert a failure of type `E` to `F` by three rules, in order:
+  1. `E` is already `F`, so the failure passes up as it is.
+  2. `F` is `AnyError`, which accepts any error type `E`.
+  3. `E` conforms to `Convert<F>`, such as through `@from` or `extend`.
 - `?` works on a result or an optional only. `5?` is an error.
 - `?` on a result in a function that returns an optional is an error.
 - `?` on an optional in a function that returns a result is an error. Write `x ?? fail ...` to turn an empty optional into a failure.
@@ -262,6 +317,8 @@ fn main() -> unit | string {
 
 The program above writes `error: not a number: 12x` to standard error. A panic still ends the program with the exit code 101.
 
+Set `SISU_BACKTRACE` to any value other than `0` or empty. A failing `main` then prints an error return trace of the sites it passed through.
+
 `main` with any other result type, or with a type other than `unit`, is an error ([E0029](../diagnostics/E0029.md)).
 
 ## Files
@@ -282,6 +339,6 @@ fn main() -> unit | IoError {
 
 `IoError` is an enum that conforms to `Error`. It has the variants `NotFound(path)`, `PermissionDenied(path)`, `NotUtf8(path)` and `Other(path, reason)`. A path with a NUL character fails with `Other` and the reason `the path contains a NUL character`, before any system call.
 
-`write_file` is not atomic. A failure part way can leave a partial file. A program cannot declare its own top-level `read_file`, `write_file` or `IoError`.
+`write_file` is not atomic. A failure part way can leave a partial file. A program cannot declare its own top-level `read_file`, `write_file`, `Error`, `Convert`, `AnyError`, `ContextError` or `IoError` ([E0026](../diagnostics/E0026.md)).
 
 These functions give a program no file handle. A program cannot append to a file, read it line by line or move inside it. The functions `print`, `eprint` and `read_line` keep their rules ([Input and output](io.md)).

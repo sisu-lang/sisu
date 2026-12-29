@@ -1,0 +1,19 @@
+fn is_leap(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+@test
+fn a_century_is_leap_only_every_400_years() {
+    assert(is_leap(2000))
+    assert(!is_leap(1900))
+}
+
+@test
+fn every_fourth_year_is_leap() {
+    assert(is_leap(2028))
+    assert(!is_leap(2027))
+}
+
+fn main() {
+    print("2028 is a leap year: {is_leap(2028)}")
+}

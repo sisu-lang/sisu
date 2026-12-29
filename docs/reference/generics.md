@@ -19,11 +19,11 @@ fn main() {
 }
 ```
 
-`first` works for an array whose elements have a type that a type argument can be ([Type arguments](#type-arguments)). A function, a struct and an enum can be generic. This page also tells what a generic body can do with a value of a type parameter, and which features are in development.
+`first` works for an array whose elements have a type that a type argument can be ([Type arguments](#type-arguments)). This page covers type parameters, inference, bounds, interfaces, type aliases and interface values.
 
 ## Type parameters
 
-The type parameters of a declaration are names between `<` and `>` after the name of the declaration. A function, a struct or an enum can have them.
+The type parameters of a declaration are names between `<` and `>` after the name of the declaration. A function, a struct, an enum, an interface, a type alias, a method or an `extend` block can have them.
 
 ```sisu
 struct Pair<A, B> {
@@ -154,12 +154,28 @@ fn main() {
 
 **Where a type argument comes from**
 
+`sisu` finds each type argument in four ways:
+
 - From the arguments of the call: `first([1, 2])` gives `i64` for `T`.
 - From the expected type: a `let` with a type, a parameter or a return type.
-- From the call, when you write it: `first<string>([])` or `Stack<i64>(items: [])`. A method call can write them too.
 - From a later use in the body on a `let` without a type name, as in `let x = first([]); x ?? 1`.
-- From the other members of a [join](expressions.md#joins). A generic call takes its type from the other elements of an array literal. It takes it from the other branches of an `if`, an `if let`, or a `match`. It does the same from the other `break` values of a loop and the other operand of an operator. It does the same from the other arguments of the type parameter. It does the same from the other side of `==`, `!=`, or `??`, as in `first([]) ?? 1` and `id(s.name()) == 7`. An ambiguous interface method picks from siblings in array literals, `if`, `if let`, `match`, `==`, `!=`, arithmetic, comparisons, and the right of `??`. It picks through generic wrappers too. `loop` `break` values and the left of `??` do not pick. With an `x: u8`, `[x, id(None)]` and `[id(None), x]` are each a `[u8?]`.
-- A `None` or a `[]` alone has no type. When neither another member nor a later use fixes a type parameter, the call is an error. Annotate the result, or write the type arguments. [E0050](../diagnostics/E0050.md)
+- Written on the call: `first<string>([])` or `Stack<i64>(items: [])`. A method call can write them too.
+
+A `None` or a `[]` alone has no type. When neither another member nor a later use fixes a type parameter, the call is an error ([E0050](../diagnostics/E0050.md)). Annotate the result, or write the type arguments.
+
+### Inference details
+
+**From a join**
+
+A generic call can take its type from another member of its [join](expressions.md#joins):
+
+- the other elements of an array literal
+- the other branches of an `if`, an `if let` or a `match`
+- the other `break` values of a loop
+- the other operand of an operator, or the other side of `==`, `!=` or `??`
+- the other arguments of the same type parameter
+
+For example, `first([]) ?? 1` and `id(s.name()) == 7` infer from the other side. With an `x: u8`, `[x, id(None)]` and `[id(None), x]` are each a `[u8?]`. An ambiguous interface method picks from siblings in array literals, `if`, `if let`, `match`, `==`, `!=`, arithmetic, comparisons and the right of `??`. It picks through generic wrappers too. `loop` `break` values and the left of `??` do not pick.
 
 **Calls inside calls**
 
@@ -319,7 +335,7 @@ fn main() {
 **What a `T` can always do**
 
 - Pass it, return it and store it, also in an optional or an array.
-- Print it. `print(x)`, `"{x}"` and `x.to_string()` need no bound, because every type has a `Display` ([Display, Eq and Ord](#display-eq-and-ord)).
+- Print it. `print(x)`, `"{x}"` and `x.to_string()` need no bound for a plain `T`. A plain `T` is copyable, and every copyable type has a `Display` ([Display, Eq and Ord](#display-eq-and-ord)). A `T: NoCopy` parameter needs `Display` explicitly ([E0191](../diagnostics/E0191.md)).
 - Compare a `T?` with `None`: `x == None` and `x != None` are valid.
 
 **What needs a bound**
@@ -453,12 +469,17 @@ fn main() {
 
 **Rules**
 
-- A type that names an interface has each method of it, with the same signature. A missing method is an error.
+- An interface holds only method signatures and associated types, never fields or method bodies. [E0146](../diagnostics/E0146.md)
+- Every bound, conformance target or inherited item must name an interface. [E0148](../diagnostics/E0148.md)
+- A type that names an interface has each method of it, with the same signature. A missing method is an error. [E0152](../diagnostics/E0152.md)
 - A struct or an enum lists its interfaces after `:`, with `,` between them: `struct Tree: Display, Eq`. A bound joins interfaces with `&`: `T: Shape & Ord`.
-- A type conforms to an interface with the same type arguments at most once.
+- A type conforms to an interface with the same type arguments at most once. [E0153](../diagnostics/E0153.md)
 - `Self` in an interface is the type that conforms to it, as in `fn eq(self, other: Self) -> bool`.
 - An interface can require other interfaces: `interface Shape: Display`. A type that conforms to `Shape` conforms to `Display` too.
-- A method in an interface can have type parameters of its own. Such an interface can be a bound, but not an `any` type.
+- An interface cannot inherit from itself, directly or through other interfaces. [E0150](../diagnostics/E0150.md)
+- Each type argument of an inherited generic interface is a bare type parameter of the inheriting interface, or a concrete type with no type parameters. [E0151](../diagnostics/E0151.md)
+- A method in an interface can have type parameters of its own. Such an interface can be a bound, but not an `any` type. [E0164](../diagnostics/E0164.md)
+- A requirement cannot take `move self` ([Ownership and move-only values](ownership.md#parameters)). [E0189](../diagnostics/E0189.md)
 - A requirement can take `mut self`: `fn bump(mut self)`. A struct or an enum meets it with `mut self` or with plain `self`. A method with `mut self` does not meet a requirement with plain `self`. [E0152](../diagnostics/E0152.md)
 - A call of a requirement with `mut self` through a bound changes the place of the receiver, if the method that the type has takes `mut self`. A method with plain `self` writes nothing back.
 - An interface with a requirement that takes `mut self` can be an `any` type. A call on a shared box copies the box first. Copies share no state. An unshared box changes in place. A `?.` call on `(any K)?` or on an optional type parameter `T?` works too, and tests the optional again after the arguments run.
@@ -532,9 +553,9 @@ fn main() {
 **Rules**
 
 - `extend Type { ... }` adds methods that are not part of an interface.
-- A program cannot extend a built-in type, such as `string` or `[T]`.
+- A program cannot extend a built-in type, such as `string` or `[T]`. [E0155](../diagnostics/E0155.md)
 - One type can conform to a generic interface, such as `Transform<T>`, several times, with different type arguments.
-- When a call can use more than one conformance, the expected type picks the one that returns it: `let f: Fahrenheit = c.transform()`. With no expected type, or when two conformances return that type, the call is an error.
+- When a call can use more than one conformance, the expected type picks the one that returns it: `let f: Fahrenheit = c.transform()`. With no expected type, or when two conformances return that type, the call is an error. [E0156](../diagnostics/E0156.md)
 
 ### Generic extensions
 
@@ -576,7 +597,7 @@ fn main() {
 
 - `extend<T: Eq> Stack<T>: Eq` makes `Stack<T>` conform to `Eq` only when `T` does.
 - Methods with the same name on different instantiations do not overlap.
-- Two plain extensions, with no interface, that both cover an instantiation cannot define the same method. `extend<T> Stack<T>` and `extend Stack<i64>` cannot both define `total`.
+- Two plain extensions, with no interface, that both cover an instantiation cannot define the same method. `extend<T> Stack<T>` and `extend Stack<i64>` cannot both define `total`. [E0034](../diagnostics/E0034.md)
 
 ### Associated types
 
@@ -627,7 +648,7 @@ Use an associated type when each type has one answer, such as the item of a `Sou
 
 ### Display, Eq and Ord
 
-`Display`, `Eq` and `Ord` are interfaces of the language. `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`.
+`Display`, `Eq`, `Ord` and `NoCopy` are interfaces of the language. A program cannot declare its own top-level `Display`, `Eq`, `Ord` or `NoCopy` ([E0026](../diagnostics/E0026.md)). `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`. [Ownership and move-only values](ownership.md) covers `NoCopy`.
 
 ```sisu
 struct Point {
@@ -664,11 +685,23 @@ fn main() {
 }
 ```
 
+**What the generated interfaces cover**
+
+| Type | `Display` | `Eq` | `Ord` |
+| --- | --- | --- | --- |
+| Integer types, `char`, `string`, `unit` | yes | yes | yes |
+| `f32`, `f64` | yes | IEEE 754 | IEEE 754 |
+| `bool` | yes | yes | no |
+| `[T]`, `T?` of a copyable `T` | yes | when `T` has it | no |
+| `[T]`, `T?` of a move-only `T` | no, also when `T` has it | no, also when `T` has it | no |
+| Copyable struct or enum | yes | when every part has it | only when written |
+| Move-only struct or enum | only when written | only when written | only when written |
+| `any I` | yes, through the value | no | no |
+
 **`Display`**
 
-- Every copyable type has a generated `Display`. A `NoCopy` struct gets none.
-- A copyable struct prints its name and its fields. A struct with a `to_string` method prints the text of that method.
-- An enum that writes `to_string` prints its own text.
+- Every copyable type has a generated `Display`. A move-only type gets none ([E0191](../diagnostics/E0191.md)).
+- A copyable struct prints its name and its fields. A copyable enum prints its variant and payload ([Text of other types](strings.md#text-of-other-types)). A written `to_string` method replaces this text.
 - `to_string()` is a method of every copyable type except `never`. It gives the text that `print` writes, as a `string`.
 - On a struct with a field named `to_string`, a direct `.to_string()` call names the field unless a conformance writes `to_string`. With no covering conformance, the call reports [E0058](../diagnostics/E0058.md). When a conformance writes `to_string` but its bounds fail, the call reports [E0154](../diagnostics/E0154.md). `print`, an interpolation, a `Display` bound and `any Display` still use the generated text.
 - A method named `to_string` must be `fn to_string(self) -> string`.
@@ -679,16 +712,13 @@ fn main() {
 - `Eq` requires `fn eq(self, other: Self) -> bool`, and `a != b` is `!a.eq(b)`.
 - `Ord` requires `fn less(self, other: Self) -> bool`.
 - `Ord` requires `Eq`, so a type that names `Ord` conforms to `Eq` too. It needs an `eq` method when no `Eq` is generated for it. [E0152](../diagnostics/E0152.md)
-- An enum has `==` when all its payloads have it. It has `<` only when it names `Ord`.
-- A copyable struct has `==` when all its fields have it. A `NoCopy` struct has no generated `==`. It has `<` only when it names `Ord`.
-- All eight integer types, `char` and `string` have `Eq` and `Ord` with no declaration.
-- `f32` and `f64` have `Eq` and `Ord` with the rules of IEEE 754. `nan` is not equal to `nan`, also in generic code.
+- `f32` and `f64` follow IEEE 754: `nan` is not equal to `nan`, also in generic code.
 
 **Writing a conformance**
 
 - A conformance that a program writes replaces the generated one.
 - A type can name a generated interface and write no method for it: `enum Level: Eq` has no `eq`.
-- Where nothing is generated, a missing method is an error: `struct Node: Ord` needs a `less`.
+- Where nothing is generated, a missing method is an error: `struct Node: Ord` needs a `less`. [E0152](../diagnostics/E0152.md)
 - Only `to_string` conforms by name. A type with its own `eq` or `less` conforms to `Eq` or `Ord` only when its declaration names the interface.
 
 ## Type aliases
@@ -772,7 +802,7 @@ fn main() {
 
 ## Interface values
 
-`any Shape` is a type for a value of any type that conforms to `Shape`. A value converts to it where an `any` type is expected. It goes into a counted box that holds it. A call of a method on it uses the method of the type that the value has.
+`any Shape` is a type for a value of any type that conforms to `Shape`. A value converts to it where an `any` type is expected. The conversion puts the value in a counted box. A call of a method on it uses the method of the type that the value has.
 
 ```sisu
 interface Shape {
@@ -856,3 +886,8 @@ fn main() {
     print(Slab.Plain.area())           // 2.0
 }
 ```
+
+## Limits
+
+- One bound or conformance list expands to at most 256 inherited interfaces. [E0157](../diagnostics/E0157.md)
+- Generic instantiation enforces monomorphization limits, such as at most 16,000 instances across the program. [E0163](../diagnostics/E0163.md)

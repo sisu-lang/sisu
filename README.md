@@ -5,7 +5,14 @@
 <h1 align="center">Sisu</h1>
 
 <p align="center">
-  A small, statically typed language that compiles to native code. Simple to write, easy to verify.
+  A small, statically typed language that compiles to native code. Simple to write, fast to run, easy to verify.
+</p>
+
+<p align="center">
+  <a href="https://sisu-lang.org">sisu-lang.org</a> ·
+  <a href="https://sisu-lang.org/tour.html">Tour</a> ·
+  <a href="https://sisu-lang.org/reference/index.html">Reference</a> ·
+  <a href="https://sisu-lang.org/diagnostics.html">Diagnostics</a>
 </p>
 
 <p align="center">
@@ -401,10 +408,11 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
 - [selfhost/lexer.sisu](selfhost/lexer.sisu) implements Sisu's lexer for valid
   source in Sisu and matches `sisu build --emit tokens` byte-for-byte in CI.
 - Small single-threaded benchmarks ([Benchmarks](docs/benchmarks.md), commit
-  `8d96d34` on 2026-11-05, before classes became structs): Sisu matched C on
-  `nbody` (0.13 s vs 0.13 s) and `sieve` (0.18 s vs 0.19 s). It ran
-  `binary_trees` in 0.49 s (C 0.62 s, Rust 0.72 s) and trailed Rust on `fib`
-  (0.27 s vs 0.16 s). Small programs built in about 50 to 60 ms.
+  `6d7902c91` on 2026-12-29): Sisu led `fannkuch_redux` (0.113 s vs C 0.120 s).
+  It beat C on `sha256` (0.030 s vs 0.031 s) and `binary_trees` (0.529 s at
+  37.8 MiB vs C 0.673 s and Rust 0.772 s). It matched C and Rust on `raytrace`
+  (0.075 s) and `quicksort` (0.548 s), and trailed Rust on `fib` (0.313 s vs
+  0.173 s). Small programs built in 25 to 51 ms.
 
 **Coming next:** closures, modules and a standard library, `Result` with `?`,
 and `sisu fmt`. See the [Roadmap](docs/roadmap.md).

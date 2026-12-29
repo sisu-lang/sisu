@@ -31,6 +31,7 @@ These are the built-in types:
 | `bool` | `true` and `false` |
 | `char` | One Unicode scalar value |
 | `string` | Text in UTF-8 |
+| `unit` | One value, written `()` when printed |
 
 A program can also use [arrays](arrays.md), such as `[i64]`, optionals, such as `i64?`, and the [structs](structs.md) and [enums](enums.md) that it declares.
 
@@ -54,10 +55,14 @@ fn main() {
 
 The forms of a type name:
 
-- A built-in type, such as `i64`.
-- The name of a struct or an enum that the program declares. A generic struct or enum also takes type arguments, such as `Stack<i64>` ([Generics](generics.md#type-arguments)).
+- A built-in type, such as `i64` or `unit`.
+- The name of a struct, an enum or a type alias that the program declares. A generic declaration takes type arguments, such as `Stack<i64>` ([Generics](generics.md#type-arguments)).
+- `Option<T>` and `Result<T, E>` ([Option and Result](#option-and-result)).
+- A type parameter, such as `T`, or `Self` inside a type, interface or `extend` block.
+- An associated type, such as `S.Item` ([Associated types](generics.md#associated-types)).
 - `[T]`, an array of elements of the type `T`.
 - `T?`, an optional of the type `T`.
+- `any I` and `(any I)?`, an interface value or an optional interface value ([Interface values](generics.md#interface-values)).
 
 A name that is not a type is an error ([E0030](../diagnostics/E0030.md)).
 
@@ -81,7 +86,7 @@ fn main() {
 
 ## Integers
 
-Sisu has four signed integer types (`i8`, `i16`, `i32`, `i64`) and four unsigned integer types (`u8`, `u16`, `u32`, `u64`). The number in the name is the bit width. A value takes that many bits in memory, in locals, arrays, structs, classes, enums, results and `any` boxes.
+Sisu has four signed integer types (`i8`, `i16`, `i32`, `i64`) and four unsigned integer types (`u8`, `u16`, `u32`, `u64`). The number in the name is the bit width. A value takes that many bits in memory, in locals, arrays, structs, enums, results and `any` boxes.
 
 An integer literal defaults to `i64`. Its context or a later use can settle it to any integer type, `f32` or `f64` ([Literals](literals.md#the-type-of-an-integer-literal)).
 
@@ -151,7 +156,7 @@ fn main() {
 }
 ```
 
-### Constants
+## Constants of number types
 
 `f32` and `f64` have these constants. Write them after the type name, such as `f32.pi` or `f64.pi`.
 
@@ -244,6 +249,13 @@ fn main() {
 - `shift_right_zero` follows the [shift-amount rules](operators.md#shift-amounts) of `>>`.
 - Calling a bit or wrapping method on an open integer literal or untyped local settles it to `i64`.
 - Bit and wrapping methods are not allowed in [constants](statements.md#constants). [E0086](../diagnostics/E0086.md)
+- Math is methods and constants on number types, not `Math.sqrt(x)` or `f64.sqrt(x)`. [E0106](../diagnostics/E0106.md)
+
+```sisu
+fn main() {
+    print(Math.sqrt(4.0))          // error[E0106]
+}
+```
 
 ```sisu
 fn main() {
@@ -338,7 +350,8 @@ fn main() {
 **What an optional is not**
 
 - An optional is not its value.
-- An arithmetic operator or a comparison does not apply to a `T?`. [E0032](../diagnostics/E0032.md)
+- An arithmetic operator or an ordering comparison (`<`, `<=`, `>`, `>=`) does not apply to a `T?`. [E0032](../diagnostics/E0032.md)
+- `==` and `!=` do apply to a `T?` ([Equality](operators.md#equality)).
 - A field or a method of `T` does not apply to a `T?`. [E0062](../diagnostics/E0062.md)
 - To get the value, use `??`, `?.` ([Operators](operators.md#default-values)) or [`if let`](enums.md#if-let-and-while-let).
 - `x == None` and `x != None` test whether `x` holds a value. When `x` is not optional, the test is an error. [E0044](../diagnostics/E0044.md)
@@ -346,7 +359,7 @@ fn main() {
 **Nested and printed optionals**
 
 - An optional of an optional, such as `i64??`, is a type. A value becomes an optional through one `?` layer only, and `??`, `if let` and `?.` take off one layer at a time. See [Optionals of optionals](#optionals-of-optionals).
-- `print`, `eprint` and interpolation take an optional, with a warning, because the text can be `None`. See [Option and Result](#option-and-result). [W0015](../diagnostics/W0015.md)
+- Printing an optional builds with a warning ([Text of a value](strings.md#text-of-a-value)). [W0015](../diagnostics/W0015.md)
 
 ```sisu
 fn half(n: i64) -> i64? {
@@ -373,7 +386,7 @@ fn main() {
 
 ## Option and Result
 
-`T?` is short for `Option<T>`, and `T | E` is short for `Result<T, E>`. `Option` and `Result` are enums that a program uses with no declaration. Both spellings of a type are the same type.
+`T?` is short for `Option<T>`. `Option` and `Result` are enums that a program uses with no declaration. Both spellings of an optional are the same type.
 
 ```sisu
 fn half(n: i64) -> Option<i64> {
@@ -405,33 +418,49 @@ fn main() {
 
 **The enums**
 
-- `Option<T>` is the enum with the variants `None` and `Some(T)`. `Result<T, E>` is the enum with the variants `Ok(T)` and `Err(E)`. Both declare `<T: NoCopy>` (and `<E: NoCopy>`), so they can hold move-only values. [Errors and Result](errors.md#results) tells how a result is used.
+- `Option<T>` is the enum with the variants `None` and `Some(T)`. `Result<T, E>` is the enum with the variants `Ok(T)` and `Err(E)`. Both can hold move-only values.
 - `Some`, `None`, `Ok` and `Err` are names in expressions and in patterns, without the name of the enum.
 - `Some(p)` and `None` match the optional itself. A variant, a literal or a range matches the value inside it, and a name or `_` matches the whole optional.
 - Only the top of an `if let` or a `while let` takes off one layer. [Patterns on an optional](enums.md#patterns-on-an-optional) has the rules.
 
-**The warning for printing**
+### Results today
 
-- A `print`, `eprint` or interpolation of an optional builds with a warning, because the text can be `None`. [W0015](../diagnostics/W0015.md)
-- `x.to_string()` gives the same text with no warning, for a program that wants `None` in its output.
-- The warning is for the optional itself. An optional inside an array, a payload or another optional gets no warning.
-- A value of a type parameter `T` that is an optional where the function is called gets no warning.
+`Result<T, E>` works today as a prelude enum. The planned `T | E` spelling, `fail` and `?` are in development ([Errors and Result](errors.md)).
 
 ```sisu
+fn divide(a: i64, b: i64) -> Result<i64, string> {
+    if b == 0 {
+        return Err("division by zero")
+    }
+    Ok(a / b)
+}
+
+fn doubled(a: i64, b: i64) -> i64 {
+    let Ok(q) = divide(a, b) else { return -1 }
+    q * 2
+}
+
 fn main() {
-    let name: string? = "Sisu"
-    print("Hello {name}")                  // warning[W0015]
-    print("Hello {name ?? "friend"}")
-    print([name])
-    print(name.to_string())
+    if let Ok(q) = divide(10, 2) {
+        print(q)                       // 5
+    }
+    print(doubled(10, 0))              // -1
 }
 ```
 
-```output
-Hello Sisu
-Hello Sisu
-["Sisu"]
-Sisu
+**Rules**
+
+- `match`, `if let Ok(x) = r` and `let Ok(x) = r else { ... }` work on a `Result<T, E>`.
+- `r ?? d` does not apply to a `Result` today. [E0048](../diagnostics/E0048.md)
+- `r?` and `T | E` are not built yet and report a syntax error. [E0011](../diagnostics/E0011.md)
+- An unused `Result` builds with a warning today. [W0004](../diagnostics/W0004.md)
+- `main` cannot return a `Result` today. [E0029](../diagnostics/E0029.md)
+
+```sisu
+fn main() {
+    let r: Result<i64, string> = Ok(1)
+    print(r ?? 0)                      // error[E0048]
+}
 ```
 
 ### Optionals of optionals
@@ -468,7 +497,7 @@ fn main() {
 - `None` prints as `None` at every depth.
 - A `T?` that holds `x` prints the text of `x`.
 - When `x` is itself an optional that holds `None` at its innermost layer, the text is `Some(`, the text of `x`, and `)`. So every state of a nested optional prints in its own way.
-- A `print` of an optional builds with the warning, but `to_string` does not. [W0015](../diagnostics/W0015.md)
+- Printing an optional directly builds with a warning, while `to_string()` does not ([Text of a value](strings.md#text-of-a-value)). [W0015](../diagnostics/W0015.md)
 
 ```sisu
 fn main() {
@@ -605,7 +634,6 @@ fn main() {
 
 - A conversion takes only the types in its row of the table. A `char` converts to another integer type through `i64`, such as `u32(i64(c))`.
 - A plain number conversion with a direct literal argument gives that literal the target type and returns the plain type. For example, `u8(200)` is `u8`, `i8(-128)` is `i8`, `i64(5)` is `i64` and `f32(0.1)` is `f32`. `f32(0.1)` rounds once from its decimal text, never through `f64`. Parentheses around the whole literal are allowed (`i8((-128))`). Forms like `i8(-(128))` and `f64(-(2.5))` are not literal arguments. A float literal never becomes an integer, so `i64(2.5)` stays `i64?`.
-- A wrapping conversion `T(wrapping: x)` between two integer types keeps the low bits of `x`, never fails, and expects no type on its argument.
 - `T(wrapping: x)` when `x` already has type `T` is an error ([E0054](../diagnostics/E0054.md)).
 - A `wrapping:` label on a non-integer conversion is an error ([E0055](../diagnostics/E0055.md)).
 - The argument of `char(x)` expects no type, so a literal argument is an `i64`.
@@ -626,7 +654,9 @@ fn main() {
 
 ### Parsing a string
 
-`i64(s)` on a `string` gives an `i64?`. It follows the rule for a conversion that can fail: the result is `None`, not a panic.
+This conversion is in development. `sisu` does not parse strings with `i64(s)` yet.
+
+`i64(s)` on a `string` will give an `i64?`. It follows the rule for a conversion that can fail: the result is `None`, not a panic.
 
 ```sisu pending
 fn main() {

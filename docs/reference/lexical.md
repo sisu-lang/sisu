@@ -132,9 +132,10 @@ fn main() {
 
 A line break ends a statement only after a token that can end one. These tokens can end a statement:
 
-- A name, a literal, `true`, `false`, `None`, `self` or `_`.
+- A name, a literal, `true`, `false`, `None`, `self`, `Self` or `_`.
 - `return`, `break`, `continue` or `todo`.
 - `?`, `)`, `]` or `}`.
+- `>` or `??` when it closes a type annotation, such as `a: Option<i64>` or `a: i64??`.
 
 After any other token, such as an operator or `,`, the statement continues on the next line. So a long expression breaks after an operator.
 
@@ -186,6 +187,21 @@ fn main() {
 
 ```output
 4
+```
+
+### Brackets
+
+Every `(`, `[` and `{` needs its closing bracket before the end of the file ([E0003](../diagnostics/E0003.md)). A closing `)`, `]` or `}` must match the innermost open bracket ([E0007](../diagnostics/E0007.md)).
+
+```sisu
+fn main() {
+    let xs = [1, 2)        // error[E0007]
+}
+```
+
+```sisu
+fn main() {                // error[E0003]
+    print(1)
 ```
 
 ### Layout rules
@@ -261,7 +277,7 @@ A `;` that separates nothing is unnecessary, and the program builds with a warni
 - the end or the start of a line
 - after `{`, or before `}` or `else`
 - each extra `;` in `;;`
-- after a top-level `fn`, `struct` or `enum`
+- after a top-level item that ends in `}`
 
 ```sisu
 fn main() {
@@ -275,7 +291,7 @@ fn main() {
 
 **Rules**
 
-- After a top-level `const`, a `;` separates it from an item after it on the same line: `const X = 1; fn main() {}`.
+- After a top-level `const` or `type`, a `;` separates it from an item after it on the same line: `const X = 1; fn main() {}`.
 - After an [attribute](attributes.md), a `;` separates it from what follows on the same line: `@inline; fn main() {}`. A `;` is unnecessary at an attribute's line end. It is also unnecessary between an item that ends in `}` and an attribute on the same line. [W0007](../diagnostics/W0007.md)
 - Inside `(` and `[`, a `;` is an error. The `;` in `[value; length]` is part of the [array syntax](arrays.md#filled-arrays). [E0011](../diagnostics/E0011.md)
 - When removing a `;` would join two lines into a different statement, the `;` is an error, not a warning. [E0011](../diagnostics/E0011.md)

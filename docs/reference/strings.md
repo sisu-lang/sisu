@@ -162,7 +162,9 @@ fn main() {
 
 ## Text of a value
 
-Interpolation and `print` write a value as text in the same way. They take a value of any type except `never`. A `unit` value writes `()`. A `print` of a `never` value is an error ([E0061](../diagnostics/E0061.md)). An optional builds with the warning [W0015](../diagnostics/W0015.md), because the text can be `None`. The table lists the scalar types; [Text of other types](#text-of-other-types) lists the others.
+`print`, `eprint` and an interpolation take a value of any type with a `Display` ([Display, Eq and Ord](generics.md#display-eq-and-ord)). Every copyable type has one. A move-only type has one only when the program writes it ([E0191](../diagnostics/E0191.md)). A `unit` value writes `()`. A `never` value is an error ([E0061](../diagnostics/E0061.md)).
+
+Printing or interpolating an optional directly builds with a warning ([W0015](../diagnostics/W0015.md)), because the text can be `None`. Call `to_string()` to write `None` on purpose with no warning. An optional inside an array, a payload, another optional or a type parameter gets no warning. The table lists the scalar types; [Text of other types](#text-of-other-types) lists the others.
 
 | Type | Text |
 | --- | --- |
@@ -190,11 +192,20 @@ fn main() {
 
 ### Text of other types
 
-`print` and an interpolation also take a value of any copyable type. An array prints as `[1, 2]`. A copyable struct prints its name and fields. A struct can write its own text with a method `to_string` ([Display, Eq and Ord](generics.md#display-eq-and-ord)). Every copyable value has a method `to_string()` that gives the same text as a `string`. A `NoCopy` struct gets no generated `Display` or `to_string()`. A width pads that text: `"{sauna:>8}"`.
+An array of copyable elements prints as `[1, 2]`. A copyable struct prints its name and fields. A copyable enum prints its variant name and payload, without the enum name, with labels shown and strings or characters quoted. A struct or enum can write its own text with `to_string` ([Display, Eq and Ord](generics.md#display-eq-and-ord)).
+
+Every copyable value has a method `to_string()` that gives the same text as a `string`. A move-only type gets no generated `Display` or `to_string()` ([E0191](../diagnostics/E0191.md)). An array or optional of a move-only type gets none either, even when the element type writes `Display`. A width pads that text: `"{sauna:>8}"`.
 
 ```sisu
 struct Sauna {
     heat: i64
+}
+
+enum Shape {
+    Dot
+    Circle(f64)
+    Rect(w: i64, h: i64)
+    Name(string)
 }
 
 fn main() {
@@ -205,6 +216,10 @@ fn main() {
     print("{sauna}: {[1, 2]}")         // Sauna(heat: 80): [1, 2]
     print("[{sauna:>18}]")             // [   Sauna(heat: 80)]
     print(sauna.to_string())           // Sauna(heat: 80)
+    print(Shape.Dot)                   // Dot
+    print(Shape.Circle(2.0))           // Circle(2.0)
+    print(Shape.Rect(w: 3, h: 4))      // Rect(w: 3, h: 4)
+    print(Shape.Name("a\"b"))          // Name("a\"b")
 }
 ```
 

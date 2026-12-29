@@ -1,0 +1,23 @@
+struct Header {
+    version: u8
+    flags: u8
+    length: u16
+}
+
+fn decode(word: u32) -> Header {
+    Header(
+        version: u8(wrapping: word >> 28),
+        flags: u8(wrapping: (word >> 16) & 0xFF),
+        length: u16(wrapping: word & 0xFFFF)
+    )
+}
+
+@test
+fn decodes_version_flags_and_length() {
+    let h = decode(0x40_03_0040)
+    assert(h == Header(version: 4, flags: 3, length: 64))
+}
+
+fn main() {
+    print(decode(0x40_03_0040))
+}

@@ -126,7 +126,7 @@ fn main() {
 **Names that a binding cannot take**
 
 - No binding or parameter can take the name `Option`, `Result`, `Some`, `Ok` or `Err`. `None` is a keyword. [E0026](../diagnostics/E0026.md)
-- No binding or parameter can take the name of an enum. [E0116](../diagnostics/E0116.md)
+- No binding or parameter can take the name of an enum, or of a type alias of an enum or optional type. [E0116](../diagnostics/E0116.md)
 
 ## let ... else
 
@@ -256,7 +256,7 @@ fn main() {
 **The place**
 
 - A binding without `mut`, such as one of a `let` or a `for`, cannot change. Neither can a plain parameter or a constant. [E0001](../diagnostics/E0001.md)
-- A place can go through `?.`: the assignment tests each `?.` step before the right side runs, and again before it writes ([Optional chaining](operators.md#optional-chaining)). On a temporary value, `f()?.n = 1` is an error. [E0021](../diagnostics/E0021.md)
+- A place can go through `?.` ([Optional chaining](operators.md#optional-chaining)). On a temporary value, `f()?.n = 1` is an error. [E0021](../diagnostics/E0021.md)
 - An expression that is not a place, such as `a + 1`, is an error. [E0021](../diagnostics/E0021.md)
 - A function is not a place. [E0074](../diagnostics/E0074.md)
 - An assignment is a statement. It has no value, so it cannot be part of an expression, and `a = b = 1` is an error.
@@ -362,8 +362,8 @@ fn main() {
 
 **The type and the value**
 
-- A constant is any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), `f32`, `f64`, `bool`, `char` or `string`. [E0085](../diagnostics/E0085.md)
-- The value can use literals, operators, conversions returning a plain type, the [constants of integer types, `f32` and `f64`](types.md#constants) and the constants above it. [E0086](../diagnostics/E0086.md)
+- The type of a constant is any integer type, `f32`, `f64`, `bool`, `char` or `string`. [E0085](../diagnostics/E0085.md)
+- The value can use literals, operators, conversions returning a plain type, the [constants of number types](types.md#constants-of-number-types) and the constants above it. [E0086](../diagnostics/E0086.md)
 - A call, a binding, an array, an `if`, a block or an interpolation in the value is an error. This applies also to a side of `&&` or `||` that the program would skip. [E0086](../diagnostics/E0086.md)
 - A constant can use only the constants that are declared above it, and not itself. [E0087](../diagnostics/E0087.md)
 - A value that would panic, such as an integer overflow, is an error when the program builds ([Operators](operators.md#arithmetic-in-a-constant)).
@@ -377,7 +377,7 @@ fn main() {
 
 **Names**
 
-- Functions, structs, enums and constants share one set of names. [E0034](../diagnostics/E0034.md)
+- Functions, structs, enums, interfaces, type aliases and constants share one set of names. [E0034](../diagnostics/E0034.md)
 - A constant cannot take the name of a built-in type, or `Option`, `Result`, `Some`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
 - A constant cannot take the name of a built-in function, such as `print` or `dbg`. [E0034](../diagnostics/E0034.md)
 - A constant cannot be named `_`. [E0080](../diagnostics/E0080.md)

@@ -1,0 +1,24 @@
+struct Cents(i64): Add, Ord
+struct Discount(u8) where self.0 <= 50
+
+enum OrderError: Error {
+    @from Io(IoError)
+    BadPrice(text: string)
+}
+
+fn net_total(path: string, off: Discount) -> Cents | OrderError {
+    let text = read_file(path)?
+    let mut sum = Cents(0)
+    for word in text.words().filter(w => !w.starts_with("#")) {
+        let price = i64(word) ?? fail OrderError.BadPrice(text: word)
+        sum = sum + Cents(price * (100 - i64(off.0)) / 100)
+    }
+    sum
+}
+
+fn main(args: [string]) -> unit | AnyError {
+    let path = args.get(1) ?? fail "usage: order <file>"
+    let promo = Discount(20)
+    let total = net_total(path, promo).context(() => "reading {path}")?
+    print("total: {total}")
+}

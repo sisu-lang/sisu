@@ -1,63 +1,37 @@
 Benchmarks
-Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbers as they stand today.
+Small programs timed in Sisu, C, Rust, Go, Java and Python, and compile speed beside rustc, clang++ and Go.
 <main id="main" class="bench">
-  <style>
-    main.bench .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-    main.bench .chart { margin: 0; padding: 18px 20px 16px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); min-width: 0; }
-    main.bench .chart h3 { margin: 0; font: 700 16px "JetBrains Mono", monospace; color: var(--ink); }
-    main.bench .chart .unit { margin: 2px 0 12px; font-size: 13.5px; color: var(--mute); }
-    main.bench .chart ol { list-style: none; margin: 0; padding: 0; }
-    main.bench .chart li { display: grid; grid-template-columns: 56px minmax(0, 1fr) 84px; gap: 10px; align-items: center; padding: 3px 0; font-size: 14.5px; color: var(--body); }
-    main.bench .chart .track { height: 12px; }
-    main.bench .chart .track i { display: block; height: 100%; min-width: 2px; border-radius: 0 3px 3px 0; background: var(--rule2); }
-    main.bench .chart li.sisu { color: var(--ink); font-weight: 700; }
-    main.bench .chart li.sisu .track i { background: var(--accent); }
-    main.bench .chart .val { text-align: right; font: 500 13.5px "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    main.bench .chart li.sisu .val { font-weight: 700; }
-    main.bench .chart li.off .track { height: auto; font-size: 13px; color: var(--mute); }
-    main.bench .chart .foot { margin: 12px 0 0; font-size: 13.5px; color: var(--mute); }
-    main.bench .tbl td b { color: var(--ink); }
-    main.bench .tbl code { white-space: nowrap; }
-    @media (min-width: 901px) {
-      main.bench .rows a { grid-template-columns: 170px minmax(0, 1fr); }
-    }
-    @media (max-width: 900px) {
-      main.bench .charts { grid-template-columns: 1fr; }
-      main.bench .chart { padding: 16px; }
-    }
-  </style>
-
   <section class="ph"><div class="w">
     <h1>How fast is Sisu?</h1>
-    <p class="lede">Eight small programs, each written with the same algorithm in Sisu, C, Rust, Go, Java and Python. The numbers show where Sisu stands today, not how fast it will be.</p>
-    <p class="meta">Intel Core i9-14900K under Linux 7.0 · The commit and date are named below the table · Prose checked against the repository at commit 20e62d8e</p>
+    <p class="lede">Twelve small programs, each written with the same algorithm in Sisu, C, Rust, Go, Java and Python. The numbers show where Sisu stands today, not how fast it will be.</p>
+    <p class="meta">Intel Core i9-14900K under Linux 7.0 · Commit 6d7902c91 on 2026-12-29</p>
   </div></section>
   <!-- source: docs/benchmarks.md (intro, Results) -->
 
   <section class="s" aria-labelledby="h-results"><div class="w">
-    <div class="s-h"><h2 id="h-results">Results</h2><p>Wall time in seconds, the median of 9 runs. Shorter is faster. Each chart has its own scale. Python takes too long to draw on the same scale as the rest, so its time is given as text.</p></div>
+    <div class="s-h"><h2 id="h-results">Results</h2><p>Median wall time in seconds across 5 ABBA-interleaved runs. Shorter is faster. Each chart has its own scale. When Python is slower than every other language, its time is given as text so the bars stay readable.</p></div>
     <div class="charts" aria-hidden="true">
       {{bench-charts}}
     </div>
 
     {{bench-table}}
     {{bench-results-note}}
-    <p class="after">Wall time in seconds, the median of 9 runs. The <code>hello</code>, build row gives build time instead. The full tables, with CPU time, peak memory, binary size and build time, are in <a href="https://github.com/sisu-lang/sisu/blob/main/docs/benchmarks.md">docs/benchmarks.md</a>.</p>
+    <p class="after">Median wall time in seconds across 5 runs. The <code>hello</code>, build row gives build time instead. The full tables, with min time, CPU time, peak memory, binary size and build time, are in <a href="https://github.com/sisu-lang/sisu/blob/main/docs/benchmarks.md">docs/benchmarks.md</a>.</p>
 
-    <div class="callout"><p>These numbers come from one machine, at the commit named above. They change as the compiler changes, and they are rerun by hand when a change should move them.</p></div>
+    <div class="callout"><p>Measured on one machine at commit <code>6d7902c91</code> (2026-12-29), after structs replaced classes (<a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0046-structs-replace-classes.md">ADR 0046</a>) and precise drops landed in MIR.</p></div>
   </div></section>
   <!-- source: docs/benchmarks.md (Results tables, What the numbers mean, Where a hello build spends its time, Running them) -->
 
   <section class="s tint" aria-labelledby="h-gaps"><div class="w">
     <div class="s-h"><h2 id="h-gaps">Where the gaps come from</h2><p>Each gap was traced with callgrind and hyperfine, and by removing one cost at a time, by hand, from the program's LLVM IR.</p></div>
     <div class="prose">
-      <h3>binary_trees: the allocator and the counting</h3>
+      <h3 id="gap-binary-trees">binary_trees: the allocator and the counting</h3>
       <p>Sisu takes 0.79 times as long as C here, because it allocates with mimalloc and C calls glibc's <code>malloc</code> (<a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0031-compiled-programs-allocate-with-mimalloc.md">ADR 0031</a>). Callgrind counted 102 instructions in Sisu's allocator for each allocation and free, against 181 in glibc's, and 11.2 billion instructions for the whole program against C's 16.1 billion. What Sisu pays that C does not is mostly reference counting: a store when an object is made, and a load, subtract and store when it is released. <a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0005-reference-counting.md">ADR 0005</a> accepts that cost.</p>
-      <p>Java is fastest on this program. Its collector allocates by bumping a pointer and frees short-lived objects in bulk. It pays for that with five times the memory Sisu holds.</p>
-      <h3>quicksort: the checks</h3>
+      <p>Java is fastest on this program. Its collector allocates by bumping a pointer and frees short-lived objects in bulk. It pays for that with more than ten times the memory Sisu holds (401.3 MiB against 37.8 MiB).</p>
+      <h3 id="gap-quicksort">quicksort: the checks</h3>
       <p>Each element write checks the index against the bounds and the array's count against 1, and each addition checks for overflow. The checks are the whole gap to C. Removing the overflow checks by hand made no measurable difference.</p>
       <p>A loop now makes the arrays it writes unique once, before it starts (<a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0021-a-loop-makes-its-written-arrays-unique-before-it-starts.md">ADR 0021</a>). In a separate session on a busy machine, that took the fastest run from 690 ms to 640 ms, against C's 610 ms. The bounds checks remain: LLVM cannot prove the index is in range.</p>
-      <h3>hello: the link step</h3>
+      <h3 id="gap-hello">hello: the link step</h3>
       <p>Lexing, parsing and checking <code>hello</code> take 1.4 ms, timed with hyperfine on one pinned CPU after a warm-up. The whole <code>sisu build -O2</code> build takes 27.6 ms, and the link through <code>cc</code> alone takes 21.9 ms of that. The bench script's 0.051 s does not compare directly: it comes from a later commit and from <code>--codegen-units 1</code>, before the script pinned or warmed up its builds. A faster edit-to-output loop starts with the link, not the compiler.</p>
     </div>
   </div></section>
@@ -74,6 +48,10 @@ Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbe
       <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/nbody/main.sisu"><span class="num">nbody</span><b>The Benchmarks Game's n-body, 5 000 000 steps</b><span><code>f64</code> arithmetic and <code>sqrt</code>, and field writes on structs in an array.</span></a></li>
       <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/mandelbrot/main.sisu"><span class="num">mandelbrot</span><b>Counts the points of a 4000 by 4000 grid that stay in the set for 50 iterations</b><span><code>f64</code> arithmetic in a tight loop.</span></a></li>
       <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/fannkuch_redux/main.sisu"><span class="num">fannkuch_redux</span><b>The Benchmarks Game's fannkuch-redux, n = 10</b><span>Reads and writes of small arrays, with short loops.</span></a></li>
+      <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/log_aggregate/main.sisu"><span class="num">log_aggregate</span><b>Counts and groups the lines of a 50 MiB log</b><span>Reads UTF-8 lines from standard input, splits them and compares strings.</span></a></li>
+      <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/sha256/main.sisu"><span class="num">sha256</span><b>Compresses 200 000 deterministic 64-byte blocks with SHA-256</b><span><code>u32</code> bitwise operators, rotations and wrapping arithmetic.</span></a></li>
+      <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/raytrace/main.sisu"><span class="num">raytrace</span><b>Traces a 1280 by 960 scene of six spheres with shadows and reflections</b><span>Inline value structs (<code>Vec3</code>, <code>Sphere</code>) and <code>f64</code> math.</span></a></li>
+      <li><a href="https://github.com/sisu-lang/sisu/blob/main/bench/json_scan/main.sisu"><span class="num">json_scan</span><b>Scans a JSON document 1 200 000 times into tokens</b><span>Byte scanning, <code>enum</code> values and <code>match</code> dispatch.</span></a></li>
     </ul>
   </div></section>
   <!-- source: docs/benchmarks.md (The programs), bench/ -->
@@ -83,11 +61,11 @@ Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbe
     <div class="prose">
       <ul>
         <li>Each program uses the same algorithm in every language, written plainly, with no tuning for one language.</li>
-        <li>The tables above show the median of 9 runs. Now <code>scripts/bench.sh</code> defaults to 5 ABBA-interleaved runs (any positive odd count). An odd <code>RUNS</code> count leaves the final forward round unpaired, so drift balance is approximate. It discards one warm-up build and run, and pins builds and runs to one P-core CPU with <code>taskset</code>. Go and the JVM see one CPU, so the JVM picks its serial collector. The script prints Min and Median wall time, and marks cells with <code>*</code> when spread exceeds 3%.</li>
+        <li>The tables above show the median of 5 ABBA-interleaved runs (any positive odd count). An odd <code>RUNS</code> count leaves the final forward round unpaired, so drift balance is approximate. It discards one warm-up build and run, and pins builds and runs to one P-core CPU with <code>taskset</code>. Go and the JVM see one CPU, so the JVM picks its serial collector. The script prints Min and Median wall time, and marks cells with <code>*</code> when spread exceeds 3%.</li>
         <li>The script saves an immutable <code>reference.stdout</code> from the Sisu warm-up run and prints <code>Stdout SHA-256</code>. Every later run checks its stdout against that file.</li>
         <li>Wall time is elapsed time from Bash's <code>$EPOCHREALTIME</code>. CPU time (user plus system) and peak memory come from <code>/usr/bin/time</code>.</li>
         <li>Every process runs whole, so startup counts: JVM startup and JIT warm-up for Java, interpreter startup for Python.</li>
-        <li>The eight default programs keep constant inputs in source. Benchmarks with <code>gen_input.py</code>, such as <code>log_aggregate</code>, read a generated stdin fixture. No compiler folds a program to its answer.</li>
+        <li>Most programs keep constant inputs in source. Benchmarks with <code>gen_input.py</code>, such as <code>log_aggregate</code>, read a generated stdin fixture. No compiler folds a program to its answer.</li>
         <li>The checks differ. Sisu checks integer overflow and array bounds. Rust, Go and Java check bounds but not overflow. C checks neither.</li>
         <li>A Sisu binary links its runtime, written in Rust, statically. That accounts for most of its size.</li>
       </ul>
@@ -96,15 +74,15 @@ Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbe
         <tbody>
           <tr><td>Sisu</td><td><code>sisu build -O2 --codegen-units 1</code>, LLVM 23</td></tr>
           <tr><td>C</td><td>Ubuntu clang 18.1.3, <code>-O2</code></td></tr>
-          <tr><td>Rust</td><td>rustc 1.99.0, <code>-C opt-level=3</code></td></tr>
-          <tr><td>Go</td><td>Go 1.27.2</td></tr>
-          <tr><td>Java</td><td>OpenJDK 25.0.4.1 (Temurin)</td></tr>
+          <tr><td>Rust</td><td>rustc 1.101.0, <code>-C opt-level=3</code></td></tr>
+          <tr><td>Go</td><td>Go 1.27.5</td></tr>
+          <tr><td>Java</td><td>OpenJDK 27.0.1.1 (Temurin)</td></tr>
           <tr><td>Python</td><td>Python 3.14.5</td></tr>
         </tbody>
       </table></div>
-      <h3>What these numbers cannot tell you</h3>
+      <h3 id="limits">What these numbers cannot tell you</h3>
       <p>They come from one x86-64 machine, on small single-threaded programs. They show where Sisu stands, not how fast it will be.</p>
-      <h3>Run them yourself</h3>
+      <h3 id="run-benchmarks">Run them yourself</h3>
       <p>The script builds <code>sisu</code> in release mode, runs each program in every language whose toolchain is on <code>PATH</code>, and skips the rest. If mise installs Go and Java, put them on <code>PATH</code> with <code>mise exec go java -- make bench</code>. It prints the tables with the commit, date and machine.</p>
       <figure class="code"><figcaption class="cap">terminal</figcaption><pre data-lang="sh">
 $ make bench                       # default benchmarks
@@ -154,7 +132,7 @@ $ RUNS=9 BENCH_CPU=4 make bench
         <li>The <code>executable</code> rows include the link step.</li>
         <li>The Instructions/token column needs <code>perf</code> to read the counters. It shows <code>-</code> when it cannot, as on this machine, where <code>kernel.perf_event_paranoid</code> is 4. Set it to 2 or lower to allow <code>:u</code> events.</li>
       </ul>
-      <h3>Run it yourself</h3>
+      <h3 id="run-compile-speed">Run it yourself</h3>
       <p>The target builds <code>sisu</code> in release mode and prints the full table. If mise installs Go, put it on <code>PATH</code> with <code>mise exec go -- make compile-speed</code>. The full run takes about 18 minutes. <code>make compile-speed</code> has run on Linux only.</p>
       <figure class="code"><figcaption class="cap">terminal</figcaption><pre data-lang="sh">
 $ make compile-speed
@@ -184,7 +162,7 @@ $ make compile-speed ARGS='--check-only'
           <tr><td>observer</td><td>struct</td><td>1,221,545</td><td>4,152,811</td><td>3.40</td><td>pass</td></tr>
         </tbody>
       </table></div>
-      <p>For <code>parser</code>, the counts are <code>dump</code> less <code>lex</code>. All six programs pass and print the same bytes on both versions. Part 7 migration found 6 writes to a copy. <code>W0016</code> caught 1 and missed 5. It also found 4 index-only mutation loops.</p>
+      <p>For <code>parser</code>, the counts are <code>dump</code> less <code>lex</code>. All six programs pass and print the same bytes on both versions. The move of these programs from classes to structs showed 6 writes to a copy by mistake. The warning <a href="diagnostics/W0016.html">W0016</a> caught 1 of them and missed 5. The move also showed 4 loops that change elements only through an index.</p>
     </div>
   </div></section>
   <!-- source: docs/benchmarks.md (Structs gate), scripts/structs_gate.py -->

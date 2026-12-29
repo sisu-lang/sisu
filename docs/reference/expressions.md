@@ -414,7 +414,7 @@ sisu: panic at example.sisu:3:14: index 3 out of bounds for length 3
 
 Only an array takes a single index. A `string` takes only a range index ([Substrings](strings.md#substrings)). A single index on a string, or any index on another value, is an error ([E0068](../diagnostics/E0068.md)).
 
-`xs[a..b]` is a range index. It gives the part of the array `xs` from `a` up to, and not including, `b`, and it stops the program with a panic when the range is outside the array ([Range indexes](arrays.md#range-indexes)).
+`xs[a..b]` is a range index. It gives the elements from `a` up to, but not including, `b`. A range outside the array is a panic ([Range indexes](arrays.md#range-indexes)).
 
 ## return, break and continue
 
@@ -454,7 +454,7 @@ fn main() {
 
 **Where a jump is valid**
 
-- A jump where a value must be used is an error. The places that take a `never` value are the right side of `??`, a branch of an `if` and an arm of a `match`. [E0043](../diagnostics/E0043.md)
+- A jump where a value must be used is an error. These places accept a `never` value: the right side of `??`, an `if` branch, a `match` arm, a `break` value and a function body's tail. [E0043](../diagnostics/E0043.md)
 - The rules of each jump do not change ([return](statements.md#return), [break and continue](statements.md#break-and-continue)).
 - In the header of a loop, `break` and `continue` are an error, also on the right of a `??`. [E0082](../diagnostics/E0082.md)
 

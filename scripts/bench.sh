@@ -105,7 +105,7 @@ main() {
     proc_loadavg=${PROC_LOADAVG:-/proc/loadavg}
     out=target/bench
     benchmarks=("$@")
-    [[ ${#benchmarks[@]} -gt 0 ]] || benchmarks=(hello fib sieve binary_trees quicksort nbody mandelbrot fannkuch_redux)
+    [[ ${#benchmarks[@]} -gt 0 ]] || benchmarks=(hello fib sieve binary_trees quicksort nbody mandelbrot fannkuch_redux log_aggregate sha256 raytrace json_scan)
 
     if [[ ! $runs =~ ^[0-9]+$ ]] || ((10#$runs < 1 || 10#$runs % 2 == 0)); then
         echo "RUNS must be a positive odd integer (got '$runs')." >&2

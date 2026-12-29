@@ -1,5 +1,7 @@
 # Modules
 
+This page describes a planned feature. `sisu` does not build these examples yet.
+
 A program can be more than one file. Each file is a *module*, and its names are private to it unless it marks them `pub`. Other modules use them through `import`.
 
 The examples on this page have more than one file. Each block is one file, and its first line names the file. `sisu run main.sisu` runs the program.
@@ -122,7 +124,7 @@ fn main() {
 - Imports come before the first item of a file. A module cannot import itself, but modules can import each other in a cycle.
 - At the top level of a module, a name binds one thing. Two imports that bind one name, an import that binds a name that the module declares, and an import that binds a prelude name such as `print` are errors ([E0034](../diagnostics/E0034.md)). `as` gives an import another name.
 - A local, parameter or loop variable cannot take the name of an imported module. It can take the name of an imported item, as it can take the name of a function ([Shadowing](statements.md#shadowing)).
-- An import that nothing uses gets a warning, and its fix removes it. An import counts as used when the code names it, or when the module it imports reaches, through its own imports, a module with a conformance that the program uses.
+- An import that nothing uses gets a warning, and its fix removes it. An import counts as used in two cases. The code names it. Or it leads, directly or through other imports, to a conformance that the program uses.
 - The prelude is visible in every file without an import ([Option and Result](types.md#option-and-result)).
 - `pub import`, `pub(...)` and a `---` fence at the top of a file are reserved. Each is an error that says the feature is not in Sisu yet.
 
@@ -202,7 +204,7 @@ A value's fields and methods are found through its type, with no import of the t
 import bank
 
 pub fn open_savings(owner: string) -> bank.Account {
-    let a = bank.open(owner)
+    let mut a = bank.open(owner)
     a.note = "savings"
     a
 }
@@ -213,7 +215,7 @@ pub fn open_savings(owner: string) -> bank.Account {
 import teller
 
 fn main() {
-    let a = teller.open_savings("Eero")
+    let mut a = teller.open_savings("Eero")
     a.deposit(25)
     print(a.balance())                 // 25
 }

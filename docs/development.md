@@ -1590,8 +1590,10 @@ prerequisite is [uv](https://docs.astral.sh/uv/); it needs no Rust and no LLVM.
 $ make site   # tests the build, then builds site/_site
 ```
 
-CI runs the same target. The `Pages` workflow deploys the site to GitHub Pages
-and runs only when you start it by hand.
+CI runs the same target. The `Site` workflow (`.github/workflows/pages.yml`)
+deploys `site/_site` to `sisu-lang.org` on Cloudflare Workers Static Assets
+(`wrangler.jsonc`). It runs on pushes to `main` touching `site/**` or
+`docs/**`, and on manual dispatch.
 
 The language reference is in `docs/reference/`, one Markdown page for each
 construct. `site/data/reference.toml` gives the order of the pages and a
