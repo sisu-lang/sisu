@@ -972,6 +972,51 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         self.widen(payload.ty, value, "variant")
     }
 
+    /// Frees a reuse token if non-null and zeroes a flagged token slot.
+    fn free_token(&self, token: LocalId) {
+        self.call(
+            self.helper(Helper::Free, self.types[token.0]),
+            &[self.load_local(token).into()],
+        );
+        if self.flagged[token.0] {
+            let (slot, ty) = self.slot(token);
+            self.store(slot, ty.const_zero());
+        }
+    }
+
+    /// Takes the box out of `slot`, leaving it zeroed. Releases its payload if unique (returning
+    /// the box as a reuse token), or decrements its count if shared (returning `null`).
+    pub(super) fn drop_boxed(&self, slot: PointerValue<'ctx>, ty: Type) -> PointerValue<'ctx> {
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let null_ptr = ptr_type.const_null();
+        if let Some(payload) = nested(ty) {
+            let function = self.current_function();
+            let flag = self.load_layer_flag(ty, slot);
+            let some = self.context.append_basic_block(function, "drop.some");
+            let done = self.context.append_basic_block(function, "drop.done");
+            let absent = self.current_block();
+            self.branch_on(flag, some, done);
+            self.builder.position_at_end(some);
+            let token = self.drop_boxed(self.layer_place(ty, slot, 1), payload);
+            let from = self.current_block();
+            self.branch_to(done);
+            self.builder.position_at_end(done);
+            let result = self
+                .phi(ptr_type, &[(null_ptr, absent), (token, from)])
+                .into_pointer_value();
+            self.store_zero(slot, self.box_storage(ty));
+            return result;
+        }
+        let inner = ty.without_optionals();
+        self.builder
+            .build_call(self.helper(Helper::DropBox, inner), &[slot.into()], "token")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`drop_box` should return a pointer, as `helper` declares it")
+            .into_pointer_value()
+    }
+
     /// Stores at `place` a new box that holds `value`, of type `F`, or of `F?` when present. An
     /// `F??` stores its flag, and its payload inside it when present; the zeroed slot keeps a
     /// clear flag's storage zero. With a `token`, the box's block comes from
@@ -989,7 +1034,15 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             let function = self.current_function();
             let some = self.context.append_basic_block(function, "layer.some");
             let done = self.context.append_basic_block(function, "layer.done");
-            self.branch_on(flag, some, done);
+            if let Some(token) = token {
+                let none = self.context.append_basic_block(function, "layer.none");
+                self.branch_on(flag, some, none);
+                self.builder.position_at_end(none);
+                self.free_token(token);
+                self.branch_to(done);
+            } else {
+                self.branch_on(flag, some, done);
+            }
             self.builder.position_at_end(some);
             let inner = self.optional_value(ty, value, "layer");
             self.store_boxed(self.layer_place(ty, place, 1), inner, payload, token);
@@ -1002,7 +1055,16 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                 let function = self.current_function();
                 let some = self.context.append_basic_block(function, "box.some");
                 let done = self.context.append_basic_block(function, "box.done");
-                self.branch_on(self.has_value(ty, value, "flag"), some, done);
+                let flag = self.has_value(ty, value, "flag");
+                if let Some(token) = token {
+                    let none = self.context.append_basic_block(function, "box.none");
+                    self.branch_on(flag, some, none);
+                    self.builder.position_at_end(none);
+                    self.free_token(token);
+                    self.branch_to(done);
+                } else {
+                    self.branch_on(flag, some, done);
+                }
                 self.builder.position_at_end(some);
                 (self.optional_value(ty, value, "payload"), Some(done))
             }
@@ -1083,6 +1145,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             Helper::Free => self.define_free(id, function),
             Helper::Reuse => self.define_reuse(id, function),
             Helper::UniqueBox => self.define_unique_box(id, function),
+            Helper::DropBox => self.define_drop_box(id, function),
             Helper::Drop
             | Helper::Unique
             | Helper::Trim
@@ -1402,6 +1465,60 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         let (size, align) = self.heap_size(&HeapBlock::Box(id));
         self.emit_free(boxed, size, align);
         self.branch_to(done);
+    }
+
+    /// `@sisu_rc.drop_box.<F>(slot) -> ptr`: loads the box pointer from `slot` and stores `null`.
+    /// Returns `null` on `null`. Releases the payload and returns the box when count is 1;
+    /// decrements count and returns `null` when shared.
+    fn define_drop_box(&self, id: Inline, function: FunctionValue<'ctx>) {
+        let slot = param(function);
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let null_ptr = ptr_type.const_null();
+        let block = |name| self.context.append_basic_block(function, name);
+        let (entry, empty, live, unique, shared) = (
+            block("entry"),
+            block("empty"),
+            block("live"),
+            block("unique"),
+            block("shared"),
+        );
+        self.builder.position_at_end(entry);
+        let boxed = self
+            .builder
+            .build_load(ptr_type, slot, "box")
+            .expect(POSITIONED)
+            .into_pointer_value();
+        self.store(slot, null_ptr.into());
+        let is_null = self.builder.build_is_null(boxed, "null").expect(POSITIONED);
+        self.branch_on(is_null, empty, live);
+        self.builder.position_at_end(empty);
+        self.builder
+            .build_return(Some(&null_ptr))
+            .expect(POSITIONED);
+        self.builder.position_at_end(live);
+        let count = self.load_count(boxed, "count");
+        self.check_loaded_count(count, RC_FAULT_RELEASE);
+        let one = self.int_compare(
+            IntPredicate::EQ,
+            count,
+            self.context.i64_type().const_int(1, false),
+        );
+        self.branch_on(one, unique, shared);
+        self.builder.position_at_end(unique);
+        self.call(
+            self.helper(Helper::Release, type_of(id)),
+            &[self.box_value(id, boxed).into()],
+        );
+        self.builder.build_return(Some(&boxed)).expect(POSITIONED);
+        self.builder.position_at_end(shared);
+        let minus_one = self
+            .context
+            .i64_type()
+            .const_int((-1_i64).cast_unsigned(), false);
+        self.add_to_count(boxed, minus_one);
+        self.builder
+            .build_return(Some(&null_ptr))
+            .expect(POSITIONED);
     }
 
     /// `@sisu_rc.unique_box.<F>(slot)`: makes the box in `slot`, of a boxed field of type `F`, the

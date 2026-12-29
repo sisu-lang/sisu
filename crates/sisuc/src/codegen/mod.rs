@@ -832,12 +832,12 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.since_cut.set(0);
             for stmt in &data.stmts {
                 self.cut_long_block();
-                self.statement(stmt);
+                self.statement(stmt, &f.locals);
             }
             if let Some((stmts, term)) = tail_return(f, &ends, data) {
                 for stmt in stmts {
                     self.cut_long_block();
-                    self.statement(stmt);
+                    self.statement(stmt, &f.locals);
                 }
                 self.terminator(term);
             } else {
@@ -853,7 +853,11 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// One statement; the count work of each is the spec's table (`mir/mod.rs`).
-    fn statement(&self, stmt: &Statement) {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per mir statement, so statement emission reads in one place"
+    )]
+    fn statement(&self, stmt: &Statement, locals: &[mir::Local]) {
         match stmt {
             Statement::Assign { dest, value } => {
                 let value = self.rvalue(value, dest.map(|dest| self.types[dest.0]));
@@ -865,6 +869,12 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
             }
             Statement::Take { dest, place } => {
+                if locals[dest.0].token {
+                    let (slot, ty) = self.boxed_write_slot(place);
+                    let token = self.drop_boxed(slot, ty);
+                    self.store(self.slot(*dest).0, token.into());
+                    return;
+                }
                 // The `check` before it bounds-checked the place, a field or an element, as of a
                 // `Store`. A boxed `F?` field gives its value and leaves its storage zero.
                 let (address, ty, tag, boxed) =
@@ -890,8 +900,17 @@ impl<'ctx> Codegen<'ctx, '_> {
                 };
                 self.store(self.slot(*dest).0, value);
             }
-            Statement::Store { place, value } => {
+            Statement::Store {
+                place,
+                value,
+                reuse,
+            } => {
                 let (value, _) = self.operand(value);
+                if reuse.is_some() {
+                    let (slot, ty) = self.boxed_write_slot(place);
+                    self.store_boxed(slot, value, ty, *reuse);
+                    return;
+                }
                 let (address, ty, tag, boxed) =
                     self.located(place.local, &place.projections, false);
                 // The `Take` before it left a boxed `F?` field's storage zero.
@@ -1380,6 +1399,29 @@ impl<'ctx> Codegen<'ctx, '_> {
             "mir should only test the presence of a boxed `F?`, which has no address of a value"
         );
         (address, ty, tag)
+    }
+
+    /// Returns `(slot, ty)` for a boxed field write or token take. When `place` ends at a leaf
+    /// `Projection::Some` of a boxed `F?`, returns the outer box pointer slot and `F`.
+    fn boxed_write_slot(&self, place: &Place) -> (PointerValue<'ctx>, Type) {
+        if let Some((Projection::Some, outer)) = place.projections.split_last() {
+            let (slot, outer_ty, _, boxed) = self.located(place.local, outer, false);
+            assert!(
+                boxed && enums::nested(outer_ty).is_none(),
+                "a boxed write through `Projection::Some` should target a leaf boxed optional"
+            );
+            let TypeKind::Optional(inner) = outer_ty.kind() else {
+                unreachable!("`Projection::Some` should only follow an optional place")
+            };
+            (slot, inner)
+        } else {
+            let (slot, ty, _, boxed) = self.located(place.local, &place.projections, false);
+            assert!(
+                boxed,
+                "a token take or reuse store should target a boxed field slot"
+            );
+            (slot, ty)
+        }
     }
 
     /// `address`, and whether the address is the storage of a boxed field of an optional type,

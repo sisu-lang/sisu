@@ -1736,6 +1736,7 @@ fn place_printer_should_format_wrapping_projections() {
                     guard: false,
                 },
                 value: Operand::Const(Const::Int(1, Type::I64)),
+                reuse: None,
             }],
             Terminator::Return(None),
         );
@@ -1947,4 +1948,135 @@ fn optional_boxed_chain_write_should_copy_linear_projections() {
         block_counts[1], block_counts[2],
         "block count should stay constant"
     );
+}
+
+/// GIVEN programs that overwrite a whole boxed struct field in each valid form
+/// WHEN `mir::build` runs on each program
+/// THEN `make_unique` covers only outer containers, store consumes a token, and certify passes
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table covers all nine whole-field boxed struct overwrite forms"
+)]
+fn whole_field_boxed_struct_overwrite_should_use_token_take_and_skip_target_make_unique() {
+    let ab = "struct A {\n    p: B\n}\nstruct B {\n    _a: A?\n    n: i64\n}\n";
+    let ao = "struct A {\n    _p: B?\n}\nstruct B {\n    _a: A?\n    n: i64\n}\n";
+    let safe_field =
+        "struct A {\n    p: B\n    opt: A?\n}\nstruct B {\n    _a: A?\n    n: i64\n}\n";
+    let safe_optional =
+        "struct A {\n    _p: B?\n    opt: A?\n}\nstruct B {\n    _a: A?\n    n: i64\n}\n";
+    let app = "struct A {\n    _pp: B??\n}\nstruct B {\n    _a: A?\n    n: i64\n}\n";
+    let chain = "struct S0 {\n    p: S1\n}\nstruct S1 {\n    p: S2\n}\n\
+                 struct S2 {\n    p: S3\n}\nstruct S3 {\n    _root: S0?\n    n: i64\n}\n";
+    let mix = "struct A {\n    _p: B?\n    n: i64\n}\nstruct B {\n    _a: A?\n    n: i64\n\
+               fn mix(mut self, mut other: A) {\n    self.n += other.n\n    other.n += 1\n}\n}\n";
+    let cases = [
+        (
+            "depth-1",
+            format!("{ab}fn f(mut s: A, b: B) -> A {{\n    s.p = b\n    s\n}}\nfn main() {{}}"),
+            0,
+            false,
+            None,
+        ),
+        (
+            "nested",
+            format!(
+                "{chain}fn f(mut s: S0, b: S3) -> S0 {{\n    s.p.p.p = b\n    s\n}}\nfn main() {{}}"
+            ),
+            1,
+            false,
+            Some("make_unique ((s#0.p as box).p as box)"),
+        ),
+        (
+            "array",
+            format!(
+                "{ab}fn f(mut xs: [A], i: i64, b: B) -> [A] {{\n    xs[i].p = b\n    xs\n}}\nfn main() {{}}"
+            ),
+            1,
+            false,
+            Some("make_unique xs#0"),
+        ),
+        (
+            "safe-p",
+            format!(
+                "{safe_field}fn f(mut s: A, b: B) -> A {{\n    s.opt?.p = b\n    s\n}}\nfn main() {{}}"
+            ),
+            1,
+            true,
+            Some("make_unique (s#0.opt as some)"),
+        ),
+        (
+            "opt-some",
+            format!(
+                "{ao}fn f(mut s: A, b: B) -> A {{\n    s._p = Some(b)\n    s\n}}\nfn main() {{}}"
+            ),
+            0,
+            false,
+            None,
+        ),
+        (
+            "opt-none",
+            format!("{ao}fn f(mut s: A) -> A {{\n    s._p = None\n    s\n}}\nfn main() {{}}"),
+            0,
+            false,
+            None,
+        ),
+        (
+            "safe-opt",
+            format!(
+                "{safe_optional}fn f(mut s: A, b: B) -> A {{\n    s.opt?._p = Some(b)\n    s\n}}\nfn main() {{}}"
+            ),
+            1,
+            true,
+            Some("make_unique (s#0.opt as some)"),
+        ),
+        (
+            "opt-nested",
+            format!(
+                "{app}fn f(mut s: A, b: B) -> A {{\n    s._pp = Some(Some(b))\n    s\n}}\nfn main() {{}}"
+            ),
+            0,
+            false,
+            None,
+        ),
+        (
+            "safe-mix",
+            format!(
+                "{mix}fn f(mut xs: [A], i: i64) -> [A] {{\n    xs[i]._p?.mix(mut xs[i + 1])\n    xs\n}}\nfn main() {{}}"
+            ),
+            2,
+            true,
+            Some("make_unique xs#0"),
+        ),
+    ];
+
+    for (label, src, expected_uniques, expect_test_present, expected_unique_line) in cases {
+        let printed = built(&src);
+        let body = function(&printed, "f");
+        assert_eq!(
+            body.matches("make_unique ").count(),
+            expected_uniques,
+            "{label}:\n{body}"
+        );
+        assert!(
+            body.contains(" into "),
+            "{label}: store should consume reuse token:\n{body}"
+        );
+        assert!(
+            body.contains(" = take "),
+            "{label}: overwrite should emit token take:\n{body}"
+        );
+        if expect_test_present {
+            assert!(
+                body.contains("test_present "),
+                "{label}: safe chain should keep presence test:\n{body}"
+            );
+        }
+        if let Some(line) = expected_unique_line {
+            assert!(
+                body.lines().any(|l| l.trim() == line),
+                "{label}: expected `{line}`:\n{body}"
+            );
+        }
+    }
 }

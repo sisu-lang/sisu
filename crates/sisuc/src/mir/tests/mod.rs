@@ -743,6 +743,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(counted),
                 value: Operand::Move(counted),
+                reuse: None,
             },
             true,
         ),
@@ -751,6 +752,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(plain),
                 value: Operand::Move(plain),
+                reuse: None,
             },
             false,
         ),
@@ -759,6 +761,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(counted),
                 value: read(counted),
+                reuse: None,
             },
             true,
         ),
@@ -767,6 +770,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(plain),
                 value: read(plain),
+                reuse: None,
             },
             false,
         ),
@@ -775,6 +779,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(plain),
                 value: Operand::Read(projected),
+                reuse: None,
             },
             false,
         ),
@@ -786,6 +791,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
                     ty: Type::optional(Type::STRING),
                     counted: true,
                 }),
+                reuse: None,
             },
             true,
         ),
@@ -797,6 +803,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
                     ty: Type::optional(Type::I64),
                     counted: false,
                 }),
+                reuse: None,
             },
             false,
         ),
@@ -805,6 +812,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(plain),
                 value: one(),
+                reuse: None,
             },
             false,
         ),
@@ -813,6 +821,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(counted),
                 value: Operand::Use(counted),
+                reuse: None,
             },
             false,
         ),
@@ -821,6 +830,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(counted),
                 value: Operand::Guarded(counted),
+                reuse: None,
             },
             false,
         ),

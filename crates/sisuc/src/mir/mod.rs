@@ -553,6 +553,8 @@ pub(crate) enum Statement {
     Store {
         place: Place,
         value: Operand,
+        /// Optional reuse token filled by a preceding token `Take` on a boxed field slot.
+        reuse: Option<LocalId>,
     },
     /// Appends the operand, which it consumes, to the array in `place`. A block that nothing else
     /// holds takes the element in place when it has room. A full block grows. A shared block is

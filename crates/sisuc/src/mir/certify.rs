@@ -790,7 +790,18 @@ pub(super) fn statement<'a>(
             self::place(place, Effect::Write, lowered, f);
             f(*dest, Effect::Assign, None);
         }
-        Statement::Store { place, value } | Statement::Push { place, value, .. } => {
+        Statement::Store {
+            place,
+            value,
+            reuse,
+        } => {
+            self::place(place, Effect::Write, lowered, f);
+            consumed(value, lowered, f);
+            if let Some(tok) = reuse {
+                f(*tok, Effect::Reuse, None);
+            }
+        }
+        Statement::Push { place, value, .. } => {
             self::place(place, Effect::Write, lowered, f);
             consumed(value, lowered, f);
         }
@@ -1444,7 +1455,7 @@ fn takes(function: &Function, graph: &Graph, tree: &Tree) -> Result<(), Violatio
                 }
             });
             state.note_stmt(stmt);
-            if let Statement::Store { place, value } = stmt {
+            if let Statement::Store { place, value, .. } = stmt {
                 let closed = state.by_root.get_mut(&place.local).and_then(|open| {
                     let i = open.iter().position(|t| *t == place)?;
                     Some(open.swap_remove(i))

@@ -689,7 +689,6 @@ crates/sisuc/src/mir/tests/certify.rs::borrow_of_a_whole_local_survives_a_call
 crates/sisuc/src/mir/tests/certify.rs::borrow_reaches_a_return
 crates/sisuc/src/mir/tests/certify.rs::borrow_through_a_field_survives_an_uncounted_store
 crates/sisuc/src/mir/tests/certify.rs::borrow_through_a_fixed_field_survives_a_call
-crates/sisuc/src/mir/tests/certify.rs::borrow_through_a_fixed_field_survives_a_counted_store
 crates/sisuc/src/mir/tests/certify.rs::borrow_through_a_payload_survives_a_call
 crates/sisuc/src/mir/tests/certify.rs::borrow_through_a_some_survives_a_call
 crates/sisuc/src/mir/tests/certify.rs::borrow_through_an_element_is_ended_by_a_call
@@ -724,8 +723,6 @@ crates/sisuc/src/mir/tests/certify.rs::free_of_a_local_that_is_not_a_token_is_re
 crates/sisuc/src/mir/tests/certify.rs::free_of_a_token_that_may_be_empty_is_accepted
 crates/sisuc/src/mir/tests/certify.rs::free_of_an_empty_token_leaves_it_empty
 crates/sisuc/src/mir/tests/certify.rs::ifsome_certifies
-crates/sisuc/src/mir/tests/certify.rs::index_array_stored_between_take_and_store
-crates/sisuc/src/mir/tests/certify.rs::index_changed_between_take_and_store
 crates/sisuc/src/mir/tests/certify.rs::join_beside_the_scope_block_stays_outside
 crates/sisuc/src/mir/tests/certify.rs::join_of_borrowed_empty_and_owned
 crates/sisuc/src/mir/tests/certify.rs::jump_out_of_half_built_call
@@ -755,7 +752,6 @@ crates/sisuc/src/mir/tests/certify.rs::read_after_move
 crates/sisuc/src/mir/tests/certify.rs::read_after_move_before_a_panic
 crates/sisuc/src/mir/tests/certify.rs::read_at_a_borrowed_position_is_accepted
 crates/sisuc/src/mir/tests/certify.rs::read_at_an_owned_position_is_rejected
-crates/sisuc/src/mir/tests/certify.rs::read_between_take_and_store
 crates/sisuc/src/mir/tests/certify.rs::read_in_a_loop_of_a_local_assigned_before
 crates/sisuc/src/mir/tests/certify.rs::read_of_a_binding_after_its_arm_fails
 crates/sisuc/src/mir/tests/certify.rs::read_on_the_none_edge
@@ -764,7 +760,6 @@ crates/sisuc/src/mir/tests/certify.rs::released_local_comes_back_to_a_scope_rele
 crates/sisuc/src/mir/tests/certify.rs::repeated_borrows_into_one_local_read_linearly
 crates/sisuc/src/mir/tests/certify.rs::return_on_a_branch_that_skips_the_release
 crates/sisuc/src/mir/tests/certify.rs::reuse_of_a_token_twice_is_rejected
-crates/sisuc/src/mir/tests/certify.rs::scalar_store_needs_no_take
 crates/sisuc/src/mir/tests/certify.rs::scope_release_after_a_release
 crates/sisuc/src/mir/tests/certify.rs::scope_release_gap_is_sparse
 crates/sisuc/src/mir/tests/certify.rs::scope_release_of_a_borrowed_parameter_is_rejected
@@ -772,15 +767,11 @@ crates/sisuc/src/mir/tests/certify.rs::scope_release_of_an_ended_binding
 crates/sisuc/src/mir/tests/certify.rs::scope_release_twice_after_a_move
 crates/sisuc/src/mir/tests/certify.rs::scrutinee_released_after_its_binding_borrows
 crates/sisuc/src/mir/tests/certify.rs::second_alternative_reassigns_its_binding
-crates/sisuc/src/mir/tests/certify.rs::store_inside_a_taken_place
-crates/sisuc/src/mir/tests/certify.rs::store_whose_taken_old_value_is_never_released
-crates/sisuc/src/mir/tests/certify.rs::stored_value_read_in_place
 crates/sisuc/src/mir/tests/certify.rs::switch_back_to_every_block_reads_linearly
 crates/sisuc/src/mir/tests/certify.rs::take_apart_while_a_binding_borrows_is_rejected
 crates/sisuc/src/mir/tests/certify.rs::take_with_no_store
 crates/sisuc/src/mir/tests/certify.rs::token_leaked_on_one_path_is_rejected
 crates/sisuc/src/mir/tests/certify.rs::token_scope_released_on_a_continue_edge_is_rejected
-crates/sisuc/src/mir/tests/certify.rs::two_stores_after_one_take
 crates/sisuc/src/mir/tests/certify.rs::unmentioned_local_is_ignored
 crates/sisuc/src/mir/tests/certify.rs::unmentioned_parameter_reaches_a_return
 crates/sisuc/src/mir/tests/certify.rs::unreachable_code_certifies

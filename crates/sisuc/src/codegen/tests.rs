@@ -9415,3 +9415,54 @@ fn main() {}\n";
         "as_u16 should emit inline `shl i16`:\n{u16_body}"
     );
 }
+
+#[test]
+fn shared_whole_field_boxed_overwrite_should_call_drop_box_without_unique_box() {
+    // GIVEN a struct with a boxed field holding a heap string, copied before overwrite
+    // WHEN compiled to LLVM IR at -O0 and -O2
+    // THEN -O0 calls drop_box without unique_box, and -O2 omits unique_box and retain
+    let src = "struct A {\n    p: B\n}\n\
+               struct B {\n    _a: A?\n    label: string\n}\n\
+               fn overwrite(mut a: A, label: string) -> A {\n\
+                   a.p = B(_a: None, label: label)\n\
+                   a\n\
+               }\n\
+               fn main() {\n\
+                   let seed = read_line() ?? \"old\"\n\
+                   let next = read_line() ?? \"new\"\n\
+                   let mut s = A(p: B(_a: None, label: seed))\n\
+                   let copy = s\n\
+                   let updated = overwrite(mut s, next)\n\
+                   print(copy.p.label)\n\
+                   print(updated.p.label)\n\
+               }\n";
+    let context = Context::create();
+    let module_o0 = compiled(&context, src);
+    let ir_o0 = module_o0.print_to_string().to_string();
+    let body_o0 = function_body(&ir_o0, "@sisu.overwrite(");
+    assert!(
+        body_o0.contains("@sisu_rc.drop_box."),
+        "O0 overwrite should call @sisu_rc.drop_box.:\n{body_o0}"
+    );
+    assert!(
+        !body_o0.contains("@sisu_rc.unique_box."),
+        "O0 overwrite should omit @sisu_rc.unique_box.:\n{body_o0}"
+    );
+
+    let opt_context = Context::create();
+    let module_o2 = optimized_at(&opt_context, src, OptLevel::O2);
+    let ir_o2 = module_o2.print_to_string().to_string();
+    let body_o2 = if ir_o2.contains("define ") && ir_o2.contains("@sisu.overwrite(") {
+        function_body(&ir_o2, "@sisu.overwrite(")
+    } else {
+        function_body(&ir_o2, "@main(")
+    };
+    assert!(
+        !body_o2.contains("@sisu_rc.unique_box."),
+        "O2 overwrite path should omit @sisu_rc.unique_box.:\n{body_o2}"
+    );
+    assert!(
+        !body_o2.contains("@sisu_rc.retain."),
+        "O2 overwrite path should omit @sisu_rc.retain.:\n{body_o2}"
+    );
+}

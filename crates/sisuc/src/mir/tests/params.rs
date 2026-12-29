@@ -774,6 +774,7 @@ fn store(value: Operand) -> Statement {
     Statement::Store {
         place: slot(),
         value,
+        reuse: None,
     }
 }
 

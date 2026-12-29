@@ -319,9 +319,19 @@ impl Printer<'_> {
             Statement::MoveOut { dest, place } => {
                 format!("{} = move_out {}", self.local(*dest), self.place(place))
             }
-            Statement::Store { place, value } => {
-                format!("{} = {}", self.place(place), self.operand(value))
-            }
+            Statement::Store {
+                place,
+                value,
+                reuse,
+            } => match reuse {
+                Some(tok) => format!(
+                    "{} = {} into {}",
+                    self.place(place),
+                    self.operand(value),
+                    self.local(*tok)
+                ),
+                None => format!("{} = {}", self.place(place), self.operand(value)),
+            },
             Statement::Push { place, value, .. } => {
                 format!("push {}, {}", self.place(place), self.operand(value))
             }
