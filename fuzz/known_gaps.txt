@@ -8,6 +8,10 @@ diagnostic/mod.rs	<sisuc::diagnostic::Edit>::replacement
 diagnostic/mod.rs	<sisuc::diagnostic::Fix>::apply
 diagnostic/mod.rs	<sisuc::diagnostic::Fix>::message
 diagnostic/mod.rs	<sisuc::diagnostic::Fix>::safe
+diagnostic/mod.rs	sisuc::diagnostic::apply_sorted
+diagnostic/mod.rs	sisuc::diagnostic::is_sorted_edits
+diagnostic/mod.rs	sisuc::diagnostic::start_key
+diagnostic/mod.rs	sisuc::diagnostic::write_slice
 diagnostic/registry.rs	<sisuc::diagnostic::registry::Code>::explanation
 front_end.rs	sisuc::front_end::added_syntax
 front_end.rs	sisuc::front_end::badness
