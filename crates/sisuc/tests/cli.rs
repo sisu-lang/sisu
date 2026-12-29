@@ -510,6 +510,47 @@ fn run_should_take_codegen_units() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n", "{stderr}");
 }
 
+/// GIVEN two call sites converting prelude `exchange` to `(mut i64, move i64) -> i64`
+/// WHEN `sisu run --codegen-units 2 -e <program>` builds and runs it
+/// THEN it links cleanly and swaps values at both sites
+#[test]
+fn exchange_as_function_value_should_link_across_cgus() {
+    let code = "\
+fn swap_first(mut a: i64, b: i64) -> i64 {
+    let f: (mut i64, move i64) -> i64 = exchange
+    f(mut a, b)
+}
+
+fn swap_second(mut a: i64, b: i64) -> i64 {
+    let g: (mut i64, move i64) -> i64 = exchange
+    g(mut a, b)
+}
+
+fn main() {
+    let mut x = 1
+    let mut y = 2
+    let old_x = swap_first(mut x, 10)
+    let old_y = swap_second(mut y, 20)
+    print(old_x)
+    print(x)
+    print(old_y)
+    print(y)
+}
+";
+    let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .args(["run", "--codegen-units", "2", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "1\n10\n2\n20\n",
+        "{stderr}"
+    );
+}
+
 /// GIVEN `--rc-checks` with `explain`, `check`, a stage other than `ir`, no file or a repeat
 /// WHEN `sisu` runs
 /// THEN it exits 2 with a usage error

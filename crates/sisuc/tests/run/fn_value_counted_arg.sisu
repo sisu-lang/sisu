@@ -1,0 +1,23 @@
+// GIVEN a non-generic program with a counted copyable `string` and plain `(string) -> i64`
+// function values whose targets borrow or own the argument
+// WHEN `main` calls both function values and then prints the original string
+// THEN it prints the lengths and string cleanly with no double-free
+
+fn borrow_len(s: string) -> i64 {
+    s.len()
+}
+
+fn own_len(s: string) -> i64 {
+    let kept = s
+    kept.len()
+}
+
+fn main() {
+    let seed = read_line() ?? "x"
+    let a = seed + "y"
+    let borrowed_fn: (string) -> i64 = borrow_len
+    let owned_fn: (string) -> i64 = own_len
+    print(borrowed_fn(a)) // 2
+    print(owned_fn(a)) // 2
+    print(a) // xy
+}
