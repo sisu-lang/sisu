@@ -124,7 +124,7 @@ const MEANINGS: [Meaning; 24] = [
     Meaning { name: "type parameter", shape: "fn f<N>() { U }", spelled: None, declaration: &[],
         codes: ["E0105", "E0052", "ok", "E0125", "E0105", "E0105", "E0052", "E0105"] },
     Meaning { name: "function", shape: "fn N() -> i64 { 1 }\nfn f() { U }", spelled: None, declaration: &[],
-        codes: ["E0083", "E0053", "E0030", "E0125", "E0063", "E0063", "E0053,E0137", "E0137,E0063"] },
+        codes: ["ok", "E0053", "E0030", "E0125", "E0063", "E0063", "E0053,E0137", "E0137,E0063"] },
     Meaning { name: "class", shape: "struct N {}\nfn f() { U }", spelled: None, declaration: &[],
         codes: ["E0105", "E0064", "ok", "E0125", "E0105", "E0105", "E0137,E0064", "E0105,E0137"] },
     Meaning { name: "enum", shape: "enum N { A }\nfn f() { U }", spelled: None, declaration: &[],

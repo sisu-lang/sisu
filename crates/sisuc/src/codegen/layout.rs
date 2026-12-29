@@ -323,9 +323,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             TypeKind::Assoc(..) => {
                 panic!("mono should replace every associated type before codegen")
             }
-            TypeKind::Function(..) => {
-                panic!("function values are gated until Task 3 wires lowering and codegen")
-            }
+            TypeKind::Function(..) => Some(self.closure_type().into()),
             // An optional with a niche is its payload's storage, and any other is `{ i1, T }`:
             // whether it holds a value, then the value.
             TypeKind::Optional(payload) => {
@@ -371,7 +369,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     fn find_niche(&self, payload: Type) -> Option<Niche> {
         let (storage, empty) = match payload.kind() {
             TypeKind::String | TypeKind::Array(_) => (Storage::Value, 0),
-            TypeKind::Any(..) => (Storage::Pair, 0),
+            TypeKind::Any(..) | TypeKind::Function(..) => (Storage::Pair, 0),
             TypeKind::Char => (Storage::Int(32), 0x11_0000),
             TypeKind::Bool => (Storage::Int(8), 2),
             TypeKind::Enum(id, _) => return self.enum_layout(id).niche,

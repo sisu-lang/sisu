@@ -717,9 +717,8 @@ fn run_check(reporter: &mut Report, input: &Source, timings: &mut Timings) -> Ex
     let Some((name, text)) = read_source(reporter, input) else {
         return ExitCode::FAILURE;
     };
-    let (mut program, mut diagnostics) =
+    let (program, diagnostics) =
         front_end::checked_timed(front_end::PRELUDE_SOURCE, &text, timings);
-    gate_function_types(&mut program, &mut diagnostics);
     reporter.diagnostics(&name, &text, &diagnostics);
     let checked = program.is_some();
     release(program);
@@ -752,8 +751,7 @@ pub(crate) fn check_bytes<W: Write>(
 ) -> Checked {
     let (source, diagnostics, program) = match front_end::decode(bytes) {
         Ok(source) => {
-            let (mut program, mut diagnostics) = front_end::front_end(&source);
-            gate_function_types(&mut program, &mut diagnostics);
+            let (program, diagnostics) = front_end::front_end(&source);
             (source, diagnostics, program)
         }
         Err(e) => {
@@ -825,13 +823,12 @@ fn run_test_with<W: Write>(
     let Some((name, text)) = read_source(&mut reporter, &args.source) else {
         return finish_test_empty(reporter, json_mode, false, 0, start);
     };
-    let (mut program, mut diagnostics) = front_end::checked_timed_with_mode(
+    let (program, diagnostics) = front_end::checked_timed_with_mode(
         front_end::PRELUDE_SOURCE,
         &text,
         &mut Timings::off(),
         tir::CompileMode::Test,
     );
-    gate_function_types(&mut program, &mut diagnostics);
     let Some(program) = program else {
         reporter.diagnostics(&name, &text, &diagnostics);
         return finish_test_empty(reporter, json_mode, false, 0, start);
@@ -917,7 +914,7 @@ fn finish_test_list<W: Write>(
 fn build_and_run_tests<W: Write>(
     reporter: &mut Reporter<W>,
     program: Program,
-    mut diagnostics: Vec<Diagnostic>,
+    diagnostics: Vec<Diagnostic>,
     selected: &[test_runner::TestMeta],
     name: &str,
     text: &str,
@@ -943,15 +940,7 @@ fn build_and_run_tests<W: Write>(
         );
     }
     let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Test) {
-        Ok(p) => {
-            let mut gated = Some(p);
-            gate_function_types(&mut gated, &mut diagnostics);
-            if gated.is_none() {
-                reporter.diagnostics(name, text, &diagnostics);
-                return None;
-            }
-            gated?
-        }
+        Ok(p) => p,
         Err(found) => {
             let merged = front_end::merge_mono_errors(diagnostics, found);
             reporter.diagnostics(name, text, &merged);
@@ -1488,13 +1477,12 @@ fn run_verify_with<W: Write>(
             }
         };
 
-    let (mut program, mut diagnostics) = front_end::checked_timed_with_mode(
+    let (program, diagnostics) = front_end::checked_timed_with_mode(
         front_end::PRELUDE_SOURCE,
         &text,
         &mut Timings::off(),
         tir::CompileMode::Verify,
     );
-    gate_function_types(&mut program, &mut diagnostics);
     let (error_count, warning_count, todo_count) = count_diagnostics(&diagnostics);
     let Some(mut program) = program else {
         reporter.diagnostics(&name, &text, &diagnostics);
@@ -1587,21 +1575,7 @@ fn run_verify_with<W: Write>(
 
     let cov_map = coverage::number_program(&mut program);
     let mono_program = match mono::instantiate_with_mode(program, tir::CompileMode::Verify) {
-        Ok(p) => {
-            let mut gated = Some(p);
-            gate_function_types(&mut gated, &mut diagnostics);
-            let Some(p) = gated else {
-                let (err_cnt, warn_cnt, todo_cnt) = count_diagnostics(&diagnostics);
-                reporter.diagnostics(&name, &text, &diagnostics);
-                let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
-                outcome.gates.check = GateState::Fail;
-                outcome.error_count = err_cnt;
-                outcome.warning_count = warn_cnt;
-                outcome.todo_count = todo_cnt;
-                return finish_verify(reporter, args, json_mode, start, &outcome);
-            };
-            p
-        }
+        Ok(p) => p,
         Err(found) => {
             let merged = front_end::merge_mono_errors(diagnostics, found);
             let (err_cnt, warn_cnt, todo_cnt) = count_diagnostics(&merged);
@@ -2076,27 +2050,10 @@ fn front_end(
     source: &str,
     timings: &mut Timings,
 ) -> Option<Program> {
-    let (mut program, mut diagnostics) =
+    let (program, diagnostics) =
         front_end::front_end_timed(front_end::PRELUDE_SOURCE, source, timings);
-    gate_function_types(&mut program, &mut diagnostics);
     reporter.diagnostics(path, source, &diagnostics);
     program
-}
-
-/// Stage 1 gate: rejects clean programs containing `TypeKind::Function` until Task 3 wires
-/// lowering and codegen.
-fn gate_function_types(program: &mut Option<Program>, diagnostics: &mut Vec<Diagnostic>) {
-    let Some(span) = program.as_ref().and_then(Program::first_function_type) else {
-        return;
-    };
-    *program = None;
-    diagnostics.push(
-        diagnostic::DiagnosticKind::ReservedWord {
-            word: "->",
-            at: span,
-        }
-        .into(),
-    );
 }
 
 /// Compiles `program` into the executable `output`, linked with `runtime`, going through a
@@ -2533,235 +2490,5 @@ mod tests {
                 "expected {want} for {covered}/{required}, got:\n{rendered}"
             );
         }
-    }
-
-    #[test]
-    fn gate_function_types_should_reject_only_clean_programs() {
-        // GIVEN a clean program containing a function type and a broken program containing one
-        let clean = "struct Node { next: () -> Node }\nfn main() {}\n";
-        let broken = "struct Node { next: () -> Missing }\nfn main() {}\n";
-        // WHEN the front end runs and the staging gate applies
-        let (mut clean_prog, mut clean_diags) = on_compiler_stack(|| front_end::front_end(clean));
-        gate_function_types(&mut clean_prog, &mut clean_diags);
-        let (mut broken_prog, mut broken_diags) =
-            on_compiler_stack(|| front_end::front_end(broken));
-        gate_function_types(&mut broken_prog, &mut broken_diags);
-        // THEN the clean program fails with E0083 and the broken one keeps only its check error
-        assert!(clean_prog.is_none());
-        let clean_errors: Vec<_> = clean_diags
-            .iter()
-            .filter(|d| d.severity() == Severity::Error)
-            .map(Diagnostic::code)
-            .collect();
-        assert_eq!(clean_errors, [Code::ReservedWord], "{clean_diags:?}");
-        assert!(broken_prog.is_none());
-        assert!(
-            broken_diags.iter().all(|d| d.code() != Code::ReservedWord),
-            "{broken_diags:?}"
-        );
-    }
-
-    #[test]
-    fn run_test_and_verify_should_gate_function_types() {
-        // GIVEN a clean @test file holding a function type
-        let dir = std::env::temp_dir().join(format!(
-            "sisu-m9-task1-gate-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock should be after epoch")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).expect("temp dir should be created");
-        let path = dir.join("gate.sisu");
-        fs::write(
-            &path,
-            "@test\nfn t() {\n    let _x: (() -> unit)? = None\n    assert(true)\n}\n",
-        )
-        .expect("probe file should be written");
-        let make_backend = || Backend {
-            level: OptLevel::O0,
-            rc_checks: false,
-            linker: None,
-            allocator: None,
-            sanitize: None,
-            units: None,
-            takes: mir::Takes::On,
-        };
-        let test_args = args::TestArgs {
-            source: Source::File(path.clone()),
-            filter: None,
-            list: false,
-            jobs: 1,
-            timeout_secs: 5,
-            nocapture: false,
-            backend: make_backend(),
-        };
-        let verify_args = args::VerifyArgs {
-            source: Source::File(path),
-            jobs: 1,
-            timeout_secs: 5,
-            since: None,
-            all_coverage: true,
-            min_coverage: 0.0,
-            no_asan: true,
-            backend: make_backend(),
-        };
-        // WHEN `run_test_with` and `run_verify_with` run on it
-        let mut test_out = Vec::new();
-        let test_exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            on_compiler_stack(|| {
-                run_test_with(
-                    Reporter::new(&mut test_out, Format::Text, false),
-                    &test_args,
-                    false,
-                )
-            })
-        }));
-        let mut verify_out = Vec::new();
-        let verify_exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            on_compiler_stack(|| {
-                run_verify_with(
-                    Reporter::new(&mut verify_out, Format::Text, false),
-                    &verify_args,
-                    false,
-                )
-            })
-        }));
-        drop(fs::remove_dir_all(&dir));
-        // THEN both exit with failure and report E0083 instead of panicking in codegen
-        assert_eq!(
-            test_exit.expect("run_test_with should not panic"),
-            ExitCode::FAILURE
-        );
-        let test_text = String::from_utf8(test_out).expect("output should be UTF-8");
-        assert!(test_text.contains("E0083"), "{test_text}");
-        assert_eq!(
-            verify_exit.expect("run_verify_with should not panic"),
-            ExitCode::FAILURE
-        );
-        let verify_text = String::from_utf8(verify_out).expect("output should be UTF-8");
-        assert!(verify_text.contains("E0083"), "{verify_text}");
-    }
-
-    #[test]
-    fn run_test_and_verify_should_gate_post_mono_function_types() {
-        // GIVEN clean @test files where TypeKind::Function enters locals only after mono
-        let dir = std::env::temp_dir().join(format!(
-            "sisu-m9-task1-post-mono-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock should be after epoch")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).expect("temp dir should be created");
-        let sources = [
-            (
-                "generic_arg.sisu",
-                "fn foo<T>() {\n    let _x: T? = None\n}\n@test\nfn t() {\n    foo<() -> unit>()\n    assert(true)\n}\n",
-            ),
-            (
-                "assoc_type.sisu",
-                "interface Source { type Item }\nstruct S {}\nextend S: Source { type Item = () -> unit }\nfn use_source<T: Source>() {\n    let _x: T.Item? = None\n}\n@test\nfn t() {\n    use_source<S>()\n    assert(true)\n}\n",
-            ),
-        ];
-        let make_backend = || Backend {
-            level: OptLevel::O0,
-            rc_checks: false,
-            linker: None,
-            allocator: None,
-            sanitize: None,
-            units: None,
-            takes: mir::Takes::On,
-        };
-        let mut results = Vec::new();
-        for (file, src) in sources {
-            let path = dir.join(file);
-            fs::write(&path, src).expect("probe file should be written");
-            let test_args = args::TestArgs {
-                source: Source::File(path.clone()),
-                filter: None,
-                list: false,
-                jobs: 1,
-                timeout_secs: 5,
-                nocapture: false,
-                backend: make_backend(),
-            };
-            let verify_args = args::VerifyArgs {
-                source: Source::File(path),
-                jobs: 1,
-                timeout_secs: 5,
-                since: None,
-                all_coverage: true,
-                min_coverage: 0.0,
-                no_asan: true,
-                backend: make_backend(),
-            };
-            let mut test_out = Vec::new();
-            let test_exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                on_compiler_stack(|| {
-                    run_test_with(
-                        Reporter::new(&mut test_out, Format::Text, false),
-                        &test_args,
-                        false,
-                    )
-                })
-            }));
-            let mut verify_out = Vec::new();
-            let verify_exit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                on_compiler_stack(|| {
-                    run_verify_with(
-                        Reporter::new(&mut verify_out, Format::Text, false),
-                        &verify_args,
-                        false,
-                    )
-                })
-            }));
-            results.push((file, test_exit, test_out, verify_exit, verify_out));
-        }
-        drop(fs::remove_dir_all(&dir));
-        // THEN both `run_test_with` and `run_verify_with` return failure with E0083
-        for (file, test_exit, test_out, verify_exit, verify_out) in results {
-            assert_eq!(
-                test_exit.unwrap_or_else(|_| panic!("run_test_with panicked on {file}")),
-                ExitCode::FAILURE,
-                "{file}"
-            );
-            let test_text = String::from_utf8(test_out).expect("output should be UTF-8");
-            assert!(test_text.contains("E0083"), "{file}: {test_text}");
-            assert_eq!(
-                verify_exit.unwrap_or_else(|_| panic!("run_verify_with panicked on {file}")),
-                ExitCode::FAILURE,
-                "{file}"
-            );
-            let verify_text = String::from_utf8(verify_out).expect("output should be UTF-8");
-            assert!(verify_text.contains("E0083"), "{file}: {verify_text}");
-        }
-    }
-
-    #[test]
-    fn first_function_type_should_skip_prelude_spans() {
-        // GIVEN a clean program instantiating a prelude enum with a function type argument
-        let src = "fn main() {\n    let _x: Result<() -> unit, i64> = Err(1)\n}\n";
-        // WHEN the staging gate runs and formats diagnostics in `check_bytes`
-        let mut out = Vec::new();
-        let checked = on_compiler_stack(|| {
-            check_bytes(
-                &mut Reporter::new(&mut out, Format::Text, false),
-                "probe.sisu",
-                src.as_bytes().to_vec(),
-            )
-        });
-        // THEN it reports E0083 on a user span without panicking in the renderer
-        assert!(checked.program.is_none());
-        let errors: Vec<_> = checked
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity() == Severity::Error)
-            .collect();
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0].code(), Code::ReservedWord);
-        assert!(!errors[0].span().in_prelude(), "{:?}", errors[0].span());
     }
 }

@@ -58,7 +58,7 @@ fn main() {
 - To use a named function that does not fit, wrap it in a closure: `x => f(x)`.
 - A function value has no `==`. `f == g` is an error.
 
-```sisu pending
+```sisu
 struct Button {
     on_click: (() -> unit)?
 }
@@ -81,6 +81,7 @@ fn main() {
     if let Command.Run(f) = c {
         f()                            // hello
     }
+    let _quit = Command.Quit
 }
 ```
 

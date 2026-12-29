@@ -71,6 +71,8 @@ pub(crate) fn lower(program: &tir::Program, modes: &[Vec<bool>]) -> super::Progr
             })
             .collect(),
         main: None,
+        display_adapters: FxHashMap::default(),
+        eq_adapters: FxHashMap::default(),
     }
 }
 
@@ -327,6 +329,8 @@ impl<'a> Lowering<'a> {
             is_test: f.test.is_some(),
             prelude: f.prelude,
             quiet: false,
+            fixed: false,
+            raw_receiver: false,
             inlining: f.inlining,
             locals: lowering.locals,
             blocks: lowering.blocks,
@@ -692,7 +696,9 @@ impl<'a> Lowering<'a> {
         opt_ty: Type,
         dest: Option<LocalId>,
     ) -> Lowered {
-        let (ExprKind::Call { .. } | ExprKind::DynCall { .. }) = &call.kind else {
+        let (ExprKind::Call { .. } | ExprKind::DynCall { .. } | ExprKind::CallValue { .. }) =
+            &call.kind
+        else {
             panic!(
                 "the call of a `?.` `mut self` call should be a call of a function or through a table"
             );
@@ -747,7 +753,10 @@ impl<'a> Lowering<'a> {
             self.current = Some(join);
             return Some(dest);
         };
-        let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
+        let (ExprKind::Call { args, .. }
+        | ExprKind::DynCall { args, .. }
+        | ExprKind::CallValue { args, .. }) = &call.kind
+        else {
             panic!(
                 "the call of a `mut` argument should be a call of a function or through a table"
             );
@@ -852,7 +861,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         call: &Expr,
         args: &[Expr],
-        prelude_temps: &[ArgPrelude],
+        prelude_temps: &CallPrelude,
         muts: &[tir::MutArg],
         back: &Block,
         safe: &tir::SafeReceiver,
@@ -1159,17 +1168,32 @@ impl<'a> Lowering<'a> {
         clippy::too_many_lines,
         reason = "keeps mut-call argument evaluation order and receiver snapshotting in one place"
     )]
-    fn eval_mut_call_prelude(
-        &mut self,
-        call: &Expr,
-        muts: &[tir::MutArg],
-    ) -> Option<Vec<ArgPrelude>> {
-        let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
-            panic!(
-                "the call of a `mut` argument should be a call of a function or through a table"
-            );
+    fn eval_mut_call_prelude(&mut self, call: &Expr, muts: &[tir::MutArg]) -> Option<CallPrelude> {
+        let (callee_expr, args) =
+            if let ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. } = &call.kind {
+                (None, args.as_slice())
+            } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
+                (Some(callee.as_ref()), args.as_slice())
+            } else {
+                panic!(
+                    "the call of a `mut` argument should be a call of a function or through a table"
+                );
+            };
+        let callee = if let Some(callee) = callee_expr {
+            if self.counted(callee.ty) {
+                let t = self.temp(callee.ty);
+                self.locals[t.0].scope = self.here();
+                self.into(callee, Some(t))?;
+                if self.tracks_scope(t) {
+                    self.scope.push((t, false));
+                }
+                Some(ArgPrelude::Temp(t))
+            } else {
+                Some(ArgPrelude::None)
+            }
+        } else {
+            None
         };
-        let args = args.as_slice();
         let mut later_has_move = vec![false; args.len()];
         let mut seen_move = false;
         let mut mut_idx = muts.len();
@@ -1208,8 +1232,11 @@ impl<'a> Lowering<'a> {
         let copyable_move_self_place = is_move_self_call
             && args.first().is_some_and(is_place_expr)
             && !self.is_move_only(args[0].ty);
-        if !has_setup && !has_complex_arg && !copyable_move_self_place {
-            return Some(Vec::new());
+        if callee.is_none() && !has_setup && !has_complex_arg && !copyable_move_self_place {
+            return Some(CallPrelude {
+                callee: None,
+                args: Vec::new(),
+            });
         }
         let mut rest = muts.iter().peekable();
         let mut temps = Vec::with_capacity(args.len());
@@ -1282,20 +1309,23 @@ impl<'a> Lowering<'a> {
             self.locals[t0.0].scope = self.here();
             temps[0] = ArgPrelude::Temp(t0);
         }
-        Some(temps)
+        Some(CallPrelude {
+            callee,
+            args: temps,
+        })
     }
 
     #[expect(
         clippy::too_many_lines,
-        reason = "handles Call, move self, and DynCall prelude modes in one place"
+        reason = "handles Call, move self, DynCall, and CallValue prelude modes in one place"
     )]
     fn call_with_prelude(
         &mut self,
         call: &Expr,
-        prelude_temps: &[ArgPrelude],
+        prelude_temps: &CallPrelude,
         dest: Option<LocalId>,
     ) -> Lowered {
-        if prelude_temps.is_empty() {
+        if prelude_temps.callee.is_none() && prelude_temps.args.is_empty() {
             return self.into(call, dest);
         }
         let value = if let ExprKind::Call { func, args, .. } = &call.kind {
@@ -1306,14 +1336,14 @@ impl<'a> Lowering<'a> {
                 && self.is_move_only(args[0].ty);
             let mut ops = Vec::with_capacity(args.len());
             if defer_receiver {
-                let prepared = match &prelude_temps[0] {
+                let prepared = match &prelude_temps.args[0] {
                     ArgPrelude::IndexTemps(idx_temps) => {
                         Some(self.prelude_place_operand(&args[0], idx_temps, true)?)
                     }
                     ArgPrelude::None | ArgPrelude::Temp(_) => None,
                 };
                 ops.push(Operand::Const(Const::Unit));
-                for (arg, pt) in args[1..].iter().zip(&prelude_temps[1..]) {
+                for (arg, pt) in args[1..].iter().zip(&prelude_temps.args[1..]) {
                     match pt {
                         ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
                         ArgPrelude::IndexTemps(idx_temps) => {
@@ -1329,7 +1359,7 @@ impl<'a> Lowering<'a> {
                     self.finish_move_self_receiver(prep, &args[0], &args[1..])?
                 };
             } else {
-                for (arg, pt) in args.iter().zip(prelude_temps) {
+                for (arg, pt) in args.iter().zip(&prelude_temps.args) {
                     match pt {
                         ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
                         ArgPrelude::IndexTemps(idx_temps) => {
@@ -1357,7 +1387,7 @@ impl<'a> Lowering<'a> {
             let (receiver, rest) = args
                 .split_first()
                 .expect("a call through a table should have a receiver");
-            let (mut ops, mut temps) = match &prelude_temps[0] {
+            let (mut ops, mut temps) = match &prelude_temps.args[0] {
                 ArgPrelude::Temp(t) if modes.first() == Some(&tir::DynArgMode::Mut) => {
                     (vec![self.prelude_operand(*t)], Vec::new())
                 }
@@ -1375,7 +1405,7 @@ impl<'a> Lowering<'a> {
                 }
                 ArgPrelude::None => self.borrowed(&[receiver])?,
             };
-            for ((arg, pt), &mode) in rest.iter().zip(&prelude_temps[1..]).zip(&modes[1..]) {
+            for ((arg, pt), &mode) in rest.iter().zip(&prelude_temps.args[1..]).zip(&modes[1..]) {
                 match pt {
                     ArgPrelude::Temp(t) if mode == tir::DynArgMode::MoveOnlyRead => {
                         ops.push(Operand::Read(whole(*t)));
@@ -1403,6 +1433,55 @@ impl<'a> Lowering<'a> {
                     interface: *interface,
                     iargs: *iargs,
                     method: *method,
+                    args: ops,
+                    modes: modes.clone(),
+                },
+            );
+            for temp in temps {
+                self.release(Some(temp));
+            }
+            return Some(out);
+        } else if let ExprKind::CallValue {
+            callee,
+            args,
+            modes,
+        } = &call.kind
+        {
+            let callee_op = match &prelude_temps.callee {
+                Some(ArgPrelude::Temp(t)) => Operand::Read(whole(*t)),
+                Some(ArgPrelude::None) | None => self.operand(callee)?,
+                Some(ArgPrelude::IndexTemps(_)) => {
+                    unreachable!("a function value callee should not hold index temps")
+                }
+            };
+            let mut ops = Vec::with_capacity(args.len());
+            let mut temps = Vec::new();
+            for ((arg, pt), &mode) in args.iter().zip(&prelude_temps.args).zip(modes) {
+                match pt {
+                    ArgPrelude::Temp(t) if mode == tir::DynArgMode::MoveOnlyRead => {
+                        ops.push(Operand::Read(whole(*t)));
+                    }
+                    ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
+                    ArgPrelude::IndexTemps(idx_temps) => {
+                        ops.push(self.prelude_place_operand(
+                            arg,
+                            idx_temps,
+                            mode == tir::DynArgMode::MoveOnlyRead,
+                        )?);
+                    }
+                    ArgPrelude::None if mode == tir::DynArgMode::MoveOnlyRead => {
+                        let (mut arg_ops, mut arg_temps) = self.borrowed(&[arg])?;
+                        ops.append(&mut arg_ops);
+                        temps.append(&mut arg_temps);
+                    }
+                    ArgPrelude::None => ops.push(self.operand(arg)?),
+                }
+            }
+            let out = self.assign(
+                call.ty,
+                dest,
+                Rvalue::CallValue {
+                    callee: callee_op,
                     args: ops,
                     modes: modes.clone(),
                 },
@@ -1557,7 +1636,10 @@ impl<'a> Lowering<'a> {
             self.scope.truncate(prelude_mark);
             return None;
         };
-        let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
+        let (ExprKind::Call { args, .. }
+        | ExprKind::DynCall { args, .. }
+        | ExprKind::CallValue { args, .. }) = &call.kind
+        else {
             panic!(
                 "the call of a `mut` argument should be a call of a function or through a table"
             );
@@ -1685,7 +1767,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         call: &Expr,
         args: &[Expr],
-        prelude_temps: &[ArgPrelude],
+        prelude_temps: &CallPrelude,
         muts: &[tir::MutArg],
         back: &Block,
         take_flags: &[bool],
@@ -2347,8 +2429,70 @@ impl<'a> Lowering<'a> {
                     quiet: false,
                 }
             }
-            ExprKind::FuncRef { .. } | ExprKind::CallValue { .. } => {
-                unreachable!("function types are gated before MIR lowering")
+            ExprKind::FuncRef { func, .. } => Rvalue::FuncRef {
+                func: *func,
+                span: e.span,
+            },
+            ExprKind::CallValue {
+                callee,
+                args,
+                modes,
+            } => {
+                let track = args.iter().any(Expr::exits);
+                let mark = self.scope.len();
+                let (callee_op, mut temps) = if self.counted(callee.ty) {
+                    let temp = self.temp_of(callee)?;
+                    if track && self.tracks_scope(temp) {
+                        self.scope.push((temp, false));
+                    }
+                    (Operand::Read(whole(temp)), vec![temp])
+                } else {
+                    (self.operand(callee)?, Vec::new())
+                };
+                let mut call_args = Vec::with_capacity(args.len());
+                let mut failed = false;
+                for (i, (arg, &mode)) in args.iter().zip(modes).enumerate() {
+                    let later: Vec<&Expr> = args[i + 1..].iter().collect();
+                    let next = if mode == tir::DynArgMode::MoveOnlyRead {
+                        self.borrowed_one(arg, &later, track, mark)
+                            .map(|(op, temp)| {
+                                temps.extend(temp);
+                                op
+                            })
+                    } else {
+                        self.operand(arg).map(|op| self.pinned(op, &later))
+                    };
+                    let Some(op) = next else {
+                        failed = true;
+                        break;
+                    };
+                    if track
+                        && let Operand::Move(t) = op
+                        && self.tracks_scope(t)
+                    {
+                        self.scope.push((t, false));
+                    }
+                    call_args.push(op);
+                }
+                if track {
+                    self.scope.truncate(mark);
+                }
+                if failed {
+                    return None;
+                }
+                let out = self.assign(
+                    e.ty,
+                    dest,
+                    Rvalue::CallValue {
+                        callee: callee_op,
+                        args: call_args,
+                        modes: modes.clone(),
+                    },
+                );
+                for temp in temps {
+                    self.release(Some(temp));
+                }
+                return Some(out);
             }
             ExprKind::InterfaceCall { .. } => {
                 panic!("mono should replace every interface call")
@@ -4788,6 +4932,11 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
 }
 
 /// Prelude evaluation recorded for one argument of a `MutCall`.
+struct CallPrelude {
+    callee: Option<ArgPrelude>,
+    args: Vec<ArgPrelude>,
+}
+
 enum ArgPrelude {
     None,
     Temp(LocalId),

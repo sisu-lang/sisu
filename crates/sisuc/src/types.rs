@@ -1392,6 +1392,8 @@ impl Type {
     }
 
     /// Whether `self` is a function type or contains one anywhere inside it.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(crate) fn holds_function(self) -> bool {
         self.names().has(FLAG_FUNCTION)
     }

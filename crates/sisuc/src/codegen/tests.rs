@@ -9794,3 +9794,57 @@ fn store_boxed_with_token_should_free_on_dynamic_none() {
         );
     }
 }
+
+/// GIVEN a named function value, an optional function value, and a struct `Big` over 256 bytes
+/// WHEN compiled at `-O0`
+/// THEN codegen emits `@sisu.step.value`, `@sisu_rc.release.fn`, a two-pointer optional niche,
+/// and an indirect call with an `alloca` result slot
+#[test]
+fn function_value_should_emit_thunk_release_niche_and_result_slot() {
+    use std::fmt::Write as _;
+    let fields: String = (0..33).fold(String::new(), |mut out, i| {
+        writeln!(out, "    a{i}: i64").expect("writing to a String should not fail");
+        out
+    });
+    let args: String = (0..33)
+        .map(|i| format!("a{i}: b.a{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let src = format!(
+        "struct Big {{\n{fields}}}\n\
+fn step(x: i64) -> i64 {{\n    x + 1\n}}\n\
+fn id_big(b: Big) -> Big {{\n    Big({args})\n}}\n\
+fn main() {{\n\
+    let opt: ((i64) -> i64)? = step\n\
+    if let f = opt {{\n        print(f(1))\n    }}\n\
+    let g: (Big) -> Big = id_big\n\
+    let b = Big({})\n\
+    let out = g(b)\n\
+    print(out.a0)\n\
+}}\n",
+        (0..33)
+            .map(|i| format!("a{i}: {i}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let context = Context::create();
+    let module = compiled_at(&context, &src, OptLevel::O0);
+    let ir = module.print_to_string().to_string();
+    assert!(
+        ir.contains("define internal i64 @sisu.step.value(ptr "),
+        "missing @sisu.step.value thunk:\n{ir}"
+    );
+    assert!(
+        ir.contains("@sisu_rc.release.fn("),
+        "missing @sisu_rc.release.fn helper:\n{ir}"
+    );
+    let main_body = function_body(&ir, "@sisu.main(");
+    assert!(
+        main_body.contains("alloca { ptr, ptr }"),
+        "optional function value should keep two-pointer Pair niche:\n{main_body}"
+    );
+    assert!(
+        main_body.contains("call void %") && main_body.contains("%result"),
+        "indirect >256-byte return should pass a result slot:\n{main_body}"
+    );
+}

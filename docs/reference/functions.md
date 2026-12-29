@@ -527,7 +527,7 @@ sisu: panic at example.sisu:2:5: not yet implemented: read the file
 
 A function is a value of a function type, such as `(i64) -> i64`. A program can pass it, store it and return it ([Function types](closures.md#function-types)).
 
-```sisu pending
+```sisu
 fn double(n: i64) -> i64 {
     n * 2
 }

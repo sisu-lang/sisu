@@ -80,6 +80,7 @@ O2_SHAPES = (
     "asserts",
     "mut take pairs",
     "any mut self",
+    "call value chain",
     "safe chain depth",
     "safe chain writes",
     "safe chain mut self",
@@ -681,6 +682,17 @@ def mut_self_chain(k: int) -> str:
         "        0\n    }\n}\n\n"
         f"fn main() {{\n    let mut xs = [Item(n: 0)]\n    let d = {chain}\n"
         '    print("{d} {xs[0].n}")\n}\n'
+    )
+
+
+def call_value_chain(k: int) -> str:
+    """Return a program with `k + 1` sequential indirect `CallValue` calls."""
+    # Each call releases its held function-value temporary via `@sisu_rc.release.fn`.
+    calls = "".join("    x = f(x)\n" for _ in range(k + 1))
+    return (
+        "fn step(n: i64) -> i64 {\n    n + 1\n}\n\n"
+        "fn main() {\n    let f: (i64) -> i64 = step\n    let mut x = 0\n"
+        f"{calls}    print(x)\n}}\n"
     )
 
 
@@ -1336,6 +1348,7 @@ SHAPES = {
     "string fills": (50, string_fills),
     "int fills": (50, int_fills),
     "any mut self": (250, any_mut_self),
+    "call value chain": (250, call_value_chain),
     "safe chain depth": (15, safe_chain_depth),
     "safe chain writes": (50, safe_chain_writes),
     "safe chain mut self": (50, safe_chain_mut_self),

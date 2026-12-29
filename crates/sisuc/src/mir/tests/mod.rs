@@ -168,6 +168,8 @@ impl Builder {
                 prelude: false,
                 inlining: tir::Inlining::Default,
                 quiet: false,
+                fixed: false,
+                raw_receiver: false,
                 locals: Vec::new(),
                 blocks: Vec::new(),
                 loops: Vec::new(),

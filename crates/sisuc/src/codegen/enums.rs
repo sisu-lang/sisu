@@ -2034,8 +2034,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             // A member whose `Eq` is written is compared by its `eq`, wherever a link meets it.
             let ty = type_of(id);
             if let Some(method) = self.written_eq(ty) {
-                let borrowed = &self.mir.functions[method.0].borrowed;
-                let same = self.call_written_eq(method, ty, [a, b], borrowed);
+                let same = self.call_written_eq(method, ty, [a, b]);
                 self.branch_on(same, pop, unequal);
                 continue;
             }

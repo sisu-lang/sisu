@@ -1259,7 +1259,11 @@ impl Type {
         match self.kind() {
             // An `any` is counted through its data pointer, an object or a box. A variable may be
             // counted: the checker asks before `write_back` puts its type in its place.
-            TypeKind::String | TypeKind::Array(_) | TypeKind::Any(..) | TypeKind::Infer(_) => true,
+            TypeKind::String
+            | TypeKind::Array(_)
+            | TypeKind::Any(..)
+            | TypeKind::Function(..)
+            | TypeKind::Infer(_) => true,
             TypeKind::Enum(id, _) => enums[id.0].counted,
             TypeKind::Struct(id, _) => structs[id.0].counted,
             TypeKind::Optional(_) => self.without_optionals().is_counted(enums, structs),
@@ -1270,8 +1274,7 @@ impl Type {
             | TypeKind::Unit
             | TypeKind::Never
             | TypeKind::Param(..)
-            | TypeKind::Assoc(..)
-            | TypeKind::Function(..) => false,
+            | TypeKind::Assoc(..) => false,
         }
     }
 
@@ -3193,60 +3196,6 @@ impl Printer<'_> {
 }
 
 impl Program {
-    /// The span of the first `TypeKind::Function` in this program, used by the staging gate.
-    /// Prefers user-authored spans over prelude-tagged spans so rendering never panics.
-    pub(crate) fn first_function_type(&self) -> Option<Span> {
-        let mut saw_any = false;
-        for s in &self.structs {
-            if s.fields.iter().any(|field| field.ty.holds_function()) {
-                if !s.span.in_prelude() {
-                    return Some(s.span);
-                }
-                saw_any = true;
-            }
-        }
-        for e in &self.enums {
-            let has_fn = e
-                .variants
-                .iter()
-                .flat_map(|v| &v.fields)
-                .any(|field| field.ty.holds_function());
-            if has_fn {
-                if !e.span.in_prelude() {
-                    return Some(e.span);
-                }
-                saw_any = true;
-            }
-        }
-        for f in &self.functions {
-            let sig_or_local =
-                f.ret.holds_function() || f.locals.iter().any(|l| l.ty.holds_function());
-            if sig_or_local {
-                if !f.span.in_prelude() {
-                    return Some(f.span);
-                }
-                saw_any = true;
-            }
-            let mut found = None;
-            f.body.visit_nodes(&mut |node| {
-                if found.is_none()
-                    && let Node::Expr(e) = node
-                    && e.ty.holds_function()
-                {
-                    if e.span.in_prelude() {
-                        saw_any = true;
-                    } else {
-                        found = Some(e.span);
-                    }
-                }
-            });
-            if found.is_some() {
-                return found;
-            }
-        }
-        saw_any.then_some(Span::new(0, 0))
-    }
-
     /// A type as `--emit tir` prints it: a class or an enum by its name.
     pub(crate) fn type_name(&self, ty: Type) -> String {
         let mut name = String::new();

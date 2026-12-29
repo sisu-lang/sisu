@@ -529,6 +529,8 @@ fn unreachable_blocks_should_find_a_disconnected_cycle() {
         prelude: false,
         inlining: tir::Inlining::Default,
         quiet: false,
+        fixed: false,
+        raw_receiver: false,
         locals: Vec::new(),
         blocks: vec![
             block(Terminator::Return(None)),
@@ -1165,6 +1167,8 @@ fn some_projection_should_print_as_a_pattern() {
     let mir = Program {
         functions: vec![b.finish()],
         main: None,
+        display_adapters: FxHashMap::default(),
+        eq_adapters: FxHashMap::default(),
     };
     has(&print(&mir, &program), "f", &["x#1 = borrow (p#0 as some)"]);
 }
@@ -1744,6 +1748,8 @@ fn place_printer_should_format_wrapping_projections() {
             &Program {
                 functions: vec![b.finish()],
                 main: None,
+                display_adapters: FxHashMap::default(),
+                eq_adapters: FxHashMap::default(),
             },
             &program,
         )

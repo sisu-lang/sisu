@@ -98,6 +98,14 @@ pub(super) fn infer(
     // A `mut` parameter hands its value back (`SetOut`), so the function owns it.
     // A `move` parameter is also owned by the callee.
     for (id, function) in functions.iter().enumerate() {
+        if function.fixed {
+            for param in 0..function.params {
+                if !function.borrowed.get(param).copied().unwrap_or(false) {
+                    graph.seed(first[id] + param);
+                }
+            }
+            continue;
+        }
         for (param, _) in function.muts.iter().enumerate().filter(|&(_, &m)| m) {
             graph.seed(first[id] + param);
         }
@@ -121,6 +129,9 @@ pub(super) fn infer(
         .iter()
         .zip(&first)
         .map(|(function, &at)| {
+            if function.fixed {
+                return function.borrowed.clone();
+            }
             (0..function.params)
                 .map(|param| function.locals[param].counted && !graph.owned[at + param])
                 .collect()
@@ -208,7 +219,9 @@ impl Component {
 pub(super) fn rewrite(functions: &mut [Function], modes: &[Vec<bool>]) {
     let mut after = Vec::new();
     for (function, borrowed) in functions.iter_mut().zip(modes) {
-        function.borrowed.clone_from(borrowed);
+        if !function.fixed {
+            function.borrowed.clone_from(borrowed);
+        }
         for block in &mut function.blocks {
             let stmts = mem::take(&mut block.stmts);
             block.stmts.reserve(stmts.len());

@@ -740,7 +740,7 @@ impl<'a> CallSig<'a> {
     /// Builds the signature of a direct Sisu function call or definition.
     pub(super) fn for_function(f: &'a mir::Function, param_tys: &'a [Type]) -> Self {
         Self {
-            raw_receiver: false,
+            raw_receiver: f.raw_receiver,
             params: param_tys,
             muts: &f.muts,
             prelude_site: f.prelude,
