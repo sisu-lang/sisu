@@ -33,14 +33,17 @@ build: ## Build sisu and the two runtime archives
 	cargo build --workspace
 
 test: ## Run every test but the memory tests (make memory-safety) and the form matrix (make form-matrix, and CI) with nextest, whose setup script builds the runtime
+	cargo nextest run --workspace --locked --no-run
 	scripts/heavy-run.sh cargo nextest run --workspace --locked
 	list=$$(mktemp) && cargo nextest list --workspace --locked --message-format json > $$list && python3 scripts/nextest_filters.py .config/nextest.toml $$list; status=$$?; rm -f $$list; exit $$status
 	python3 scripts/test_health.py --summary target/nextest/default/junit.xml
 
 form-matrix: ## Run the form matrix: each form of tests/form_matrix.txt in each position, checked for no crash and no breaking safe fix
+	cargo nextest run --workspace --locked --ignore-default-filter -E 'binary(form_matrix)' --no-run
 	SISU_HEAVY_EXTRA_LOCKS=sisu-mutants.lock scripts/heavy-run.sh cargo nextest run --workspace --locked --ignore-default-filter -E 'binary(form_matrix)'
 
 memory-safety: ## Run the memory checkers (ASan, Valgrind, --rc-checks) of every run case; the last line names the result and the commit
+	cargo nextest run -p sisuc --test cases --locked --profile memory --no-run
 	head=$$(git rev-parse HEAD); [ -z "$$(git status --porcelain)" ] || dirty=' with uncommitted changes'; \
 	scripts/heavy-run.sh cargo nextest run -p sisuc --test cases --locked --profile memory --status-level fail; status=$$?; \
 	{ [ -z "$$(git status --porcelain)" ] && [ "$$(git rev-parse HEAD)" = "$$head" ]; } || dirty=' with uncommitted changes'; \

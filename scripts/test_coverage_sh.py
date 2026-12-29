@@ -32,6 +32,12 @@ printf '%s' "${NEXTEST_PROFILE-unset}" >"$PROFILE_LOG"
 case ${FAKE_ACTION:-} in
   edit) echo changed >a.txt ;;
   commit) echo changed >a.txt && git -c user.name=t -c user.email=t@t commit -q -am during ;;
+  profraw)
+    mkdir -p "$SISU_COVERAGE_TARGET_DIR/debug"
+    printf 'raw' >"$SISU_COVERAGE_TARGET_DIR/run-1.profraw"
+    printf 'raw' >"$SISU_COVERAGE_TARGET_DIR/debug/run-2.profraw"
+    printf 'merged' >"$SISU_COVERAGE_TARGET_DIR/sisu.profdata"
+    ;;
 esac
 """
 # The fake rustc of the pinned toolchain: its target-libdir is next to a bin directory.
@@ -463,6 +469,30 @@ class CoverageSh(unittest.TestCase):
         self.run_script(extra={"NO_CLEAN": "1"})
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "stale-data\n")
         self.assertEqual(stamp_file.read_text(encoding="utf-8"), "stale-stamp\n")
+
+    def test_coverage_should_delete_profraw_files_after_report(self) -> None:
+        # GIVEN instrumented test runs that write `.profraw` and `.profdata` files
+        target_dir = Path(self.repo, "target/llvm-cov-target")
+
+        # WHEN coverage.sh runs without NO_CLEAN
+        self.run_script("profraw")
+
+        # THEN `.profraw` files are removed after report, while `.profdata` and `.stamp` stay
+        self.assertFalse((target_dir / "run-1.profraw").exists())
+        self.assertFalse((target_dir / "debug" / "run-2.profraw").exists())
+        self.assertTrue((target_dir / "sisu.profdata").is_file())
+        self.assertTrue((target_dir / ".stamp").is_file())
+
+    def test_no_clean_should_keep_profraw_files_after_report(self) -> None:
+        # GIVEN an instrumented test run that writes `.profraw` files
+        target_dir = Path(self.repo, "target/llvm-cov-target")
+
+        # WHEN coverage.sh runs with NO_CLEAN=1
+        self.run_script("profraw", extra={"NO_CLEAN": "1"})
+
+        # THEN `.profraw` files stay so incremental filtered runs can accumulate them
+        self.assertTrue((target_dir / "run-1.profraw").is_file())
+        self.assertTrue((target_dir / "debug" / "run-2.profraw").is_file())
 
 
 if __name__ == "__main__":
