@@ -33,6 +33,7 @@ pub(super) use self::graph::Graph;
 use self::range::RangeMin;
 pub(super) use self::tree::Tree;
 use self::wavelet::Wavelet;
+use super::effects::{self, Effect, MirState, borrowed_place, counted_value, root};
 use super::{
     BinaryOp, BlockId, Const, Function, LocalId, Operand, Place, Projection, Rvalue, Statement,
     Terminator,
@@ -327,20 +328,6 @@ fn regions(
         }
     }
     Ok(())
-}
-
-/// The root of `local`'s borrow chain, when it is a `match` binding: the owners followed from
-/// it to a local that is not a binding.
-pub(super) fn root(function: &Function, local: LocalId) -> Option<LocalId> {
-    let mut root = *function.owners.get(&local)?;
-    // A chain is at most as long as the map, so a cycle cannot loop for ever.
-    for _ in 0..function.owners.len() {
-        match function.owners.get(&root) {
-            Some(&owner) => root = owner,
-            None => break,
-        }
-    }
-    Some(root)
 }
 
 /// Where a binding's root is consumed, assigned, released or written.
@@ -711,395 +698,12 @@ fn eval(
     label[v]
 }
 
-/// What a statement does to one local, in the order its operands run.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Effect {
-    /// A read that leaves the value in place for a copy or a scalar result.
-    Read,
-    /// A read of the root of a place that the statement uses in place.
-    ReadInPlace,
-    /// A whole local read in place where the operand is consumed: an error for a counted one.
-    ReadConsumed,
-    /// A move.
-    Consume,
-    Release,
-    ScopeRelease,
-    Assign,
-    /// `b = borrow p`, or a slice that reads the whole local `p` in place.
-    AssignBorrowed,
-    End,
-    /// The root of a place that a `take`, a store or a `make_unique` writes through. It reads
-    /// the local in place, as `ReadInPlace` does, and also ends a borrow of it.
-    Write,
-    /// `free tok`: a token's block is freed if the token holds one.
-    Free,
-    /// A construction builds into a token's block.
-    Reuse,
-}
-
-impl Effect {
-    /// Whether the effect consumes, assigns or releases the local.
-    pub(super) fn kills(self) -> bool {
-        match self {
-            Effect::Consume
-            | Effect::Release
-            | Effect::ScopeRelease
-            | Effect::Assign
-            | Effect::AssignBorrowed
-            | Effect::Free
-            | Effect::Reuse => true,
-            Effect::Read
-            | Effect::ReadInPlace
-            | Effect::ReadConsumed
-            | Effect::End
-            | Effect::Write => false,
-        }
-    }
-}
-
 /// One effect of statement `at` of `block` (the block's length for its terminator).
 #[derive(Clone, Copy)]
 struct Event {
     block: usize,
     at: usize,
     effect: Effect,
-}
-
-/// Calls `f` with each local `stmt` mentions, its effect and the place it is the root of. With
-/// `lowered`, the mir is as lowering left it, and a `use` or a guard mark consumes its local as a
-/// move does.
-pub(super) fn statement<'a>(
-    stmt: &'a Statement,
-    lowered: bool,
-    f: &mut impl FnMut(LocalId, Effect, Option<&'a Place>),
-) {
-    match stmt {
-        Statement::Assign { dest, value } => {
-            rvalue(value, lowered, f);
-            if let Some(dest) = *dest {
-                let borrowed = borrowed_place(value).is_some();
-                f(
-                    dest,
-                    if borrowed {
-                        Effect::AssignBorrowed
-                    } else {
-                        Effect::Assign
-                    },
-                    None,
-                );
-            }
-        }
-        Statement::Take { dest, place }
-        | Statement::MoveOut { dest, place }
-        | Statement::Pop { dest, place } => {
-            self::place(place, Effect::Write, lowered, f);
-            f(*dest, Effect::Assign, None);
-        }
-        Statement::Store {
-            place,
-            value,
-            reuse,
-        } => {
-            self::place(place, Effect::Write, lowered, f);
-            consumed(value, lowered, f);
-            if let Some(tok) = reuse {
-                f(*tok, Effect::Reuse, None);
-            }
-        }
-        Statement::Push { place, value, .. } => {
-            self::place(place, Effect::Write, lowered, f);
-            consumed(value, lowered, f);
-        }
-        Statement::Release(local) => f(*local, Effect::Release, None),
-        Statement::ScopeRelease(local) => f(*local, Effect::ScopeRelease, None),
-        Statement::MakeUnique { place, .. } => self::place(place, Effect::Write, lowered, f),
-        Statement::Check(place) => self::place(place, Effect::ReadInPlace, lowered, f),
-        Statement::End(local) => f(*local, Effect::End, None),
-        // The places are the scrutinee's own, so the statement reads nothing else.
-        Statement::TakeApart {
-            scrutinee,
-            tokens,
-            bindings,
-            rest: _,
-        } => {
-            f(*scrutinee, Effect::Consume, None);
-            for (local, _) in tokens.iter().chain(bindings) {
-                f(*local, Effect::Assign, None);
-            }
-        }
-        Statement::Free(local) => f(*local, Effect::Free, None),
-        Statement::RecordAssert | Statement::Cover(_) => {}
-    }
-}
-
-/// The place `value` borrows: the place of a `borrow`, or the whole local that a slice reads in
-/// place, as pair removal leaves it. Such a slice is not `safe` and holds no count, so it is a
-/// borrow of that local. A slice of a projection is no borrow, and no lowering makes one. A `safe`
-/// slice is no borrow, because it releases its base when a check fails. The match lists each
-/// rvalue, as `Rvalue::may_call_written` does, so a new one must be placed here too.
-fn borrowed_place(value: &Rvalue) -> Option<&Place> {
-    match value {
-        Rvalue::Borrow(place) => Some(place),
-        Rvalue::Slice {
-            base: Operand::Read(place),
-            safe: false,
-            ..
-        } if place.projections.is_empty() => Some(place),
-        Rvalue::Slice { .. }
-        | Rvalue::Use(_)
-        | Rvalue::Copy(_)
-        | Rvalue::CopyStr(_)
-        | Rvalue::FuncRef { .. }
-        | Rvalue::Unwrap(_)
-        | Rvalue::Call { .. }
-        | Rvalue::CallValue { .. }
-        | Rvalue::Struct { .. }
-        | Rvalue::Variant { .. }
-        | Rvalue::ArrayLit(_)
-        | Rvalue::ArrayFill { .. }
-        | Rvalue::Wrap(_)
-        | Rvalue::ToAny(_)
-        | Rvalue::Trim(_)
-        | Rvalue::DynCall { .. }
-        | Rvalue::Concat { .. }
-        | Rvalue::Interpolate { .. }
-        | Rvalue::ReadLine
-        | Rvalue::Out { .. }
-        | Rvalue::SetOut { .. }
-        | Rvalue::Chars(_)
-        | Rvalue::Bytes(_)
-        | Rvalue::Words(_)
-        | Rvalue::FromChars(_)
-        | Rvalue::Len(_)
-        | Rvalue::LenWords(_)
-        | Rvalue::Convert { .. }
-        | Rvalue::Math { .. }
-        | Rvalue::Unary { .. }
-        | Rvalue::Binary { .. }
-        | Rvalue::Compare { .. }
-        | Rvalue::Equal { .. }
-        | Rvalue::Print { .. }
-        | Rvalue::Dbg { .. } => None,
-    }
-}
-
-/// The spec's table of operands: a consuming one hands its reference to the receiver.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per rvalue keeps the certifier operand table in one place"
-)]
-fn rvalue<'a>(
-    value: &'a Rvalue,
-    lowered: bool,
-    f: &mut impl FnMut(LocalId, Effect, Option<&'a Place>),
-) {
-    match value {
-        // `l = use op` makes `l` own what `op` hands on.
-        Rvalue::Use(op)
-        | Rvalue::Unwrap(op)
-        | Rvalue::Wrap(op)
-        | Rvalue::ToAny(op)
-        | Rvalue::Trim(op)
-        | Rvalue::SetOut { value: op, .. } => {
-            consumed(op, lowered, f);
-        }
-        Rvalue::Chars(op)
-        | Rvalue::Bytes(op)
-        | Rvalue::Words(op)
-        | Rvalue::FromChars(op)
-        | Rvalue::Len(op)
-        | Rvalue::LenWords(op)
-        | Rvalue::Convert { operand: op, .. }
-        | Rvalue::Unary { operand: op, .. }
-        | Rvalue::Print { operand: op, .. }
-        | Rvalue::Dbg { operand: op, .. } => operand(op, lowered, f),
-        Rvalue::Copy(place) => self::place(place, Effect::Read, lowered, f),
-        Rvalue::Borrow(place) => self::place(place, Effect::ReadInPlace, lowered, f),
-        Rvalue::CopyStr(_) | Rvalue::FuncRef { .. } | Rvalue::ReadLine | Rvalue::Out { .. } => {}
-        Rvalue::CallValue {
-            callee,
-            args,
-            modes,
-        } => {
-            operand(callee, lowered, f);
-            for (op, mode) in args.iter().zip(modes) {
-                if *mode == tir::DynArgMode::MoveOnlyRead {
-                    operand(op, lowered, f);
-                } else {
-                    consumed(op, lowered, f);
-                }
-            }
-        }
-        // A borrowed argument is read in place, and a move into one hands on nothing: the
-        // caller still owns the value after the call.
-        Rvalue::Call { args, borrowed, .. } => {
-            debug_assert_eq!(
-                args.len(),
-                borrowed.len(),
-                "a call should carry one flag per argument"
-            );
-            for (op, &borrowed) in args.iter().zip(borrowed) {
-                match op {
-                    Operand::Move(local) if borrowed => f(*local, Effect::ReadInPlace, None),
-                    _ if borrowed => operand(op, lowered, f),
-                    _ => consumed(op, lowered, f),
-                }
-            }
-        }
-        // A `mut` receiver is consumed so `out 0` restores it; otherwise it is read in place.
-        Rvalue::DynCall { args, modes, .. } => {
-            if let Some((receiver, rest)) = args.split_first() {
-                if modes.first() == Some(&tir::DynArgMode::Mut) {
-                    consumed(receiver, lowered, f);
-                } else {
-                    operand(receiver, lowered, f);
-                }
-                for (op, mode) in rest.iter().zip(&modes[1..]) {
-                    if *mode == tir::DynArgMode::MoveOnlyRead {
-                        operand(op, lowered, f);
-                    } else {
-                        consumed(op, lowered, f);
-                    }
-                }
-            }
-        }
-        Rvalue::Variant { args, reuse, .. } | Rvalue::Struct { args, reuse, .. } => {
-            for op in args {
-                consumed(op, lowered, f);
-            }
-            for token in reuse.iter().flatten() {
-                f(*token, Effect::Reuse, None);
-            }
-        }
-        Rvalue::ArrayLit(args) => {
-            for op in args {
-                consumed(op, lowered, f);
-            }
-        }
-        // An interpolation writes its parts into a new string and keeps none of them.
-        Rvalue::Math { operands, .. }
-        | Rvalue::Interpolate {
-            parts: operands, ..
-        } => {
-            for op in operands {
-                operand(op, lowered, f);
-            }
-        }
-        Rvalue::ArrayFill { value, len, .. } => {
-            consumed(value, lowered, f);
-            operand(len, lowered, f);
-        }
-        // The slice takes the base's reference, unless it reads a whole local in place, as pair
-        // removal leaves it: then it holds no count. The bounds are numbers.
-        Rvalue::Slice {
-            base, start, end, ..
-        } => {
-            if borrowed_place(value).is_some() {
-                operand(base, lowered, f);
-            } else {
-                consumed(base, lowered, f);
-            }
-            for bound in start.iter().chain(end) {
-                operand(bound, lowered, f);
-            }
-        }
-        Rvalue::Concat { lhs, rhs } => {
-            consumed(lhs, lowered, f);
-            consumed(rhs, lowered, f);
-        }
-        Rvalue::Binary { lhs, rhs, .. }
-        | Rvalue::Compare { lhs, rhs, .. }
-        | Rvalue::Equal { lhs, rhs, .. } => {
-            operand(lhs, lowered, f);
-            operand(rhs, lowered, f);
-        }
-    }
-}
-
-/// `statement`'s visitor for a terminator.
-pub(super) fn terminator<'a>(
-    term: &'a Terminator,
-    lowered: bool,
-    f: &mut impl FnMut(LocalId, Effect, Option<&'a Place>),
-) {
-    match term {
-        Terminator::Branch { cond: op, .. } | Terminator::SwitchValue { operand: op, .. } => {
-            operand(op, lowered, f);
-        }
-        Terminator::Return(Some(op)) | Terminator::Panic { message: op, .. } => {
-            consumed(op, lowered, f);
-        }
-        Terminator::AssertPanic { message, sides, .. } => {
-            if let Some(op) = message {
-                consumed(op, lowered, f);
-            }
-            if let Some((lhs, rhs)) = sides {
-                operand(lhs, lowered, f);
-                operand(rhs, lowered, f);
-            }
-        }
-        Terminator::IfPresent { optional, .. } => f(*optional, Effect::Read, None),
-        // A presence test reads in place too, and sets no state on either edge.
-        Terminator::SwitchTag { place, .. }
-        | Terminator::TestPresent { place, .. }
-        | Terminator::TestPresentChain { place, .. } => {
-            self::place(place, Effect::ReadInPlace, lowered, f);
-        }
-        Terminator::Goto(_) | Terminator::Return(None) | Terminator::Unreachable => {}
-    }
-}
-
-fn operand<'a>(
-    op: &'a Operand,
-    lowered: bool,
-    f: &mut impl FnMut(LocalId, Effect, Option<&'a Place>),
-) {
-    match op {
-        Operand::Read(place) => self::place(place, Effect::ReadInPlace, lowered, f),
-        Operand::Move(local) => f(*local, Effect::Consume, None),
-        Operand::Use(local) | Operand::Guarded(local) if lowered => {
-            f(*local, Effect::Consume, None);
-        }
-        Operand::Use(_) | Operand::Guarded(_) => {
-            panic!("the ownership pass should leave no `use` and no guard mark")
-        }
-        Operand::Const(_) => {}
-    }
-}
-
-/// An operand in a consuming position. Only a move or a copy hands on a reference, so a whole
-/// local read in place there hands on one it keeps; a value read through a projection is
-/// uncounted, or a copy would have made it owned.
-fn consumed<'a>(
-    op: &'a Operand,
-    lowered: bool,
-    f: &mut impl FnMut(LocalId, Effect, Option<&'a Place>),
-) {
-    match op {
-        Operand::Read(place) if place.projections.is_empty() => {
-            f(place.local, Effect::ReadConsumed, Some(place));
-        }
-        Operand::Read(_)
-        | Operand::Move(_)
-        | Operand::Use(_)
-        | Operand::Guarded(_)
-        | Operand::Const(_) => operand(op, lowered, f),
-    }
-}
-
-/// The root of `place` with `root`'s effect, then each index operand.
-fn place<'a>(
-    place: &'a Place,
-    root: Effect,
-    lowered: bool,
-    f: &mut impl FnMut(LocalId, Effect, Option<&'a Place>),
-) {
-    f(place.local, root, Some(place));
-    for projection in &place.projections {
-        if let Projection::Index { index, .. } = projection {
-            operand(index, lowered, f);
-        }
-    }
 }
 
 /// The local an operand names, and the projections it reads through.
@@ -1403,12 +1007,12 @@ fn mentions(function: &Function, tree: &Tree) -> Result<Vec<Vec<Event>>, Violati
         };
         for (at, stmt) in block.stmts.iter().enumerate() {
             in_place.clear();
-            statement(stmt, false, &mut |local, effect, _| {
+            effects::statement(stmt, MirState::Placed, &mut |local, effect, _| {
                 note(at, local, effect, &mut in_place);
             });
         }
         in_place.clear();
-        terminator(&block.term, false, &mut |local, effect, _| {
+        effects::terminator(&block.term, MirState::Placed, &mut |local, effect, _| {
             note(block.stmts.len(), local, effect, &mut in_place);
         });
         if let Some(violation) = found {
@@ -1457,7 +1061,7 @@ fn takes(function: &Function, graph: &Graph, tree: &Tree) -> Result<(), Violatio
                 | Statement::RecordAssert
                 | Statement::Cover(_) => (None, None),
             };
-            statement(stmt, false, &mut |local, effect, at| {
+            effects::statement(stmt, MirState::Placed, &mut |local, effect, at| {
                 let own = at
                     .zip(store_target)
                     .is_some_and(|(at, target)| std::ptr::eq(at, target));
@@ -1510,7 +1114,7 @@ fn takes(function: &Function, graph: &Graph, tree: &Tree) -> Result<(), Violatio
                 update_index_users(&mut state.index_users, place, true);
             }
         }
-        terminator(&block.term, false, &mut |local, _, at| {
+        effects::terminator(&block.term, MirState::Placed, &mut |local, _, at| {
             if found.is_none() {
                 tick_take();
                 if let Some(open) = state.by_root.get(&local)
@@ -1547,7 +1151,7 @@ impl BlockTakes<'_> {
     fn note_stmt(&mut self, stmt: &Statement) {
         if let Some(killed) = self.killed_before.as_mut() {
             let guard = self.guard.as_ref();
-            statement(stmt, false, &mut |local, effect, _| {
+            effects::statement(stmt, MirState::Placed, &mut |local, effect, _| {
                 if effect.kills() || effect == Effect::Write {
                     killed.insert(local);
                     if guard.is_some_and(|g| g.and_locals.contains(&local)) {
@@ -1590,7 +1194,7 @@ impl BlockTakes<'_> {
             if self.killed_before.is_none() {
                 let mut set = FxHashSet::default();
                 for prev in &block.stmts[..stmt_idx] {
-                    statement(prev, false, &mut |killed_local, eff, _| {
+                    effects::statement(prev, MirState::Placed, &mut |killed_local, eff, _| {
                         if eff.kills() || eff == Effect::Write {
                             set.insert(killed_local);
                             if guard.and_locals.contains(&killed_local) {
@@ -1713,7 +1317,7 @@ impl TakeGuard {
         let mut last_assign: FxHashMap<LocalId, usize> = FxHashMap::default();
         for (idx, stmt) in pred_block.stmts.iter().enumerate() {
             tick_take();
-            statement(stmt, false, &mut |local, effect, _| {
+            effects::statement(stmt, MirState::Placed, &mut |local, effect, _| {
                 if effect.kills() || effect == Effect::Write {
                     last_write.insert(local, idx);
                 }
@@ -1979,7 +1583,9 @@ fn update_index_users(index_users: &mut FxHashMap<LocalId, usize>, place: &Place
 fn for_each_index_local(place: &Place, mut f: impl FnMut(LocalId)) {
     for projection in &place.projections {
         match projection {
-            Projection::Index { index, .. } => operand(index, false, &mut |read, _, _| f(read)),
+            Projection::Index { index, .. } => {
+                effects::operand(index, MirState::Placed, &mut |read, _, _| f(read));
+            }
             Projection::Payload { .. }
             | Projection::Some
             | Projection::StructField { .. }
@@ -1995,18 +1601,6 @@ fn overlapping(taken: Option<&[&Place]>, place: &Place) -> bool {
             overlaps(t, place.local, Some(place))
         })
     })
-}
-
-/// Whether a store of `value` moves a counted reference into its place.
-pub(super) fn counted_value(function: &Function, value: &Operand) -> bool {
-    match value {
-        Operand::Move(local) => function.locals[local.0].counted,
-        Operand::Read(place) => {
-            place.projections.is_empty() && function.locals[place.local.0].counted
-        }
-        Operand::Const(Const::None { counted, .. }) => *counted,
-        Operand::Const(_) | Operand::Use(_) | Operand::Guarded(_) => false,
-    }
 }
 
 /// Whether a mention of `local`, through `place` or whole, may touch the taken place `t`:

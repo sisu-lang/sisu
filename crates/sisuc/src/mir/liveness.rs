@@ -13,9 +13,8 @@ use rustc_hash::FxHashMap;
 
 use self::entries::{Mention, Stamps};
 
-use super::{
-    BlockId, Function, LocalId, Operand, Place, Projection, Rvalue, Statement, Terminator,
-};
+use super::effects::{self, Effect, MirState};
+use super::{BlockId, Function, LocalId};
 
 /// Whether each counted local is live after each statement that mentions it.
 pub(super) struct Liveness {
@@ -140,6 +139,10 @@ pub(super) fn liveness(function: &Function) -> Liveness {
 ///
 /// Recorded exception (user ruling, 2026-12-28, `docs/register.md`): cost is the sum of
 /// live blocks across locals. When `k` locals stay live across `k` branches, this is `k * k`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive effect match and sparse Boissinot walk stay together"
+)]
 pub(super) fn walk(
     function: &Function,
     wanted: impl Fn(LocalId) -> bool,
@@ -156,16 +159,31 @@ pub(super) fn walk(
             }
         };
         for (at, stmt) in block.stmts.iter().enumerate() {
-            statement(stmt, &mut |local| note(at, local, true));
-            if let Statement::End(local) = stmt
-                && function.locals[local.0].counted
-                && let Some(root) = super::certify::root(function, *local)
-            {
-                note(at, root, true);
-            }
-            written(stmt, |dest| note(at, dest, false));
+            effects::statement(
+                stmt,
+                MirState::Lowered,
+                &mut |local, effect, _| match effect {
+                    Effect::ScopeRelease => {}
+                    Effect::End => {
+                        if function.locals[local.0].counted
+                            && let Some(root) = effects::root(function, local)
+                        {
+                            note(at, root, true);
+                        }
+                    }
+                    Effect::Assign | Effect::AssignBorrowed => note(at, local, false),
+                    Effect::Read
+                    | Effect::ReadInPlace
+                    | Effect::ReadConsumed
+                    | Effect::Consume
+                    | Effect::Release
+                    | Effect::Write
+                    | Effect::Free
+                    | Effect::Reuse => note(at, local, true),
+                },
+            );
         }
-        terminator(&block.term, &mut |local| {
+        effects::terminator(&block.term, MirState::Lowered, &mut |local, _, _| {
             note(block.stmts.len(), local, true);
         });
         for to in block.term.successors() {
@@ -242,180 +260,112 @@ pub(super) fn walk(
     }
 }
 
-/// Calls `f` with each local `stmt` writes whole.
-fn written(stmt: &Statement, mut f: impl FnMut(LocalId)) {
-    match stmt {
-        Statement::Assign { dest, .. } => {
-            if let Some(dest) = *dest {
-                f(dest);
-            }
-        }
-        Statement::Take { dest, .. }
-        | Statement::MoveOut { dest, .. }
-        | Statement::Pop { dest, .. } => f(*dest),
-        Statement::TakeApart {
-            tokens, bindings, ..
-        } => {
-            for (local, _) in tokens.iter().chain(bindings) {
-                f(*local);
-            }
-        }
-        Statement::Store { .. }
-        | Statement::Push { .. }
-        | Statement::Release(_)
-        | Statement::ScopeRelease(_)
-        | Statement::MakeUnique { .. }
-        | Statement::Check(_)
-        | Statement::End(_)
-        | Statement::Free(_)
-        | Statement::RecordAssert
-        | Statement::Cover(_) => {}
-    }
-}
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+    use crate::mir::{Block, Local, Operand, Place, Rvalue, Statement, Terminator, Type};
+    use crate::tir;
+    use rustc_hash::FxHashMap;
 
-/// Calls `read` with each local `stmt` reads.
-fn statement(stmt: &Statement, read: &mut impl FnMut(LocalId)) {
-    match stmt {
-        Statement::Assign { value, .. } => rvalue(value, read),
-        Statement::Take { place, .. }
-        | Statement::MoveOut { place, .. }
-        | Statement::Pop { place, .. }
-        | Statement::MakeUnique { place, .. }
-        | Statement::Check(place) => {
-            self::place(place, read);
-        }
-        Statement::Store {
-            place,
-            value,
-            reuse,
-        } => {
-            self::place(place, read);
-            operand(value, read);
-            if let Some(tok) = reuse {
-                read(*tok);
-            }
-        }
-        Statement::Push { place, value, .. } => {
-            self::place(place, read);
-            operand(value, read);
-        }
-        // A release consumes the value, so it reads it; so do a take-apart and a free.
-        Statement::Release(local)
-        | Statement::TakeApart {
-            scrutinee: local, ..
-        }
-        | Statement::Free(local) => read(*local),
-        Statement::ScopeRelease(_)
-        | Statement::End(_)
-        | Statement::RecordAssert
-        | Statement::Cover(_) => {}
-    }
-}
-
-fn rvalue(value: &Rvalue, read: &mut impl FnMut(LocalId)) {
-    match value {
-        Rvalue::Use(op)
-        | Rvalue::Unwrap(op)
-        | Rvalue::Wrap(op)
-        | Rvalue::ToAny(op)
-        | Rvalue::Trim(op)
-        | Rvalue::SetOut { value: op, .. }
-        | Rvalue::Chars(op)
-        | Rvalue::Bytes(op)
-        | Rvalue::Words(op)
-        | Rvalue::FromChars(op)
-        | Rvalue::Len(op)
-        | Rvalue::LenWords(op)
-        | Rvalue::Convert { operand: op, .. }
-        | Rvalue::Unary { operand: op, .. }
-        | Rvalue::Print { operand: op, .. }
-        | Rvalue::Dbg { operand: op, .. } => operand(op, read),
-        Rvalue::Copy(place) | Rvalue::Borrow(place) => self::place(place, read),
-        Rvalue::CopyStr(_) | Rvalue::FuncRef { .. } | Rvalue::ReadLine | Rvalue::Out { .. } => {}
-        Rvalue::CallValue { callee, args, .. } => {
-            operand(callee, read);
-            for op in args {
-                operand(op, read);
-            }
-        }
-        // A construction consumes each token it builds into, so it reads it.
-        Rvalue::Variant { args, reuse, .. } | Rvalue::Struct { args, reuse, .. } => {
-            for op in args {
-                operand(op, read);
-            }
-            reuse.iter().flatten().for_each(|&token| read(token));
-        }
-        Rvalue::Call { args, .. }
-        | Rvalue::DynCall { args, .. }
-        | Rvalue::ArrayLit(args)
-        | Rvalue::Interpolate { parts: args, .. }
-        | Rvalue::Math { operands: args, .. } => {
-            for op in args {
-                operand(op, read);
-            }
-        }
-        Rvalue::Slice {
-            base, start, end, ..
-        } => {
-            operand(base, read);
-            for bound in start.iter().chain(end) {
-                operand(bound, read);
-            }
-        }
-        Rvalue::ArrayFill {
-            value: lhs,
-            len: rhs,
-            ..
-        }
-        | Rvalue::Concat { lhs, rhs }
-        | Rvalue::Binary { lhs, rhs, .. }
-        | Rvalue::Compare { lhs, rhs, .. }
-        | Rvalue::Equal { lhs, rhs, .. } => {
-            operand(lhs, read);
-            operand(rhs, read);
+    fn counted_local() -> Local {
+        Local {
+            name: None,
+            ty: Type::STRING,
+            counted: true,
+            move_only: false,
+            scope: BlockId(0),
+            token: false,
         }
     }
-}
 
-fn terminator(term: &Terminator, read: &mut impl FnMut(LocalId)) {
-    match term {
-        Terminator::Branch { cond: op, .. }
-        | Terminator::SwitchValue { operand: op, .. }
-        | Terminator::Return(Some(op))
-        | Terminator::Panic { message: op, .. } => operand(op, read),
-        Terminator::AssertPanic { message, sides, .. } => {
-            if let Some(op) = message {
-                operand(op, read);
-            }
-            if let Some((lhs, rhs)) = sides {
-                operand(lhs, read);
-                operand(rhs, read);
-            }
+    fn function_with(locals: Vec<Local>, stmts: Vec<Statement>) -> Function {
+        Function {
+            name: "f".into(),
+            params: 0,
+            borrowed: Vec::new(),
+            muts: Vec::new(),
+            move_params: Vec::new(),
+            ret: Type::UNIT,
+            is_test: false,
+            prelude: false,
+            quiet: false,
+            fixed: false,
+            raw_receiver: false,
+            inlining: tir::Inlining::Default,
+            locals,
+            blocks: vec![Block {
+                stmts,
+                term: Terminator::Return(None),
+            }],
+            loops: Vec::new(),
+            owners: FxHashMap::default(),
         }
-        Terminator::IfPresent { optional, .. } => read(*optional),
-        Terminator::SwitchTag { place, .. }
-        | Terminator::TestPresent { place, .. }
-        | Terminator::TestPresentChain { place, .. } => {
-            self::place(place, read);
-        }
-        Terminator::Goto(_) | Terminator::Return(None) | Terminator::Unreachable => {}
     }
-}
 
-fn operand(op: &Operand, read: &mut impl FnMut(LocalId)) {
-    match op {
-        Operand::Read(place) => self::place(place, read),
-        Operand::Move(local) | Operand::Use(local) | Operand::Guarded(local) => read(*local),
-        Operand::Const(_) => {}
+    #[test]
+    fn liveness_should_keep_local_live_when_read_and_overwritten_in_same_statement() {
+        let x = LocalId(0);
+        let function = function_with(
+            vec![counted_local()],
+            vec![
+                Statement::Assign {
+                    dest: Some(x),
+                    value: Rvalue::CopyStr("a".into()),
+                },
+                Statement::Assign {
+                    dest: Some(x),
+                    value: Rvalue::Use(Operand::Use(x)),
+                },
+            ],
+        );
+        let live = liveness(&function);
+        assert!(live.live_after(x, (BlockId(0), 0)));
+        assert!(!live.live_after(x, (BlockId(0), 1)));
     }
-}
 
-/// The root and every index operand of `place`.
-fn place(place: &Place, read: &mut impl FnMut(LocalId)) {
-    read(place.local);
-    for projection in &place.projections {
-        if let Projection::Index { index, .. } = projection {
-            operand(index, read);
-        }
+    #[test]
+    fn liveness_should_ignore_scope_release_and_keep_end_borrow_root_live() {
+        let owner = LocalId(0);
+        let b = LocalId(1);
+        let without_end = function_with(
+            vec![counted_local()],
+            vec![
+                Statement::Assign {
+                    dest: Some(owner),
+                    value: Rvalue::CopyStr("a".into()),
+                },
+                Statement::ScopeRelease(owner),
+            ],
+        );
+        let live_without_end = liveness(&without_end);
+        assert!(!live_without_end.live_after(owner, (BlockId(0), 0)));
+        assert!(!live_without_end.after.contains_key(&(owner, BlockId(0), 1)));
+
+        let mut with_end = function_with(
+            vec![counted_local(), counted_local()],
+            vec![
+                Statement::Assign {
+                    dest: Some(owner),
+                    value: Rvalue::CopyStr("a".into()),
+                },
+                Statement::Assign {
+                    dest: Some(b),
+                    value: Rvalue::Borrow(Place {
+                        local: owner,
+                        projections: Vec::new(),
+                        borrow: true,
+                        guard: false,
+                    }),
+                },
+                Statement::ScopeRelease(owner),
+                Statement::End(b),
+            ],
+        );
+        with_end.owners.insert(b, owner);
+        let live_with_end = liveness(&with_end);
+        assert!(live_with_end.live_after(owner, (BlockId(0), 1)));
+        assert!(!live_with_end.after.contains_key(&(owner, BlockId(0), 2)));
+        assert!(!live_with_end.live_after(owner, (BlockId(0), 3)));
     }
 }

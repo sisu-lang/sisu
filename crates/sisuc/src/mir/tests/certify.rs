@@ -5,8 +5,7 @@ use super::*;
 use crate::mir::certify::range::RangeMin;
 use crate::mir::certify::wavelet::Wavelet;
 use crate::mir::certify::{
-    EMPTY, Effect, OWNED, READS, Rule, Violation, certify, certify_in, scope_release_states,
-    statement,
+    EMPTY, OWNED, READS, Rule, Violation, certify, certify_in, scope_release_states,
 };
 use crate::mir::elaborate::flagged;
 use crate::source::Span;
@@ -1771,37 +1770,6 @@ fn read_at_an_owned_position_is_rejected() {
     let t = b.local("t", Type::array(Type::I64));
     b.block(vec![fresh(t), call(vec![read(t)], vec![false])], ret());
     rejects(&b.finish(), 0, t, Rule::Consume);
-}
-
-/// On mir as lowering left it, the visitor reports a `use` and a guard mark as the move each may
-/// become, where the certifier's own walk panics.
-#[test]
-fn lowered_use_and_guard_consume_their_local() {
-    for op in [Operand::Use(LocalId(0)), Operand::Guarded(LocalId(0))] {
-        let stmt = assign(LocalId(1), Rvalue::Use(op));
-        let mut effects = Vec::new();
-        statement(&stmt, true, &mut |local, effect, _| {
-            effects.push((local, effect));
-        });
-        assert!(effects == [(LocalId(0), Effect::Consume), (LocalId(1), Effect::Assign)]);
-    }
-}
-
-/// The certifier reads mir after the ownership pass, where no `use` is left: one there is a bug.
-#[test]
-#[should_panic(expected = "the ownership pass should leave no `use` and no guard mark")]
-fn use_after_the_ownership_pass_panics() {
-    let mut b = Builder::new("f");
-    let s = b.param("s", Type::STRING);
-    let t = b.local("t", Type::STRING);
-    b.block(
-        vec![
-            assign(t, Rvalue::Use(Operand::Use(s))),
-            Statement::Release(t),
-        ],
-        ret(),
-    );
-    let _ = certify(&b.finish());
 }
 
 /// `make_unique b` with `b` a borrow of the array `xs` finds the buffer unique, though `xs`

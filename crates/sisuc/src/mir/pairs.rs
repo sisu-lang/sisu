@@ -19,11 +19,11 @@
 //!    such a field or element, and a counted `take` or store can free one. A `make_unique` or
 //!    `push` decides on the count that the copy would hold.
 //!
-//! The pass walks each block once, in order: each open member maps to its candidate, and each
-//! candidate keeps the mentions of its members seen so far, and the root's kills and the block's
-//! clobbers at its copy, which its release compares. The mentions and their effects come from the
-//! certifier's own visitor, so the two passes classify every statement the same way, and the
-//! certifier rejects a wrong removal in a debug build.
+//! The pass walks each block once, in order. Each open member maps to its candidate. Each
+//! candidate keeps the mentions of its members seen so far. It also keeps the root's kills and
+//! the block's clobbers at its copy, which its release compares. The mentions and their effects
+//! come from `effects`. Both passes classify every statement the same way, and the certifier
+//! rejects a wrong removal in debug builds.
 //!
 //! The rewrite keeps the meaning. `t = borrow p` reads the value the copy read, without the
 //! retain: by condition 3 `p.local` still holds it at the release, by condition 4 no `mut` field
@@ -40,7 +40,7 @@
 
 use rustc_hash::FxHashMap;
 
-use super::certify::{self, Effect};
+use super::effects::{self, Effect, MirState};
 use super::{Function, LocalId, Operand, Place, Projection, Rvalue, Statement};
 
 /// What one statement is to the pass.
@@ -143,9 +143,11 @@ fn pairs(function: &Function) -> (Vec<(usize, Vec<Option<Rewrite>>)>, Vec<(Local
     let mut mentions = vec![0_usize; function.locals.len()];
     for block in &function.blocks {
         for stmt in &block.stmts {
-            certify::statement(stmt, false, &mut |local, _, _| mentions[local.0] += 1);
+            effects::statement(stmt, MirState::Placed, &mut |local, _, _| {
+                mentions[local.0] += 1;
+            });
         }
-        certify::terminator(&block.term, false, &mut |local, _, _| {
+        effects::terminator(&block.term, MirState::Placed, &mut |local, _, _| {
             mentions[local.0] += 1;
         });
     }
@@ -163,7 +165,7 @@ fn pairs(function: &Function) -> (Vec<(usize, Vec<Option<Rewrite>>)>, Vec<(Local
         let mut rewrites: Vec<Option<Rewrite>> = Vec::new();
         for (at, stmt) in block.stmts.iter().enumerate() {
             events.clear();
-            certify::statement(stmt, false, &mut |local, effect, _| {
+            effects::statement(stmt, MirState::Placed, &mut |local, effect, _| {
                 events.push((local, effect));
             });
             let kind = kind(function, stmt);

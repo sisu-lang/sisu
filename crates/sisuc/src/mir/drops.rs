@@ -1,7 +1,7 @@
 //! Precise drop placement: inserts `Release` (or `Free` for reuse tokens) for copyable counted
 //! locals and tokens at their exact last-use points and dead branch entries.
 //!
-//! Mentions come from `certify::statement` and `certify::terminator` to stay in sync with
+//! Mentions come from `effects::statement` and `effects::terminator` to stay in sync with
 //! `certify`. Liveness comes from `liveness::walk` in descending `LocalId` order.
 //! Every edge list is therefore built in deterministic descending order without sorting.
 
@@ -11,7 +11,8 @@ use std::ops::Range;
 use rustc_hash::FxHashMap;
 
 use self::entries::{Mention, RootTrans, Stamps};
-use super::certify::{self, Effect};
+use super::certify::{Graph, Tree};
+use super::effects::{self, Effect, MirState};
 use super::{Block, BlockId, Function, LocalId, Statement, Terminator, liveness};
 
 const READ: u8 = 1;
@@ -135,7 +136,7 @@ mod entries {
 struct AbortInfo {
     /// For an always-aborting block, the least and greatest pre-order numbers it reaches.
     span: Vec<Option<(usize, usize)>>,
-    tree: certify::Tree,
+    tree: Tree,
 }
 
 impl AbortInfo {
@@ -419,7 +420,7 @@ fn collect(function: &Function) -> Collected {
         .map(|i| {
             step();
             if function.locals[i].counted {
-                certify::root(function, LocalId(i)).filter(|root| precise[root.0])
+                effects::root(function, LocalId(i)).filter(|root| precise[root.0])
             } else {
                 None
             }
@@ -438,7 +439,7 @@ fn collect(function: &Function) -> Collected {
     for (b, block) in function.blocks.iter().enumerate() {
         let block_id = BlockId(b);
         for (at, stmt) in block.stmts.iter().enumerate() {
-            certify::statement(stmt, false, &mut |local, effect, _| {
+            effects::statement(stmt, MirState::Placed, &mut |local, effect, _| {
                 if let Some(flag) = effect_flag(effect)
                     && precise[local.0]
                 {
@@ -469,7 +470,7 @@ fn collect(function: &Function) -> Collected {
             });
         }
         let term_at = block.stmts.len();
-        certify::terminator(&block.term, false, &mut |local, effect, _| {
+        effects::terminator(&block.term, MirState::Placed, &mut |local, effect, _| {
             if let Some(flag) = effect_flag(effect)
                 && precise[local.0]
             {
@@ -547,7 +548,7 @@ const fn effect_flag(effect: Effect) -> Option<u8> {
 
 /// Marks, by one backward worklist, the blocks whose every path aborts.
 fn compute_abort_info(function: &Function, preds: &[Vec<BlockId>]) -> AbortInfo {
-    let tree = certify::Tree::new(&certify::Graph::new(function));
+    let tree = Tree::new(&Graph::new(function));
     let mut span = vec![None; function.blocks.len()];
     let mut remaining: Vec<usize> = Vec::with_capacity(function.blocks.len());
     let mut work = Vec::new();
