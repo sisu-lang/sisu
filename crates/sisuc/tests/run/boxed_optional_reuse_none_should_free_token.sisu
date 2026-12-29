@@ -70,19 +70,19 @@ fn main() {
     let empty_flag = seed.len() == 0
 
     let c1 = Chain.Link(label(seed, "a"), Some(Chain.Link(label(seed, "b"), None)))
-    print(chain_text(rewrite_chain_opt(c1, !empty_flag, "!")))
+    print(chain_text(rewrite_chain_opt(c1, !empty_flag, "!"))) // ok-a!->none
     let c2 = Chain.Link(label(seed, "c"), Some(Chain.Link(label(seed, "d"), None)))
-    print(chain_text(rewrite_chain_opt(c2, empty_flag, "?")))
+    print(chain_text(rewrite_chain_opt(c2, empty_flag, "?"))) // ok-c?->ok-d->none
 
     let c3 = Chain.Link(label(seed, "e"), Some(Chain.Link(label(seed, "f"), None)))
     let c3_saved = c3
-    print(chain_text(rewrite_chain_opt(c3, !empty_flag, "*")))
-    print(chain_text(c3_saved))
+    print(chain_text(rewrite_chain_opt(c3, !empty_flag, "*"))) // ok-e*->none
+    print(chain_text(c3_saved)) // ok-e->ok-f->none
 
     let n1 = Nested.Link(label(seed, "n1"), Some(Some(Nested.Link(label(seed, "n2"), None))))
-    print(nested_text(rewrite_nested_opt(n1, !empty_flag, empty_flag, "!")))
+    print(nested_text(rewrite_nested_opt(n1, !empty_flag, empty_flag, "!"))) // ok-n1!->none
     let n2 = Nested.Link(label(seed, "n3"), Some(Some(Nested.Link(label(seed, "n4"), None))))
-    print(nested_text(rewrite_nested_opt(n2, empty_flag, !empty_flag, "?")))
+    print(nested_text(rewrite_nested_opt(n2, empty_flag, !empty_flag, "?"))) // ok-n3?>none
     let n3 = Nested.Link(label(seed, "n5"), Some(Some(Nested.Link(label(seed, "n6"), None))))
-    print(nested_text(rewrite_nested_opt(n3, empty_flag, empty_flag, "+")))
+    print(nested_text(rewrite_nested_opt(n3, empty_flag, empty_flag, "+"))) // ok-n5+>>ok-n6->none
 }

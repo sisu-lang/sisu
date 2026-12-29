@@ -9470,100 +9470,132 @@ fn shared_whole_field_boxed_overwrite_should_call_drop_box_without_unique_box() 
     );
 }
 
-/// GIVEN `@noinline` rewrites passing dynamic `None` or `Some(None)` and static `Some`
-/// WHEN compiled to LLVM IR at -O0 and -O2
-/// THEN -O0 calls `@sisu_rc.free.` in `box.none` and `layer.none`
-/// AND -O2 keeps `box.none`/`layer.none` and `@sisu_free*` on dynamic `None`,
-/// omitting both blocks on static `Some`
-#[test]
-fn store_boxed_with_token_should_free_on_dynamic_none() {
-    fn block_body<'a>(body: &'a str, label: &str) -> &'a str {
-        let start = body
-            .find(label)
-            .unwrap_or_else(|| panic!("missing block `{label}`:\n{body}"));
-        let rest = &body[start..];
-        rest.split("\n\n").next().unwrap_or(rest)
-    }
-    let src = "enum Chain {\n    End\n    Link(i64, Chain?)\n}\n\
+const STORE_BOXED_DYNAMIC_NONE_SRC: &str = "enum Chain {\n    End\n    Link(i64, Chain?)\n}\n\
+               struct ChainPair {\n    out: Chain\n    saved: Chain\n}\n\
                enum Nested {\n    End\n    Link(i64, Nested??)\n}\n\
+               struct NestedPair {\n    out: Nested\n    saved: Nested\n}\n\
                @noinline\n\
-               fn dyn_opt(c: Chain, drop_next: bool) -> Chain {\n\
-                   let next: Chain? = if drop_next { None } else { Some(Chain.End) }\n\
+               fn dyn_opt(c: Chain, drop_next: bool) -> ChainPair {\n\
                    match c {\n\
-                       Link(n, Some(_)) => Chain.Link(n + 1, next)\n\
-                       Link(n, None) => Chain.Link(n + 1, next)\n\
-                       End => Chain.End\n\
+                       Link(n, Some(inner)) => {\n\
+                           let next: Chain? = if drop_next { None } else { Some(Chain.End) }\n\
+                           ChainPair(out: Chain.Link(n + 1, next), saved: inner)\n\
+                       }\n\
+                       other => ChainPair(out: other, saved: Chain.End)\n\
                    }\n\
                }\n\
                @noinline\n\
-               fn dyn_nested(x: Nested, drop_outer: bool, drop_inner: bool) -> Nested {\n\
-                   let next: Nested?? = if drop_outer {\n\
-                       None\n\
-                   } else if drop_inner {\n\
-                       Some(None)\n\
-                   } else {\n\
-                       Some(Some(Nested.End))\n\
-                   }\n\
+               fn dyn_nested(x: Nested, drop_outer: bool, drop_inner: bool) -> NestedPair {\n\
                    match x {\n\
-                       Link(n, Some(Some(_))) => Nested.Link(n + 1, next)\n\
-                       Link(n, Some(None)) => Nested.Link(n + 1, next)\n\
-                       Link(n, None) => Nested.Link(n + 1, next)\n\
-                       End => Nested.End\n\
+                       Link(n, Some(Some(inner))) => {\n\
+                           let next: Nested?? = if drop_outer {\n\
+                               None\n\
+                           } else if drop_inner {\n\
+                               Some(None)\n\
+                           } else {\n\
+                               Some(Some(Nested.End))\n\
+                           }\n\
+                           NestedPair(out: Nested.Link(n + 1, next), saved: inner)\n\
+                       }\n\
+                       other => NestedPair(out: other, saved: Nested.End)\n\
                    }\n\
                }\n\
                @noinline\n\
-               fn static_some(c: Chain) -> Chain {\n\
+               fn static_some(c: Chain) -> ChainPair {\n\
                    match c {\n\
-                       Link(n, Some(_)) => Chain.Link(n + 1, Some(Chain.End))\n\
-                       Link(n, None) => Chain.Link(n + 1, None)\n\
-                       End => Chain.End\n\
+                       Link(n, Some(inner)) => ChainPair(out: Chain.Link(n + 1, Some(Chain.End)), saved: inner)\n\
+                       other => ChainPair(out: other, saved: Chain.End)\n\
+                   }\n\
+               }\n\
+               @noinline\n\
+               fn static_nested_some(x: Nested) -> NestedPair {\n\
+                   match x {\n\
+                       Link(n, Some(Some(inner))) => NestedPair(out: Nested.Link(n + 1, Some(Some(Nested.End))), saved: inner)\n\
+                       other => NestedPair(out: other, saved: Nested.End)\n\
                    }\n\
                }\n\
                fn main() {\n\
                    let seed = read_line() ?? \"ok\"\n\
                    let drop_flag = seed.len() > 0\n\
-                   print(dyn_opt(Chain.Link(1, Some(Chain.End)), drop_flag))\n\
-                   print(dyn_nested(Nested.Link(1, Some(Some(Nested.End))), drop_flag, !drop_flag))\n\
-                   print(dyn_nested(Nested.Link(1, Some(Some(Nested.End))), !drop_flag, drop_flag))\n\
-                   print(static_some(Chain.Link(1, Some(Chain.End))))\n\
+                   print(dyn_opt(Chain.Link(1, Some(Chain.End)), drop_flag).out)\n\
+                   print(dyn_nested(Nested.Link(1, Some(Some(Nested.End))), drop_flag, !drop_flag).out)\n\
+                   print(dyn_nested(Nested.Link(1, Some(Some(Nested.End))), !drop_flag, drop_flag).out)\n\
+                   print(static_some(Chain.Link(1, Some(Chain.End))).out)\n\
+                   print(static_nested_some(Nested.Link(1, Some(Some(Nested.End)))).out)\n\
                }\n";
+
+/// GIVEN `@noinline` rewrites returning `ChainPair`/`NestedPair` for dynamic `None` or
+/// `Some(None)` and static `Some`/`Some(Some)`
+/// WHEN compiled to LLVM IR at -O0 and -O2
+/// THEN -O0 calls `@sisu_rc.free.` in `box.none` and `layer.none` across all four functions
+/// AND -O2 reaches `@sisu_free` or `@sisu_free_fast` from `box.none` and `layer.none` on dynamic
+/// `None`, while omitting those blocks and all free calls on static `Some`
+#[test]
+fn store_boxed_with_token_should_free_on_dynamic_none() {
+    let has_free = |text: &str| text.contains("@sisu_free(") || text.contains("@sisu_free_fast(");
+    let block_calls_rc_free = |body: &str, label: &str| {
+        let blks = blocks(body);
+        block_lines(&blks, label)
+            .iter()
+            .any(|line| line.contains("@sisu_rc.free."))
+    };
+    let reaches_free = |body: &str, label: &str| {
+        let blks = blocks(body);
+        reachable(&blks, label)
+            .into_iter()
+            .any(|name| block_lines(&blks, name).iter().any(|line| has_free(line)))
+    };
+
     let context = Context::create();
-    let module_o0 = compiled(&context, src);
+    let module_o0 = compiled(&context, STORE_BOXED_DYNAMIC_NONE_SRC);
     let ir_o0 = module_o0.print_to_string().to_string();
     let opt_o0 = function_body(&ir_o0, "@sisu.dyn_opt(");
     let nested_o0 = function_body(&ir_o0, "@sisu.dyn_nested(");
     let static_o0 = function_body(&ir_o0, "@sisu.static_some(");
+    let static_nested_o0 = function_body(&ir_o0, "@sisu.static_nested_some(");
     assert!(
-        block_body(opt_o0, "box.none:").contains("@sisu_rc.free."),
+        block_calls_rc_free(opt_o0, "box.none"),
         "O0 dyn_opt box.none should call @sisu_rc.free.:\n{opt_o0}"
     );
     assert!(
-        block_body(nested_o0, "layer.none:").contains("@sisu_rc.free.")
-            && block_body(nested_o0, "box.none:").contains("@sisu_rc.free."),
+        block_calls_rc_free(nested_o0, "layer.none") && block_calls_rc_free(nested_o0, "box.none"),
         "O0 dyn_nested layer.none and box.none should call @sisu_rc.free.:\n{nested_o0}"
     );
     assert!(
-        block_body(static_o0, "box.none:").contains("@sisu_rc.free."),
-        "O0 static_some should emit box.none calling @sisu_rc.free. before O2:\n{static_o0}"
+        block_calls_rc_free(static_o0, "box.none"),
+        "O0 static_some box.none should call @sisu_rc.free. before O2:\n{static_o0}"
+    );
+    assert!(
+        block_calls_rc_free(static_nested_o0, "layer.none")
+            && block_calls_rc_free(static_nested_o0, "box.none"),
+        "O0 static_nested_some layer.none and box.none should call @sisu_rc.free. before O2:\n{static_nested_o0}"
     );
 
     let opt_context = Context::create();
-    let module_o2 = optimized_at(&opt_context, src, OptLevel::O2);
+    let module_o2 = optimized_at(&opt_context, STORE_BOXED_DYNAMIC_NONE_SRC, OptLevel::O2);
     let ir_o2 = module_o2.print_to_string().to_string();
     let opt_o2 = function_body(&ir_o2, "@sisu.dyn_opt(");
     let nested_o2 = function_body(&ir_o2, "@sisu.dyn_nested(");
     let static_o2 = function_body(&ir_o2, "@sisu.static_some(");
-    let has_free = |body: &str| body.contains("@sisu_free(") || body.contains("@sisu_free_fast(");
+    let static_nested_o2 = function_body(&ir_o2, "@sisu.static_nested_some(");
     assert!(
-        opt_o2.contains("box.none:") && has_free(opt_o2),
-        "O2 dyn_opt should keep box.none and free token on dynamic None:\n{opt_o2}"
+        reaches_free(opt_o2, "box.none"),
+        "O2 dyn_opt box.none should reach @sisu_free or @sisu_free_fast:\n{opt_o2}"
     );
     assert!(
-        nested_o2.contains("layer.none:") && nested_o2.contains("box.none:") && has_free(nested_o2),
-        "O2 dyn_nested should keep layer.none/box.none and free token on dynamic None:\n{nested_o2}"
+        reaches_free(nested_o2, "layer.none") && reaches_free(nested_o2, "box.none"),
+        "O2 dyn_nested layer.none and box.none should reach @sisu_free or @sisu_free_fast:\n{nested_o2}"
     );
-    assert!(
-        !static_o2.contains("box.none:") && !static_o2.contains("layer.none:"),
-        "O2 static_some should eliminate box.none and layer.none:\n{static_o2}"
-    );
+    for (name, body) in [
+        ("static_some", static_o2),
+        ("static_nested_some", static_nested_o2),
+    ] {
+        assert!(
+            !body.contains("box.none:")
+                && !body.contains("layer.none:")
+                && !has_free(body)
+                && !body.contains("@sisu_rc.free."),
+            "O2 {name} should omit box.none, layer.none, and all free calls:\n{body}"
+        );
+    }
 }
