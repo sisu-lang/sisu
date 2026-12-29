@@ -1,0 +1,80 @@
+error[E0032]: the operands of this comparison have different types
+  --> E0032-open-assoc-compare-equal.sisu:95:30
+   |
+95 |     let a = get(Clash(v: n)) < 1
+   |             ---------------- ^ - `i64`
+   |             |
+   |             `string`
+
+error[E0032]: expected `char`, found `i64`
+   --> E0032-open-assoc-compare-equal.sisu:101:19
+    |
+101 |     let a = 'a' < get(Clash(v: n))
+    |                   ^^^^^^^^^^^^^^^^
+
+error[E0032]: expected `i64??`, found `i64`
+   --> E0032-open-assoc-compare-equal.sisu:109:13
+    |
+109 |     let a = get(Clash(v: n)) == Some(Some(42))
+    |             ^^^^^^^^^^^^^^^^
+    |
+    = help: a value converts through one `?` only: wrap it in `Some(...)` for each further layer
+
+error[E0047]: cannot compare `string` with `i64`
+   --> E0032-open-assoc-compare-equal.sisu:117:13
+    |
+117 |     let a = get(Clash(v: n)) == 1
+    |             ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0044]: this value is not optional, so it is never `None`
+   --> E0032-open-assoc-compare-equal.sisu:123:13
+    |
+123 |     let a = get(OptClash(v: n)) == None
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0159]: `NoOrd` has no `<`
+   --> E0032-open-assoc-compare-equal.sisu:129:13
+    |
+129 |     let a = get(NoOrdClash(v: n)) < get(NoOrdClash(v: n))
+    |             ^^^^^^^^^^^^^^^^^^^^^ this has type `NoOrd`
+    |
+    = help: make `NoOrd` conform to `Ord`
+
+error[E0159]: `NoEq` has no `==`, since `any Display` has none
+   --> E0032-open-assoc-compare-equal.sisu:137:13
+    |
+137 |     let a = get(NoEqClash(v: n)) == get(NoEqClash(v: n))
+    |             ^^^^^^^^^^^^^^^^^^^^ this has type `NoEq`
+
+error[E0139]: `U` has no `<`
+   --> E0032-open-assoc-compare-equal.sisu:145:13
+    |
+145 |     let a = get(GenClash(v: n, p: u)) < u
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^ this has type `U`
+    |
+    = help: add a bound: `U: Ord`
+
+error[E0139]: `U` has no `==`
+   --> E0032-open-assoc-compare-equal.sisu:153:13
+    |
+153 |     let a = get(GenClash(v: n, p: u)) == u
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^ this has type `U`
+    |
+    = help: add a bound: `U: Eq`
+
+error[E0047]: cannot compare `U` with `i64`
+   --> E0032-open-assoc-compare-equal.sisu:161:13
+    |
+161 |     let a = get(GenClash(v: n, p: u)) < 1
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning[W0005]: comparison with `f64.nan` is always false
+   --> E0032-open-assoc-compare-equal.sisu:169:13
+    |
+169 |     let a = get(F64Clash(v: n)) == f64.nan
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: `nan` is not equal to any number, itself included; test for it with `is_nan()`
+
+sisu: 10 errors, 1 warning
+sisu: for more on a code, run `sisu explain <code>`: E0032, E0044, E0047, E0139, E0159, W0005

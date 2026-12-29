@@ -1,0 +1,262 @@
+// GIVEN open local associated types in comparisons, chains, equalities, and asserts
+// WHEN `main` settles each local to numeric, string, optional, custom, move-only, unit, or char types
+// THEN the compiled program runs and prints each expected result with no leaks
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "hi" }
+}
+extend Clash<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
+struct F64Clash<T> {
+    v: T
+}
+extend F64Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "no" }
+}
+extend F64Clash<u8>: Source {
+    type Item = f64
+    fn get(self) -> f64 { 1.5 }
+}
+
+struct OptClash<T> {
+    v: T
+}
+extend OptClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend OptClash<u8>: Source {
+    type Item = i64?
+    fn get(self) -> i64? { Some(42) }
+}
+
+struct OptNoneClash<T> {
+    v: T
+}
+extend OptNoneClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend OptNoneClash<u8>: Source {
+    type Item = i64?
+    fn get(self) -> i64? { None }
+}
+
+struct UnitClash<T> {
+    v: T
+}
+extend UnitClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend UnitClash<u8>: Source {
+    type Item = unit
+    fn get(self) {}
+}
+
+struct CharClash<T> {
+    v: T
+}
+extend CharClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend CharClash<u8>: Source {
+    type Item = char
+    fn get(self) -> char { 'z' }
+}
+
+struct Custom {
+    v: i64
+}
+extend Custom: Eq {
+    fn eq(self, other: Custom) -> bool {
+        print("custom_eq")
+        self.v == other.v
+    }
+}
+extend Custom: Ord {
+    fn less(self, other: Custom) -> bool {
+        print("custom_less")
+        self.v < other.v
+    }
+}
+
+struct CustomClash<T> {
+    v: T
+    val: i64
+}
+extend CustomClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { self.val }
+}
+extend CustomClash<u8>: Source {
+    type Item = Custom
+    fn get(self) -> Custom { Custom(v: self.val) }
+}
+
+struct MoveBox<T>: NoCopy {
+    v: T
+}
+extend<T: Eq> MoveBox<T>: Eq {
+    fn eq(self, other: MoveBox<T>) -> bool { self.v == other.v }
+}
+extend<T: Ord> MoveBox<T>: Ord {
+    fn less(self, other: MoveBox<T>) -> bool { self.v < other.v }
+}
+
+struct Box<T> {
+    v: T
+}
+extend<T: Ord> Box<T>: Ord {
+    fn less(self, other: Box<T>) -> bool { self.v < other.v }
+}
+
+struct DynStr<T> {
+    v: T
+    seed: string
+}
+extend DynStr<i64>: Source {
+    type Item = string
+    fn get(self) -> string { self.seed + "!" }
+}
+extend DynStr<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
+fn get<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn make_unit() {}
+
+fn side_str(tag: string, value: string) -> string {
+    print("side:" + tag)
+    value
+}
+
+fn run_compare_and_equal() {
+    let n = 5
+    let lt1 = get(Clash(v: n)) < 1
+    let lt2 = 1 < get(Clash(v: n))
+    let le1 = get(Clash(v: n)) <= 42
+    let gt1 = get(Clash(v: n)) > 10
+    let ge1 = 42 >= get(Clash(v: n))
+    let eq1 = get(Clash(v: n)) == 1
+    let eq2 = 42 == get(Clash(v: n))
+    let ne1 = get(Clash(v: n)) != 1
+    let same_lt = get(Clash(v: n)) < get(Clash(v: n))
+    let same_eq = get(Clash(v: n)) == get(Clash(v: n))
+    let chain = 0 < get(Clash(v: n)) < 100
+    let added_lt = get(Clash(v: n)) + 1 < 50
+    let x: u8 = n
+    print(lt1) // false
+    print(lt2) // true
+    print(le1) // true
+    print(gt1) // true
+    print(ge1) // true
+    print(eq1) // false
+    print(eq2) // true
+    print(ne1) // true
+    print(same_lt) // false
+    print(same_eq) // true
+    print(chain) // true
+    print(added_lt) // true
+    print(x) // 5
+}
+
+fn run_string_chains() {
+    let n = 5
+    let ok_chain = "a" < get(Clash(v: n)) < "z"
+    let short_chain = "z" < get(Clash(v: n)) < side_str("never", "zz")
+    let three_assoc = get(Clash(v: n)) <= get(Clash(v: n)) <= get(Clash(v: n))
+    let added_eq = get(Clash(v: n)) + "!" == "hi!"
+    print(ok_chain) // true
+    print(short_chain) // false
+    print(three_assoc) // true
+    print(added_eq) // true
+}
+
+fn run_custom_and_move_only() {
+    let n = 5
+    let clt = get(CustomClash(v: n, val: 1)) < get(CustomClash(v: n, val: 2)) // custom_less
+    let ceq = get(CustomClash(v: n, val: 3)) == get(CustomClash(v: n, val: 3)) // custom_eq
+    let mlt = MoveBox(v: get(Clash(v: n))) < MoveBox(v: 100)
+    let meq = MoveBox(v: get(Clash(v: n))) == MoveBox(v: 42)
+    assert(MoveBox(v: get(Clash(v: n))) < MoveBox(v: 100))
+    assert(MoveBox(v: get(Clash(v: n))) == MoveBox(v: 42))
+    let x: u8 = n
+    print(clt) // true
+    print(ceq) // true
+    print(mlt) // true
+    print(meq) // true
+    print(x) // 5
+}
+
+fn run_asserts_and_optionals() {
+    let n = 5
+    assert(get(Clash(v: n)) < 100)
+    assert(get(Clash(v: n)) == 42)
+    assert(get(OptNoneClash(v: n)) == None)
+    let opt_eq_none = get(OptClash(v: n)) == None
+    let none_eq_opt = None == get(OptNoneClash(v: n))
+    let wrap_l = get(Clash(v: n)) == Some(42)
+    let wrap_r = Some(42) == get(Clash(v: n))
+    let nested_opt = Some(get(Clash(v: n))) == Some(42)
+    let nested_arr = [get(Clash(v: n))] == [42]
+    let nested_box = Box(v: get(Clash(v: n))) < Box(v: 100)
+    let x: u8 = n
+    print(opt_eq_none) // false
+    print(none_eq_opt) // true
+    print(wrap_l) // true
+    print(wrap_r) // true
+    print(nested_opt) // true
+    print(nested_arr) // true
+    print(nested_box) // true
+    print(x) // 5
+}
+
+fn run_f64_unit_char() {
+    let n = 5
+    let flt = get(F64Clash(v: n)) < 1
+    let flt2 = 1 < get(F64Clash(v: n))
+    let ult = make_unit() < get(UnitClash(v: n))
+    let clt = 'a' < get(CharClash(v: n))
+    let x: u8 = n
+    print(flt) // false
+    print(flt2) // true
+    print(ult) // false
+    print(clt) // true
+    print(x) // 5
+}
+
+fn run_early_exit_spill(seed: string, flag: bool) {
+    let n = 5
+    let eq = get(DynStr(v: n, seed: seed)) == (if flag { return } else { seed + "!" })
+    print(eq) // true
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let leave = seed == "ok"
+    run_compare_and_equal()
+    run_string_chains()
+    run_custom_and_move_only()
+    run_asserts_and_optionals()
+    run_f64_unit_char()
+    run_early_exit_spill(seed, leave)
+    run_early_exit_spill(seed, !leave)
+}

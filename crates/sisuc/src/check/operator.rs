@@ -12,11 +12,51 @@ use super::{
     block_expr, known_type, payload, type_of,
 };
 use crate::ast::{self, CompareOp, ExprKind};
-use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp};
+use crate::diagnostic::{
+    Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp, NoValueCause,
+};
 use crate::lang::{self, Dispatch};
-use crate::number::{IntType, NumberType};
+use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Result of checking numeric or comparison operands in `Checker::integers`.
+struct IntegersOutcome {
+    checked: Vec<Checked>,
+    ty: Option<Type>,
+    mismatched: bool,
+    deferred: bool,
+}
+
+/// Result of checking `lhs == rhs` or `lhs != rhs` in `Checker::equal_parts`.
+struct EqualParts {
+    dispatch: Dispatch,
+    none: Option<usize>,
+    lhs: tir::Expr,
+    rhs: tir::Expr,
+    deferred: Option<DeferredEqualMeta>,
+}
+
+/// Deferred metadata recorded when `equal_parts` defers an open local associated type.
+struct DeferredEqualMeta {
+    nan_side: Option<DeferredNanSide>,
+}
+
+/// Records which side of a deferred equality is `f32.nan` or `f64.nan`.
+#[derive(Clone, Copy)]
+pub(super) struct DeferredNanSide {
+    nan_ty: FloatType,
+    other_is_left: bool,
+}
+
+/// How two settled equality operands align to one concrete type.
+#[derive(Clone, Copy)]
+enum EqualAlign {
+    Same,
+    LiftLeft,
+    LiftRight,
+}
 
 /// Whether `ty` is a function type or an optional wrapping one.
 fn is_fn_like(ty: Type) -> bool {
@@ -33,6 +73,106 @@ impl Checker<'_> {
     /// Whether `ty` is a top-level associated type that holds an open local variable.
     fn is_open_local_assoc(&self, ty: Type) -> bool {
         matches!(ty.kind(), TypeKind::Assoc(..)) && self.table.holds_local(ty)
+    }
+
+    /// Whether eager pre-deferral sibling unification may run on `(a, b)`. Skips an open variable
+    /// beside another open variable or a bare open local associated type.
+    fn can_eager_unify_deferred_pair(&self, a: Type, b: Type) -> bool {
+        !((self.table.is_open_var(a) && (self.table.is_open_var(b) || self.is_open_local_assoc(b)))
+            || (self.table.is_open_var(b) && self.is_open_local_assoc(a)))
+    }
+
+    /// Returns the partitioned open-associated-type watch queue for `tys` when at least one watch
+    /// holds a local inference variable.
+    fn open_local_assoc_watches(&self, tys: &[Type]) -> Option<super::infer::PendingWatches> {
+        let pending = self.table.open_assocs_to_watch_slice(tys);
+        pending.has_local(&self.table).then_some(pending)
+    }
+
+    /// Whether any operand holds an open local associated type in `tys` or inside an unsettled
+    /// `own_join` operand such as `[get(Clash(v: n))]`. Collects nested child types into one slice
+    /// so `Table::open_assocs_to_watch_slice` shares one visited set (`O(m + k)`).
+    fn operands_may_defer_open_local_assoc(
+        &self,
+        exprs: &[&ast::Expr],
+        checked: &mut [Checked],
+        tys: &[Type],
+    ) -> bool {
+        if self.open_local_assoc_watches(tys).is_some() {
+            return true;
+        }
+        let mut nested = Vec::new();
+        for ((&expr, slot), &ty) in exprs.iter().zip(checked.iter_mut()).zip(tys) {
+            if ty.holds_infer()
+                && self.own_join(expr).is_some()
+                && let Ok(tir_expr) = slot
+            {
+                self.collect_own_join_child_types(tir_expr, &mut nested);
+            }
+        }
+        !nested.is_empty() && self.open_local_assoc_watches(&nested).is_some()
+    }
+
+    /// Collects resolved associated-type-bearing types from `expr` and its nested value positions.
+    fn collect_own_join_child_types(&self, expr: &mut tir::Expr, out: &mut Vec<Type>) {
+        crate::conformance::ensure_stack(|| {
+            let ty = self.resolved(expr.ty);
+            if ty.has_assoc() && ty.holds_infer() {
+                out.push(ty);
+            }
+            super::join::value_positions(expr, &mut |child| {
+                self.collect_own_join_child_types(child, out);
+            });
+        });
+    }
+
+    /// Settles one unsettled `own_join` operand in place, unifying its variable with the join type.
+    fn settle_own_join_operand(
+        &mut self,
+        expr: &ast::Expr,
+        slot: &mut Checked,
+    ) -> Result<(), Reported> {
+        let Some(ty) = type_of(slot).map(|ty| self.resolved(ty)) else {
+            return Ok(());
+        };
+        if !ty.holds_infer() {
+            return Ok(());
+        }
+        let Some((form, join_head)) = self.own_join(expr) else {
+            return Ok(());
+        };
+        let mut one = [std::mem::replace(slot, Ok(unit_value(expr.span)))];
+        match self.join_operands(form, join_head, (&[expr], &mut one), None, |_, _, _| None) {
+            Ok(joined) => {
+                self.unify(ty, joined);
+                let [value] = one;
+                *slot = value.map(|mut value| {
+                    value.ty = self.resolved(value.ty);
+                    value
+                });
+                Ok(())
+            }
+            Err(reported) => {
+                let [value] = one;
+                *slot = value.and_then(|_| Err(Poisoned::untyped(reported)));
+                Err(reported)
+            }
+        }
+    }
+
+    /// Settles each unsettled `own_join` operand before deferral, poisoning open operands on error.
+    fn settle_deferred_own_joins(
+        &mut self,
+        exprs: &[&ast::Expr],
+        checked: &mut [Checked],
+    ) -> Result<(), Reported> {
+        for (expr, slot) in exprs.iter().zip(checked.iter_mut()) {
+            if let Err(reported) = self.settle_own_join_operand(expr, slot) {
+                self.poison_open(checked);
+                return Err(reported);
+            }
+        }
+        Ok(())
     }
 
     /// The type of unary `-`, its operand, `expected` passed down, and whether it was reported. A
@@ -429,24 +569,43 @@ impl Checker<'_> {
         } else {
             Vec::new()
         };
-        let (checked, ty, mismatched) = self.integers(
+        let outcome = self.integers(
             &operands,
             (span, head, Expectation::None),
             Operator::Compare,
             (&op, None),
         );
-        let operands = checked.into_iter().collect::<Result<Vec<_>, _>>();
-        match (operands, ty) {
-            (Ok(operands), Some(Type::STRING)) if !mismatched => {
+        let operands = outcome.checked.into_iter().collect::<Result<Vec<_>, _>>();
+        if outcome.deferred {
+            return match operands {
+                Ok(operands) => {
+                    self.table_state
+                        .deferred_ops
+                        .push(DeferredOp::Compare { span });
+                    Ok(tir::Expr::new(
+                        tir::ExprKind::Compare {
+                            operands,
+                            ops: ops.to_vec(),
+                            cover,
+                        },
+                        Type::BOOL,
+                        span,
+                    ))
+                }
+                Err(failed) => Err(Poisoned::typed(Type::BOOL, failed.reported())),
+            };
+        }
+        match (operands, outcome.ty) {
+            (Ok(operands), Some(Type::STRING)) if !outcome.mismatched => {
                 Ok(self.string_chain(span, operands, ops, &cover))
             }
-            (Ok(operands), Some(ty)) if !mismatched => {
+            (Ok(operands), Some(ty)) if !outcome.mismatched => {
                 self.ordered_chain(span, ty, operands, ops, &cover)
             }
             (operands, _) => typed(
                 span,
                 Type::BOOL,
-                mismatched,
+                outcome.mismatched,
                 operands
                     .map(|operands| tir::ExprKind::Compare {
                         operands,
@@ -610,7 +769,12 @@ impl Checker<'_> {
         let start = self.diagnostics.len();
         let op_text = op.text();
         let op = |_| op_text;
-        let (checked, ty, mismatched) = self.integers(
+        let IntegersOutcome {
+            checked,
+            ty,
+            mismatched,
+            ..
+        } = self.integers(
             &[lhs, rhs],
             (span, op_span, expected),
             operator,
@@ -716,7 +880,13 @@ impl Checker<'_> {
         (expr_span, head, expected): (Span, Span, Expectation),
         operator: Operator,
         (op, read): (&dyn Fn(usize) -> &'static str, Option<Checked>),
-    ) -> (Vec<Checked>, Option<Type>, bool) {
+    ) -> IntegersOutcome {
+        let done = |checked, ty, mismatched| IntegersOutcome {
+            checked,
+            ty,
+            mismatched,
+            deferred: false,
+        };
         let arithmetic = operator != Operator::Compare;
         let whole =
             (operands.first().zip(operands.last())).map_or(head, |(a, b)| a.span.to(b.span));
@@ -845,14 +1015,14 @@ impl Checker<'_> {
                     );
                     self.diagnostics.error(d);
                 }
-                return (fail_all(checked, reported), None, none_failed);
+                return done(fail_all(checked, reported), None, none_failed);
             }
             if let Some(ty) =
                 joined.filter(|ty| operator.takes().contains(&self.table.default_open(*ty)))
             {
-                return (checked, Some(ty), false);
+                return done(checked, Some(ty), false);
             }
-            return (fail_all(checked, reported), None, none_failed);
+            return done(fail_all(checked, reported), None, none_failed);
         }
         if checked
             .iter()
@@ -860,19 +1030,81 @@ impl Checker<'_> {
             .any(|ty| self.table.first_conflict_in(ty).is_some())
         {
             self.poison_open(&checked);
-            return (fail_all(checked, self.proof(head)), None, true); // proof: quiet reader after conflict
+            return done(fail_all(checked, self.proof(head)), None, true); // proof: quiet reader after conflict
+        }
+        if !arithmetic {
+            let mut tys: Vec<Type> = checked
+                .iter()
+                .filter_map(type_of)
+                .map(|ty| self.resolved(ty))
+                .collect();
+            let may_defer = tys.len() == operands.len()
+                && self.operands_may_defer_open_local_assoc(operands, &mut checked, &tys);
+            if may_defer {
+                if let Err(reported) = self.settle_deferred_own_joins(operands, &mut checked) {
+                    return done(fail_all(checked, reported), None, true);
+                }
+                for (i, slot) in tys.iter_mut().enumerate() {
+                    if let Some(ty) = type_of(&checked[i]) {
+                        *slot = self.resolved(ty);
+                    }
+                }
+                let has_conflict = operands.iter().any(|e| {
+                    self.table
+                        .open_at_span(e.span)
+                        .is_some_and(|call| self.table.open_entry(call).conflicts())
+                });
+                if !has_conflict {
+                    for i in 0..tys.len().saturating_sub(1) {
+                        let a = self.resolved(tys[i]);
+                        let b = self.resolved(tys[i + 1]);
+                        if self.can_eager_unify_deferred_pair(a, b) {
+                            let _ = self.unify_use(a, b, head);
+                        }
+                    }
+                    for (slot, ty) in checked.iter_mut().zip(&mut tys) {
+                        *ty = self.resolved(*ty);
+                        if let Ok(expr) = slot {
+                            expr.ty = *ty;
+                        }
+                    }
+                }
+                if !has_conflict
+                    && let Some(mut pending) = self.open_local_assoc_watches(&tys)
+                    && let Some(watch) = pending.take_next(&self.table)
+                {
+                    self.defer_compare(
+                        watch,
+                        DeferredCompare {
+                            expr_span,
+                            head,
+                            first_op: op(1),
+                            operand_spans: operands.iter().map(|e| e.span).collect(),
+                            operand_tys: tys,
+                            pending,
+                        },
+                    );
+                    return IntegersOutcome {
+                        checked,
+                        ty: Some(Type::BOOL),
+                        mismatched: false,
+                        deferred: true,
+                    };
+                }
+            }
         }
         if !arithmetic && own.contains(&Some(Type::UNIT)) {
-            return self.units_compared(operands, checked);
+            let (checked, ty, mismatched) = self.units_compared(operands, checked);
+            return done(checked, ty, mismatched);
         }
         // The caller reports the operator.
         if arithmetic && on_char(operator, &own) {
             self.poison_open(&checked);
-            return (checked, Some(Type::CHAR), false);
+            return done(checked, Some(Type::CHAR), false);
         }
         if self.kind_rules(operands, (&mut checked, &own), operator, op, false) {
             self.poison_open(&checked);
-            return (checked, None, true);
+            return done(checked, None, true);
         }
         if arithmetic
             && operands.len() == 2
@@ -882,38 +1114,8 @@ impl Checker<'_> {
             )
             && (self.is_open_local_assoc(lt) || self.is_open_local_assoc(rt))
         {
-            for i in 0..2 {
-                let ty = [lt, rt][i];
-                if ty.holds_infer()
-                    && let Some((form, join_head)) = self.own_join(operands[i])
-                {
-                    let mut one = [std::mem::replace(
-                        &mut checked[i],
-                        Ok(unit_value(operands[i].span)),
-                    )];
-                    match self.join_operands(
-                        form,
-                        join_head,
-                        (&[operands[i]], &mut one),
-                        None,
-                        |_, _, _| None,
-                    ) {
-                        Ok(joined) => {
-                            self.unify(ty, joined);
-                            let [value] = one;
-                            checked[i] = value.map(|mut value| {
-                                value.ty = self.resolved(value.ty);
-                                value
-                            });
-                        }
-                        Err(reported) => {
-                            let [value] = one;
-                            checked[i] = value.and_then(|_| Err(Poisoned::untyped(reported)));
-                            self.poison_open(&checked);
-                            return (fail_all(checked, reported), None, true);
-                        }
-                    }
-                }
+            if let Err(reported) = self.settle_deferred_own_joins(operands, &mut checked) {
+                return done(fail_all(checked, reported), None, true);
             }
             lt = type_of(&checked[0]).map_or(lt, |ty| self.resolved(ty));
             rt = type_of(&checked[1]).map_or(rt, |ty| self.resolved(ty));
@@ -943,8 +1145,7 @@ impl Checker<'_> {
                             op_text: op(0),
                             lhs_span: operands[0].span,
                             rhs_span: operands[1].span,
-                            lhs_ty: lt,
-                            rhs_ty: rt,
+                            tys: [lt, rt],
                             pending,
                         },
                     );
@@ -954,8 +1155,8 @@ impl Checker<'_> {
                         rt
                     };
                     return match self.close_number(result_ty, (head, whole), expected) {
-                        Ok(ty) => (checked, Some(ty), false),
-                        Err(failed) => (fail_all(checked, failed.reported()), None, true),
+                        Ok(ty) => done(checked, Some(ty), false),
+                        Err(failed) => done(fail_all(checked, failed.reported()), None, true),
                     };
                 }
             }
@@ -982,7 +1183,7 @@ impl Checker<'_> {
             Ok(ty) => self.table.resolve(ty),
             Err(reported) => {
                 self.poison_open(&checked);
-                return (fail_all(checked, reported), None, true);
+                return done(fail_all(checked, reported), None, true);
             }
         };
         // `mk() + mk()` is a number, as `1 + 1` is. An open `Any` local stays open so a later
@@ -1040,11 +1241,11 @@ impl Checker<'_> {
                     let reported = self.diagnostics.error(d);
                     checked[0] = Err(Poisoned::untyped(reported));
                 }
-                return (checked, None, true);
+                return done(checked, None, true);
             }
             return match self.close_number(ty, (head, whole), expected) {
-                Ok(ty) => (checked, Some(ty), false),
-                Err(failed) => (fail_all(checked, failed.reported()), None, true),
+                Ok(ty) => done(checked, Some(ty), false),
+                Err(failed) => done(fail_all(checked, failed.reported()), None, true),
             };
         }
         let outer_open = self.table_state.open_let_span.take();
@@ -1052,7 +1253,7 @@ impl Checker<'_> {
         self.table_state.open_let_span = outer_open;
         let ty = match closed {
             Ok(ty) => ty,
-            Err(failed) => return (fail_all(checked, failed.reported()), None, true),
+            Err(failed) => return done(fail_all(checked, failed.reported()), None, true),
         };
         if self.table.default_open(ty).holds_infer() {
             let at = (0..operands.len())
@@ -1061,15 +1262,15 @@ impl Checker<'_> {
                 })
                 .unwrap_or(0);
             let reported = self.report_open_use(operands[at].span, ty);
-            return (fail_all(checked, reported), None, true);
+            return done(fail_all(checked, reported), None, true);
         }
         if ty == Type::STRING || ty == Type::NEVER || self.compares_through_ord(ty, whole) {
-            return (checked, Some(ty), false);
+            return done(checked, Some(ty), false);
         }
         // A member that the join could not close, as `[300]` beside a `[u8]`, is the first
         // mistake: the operator's is not reported.
         if self.diagnostics.errors() > errors {
-            return (checked, None, true);
+            return done(checked, None, true);
         }
         // The operand of the joined type lacks the operator: `a < Some(a)` gives `T?`.
         let ty_open = self.normalize_concrete(self.table.default_open(ty));
@@ -1081,7 +1282,7 @@ impl Checker<'_> {
         let d = self.missing_operator(operands[at].span, ty_open, op(at), ord);
         let reported = self.diagnostics.error(d);
         checked[at] = Err(Poisoned::untyped(reported));
-        (checked, None, true)
+        done(checked, None, true)
     }
 
     /// Returns the expectation for operand `e` beside `beside` (or `required_pick` for bitwise
@@ -1423,22 +1624,7 @@ impl Checker<'_> {
         let mut mismatched = false;
         let mut checked = checked;
         for (e, c) in operands.iter().zip(&mut checked) {
-            let open = type_of(c).is_some_and(|ty| self.table.resolve(ty).holds_infer());
-            if open && let Some((form, head)) = self.own_join(e) {
-                let mut one = [std::mem::replace(c, Ok(unit_value(e.span)))];
-                if let Err(reported) =
-                    self.join_operands(form, head, (&[*e], &mut one), None, |_, _, _| None)
-                {
-                    let [value] = one;
-                    *c = value.and_then(|_| Err(Poisoned::untyped(reported)));
-                    continue;
-                }
-                let [value] = one;
-                *c = value.map(|mut value| {
-                    value.ty = self.table.resolve(value.ty);
-                    value
-                });
-            }
+            let _ = self.settle_own_join_operand(e, c);
         }
         let mut opened = Vec::with_capacity(checked.len());
         for (e, c) in operands.iter().zip(checked) {
@@ -1585,17 +1771,43 @@ impl Checker<'_> {
         let refs = [lhs_ast, rhs_ast];
         let op_text = |_: usize| op.text();
         let head = operator_head(&self.source, [lhs_ast.span, rhs_ast.span], op.text());
-        let (checked, ty, mismatched) = self.integers(
+        let outcome = self.integers(
             &refs,
             (span, head, Expectation::None),
             Operator::Compare,
             (&op_text, None),
         );
-        let operands = checked
+        let operands = outcome
+            .checked
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|failed| Poisoned::typed(Type::BOOL, failed.reported()))?;
-        let Some(ty) = ty.filter(|_| !mismatched) else {
+        if outcome.deferred {
+            let [lhs, rhs]: [tir::Expr; 2] = operands
+                .try_into()
+                .expect("`compare_for_assert` should check two operands");
+            let assert_op = match op {
+                CompareOp::Lt => tir::AssertCompareOp::Lt,
+                CompareOp::Le => tir::AssertCompareOp::Le,
+                CompareOp::Gt => tir::AssertCompareOp::Gt,
+                CompareOp::Ge => tir::AssertCompareOp::Ge,
+            };
+            self.table_state
+                .deferred_ops
+                .push(DeferredOp::AssertCompare {
+                    cond_span: span,
+                    lhs_span: lhs.span,
+                    rhs_span: rhs.span,
+                    op,
+                });
+            return Ok(tir::AssertKind::Compare {
+                op: assert_op,
+                dispatch: tir::AssertCompareDispatch::Generated,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            });
+        }
+        let Some(ty) = outcome.ty.filter(|_| !outcome.mismatched) else {
             return Err(Poisoned::typed(Type::BOOL, self.proof(span))); // proof: mismatch reported by `integers`
         };
         let resolved_ty = self.table.resolve(ty);
@@ -1651,7 +1863,34 @@ impl Checker<'_> {
         lhs: &ast::Expr,
         rhs: &ast::Expr,
     ) -> Result<tir::AssertKind, Poisoned> {
-        let (dispatch, none, lhs, rhs) = self.equal_parts(span, (negated, head), lhs, rhs)?;
+        let EqualParts {
+            dispatch,
+            none,
+            lhs,
+            rhs,
+            deferred,
+        } = self.equal_parts(span, (negated, head), lhs, rhs)?;
+        let op = if negated {
+            tir::AssertCompareOp::Ne
+        } else {
+            tir::AssertCompareOp::Eq
+        };
+        if let Some(meta) = deferred {
+            self.table_state.deferred_ops.push(DeferredOp::AssertEqual {
+                cond_span: span,
+                lhs_span: lhs.span,
+                rhs_span: rhs.span,
+                negated,
+                none,
+                nan_side: meta.nan_side,
+            });
+            return Ok(tir::AssertKind::Compare {
+                op,
+                dispatch: tir::AssertCompareDispatch::Generated,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            });
+        }
         if self.is_move_only(self.table.resolve(lhs.ty)) {
             let expr = self.spilled(span, Type::BOOL, vec![lhs, rhs], |operands| {
                 let [lhs, rhs]: [tir::Expr; 2] = operands.try_into().expect(
@@ -1672,11 +1911,6 @@ impl Checker<'_> {
                     tir::AssertCompareDispatch::Method { func, types }
                 }
             },
-        };
-        let op = if negated {
-            tir::AssertCompareOp::Ne
-        } else {
-            tir::AssertCompareOp::Eq
         };
         self.dbg_shown.push((
             self.body.state.owner,
@@ -1710,7 +1944,30 @@ impl Checker<'_> {
         lhs: &ast::Expr,
         rhs: &ast::Expr,
     ) -> Checked {
-        let (dispatch, _, lhs, rhs) = self.equal_parts(span, (negated, head), lhs, rhs)?;
+        let EqualParts {
+            dispatch,
+            none,
+            lhs,
+            rhs,
+            deferred,
+        } = self.equal_parts(span, (negated, head), lhs, rhs)?;
+        if let Some(meta) = deferred {
+            self.table_state.deferred_ops.push(DeferredOp::Equal {
+                span,
+                negated,
+                none,
+                nan_side: meta.nan_side,
+            });
+            return Ok(tir::Expr::new(
+                tir::ExprKind::Equal {
+                    negated,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+                Type::BOOL,
+                span,
+            ));
+        }
         Ok(self.spilled(span, Type::BOOL, vec![lhs, rhs], |operands| {
             let [lhs, rhs]: [tir::Expr; 2] = operands.try_into().expect(
                 "`spilled` should hand its closure one operand per input, and there are two",
@@ -1729,7 +1986,7 @@ impl Checker<'_> {
         (negated, head): (bool, Span),
         lhs: &ast::Expr,
         rhs: &ast::Expr,
-    ) -> Result<(Dispatch, Option<usize>, tir::Expr, tir::Expr), Poisoned> {
+    ) -> Result<EqualParts, Poisoned> {
         let sides = [lhs, rhs];
         // Each side is checked once, as a member: a call that cannot infer its parameter there
         // stays open, and the join of the two sides gives it the type of the other. A side that
@@ -1772,6 +2029,113 @@ impl Checker<'_> {
                 [first, second]
             }
         });
+        if values.iter().find_map(untyped).is_none() {
+            if values
+                .iter()
+                .filter_map(type_of)
+                .any(|ty| self.table.first_conflict_in(ty).is_some())
+            {
+                self.poison_open(&values);
+                return Err(Poisoned::untyped(self.proof(span))); // proof: quiet reader after conflict
+            }
+            if let (Some(mut lt), Some(mut rt)) = (
+                type_of(&values[0]).map(|ty| self.resolved(ty)),
+                type_of(&values[1]).map(|ty| self.resolved(ty)),
+            ) && self.operands_may_defer_open_local_assoc(&sides, &mut values, &[lt, rt])
+            {
+                if let Err(reported) = self.settle_deferred_own_joins(&sides, &mut values) {
+                    return Err(Poisoned::untyped(reported));
+                }
+                lt = type_of(&values[0]).map_or(lt, |ty| self.resolved(ty));
+                rt = type_of(&values[1]).map_or(rt, |ty| self.resolved(ty));
+                let has_conflict = sides.iter().any(|e| {
+                    self.table
+                        .open_at_span(e.span)
+                        .is_some_and(|call| self.table.open_entry(call).conflicts())
+                });
+                let none = (0..2).find(|&i| self.none_written(sides[i]));
+                if !has_conflict {
+                    let unified = self.can_eager_unify_deferred_pair(lt, rt)
+                        && self.unify_use(lt, rt, head).is_ok();
+                    if !unified && none.is_none() {
+                        let left_unwrapped = if let TypeKind::Optional(inner) = lt.kind()
+                            && self.can_eager_unify_deferred_pair(inner, rt)
+                        {
+                            self.unify_use(inner, rt, head).is_ok()
+                        } else {
+                            false
+                        };
+                        if !left_unwrapped
+                            && let TypeKind::Optional(inner) = rt.kind()
+                            && self.can_eager_unify_deferred_pair(lt, inner)
+                        {
+                            let _ = self.unify_use(lt, inner, head);
+                        }
+                    }
+                    lt = self.resolved(lt);
+                    rt = self.resolved(rt);
+                    if let Ok(expr) = &mut values[0] {
+                        expr.ty = lt;
+                    }
+                    if let Ok(expr) = &mut values[1] {
+                        expr.ty = rt;
+                    }
+                }
+                if !has_conflict
+                    && let Some(mut pending) = self.open_local_assoc_watches(&[lt, rt])
+                    && let Some(watch) = pending.take_next(&self.table)
+                {
+                    let non_none_path = none.and_then(|i| path(sides[1 - i]));
+                    let nan_float = |(e, checked): (&ast::Expr, &Checked)| -> Option<FloatType> {
+                        if !matches!(e.kind, ExprKind::Field { .. }) {
+                            return None;
+                        }
+                        let checked = checked.as_ref().ok()?;
+                        matches!(checked.kind, tir::ExprKind::Float(x) if x.is_nan())
+                            .then_some(checked.ty.float_type())
+                            .flatten()
+                    };
+                    let nan_side = if let Some(nan_ty) = nan_float((lhs, &values[0])) {
+                        Some(DeferredNanSide {
+                            nan_ty,
+                            other_is_left: false,
+                        })
+                    } else {
+                        nan_float((rhs, &values[1])).map(|nan_ty| DeferredNanSide {
+                            nan_ty,
+                            other_is_left: true,
+                        })
+                    };
+                    self.defer_equal(
+                        watch,
+                        DeferredEqual {
+                            expr_span: span,
+                            head,
+                            negated,
+                            none,
+                            non_none_path,
+                            lhs_span: lhs.span,
+                            rhs_span: rhs.span,
+                            tys: [lt, rt],
+                            pending,
+                        },
+                    );
+                    let [l, r] = values;
+                    return match (l, r) {
+                        (Ok(l), Ok(r)) => Ok(EqualParts {
+                            dispatch: Dispatch::Generated,
+                            none,
+                            lhs: l,
+                            rhs: r,
+                            deferred: Some(DeferredEqualMeta { nan_side }),
+                        }),
+                        (Err(failed), _) | (_, Err(failed)) => {
+                            Err(Poisoned::untyped(failed.reported()))
+                        }
+                    };
+                }
+            }
+        }
         let types = [
             self.member_own_type(&mut values[0], lhs.span),
             self.member_own_type(&mut values[1], rhs.span),
@@ -1960,7 +2324,13 @@ impl Checker<'_> {
             (a.ty, b.ty) = (ty, ty);
         }
         let (l, r) = self.align_compared(span, l, r)?;
-        Ok((dispatch, none, l, r))
+        Ok(EqualParts {
+            dispatch,
+            none,
+            lhs: l,
+            rhs: r,
+            deferred: None,
+        })
     }
 
     /// Records that `==` reads the values of the two sides of types `types`, which are
@@ -2331,13 +2701,37 @@ pub(super) struct DeferredBinaryOp {
     pub(super) op_text: &'static str,
     pub(super) lhs_span: Span,
     pub(super) rhs_span: Span,
-    pub(super) lhs_ty: Type,
-    pub(super) rhs_ty: Type,
+    /// `[lhs_ty, rhs_ty]`.
+    pub(super) tys: [Type; 2],
     pub(super) pending: super::infer::PendingWatches,
 }
 
-/// An operator on open `Any` local operands. Type checking and `+` string lowering wait for
-/// `with_table` write-back.
+/// A deferred check of a comparison chain whose operands hold an open local associated type.
+pub(super) struct DeferredCompare {
+    pub(super) expr_span: Span,
+    pub(super) head: Span,
+    pub(super) first_op: &'static str,
+    pub(super) operand_spans: Vec<Span>,
+    pub(super) operand_tys: Vec<Type>,
+    pub(super) pending: super::infer::PendingWatches,
+}
+
+/// A deferred check of `==` or `!=` whose sides hold an open local associated type.
+pub(super) struct DeferredEqual {
+    pub(super) expr_span: Span,
+    pub(super) head: Span,
+    pub(super) negated: bool,
+    pub(super) none: Option<usize>,
+    pub(super) non_none_path: Option<String>,
+    pub(super) lhs_span: Span,
+    pub(super) rhs_span: Span,
+    /// `[lhs_ty, rhs_ty]`.
+    pub(super) tys: [Type; 2],
+    pub(super) pending: super::infer::PendingWatches,
+}
+
+/// An operator on open `Any` local operands or deferred comparisons and equalities whose TIR
+/// lowering waits for `with_table` write-back.
 #[derive(Clone, Copy)]
 pub(super) enum DeferredOp {
     Binary {
@@ -2361,6 +2755,68 @@ pub(super) enum DeferredOp {
         lhs_span: Span,
         ty: Type,
     },
+    Compare {
+        span: Span,
+    },
+    Equal {
+        span: Span,
+        negated: bool,
+        none: Option<usize>,
+        nan_side: Option<DeferredNanSide>,
+    },
+    AssertCompare {
+        cond_span: Span,
+        lhs_span: Span,
+        rhs_span: Span,
+        op: CompareOp,
+    },
+    AssertEqual {
+        cond_span: Span,
+        lhs_span: Span,
+        rhs_span: Span,
+        negated: bool,
+        none: Option<usize>,
+        nan_side: Option<DeferredNanSide>,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct DeferredEqualLower {
+    negated: bool,
+    none: Option<usize>,
+    nan_side: Option<DeferredNanSide>,
+}
+
+#[derive(Clone, Copy)]
+struct DeferredAssertCompareLower {
+    cond_span: Span,
+    op: CompareOp,
+}
+
+#[derive(Clone, Copy)]
+struct DeferredAssertEqualLower {
+    cond_span: Span,
+    negated: bool,
+    none: Option<usize>,
+    nan_side: Option<DeferredNanSide>,
+}
+
+struct DeferredRewrites {
+    need_concat: bool,
+    compares: FxHashSet<Span>,
+    equals: FxHashMap<Span, DeferredEqualLower>,
+    assert_compares: FxHashMap<(Span, Span), DeferredAssertCompareLower>,
+    assert_equals: FxHashMap<(Span, Span), DeferredAssertEqualLower>,
+}
+
+impl DeferredRewrites {
+    fn is_empty(&self) -> bool {
+        !self.need_concat
+            && self.compares.is_empty()
+            && self.equals.is_empty()
+            && self.assert_compares.is_empty()
+            && self.assert_equals.is_empty()
+    }
 }
 
 /// Shift bound waiting for an open integer left operand to settle.
@@ -2391,6 +2847,28 @@ impl Checker<'_> {
         self.keep_snapshot(snapshot);
     }
 
+    /// Queues a deferred comparison check watching `watch`.
+    fn defer_compare(&mut self, watch: Type, entry: DeferredCompare) {
+        let id = super::infer::ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(super::generic::DeferredCheck::Compare(entry));
+        let snapshot = self.table.snapshot();
+        self.table.obligation(watch, id);
+        self.keep_snapshot(snapshot);
+    }
+
+    /// Queues a deferred equality check watching `watch`.
+    fn defer_equal(&mut self, watch: Type, entry: DeferredEqual) {
+        let id = super::infer::ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(super::generic::DeferredCheck::Equal(entry));
+        let snapshot = self.table.snapshot();
+        self.table.obligation(watch, id);
+        self.keep_snapshot(snapshot);
+    }
+
     /// Re-checks a deferred binary arithmetic operator once its watched open associated type
     /// settles.
     #[expect(
@@ -2411,15 +2889,17 @@ impl Checker<'_> {
                     entry.op_text,
                     entry.lhs_span,
                     entry.rhs_span,
-                    entry.lhs_ty,
-                    entry.rhs_ty,
+                    entry.tys[0],
+                    entry.tys[1],
                 ),
                 Some(
                     super::generic::DeferredCheck::Bound(_)
                     | super::generic::DeferredCheck::Copy(_)
                     | super::generic::DeferredCheck::Display(_)
                     | super::generic::DeferredCheck::MutArg(_)
-                    | super::generic::DeferredCheck::TiedArg(_),
+                    | super::generic::DeferredCheck::TiedArg(_)
+                    | super::generic::DeferredCheck::Compare(_)
+                    | super::generic::DeferredCheck::Equal(_),
                 )
                 | None => return,
             };
@@ -2437,8 +2917,7 @@ impl Checker<'_> {
             if let Some(super::generic::DeferredCheck::BinaryOp(stored)) =
                 self.table_state.obligations.get_mut(id.0)
             {
-                stored.lhs_ty = lhs;
-                stored.rhs_ty = rhs;
+                stored.tys = [lhs, rhs];
                 stored.pending = pending;
             }
             let snapshot = self.table.snapshot();
@@ -2549,19 +3028,416 @@ impl Checker<'_> {
         self.diagnostics.error(d);
     }
 
-    /// Validates deferred arithmetic operators after `write_back_with_locals` and rewrites
-    /// `Binary::Add` on settled `string` operands to `Concat`.
+    /// Re-checks a deferred comparison chain once its watched open associated type settles.
     #[expect(
         clippy::too_many_lines,
-        reason = "validates each deferred operator kind in one loop"
+        reason = "settled comparison validation mirrors `integers` in one priority order"
     )]
-    pub(super) fn finish_deferred_ops(
+    pub(super) fn report_compare(&mut self, id: super::infer::ObligationId) {
+        #[cfg(test)]
+        super::mut_args::DEFERRED_CHECK_STEPS.set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
+        if self.advance_deferred_watches(id) {
+            return;
+        }
+        let (expr_span, head, first_op, operand_spans, entry_tys) =
+            match self.table_state.obligations.get(id.0) {
+                Some(super::generic::DeferredCheck::Compare(entry)) => (
+                    entry.expr_span,
+                    entry.head,
+                    entry.first_op,
+                    entry.operand_spans.clone(),
+                    entry.operand_tys.clone(),
+                ),
+                Some(
+                    super::generic::DeferredCheck::Bound(_)
+                    | super::generic::DeferredCheck::Copy(_)
+                    | super::generic::DeferredCheck::Display(_)
+                    | super::generic::DeferredCheck::MutArg(_)
+                    | super::generic::DeferredCheck::TiedArg(_)
+                    | super::generic::DeferredCheck::BinaryOp(_)
+                    | super::generic::DeferredCheck::Equal(_),
+                )
+                | None => return,
+            };
+        let mut tys = Vec::with_capacity(entry_tys.len());
+        for entry_ty in entry_tys {
+            let Some(normal) = self.normalize_for_deferred(entry_ty) else {
+                return;
+            };
+            tys.push(normal);
+        }
+        let mut pending = self.table.open_assocs_to_watch_slice(&tys);
+        if let Some(watch) = pending.take_next(&self.table) {
+            if self.table.slice_reported_open(&tys) {
+                return;
+            }
+            if let Some(super::generic::DeferredCheck::Compare(stored)) =
+                self.table_state.obligations.get_mut(id.0)
+            {
+                stored.operand_tys = tys;
+                stored.pending = pending;
+            }
+            let snapshot = self.table.snapshot();
+            self.table.obligation(watch, id);
+            self.keep_snapshot(snapshot);
+            return;
+        }
+        if self.table.slice_reported_open(&tys)
+            || tys
+                .iter()
+                .any(|&ty| self.table.first_conflict_in(ty).is_some())
+        {
+            return;
+        }
+        let poison_all = |c: &mut Self, tys: &[Type]| {
+            for &ty in tys {
+                if ty.holds_infer() {
+                    c.table.poison(ty);
+                }
+            }
+        };
+        if tys.contains(&Type::UNIT) {
+            for ty in &mut tys {
+                if ty.holds_infer() && self.unify(*ty, Type::UNIT) {
+                    *ty = Type::UNIT;
+                }
+            }
+            if tys.iter().any(|&ty| !takes_unit(ty)) {
+                poison_all(self, &tys);
+                for (&span, &ty) in operand_spans.iter().zip(&tys) {
+                    if ty == Type::UNIT {
+                        let _ = self.no_value(span, NoValueCause::Plain);
+                    }
+                }
+                return;
+            }
+            for (&span, &ty) in operand_spans.iter().zip(&tys) {
+                if ty != Type::UNIT {
+                    poison_all(self, &tys);
+                    let d = self.mismatch(span, None, Type::UNIT, ty, Origin::None);
+                    self.diagnostics.error(d);
+                    return;
+                }
+            }
+            return;
+        }
+        if tys.contains(&Type::CHAR)
+            && let Some(i) = tys
+                .iter()
+                .position(|&ty| self.table.default_open(ty).is_number())
+        {
+            let got = self.table.default_open(tys[i]);
+            poison_all(self, &tys);
+            let d = self.mismatch(operand_spans[i], None, Type::CHAR, got, Origin::None);
+            self.diagnostics.error(d);
+            return;
+        }
+        for (&span, &ty) in operand_spans.iter().zip(&tys) {
+            if ty != payload(ty) && Operator::Compare.takes().contains(&payload(ty)) {
+                poison_all(self, &tys);
+                let d = self.mismatch(span, None, payload(ty), ty, Origin::None);
+                self.diagnostics.error(d);
+                return;
+            }
+        }
+        let mut unified: Option<(Span, Type)> = None;
+        for (&span, &ty) in operand_spans.iter().zip(&tys) {
+            let Some((prev_span, prev)) = unified else {
+                unified = Some((span, ty));
+                continue;
+            };
+            let prev = self.table.resolve(prev);
+            let cur = self.table.resolve(ty);
+            if self.unify_use(prev, cur, head).is_ok() {
+                unified = Some((prev_span, self.table.resolve(prev)));
+                continue;
+            }
+            let prev_default = self.table.default_open(prev);
+            let cur_default = self.table.default_open(cur);
+            poison_all(self, &tys);
+            if prev_default.has_param() || cur_default.has_param() {
+                let kind = DiagnosticKind::CannotCompare {
+                    left: self.open_name(prev_default),
+                    right: self.open_name(cur_default),
+                    at: prev_span.to(span),
+                    functions: matches!(prev_default.kind(), TypeKind::Function(..))
+                        && matches!(cur_default.kind(), TypeKind::Function(..)),
+                };
+                self.diagnostics.error(kind);
+            } else {
+                let mut groups: Vec<(String, Vec<Span>)> = Vec::new();
+                let mut group_index: FxHashMap<String, usize> = FxHashMap::default();
+                for (&op_span, &op_ty) in operand_spans.iter().zip(&tys) {
+                    let name = self.open_name(self.table.default_open(op_ty));
+                    if let Some(&idx) = group_index.get(&name) {
+                        groups[idx].1.push(op_span);
+                    } else {
+                        let idx = groups.len();
+                        group_index.insert(name.clone(), idx);
+                        groups.push((name, vec![op_span]));
+                    }
+                }
+                let d = DiagnosticKind::JoinMismatch {
+                    form: JoinFormName::Compare,
+                    head,
+                    groups,
+                    parts: Vec::new(),
+                    uses: Vec::new(),
+                    integer_literal: None,
+                    interfaces: Vec::new(),
+                    fix: None,
+                };
+                self.diagnostics.error(d);
+            }
+            return;
+        }
+        let Some((_, ty)) = unified else {
+            return;
+        };
+        let ty = self.table.resolve(ty);
+        if self.table.default_open(ty).holds_infer() {
+            let at = operand_spans
+                .iter()
+                .zip(&tys)
+                .find(|(_, ty)| self.table.default_open(**ty).holds_infer())
+                .map_or(operand_spans[0], |(&span, _)| span);
+            let _ = self.report_open_use(at, ty);
+            return;
+        }
+        if ty != Type::STRING && !self.compares_through_ord(ty, expr_span) {
+            let ty_open = self.normalize_concrete(self.table.default_open(ty));
+            let d = self.missing_operator(operand_spans[0], ty_open, first_op, self.lang.ord);
+            self.diagnostics.error(d);
+        }
+    }
+
+    /// Re-checks a deferred `==` or `!=` once its watched open associated type settles.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "settled equality validation mirrors `equal_parts` in one priority order"
+    )]
+    pub(super) fn report_equal(&mut self, id: super::infer::ObligationId) {
+        #[cfg(test)]
+        super::mut_args::DEFERRED_CHECK_STEPS.set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
+        if self.advance_deferred_watches(id) {
+            return;
+        }
+        let (
+            expr_span,
+            head,
+            negated,
+            none,
+            non_none_path,
+            lhs_span,
+            rhs_span,
+            entry_lhs,
+            entry_rhs,
+        ) = match self.table_state.obligations.get(id.0) {
+            Some(super::generic::DeferredCheck::Equal(entry)) => (
+                entry.expr_span,
+                entry.head,
+                entry.negated,
+                entry.none,
+                entry.non_none_path.clone(),
+                entry.lhs_span,
+                entry.rhs_span,
+                entry.tys[0],
+                entry.tys[1],
+            ),
+            Some(
+                super::generic::DeferredCheck::Bound(_)
+                | super::generic::DeferredCheck::Copy(_)
+                | super::generic::DeferredCheck::Display(_)
+                | super::generic::DeferredCheck::MutArg(_)
+                | super::generic::DeferredCheck::TiedArg(_)
+                | super::generic::DeferredCheck::BinaryOp(_)
+                | super::generic::DeferredCheck::Compare(_),
+            )
+            | None => return,
+        };
+        let Some(lhs) = self.normalize_for_deferred(entry_lhs) else {
+            return;
+        };
+        let Some(rhs) = self.normalize_for_deferred(entry_rhs) else {
+            return;
+        };
+        let mut pending = self.table.open_assocs_to_watch(lhs, rhs);
+        if let Some(watch) = pending.take_next(&self.table) {
+            if self.table.pair_reported_open(lhs, rhs) {
+                return;
+            }
+            if let Some(super::generic::DeferredCheck::Equal(stored)) =
+                self.table_state.obligations.get_mut(id.0)
+            {
+                stored.tys = [lhs, rhs];
+                stored.pending = pending;
+            }
+            let snapshot = self.table.snapshot();
+            self.table.obligation(watch, id);
+            self.keep_snapshot(snapshot);
+            return;
+        }
+        if self.table.pair_reported_open(lhs, rhs)
+            || self.table.first_conflict_in(lhs).is_some()
+            || self.table.first_conflict_in(rhs).is_some()
+        {
+            return;
+        }
+        let poison_pair = |c: &mut Self| {
+            if lhs.holds_infer() {
+                c.table.poison(lhs);
+            }
+            if rhs.holds_infer() {
+                c.table.poison(rhs);
+            }
+        };
+        let default_l = self.table.default_open(lhs);
+        let default_r = self.table.default_open(rhs);
+        if let Some(unit_span) = [(lhs_span, lhs, default_r), (rhs_span, rhs, default_l)]
+            .into_iter()
+            .find(|&(_, ty, beside)| ty == Type::UNIT && !takes_unit(beside) && !open_any(beside))
+            .map(|(span, _, _)| span)
+        {
+            poison_pair(self);
+            let _ = self.no_value(unit_span, NoValueCause::Plain);
+            return;
+        }
+        if none.is_none()
+            && let Some((side_span, want, got)) = [
+                (rhs_span, default_l, default_r),
+                (lhs_span, default_r, default_l),
+            ]
+            .into_iter()
+            .find(|&(_, want, got)| beyond_one_layer(want, got))
+        {
+            poison_pair(self);
+            let d = self.mismatch(side_span, None, want, got, Origin::None);
+            self.diagnostics.error(d);
+            return;
+        }
+        if let Some(i) = none {
+            let other = if i == 0 { rhs } else { lhs };
+            if !other.holds_infer() && !matches!(other.kind(), TypeKind::Optional(_)) {
+                poison_pair(self);
+                self.diagnostics.error(DiagnosticKind::NeverNone {
+                    value: non_none_path,
+                    at: expr_span,
+                });
+                return;
+            }
+        }
+        let pl = payload(default_l);
+        let pr = payload(default_r);
+        if (pl == Type::CHAR || pr == Type::CHAR)
+            && let Some((num_span, num_ty)) = [(lhs_span, default_l, pl), (rhs_span, default_r, pr)]
+                .into_iter()
+                .find(|&(_, _, p)| p.is_number())
+                .map(|(span, ty, _)| (span, ty))
+        {
+            poison_pair(self);
+            let d = self.mismatch(num_span, None, Type::CHAR, num_ty, Origin::None);
+            self.diagnostics.error(d);
+            return;
+        }
+        let ty = if self.unify_use(lhs, rhs, head).is_ok() {
+            self.table.resolve(lhs)
+        } else if let TypeKind::Optional(inner) = lhs.kind()
+            && self.unify_use(inner, rhs, head).is_ok()
+        {
+            self.table.resolve(lhs)
+        } else if let TypeKind::Optional(inner) = rhs.kind()
+            && self.unify_use(inner, lhs, head).is_ok()
+        {
+            self.table.resolve(rhs)
+        } else if self.converts_to_any(rhs, lhs) {
+            lhs
+        } else if self.converts_to_any(lhs, rhs) {
+            rhs
+        } else {
+            let l = self.table.default_open(lhs);
+            let r = self.table.default_open(rhs);
+            poison_pair(self);
+            if payload(l).is_number() && payload(r).is_number() {
+                let d = DiagnosticKind::JoinMismatch {
+                    form: JoinFormName::Compare,
+                    head,
+                    groups: vec![
+                        (self.open_name(l), vec![lhs_span]),
+                        (self.open_name(r), vec![rhs_span]),
+                    ],
+                    parts: Vec::new(),
+                    uses: Vec::new(),
+                    integer_literal: None,
+                    interfaces: Vec::new(),
+                    fix: None,
+                };
+                self.diagnostics.error(d);
+            } else {
+                let kind = DiagnosticKind::CannotCompare {
+                    left: self.open_name(l),
+                    right: self.open_name(r),
+                    at: expr_span,
+                    functions: is_fn_like(l) && is_fn_like(r),
+                };
+                self.diagnostics.error(kind);
+            }
+            return;
+        };
+        let ty = self.table.resolve(ty);
+        if self.table.default_open(ty).holds_infer() {
+            let at = [(0, lhs_span, lhs), (1, rhs_span, rhs)]
+                .into_iter()
+                .find(|&(i, _, t)| none != Some(i) && self.table.default_open(t).holds_infer())
+                .or_else(|| {
+                    [(0, lhs_span, lhs), (1, rhs_span, rhs)]
+                        .into_iter()
+                        .find(|&(_, _, t)| self.table.default_open(t).holds_infer())
+                })
+                .map_or(lhs_span, |(_, span, _)| span);
+            let _ = self.report_open_use(at, ty);
+            return;
+        }
+        if none.is_none() && is_fn_like(ty) {
+            poison_pair(self);
+            let kind = DiagnosticKind::CannotCompare {
+                left: self.open_name(ty),
+                right: self.open_name(ty),
+                at: expr_span,
+                functions: true,
+            };
+            self.diagnostics.error(kind);
+            return;
+        }
+        if none.is_none()
+            && self.operator_dispatch(ty, self.lang.eq, expr_span) == Operation::Missing
+        {
+            let op = if negated { "!=" } else { "==" };
+            let ty_open = self.normalize_concrete(self.table.default_open(ty));
+            poison_pair(self);
+            let d = self.missing_operator(lhs_span, ty_open, op, self.lang.eq);
+            self.error(d);
+        }
+    }
+
+    /// Validates deferred operators after `write_back_with_locals` and lowers deferred string
+    /// `+`, comparisons, equalities, and asserts in one post-order TIR pass.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates each deferred operator kind and builds the rewrite maps in one loop"
+    )]
+    pub(super) fn finish_deferred_ops<R: super::infer::WriteBack>(
         &mut self,
         table: &super::infer::Table,
         ops: Vec<DeferredOp>,
-        rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr), &mut dyn FnMut(&mut tir::Stmt)),
+        result: &mut R,
     ) {
-        let mut need_concat = false;
+        let mut rewrites = DeferredRewrites {
+            need_concat: false,
+            compares: FxHashSet::default(),
+            equals: FxHashMap::default(),
+            assert_compares: FxHashMap::default(),
+            assert_equals: FxHashMap::default(),
+        };
         for op in ops {
             match op {
                 DeferredOp::Binary {
@@ -2581,7 +3457,7 @@ impl Checker<'_> {
                         self.error(DiagnosticKind::ArithmeticOnChar { at: op_span });
                     } else if matches!(operator, Operator::Plus { .. }) && resolved == Type::STRING
                     {
-                        need_concat = true;
+                        rewrites.need_concat = true;
                     } else if !operator.takes().contains(&resolved) {
                         let base = payload(resolved);
                         let d = if resolved != base && operator.takes().contains(&base) {
@@ -2698,13 +3574,355 @@ impl Checker<'_> {
                         });
                     }
                 }
+                DeferredOp::Compare { span } => {
+                    rewrites.compares.insert(span);
+                }
+                DeferredOp::Equal {
+                    span,
+                    negated,
+                    none,
+                    nan_side,
+                } => {
+                    rewrites.equals.insert(
+                        span,
+                        DeferredEqualLower {
+                            negated,
+                            none,
+                            nan_side,
+                        },
+                    );
+                }
+                DeferredOp::AssertCompare {
+                    cond_span,
+                    lhs_span,
+                    rhs_span,
+                    op,
+                } => {
+                    rewrites.assert_compares.insert(
+                        (lhs_span, rhs_span),
+                        DeferredAssertCompareLower { cond_span, op },
+                    );
+                }
+                DeferredOp::AssertEqual {
+                    cond_span,
+                    lhs_span,
+                    rhs_span,
+                    negated,
+                    none,
+                    nan_side,
+                } => {
+                    rewrites.assert_equals.insert(
+                        (lhs_span, rhs_span),
+                        DeferredAssertEqualLower {
+                            cond_span,
+                            negated,
+                            none,
+                            nan_side,
+                        },
+                    );
+                }
             }
         }
-        if need_concat {
+        if !rewrites.is_empty() {
             #[cfg(test)]
-            super::reached("finish_deferred_ops");
-            rewrite(&mut rewrite_string_add, &mut rewrite_string_compound);
+            if rewrites.need_concat {
+                super::reached("finish_deferred_ops");
+            }
+            result.each_root_mut(&mut |expr| self.rewrite_deferred_expr(expr, &rewrites));
+            if rewrites.need_concat {
+                result.each_stmt_mut(&mut rewrite_string_compound);
+            }
         }
+    }
+
+    /// Computes how two settled equality operand types align, or `None` if incompatible or open.
+    fn plan_deferred_equal_align(lt: Type, rt: Type) -> Option<(Type, EqualAlign)> {
+        if lt.holds_infer() || rt.holds_infer() || lt.has_assoc() || rt.has_assoc() {
+            return None;
+        }
+        if lt == rt {
+            Some((lt, EqualAlign::Same))
+        } else if fits(lt, rt) {
+            Some((lt, EqualAlign::LiftRight))
+        } else if fits(rt, lt) {
+            Some((rt, EqualAlign::LiftLeft))
+        } else {
+            None
+        }
+    }
+
+    /// Applies `align` to two settled equality operands.
+    fn apply_deferred_equal_align(
+        &mut self,
+        align: EqualAlign,
+        settled_ty: Type,
+        l: tir::Expr,
+        r: tir::Expr,
+    ) -> Option<(tir::Expr, tir::Expr)> {
+        match align {
+            EqualAlign::Same => Some((l, r)),
+            EqualAlign::LiftLeft => self.lift(l, settled_ty).ok().map(|l| (l, r)),
+            EqualAlign::LiftRight => self.lift(r, settled_ty).ok().map(|r| (l, r)),
+        }
+    }
+
+    /// Emits `W0005` for a deferred equality with `f32.nan` or `f64.nan` when the settled partner
+    /// is a matching float or optional float. Offers no fix because `.is_nan()` on an open local
+    /// associated type does not type-check before the local settles.
+    fn warn_deferred_nan(
+        &mut self,
+        nan_side: Option<DeferredNanSide>,
+        negated: bool,
+        at: Span,
+        lt: Type,
+        rt: Type,
+    ) {
+        let Some(nan) = nan_side else { return };
+        let other_ty = if nan.other_is_left { lt } else { rt };
+        let matches_float = other_ty.float_type() == Some(nan.nan_ty)
+            || matches!(
+                other_ty.kind(),
+                TypeKind::Optional(inner) if inner.float_type() == Some(nan.nan_ty)
+            );
+        if !matches_float {
+            return;
+        }
+        self.diagnostics.warn(DiagnosticKind::NanComparison {
+            ty: nan.nan_ty.name(),
+            at,
+            negated,
+            fix: None,
+        });
+    }
+
+    /// Rewrites deferred string additions, comparisons, equalities, and asserts in one post-order
+    /// pass guarded by `ensure_stack`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles each deferred TIR rewrite kind in one post-order pass"
+    )]
+    fn rewrite_deferred_expr(&mut self, expr: &mut tir::Expr, rewrites: &DeferredRewrites) {
+        crate::conformance::ensure_stack(|| {
+            expr.each_child_mut(&mut |child| self.rewrite_deferred_expr(child, rewrites));
+            if rewrites.need_concat
+                && expr.ty == Type::STRING
+                && matches!(
+                    expr.kind,
+                    tir::ExprKind::Binary {
+                        op: tir::BinaryOp::Add,
+                        ..
+                    }
+                )
+            {
+                let old = std::mem::replace(&mut expr.kind, tir::ExprKind::Unit);
+                if let tir::ExprKind::Binary { lhs, rhs, .. } = old {
+                    expr.kind = tir::ExprKind::Concat { lhs, rhs };
+                }
+                return;
+            }
+            if rewrites.compares.contains(&expr.span)
+                && let tir::ExprKind::Compare { operands, .. } = &expr.kind
+            {
+                let Some(first) = operands.first() else {
+                    return;
+                };
+                let settled_ty = first.ty;
+                if settled_ty.holds_infer()
+                    || settled_ty.has_assoc()
+                    || !operands.iter().all(|op| op.ty == settled_ty)
+                {
+                    return;
+                }
+                if settled_ty != Type::STRING
+                    && !matches!(self.operation(settled_ty, self.lang.ord), Operation::Run(_))
+                {
+                    return;
+                }
+                let span = expr.span;
+                let old = std::mem::replace(&mut expr.kind, tir::ExprKind::Unit);
+                if let tir::ExprKind::Compare {
+                    operands,
+                    ops,
+                    cover,
+                } = old
+                {
+                    if settled_ty == Type::STRING {
+                        *expr = self.string_chain(span, operands, &ops, &cover);
+                    } else if let Ok(lowered) =
+                        self.ordered_chain(span, settled_ty, operands, &ops, &cover)
+                    {
+                        *expr = lowered;
+                    }
+                }
+                return;
+            }
+            if let Some(&info) = rewrites.equals.get(&expr.span)
+                && let tir::ExprKind::Equal { lhs, rhs, .. } = &expr.kind
+            {
+                let (lt, rt) = (lhs.ty, rhs.ty);
+                let Some((settled_ty, align)) = Self::plan_deferred_equal_align(lt, rt) else {
+                    return;
+                };
+                let dispatch = match self.operation(settled_ty, self.lang.eq) {
+                    Operation::Run(dispatch) => dispatch,
+                    Operation::Missing if info.none.is_some() => Dispatch::Generated,
+                    Operation::Missing | Operation::Poison => return,
+                };
+                let nan_at = lhs.span.to(rhs.span);
+                let span = expr.span;
+                if info.none.is_none() {
+                    self.record_shown(lt, self.lang.eq);
+                    self.record_shown(rt, self.lang.eq);
+                }
+                self.warn_deferred_nan(info.nan_side, info.negated, nan_at, lt, rt);
+                if matches!(dispatch, Dispatch::Method { .. }) {
+                    let written =
+                        Lowered::Operator(self.lang.eq, if info.negated { "!=" } else { "==" });
+                    self.spellings.insert(span, written);
+                }
+                let old = std::mem::replace(&mut expr.kind, tir::ExprKind::Unit);
+                if let tir::ExprKind::Equal { lhs, rhs, .. } = old
+                    && let Some((l, r)) =
+                        self.apply_deferred_equal_align(align, settled_ty, *lhs, *rhs)
+                {
+                    *expr = self.spilled(span, Type::BOOL, vec![l, r], |operands| {
+                        let [l, r]: [tir::Expr; 2] = operands
+                            .try_into()
+                            .expect("`spilled` should return two operands for deferred equality");
+                        lang::equal(dispatch, info.negated, Box::new(l), Box::new(r), span)
+                    });
+                }
+                return;
+            }
+            if let tir::ExprKind::Assert { kind, .. } = &mut expr.kind
+                && let tir::AssertKind::Compare { lhs, rhs, .. } = kind
+            {
+                let key = (lhs.span, rhs.span);
+                if let Some(&info) = rewrites.assert_compares.get(&key) {
+                    let (lt, rt) = (lhs.ty, rhs.ty);
+                    if lt.holds_infer() || rt.holds_infer() || lt.has_assoc() || rt.has_assoc() {
+                        return;
+                    }
+                    if lt != rt {
+                        return;
+                    }
+                    let settled_ty = lt;
+                    let dispatch = if settled_ty == Type::STRING {
+                        Dispatch::Generated
+                    } else if let Operation::Run(dispatch) =
+                        self.operation(settled_ty, self.lang.ord)
+                    {
+                        dispatch
+                    } else {
+                        return;
+                    };
+                    if self.is_move_only(settled_ty) {
+                        let placeholder =
+                            tir::AssertKind::Bool(Box::new(unit_value(info.cond_span)));
+                        let old = std::mem::replace(kind, placeholder);
+                        if let tir::AssertKind::Compare { lhs, rhs, .. } = old
+                            && let Ok(lowered) = self.ordered_chain(
+                                info.cond_span,
+                                settled_ty,
+                                vec![*lhs, *rhs],
+                                &[info.op],
+                                &[],
+                            )
+                        {
+                            *kind = tir::AssertKind::Bool(Box::new(lowered));
+                        }
+                        return;
+                    }
+                    if let tir::AssertKind::Compare { dispatch: slot, .. } = kind {
+                        self.dbg_shown.push((
+                            self.body.state.owner,
+                            settled_ty,
+                            info.cond_span,
+                            crate::diagnostic::ShownBy::Assert,
+                        ));
+                        if settled_ty != Type::STRING {
+                            *slot = match dispatch {
+                                Dispatch::Generated => tir::AssertCompareDispatch::Generated,
+                                Dispatch::Method { func, types } => {
+                                    let written = Lowered::Operator(self.lang.ord, info.op.text());
+                                    self.spellings.insert(info.cond_span, written);
+                                    tir::AssertCompareDispatch::Method { func, types }
+                                }
+                            };
+                        }
+                    }
+                } else if let Some(&info) = rewrites.assert_equals.get(&key) {
+                    let (lt, rt) = (lhs.ty, rhs.ty);
+                    let Some((settled_ty, align)) = Self::plan_deferred_equal_align(lt, rt) else {
+                        return;
+                    };
+                    let dispatch = match self.operation(settled_ty, self.lang.eq) {
+                        Operation::Run(dispatch) => dispatch,
+                        Operation::Missing if info.none.is_some() => Dispatch::Generated,
+                        Operation::Missing | Operation::Poison => return,
+                    };
+                    let nan_at = lhs.span.to(rhs.span);
+                    if info.none.is_none() {
+                        self.record_shown(lt, self.lang.eq);
+                        self.record_shown(rt, self.lang.eq);
+                    }
+                    self.warn_deferred_nan(info.nan_side, info.negated, nan_at, lt, rt);
+                    if matches!(dispatch, Dispatch::Method { .. }) {
+                        let written =
+                            Lowered::Operator(self.lang.eq, if info.negated { "!=" } else { "==" });
+                        self.spellings.insert(info.cond_span, written);
+                    }
+                    let placeholder = tir::AssertKind::Bool(Box::new(unit_value(info.cond_span)));
+                    let old = std::mem::replace(kind, placeholder);
+                    if let tir::AssertKind::Compare { op, lhs, rhs, .. } = old
+                        && let Some((l, r)) =
+                            self.apply_deferred_equal_align(align, settled_ty, *lhs, *rhs)
+                    {
+                        if self.is_move_only(settled_ty) {
+                            let lowered =
+                                self.spilled(info.cond_span, Type::BOOL, vec![l, r], |operands| {
+                                    let [l, r]: [tir::Expr; 2] = operands.try_into().expect(
+                                        "`spilled` should return two operands for deferred assert equality",
+                                    );
+                                    lang::equal(
+                                        dispatch,
+                                        info.negated,
+                                        Box::new(l),
+                                        Box::new(r),
+                                        info.cond_span,
+                                    )
+                                });
+                            *kind = tir::AssertKind::Bool(Box::new(lowered));
+                        } else {
+                            self.dbg_shown.push((
+                                self.body.state.owner,
+                                settled_ty,
+                                info.cond_span,
+                                crate::diagnostic::ShownBy::Assert,
+                            ));
+                            let assert_dispatch = match info.none {
+                                Some(i) => tir::AssertCompareDispatch::NonePresence {
+                                    negated: info.negated,
+                                    none_on_left: i == 0,
+                                },
+                                None => match dispatch {
+                                    Dispatch::Generated => tir::AssertCompareDispatch::Generated,
+                                    Dispatch::Method { func, types } => {
+                                        tir::AssertCompareDispatch::Method { func, types }
+                                    }
+                                },
+                            };
+                            *kind = tir::AssertKind::Compare {
+                                op,
+                                dispatch: assert_dispatch,
+                                lhs: Box::new(l),
+                                rhs: Box::new(r),
+                            };
+                        }
+                    }
+                }
+            }
+        });
     }
 
     /// Evaluates `expr` as a compile-time integer constant using settled `IntType`s, memoized per
@@ -2894,7 +4112,7 @@ impl Checker<'_> {
         shifts: Vec<DeferredShift>,
         rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr), &mut dyn FnMut(&mut tir::Stmt)),
     ) {
-        let mut to_unchecked = rustc_hash::FxHashSet::default();
+        let mut to_unchecked = FxHashSet::default();
         for entry in shifts {
             if table.reported_open(entry.lhs_ty) || table.first_conflict_in(entry.lhs_ty).is_some()
             {
@@ -3542,7 +4760,7 @@ fn unchecked_shift(op: tir::BinaryOp) -> tir::BinaryOp {
     }
 }
 
-fn upgrade_shift_expr(expr: &mut tir::Expr, to_unchecked: &rustc_hash::FxHashSet<Span>) {
+fn upgrade_shift_expr(expr: &mut tir::Expr, to_unchecked: &FxHashSet<Span>) {
     expr.each_child_mut(&mut |child| upgrade_shift_expr(child, to_unchecked));
     if to_unchecked.contains(&expr.span)
         && let tir::ExprKind::Binary { op, .. } = &mut expr.kind
@@ -3551,7 +4769,7 @@ fn upgrade_shift_expr(expr: &mut tir::Expr, to_unchecked: &rustc_hash::FxHashSet
     }
 }
 
-fn upgrade_shift_stmt(stmt: &mut tir::Stmt, to_unchecked: &rustc_hash::FxHashSet<Span>) {
+fn upgrade_shift_stmt(stmt: &mut tir::Stmt, to_unchecked: &FxHashSet<Span>) {
     if let tir::Stmt::Compound { op, span, .. } = stmt
         && to_unchecked.contains(span)
     {
@@ -3587,25 +4805,6 @@ fn rewrite_string_compound(stmt: &mut tir::Stmt) {
                 value,
                 cover,
             };
-        }
-    }
-}
-
-/// Rewrites `Binary { op: Add }` nodes whose settled type is `string` into `Concat`.
-fn rewrite_string_add(expr: &mut tir::Expr) {
-    expr.each_child_mut(&mut rewrite_string_add);
-    if expr.ty == Type::STRING
-        && matches!(
-            expr.kind,
-            tir::ExprKind::Binary {
-                op: tir::BinaryOp::Add,
-                ..
-            }
-        )
-    {
-        let old = std::mem::replace(&mut expr.kind, tir::ExprKind::Unit);
-        if let tir::ExprKind::Binary { lhs, rhs, .. } = old {
-            expr.kind = tir::ExprKind::Concat { lhs, rhs };
         }
     }
 }

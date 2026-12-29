@@ -101,6 +101,7 @@ check/infer.rs	<sisuc::check::infer::Table>::open_assoc_walk
 check/infer.rs	<sisuc::check::infer::Table>::open_open_assocs
 check/infer.rs	<sisuc::check::infer::Table>::open_open_assocs_in
 check/infer.rs	<sisuc::check::infer::Table>::pair_reported_open
+check/infer.rs	<sisuc::check::infer::Table>::slice_reported_open
 check/infer.rs	<sisuc::check::infer::Table>::take_final_added
 check/infer.rs	<sisuc::check::infer::Table>::take_final_bound
 check/infer.rs	<sisuc::check::infer::Table>::take_final_done
@@ -139,8 +140,17 @@ check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
 check/mut_args.rs	<sisuc::check::mut_args::DeferredMutArg>::from_site
+check/operator.rs	<sisuc::check::Checker>::apply_deferred_equal_align
+check/operator.rs	<sisuc::check::Checker>::can_eager_unify_deferred_pair
 check/operator.rs	<sisuc::check::Checker>::defer_binary_op
+check/operator.rs	<sisuc::check::Checker>::defer_compare
+check/operator.rs	<sisuc::check::Checker>::defer_equal
+check/operator.rs	<sisuc::check::Checker>::plan_deferred_equal_align
 check/operator.rs	<sisuc::check::Checker>::report_binary_op
+check/operator.rs	<sisuc::check::Checker>::report_compare
+check/operator.rs	<sisuc::check::Checker>::report_equal
+check/operator.rs	<sisuc::check::Checker>::settle_deferred_own_joins
+check/operator.rs	<sisuc::check::Checker>::warn_deferred_nan
 conformance.rs	sisuc::conformance::normalize_with
 types.rs	<sisuc::types::Type>::assoc_wild
 ## Only an openable call with a dependent late argument (such as an associated-type or context-picked method parameter) reaches these helpers. The generator does not emit that shape. `deferred_tied_assoc.sisu` reaches them.

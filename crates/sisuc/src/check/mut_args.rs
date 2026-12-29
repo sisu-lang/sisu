@@ -110,9 +110,9 @@ pub(super) struct DeferredMutArg {
     pub(super) param_declared: Option<Span>,
     pub(super) position: usize,
     pub(super) callee: Box<str>,
-    pub(super) write: Type,
+    /// `[want, write]`.
+    pub(super) tys: [Type; 2],
     pub(super) read: Type,
-    pub(super) want: Type,
     pub(super) declared_as: Type,
     pub(super) raw_ty: Option<Type>,
     pub(super) pending: super::infer::PendingWatches,
@@ -138,9 +138,8 @@ impl DeferredMutArg {
             param_declared,
             position: at + 1,
             callee: Box::from(site.callee),
-            write,
+            tys: [want, write],
             read,
-            want,
             declared_as,
             raw_ty,
             pending,
@@ -771,8 +770,8 @@ impl Checker<'_> {
             match self.table_state.obligations.get(id.0) {
                 Some(super::generic::DeferredCheck::MutArg(entry)) => (
                     entry.arg_span,
-                    entry.want,
-                    entry.write,
+                    entry.tys[0],
+                    entry.tys[1],
                     entry.read,
                     entry.declared_as,
                     entry.raw_ty,
@@ -782,7 +781,9 @@ impl Checker<'_> {
                     | super::generic::DeferredCheck::Copy(_)
                     | super::generic::DeferredCheck::Display(_)
                     | super::generic::DeferredCheck::TiedArg(_)
-                    | super::generic::DeferredCheck::BinaryOp(_),
+                    | super::generic::DeferredCheck::BinaryOp(_)
+                    | super::generic::DeferredCheck::Compare(_)
+                    | super::generic::DeferredCheck::Equal(_),
                 )
                 | None => return,
             };
@@ -800,8 +801,7 @@ impl Checker<'_> {
             if let Some(super::generic::DeferredCheck::MutArg(stored)) =
                 self.table_state.obligations.get_mut(id.0)
             {
-                stored.want = want;
-                stored.write = write;
+                stored.tys = [want, write];
                 stored.read = write;
                 stored.pending = pending;
             }
@@ -845,7 +845,9 @@ impl Checker<'_> {
                     | super::generic::DeferredCheck::Copy(_)
                     | super::generic::DeferredCheck::Display(_)
                     | super::generic::DeferredCheck::TiedArg(_)
-                    | super::generic::DeferredCheck::BinaryOp(_),
+                    | super::generic::DeferredCheck::BinaryOp(_)
+                    | super::generic::DeferredCheck::Compare(_)
+                    | super::generic::DeferredCheck::Equal(_),
                 )
                 | None => return,
             };
