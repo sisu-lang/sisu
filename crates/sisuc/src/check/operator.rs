@@ -64,6 +64,13 @@ impl Checker<'_> {
         matches!(ty.kind(), TypeKind::Assoc(..)) && self.table.holds_local(ty)
     }
 
+    /// Whether eager pre-deferral sibling unification may run on `(a, b)`. Skips an open variable
+    /// beside another open variable or a bare open local associated type.
+    fn can_eager_unify_deferred_pair(&self, a: Type, b: Type) -> bool {
+        !((self.table.is_open_var(a) && (self.table.is_open_var(b) || self.is_open_local_assoc(b)))
+            || (self.table.is_open_var(b) && self.is_open_local_assoc(a)))
+    }
+
     /// Returns the partitioned open-associated-type watch queue for `tys` when at least one watch
     /// holds a local inference variable.
     fn open_local_assoc_watches(&self, tys: &[Type]) -> Option<super::infer::PendingWatches> {
@@ -1040,12 +1047,15 @@ impl Checker<'_> {
                     for i in 0..tys.len().saturating_sub(1) {
                         let a = self.resolved(tys[i]);
                         let b = self.resolved(tys[i + 1]);
-                        if !self.table.is_open_var(a) && !self.table.is_open_var(b) {
+                        if self.can_eager_unify_deferred_pair(a, b) {
                             let _ = self.unify_use(a, b, head);
                         }
                     }
-                    for slot in &mut tys {
-                        *slot = self.resolved(*slot);
+                    for (slot, ty) in checked.iter_mut().zip(&mut tys) {
+                        *ty = self.resolved(*ty);
+                        if let Ok(expr) = slot {
+                            expr.ty = *ty;
+                        }
                     }
                 }
                 if !has_conflict
@@ -2031,20 +2041,32 @@ impl Checker<'_> {
                         .is_some_and(|call| self.table.open_entry(call).conflicts())
                 });
                 let none = (0..2).find(|&i| self.none_written(sides[i]));
-                if !has_conflict && !self.table.is_open_var(lt) && !self.table.is_open_var(rt) {
-                    if self.unify_use(lt, rt, head).is_err() && none.is_none() {
-                        if let TypeKind::Optional(inner) = lt.kind()
-                            && !self.table.is_open_var(inner)
+                if !has_conflict {
+                    let unified = self.can_eager_unify_deferred_pair(lt, rt)
+                        && self.unify_use(lt, rt, head).is_ok();
+                    if !unified && none.is_none() {
+                        let left_unwrapped = if let TypeKind::Optional(inner) = lt.kind()
+                            && self.can_eager_unify_deferred_pair(inner, rt)
                         {
-                            let _ = self.unify_use(inner, rt, head);
-                        } else if let TypeKind::Optional(inner) = rt.kind()
-                            && !self.table.is_open_var(inner)
+                            self.unify_use(inner, rt, head).is_ok()
+                        } else {
+                            false
+                        };
+                        if !left_unwrapped
+                            && let TypeKind::Optional(inner) = rt.kind()
+                            && self.can_eager_unify_deferred_pair(lt, inner)
                         {
                             let _ = self.unify_use(lt, inner, head);
                         }
                     }
                     lt = self.resolved(lt);
                     rt = self.resolved(rt);
+                    if let Ok(expr) = &mut values[0] {
+                        expr.ty = lt;
+                    }
+                    if let Ok(expr) = &mut values[1] {
+                        expr.ty = rt;
+                    }
                 }
                 if !has_conflict
                     && let Some(mut pending) = self.open_local_assoc_watches(&[lt, rt])
