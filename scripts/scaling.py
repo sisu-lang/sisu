@@ -254,7 +254,8 @@ def int_fills(k: int) -> str:
     """Return a program whose `main` builds `k` integer array fills side by side."""
     # Exercises `@sisu_rc.fill.[i64]` and `@sisu_rc.drop.[i64]` at -O0 and -O2.
     # A runtime count keeps LLVM from folding each fill into a constant.
-    lines = "".join(f"    let a{tag(i)} = [1; n]\n    total += a{tag(i)}.len()\n" for i in range(k))
+    # Reading element 0 avoids chaining `k` copies of `total += n` in `IPSCCP`.
+    lines = "".join(f"    let a{tag(i)} = [1; n]\n    total += a{tag(i)}[0]\n" for i in range(k))
     return (
         "fn main(args: [string]) {\n"
         "    let n = args.len() + 2\n"

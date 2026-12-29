@@ -635,8 +635,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             .builder
             .build_int_nuw_mul(cap, i64_type.const_int(2, false), "double")
             .expect(POSITIONED);
-        let doubled = self.unsigned_extreme("llvm.umin", double, largest);
-        let new_cap = self.unsigned_extreme("llvm.umax", doubled, needed);
+        let doubled = self.int_extreme("llvm.umin", double, largest);
+        let new_cap = self.int_extreme("llvm.umax", doubled, needed);
         let (old_size, align) = self.heap_size(&HeapBlock::Array {
             layout: &layout,
             cap,
@@ -687,8 +687,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             .builder
             .build_int_nuw_mul(needed, i64_type.const_int(2, false), "double")
             .expect(POSITIONED);
-        let doubled = self.unsigned_extreme("llvm.umin", double, largest);
-        let roomy = self.unsigned_extreme("llvm.umax", doubled, needed);
+        let doubled = self.int_extreme("llvm.umin", double, largest);
+        let roomy = self.int_extreme("llvm.umax", doubled, needed);
         let room = self
             .builder
             .build_select(covers, needed, roomy, "room")
@@ -858,23 +858,18 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
     }
 
-    /// `intrinsic` (`llvm.umin` or `llvm.umax`) of the `i64`s `a` and `b`.
-    fn unsigned_extreme(
-        &self,
-        intrinsic: &str,
-        a: IntValue<'ctx>,
-        b: IntValue<'ctx>,
-    ) -> IntValue<'ctx> {
+    /// `intrinsic` (`llvm.umin`, `llvm.umax`, or `llvm.smax`) of the `i64`s `a` and `b`.
+    fn int_extreme(&self, intrinsic: &str, a: IntValue<'ctx>, b: IntValue<'ctx>) -> IntValue<'ctx> {
         let function = Intrinsic::find(intrinsic)
-            .expect("LLVM should provide the `llvm.umin` and `llvm.umax` intrinsics by name")
+            .expect("LLVM should provide `llvm.umin`, `llvm.umax`, and `llvm.smax` by name")
             .get_declaration(&self.module, &[a.get_type().into()])
-            .expect("the `umin` and `umax` intrinsics should be overloaded on any integer width");
+            .expect("the integer extreme intrinsics should be overloaded on any integer width");
         self.builder
             .build_call(function, &[a.into(), b.into()], "extreme")
             .expect(POSITIONED)
             .try_as_basic_value()
             .basic()
-            .expect("`umin` and `umax` should return an integer")
+            .expect("the integer extreme intrinsics should return an integer")
             .into_int_value()
     }
 
@@ -922,16 +917,10 @@ impl<'ctx> Codegen<'ctx, '_> {
             .try_as_basic_value()
             .basic()
             .expect("`@sisu_rc.fill.[T]` should return the value, as `helper` declares it");
-        // Keep a non-negative constant `count` so `-O2` sees fixed lengths in loops. For a
-        // dynamic count, `header_len` carries `!range [0, 2^63)` without `assume_len` (which
-        // `IPSCCP` folds) or `SCCP` range chaining across fills.
-        let block = self.value_block(result);
-        let len = if count.get_sign_extended_constant().is_some_and(|n| n >= 0) {
-            count
-        } else {
-            self.header_len(block)
-        };
-        self.make_value(block, self.value_data(result), len)
+        // Clamp `count` at zero so the returned length stays linked to `count` and non-negative
+        // without `llvm.assume`. `@sisu_rc.fill.[T]` panics on a negative count.
+        let len = self.int_extreme("llvm.smax", count, self.context.i64_type().const_zero());
+        self.make_value(self.value_block(result), self.value_data(result), len)
     }
 
     /// `@sisu_rc.fill.[T](filler, count, at, at_len)`: allocates and fills an array of `count`

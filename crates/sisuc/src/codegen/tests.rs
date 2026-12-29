@@ -8064,20 +8064,50 @@ fn main() { print(pick((read_line() ?? \"\").len())) }
     );
 }
 
-/// The fill helper of every array carries `noinline`, so `-O2` keeps its loop out of functions
+fn assert_noinline_fill_calls(ir: &str, caller: &str, symbol: &str, expected_calls: usize) {
+    let helper_ref = format!("@\"{symbol}\"");
+    let calls = caller
+        .lines()
+        .filter(|line| line.contains("call ") && line.contains(&format!("{helper_ref}(")))
+        .count();
+    assert_eq!(calls, expected_calls, "calls of {helper_ref} in\n{caller}");
+    let mut headers = ir
+        .lines()
+        .filter(|line| line.starts_with("define ") && line.contains(&format!("{helper_ref}(")));
+    let header = headers
+        .next()
+        .unwrap_or_else(|| panic!("{helper_ref} is not defined in\n{ir}"));
+    assert!(
+        headers.next().is_none(),
+        "{helper_ref} is defined twice in\n{ir}"
+    );
+    let (_, group) = header
+        .trim_end_matches(" {")
+        .rsplit_once(" #")
+        .unwrap_or_else(|| panic!("{helper_ref} has no attribute group in\n{ir}"));
+    let attributes = ir
+        .lines()
+        .find(|line| line.starts_with(&format!("attributes #{group} =")))
+        .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
+    assert!(
+        attributes.contains("noinline"),
+        "{helper_ref}: {attributes}"
+    );
+}
+
+/// The fill helper of a counted array carries `noinline`, so `-O2` keeps its loop out of functions
 /// with several fills. Array drops omit `noinline`.
 #[test]
 fn counted_array_fill_should_stay_noinline_at_o2() {
     let context = Context::create();
     // Runtime `n` keeps each fill live while literals skip `trim` so jump threading keeps exact
-    // call counts; `nums` exercises an uncounted array fill.
+    // call counts.
     let src = "\
 fn fills(n: i64) -> i64 {
     let a = [\"a\"; n]
     let b = [\"b\"; n]
     let c = [\"c\"; n]
-    let nums = [1; n]
-    a.len() + b.len() + c.len() + nums.len()
+    a.len() + b.len() + c.len()
 }
 fn main(args: [string]) {
     print(fills(args.len() + 2))
@@ -8088,9 +8118,7 @@ fn main(args: [string]) {
         keep_functions(module, "fills");
         for (symbol, expected) in [
             ("sisu_rc.fill.[string]", true),
-            ("sisu_rc.fill.[i64]", true),
             ("sisu_rc.drop.[string]", false),
-            ("sisu_rc.drop.[i64]", false),
         ] {
             let function = module
                 .get_function(symbol)
@@ -8106,35 +8134,7 @@ fn main(args: [string]) {
     });
     let ir = module.print_to_string().to_string();
     let fills = function_body(&ir, "@sisu.fills(");
-    for (helper, expected_calls) in [
-        ("@\"sisu_rc.fill.[string]\"", 3),
-        ("@\"sisu_rc.fill.[i64]\"", 1),
-    ] {
-        let calls = fills
-            .lines()
-            .filter(|line| line.contains("call ") && line.contains(&format!("{helper}(")))
-            .count();
-        assert_eq!(calls, expected_calls, "calls of {helper} in\n{fills}");
-        let mut headers = ir
-            .lines()
-            .filter(|line| line.starts_with("define ") && line.contains(&format!("{helper}(")));
-        let header = headers
-            .next()
-            .unwrap_or_else(|| panic!("{helper} is not defined in\n{ir}"));
-        assert!(
-            headers.next().is_none(),
-            "{helper} is defined twice in\n{ir}"
-        );
-        let (_, group) = header
-            .trim_end_matches(" {")
-            .rsplit_once(" #")
-            .unwrap_or_else(|| panic!("{helper} has no attribute group in\n{ir}"));
-        let attributes = ir
-            .lines()
-            .find(|line| line.starts_with(&format!("attributes #{group} =")))
-            .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
-        assert!(attributes.contains("noinline"), "{helper}: {attributes}");
-    }
+    assert_noinline_fill_calls(&ir, fills, "sisu_rc.fill.[string]", 3);
 }
 
 /// Uncounted array fills call `noinline` `@sisu_rc.fill.[T]` helpers at `-O2`, so repeated fills
@@ -8183,36 +8183,21 @@ fn uncounted_array_fill_should_stay_noinline_at_o2() {
                 "{symbol} should carry `noinline`"
             );
         }
+        let drop_i64 = module
+            .get_function("sisu_rc.drop.[i64]")
+            .expect("sisu_rc.drop.[i64] should be in the module");
+        assert!(
+            drop_i64
+                .get_enum_attribute(AttributeLoc::Function, noinline)
+                .is_none(),
+            "noinline on sisu_rc.drop.[i64]"
+        );
     });
     let ir = module.print_to_string().to_string();
     let fills = function_body(&ir, "@sisu.fills(");
     assert!(!fills.contains("array.head:"), "inline fill loop:\n{fills}");
     for (symbol, expected_calls) in helpers {
-        let helper_ref = format!("@\"{symbol}\"");
-        let calls = fills
-            .lines()
-            .filter(|line| line.contains("call ") && line.contains(&format!("{helper_ref}(")))
-            .count();
-        assert_eq!(calls, expected_calls, "calls of {helper_ref} in\n{fills}");
-        let mut headers = ir
-            .lines()
-            .filter(|line| line.starts_with("define ") && line.contains(&format!("{helper_ref}(")));
-        let header = headers
-            .next()
-            .unwrap_or_else(|| panic!("{helper_ref} is not defined in\n{ir}"));
-        assert!(
-            headers.next().is_none(),
-            "{helper_ref} defined twice:\n{ir}"
-        );
-        let (_, group) = header
-            .trim_end_matches(" {")
-            .rsplit_once(" #")
-            .unwrap_or_else(|| panic!("{helper_ref} has no attribute group in\n{ir}"));
-        let attrs = ir
-            .lines()
-            .find(|line| line.starts_with(&format!("attributes #{group} =")))
-            .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
-        assert!(attrs.contains("noinline"), "{helper_ref}: {attrs}");
+        assert_noinline_fill_calls(&ir, fills, symbol, expected_calls);
     }
     let def_body = |symbol: &str| {
         let header = ir
