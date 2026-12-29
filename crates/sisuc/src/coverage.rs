@@ -467,12 +467,12 @@ fn walk_block(map: &mut CoverageMap, block: &mut tir::Block) {
 
 fn walk_stmt(map: &mut CoverageMap, stmt: &mut tir::Stmt) {
     match stmt {
-        tir::Stmt::Let { init, .. } | tir::Stmt::Expr(init) => walk_expr(map, init),
+        tir::Stmt::Let { local: _, init } | tir::Stmt::Expr(init) => walk_expr(map, init),
         tir::Stmt::Assign {
             place,
             value,
+            span: _,
             cover,
-            ..
         }
         | tir::Stmt::Append {
             place,
@@ -481,15 +481,16 @@ fn walk_stmt(map: &mut CoverageMap, stmt: &mut tir::Stmt) {
         }
         | tir::Stmt::Compound {
             place,
+            op: _,
             value,
+            span: _,
             cover,
-            ..
         }
         | tir::Stmt::Push {
             place,
             value,
+            span: _,
             cover,
-            ..
         } => {
             walk_place(map, place);
             if let Some(cover) = cover {
@@ -498,10 +499,11 @@ fn walk_stmt(map: &mut CoverageMap, stmt: &mut tir::Stmt) {
             walk_expr(map, value);
         }
         tir::Stmt::ForArray {
+            item: _,
             iterable,
             body,
+            span: _,
             cover,
-            ..
         } => {
             walk_expr(map, iterable);
             if let Some(cover) = cover {
@@ -524,9 +526,9 @@ fn walk_stmt(map: &mut CoverageMap, stmt: &mut tir::Stmt) {
         }
         tir::Stmt::LetElse {
             scrutinee,
+            test: _,
             else_block,
             cover,
-            ..
         } => {
             walk_expr(map, scrutinee);
             if let Some(cover) = cover {
@@ -544,7 +546,9 @@ fn walk_place(map: &mut CoverageMap, place: &mut tir::Place) {
             walk_place(map, base);
             walk_expr(map, index);
         }
-        tir::Place::Some(base) | tir::Place::StructField { base, .. } => walk_place(map, base),
+        tir::Place::Some(base) | tir::Place::StructField { base, index: _ } => {
+            walk_place(map, base);
+        }
     }
 }
 
@@ -682,7 +686,12 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
 fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
     match &mut expr.kind {
         // Assert conditions and messages never emit coverage points.
-        tir::ExprKind::Assert { .. }
+        tir::ExprKind::Assert {
+            at: _,
+            text: _,
+            kind: _,
+            message: _,
+        }
         | tir::ExprKind::Int(_)
         | tir::ExprKind::Float(_)
         | tir::ExprKind::Bool(_)
@@ -692,23 +701,54 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
         | tir::ExprKind::Unit
         | tir::ExprKind::ReadLine
         | tir::ExprKind::Local(_)
-        | tir::ExprKind::Continue { .. }
-        | tir::ExprKind::Break { value: None, .. }
+        | tir::ExprKind::Continue { depth: _ }
+        | tir::ExprKind::Break {
+            depth: _,
+            value: None,
+        }
         | tir::ExprKind::Return(None) => {}
-        tir::ExprKind::Call { args, .. }
-        | tir::ExprKind::InterfaceCall { args, .. }
-        | tir::ExprKind::DynCall { args, .. }
-        | tir::ExprKind::Struct { args, .. }
-        | tir::ExprKind::Variant { args, .. }
-        | tir::ExprKind::Math { operands: args, .. }
+        tir::ExprKind::Call {
+            func: _,
+            types: _,
+            args,
+        }
+        | tir::ExprKind::InterfaceCall {
+            interface: _,
+            iargs: _,
+            method: _,
+            types: _,
+            args,
+        }
+        | tir::ExprKind::DynCall {
+            interface: _,
+            iargs: _,
+            method: _,
+            args,
+            modes: _,
+        }
+        | tir::ExprKind::Struct { id: _, args }
+        | tir::ExprKind::Variant {
+            id: _,
+            variant: _,
+            args,
+        }
+        | tir::ExprKind::Math {
+            op: _,
+            operands: args,
+        }
         | tir::ExprKind::ArrayLit(args)
-        | tir::ExprKind::Interpolate { parts: args, .. } => {
+        | tir::ExprKind::Interpolate {
+            parts: args,
+            formats: _,
+        } => {
             for arg in args {
                 walk_expr(map, arg);
             }
         }
         tir::ExprKind::Compare {
-            operands, cover, ..
+            operands,
+            ops: _,
+            cover,
         } => {
             for operand in operands {
                 walk_expr(map, operand);
@@ -717,7 +757,10 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
                 number_branch(map, entry);
             }
         }
-        tir::ExprKind::StructField { base: operand, .. }
+        tir::ExprKind::StructField {
+            base: operand,
+            index: _,
+        }
         | tir::ExprKind::Len(operand)
         | tir::ExprKind::Chars(operand)
         | tir::ExprKind::Bytes(operand)
@@ -725,20 +768,30 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
         | tir::ExprKind::FromChars(operand)
         | tir::ExprKind::Wrap(operand)
         | tir::ExprKind::ToAny(operand)
-        | tir::ExprKind::Convert { operand, .. }
-        | tir::ExprKind::Print { operand, .. }
-        | tir::ExprKind::Dbg { operand, .. }
+        | tir::ExprKind::Convert {
+            operand,
+            wrapping: _,
+        }
+        | tir::ExprKind::Print { stream: _, operand }
+        | tir::ExprKind::Dbg {
+            at: _,
+            text: _,
+            operand,
+        }
         | tir::ExprKind::Panic(operand)
-        | tir::ExprKind::Unary { operand, .. }
+        | tir::ExprKind::Unary { op: _, operand }
         | tir::ExprKind::Move { operand }
         | tir::ExprKind::Break {
+            depth: _,
             value: Some(operand),
-            ..
         }
         | tir::ExprKind::Return(Some(operand)) => walk_expr(map, operand),
-        tir::ExprKind::Pop { place, .. } => walk_place(map, place),
+        tir::ExprKind::Pop { place, span: _ } => walk_place(map, place),
         tir::ExprKind::Binary {
-            lhs, rhs, cover, ..
+            op: _,
+            lhs,
+            rhs,
+            cover,
         } => {
             walk_expr(map, lhs);
             if let Some(cover) = cover {
@@ -747,7 +800,11 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             walk_expr(map, rhs);
         }
         tir::ExprKind::Concat { lhs, rhs }
-        | tir::ExprKind::Equal { lhs, rhs, .. }
+        | tir::ExprKind::Equal {
+            negated: _,
+            lhs,
+            rhs,
+        }
         | tir::ExprKind::ArrayFill {
             value: lhs,
             len: rhs,
@@ -775,11 +832,12 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             }
         }
         tir::ExprKind::IfSome {
+            origin: _,
+            bind: _,
             scrutinee,
             then_block,
             else_block,
             cover,
-            ..
         } => {
             walk_expr(map, scrutinee);
             if let Some(cover) = cover {
@@ -792,10 +850,10 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
         }
         tir::ExprKind::Match {
             scrutinee,
+            temp: _,
             arms,
             cover,
             cover_header,
-            ..
         } => {
             walk_expr(map, scrutinee);
             if let Some(cover) = cover {
@@ -830,14 +888,23 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             }
         }
         tir::ExprKind::Slice {
-            base, start, end, ..
+            base,
+            start,
+            end,
+            inclusive: _,
+            safe: _,
+            span: _,
         } => {
             walk_expr(map, base);
             for bound in start.iter_mut().chain(end) {
                 walk_expr(map, bound);
             }
         }
-        tir::ExprKind::Loop { body, cover, .. } => {
+        tir::ExprKind::Loop {
+            body,
+            crossed: _,
+            cover,
+        } => {
             if let Some(cover) = cover {
                 walk_loop_header(map, cover, body);
             } else {

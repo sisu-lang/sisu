@@ -5,7 +5,8 @@
 //! turns on no feature in a package that the runtime archives link. It also checks that the codegen
 //! tests optimize a module only at the level that built it. It also caps `TypeKind::Infer`
 //! matches outside `check/infer`. Wildcard ratchets also cap `match` wildcard arms over
-//! `TypeKind`, `tir::ExprKind`, `mir::Projection`, and `mir::Terminator`.
+//! `TypeKind`, `tir::ExprKind`, `mir::Projection`, and `mir::Terminator`. It also forbids rest
+//! patterns in `coverage.rs` walkers and raw optional-chain or comment `find` calls in `check/`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -3718,4 +3719,248 @@ fn uses_should_resolve_out_of_line_modules_inside_inline_modules() {
     assert_eq!(edges.get(&("a".to_owned(), "b".to_owned())), Some(&leaf));
     assert_eq!(edges.get(&("a".to_owned(), "c".to_owned())), Some(&leaf));
     assert_eq!(edges.len(), 2, "unexpected edges: {edges:?}");
+}
+
+const COVERAGE_WALKERS: &[&str] = &["walk_stmt", "walk_place", "walk_expr"];
+
+fn is_tir_walker_pattern(path: &syn::Path) -> bool {
+    let mut iter = path.segments.iter();
+    if iter.next().is_some_and(|seg| seg.ident == "tir") {
+        return true;
+    }
+    path.segments.iter().any(|seg| {
+        matches!(
+            seg.ident.to_string().as_str(),
+            "Stmt" | "Place" | "ExprKind"
+        )
+    })
+}
+
+fn path_text(path: &syn::Path) -> String {
+    path.segments
+        .iter()
+        .map(|seg| seg.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+struct RestPatternGuard {
+    walker: String,
+    violations: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for RestPatternGuard {
+    fn visit_pat_struct(&mut self, pat: &'ast syn::PatStruct) {
+        if pat.rest.is_some() && is_tir_walker_pattern(&pat.path) {
+            self.violations.push(format!(
+                "`{}` uses `..` in `{}`",
+                self.walker,
+                path_text(&pat.path)
+            ));
+        }
+        visit::visit_pat_struct(self, pat);
+    }
+}
+
+/// Reports every `..` rest pattern over `tir::` struct or variant patterns in the coverage
+/// walkers, and asserts that all three walker functions exist.
+fn coverage_walker_rest_patterns(file: &syn::File) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    let mut violations = Vec::new();
+    for item in &file.items {
+        let syn::Item::Fn(func) = item else {
+            continue;
+        };
+        let name = func.sig.ident.to_string();
+        if !COVERAGE_WALKERS.contains(&name.as_str()) {
+            continue;
+        }
+        found.insert(name.clone());
+        let mut visitor = RestPatternGuard {
+            walker: name,
+            violations: Vec::new(),
+        };
+        visitor.visit_block(&func.block);
+        violations.extend(visitor.violations);
+    }
+    for &expected in COVERAGE_WALKERS {
+        assert!(
+            found.contains(expected),
+            "coverage.rs should define `{expected}`"
+        );
+    }
+    violations
+}
+
+/// GIVEN `crates/sisuc/src/coverage.rs` parsed with `syn`
+/// WHEN `walk_stmt`, `walk_place`, and `walk_expr` are checked for `..` rest patterns
+/// THEN all three walkers exist and destructure every `tir::` field explicitly
+#[test]
+fn coverage_walkers_should_not_use_rest_patterns() {
+    let file = source(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/coverage.rs"));
+    let violations = coverage_walker_rest_patterns(&file);
+    assert!(
+        violations.is_empty(),
+        "list every field explicitly with `field: _` in coverage.rs walkers:\n{}",
+        violations.join("\n")
+    );
+}
+
+struct RawFindGuard<'a> {
+    file: &'a str,
+    violations: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for RawFindGuard<'_> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if !item_attrs(item).is_some_and(is_test) {
+            visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        if !impl_item_attrs(item).is_some_and(is_test) {
+            visit::visit_impl_item(self, item);
+        }
+    }
+
+    fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
+        if !trait_item_attrs(item).is_some_and(is_test) {
+            visit::visit_trait_item(self, item);
+        }
+    }
+
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        if !stmt_attrs(stmt).is_some_and(is_test) {
+            visit::visit_stmt(self, stmt);
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'ast syn::Expr) {
+        if !expr_attrs(expr).is_some_and(is_test) {
+            visit::visit_expr(self, expr);
+        }
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if call.method == "find"
+            && call.args.len() == 1
+            && let Some(syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(text),
+                ..
+            })) = call.args.first()
+        {
+            let value = text.value();
+            if value == "?." || value == "//" {
+                let advice = if value == "?." {
+                    "Source::token_in_gap"
+                } else {
+                    "Source.comments"
+                };
+                self.violations.push(format!(
+                    "`{}` calls `.find(\"{value}\")`; use `{advice}` instead",
+                    self.file
+                ));
+            }
+        }
+        visit::visit_expr_method_call(self, call);
+    }
+}
+
+/// Reports every non-test `.find("?.")` or `.find("//")` call in `file`.
+fn raw_check_find_calls(file_name: &str, file: &syn::File) -> Vec<String> {
+    let mut visitor = RawFindGuard {
+        file: file_name,
+        violations: Vec::new(),
+    };
+    visitor.visit_file(file);
+    visitor.violations
+}
+
+/// GIVEN every non-test module under `crates/sisuc/src/check/`
+/// WHEN each syntax tree is checked for `.find("?.")` and `.find("//")` calls
+/// THEN none exist, so callers use `Source::token_in_gap` or `Source.comments`
+#[test]
+fn check_module_should_not_use_raw_find_for_optional_chain_or_comments() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut violations = Vec::new();
+    for (file, parsed) in non_test_files(&src, &[src.join("check/mod.rs")]) {
+        violations.extend(raw_check_find_calls(&file, &parsed));
+    }
+    assert!(
+        violations.is_empty(),
+        "use `Source::token_in_gap` or `Source.comments` instead of raw `find`:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// GIVEN synthetic coverage walkers and `check/` snippets with violations and test code
+/// WHEN `coverage_walker_rest_patterns` and `raw_check_find_calls` inspect them
+/// THEN both helpers report every real violation and ignore clean and `#[cfg(test)]` code
+#[test]
+fn coverage_rest_pattern_and_check_raw_find_guards_should_reject_violations() {
+    let dirty_walkers = syn::parse_file(
+        "fn walk_stmt(s: tir::Stmt) { match s { tir::Stmt::Let { init, .. } => {} _ => {} } }
+         fn walk_place(p: tir::Place) { match p { tir::Place::Local(_) => {} _ => {} } }
+         fn walk_expr(e: tir::ExprKind) { match e { tir::ExprKind::MutCall { call, .. } => {} _ => {} } }",
+    )
+    .expect("dirty walker snippet should parse");
+    let walker_violations = coverage_walker_rest_patterns(&dirty_walkers);
+    assert_eq!(
+        walker_violations.len(),
+        2,
+        "unexpected walker violations: {walker_violations:?}"
+    );
+    assert!(
+        walker_violations
+            .iter()
+            .any(|v| v.contains("walk_stmt") && v.contains("tir::Stmt::Let"))
+    );
+    assert!(
+        walker_violations
+            .iter()
+            .any(|v| v.contains("walk_expr") && v.contains("tir::ExprKind::MutCall"))
+    );
+
+    let clean_walkers = syn::parse_file(
+        "fn walk_stmt(s: tir::Stmt) { match s { tir::Stmt::Let { local: _, init } => {} _ => {} } }
+         fn walk_place(p: tir::Place) { match p { tir::Place::Local(_) => {} _ => {} } }
+         fn walk_expr(e: tir::ExprKind) { match e { tir::ExprKind::MutCall { call, back: _ } => {} _ => {} } }",
+    )
+    .expect("clean walker snippet should parse");
+    assert_eq!(
+        coverage_walker_rest_patterns(&clean_walkers),
+        Vec::<String>::new()
+    );
+
+    let find_probe = syn::parse_file(
+        "fn bad(src: &str) {
+             let _ = src.find(\"?.\");
+             let _ = src.find(\"//\");
+         }
+         #[cfg(test)]
+         mod tests {
+             fn ok(src: &str) {
+                 let _ = src.find(\"?.\");
+                 let _ = src.find(\"//\");
+             }
+         }",
+    )
+    .expect("raw find snippet should parse");
+    let find_violations = raw_check_find_calls("check/probe.rs", &find_probe);
+    assert_eq!(
+        find_violations.len(),
+        2,
+        "unexpected raw find violations: {find_violations:?}"
+    );
+    assert!(
+        find_violations
+            .iter()
+            .any(|v| v.contains("check/probe.rs") && v.contains(".find(\"?.\")"))
+    );
+    assert!(
+        find_violations
+            .iter()
+            .any(|v| v.contains("check/probe.rs") && v.contains(".find(\"//\")"))
+    );
 }
