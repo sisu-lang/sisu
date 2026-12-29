@@ -36,7 +36,6 @@ are GitHub issues.
 
 | Ruling | Decided | Committed text that says otherwise | Built by |
 | --- | --- | --- | --- |
-| The fixed-size inline array is `FixedArray<T, N>`. | 2026-10-17 | none; the roadmap's Horizon 2 section points here | Horizon 2 (Systems data and performance) |
 | A bare variant `V` means `E.V` when the expected type is the enum `E`. A name that is also a local is an error. | 2026-10-31 | ADR 0019 (bare `Num(2)`, the reserved `.Variant` form); `docs/roadmap.md` ("Names and namespaces" keeps Swift's `.circle` open, with a note) | After slices: a new ADR |
 | `sisu check` builds the mir. Copies show as the loop-copy warning by default. `--report-copies` lists them on request (Horizon 3). There is no run-time copy report. | 2026-10-26 | `docs/architecture.md` (check stops after the checker; the mir is built on the build path only); `GLOSSARY.md` (Front end); ADR 0023 and E0030 (a chain that mono stops passes `sisu check`) | The loop-copy warning; Horizon 3 (`--report-copies`) |
 | When projects arrive, `sisu.toml` gets a setting for the codegen unit count, and a setting for LTO once LTO exists. No environment variable sets the count. | 2026-11-02 | none | The `sisu.toml` work |
@@ -52,7 +51,6 @@ are GitHub issues.
 
 | Problem | Where | Pay before |
 | --- | --- | --- |
-| The five milestone 9 plans were written before the mir. They put closure and weak-field counts in codegen, and do not name ADR 0029. | `docs/superpowers/plans/2026-10-16-milestone-9-part-*.md` (the owner's working plans, not committed) | Milestone 9 part 1 |
 | Codegen helpers apply the ADR 0029 calling convention a second time after the mir. `abi::{param_types, out_param_types, function_type, split, join, CallSig}` own how a value crosses a call. `show_written`, `call_written_eq` and `entry_glue` still adapt ownership; the thunks that milestone 9 adds are the part that remains. | `codegen::show::show_written`; `codegen::rc::call_written_eq`; `codegen::any::entry_glue` | Milestone 9 thunks |
 | The walk over the parts that a helper visits is written twice. Mono checks the conformances that apply; `calls_written` takes a wider set on purpose. | `Mono::walk`; `conformance::calls_written` | Milestone 9 part 2 |
 | The lexer's layout tracker restates parser positions, and `selfhost/lexer.sisu` copies it. This includes the attribute `;` rules and statement-reset rule (ADR 0055). | `lexer` (`Statements`, `continues_params`, `check_line_start`); `selfhost/lexer.sisu` | Milestone 9 function-type syntax |

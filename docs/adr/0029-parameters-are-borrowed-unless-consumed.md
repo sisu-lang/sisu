@@ -99,7 +99,13 @@ and its bindings stay borrowed.
   and owned when the written `eq` stores its argument.
 - In Sisu, the tail rule can make a caller's call a tail call, but it never
   bounds the stack of a recursion until releases move to a local's last use.
-- A function called through a closure keeps owned parameters (milestone 9).
+- A call through a function value uses a fixed convention, since no single
+  callee stands behind it. A plain copyable parameter is owned, and the callee
+  releases it. A plain move-only parameter is borrowed as a read: the caller
+  keeps ownership, and the callee never releases it. A `mut` parameter uses
+  copy-in/copy-out or take, and a `move` parameter is owned. A thunk for a
+  named function releases copyable parameters that the wrapped function
+  borrows. It never releases move-only plain parameters.
 - A call through the table of an `any` value (`DynCall` in mir) has a fixed convention in place of
   an inferred one, since no single callee stands behind it. The receiver is borrowed: the caller
   keeps the `any` value, and a receiver that it reads from a `mut` field or from an element is
