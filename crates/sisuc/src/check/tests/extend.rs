@@ -1103,3 +1103,27 @@ fn extension_probes_should_stay_linear_across_exact_conformance_specializations(
         EXTENSION_PROBES.get()
     });
 }
+
+#[test]
+fn extension_probes_should_stay_linear_across_exact_sub_interfaces() {
+    use std::fmt::Write as _;
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let mut src = String::from(
+            "interface Base {}\nextend Base { fn m(self) -> i64 { 0 } }\nstruct Box<T> {\n    v: T\n}\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "interface I{i}: Base {{}}");
+            let _ = writeln!(src, "struct S{i} {{}}");
+            let _ = writeln!(src, "extend Box<S{i}>: Base {{}}");
+            let _ = writeln!(src, "extend Box<S{i}>: I{i} {{}}");
+        }
+        let _ = writeln!(src, "fn main() {{");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _ = Box(v: S{i}()).m()");
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        drop(checked_with(PRELUDE_SOURCE, &src));
+        EXTENSION_PROBES.get()
+    });
+}

@@ -931,3 +931,28 @@ fn main() {
     let found: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
     assert_eq!(found, [Code::MoveOnlyNeedsCopy]);
 }
+
+#[test]
+fn plain_extend_on_range_naming_prelude_field_should_be_defined_twice() {
+    let start_src = "\
+extend Range<i64> {
+    fn start(self) -> i64 { 0 }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, start_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::DefinedTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+
+    let done_src = "\
+extend<T> Range<T> {
+    fn done(self) -> bool { false }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, done_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::DefinedTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+}
