@@ -9,7 +9,7 @@
 //! - slots 1 and 2 show the value, as `print` and as `dbg` do: `(sink, data, quoted)`;
 //! - slot 3 copies a box (`@sisu_any.copy.<T>(old_box) -> new_box`), or is `null` for an object;
 //! - then one entry for each requirement of each interface of the layout of the `any` type
-//!   (`tir::AnyLayout`), in its order: `(data, owned arguments..., out pointers...)` returning the
+//!   (`tir::AnyLayout`), in its order: `(data, arguments..., out pointers...)` returning the
 //!   result, with one out pointer for each `mut` parameter of the requirement after `self`;
 //! - then a pointer to the table of each interface of the layout after the first, so that
 //!   converting an `any J` to an `any I` that `J` inherits, or to `any Display`, loads the table
@@ -18,9 +18,11 @@
 //! An entry is glue for one concrete method. For a plain-`self` method, the entry reads the value
 //! out of a box and retains it when the method owns `self`. For a `mut self` method, the caller
 //! makes the box unique first (`@sisu_any.unique`). The entry moves the value out with no retain,
-//! passes a local out slot, and stores the updated value back into the box. Every other argument
-//! is owned by the caller. The entry passes on owned arguments and releases borrowed arguments
-//! after the call (ADR 0029).
+//! passes a local out slot, and stores the updated value back into the box. Copyable, `mut`, and
+//! `move` arguments transfer ownership from the caller. The entry passes on owned arguments and
+//! releases borrowed copyable arguments after the call (ADR 0029). The caller borrows plain
+//! `NoCopy` arguments (`DynArgMode::MoveOnlyRead`), and the entry retains them when the concrete
+//! method owns them.
 
 use inkwell::AddressSpace;
 use inkwell::IntPredicate;

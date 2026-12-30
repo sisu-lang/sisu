@@ -6575,12 +6575,14 @@ fn assert_mixed_entry_retain(context: &Context) {
         context,
         "struct Token: NoCopy { name: string }\n\
          fn sink(t: Token, n: i64) -> i64 { print(t.name); n }\n\
-         interface Mixed { fn mix(self, a: Token, b: string, mut c: Token, move d: Token, e: Token) -> i64 }\n\
+         fn sink_str(s: string, n: i64) -> i64 { print(s); n }\n\
+         interface Mixed { fn mix(self, a: Token, b: string, mut c: Token, move d: Token, e: Token, f: string) -> i64 }\n\
          struct W: Mixed {\n\
-             fn mix(self, a: Token, b: string, mut c: Token, move d: Token, e: Token) -> i64 {\n\
+             fn mix(self, a: Token, b: string, mut c: Token, move d: Token, e: Token, f: string) -> i64 {\n\
                  let n = sink(a, if a.name.len() > 0 { 1 } else { 2 })\n\
+                 let m = sink_str(f, if f.len() > 0 { 1 } else { 2 })\n\
                  c.name = c.name + \"!\"\n\
-                 n + b.len() + d.name.len() + e.name.len()\n\
+                 n + m + b.len() + d.name.len() + e.name.len()\n\
              }\n\
          }\n\
          fn main() {\n\
@@ -6589,7 +6591,7 @@ fn assert_mixed_entry_retain(context: &Context) {
              let mut c = Token(name: \"c\")\n\
              let d = Token(name: \"d\")\n\
              let e = Token(name: \"e\")\n\
-             print(w.mix(a, \"b\", mut c, move d, e))\n\
+             print(w.mix(a, \"b\", mut c, move d, e, \"f\"))\n\
              print(c.name)\n\
          }",
     )
@@ -6597,7 +6599,7 @@ fn assert_mixed_entry_retain(context: &Context) {
     .to_string();
     let header = "define internal i64 @sisu_any.entry.W.mix(";
     let params = header_params(&ir, header);
-    assert_eq!(params.len(), 9, "{params:?}");
+    assert_eq!(params.len(), 12, "{params:?}");
     let glue = function_body(&ir, header);
     let retains = ptr_calls(glue, "sisu_rc.retain.Token");
     assert_eq!(retains.len(), 1, "expected one Token retain in:\n{glue}");
@@ -6618,6 +6620,10 @@ fn assert_mixed_entry_retain(context: &Context) {
             "glue should not retain {other}:\n{glue}"
         );
     }
+    assert!(
+        !glue.contains("@sisu_rc.retain.string"),
+        "entry glue should not retain an owned string:\n{glue}"
+    );
     let releases = ptr_calls(glue, "sisu_rc.release.string");
     assert_eq!(releases.len(), 1, "expected one string release in:\n{glue}");
     assert!(
