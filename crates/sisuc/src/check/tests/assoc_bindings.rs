@@ -419,7 +419,7 @@ fn main() {{
             "open struct construction binding mismatch",
             format!(
                 "{head}\
-struct Boxed<I: Iterator<Item = i64>> {{ it: I }}
+struct Boxed<I: Iterator<Item = i64>> {{ it: I? }}
 fn main() {{
     let w = None
     let _b = Boxed(it: w)
@@ -432,7 +432,7 @@ fn main() {{
             "open enum construction binding mismatch",
             format!(
                 "{head}\
-enum OptIt<I: Iterator<Item = i64>> {{ Wrap(I) }}
+enum OptIt<I: Iterator<Item = i64>> {{ Wrap(I?) }}
 fn main() {{
     let w = None
     let _e = OptIt.Wrap(w)
@@ -564,6 +564,34 @@ fn assoc_binding_reduction_should_accept_valid_seams() {
             "exhaustive match on generic enum payload reduced by binding",
             "enum Wrap<I: Iterator> { Val(I.Item) }\nfn f<I: Iterator<Item = bool>>(x: Wrap<I>) -> i64 {\n    match x {\n        Val(true) => 1\n        Val(false) => 0\n    }\n}\nfn main() {}".to_string(),
         ),
+        (
+            "3-parameter dependent sibling chain in forward order",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\nfn stu<S: Iterator<Item = i64>, T: Conv<S.Item, Out = bool>, U: Conv<T.Out, Out = string>>(u: U) -> string { u.get() }\nfn main() {}".to_string(),
+        ),
+        (
+            "3-parameter dependent sibling chain in reverse order",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\nfn uts<U: Conv<T.Out, Out = string>, T: Conv<S.Item, Out = bool>, S: Iterator<Item = i64>>(u: U) -> string { u.get() }\nfn main() {}".to_string(),
+        ),
+        (
+            "interface type-parameter binding used in associated-type bound",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\ninterface I<S: Iterator<Item = i64>> { type T: Conv<S.Item, Out = string>\n fn make(self) -> T }\nfn use_i<S: Iterator<Item = i64>, X: I<S>>(x: X) -> string { x.make().get() }\nfn main() {}".to_string(),
+        ),
+        (
+            "sibling associated-type binding chain",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\ninterface I { type A: Iterator<Item = i64>\n type B: Conv<A.Item, Out = string>\n fn make(self) -> B }\nfn use_i<X: I>(x: X) -> string { x.make().get() }\nfn main() {}".to_string(),
+        ),
+        (
+            "caller-supplied binding on generic interface",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\ninterface I<S: Iterator> { type T: Conv<S.Item, Out = string>\n fn make(self) -> T }\nfn use_i<S: Iterator<Item = i64>, X: I<S>>(x: X) -> string { x.make().get() }\nfn main() {}".to_string(),
+        ),
+        (
+            "exhaustive match on wrapped generic enum payload reduced after normalization",
+            "struct Box<T> { v: T }\nextend<I: Iterator> Box<I>: Iterator {\n    type Item = I.Item\n    fn next(mut self) -> I.Item? { None }\n}\nenum Wrap<T: Iterator> { Val(T.Item) }\nfn f<I: Iterator<Item = bool>>(x: Wrap<Box<I>>) -> i64 {\n    match x {\n        Val(true) => 1\n        Val(false) => 0\n    }\n}\nfn main() {}".to_string(),
+        ),
+        (
+            "exhaustive match on wrapped generic enum payload via Outer.Inner after normalization",
+            "struct Box<T> { v: T }\ninterface Outer { type Inner: Iterator }\nextend<I: Iterator> Box<I>: Outer { type Inner = I }\nenum Wrap<O: Outer> { Val(O.Inner.Item) }\nfn f<I: Iterator<Item = bool>>(x: Wrap<Box<I>>) -> i64 {\n    match x {\n        Val(true) => 1\n        Val(false) => 0\n    }\n}\nfn main() {}".to_string(),
+        ),
     ];
     for (name, src) in cases {
         let got = diags(&src);
@@ -573,17 +601,31 @@ fn assoc_binding_reduction_should_accept_valid_seams() {
 
 #[test]
 fn unused_names_should_keep_interfaces_named_in_assoc_bindings() {
-    judge_unused();
-    let src = "\
+    let cases = [
+        (
+            "associated type bound binding",
+            "\
 interface Foo { fn id(self) -> i64 }
 interface B { type Iter: Iterator<Item = any Foo> }
 fn _use_b<T: B>(_x: T) {}
-fn main() {}";
-    let codes = check_codes(src);
-    assert!(
-        !codes.contains(&Code::UnusedItem),
-        "expected no W0012, got {codes:?}"
-    );
+fn main() {}",
+        ),
+        (
+            "function type-parameter bound binding",
+            "\
+interface Foo { fn id(self) -> i64 }
+fn _f<I: Iterator<Item = any Foo>>(_it: I) {}
+fn main() {}",
+        ),
+    ];
+    for (name, src) in cases {
+        judge_unused();
+        let codes = check_codes(src);
+        assert!(
+            !codes.contains(&Code::UnusedItem),
+            "row: {name}, expected no W0012, got {codes:?}"
+        );
+    }
 }
 
 #[test]

@@ -1,0 +1,6 @@
+interface Summable { fn total(self) -> i64 }
+struct Box<T> { v: T }
+extend<I: Iterator<Item = i64>> Box<I>: Summable { fn total(self) -> i64 { 42 } }
+fn run<S: Summable>(s: S) -> i64 { s.total() }
+fn generic_caller<I: Iterator>(b: Box<I>) -> i64 { run(b) }
+fn main() {}

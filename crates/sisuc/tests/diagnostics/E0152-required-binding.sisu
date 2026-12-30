@@ -1,0 +1,3 @@
+interface B<T> { fn first<I: Iterator<Item = T>>(self, mut it: I) -> i64? }
+struct Impl: B<i64> {}
+fn main() {}

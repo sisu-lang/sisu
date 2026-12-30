@@ -1,0 +1,6 @@
+struct Wrap<T> { v: T }
+extend<I: Iterator<Item = i64>> Wrap<I>: Eq {
+    fn eq(self, other: Wrap<I>) -> bool { true }
+}
+fn same<I: Iterator<Item = string>>(a: Wrap<I>, b: Wrap<I>) -> bool { a == b }
+fn main() {}
