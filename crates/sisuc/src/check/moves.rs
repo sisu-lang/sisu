@@ -2872,11 +2872,12 @@ impl MoveWalker<'_, '_> {
         } else if let Some((root, steps)) = scrut_access {
             let fields = Self::truncated_fields(&steps);
             let scrut_text = self.source_text(scrutinee.span);
+            let scrut_move_only = self.is_move_only(scrutinee.ty);
             let fix_target =
                 self.make_scrutinee_fix(root, &steps, &fields, scrutinee.span, is_move_only_bind);
             for b in bindings {
                 let b_ty = self.func.locals[b.0].ty;
-                if self.is_move_only(b_ty) {
+                if self.is_move_only(b_ty) || (scrut_move_only && self.may_be_counted(b_ty)) {
                     let (node, entry_id) = self.held.push(
                         root,
                         &fields,
@@ -3351,6 +3352,14 @@ impl MoveWalker<'_, '_> {
         });
     }
 
+    fn consume_move(&mut self, root: LocalId, fields: &[u32], check_span: Span, mark_span: Span) {
+        let steps: Vec<SlotStep> = fields.iter().map(|&f| SlotStep::Field(f)).collect();
+        // Rule 2: moving conflicts with any held read (move-only or counted copyable).
+        self.check_held_overlap(root, &steps, check_span, true, true);
+        self.empty
+            .mark_empty(root, fields, mark_span, MoveOriginKind::Direct);
+    }
+
     fn walk_place_expr(&mut self, expr: &Expr, root: LocalId, fields: &[u32], demand: Demand) {
         if let Some((origin, reason)) = self.empty.check_empty(root, fields) {
             self.emit_use_after_move(root, fields, expr.span, origin, reason);
@@ -3381,8 +3390,7 @@ impl MoveWalker<'_, '_> {
                 )
             )
         {
-            self.empty
-                .mark_empty(root, fields, expr.span, MoveOriginKind::Direct);
+            self.consume_move(root, fields, expr.span, expr.span);
             return;
         }
         if !self.can_give_up(root) {
@@ -3397,7 +3405,7 @@ impl MoveWalker<'_, '_> {
         }
         let mut_param = self.is_mut_param(root);
         let safe_fix = !mut_param
-            && !self.overlaps_any_call_held(root, fields)
+            && !self.overlaps_any_held(root, fields)
             && !self.is_used_later(root, fields, expr.span);
         self.checker.error(DiagnosticKind::MoveRequired {
             name: self.format_path(root, fields),
@@ -3451,11 +3459,7 @@ impl MoveWalker<'_, '_> {
             });
             return;
         }
-        let steps: Vec<SlotStep> = fp.fields.iter().map(|&f| SlotStep::Field(f)).collect();
-        // Rule 2: `move` conflicts with any held read (move-only or counted copyable).
-        self.check_held_overlap(fp.root, &steps, move_span, true, true);
-        self.empty
-            .mark_empty(fp.root, &fp.fields, move_span, MoveOriginKind::Direct);
+        self.consume_move(fp.root, &fp.fields, move_span, move_span);
     }
 
     fn role_cannot_move_cause(&mut self, root: LocalId, ty: Type) -> CannotMoveCause {
@@ -3635,10 +3639,7 @@ impl MoveWalker<'_, '_> {
                     cause,
                 });
             } else {
-                let steps: Vec<SlotStep> = fp.fields.iter().map(|&f| SlotStep::Field(f)).collect();
-                self.check_held_overlap(fp.root, &steps, recv.span, true, true);
-                self.empty
-                    .mark_empty(fp.root, &fp.fields, call_span, MoveOriginKind::Direct);
+                self.consume_move(fp.root, &fp.fields, recv.span, call_span);
             }
         } else if matches!(recv.kind, ExprKind::Index { .. }) {
             self.walk_expr(recv, Demand::Read);
@@ -3949,12 +3950,14 @@ impl MoveWalker<'_, '_> {
         }
     }
 
-    fn overlaps_any_call_held(&self, root: LocalId, fields: &[u32]) -> bool {
-        let Some(trie) = self.call_held_roots.get(&root) else {
-            return false;
-        };
-        let steps: Vec<SlotStep> = fields.iter().map(|&f| SlotStep::Field(f)).collect();
-        trie.find_held_overlap(&steps, 0, true).is_some()
+    fn overlaps_any_held(&self, root: LocalId, fields: &[u32]) -> bool {
+        if let Some(trie) = self.call_held_roots.get(&root) {
+            let steps: Vec<SlotStep> = fields.iter().map(|&f| SlotStep::Field(f)).collect();
+            if trie.find_held_overlap(&steps, 0, true).is_some() {
+                return true;
+            }
+        }
+        self.held.find_overlap(root, fields, true).is_some()
     }
 
     fn check_held_overlap(
@@ -4229,7 +4232,7 @@ impl MoveWalker<'_, '_> {
                         self.roles[b.0] = LocalRole::OwnedBinding;
                     } else if let Some((root, ref steps)) = scrut_access {
                         let fields = Self::truncated_fields(steps);
-                        if b_move_only {
+                        if b_move_only || (scrut_move_only && self.may_be_counted(b_ty)) {
                             let h = self.held.push(
                                 root,
                                 &fields,
