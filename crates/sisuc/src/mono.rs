@@ -2415,42 +2415,27 @@ impl Mono {
             .ty
             .is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only);
         let (ty, span) = (e.ty, e.span);
+        let mut stmts = part.setup;
         if move_only {
             args[0] = part.read;
             call.refresh_exits();
-            let inner = if muts.is_empty() {
-                hole(call)
-            } else {
-                e.refresh_exits();
-                hole(e)
-            };
-            if part.setup.is_empty() {
-                *e = inner;
-            } else {
-                *e = Expr::new(
-                    K::Block(Block {
-                        stmts: part.setup,
-                        value: Some(Box::new(inner)),
-                        ty,
-                    }),
-                    ty,
-                    span,
-                );
-            }
         } else {
-            let mut stmts = part.setup;
             stmts.push(Stmt::Let {
                 local: part.temp,
                 init: part.read,
             });
-            // A `MutCall` with no part left is its plain call.
-            let inner = if muts.is_empty() {
-                hole(call)
-            } else {
-                e.refresh_exits();
-                hole(e)
-            };
-            *e = Expr::new(
+        }
+        // A `MutCall` with no part left is its plain call.
+        let inner = if muts.is_empty() {
+            hole(call)
+        } else {
+            e.refresh_exits();
+            hole(e)
+        };
+        *e = if stmts.is_empty() {
+            inner
+        } else {
+            Expr::new(
                 K::Block(Block {
                     stmts,
                     value: Some(Box::new(inner)),
@@ -2458,8 +2443,8 @@ impl Mono {
                 }),
                 ty,
                 span,
-            );
-        }
+            )
+        };
     }
 
     /// `holds` over the checked program's ids.

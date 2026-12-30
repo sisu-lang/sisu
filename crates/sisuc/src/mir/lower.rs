@@ -1246,7 +1246,7 @@ impl<'a> Lowering<'a> {
             {
                 return false;
             }
-            if i == 0 && plain_receiver.is_some_and(|p| local_of(arg) == Some(p)) {
+            if plain_receiver.is_some_and(|p| local_of(arg) == Some(p)) {
                 return false;
             }
             !self.is_simple_call_arg(arg, later_has_move[i]) || self.has_non_simple_index(arg)
@@ -1271,7 +1271,7 @@ impl<'a> Lowering<'a> {
                     self.stmt(stmt)?;
                 }
                 temps.push(ArgPrelude::None);
-            } else if i == 0 && plain_receiver.is_some_and(|p| local_of(arg) == Some(p)) {
+            } else if plain_receiver.is_some_and(|p| local_of(arg) == Some(p)) {
                 temps.push(ArgPrelude::None);
             } else if self.is_move_only_place_read(arg)
                 || (is_move_self_call && i == 0 && is_place_expr(arg))
