@@ -25001,3 +25001,124 @@ fn open_assoc_join_should_handle_deep_nesting_on_small_stack() {
         }
     }
 }
+
+#[test]
+fn open_assoc_join_with_error_member_should_not_defer_or_panic() {
+    // GIVEN an unannotated `if` with an open local associated type beside a typed poisoned call
+    let src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn make_i64(_x: i64) -> i64 { 1 }
+fn main() {
+    let n = 5
+    let _a = if true { get(Clash(v: n)) } else { make_i64(unknown_var) }
+    let _x: u8 = n
+}
+";
+    // WHEN checked
+    // THEN `try_defer_join` refuses to defer and reports E0032 + E0033 with no panic
+    codes_row(
+        "error_member_does_not_defer",
+        src,
+        &[
+            (Code::Mismatch, (12, 14)),
+            (Code::BindingNotFound, (12, 59)),
+        ],
+    );
+}
+
+#[test]
+fn open_assoc_join_call_part_optional_should_preserve_optionality() {
+    // GIVEN a generic call with `[T]` parameters where one sibling element is `Some(1)`
+    // AND an `if` join with a local `i64?` sibling inside `??`
+    let src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_arr<T>(a: [T], _b: [T]) -> T { a[0] }
+fn main() {
+    let n = 5
+    let ys: [i64?] = [Some(1)]
+    let t = take_arr([get(Clash(v: n))], ys)
+    let a = t ?? 2
+    let o: i64? = Some(1)
+    let b = (if true { get(Clash(v: n)) } else { o }) ?? 2
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+";
+    // WHEN checked
+    // THEN both deferred joins preserve optionality so `??` checks clean without E0048
+    clean(src);
+}
+
+#[test]
+fn open_assoc_join_dropped_loop_valueless_break_should_check_clean() {
+    // GIVEN a dropped `loop` whose `break` values mix `UnitClash` with a valueless `if`
+    let src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn check(c: bool, d: bool) {
+    let n = 5
+    loop {
+        if c { break get(UnitClash(v: n)) }
+        break if c { if d { 1 } } else { print(1) }
+    }
+    let x: u8 = n
+    print(x)
+}
+fn main() { check(true, false) }
+";
+    // WHEN checked
+    // THEN the dropped loop settles cleanly without a false E0043
+    clean(src);
+}
+
+#[test]
+fn open_assoc_join_entry_tys_should_poison_siblings_and_order_final_kahn() {
+    // GIVEN an earlier consumer deferred join watching `m`
+    // AND a later producer deferred join watching `n` that settles `m` to `u8`
+    let kahn_src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct ToU8<T> { v: T }
+extend ToU8<i64>: Source { type Item = u8; fn get(self) -> u8 { 7 } }
+extend ToU8<u8>: Source { type Item = string; fn get(self) -> string { \"no\" } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let m = 6
+    let c = if true { get(Clash(v: m)) } else { 1 }
+    let p = if true { get(ToU8(v: n)) } else { m }
+    print(c)
+    print(p)
+}
+";
+    // WHEN `FinalKahn` orders the deferred joins using `entry.tys`
+    // THEN the later producer settles `n -> i64` and `m -> u8` before the earlier consumer runs
+    clean(kahn_src);
+}

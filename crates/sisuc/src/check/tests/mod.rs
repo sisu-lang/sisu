@@ -5972,6 +5972,25 @@ fn with_expr_flags_should_restore_outer_flags_on_err() {
     assert!(checker.body.hints.flags.dropped_join);
 }
 
+#[test]
+fn table_state_restore_should_remove_rolled_back_deferred_move_only_reads() {
+    // GIVEN a saved `TableState` mark before recording a deferred move-only read
+    let mut state = TableState::default();
+    let kept = Span::new(1, 2);
+    state.deferred_move_only_reads.insert(kept);
+    state.deferred_move_only_log.push(kept);
+    let mark = state.save();
+    let rolled_back = Span::new(3, 4);
+    state.deferred_move_only_reads.insert(rolled_back);
+    state.deferred_move_only_log.push(rolled_back);
+    // WHEN `TableState::restore` rolls back to the saved mark
+    state.restore(mark);
+    // THEN only the post-mark span is removed from `deferred_move_only_reads`
+    assert!(state.deferred_move_only_reads.contains(&kept));
+    assert!(!state.deferred_move_only_reads.contains(&rolled_back));
+    assert_eq!(state.deferred_move_only_log, vec![kept]);
+}
+
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "with_body must enclose with_table")]
