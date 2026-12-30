@@ -2176,3 +2176,166 @@ fn main() {
     assert!(printed.contains("Boxed.to_string.borrow"), "{printed}");
     assert!(printed.contains("Boxed.eq.borrow"), "{printed}");
 }
+
+#[test]
+fn pinned_should_keep_whole_counted_nocopy_read_in_place() {
+    let early_exit = "\
+struct Token: NoCopy { name: string }
+fn take(t: Token, n: i64) -> i64 { print(t.name); n }
+fn helper(tok: Token) -> i64 {
+    let f: (Token, i64) -> i64 = take
+    f(tok, if tok.name.len() > 0 { return 0 } else { 1 })
+}
+fn main() {
+    let tok = Token(name: \"hello\" + \" world\")
+    let _ = helper(tok)
+    print(tok.name)
+}";
+    let lowered_early = lowered(early_exit);
+    let helper_mir = function(&lowered_early, "helper");
+    assert!(
+        !helper_mir.lines().any(|l| l.trim() == "_ = tok#0"),
+        "{helper_mir}"
+    );
+    assert!(
+        helper_mir.contains("call_value _(tok#0, _)"),
+        "{helper_mir}"
+    );
+    let built_early = built(early_exit);
+    assert!(
+        function(&built_early, "helper").contains("call_value"),
+        "{built_early}"
+    );
+
+    let call_and_dyn = "\
+struct Token: NoCopy { name: string }
+fn take_two(a: Token, b: Token) -> i64 { a.name.len() + b.name.len() }
+interface Worker {
+    fn work(self, t: Token, n: i64) -> i64
+    fn two(self, a: Token, b: Token) -> i64
+}
+struct W: Worker {
+    fn work(self, t: Token, n: i64) -> i64 { t.name.len() + n }
+    fn two(self, a: Token, b: Token) -> i64 { a.name.len() + b.name.len() }
+}
+fn run_all(t: Token, w: any Worker) -> i64 {
+    let f: (Token, Token) -> i64 = take_two
+    f(t, t) + w.work(t, t.name.len()) + w.two(t, t)
+}
+fn main() {
+    let t = Token(name: \"hi\")
+    let w: any Worker = W()
+    let _ = run_all(t, w)
+}";
+    let built_dyn = built(call_and_dyn);
+    let run_all = function(&built_dyn, "run_all");
+    assert!(run_all.contains("call_value"), "{run_all}");
+    assert!(run_all.contains("dyn_call"), "{run_all}");
+
+    let indexed = "\
+struct Token: NoCopy { v: i64 }
+fn id(n: i64) -> i64 { n }
+fn read_index() -> i64 {
+    let xs = [Token(v: 1), Token(v: 2)]
+    let _ = xs[id(xs.len() - 1)]
+    xs[id(xs.len() - 1)].v
+}
+fn main() { let _ = read_index() }";
+    let built_idx = built(indexed);
+    assert!(
+        function(&built_idx, "read_index").contains("call id"),
+        "{built_idx}"
+    );
+}
+
+/// Controls that stay unchanged: place indexes, projected uncounted reads, and copyable locals.
+#[test]
+fn pinned_should_pin_place_indexes_and_uncounted_locals() {
+    let nested = "\
+struct Token: NoCopy { v: i64 }
+fn id(n: i64) -> i64 { n }
+fn f() -> i64 {
+    let grid = [[Token(v: 1), Token(v: 2)], [Token(v: 3), Token(v: 4)]]
+    let mut i = 0
+    grid[i][{ i = 1; id(grid.len() - 1) }].v
+}";
+    has(
+        &lowered(nested),
+        "f",
+        &["i#1 = 0", "_ = i#1", "i#1 = 1", "_ = call id(_)"],
+    );
+
+    let call_projected = "\
+struct Token: NoCopy { name: string }
+fn take(t: Token, n: i64) -> i64 { t.name.len() + n }
+fn f() -> i64 {
+    let xs = [Token(name: \"a\"), Token(name: \"b\")]
+    let mut i = 0
+    let g: (Token, i64) -> i64 = take
+    g(xs[i], { i = 1; xs.len() })
+}";
+    let call_projected_mir = lowered(call_projected);
+    has(
+        &call_projected_mir,
+        "f",
+        &["i#1 = 0", "_ = i#1", "i#1 = 1", "call_value _(xs#0[_], _)"],
+    );
+    assert!(
+        function(&built(call_projected), "f").contains("call_value"),
+        "{call_projected_mir}"
+    );
+
+    let uncounted_projected = "\
+struct Inner: NoCopy { v: i64 }
+struct Outer: NoCopy { a: Inner }
+fn take(x: Inner, n: i64) -> i64 { x.v + n }
+fn f() -> i64 {
+    let o = Outer(a: Inner(v: 10))
+    let g: (Inner, i64) -> i64 = take
+    g(o.a, o.a.v)
+}";
+    let uncounted_proj_mir = lowered(uncounted_projected);
+    let uncounted_proj_fn = function(&uncounted_proj_mir, "f");
+    assert!(
+        !uncounted_proj_fn.lines().any(|l| l.trim() == "_ = o#0.a"),
+        "{uncounted_proj_fn}"
+    );
+    assert!(
+        uncounted_proj_fn.contains("call_value _(o#0.a, _)"),
+        "{uncounted_proj_fn}"
+    );
+    assert!(
+        function(&built(uncounted_projected), "f").contains("call_value"),
+        "{uncounted_proj_fn}"
+    );
+
+    let uncounted_local = "\
+fn take(a: i64, b: i64) -> i64 { a + b }
+fn f() -> i64 {
+    let mut n = 1
+    let g: (i64, i64) -> i64 = take
+    g(n, { n = 2; 3 })
+}";
+    has(
+        &lowered(uncounted_local),
+        "f",
+        &[
+            "n#0 = 1",
+            "_ = n#0",
+            "n#0 = 2",
+            "_ = 3",
+            "call_value _(_, _)",
+        ],
+    );
+
+    let copyable_index = "\
+fn f() -> i64 {
+    let mut arr = [10, 20]
+    arr[{ arr = [9, 8]; 0 }]
+}";
+    has(
+        &lowered(copyable_index),
+        "f",
+        &["_ = use arr#0", "arr#0 = move _", "_ = 0", "_ = _[_]"],
+    );
+}

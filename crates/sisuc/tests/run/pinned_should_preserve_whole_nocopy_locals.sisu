@@ -1,0 +1,335 @@
+// GIVEN whole counted `NoCopy` locals, `[NoCopy]` arrays, wide `NoCopy` structs, optionals, and enums.
+// WHEN `CallValue`, `DynCall`, and `[NoCopy]` indexing pin operands against later expressions that mention them.
+// THEN every call and index prints its expected value with zero leaks or memory errors, and controls stay unchanged.
+
+struct Token: NoCopy {
+    name: string
+}
+
+struct Val: NoCopy {
+    v: i64
+}
+
+struct Inner: NoCopy {
+    v: i64
+}
+
+struct Outer: NoCopy {
+    a: Inner
+}
+
+struct Big: NoCopy {
+    name: string
+    a0: i64
+    a1: i64
+    a2: i64
+    a3: i64
+    a4: i64
+    a5: i64
+    a6: i64
+    a7: i64
+    a8: i64
+    a9: i64
+    a10: i64
+    a11: i64
+    a12: i64
+    a13: i64
+    a14: i64
+    a15: i64
+    a16: i64
+    a17: i64
+    a18: i64
+    a19: i64
+    a20: i64
+    a21: i64
+    a22: i64
+    a23: i64
+    a24: i64
+    a25: i64
+    a26: i64
+    a27: i64
+    a28: i64
+    a29: i64
+    a30: i64
+    a31: i64
+    a32: i64
+}
+
+enum BoxedToken {
+    Held(Token)
+    Empty
+}
+
+fn make_big(name: string, base: i64) -> Big {
+    Big(
+        name: name,
+        a0: base, a1: 1, a2: 1, a3: 1, a4: 1, a5: 1, a6: 1, a7: 1, a8: 1, a9: 1, a10: 1,
+        a11: 1, a12: 1, a13: 1, a14: 1, a15: 1, a16: 1, a17: 1, a18: 1, a19: 1, a20: 1,
+        a21: 1, a22: 1, a23: 1, a24: 1, a25: 1, a26: 1, a27: 1, a28: 1, a29: 1, a30: 1,
+        a31: 1, a32: base + 2
+    )
+}
+
+fn sum_big(b: Big) -> i64 {
+    b.name.len() + b.a0 + b.a1 + b.a2 + b.a3 + b.a4 + b.a5 + b.a6 + b.a7 + b.a8 + b.a9 + b.a10 + b.a11 + b.a12 + b.a13 + b.a14 + b.a15 + b.a16 + b.a17 + b.a18 + b.a19 + b.a20 + b.a21 + b.a22 + b.a23 + b.a24 + b.a25 + b.a26 + b.a27 + b.a28 + b.a29 + b.a30 + b.a31 + b.a32
+}
+
+fn box_len(b: BoxedToken) -> i64 {
+    match b {
+        BoxedToken.Held(t) => t.name.len()
+        BoxedToken.Empty => 0
+    }
+}
+
+fn id(n: i64) -> i64 {
+    n
+}
+
+fn show_token(t: Token) {
+    print(t.name)
+}
+
+fn take_token(t: Token, n: i64) -> i64 {
+    print(t.name)
+    n
+}
+
+fn take_two(a: Token, b: Token) -> i64 {
+    a.name.len() + b.name.len()
+}
+
+fn take_with_str_borrowed(t: Token, s: string) -> i64 {
+    t.name.len() + s.len()
+}
+
+fn take_with_str_owned(t: Token, s: string) -> i64 {
+    let mut xs: [string] = []
+    xs.push(s)
+    t.name.len() + xs[0].len()
+}
+
+fn take_big(b: Big, n: i64) -> i64 {
+    sum_big(b) + n
+}
+
+fn take_opt(opt: Token?, n: i64) -> i64 {
+    (opt?.name?.len() ?? 0) + n
+}
+
+fn take_box(b: BoxedToken, n: i64) -> i64 {
+    box_len(b) + n
+}
+
+fn take_inner(x: Inner, n: i64) -> i64 {
+    x.v + n
+}
+
+fn helper_borrowed(tok: Token, early: bool) -> i64 {
+    let f: (Token, i64) -> i64 = take_token
+    f(tok, if early && tok.name.len() > 0 { return 0 } else { 1 })
+}
+
+fn helper_owned(move tok: Token, early: bool) -> i64 {
+    let f: (Token, i64) -> i64 = take_token
+    f(tok, if early && tok.name.len() > 0 { return 0 } else { 1 })
+}
+
+fn helper_live_local(seed: string, early: bool) -> i64 {
+    let tok = Token(name: "{seed} live")
+    let f: (Token, i64) -> i64 = take_token
+    let out = f(tok, if early && tok.name.len() > 0 { return 0 } else { 1 })
+    print(tok.name)
+    out
+}
+
+fn helper_dead_local(seed: string, early: bool) -> i64 {
+    let tok = Token(name: "{seed} dead")
+    let f: (Token, i64) -> i64 = take_token
+    f(tok, if early && tok.name.len() > 0 { return 0 } else { 1 })
+}
+
+interface Worker {
+    fn work(self, t: Token, n: i64) -> i64
+    fn two(self, a: Token, b: Token) -> i64
+    fn work_big(self, b: Big, n: i64) -> i64
+    fn work_opt(self, opt: Token?, n: i64) -> i64
+    fn work_box(self, b: BoxedToken, n: i64) -> i64
+}
+
+struct BorrowWorker: Worker {
+    tag: string
+
+    fn work(self, t: Token, n: i64) -> i64 {
+        self.tag.len() + t.name.len() + n
+    }
+
+    fn two(self, a: Token, b: Token) -> i64 {
+        self.tag.len() + a.name.len() + b.name.len()
+    }
+
+    fn work_big(self, b: Big, n: i64) -> i64 {
+        self.tag.len() + sum_big(b) + n
+    }
+
+    fn work_opt(self, opt: Token?, n: i64) -> i64 {
+        self.tag.len() + (opt?.name?.len() ?? 0) + n
+    }
+
+    fn work_box(self, b: BoxedToken, n: i64) -> i64 {
+        self.tag.len() + box_len(b) + n
+    }
+}
+
+struct OwnedWorker: Worker {
+    tag: string
+
+    fn work(self, t: Token, n: i64) -> i64 {
+        let mut xs: [OwnedWorker] = []
+        xs.push(self)
+        xs[0].tag.len() + t.name.len() + n
+    }
+
+    fn two(self, a: Token, b: Token) -> i64 {
+        let mut xs: [OwnedWorker] = []
+        xs.push(self)
+        xs[0].tag.len() + a.name.len() + b.name.len()
+    }
+
+    fn work_big(self, b: Big, n: i64) -> i64 {
+        let mut xs: [OwnedWorker] = []
+        xs.push(self)
+        xs[0].tag.len() + sum_big(b) + n
+    }
+
+    fn work_opt(self, opt: Token?, n: i64) -> i64 {
+        let mut xs: [OwnedWorker] = []
+        xs.push(self)
+        xs[0].tag.len() + (opt?.name?.len() ?? 0) + n
+    }
+
+    fn work_box(self, b: BoxedToken, n: i64) -> i64 {
+        let mut xs: [OwnedWorker] = []
+        xs.push(self)
+        xs[0].tag.len() + box_len(b) + n
+    }
+}
+
+fn dyn_early(w: any Worker, tok: Token, early: bool) -> i64 {
+    w.work(tok, if early && tok.name.len() > 0 { return 0 } else { 2 })
+}
+
+fn main() {
+    let seed = read_line() ?? "hello"
+    let yes = seed.len() > 0
+    let no = !yes
+
+    // CallValue early exit: borrowed param, owned param, live local, dead local.
+    let t_b = Token(name: "{seed} world")
+    print(helper_borrowed(t_b, yes)) // 0
+    print(t_b.name) // hello world
+    print(helper_borrowed(t_b, no)) // hello world, 1
+    print(t_b.name) // hello world
+
+    let t_o1 = Token(name: "{seed} own1")
+    print(helper_owned(move t_o1, yes)) // 0
+    let t_o2 = Token(name: "{seed} own2")
+    print(helper_owned(move t_o2, no)) // hello own2, 1
+
+    print(helper_live_local(seed, yes)) // 0
+    print(helper_live_local(seed, no)) // hello live, hello live, 1
+    print(helper_dead_local(seed, yes)) // 0
+    print(helper_dead_local(seed, no)) // hello dead, 1
+
+    // CallValue reading t twice, borrowed and owned callees, live and dead t.
+    let f_two: (Token, Token) -> i64 = take_two
+    let f_len: (Token, i64) -> i64 = take_token
+    let f_sb: (Token, string) -> i64 = take_with_str_borrowed
+    let f_so: (Token, string) -> i64 = take_with_str_owned
+    let t_live = Token(name: "{seed}!")
+    print(f_two(t_live, t_live)) // 12
+    print(f_len(t_live, t_live.name.len())) // hello!, 6
+    print(f_sb(t_live, t_live.name)) // 12
+    print(f_so(t_live, t_live.name)) // 12
+    print(t_live.name) // hello!
+
+    let t_dead1 = Token(name: "{seed}1")
+    print(f_two(t_dead1, t_dead1)) // 12
+    let t_dead2 = Token(name: "{seed}2")
+    print(f_so(t_dead2, t_dead2.name)) // 12
+
+    // DynCall with borrowed and owned concrete methods, including early exit.
+    let w_borrow: any Worker = BorrowWorker(tag: "{seed}")
+    let w_owned: any Worker = OwnedWorker(tag: "{seed}!!")
+    let t_dyn = Token(name: "{seed}?")
+    print(w_borrow.work(t_dyn, t_dyn.name.len())) // 17
+    print(w_borrow.two(t_dyn, t_dyn)) // 17
+    print(dyn_early(w_borrow, t_dyn, yes)) // 0
+    print(dyn_early(w_borrow, t_dyn, no)) // 13
+    print(w_owned.work(t_dyn, t_dyn.name.len())) // 19
+    print(w_owned.two(t_dyn, t_dyn)) // 19
+    print(dyn_early(w_owned, t_dyn, yes)) // 0
+    print(dyn_early(w_owned, t_dyn, no)) // 15
+    print(t_dyn.name) // hello?
+
+    // [NoCopy] indexing with a call that mentions the array, plus uncounted discard.
+    let uncounted_xs = [Val(v: 1), Val(v: 2)]
+    print(uncounted_xs[id(uncounted_xs.len() - 1)].v) // 2
+    let _ = uncounted_xs[id(uncounted_xs.len() - 1)]
+
+    let counted_xs = [Token(name: "{seed}a"), Token(name: "{seed}b")]
+    print(counted_xs[id(counted_xs.len() - 1)].name) // hellob
+    show_token(counted_xs[id(counted_xs.len() - 1)]) // hellob
+
+    // Wide NoCopy struct, Token?, and enum holding Token in CallValue and DynCall.
+    let big = make_big("{seed} big", 10)
+    let f_big: (Big, i64) -> i64 = take_big
+    print(f_big(big, big.name.len())) // 71
+    print(w_borrow.work_big(big, big.name.len())) // 76
+    print(w_owned.work_big(big, big.name.len())) // 78
+    print(big.name) // hello big
+
+    let opt_some: Token? = Token(name: "{seed} opt")
+    let opt_none: Token? = None
+    let f_opt: (Token?, i64) -> i64 = take_opt
+    print(f_opt(opt_some, opt_some?.name?.len() ?? 0)) // 18
+    print(w_borrow.work_opt(opt_some, opt_some?.name?.len() ?? 0)) // 23
+    print(w_owned.work_opt(opt_some, opt_some?.name?.len() ?? 0)) // 25
+    print(opt_some?.name ?? "") // hello opt
+    print(f_opt(opt_none, opt_none?.name?.len() ?? 1)) // 1
+    print(w_borrow.work_opt(opt_none, opt_none?.name?.len() ?? 1)) // 6
+    print(w_owned.work_opt(opt_none, opt_none?.name?.len() ?? 1)) // 8
+
+    let box_held = BoxedToken.Held(Token(name: "{seed} box"))
+    let box_empty = BoxedToken.Empty
+    let f_box: (BoxedToken, i64) -> i64 = take_box
+    print(f_box(box_held, box_len(box_held))) // 18
+    print(w_borrow.work_box(box_held, box_len(box_held))) // 23
+    print(w_owned.work_box(box_held, box_len(box_held))) // 25
+    print(box_len(box_held)) // 9
+    print(f_box(box_empty, box_len(box_empty))) // 0
+    print(w_borrow.work_box(box_empty, box_len(box_empty))) // 5
+    print(w_owned.work_box(box_empty, box_len(box_empty))) // 7
+
+    // Control: nested [[NoCopy]] with mutated outer index.
+    let grid = [
+        [Token(name: "{seed}a"), Token(name: "{seed}b")],
+        [Token(name: "{seed}c"), Token(name: "{seed}d")]
+    ]
+    let mut gi = 0
+    print(grid[gi][{ gi = 1; id(grid.len() - 1) }].name) // hellob
+    print(gi) // 1
+
+    // Control: CallValue with projected xs[i] and mutated i.
+    let mut ci = 0
+    print(f_len(counted_xs[ci], { ci = 1; counted_xs.len() })) // helloa, 2
+    print(ci) // 1
+
+    // Control: projected uncounted NoCopy field.
+    let outer = Outer(a: Inner(v: 10))
+    let f_inner: (Inner, i64) -> i64 = take_inner
+    print(f_inner(outer.a, outer.a.v)) // 20
+
+    // Control: copyable [i64] indexing with mutated base in index.
+    let mut nums = [10, 20]
+    print(nums[{ nums = [9, 8]; 0 }]) // 10
+}
