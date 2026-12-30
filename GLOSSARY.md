@@ -243,9 +243,10 @@ of sharing it, so a write that follows can skip the copy.
 _Avoid_: move (see **Last-use move**: the compiler's name for how mir hands it over, not the language rule)
 
 **Range**:
-`a..b`, covering `a` up to but not including `b`, or `a..=b`, which includes
-`b`. It appears in a `for` head, as a pattern, as an index, and as the
-argument of a string's `get`. It is not a value.
+A generic struct value `Range<T>` with fields `start`, `end`, `inclusive` and
+`done`. `a..b` and `a..=b` build a `Range<i64>`, which conforms to
+`Iterator<Item = i64>` and works in `for`, as an index and in `s.get(r)`.
+Partial ranges (`a..`, `..b`, `..=b` and `..`) stay syntax-only.
 
 **Slice**:
 The array or string that a range index gives, as in `xs[a..b]` or `s[a..b]`.
@@ -599,13 +600,25 @@ _Avoid_: generator, enumerator, cursor
 
 **Iterable**:
 A value that conforms to `Iterable`, so `for` can walk it: `iter()` gives
-an iterator over it. Arrays, ranges and every iterator are iterable.
+an iterator over it. Arrays of copyable elements, `Range<i64>` and copyable
+iterators are iterable. Move-only iterators, arrays of move-only elements
+such as `[File]`, and `string` are not iterable.
 _Avoid_: sequence, collection
 
 **Adapter**:
 An iterator that wraps another and changes what it gives, such as the
 result of `map` or `filter`.
 _Avoid_: combinator
+
+**Lazy method**:
+An `Iterable` method, such as `map`, `filter`, `take`, `take_while` or
+`filter_some`, that returns an adapter. It does no work until a `for` loop or
+an **Eager method** consumes it.
+
+**Eager method**:
+An `Iterable` method, such as `count`, `any`, `all`, `find`, `fold`,
+`to_array` or `sum`, that consumes an iterator right away and returns a
+result.
 
 ## Results
 

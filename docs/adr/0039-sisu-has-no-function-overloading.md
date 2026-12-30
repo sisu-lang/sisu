@@ -48,3 +48,9 @@ let paid = orders.filter(o => o.paid).sum_of(o => o.price)
 - Operators are a separate question. The roadmap keeps unrestricted operator
   overloading under "Deliberately avoided", and the generated conformances of
   milestone 10 come from a fixed list.
+
+Note (2026-12-30, ADR 0062): Interface extensions have one narrow exception.
+Multiple `extend` blocks for one interface may share a method name when they
+write the same interface arguments. Each must bind only the same single
+associated type to a different outer type constructor (head). See
+[ADR 0062](0062-interface-extensions-and-iterators.md).

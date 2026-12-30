@@ -988,7 +988,7 @@ settle before work starts.
 | Slices: range indexes, `first`, `last`, `get` | 8 | `mut` parameters (step 1), milestone 9 |
 | Milestone 12: `Result` and `?` | 7, 8 | File I/O, the standard library (11), concurrency |
 | Milestone 9: closures and function types | Slices, structs and `NoCopy` ([ADR 0046](adr/0046-structs-replace-classes.md), [ADR 0057](adr/0057-move-only-structs.md)). Decided in [ADR 0061](adr/0061-closures-capture-by-copy.md) | Iterator methods (9), concurrency |
-| Milestone 9: lazy iterator methods | 8, slices, closures, speed gate | The standard library (11) |
+| Milestone 9: lazy iterator methods | 8, slices, closures, speed gate. Decided in [ADR 0062](adr/0062-interface-extensions-and-iterators.md) | The standard library (11) |
 | Milestone 10: named arguments, default parameters | Decision: argument labels | Tuple/newtype work |
 | Milestone 10: tuples, newtypes | 4 for `print`. Decisions: argument labels (structs landed in ADR 0046) | Generated conformances on request, tuple patterns in closure parameters (9) |
 | Milestone 10: generated conformances on request | 7, 8, structs. Decision: equality and hashing | `Map` keys of user types (11) |
@@ -1083,13 +1083,13 @@ Each is small once its milestone's main feature exists:
   designed on it once.
 - Milestone 9: `for` over any iterator. Milestone 3's `for` lowers to a loop
   over an array or a range. An iterator `for` lowers to a loop that calls
-  `next()` until it returns `None`, before `mir` is built, so a
-  `break` or `return` inside it still releases what the loop holds. A range
-  then becomes a value that can be passed and stored, so the glossary's
-  "range" entry changes with it.
-- Milestone 9: iterator `sum` over `i64` items needs a
-  `where Item == i64`-style constraint or a per-type built-in, since
-  milestone 8 has no `where` clauses.
+  `next()` until it returns `None`. That lowering runs before `mir`, so a
+  `break` or `return` inside the loop still releases what the loop holds.
+  `Range<T>` is a struct value that can be passed and stored
+  ([ADR 0062](adr/0062-interface-extensions-and-iterators.md)).
+- Milestone 9: iterator `sum` uses one `extend Iterable<Item = N>` block per
+  active number type. This needs no `where` clause
+  ([ADR 0062](adr/0062-interface-extensions-and-iterators.md)).
 - Milestone 9: function types, written `(i64, i64) -> i64` as in Swift and
   Kotlin. A named function and a closure have the same type, so a function
   can take, return and store either. A closure that captures nothing is a
