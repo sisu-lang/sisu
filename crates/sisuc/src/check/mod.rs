@@ -1644,10 +1644,6 @@ pub(crate) fn check<'src>(
 /// `check`, applying `mode` to `main` presence requirements.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "runs each check pass and gathers deferred diagnostics in one place"
-)]
 pub(crate) fn check_with_mode<'src>(
     program: &'src ast::Program,
     prelude: &'src PreludeProgram,
@@ -1663,15 +1659,11 @@ pub(crate) fn check_with_mode<'src>(
     let items: Vec<&ast::Item> = (program.items.iter())
         .chain(prelude.program.items.iter().filter(|item| !option(item)))
         .collect();
-    let (declared, normalized) =
-        checker.declare_items(&items, program.items.len(), &program.broken);
+    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
     checker.fold_constants(&items);
     (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
-    }
-    if normalized {
-        checker.holds_table = checker.holds_table();
     }
     checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
@@ -2255,7 +2247,7 @@ impl Checker<'_> {
         items: &[&'a ast::Item],
         user_items: usize,
         broken: &[ast::Broken],
-    ) -> (Vec<(&'a ast::Function, SelfType)>, bool) {
+    ) -> Vec<(&'a ast::Function, SelfType)> {
         self.collect_names(items, user_items, broken);
         self.lang = self.language_interfaces();
         self.mark_no_copy_structs(items, user_items);
@@ -2273,8 +2265,7 @@ impl Checker<'_> {
         self.holds_table = self.holds_table();
         self.conformances(items);
         self.collect_ambiguous_methods();
-        let normalized = self.normalize_declarations();
-        (declared, normalized)
+        declared
     }
 
     /// Collects every method name that two or more interfaces or conformances can answer.

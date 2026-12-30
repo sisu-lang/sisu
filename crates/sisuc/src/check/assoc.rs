@@ -61,6 +61,10 @@ impl Choices {
     pub(super) fn iter(&self) -> std::slice::Iter<'_, Choice> {
         self.list.iter()
     }
+
+    pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, Choice> {
+        self.list.iter_mut()
+    }
 }
 
 /// What a bare name stands for where associated types are in scope.

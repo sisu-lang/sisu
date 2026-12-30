@@ -139,6 +139,9 @@ impl Checker<'_> {
         let (inherited_found, gives_display) =
             self.listed_closures(&lists, &mut added, &mut pending);
         pending.extend(self.name_displays(&gives_display, &mut added));
+        if self.normalize_declarations() {
+            self.holds_table = self.holds_table();
+        }
         // The choices of the associated types are recorded: an enum or a struct that grows through
         // one is marked, before the first query.
         self.holds_assoc = self.field_assoc();

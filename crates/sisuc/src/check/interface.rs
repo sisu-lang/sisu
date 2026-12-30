@@ -333,6 +333,47 @@ pub(super) struct PendingBound {
     place: Option<Slot>,
 }
 
+impl PendingBound {
+    /// Normalizes every type and interface argument held by this pending check.
+    pub(super) fn normalize_with(&mut self, norm_ty: &mut impl FnMut(Type) -> Type) {
+        match &mut self.check {
+            Check::Applied { ty, .. } => *ty = norm_ty(*ty),
+            Check::Arguments { bound, this, .. } => {
+                bound.args = normalize_args_with(bound.args, norm_ty);
+                *this = norm_ty(*this);
+            }
+            Check::Conforms { ty, bound, .. } => {
+                *ty = norm_ty(*ty);
+                bound.args = normalize_args_with(bound.args, norm_ty);
+            }
+            Check::Any { bound } => {
+                bound.args = normalize_args_with(bound.args, norm_ty);
+            }
+        }
+    }
+}
+
+/// Normalizes `args` when it holds an associated type, keeping each argument via `norm_ty`.
+pub(super) fn normalize_args_with(
+    args: TypeArgs,
+    norm_ty: &mut impl FnMut(Type) -> Type,
+) -> TypeArgs {
+    if !args.has_assoc() {
+        return args;
+    }
+    let list: Vec<Type> = args.get().iter().map(|&arg| norm_ty(arg)).collect();
+    TypeArgs::intern(&list)
+}
+
+/// Normalizes every bound's interface arguments in `bounds`.
+pub(super) fn normalize_bounds_with(bounds: &mut [Bounds], norm_ty: &mut impl FnMut(Type) -> Type) {
+    for param in bounds {
+        for bound in &mut param.list {
+            bound.args = normalize_args_with(bound.args, norm_ty);
+        }
+    }
+}
+
 /// What a pending bound check reads.
 pub(super) enum Check {
     /// The applied class or enum type `ty`, each of whose arguments is written at the span of
@@ -379,6 +420,13 @@ pub(super) struct Scope {
     params: Vec<Symbol>,
     bounds: Vec<Bounds>,
     self_type: SelfType,
+}
+
+impl Scope {
+    /// Normalizes every bound's interface arguments in this scope.
+    pub(super) fn normalize_bounds(&mut self, norm_ty: &mut impl FnMut(Type) -> Type) {
+        normalize_bounds_with(&mut self.bounds, norm_ty);
+    }
 }
 
 /// The pending bound checks while `run_pending_bounds` runs them. A query for a generated

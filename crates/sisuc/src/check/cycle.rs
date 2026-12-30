@@ -2380,17 +2380,16 @@ fn depths_and_assoc(ty: Type, count: usize) -> (Vec<Option<i64>>, Vec<AssocUse>)
                     stack.extend(args.get().iter().map(|&a| (a, depth)));
                     root = inner;
                 }
-                let TypeKind::Param(_, q) = root.kind() else {
-                    unreachable!(
-                        "an associated type of a type parameter should be written through one"
-                    );
-                };
-                chain.reverse();
-                uses.push(AssocUse {
-                    param: q as usize,
-                    chain,
-                    depth,
-                });
+                // An unnormalizable `Assoc` on a generic nominal type stays unreduced after
+                // normalization.
+                if let TypeKind::Param(_, q) = root.kind() {
+                    chain.reverse();
+                    uses.push(AssocUse {
+                        param: q as usize,
+                        chain,
+                        depth,
+                    });
+                }
             }
             _ => unreachable!("only a part that names a parameter is walked"),
         }
