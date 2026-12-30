@@ -1,0 +1,77 @@
+// GIVEN generic choices, a method signature, and a generic bound that use associated-type aliases
+// WHEN the program builds and runs
+// THEN it prints the values through each normalized associated type
+
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+interface Has<X> {
+    fn tag(self) -> X
+}
+
+type It<T> = T.Item
+
+struct IntSource: Source {
+    type Item = i64
+    n: i64
+    fn get(self) -> i64 {
+        self.n
+    }
+}
+
+struct Good<T>: Source {
+    type Item = T
+    n: T
+    fn get(self) -> T {
+        self.n
+    }
+}
+
+struct Wrap<T>: Source {
+    type Item = It<Good<T>>
+    g: Good<T>
+    fn get(self) -> Item {
+        self.g.get()
+    }
+}
+
+struct ExtWrap<T> {
+    g: Good<T>
+}
+
+extend<T> ExtWrap<T>: Source {
+    type Item = It<Good<T>>
+    fn get(self) -> Item {
+        self.g.get()
+    }
+}
+
+struct IntTag: Has<i64> {
+    v: i64
+    fn tag(self) -> i64 {
+        self.v
+    }
+}
+
+fn read_source<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn need_i64<T: Has<i64>>(x: T) -> i64 {
+    x.tag()
+}
+
+fn forward_tag<T: Has<It<IntSource>>>(x: T) -> i64 {
+    need_i64(x)
+}
+
+fn main() {
+    print(read_source(IntSource(n: 9))) // 9
+    let w = Wrap(g: Good(n: 42))
+    print(read_source(w)) // 42
+    let e = ExtWrap(g: Good(n: "ok"))
+    print(read_source(e)) // ok
+    print(forward_tag(IntTag(v: 7))) // 7
+}

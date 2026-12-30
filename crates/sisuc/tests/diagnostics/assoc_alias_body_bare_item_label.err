@@ -1,0 +1,10 @@
+error[E0032]: expected `Val`, found `i64`
+  --> assoc_alias_body_bare_item_label.sisu:16:23
+   |
+16 |         let y: Item = 1
+   |                ----   ^
+   |                |
+   |                declared as `Val` here
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

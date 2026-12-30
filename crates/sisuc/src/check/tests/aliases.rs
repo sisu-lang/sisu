@@ -7812,3 +7812,968 @@ fn generic_alias_pattern_with_matching_layers_should_check_clean() {
         clean_row(row, src);
     }
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single-rule table covers every valid associated-type alias choice shape"
+)]
+fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
+    for (row, src) in [
+        (
+            "generic struct choice applies alias to generic struct",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good<T>: Source {\n",
+                "    type Item = T\n",
+                "    n: T\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<Good<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {\n",
+                "    print(1)\n",
+                "}\n",
+            ),
+        ),
+        (
+            "generic enum choice applies alias to generic enum",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "enum E<T>: Source {\n",
+                "    type Item = T\n",
+                "    One(T)\n",
+                "}\n",
+                "enum W<T>: Source {\n",
+                "    type Item = It<E<T>>\n",
+                "    One(T)\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "generic extend choice applies alias to generic struct",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good<T> {\n",
+                "    n: T\n",
+                "}\n",
+                "extend<T> Good<T>: Source {\n",
+                "    type Item = T\n",
+                "}\n",
+                "struct W<T> {\n",
+                "    n: T\n",
+                "}\n",
+                "extend<T> W<T>: Source {\n",
+                "    type Item = It<Good<T>>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "multi-hop generic choice chain and swapped two-parameter choice",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct A<T>: Source {\n",
+                "    type Item = T\n",
+                "    n: T\n",
+                "}\n",
+                "struct B<T>: Source {\n",
+                "    type Item = It<A<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "struct C<T>: Source {\n",
+                "    type Item = It<B<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "struct Pair<X, Y>: Source {\n",
+                "    type Item = Y\n",
+                "    x: X\n",
+                "    y: Y\n",
+                "}\n",
+                "struct Swap<X, Y>: Source {\n",
+                "    type Item = It<Pair<Y, X>>\n",
+                "    x: X\n",
+                "    y: Y\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "nested associated-type alias choice without extra bound on Item",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Inner<T>: Source {\n",
+                "    type Item = T\n",
+                "    n: T\n",
+                "}\n",
+                "struct Outer<T>: Source {\n",
+                "    type Item = Inner<T>\n",
+                "    n: T\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<It<Outer<T>>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "conditional conformance alias choice with satisfied bound",
+            concat!(
+                "interface Tag {}\n",
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good<T> {\n",
+                "    n: T\n",
+                "}\n",
+                "extend<T: Tag> Good<T>: Source {\n",
+                "    type Item = T\n",
+                "}\n",
+                "struct W<T: Tag>: Source {\n",
+                "    type Item = It<Good<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "concrete choice bound holds through associated-type alias",
+            concat!(
+                "interface Tag {}\n",
+                "interface SrcA {\n",
+                "    type ItemA\n",
+                "}\n",
+                "interface SrcB {\n",
+                "    type ItemB: Tag\n",
+                "}\n",
+                "type ItA<T> = T.ItemA\n",
+                "struct Tagged: Tag {}\n",
+                "struct Good: SrcA {\n",
+                "    type ItemA = Tagged\n",
+                "}\n",
+                "struct W: SrcB {\n",
+                "    type ItemB = ItA<Good>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "generic choice bound holds through associated-type alias",
+            concat!(
+                "interface Tag {}\n",
+                "interface SrcA {\n",
+                "    type ItemA\n",
+                "}\n",
+                "interface SrcB {\n",
+                "    type ItemB: Tag\n",
+                "}\n",
+                "type ItA<T> = T.ItemA\n",
+                "struct Good<T>: SrcA {\n",
+                "    type ItemA = T\n",
+                "    n: T\n",
+                "}\n",
+                "struct W<T: Tag>: SrcB {\n",
+                "    type ItemB = ItA<Good<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+    ] {
+        codes_row(row, src, &[]);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single-rule table covers non-growing and growing alias choices"
+)]
+fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
+    for (row, src, expected) in [
+        (
+            "non-growing wrapped alias choice stays clean",
+            concat!(
+                "interface Source {\n",
+                "    type Item: Source\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Box<T>: Source {\n",
+                "    type Item = Box<T>\n",
+                "    v: T\n",
+                "}\n",
+                "struct Good<T: Source>: Source {\n",
+                "    type Item = T\n",
+                "    v: T\n",
+                "}\n",
+                "struct W<T: Source>: Source {\n",
+                "    type Item = Box<It<Good<T>>>\n",
+                "    v: T\n",
+                "}\n",
+                "struct E<T: Source> {\n",
+                "    x: [E<T.Item>]\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![],
+        ),
+        (
+            "array-wrapped alias choice stays clean",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good<T>: Source {\n",
+                "    type Item = T\n",
+                "    v: T\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = [It<Good<T>>]\n",
+                "    v: T\n",
+                "}\n",
+                "struct E<T: Source> {\n",
+                "    x: [E<T>]\n",
+                "    y: [T.Item]\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![],
+        ),
+        (
+            "growing alias choice reports instantiation cycle",
+            // `Grow` conforms to `Helper` instead of `Source`, so E0140 fires only after `W`'s
+            // choice normalizes.
+            concat!(
+                "interface Helper {\n",
+                "    type Elem\n",
+                "}\n",
+                "interface Source {\n",
+                "    type Item: Source\n",
+                "}\n",
+                "type It<T> = T.Elem\n",
+                "struct Box<T>: Source {\n",
+                "    type Item = Box<T>\n",
+                "    v: T\n",
+                "}\n",
+                "struct Grow<T>: Helper {\n",
+                "    type Elem = Box<Box<T>>\n",
+                "    v: T\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<Grow<T>>\n",
+                "    v: T\n",
+                "}\n",
+                "struct E<T: Source> {\n",
+                "    x: [E<T.Item>]\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::InstantiationCycle, (21, 9))],
+        ),
+        (
+            "unnormalizable alias choice beside growing sibling reports both errors",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Bad<T> {\n",
+                "    v: T\n",
+                "}\n",
+                "struct Pair<A, B> {\n",
+                "    a: A\n",
+                "    b: B\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = Pair<It<Bad<T>>, [T]>\n",
+                "    v: T\n",
+                "}\n",
+                "struct E<T: Source> {\n",
+                "    x: [E<W<T.Item>>]\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![
+                (Code::NotConform, (13, 22)),
+                (Code::InstantiationCycle, (17, 9)),
+            ],
+        ),
+    ] {
+        codes_row(row, src, &expected);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single-rule table covers invalid, missing, duplicate, and looping alias choices"
+)]
+fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_panicking() {
+    for (row, src, expected) in [
+        (
+            "conditional conformance alias choice missing bound",
+            concat!(
+                "interface Tag {}\n",
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good<T> {\n",
+                "    n: T\n",
+                "}\n",
+                "extend<T: Tag> Good<T>: Source {\n",
+                "    type Item = T\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<Good<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::NotConform, (13, 17))],
+        ),
+        (
+            "non-conforming generic struct in alias choice",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Bad<T> {\n",
+                "    n: T\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<Bad<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::NotConform, (9, 17))],
+        ),
+        (
+            "specialized-only generic struct in alias choice",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Spec<T> {\n",
+                "    n: T\n",
+                "}\n",
+                "extend Spec<i64>: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<Spec<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::NotConform, (12, 17))],
+        ),
+        (
+            "non-nominal array argument in alias choice",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<[T]>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::NotConform, (6, 17))],
+        ),
+        (
+            "non-nominal optional argument in alias choice",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<T?>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::NotConform, (6, 17))],
+        ),
+        (
+            "non-nominal function argument in alias choice",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<((T) -> T)>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::NotConform, (6, 17))],
+        ),
+        (
+            "generic alias choice referencing struct with missing Item",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good<T>: Source {\n",
+                "    n: T\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<Good<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::ConformanceBody, (5, 17))],
+        ),
+        (
+            "duplicate conformance carrying generic alias choice",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good<T>: Source {\n",
+                "    type Item = T\n",
+                "    n: T\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<Good<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "extend<T> W<T>: Source {\n",
+                "    type Item = It<Good<T>>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::ConformsTwice, (13, 17))],
+        ),
+        (
+            "generic choice self-loop in struct",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<W<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::UnknownType, (6, 17))],
+        ),
+        (
+            "generic choice self-loop in extend block",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct W<T> {\n",
+                "    n: T\n",
+                "}\n",
+                "extend<T> W<T>: Source {\n",
+                "    type Item = It<W<T>>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::UnknownType, (9, 17))],
+        ),
+        (
+            "generic choice mutual loop between two structs",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct A<T>: Source {\n",
+                "    type Item = It<B<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "struct B<T>: Source {\n",
+                "    type Item = It<A<T>>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::UnknownType, (6, 17)), (Code::UnknownType, (10, 17))],
+        ),
+    ] {
+        codes_row(row, src, &expected);
+    }
+}
+
+#[test]
+fn an_associated_type_alias_in_a_method_signature_should_meet_requirements() {
+    for (row, src) in [
+        (
+            "method returning bare Item defined with alias",
+            concat!(
+                "interface Source {\n",
+                "    type Elem\n",
+                "}\n",
+                "interface Consumer {\n",
+                "    type Item\n",
+                "    fn get(self) -> Self.Item\n",
+                "}\n",
+                "type It<T> = T.Elem\n",
+                "struct Good: Source {\n",
+                "    type Elem = i64\n",
+                "}\n",
+                "struct W: Consumer {\n",
+                "    type Item = It<Good>\n",
+                "    fn get(self) -> Item { 1 }\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "method returning associated-type alias directly",
+            concat!(
+                "interface Source {\n",
+                "    type Elem\n",
+                "}\n",
+                "interface Consumer {\n",
+                "    type Item\n",
+                "    fn get(self) -> Self.Item\n",
+                "}\n",
+                "type It<T> = T.Elem\n",
+                "struct Good: Source {\n",
+                "    type Elem = i64\n",
+                "}\n",
+                "struct W: Consumer {\n",
+                "    type Item = i64\n",
+                "    fn get(self) -> It<Good> { 1 }\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "generic method bound using associated-type alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "interface Runner {\n",
+                "    fn run<U: Has<i64>>(self, u: U)\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "struct W: Runner {\n",
+                "    fn run<U: Has<It<Good>>>(self, _u: U) {}\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+    ] {
+        codes_row(row, src, &[]);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single-rule table covers declaration bounds, inheritance, and pending checks"
+)]
+fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
+    for (row, src) in [
+        (
+            "function generic bound with associated-type alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
+                "fn f<T: Has<It<Good>>>(x: T) {\n",
+                "    needs_i64(x)\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "struct generic bound with associated-type alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
+                "struct S<T: Has<It<Good>>> {\n",
+                "    v: T\n",
+                "    fn go(self) {\n",
+                "        needs_i64(self.v)\n",
+                "    }\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "enum generic bound with associated-type alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
+                "enum E<T: Has<It<Good>>> {\n",
+                "    One(T)\n",
+                "    fn go(self) {\n",
+                "        match self {\n",
+                "            One(v) => needs_i64(v)\n",
+                "        }\n",
+                "    }\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "extend generic bound with associated-type alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
+                "struct Box<T> {\n",
+                "    v: T\n",
+                "}\n",
+                "extend<T: Has<It<Good>>> Box<T> {\n",
+                "    fn go(self) {\n",
+                "        needs_i64(self.v)\n",
+                "    }\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "interface associated type bound with associated-type alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "interface Maker {\n",
+                "    type Out: Has<It<Good>>\n",
+                "    fn make(self) -> Self.Out\n",
+                "}\n",
+                "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
+                "fn f<M: Maker>(m: M) {\n",
+                "    needs_i64(m.make())\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "inherited conformance check on extend bound with alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "interface Base {}\n",
+                "interface Sub: Base {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "struct Box<T> {\n",
+                "    v: T\n",
+                "}\n",
+                "extend<T: Has<i64>> Box<T>: Base {}\n",
+                "extend<T: Has<It<Good>>> Box<T>: Sub {}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "listed inheritance check on struct bound with alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "interface Base {}\n",
+                "interface Sub: Base {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "struct Box<T: Has<It<Good>>>: Sub {\n",
+                "    v: T\n",
+                "}\n",
+                "extend<T: Has<i64>> Box<T>: Base {}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "pending bound check on function parameter using scope bound",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "struct Box<T: Has<i64>> {\n",
+                "    v: T\n",
+                "}\n",
+                "fn f<T: Has<It<Good>>>(_x: Box<T>) {}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "pending bound check on struct field using scope bound",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Has<X> {}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "struct Box<T: Has<i64>> {\n",
+                "    v: T\n",
+                "}\n",
+                "struct Wrap<T: Has<It<Good>>> {\n",
+                "    b: Box<T>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "pending applied check on alias argument to bounded struct",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Tag {}\n",
+                "type It<T> = T.Item\n",
+                "struct Tagged: Tag {}\n",
+                "struct Good: Source {\n",
+                "    type Item = Tagged\n",
+                "}\n",
+                "struct Box<T: Tag> {\n",
+                "    v: T\n",
+                "}\n",
+                "fn f(_x: Box<It<Good>>) {}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "pending interface argument check on alias in bound",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface Tag {}\n",
+                "interface Uses<U: Tag> {}\n",
+                "type It<T> = T.Item\n",
+                "struct Tagged: Tag {}\n",
+                "struct Good: Source {\n",
+                "    type Item = Tagged\n",
+                "}\n",
+                "fn f<T: Uses<It<Good>>>(_x: T) {}\n",
+                "fn main() {}\n",
+            ),
+        ),
+    ] {
+        codes_row(row, src, &[]);
+    }
+}
+
+#[test]
+fn concrete_associated_type_alias_choices_should_stay_unchanged() {
+    for (row, src, expected) in [
+        (
+            "concrete mutual choice loop, unchanged",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct A: Source {\n",
+                "    type Item = It<B>\n",
+                "}\n",
+                "struct B: Source {\n",
+                "    type Item = It<A>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::UnknownType, (6, 17)), (Code::UnknownType, (9, 17))],
+        ),
+        (
+            "generic choice naming concrete alias, unchanged",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "struct W<T>: Source {\n",
+                "    type Item = It<Good>\n",
+                "    n: T\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![],
+        ),
+    ] {
+        codes_row(row, src, &expected);
+    }
+}
+
+#[test]
+fn non_conforming_associated_type_alias_fields_should_stay_unchanged() {
+    for (row, src, expected) in [
+        (
+            "non-conforming struct in field alias, unchanged",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Bad<T> {\n",
+                "    n: T\n",
+                "}\n",
+                "struct W<T> {\n",
+                "    x: It<Bad<T>>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::NotConform, (9, 8))],
+        ),
+        (
+            "non-conforming array in field alias, unchanged",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct W<T> {\n",
+                "    x: It<[T]>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::NotConform, (6, 8))],
+        ),
+    ] {
+        codes_row(row, src, &expected);
+    }
+}
+
+#[test]
+fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
+    use std::fmt::Write;
+
+    let measure = |src: &str| {
+        conformance::NORMALIZED.set(0);
+        let (_, ds) = checked(src);
+        assert!(ds.is_empty(), "unexpected diagnostics: {ds:?}");
+        conformance::NORMALIZED.get()
+    };
+
+    // Base 16 checks 16..256 (~16x the smallest size `n = 1` that runs the loop).
+    assert_near_linear_for_at("wide distinct", 16, |n| {
+        let mut src = String::from("interface Source {\n    type Item\n}\ntype It<T> = T.Item\n");
+        for i in 0..n {
+            let _ = writeln!(
+                src,
+                "struct Good{i}<T>: Source {{\n    type Item = T\n    n: T\n}}"
+            );
+            let _ = writeln!(
+                src,
+                "struct W{i}<T>: Source {{\n    type Item = It<Good{i}<T>>\n    n: T\n}}"
+            );
+        }
+        src.push_str("fn main() {}\n");
+        measure(&src)
+    });
+
+    // Identical interned types hit the snapshot cache, so steps stay constant from 16 to 64.
+    let repeated = |n: usize| {
+        let mut src = String::from(
+            "interface Source {\n    type Item\n}\ntype It<T> = T.Item\nstruct Good<T>: Source {\n    type Item = T\n    n: T\n}\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(
+                src,
+                "struct W{i}<T>: Source {{\n    type Item = It<Good<T>>\n    n: T\n}}"
+            );
+        }
+        src.push_str("fn main() {}\n");
+        measure(&src)
+    };
+    assert_eq!(repeated(64), repeated(16));
+
+    // Base 8 checks 8..128 (well under `MAX_DEPTH = 256`; exponential without `Normalizer.memo`).
+    assert_near_linear_for_at("concrete dag", 8, |depth| {
+        let mut src = String::from(
+            "interface Source {\n    type Item\n}\ntype It<T> = T.Item\nstruct Good: Source {\n    type Item = i64\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\ntype D0 = It<Good>\n",
+        );
+        for k in 0..depth {
+            let _ = writeln!(src, "type D{} = Pair<D{k}, D{k}>", k + 1);
+        }
+        let _ = writeln!(
+            src,
+            "struct W: Source {{\n    type Item = D{depth}\n}}\nfn main() {{}}"
+        );
+        measure(&src)
+    });
+}
