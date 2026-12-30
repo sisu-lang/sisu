@@ -7,7 +7,7 @@ use super::alias::{Through, Via};
 use super::expr::{fits, no_member, option_written, path, postfix};
 use super::extend::method_holder;
 use super::generic::{Declarer, GenericSig, Site, mark, mismatched, written_args};
-use super::interface::{Bounds, LangPath};
+use super::interface::LangPath;
 use super::member::{FieldOwner, Found, SafeMethod};
 use super::mut_args::{Callee, MutParts, MutSite, site_of};
 use super::names::{self, ItemId, Position, Resolved};
@@ -1694,13 +1694,8 @@ impl Checker<'_> {
         };
         let mut parts = MutParts::default();
         if param_list.len() != args.len() {
-            return self.wrong_count(
-                span,
-                callee_name.to_string(),
-                param_list.len(),
-                args,
-                Some(ret),
-            );
+            let reported = self.wrong_count(span, callee_name.to_string(), param_list.len(), args);
+            return Err(Poisoned::typed(ret, reported));
         }
         let params_opt: Vec<Option<Type>> = param_list.iter().copied().map(Some).collect();
         let checked: Vec<Checked> = args
@@ -1891,8 +1886,11 @@ impl Checker<'_> {
                 Some(ty) => self.method_name(ty, site.name.name.as_str()),
                 None => name,
             };
-            let fixed = self.counted_result(ret, &declared, owner, &bounds, site);
-            return self.wrong_count(span, name, params.len(), args, fixed);
+            return Err(
+                self.failed_counted_call((ret, &declared, owner, &bounds), site, |c| {
+                    c.wrong_count(span, name, params.len(), args)
+                }),
+            );
         }
         let checked = if declared.is_empty() {
             let checked = args
@@ -1986,35 +1984,13 @@ impl Checker<'_> {
                     (None, Ok(_)) => self.proof(span), // proof: declaration
                 };
                 let written = written_args(site, types.get(), owner.len());
-                let sig = (ret, declared.len(), owner);
-                Err(self.failed_call((solved, parted, reported), sig, written))
+                Err(self.failed_call(
+                    (solved, parted, reported),
+                    (ret, declared.len(), owner, &[]),
+                    written,
+                ))
             }
         }
-    }
-
-    /// The result type of a call at `site` that fails on its count, of a callee with the type
-    /// parameters `declared`, of which `owner` are the receiver's. `ret` is its result type, and
-    /// `bounds` those of its own parameters. The type arguments that `site` writes fix them.
-    ///
-    /// The errors of that list are reported, as the corrected call reports them. `None` when the
-    /// list fails. `None` also for the cases of `fixed_result`.
-    pub(super) fn counted_result(
-        &mut self,
-        ret: Option<Type>,
-        declared: &[Symbol],
-        owner: &[Type],
-        bounds: &[Bounds],
-        site: Site<'_>,
-    ) -> Option<Type> {
-        let own = declared.get(owner.len()..).unwrap_or_default();
-        // A list on a callee with no parameter of its own is reported elsewhere.
-        let named = if site.written.is_empty() || own.is_empty() {
-            TypeArgs::NONE
-        } else {
-            self.type_args(site.name, own, site.written, site.angles)
-                .ok()?
-        };
-        self.fixed_result(ret, declared.len(), owner, bounds, named.get())
     }
 
     /// What a count error calls the method `method` of a receiver of type `ty`: `[i64].len`.
@@ -2023,18 +1999,16 @@ impl Checker<'_> {
     }
 
     /// A call at `span` of the method `name` that wants `want` arguments and has the wrong count:
-    /// the count is the error, unless a comparison misread as a call explains it. `ret` is the
-    /// type of the call when its callee fixes it.
+    /// the count is the error, unless a comparison misread as a call explains it.
     pub(super) fn wrong_count(
         &mut self,
         span: Span,
         name: String,
         want: usize,
         args: &[ast::Arg],
-        ret: Option<Type>,
-    ) -> Checked {
+    ) -> Reported {
         self.stray(args);
-        let reported = match self.misread_in(args) {
+        match self.misread_in(args) {
             Some(reported) => reported,
             None => self.error(DiagnosticKind::ArgumentCount {
                 name,
@@ -2043,8 +2017,7 @@ impl Checker<'_> {
                 found: args.len(),
                 at: span,
             }),
-        };
-        Err(Poisoned::new(ret, reported))
+        }
     }
 
     /// The token of the report of a comparison misread as a call that one of `args`, checked,
@@ -2163,8 +2136,11 @@ impl Checker<'_> {
             // An annotation that failed its bound reported it: the value is quiet.
             let bounds = if quiet { &[] } else { &bounds[..] };
             if let Err(reported) = self.shaped(span, &name, &names, args) {
-                let fixed = self.counted_result(Some(ret), &declared, &[], bounds, site);
-                return Err(Poisoned::new(fixed, reported));
+                return Err(self.failed_counted_call(
+                    (Some(ret), &declared, &[], bounds),
+                    site,
+                    |_| reported,
+                ));
             }
             let params: Vec<_> = fields.iter().map(|(_, ty)| *ty).collect();
             let alias_checks: &[super::alias::UseCheck] = match through {
@@ -2206,8 +2182,11 @@ impl Checker<'_> {
                     }
                     // No argument settles a parameter in a call with a failed part.
                     let written = written_args(site, list.get(), 0);
-                    let held = (held.is_ok(), failed.reported());
-                    self.failed_build(held, (ret, declared.len()), written)
+                    Err(self.failed_call(
+                        (None, true, failed.reported()),
+                        (held.is_ok().then_some(ret), declared.len(), &[], &[]),
+                        written,
+                    ))
                 }
             };
         }

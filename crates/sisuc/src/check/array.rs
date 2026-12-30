@@ -714,7 +714,12 @@ impl Checker<'_> {
         self.labels(args);
         if params.len() != args.len() {
             let name = self.method_name(ty, method.name.as_str());
-            return self.wrong_count(span, name, params.len(), args, None);
+            return Err(Poisoned::untyped(self.wrong_count(
+                span,
+                name,
+                params.len(),
+                args,
+            )));
         }
         let stands = self.owner_args(func, ty).get().to_vec();
         let mut own_mistake = None;

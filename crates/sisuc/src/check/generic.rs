@@ -2296,7 +2296,9 @@ impl Checker<'_> {
     /// for `named`. `None` too when such a bound exists and `named` is empty: the arguments would
     /// bind it. The corrected call is `Error` in both cases. This reports nothing. A call that
     /// inference checked passes no `bounds`.
-    pub(super) fn fixed_result(
+    ///
+    /// `Checker::failed_call` is the sole caller.
+    fn fixed_result(
         &mut self,
         ret: Option<Type>,
         declared: usize,
@@ -2324,22 +2326,6 @@ impl Checker<'_> {
         }
     }
 
-    /// The result of a construction of a generic class or enum whose arguments `Err`. `held` says
-    /// whether an alias bound held. `ret` is the type with its parameters (`declared` of them) and
-    /// `written` the written type arguments. No argument settles a parameter in a call with a
-    /// failed part, so the call has the type that `fixed_result` gives.
-    pub(super) fn failed_build(
-        &mut self,
-        (held, reported): (bool, Reported),
-        (ret, declared): (Type, usize),
-        written: &[Type],
-    ) -> Checked {
-        let ty = held
-            .then(|| self.fixed_result(Some(ret), declared, &[], &[], written))
-            .flatten();
-        Err(Poisoned::new(ty, reported))
-    }
-
     /// The type `ty` that a generic construction that checked builds. `None` when it names an
     /// associated type that has no choice. `held` is the result of the alias checks of the
     /// construction, which run first: when they failed, their token is the one of the type.
@@ -2358,8 +2344,9 @@ impl Checker<'_> {
     }
 
     /// The poison of a failed call to a callee with `declared` type parameters and the result
-    /// `ret`. `owner` is the receiver's type arguments, `written` the type arguments that the
-    /// call writes, and `solved` what inference found. `reported` proves the failure.
+    /// `ret`. `owner` is the receiver's type arguments, `bounds` those of its own parameters,
+    /// `written` the type arguments that the call writes, and `solved` what inference found.
+    /// `reported` proves the failure.
     ///
     /// When only the receiver failed (`parted` is false), the receiver is typed and reads as its
     /// type, so `solved` stands. Otherwise the call has a failed part, and no argument settles a
@@ -2367,14 +2354,53 @@ impl Checker<'_> {
     pub(super) fn failed_call(
         &mut self,
         (solved, parted, reported): (Option<Type>, bool, Reported),
-        (ret, declared, owner): (Option<Type>, usize, &[Type]),
+        (ret, declared, owner, bounds): (Option<Type>, usize, &[Type], &[Bounds]),
         written: &[Type],
     ) -> Poisoned {
         match solved {
             Some(solved) if !parted => Poisoned::typed(solved, reported),
             _ => Poisoned::new(
-                self.fixed_result(ret, declared, owner, &[], written),
+                self.fixed_result(ret, declared, owner, bounds, written),
                 reported,
+            ),
+        }
+    }
+
+    /// The poison of a call at `site` that fails on its count or shape. `declared` holds the
+    /// callee's type parameters, and `owner` holds the receiver's type arguments. `ret` is its
+    /// result type, and `bounds` holds the bounds of its own parameters.
+    ///
+    /// This resolves `site.written` via `type_args` before it calls `make_reported`. That keeps
+    /// type argument errors before the count or shape error. When the list fails, the result is
+    /// untyped.
+    pub(super) fn failed_counted_call(
+        &mut self,
+        (ret, declared, owner, bounds): (Option<Type>, &[Symbol], &[Type], &[Bounds]),
+        site: Site<'_>,
+        make_reported: impl FnOnce(&mut Self) -> Reported,
+    ) -> Poisoned {
+        let own = declared.get(owner.len()..).unwrap_or_default();
+        // A list on a callee with no parameter of its own is reported elsewhere.
+        if site.written.is_empty() || own.is_empty() {
+            let reported = make_reported(self);
+            return self.failed_call(
+                (None, true, reported),
+                (ret, declared.len(), owner, bounds),
+                &[],
+            );
+        }
+        let named = self.type_args(site.name, own, site.written, site.angles);
+        let reported = make_reported(self);
+        match named {
+            Ok(named) => self.failed_call(
+                (None, true, reported),
+                (ret, declared.len(), owner, bounds),
+                named.get(),
+            ),
+            Err(_) => self.failed_call(
+                (None, true, reported),
+                (None, declared.len(), owner, &[]),
+                &[],
             ),
         }
     }
@@ -2422,8 +2448,11 @@ impl Checker<'_> {
                 Err(reported) => {
                     self.stray(args);
                     // A list that failed binds nothing: only the receiver binds the result.
-                    let ty = self.fixed_result(sig.ret, sig.declared.len(), sig.owner, &[], &[]);
-                    return Err(Poisoned::new(ty, reported));
+                    return Err(self.failed_call(
+                        (None, true, reported),
+                        (sig.ret, sig.declared.len(), sig.owner, &[]),
+                        &[],
+                    ));
                 }
             };
             named = list.get().len();
@@ -3895,10 +3924,14 @@ impl Checker<'_> {
                 .iter()
                 .map(|ty| ty.unwrap_or(*REJECTED))
                 .collect();
-            let ty = self.fixed_result(sig.ret, sig.declared.len(), sig.owner, &[], &named);
+            let poison = self.failed_call(
+                (None, true, reported),
+                (sig.ret, sig.declared.len(), sig.owner, &[]),
+                &named,
+            );
             return Err(Poisoned {
-                kept: ty.is_none() && call.slots.iter().flatten().any(is_kept),
-                ..Poisoned::new(ty, reported)
+                kept: poison.ty.is_none() && call.slots.iter().flatten().any(is_kept),
+                ..poison
             });
         }
         let mut exact_dep = vec![false; args.len()];
