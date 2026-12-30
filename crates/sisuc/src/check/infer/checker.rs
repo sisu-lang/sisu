@@ -786,15 +786,15 @@ impl Checker<'_> {
         #[cfg(test)]
         crate::check::interface::BOUND_OBLIGATION_STEPS
             .set(crate::check::interface::BOUND_OBLIGATION_STEPS.get() + 1);
-        let (at, bound, on, need_method, implied) = (
+        let bound = obligation.bound.clone();
+        let (at, on, need_method, implied) = (
             obligation.at,
-            obligation.bound,
             obligation.on,
             obligation.need_method,
             obligation.implied,
         );
         if let Some((next_idx, open)) =
-            self.first_open_applied_arg(bound, obligation.arg_cursor.get())
+            self.first_open_applied_arg(&bound, obligation.arg_cursor.get())
         {
             obligation.arg_cursor.set(next_idx);
             let snapshot = self.table.snapshot();
@@ -805,7 +805,7 @@ impl Checker<'_> {
         let ty = self.resolved(on);
         let need = need_method.map(|method| self.block_need(method.as_str(), ty));
         // A bound that fails is reported here; the call keeps its type.
-        let _ = self.check_applied_bound(at, ty, bound, need, implied);
+        let _ = self.check_applied_bound(at, ty, &bound, need, implied);
     }
 
     /// Checks each obligation that still waits when the function ends, with each open `Int` as
@@ -868,7 +868,7 @@ impl Checker<'_> {
             };
             let (at, bound, need_method, implied) = (
                 obligation.at,
-                obligation.bound,
+                &obligation.bound,
                 obligation.need_method,
                 obligation.implied,
             );
@@ -882,7 +882,7 @@ impl Checker<'_> {
                 continue;
             };
             let need = need_method.map(|method| self.block_need(method.as_str(), ty));
-            let _ = self.check_applied_bound(at, ty, resolved_bound, need, implied);
+            let _ = self.check_applied_bound(at, ty, &resolved_bound, need, implied);
         }
     }
 
@@ -1091,9 +1091,12 @@ impl Checker<'_> {
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return false;
         }
-        let (on, bound, arg_cursor) =
-            (obligation.on, obligation.bound, obligation.arg_cursor.get());
-        self.bound_breaks_applied(on, bound, arg_cursor)
+        let (on, bound, arg_cursor) = (
+            obligation.on,
+            obligation.bound.clone(),
+            obligation.arg_cursor.get(),
+        );
+        self.bound_breaks_applied(on, &bound, arg_cursor)
     }
 
     /// Ends the snapshot `to`, keeps what happened since, and reports each check that became ready

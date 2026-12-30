@@ -161,7 +161,7 @@ impl<'a> Checker<'_> {
             if usable.is_some() {
                 self.signatures[func.0].extension = Some(at);
             }
-            if let Some(Some((bound, _))) = interface {
+            if let Some(Some((bound, _))) = &interface {
                 self.signatures[func.0].conformance = Some((bound.interface, bound.args));
             }
             // A struct or an enum takes `mut self` with no type: the `:` is E0011, as the
@@ -278,13 +278,13 @@ impl<'a> Checker<'_> {
             {
                 return Some((i, Err(param)));
             }
-            for &b in &bounds.list {
-                let args = self.subst_args(b.args, stands.get());
-                if on.holds_infer() || args.holds_infer() {
+            for b in &bounds.list {
+                let applied = self.apply_bound(b, stands.get());
+                if on.holds_infer() || self.open_bound_watch(on, &applied).is_some() {
                     continue;
                 }
-                if !self.conforms(on, b.interface, args) {
-                    return Some((i, Ok(b)));
+                if !self.conforms_applied(on, &applied) {
+                    return Some((i, Ok(b.clone())));
                 }
             }
         }
@@ -309,8 +309,15 @@ impl<'a> Checker<'_> {
         match bound {
             Ok(bound) => {
                 let need = self.block_need(method, stands.get()[i]);
-                (self.check_bound_of(span, stands.get()[i], bound, stands.get(), Some(need), None))
-                    .expect_err("a bound that fails should be reported")
+                (self.check_bound_of(
+                    span,
+                    stands.get()[i],
+                    &bound,
+                    stands.get(),
+                    Some(need),
+                    None,
+                ))
+                .expect_err("a bound that fails should be reported")
             }
             Err(param) => {
                 let on = self.table.resolve(stands.get()[i]);
@@ -435,6 +442,22 @@ impl<'a> Checker<'_> {
         let resolved = self.resolve(ty);
         self.extend_head = None;
         let resolved = resolved?;
+        if let ast::TypeKind::Applied(applied) = &ty.kind
+            && !applied.bindings.is_empty()
+        {
+            let base = self.source.type_text(ty.bare).into_owned();
+            for binding in &applied.bindings {
+                self.error(DiagnosticKind::UnknownType {
+                    name: binding.name.name.to_string(),
+                    at: binding.name.span,
+                    form: crate::diagnostic::UnknownForm::NoAssociated {
+                        base: base.clone(),
+                        add: None,
+                    },
+                });
+            }
+            return None;
+        }
         let form = match resolved.kind() {
             TypeKind::Struct(..) | TypeKind::Enum(..) if !resolved.has_assoc() => {
                 return Some(resolved);

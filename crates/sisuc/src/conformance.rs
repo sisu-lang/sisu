@@ -809,6 +809,30 @@ fn record_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
             if !yes {
                 return false;
             }
+            for eq in &bound.bindings {
+                let Some(expected) = normalize(src.conformances, eq.ty.subst(stands.get())) else {
+                    continue;
+                };
+                let iargs: Option<Vec<Type>> = eq
+                    .iargs
+                    .get()
+                    .iter()
+                    .map(|&arg| normalize(src.conformances, arg.subst(stands.get())))
+                    .collect();
+                let Some(iargs) = iargs else { continue };
+                let actual_assoc = Type::intern(TypeKind::Assoc(
+                    part,
+                    eq.declarer,
+                    TypeArgs::intern(&iargs),
+                    eq.k,
+                ));
+                let Some(actual) = normalize(src.conformances, actual_assoc) else {
+                    continue;
+                };
+                if actual != expected {
+                    return false;
+                }
+            }
         }
     }
     true
@@ -2937,6 +2961,7 @@ mod tests {
                 bounds: vec![vec![crate::tir::ParamBound {
                     interface: InterfaceId(5),
                     args: TypeArgs::intern(&[item]),
+                    bindings: Vec::new(),
                 }]],
                 no_copy: Vec::new(),
             },

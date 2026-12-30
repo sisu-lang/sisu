@@ -753,7 +753,7 @@ impl Checker<'_> {
                     help,
                     None,
                 );
-                for &b in &param_bounds.list {
+                for b in &param_bounds.list {
                     let applied = self.apply_bound(b, &vars);
                     waits.push(super::generic::OpenWait {
                         at: span,

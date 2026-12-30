@@ -101,7 +101,7 @@ impl Checker<'_> {
                 let _ = self.make_check(UseCheck::Applied(any), Span::new(0, 0));
             } else {
                 let ats = applied.args.iter().map(|arg| arg.span).collect();
-                self.check_arguments(bound, any, ats);
+                self.check_arguments(bound.clone(), any, ats);
             }
         }
         self.record(Used::Interface(bound.interface), bound.at);
@@ -158,7 +158,7 @@ impl Checker<'_> {
     }
 
     /// Reports that the interface of `bound` cannot be `any`, for the reason `reason`.
-    pub(super) fn cannot_be_any(&mut self, bound: Bound, reason: AnyReason) -> Reported {
+    pub(super) fn cannot_be_any(&mut self, bound: &Bound, reason: AnyReason) -> Reported {
         let method = |this: &Self, at: usize| {
             this.interfaces[reason.owner.0].requirements[at]
                 .name

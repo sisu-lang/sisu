@@ -800,11 +800,7 @@ impl Checker<'_> {
         match check {
             UseCheck::Applied(ty) => match ty.kind() {
                 TypeKind::Any(interface, args) => {
-                    let bound = Bound {
-                        interface,
-                        args,
-                        at,
-                    };
+                    let bound = Bound::plain(interface, args, at);
                     let _ = self.check_or_wait_in_call(
                         super::interface::Check::Arguments {
                             bound,
@@ -829,11 +825,7 @@ impl Checker<'_> {
                 at: bound_at,
                 base,
             } => {
-                let bound = Bound {
-                    interface,
-                    args: TypeArgs::NONE,
-                    at: bound_at,
-                };
+                let bound = Bound::plain(interface, TypeArgs::NONE, bound_at);
                 self.check_or_wait_in_call(
                     super::interface::Check::Conforms {
                         ty,

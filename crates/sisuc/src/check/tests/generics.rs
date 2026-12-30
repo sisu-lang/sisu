@@ -16488,19 +16488,15 @@ struct Bad {}
             Type::intern(TypeKind::Assoc(a, has, TypeArgs::NONE, 0)),
             Type::intern(TypeKind::Assoc(b, has, TypeArgs::NONE, 0)),
         ]);
-        let bound = interface::Bound {
-            interface: has,
-            args: list,
-            at: Span::new(0, 0),
-        };
-        let applied = c.apply_bound(bound, params);
+        let bound = interface::Bound::plain(has, list, Span::new(0, 0));
+        let applied = c.apply_bound(&bound, params);
         let expected = c.subst_args(list, params);
-        assert_eq!(c.resolve_applied_args(applied), expected);
+        assert_eq!(c.resolve_applied_args(&applied), expected);
         let defaulted = c
-            .default_applied_bound(applied)
+            .default_applied_bound(&applied)
             .expect("closed mixed projections should default to Some");
-        assert_eq!(c.resolve_applied_args(defaulted), expected);
-        assert_eq!(c.bound_watch_or_closed(Type::I64, applied), (Type::I64, 2));
+        assert_eq!(c.resolve_applied_args(&defaulted), expected);
+        assert_eq!(c.bound_watch_or_closed(Type::I64, &applied), (Type::I64, 2));
     });
 }
 
@@ -16517,24 +16513,20 @@ fn resolve_applied_args_should_preserve_unchanged_list_and_copy_on_change() {
         let p0 = Type::intern(TypeKind::Param(Symbol::intern("X"), 0));
         let p1 = Type::intern(TypeKind::Param(Symbol::intern("Y"), 1));
         let p2 = Type::intern(TypeKind::Param(Symbol::intern("Z"), 2));
-        let bound = interface::Bound {
-            interface: has,
-            args: TypeArgs::intern(&[p0, p1, p2]),
-            at: Span::new(0, 0),
-        };
-        let applied = c.apply_bound(bound, &[v0, v1, v2]);
+        let bound = interface::Bound::plain(has, TypeArgs::intern(&[p0, p1, p2]), Span::new(0, 0));
+        let applied = c.apply_bound(&bound, &[v0, v1, v2]);
         assert_eq!(
-            c.resolve_applied_args(applied),
+            c.resolve_applied_args(&applied),
             TypeArgs::intern(&[v0, v1, v2])
         );
         assert!(c.unify(v1, Type::I64));
         assert_eq!(
-            c.resolve_applied_args(applied),
+            c.resolve_applied_args(&applied),
             TypeArgs::intern(&[v0, Type::I64, v2])
         );
         assert!(c.unify(v0, Type::BOOL));
         assert_eq!(
-            c.resolve_applied_args(applied),
+            c.resolve_applied_args(&applied),
             TypeArgs::intern(&[Type::BOOL, Type::I64, v2])
         );
     });

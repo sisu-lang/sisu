@@ -1861,9 +1861,9 @@ impl Checker<'_> {
                         on,
                     );
                 }
-                for &b in &param_bounds.list {
+                for b in &param_bounds.list {
                     let applied = self.apply_bound(b, &with);
-                    if let Some((wait_on, arg_cursor)) = self.open_bound_watch(on, applied) {
+                    if let Some((wait_on, arg_cursor)) = self.open_bound_watch(on, &applied) {
                         self.record_bound_obligation(
                             super::generic::BoundObligation {
                                 at: span,

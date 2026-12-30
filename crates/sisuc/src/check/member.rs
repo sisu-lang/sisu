@@ -654,18 +654,16 @@ impl Checker<'_> {
             let (at, func) = self.extension_methods[&key][k];
             let ext = &self.extensions[at];
             // A plain block has no interface, and so no conformance.
-            let Some((bound, _)) = ext.interface.filter(|_| !ext.duplicate) else {
+            let Some((bound, _)) = ext.interface.as_ref().filter(|_| !ext.duplicate) else {
                 continue;
             };
+            let (interface, args) = (bound.interface, bound.args);
             let Some(stands) = self.covers(at, ty) else {
                 continue;
             };
             if self.block_holds(at, stands) {
-                self.candidates.push((
-                    func,
-                    bound.interface,
-                    self.subst_args(bound.args, stands.get()),
-                ));
+                self.candidates
+                    .push((func, interface, self.subst_args(args, stands.get())));
             } else {
                 self.failed_block.get_or_insert((at, func));
             }

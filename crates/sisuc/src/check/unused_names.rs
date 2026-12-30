@@ -345,12 +345,20 @@ impl Checker<'_> {
     pub(super) fn record_block_bounds(&mut self, block: usize) {
         let bounds = self.extensions[block].bounds.iter().flat_map(|b| &b.list);
         let from = Owner::Block(block);
-        let uses = bounds.map(|b| Use {
-            from,
-            to: Used::Interface(b.interface),
-            at: b.at,
-        });
-        self.uses.extend(uses);
+        for b in bounds {
+            self.uses.push(Use {
+                from,
+                to: Used::Interface(b.interface),
+                at: b.at,
+            });
+            for interface in b.binding_types().flat_map(Type::anys) {
+                self.uses.push(Use {
+                    from,
+                    to: Used::Interface(interface),
+                    at: b.at,
+                });
+            }
+        }
     }
 
     /// The owner's index among the owners: its `FuncId`; for a block, the number of functions plus
@@ -1041,6 +1049,9 @@ impl Checker<'_> {
             let assoc = info.assoc.iter().flat_map(|a| &a.bounds.list);
             for bound in inherited.chain(requirements).chain(own).chain(assoc) {
                 use_interface(used, &mut to_follow, bound.interface.0);
+                for interface in bound.binding_types().flat_map(Type::anys) {
+                    use_interface(used, &mut to_follow, interface.0);
+                }
             }
             // The `any` types in the types of its requirements.
             let written = (info.requirements.iter())
@@ -1092,12 +1103,22 @@ impl Checker<'_> {
                 unreachable!("only a class, a struct or an enum is started by a use")
             }
         };
+        let bound_anys = bounds
+            .iter()
+            .flat_map(|b| &b.list)
+            .flat_map(super::interface::Bound::binding_types)
+            .flat_map(Type::anys);
         let bounds = bounds
             .iter()
             .flat_map(|b| &b.list)
             .map(|bound| bound.interface);
         let chosen = chosen.get(&holder).into_iter().flatten().copied();
-        bounds.chain(declared.chain(chosen).flat_map(Type::anys))
+        bounds.chain(
+            declared
+                .chain(chosen)
+                .flat_map(Type::anys)
+                .chain(bound_anys),
+        )
     }
 
     /// The class, enum or struct of each function that is a method, by its `FuncId`.

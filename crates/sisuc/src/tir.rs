@@ -317,12 +317,22 @@ pub(crate) struct Conformance {
     pub(crate) no_copy: Vec<bool>,
 }
 
+/// An associated type equality binding `Assoc = Type` attached to a [`ParamBound`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AssocEq {
+    pub(crate) declarer: InterfaceId,
+    pub(crate) iargs: TypeArgs,
+    pub(crate) k: u32,
+    pub(crate) ty: Type,
+}
+
 /// A bound of a type parameter of a conformance block: the interface and its arguments (without
 /// `Self`), over the same type parameters as the block's target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ParamBound {
     pub(crate) interface: InterfaceId,
     pub(crate) args: TypeArgs,
+    pub(crate) bindings: Vec<AssocEq>,
 }
 
 /// The conformances of a program, by interface. A target without parameters is indexed by its

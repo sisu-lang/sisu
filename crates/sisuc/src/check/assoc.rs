@@ -642,6 +642,17 @@ impl Checker<'_> {
             .map(|b| Bound {
                 interface: b.interface,
                 args: b.args.subst(&with),
+                bindings: b.bindings.as_ref().map(|list| {
+                    list.iter()
+                        .map(|eq| super::interface::BoundBinding {
+                            declarer: eq.declarer,
+                            iargs: eq.iargs.subst(&with),
+                            k: eq.k,
+                            ty: eq.ty.subst(&with),
+                            at: eq.at,
+                        })
+                        .collect()
+                }),
                 at: b.at,
             })
             .collect();
@@ -680,7 +691,13 @@ impl Checker<'_> {
     }
 }
 
-const REDUCE_STEP_LIMIT: usize = 64;
+const REDUCE_CHAIN_LIMIT: usize = 512;
+
+#[cfg(test)]
+thread_local! {
+    /// Non-memoized visits performed by `AssocReducer::step` on this thread.
+    pub(super) static REDUCE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Reduces associated type projections in `ty` under binding rules 1, 2, 4, and 5. Stops lazily
 /// when no binding matches and guards against cyclic bindings.
@@ -708,11 +725,11 @@ pub(super) fn reduce_assoc_budgeted(
         scope_bounds,
         active: rustc_hash::FxHashSet::default(),
         memo: FxHashMap::default(),
-        steps: 0,
+        chain_depth: 0,
         exhausted: false,
         budget: budget.as_deref_mut(),
     };
-    let result = reducer.step(ty);
+    let (result, _) = reducer.step(ty);
     if reducer.exhausted {
         Err(BudgetExhausted)
     } else {
@@ -725,30 +742,43 @@ struct AssocReducer<'a, 'b> {
     scope_bounds: &'a [super::interface::Bounds],
     active: rustc_hash::FxHashSet<Type>,
     memo: FxHashMap<Type, Type>,
-    steps: usize,
+    chain_depth: usize,
     exhausted: bool,
     budget: Option<&'b mut usize>,
 }
 
 impl AssocReducer<'_, '_> {
-    fn step(&mut self, ty: Type) -> Type {
-        if self.exhausted || !ty.has_assoc() || self.steps >= REDUCE_STEP_LIMIT {
-            return ty;
+    /// Returns `(reduced_type, tainted)`, where `tainted` is true when any subtree hit an active
+    /// cycle, the chain limit, or budget exhaustion. Untainted subtrees are memoized even when an
+    /// outer ancestor is in `self.active`.
+    fn step(&mut self, ty: Type) -> (Type, bool) {
+        if self.exhausted || !ty.has_assoc() {
+            return (ty, self.exhausted);
+        }
+        if self.chain_depth >= REDUCE_CHAIN_LIMIT {
+            return (ty, true);
         }
         if crate::conformance::spend_budget(&mut self.budget, 1).is_err() {
             self.exhausted = true;
-            return ty;
+            return (ty, true);
         }
         if let Some(&done) = self.memo.get(&ty) {
-            return done;
+            return (done, false);
         }
-        let result = crate::conformance::ensure_stack(|| {
-            let current = ty.map_children(|child| self.step(child));
+        #[cfg(test)]
+        REDUCE_STEPS.set(REDUCE_STEPS.get() + 1);
+        let (result, tainted) = crate::conformance::ensure_stack(|| {
+            let mut child_tainted = false;
+            let current = ty.map_children(|child| {
+                let (next, tainted) = self.step(child);
+                child_tainted |= tainted;
+                next
+            });
             if self.exhausted {
-                return ty;
+                return (ty, true);
             }
             let TypeKind::Assoc(next_base, iface, next_args, k) = current.kind() else {
-                return current;
+                return (current, child_tainted);
             };
             let Some(rhs) = match_assoc_binding(
                 self.interfaces,
@@ -758,20 +788,24 @@ impl AssocReducer<'_, '_> {
                 next_args,
                 k as usize,
             ) else {
-                return current;
+                return (current, child_tainted);
             };
-            if rhs == current || !self.active.insert(current) {
-                return current;
+            if rhs == current {
+                return (current, child_tainted);
             }
-            self.steps += 1;
-            let reduced = self.step(rhs);
+            if !self.active.insert(current) {
+                return (current, true);
+            }
+            self.chain_depth += 1;
+            let (reduced, rhs_tainted) = self.step(rhs);
+            self.chain_depth -= 1;
             self.active.remove(&current);
-            reduced
+            (reduced, child_tainted || rhs_tainted)
         });
-        if !self.exhausted && self.steps < REDUCE_STEP_LIMIT && self.active.is_empty() {
+        if !tainted {
             self.memo.insert(ty, result);
         }
-        result
+        (result, tainted)
     }
 }
 
@@ -786,8 +820,9 @@ fn match_assoc_binding(
     if let TypeKind::Param(_, place) = base.kind() {
         let bounds = scope_bounds.get(place as usize)?;
         return bounds
-            .bindings
+            .list
             .iter()
+            .flat_map(Bound::bindings_iter)
             .find(|b| b.declarer == iface && b.k == k && b.iargs == iargs)
             .map(|b| b.ty);
     }
@@ -798,8 +833,9 @@ fn match_assoc_binding(
         with.extend_from_slice(owner_args.get());
         return assoc
             .bounds
-            .bindings
+            .list
             .iter()
+            .flat_map(Bound::bindings_iter)
             .find(|b| b.declarer == iface && b.k == k && b.iargs.subst(&with) == iargs)
             .map(|b| b.ty.subst(&with));
     }

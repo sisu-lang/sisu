@@ -577,11 +577,34 @@ fn unused_names_should_keep_interfaces_named_in_assoc_bindings() {
     let src = "\
 interface Foo { fn id(self) -> i64 }
 interface B { type Iter: Iterator<Item = any Foo> }
-fn use_b<T: B>(_x: T) {}
+fn _use_b<T: B>(_x: T) {}
 fn main() {}";
     let codes = check_codes(src);
     assert!(
         !codes.contains(&Code::UnusedItem),
         "expected no W0012, got {codes:?}"
     );
+}
+
+#[test]
+fn assoc_binding_dag_should_reduce_in_linear_steps() {
+    use std::fmt::Write as _;
+    // GIVEN a shared binary type DAG of depth `n` inside an associated type binding
+    // WHEN the checker reduces the projected associated type
+    // THEN `REDUCE_STEPS` grows linearly with `n` instead of exponentially
+    crate::mir::tests::assert_near_linear_at(8, |depth| {
+        let mut src = String::from("struct P<A, B> { a: A\n b: B }\ntype D0<X> = X\n");
+        for i in 1..=depth {
+            let prev = i - 1;
+            let _ = writeln!(src, "type D{i}<X> = P<D{prev}<X>, D{prev}<X>>");
+        }
+        let _ = writeln!(
+            src,
+            "interface Boom {{\n    type Item\n    type Big: Boom<Item = D{depth}<Item>>\n    fn big(self) -> Big\n    fn item(self) -> Item\n}}\nfn f<S: Boom>(s: S) {{ let _ = s.big().item() }}\nfn main() {{}}"
+        );
+        crate::check::assoc::REDUCE_STEPS.set(0);
+        let got = diags(&src);
+        assert!(got.is_empty(), "depth {depth} failed: {got:?}");
+        crate::check::assoc::REDUCE_STEPS.get()
+    });
 }

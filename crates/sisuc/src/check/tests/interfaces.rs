@@ -595,11 +595,7 @@ fn closure(
             else {
                 panic!("{name} should be an interface");
             };
-            Bound {
-                interface,
-                args: TypeArgs::intern(args),
-                at: Span::new(0, 0),
-            }
+            Bound::plain(interface, TypeArgs::intern(args), Span::new(0, 0))
         })
         .collect();
     let mut out = Vec::new();
