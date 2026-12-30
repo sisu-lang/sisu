@@ -2359,3 +2359,104 @@ fn f(mut a: A?) {
         "non-verify chained write should emit no cover statement:\n{f}"
     );
 }
+
+#[test]
+fn chained_optional_write_should_emit_per_step_cover_and_box_projection_in_verify_mode() {
+    let src = "\
+struct S0 {
+    p: S1
+}
+struct S1 {
+    _p: S0?
+    opt: [i64]?
+}
+struct Counter {
+    n: i64
+    s: string
+    xs: [i64]
+    fn bump(mut self) { self.n += 1 }
+}
+struct Holder {
+    c: Counter?
+}
+fn set_boxed(mut s: S0) {
+    s.p.opt?.push(7)
+}
+fn touch_all(mut h: Holder?) {
+    h?.c?.n += 1
+    h?.c?.s += \"x\"
+    h?.c?.xs?.push(7)
+    h?.c?.bump()
+}
+@test
+fn check() {
+    let mut s = S0(p: S1(_p: None, opt: Some([1])))
+    set_boxed(mut s)
+    assert(s.p.opt?.len() == 2)
+    let mut h: Holder? = Holder(c: Counter(n: 1, s: \"a\", xs: [1]))
+    touch_all(mut h)
+    assert(h?.c?.n == 3 && h?.c?.s == \"ax\" && h?.c?.xs?.len() == 2)
+}
+";
+    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+    let parsed = crate::parser::parse_ok(src);
+    let (checked, diags) =
+        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
+    assert!(diags.is_empty(), "verify check diagnostics: {diags:?}");
+    let mut checked = checked.expect("source should check");
+    let map = crate::coverage::number_program(&mut checked);
+    let mono = crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
+        .expect("source should monomorphize");
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    let text = print(&mir, &mono);
+
+    let set_boxed = function(&text, "set_boxed");
+    assert!(
+        set_boxed.contains("test_present (s#0.p as box).opt"),
+        "verify mode should project through Box for non-optional boxed fields:\n{set_boxed}"
+    );
+    let set_covers: Vec<&str> = set_boxed
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("cover "))
+        .collect();
+    assert_eq!(
+        set_covers.len(),
+        3,
+        "fn entry plus one `?.` step should emit 3 cover points:\n{set_boxed}"
+    );
+    assert_eq!(
+        set_covers
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        3,
+        "all 3 cover IDs should be distinct:\n{set_boxed}"
+    );
+
+    let touch_all = function(&text, "touch_all");
+    let touch_covers: Vec<&str> = touch_all
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("cover "))
+        .collect();
+    assert_eq!(
+        touch_covers.len(),
+        17,
+        "fn entry plus four 2-step chained statements should emit 17 cover points:\n{touch_all}"
+    );
+    assert_eq!(
+        touch_covers
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        17,
+        "all 17 cover IDs in touch_all should be distinct:\n{touch_all}"
+    );
+    assert_eq!(
+        map.points.len(),
+        21,
+        "coverage map should number all 21 points, got {}",
+        map.points.len()
+    );
+}
