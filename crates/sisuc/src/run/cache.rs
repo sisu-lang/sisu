@@ -5,7 +5,7 @@ use std::fs::{self, DirBuilder, Permissions};
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
@@ -15,6 +15,26 @@ use crate::{Allocator, Backend, Sanitizer};
 
 /// Schema tag included in every cache key.
 pub(super) const SCHEMA_VERSION: &str = "sisu-run-cache-v1";
+
+/// Default maximum total size of cached executables (1 GiB).
+pub(super) const DEFAULT_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Minimum age before stale `.tmp-sisu-*` staging entries are swept (1 hour).
+pub(super) const STALE_TMP_AGE: Duration = Duration::from_secs(3600);
+
+/// Parsed value of `SISU_CACHE_MAX_SIZE`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SizeLimit {
+    Bytes(u64),
+    Unlimited,
+}
+
+/// Summary of entries evicted during post-write cache maintenance.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct EvictionReport {
+    pub(super) evicted_count: usize,
+    pub(super) evicted_bytes: u64,
+}
 
 /// Metadata stamp identifying a compiler or runtime binary without reading its bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,6 +358,184 @@ pub(super) fn sync_and_install(staged_exe: &Path, cache_path: &Path) -> Result<(
     file.sync_all().map_err(|e| e.to_string())?;
     drop(file);
     fs::rename(staged_exe, cache_path).map_err(|e| e.to_string())
+}
+
+/// Parses `SISU_CACHE_MAX_SIZE` into a size limit and an optional invalid raw value.
+pub(super) fn parse_max_size(raw: Option<&OsStr>) -> (SizeLimit, Option<String>) {
+    let Some(raw) = raw else {
+        return (SizeLimit::Bytes(DEFAULT_MAX_BYTES), None);
+    };
+    let Some(text) = raw.to_str() else {
+        return (
+            SizeLimit::Bytes(DEFAULT_MAX_BYTES),
+            Some(raw.to_string_lossy().into_owned()),
+        );
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return (SizeLimit::Bytes(DEFAULT_MAX_BYTES), None);
+    }
+    if trimmed.eq_ignore_ascii_case("unlimited") {
+        return (SizeLimit::Unlimited, None);
+    }
+    let digits_end = trimmed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let digits = &trimmed[..digits_end];
+    let suffix = trimmed[digits_end..].trim_start();
+    let parsed = (!digits.is_empty())
+        .then(|| digits.parse::<u64>().ok())
+        .flatten()
+        .and_then(|value| {
+            let mult = size_multiplier(suffix)?;
+            value.checked_mul(mult)
+        });
+    match parsed {
+        Some(bytes) => (SizeLimit::Bytes(bytes), None),
+        None => (SizeLimit::Bytes(DEFAULT_MAX_BYTES), Some(text.to_owned())),
+    }
+}
+
+fn size_multiplier(suffix: &str) -> Option<u64> {
+    const KIB: u64 = 1024;
+    const KB: u64 = 1000;
+    if suffix.is_empty() || suffix.eq_ignore_ascii_case("b") {
+        Some(1)
+    } else if suffix.eq_ignore_ascii_case("k") || suffix.eq_ignore_ascii_case("kib") {
+        Some(KIB)
+    } else if suffix.eq_ignore_ascii_case("m") || suffix.eq_ignore_ascii_case("mib") {
+        Some(KIB * KIB)
+    } else if suffix.eq_ignore_ascii_case("g") || suffix.eq_ignore_ascii_case("gib") {
+        Some(KIB * KIB * KIB)
+    } else if suffix.eq_ignore_ascii_case("t") || suffix.eq_ignore_ascii_case("tib") {
+        Some(KIB * KIB * KIB * KIB)
+    } else if suffix.eq_ignore_ascii_case("kb") {
+        Some(KB)
+    } else if suffix.eq_ignore_ascii_case("mb") {
+        Some(KB * KB)
+    } else if suffix.eq_ignore_ascii_case("gb") {
+        Some(KB * KB * KB)
+    } else if suffix.eq_ignore_ascii_case("tb") {
+        Some(KB * KB * KB * KB)
+    } else {
+        None
+    }
+}
+
+/// Reports whether `name` is a 64-character lowercase ASCII hexadecimal cache key.
+pub(super) fn is_hex_key(name: &str) -> bool {
+    name.len() == 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Reports whether `name` matches `.tmp-sisu-<ascii-digits>-<ascii-digits>`.
+pub(super) fn is_stale_tmp_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(".tmp-sisu-") else {
+        return false;
+    };
+    let Some((pid, nanos)) = rest.split_once('-') else {
+        return false;
+    };
+    !pid.is_empty()
+        && !nanos.is_empty()
+        && pid.bytes().all(|b| b.is_ascii_digit())
+        && nanos.bytes().all(|b| b.is_ascii_digit())
+}
+
+struct CacheEntry {
+    name: String,
+    path: PathBuf,
+    len: u64,
+    mtime: SystemTime,
+}
+
+/// Sweeps stale staging entries and evicts oldest cached files until total size fits `limit`.
+pub(super) fn evict_and_sweep(
+    dir: &Path,
+    limit: SizeLimit,
+    keep_name: &str,
+    now: SystemTime,
+    stale_age: Duration,
+) -> Result<EvictionReport, String> {
+    let entries = fs::read_dir(dir).map_err(|e| e.to_string())?;
+    let mut candidates = Vec::new();
+    let mut total_bytes = 0u64;
+
+    for entry in entries {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let path = entry.path();
+        if is_stale_tmp_name(&name) {
+            sweep_if_stale(&path, now, stale_age);
+            continue;
+        }
+        if matches!(limit, SizeLimit::Bytes(_)) && is_hex_key(&name) {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let len = meta.len();
+            let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            total_bytes = total_bytes.saturating_add(len);
+            candidates.push(CacheEntry {
+                name,
+                path,
+                len,
+                mtime,
+            });
+        }
+    }
+
+    let SizeLimit::Bytes(max_bytes) = limit else {
+        return Ok(EvictionReport::default());
+    };
+    if total_bytes <= max_bytes {
+        return Ok(EvictionReport::default());
+    }
+    candidates.sort_by(|left, right| {
+        left.mtime
+            .cmp(&right.mtime)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    let mut report = EvictionReport::default();
+    for candidate in candidates {
+        if total_bytes <= max_bytes {
+            break;
+        }
+        if candidate.name == keep_name {
+            continue;
+        }
+        if fs::remove_file(&candidate.path).is_ok() {
+            total_bytes = total_bytes.saturating_sub(candidate.len);
+            report.evicted_count += 1;
+            report.evicted_bytes = report.evicted_bytes.saturating_add(candidate.len);
+        }
+    }
+    Ok(report)
+}
+
+fn sweep_if_stale(path: &Path, now: SystemTime, stale_age: Duration) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    let Ok(mtime) = meta.modified() else {
+        return;
+    };
+    if now.duration_since(mtime).is_ok_and(|age| age > stale_age) {
+        if meta.is_dir() {
+            drop(fs::remove_dir_all(path));
+        } else {
+            drop(fs::remove_file(path));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -765,5 +963,150 @@ mod tests {
             matches!(fallback, Lookup::Fallback(_)),
             "foreign uid lookup should fall back: {fallback:?}"
         );
+    }
+
+    #[test]
+    fn trust_checks_should_reject_untrusted_types_empty_and_modes() {
+        let root = std::env::temp_dir().join(format!("sisu-cache-modes-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        fs::create_dir_all(&root).expect("creates test dir");
+        let uid = current_euid();
+
+        let not_a_dir = root.join("file");
+        fs::write(&not_a_dir, b"x").expect("writes file");
+        fs::set_permissions(&not_a_dir, Permissions::from_mode(0o700)).expect("sets 0o700");
+        let not_a_dir_meta = fs::metadata(&not_a_dir).expect("stats file");
+        assert!(
+            check_dir_trust(&not_a_dir_meta, uid, &not_a_dir)
+                .is_err_and(|err| err.contains("not a directory"))
+        );
+
+        let world_dir = root.join("world_dir");
+        fs::create_dir(&world_dir).expect("creates world dir");
+        fs::set_permissions(&world_dir, Permissions::from_mode(0o777)).expect("sets 0o777");
+        let world_dir_meta = fs::metadata(&world_dir).expect("stats world dir");
+        assert!(
+            check_dir_trust(&world_dir_meta, uid, &world_dir)
+                .is_err_and(|err| err.contains("group-writable or world-writable"))
+        );
+
+        let symlink = root.join("sym");
+        std::os::unix::fs::symlink(&not_a_dir, &symlink).expect("creates symlink");
+        let sym_meta = fs::symlink_metadata(&symlink).expect("stats symlink");
+        assert!(
+            check_entry_trust(&sym_meta, uid, &symlink)
+                .is_err_and(|err| err.contains("not a regular file"))
+        );
+
+        let empty = root.join("empty");
+        fs::write(&empty, b"").expect("writes empty file");
+        fs::set_permissions(&empty, Permissions::from_mode(0o700)).expect("sets 0o700");
+        let empty_meta = fs::symlink_metadata(&empty).expect("stats empty file");
+        assert!(check_entry_trust(&empty_meta, uid, &empty).is_err());
+
+        let no_exec = root.join("no_exec");
+        fs::write(&no_exec, b"bin").expect("writes non-exec file");
+        fs::set_permissions(&no_exec, Permissions::from_mode(0o600)).expect("sets 0o600");
+        let no_exec_meta = fs::symlink_metadata(&no_exec).expect("stats non-exec file");
+        assert!(check_entry_trust(&no_exec_meta, uid, &no_exec).is_err());
+
+        let world_file = root.join("world_file");
+        fs::write(&world_file, b"bin").expect("writes world file");
+        fs::set_permissions(&world_file, Permissions::from_mode(0o777)).expect("sets 0o777");
+        let world_file_meta = fs::symlink_metadata(&world_file).expect("stats world file");
+        assert!(check_entry_trust(&world_file_meta, uid, &world_file).is_err());
+
+        fs::remove_dir_all(&root).expect("removes test dir");
+    }
+
+    #[test]
+    fn parse_max_size_should_handle_suffixes_zero_unlimited_and_invalid() {
+        let rows = [
+            (None, SizeLimit::Bytes(DEFAULT_MAX_BYTES), None),
+            (Some(""), SizeLimit::Bytes(DEFAULT_MAX_BYTES), None),
+            (Some("   "), SizeLimit::Bytes(DEFAULT_MAX_BYTES), None),
+            (Some("0"), SizeLimit::Bytes(0), None),
+            (Some("0M"), SizeLimit::Bytes(0), None),
+            (Some("1048576"), SizeLimit::Bytes(1_048_576), None),
+            (Some("512K"), SizeLimit::Bytes(524_288), None),
+            (Some("64MiB"), SizeLimit::Bytes(67_108_864), None),
+            (Some(" 64 MiB "), SizeLimit::Bytes(67_108_864), None),
+            (Some("2g"), SizeLimit::Bytes(2_147_483_648), None),
+            (Some("1TiB"), SizeLimit::Bytes(1_099_511_627_776), None),
+            (Some("500KB"), SizeLimit::Bytes(500_000), None),
+            (Some("100MB"), SizeLimit::Bytes(100_000_000), None),
+            (Some("2GB"), SizeLimit::Bytes(2_000_000_000), None),
+            (Some("1TB"), SizeLimit::Bytes(1_000_000_000_000), None),
+            (Some("unlimited"), SizeLimit::Unlimited, None),
+            (Some("UNLIMITED"), SizeLimit::Unlimited, None),
+            (
+                Some("bogus"),
+                SizeLimit::Bytes(DEFAULT_MAX_BYTES),
+                Some("bogus"),
+            ),
+            (
+                Some("-5M"),
+                SizeLimit::Bytes(DEFAULT_MAX_BYTES),
+                Some("-5M"),
+            ),
+            (
+                Some("99999999TB"),
+                SizeLimit::Bytes(DEFAULT_MAX_BYTES),
+                Some("99999999TB"),
+            ),
+        ];
+        for (raw, want_limit, want_invalid) in rows {
+            let got = parse_max_size(raw.map(OsStr::new));
+            assert_eq!(
+                got,
+                (want_limit, want_invalid.map(str::to_owned)),
+                "raw = {raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn evict_and_sweep_should_remove_only_old_staging_entries() {
+        let root = std::env::temp_dir().join(format!("sisu-cache-sweep-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        fs::create_dir_all(&root).expect("creates test dir");
+
+        let now = SystemTime::now();
+        let set_mtime = |path: &Path, age_secs: u64| {
+            let target = now - Duration::from_secs(age_secs);
+            let file = fs::File::open(path).expect("opens entry");
+            file.set_modified(target).expect("sets entry mtime");
+        };
+
+        let old_dir = root.join(".tmp-sisu-1-1");
+        let fresh_dir = root.join(".tmp-sisu-2-2");
+        let old_file = root.join(".tmp-sisu-3-3");
+        let unrelated = root.join(".tmp-notes");
+
+        fs::create_dir(&old_dir).expect("creates old dir");
+        fs::write(old_dir.join("part"), b"x").expect("writes nested file");
+        fs::create_dir(&fresh_dir).expect("creates fresh dir");
+        fs::write(&old_file, b"stale").expect("writes old file");
+        fs::write(&unrelated, b"keep").expect("writes unrelated file");
+
+        set_mtime(&old_dir, 3601);
+        set_mtime(&old_file, 3601);
+        set_mtime(&fresh_dir, 60);
+        set_mtime(&unrelated, 7200);
+
+        let report = evict_and_sweep(&root, SizeLimit::Unlimited, "", now, STALE_TMP_AGE)
+            .expect("sweep succeeds");
+        let old_dir_exists = old_dir.exists();
+        let old_file_exists = old_file.exists();
+        let fresh_dir_exists = fresh_dir.exists();
+        let unrelated_exists = unrelated.exists();
+
+        fs::remove_dir_all(&root).expect("removes test dir");
+
+        assert_eq!(report, EvictionReport::default());
+        assert!(!old_dir_exists, "old staging dir should be removed");
+        assert!(!old_file_exists, "old staging file should be removed");
+        assert!(fresh_dir_exists, "fresh staging dir should remain");
+        assert!(unrelated_exists, "unrelated file should remain");
     }
 }

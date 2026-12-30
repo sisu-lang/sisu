@@ -3,13 +3,14 @@
 
 mod cache;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus};
+use std::time::SystemTime;
 
 use inkwell::targets::TargetMachine;
 
@@ -195,7 +196,7 @@ fn run_and_cache(
         return run_uncached(reporter, ctx, program);
     }
     // shortcut: a Ctrl-C or abort before cleanup leaves a `.tmp-sisu-*` dir in `<cache_dir>`.
-    // Stale-entry sweeping will remove those leftovers after one hour.
+    // Later cache writes sweep those leftovers after one hour.
     let staging_dir = match private_dir(dir, fresh_names("").map(|n| format!(".tmp-{n}"))) {
         Ok(staging_dir) => staging_dir,
         Err(reason) => {
@@ -259,10 +260,48 @@ fn run_and_cache(
             cache_path.display()
         ));
     }
+    run_post_write_eviction(&mut reporter, ctx.verbose, dir, cache_path);
     if !reporter.finish() {
         return Err(ExitCode::FAILURE);
     }
     spawn_cached_or_fallback(ctx, cache_path, Some(&program))
+}
+
+fn run_post_write_eviction(reporter: &mut Report, verbose: bool, dir: &Path, cache_path: &Path) {
+    let raw_max_size = std::env::var_os("SISU_CACHE_MAX_SIZE");
+    let (limit, invalid_max_size) = cache::parse_max_size(raw_max_size.as_deref());
+    if verbose && let Some(raw) = invalid_max_size {
+        reporter.raw_line(&format!(
+            "sisu: cache: invalid SISU_CACHE_MAX_SIZE ({raw}); using default 1 GiB"
+        ));
+    }
+    let keep_name = cache_path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default();
+    match cache::evict_and_sweep(
+        dir,
+        limit,
+        keep_name,
+        SystemTime::now(),
+        cache::STALE_TMP_AGE,
+    ) {
+        Ok(report) if verbose && report.evicted_count > 0 => {
+            let noun = if report.evicted_count == 1 {
+                "entry"
+            } else {
+                "entries"
+            };
+            reporter.raw_line(&format!(
+                "sisu: cache: evicted {} {noun} ({} bytes)",
+                report.evicted_count, report.evicted_bytes
+            ));
+        }
+        Err(reason) if verbose => {
+            reporter.raw_line(&format!("sisu: cache: eviction failed ({reason})"));
+        }
+        Ok(_) | Err(_) => {}
+    }
 }
 
 fn spawn_cached_or_fallback(
@@ -279,15 +318,7 @@ fn spawn_cached_or_fallback(
                     path.display()
                 ));
             }
-            spawn_fallback(
-                ctx.format,
-                ctx.name,
-                ctx.text,
-                ctx.runtime,
-                built_program,
-                ctx.args,
-                ctx.backend,
-            )
+            spawn_fallback(ctx, built_program)
         }
     }
 }
@@ -312,15 +343,7 @@ fn spawn_staged_then_cleanup(
                     staged_exe.display()
                 ));
             }
-            spawn_fallback(
-                ctx.format,
-                ctx.name,
-                ctx.text,
-                ctx.runtime,
-                Some(program),
-                ctx.args,
-                ctx.backend,
-            )
+            spawn_fallback(ctx, Some(program))
         }
     }
 }
@@ -376,50 +399,23 @@ fn run_uncached(
     }
 }
 
-/// Builds and runs `text` in a private temporary directory after `reporter.finish()` has run.
-#[expect(
-    dead_code,
-    reason = "kept for Task 3 hit-path and eviction fallback callers"
-)]
-fn fallback_build_and_run(
-    format: &Format,
-    name: &str,
-    text: &str,
-    runtime: &Path,
-    built_program: Option<&Program>,
-    args: &[OsString],
-    backend: &Backend,
-) -> ExitCode {
-    let (mut child, exe) =
-        match spawn_fallback(format, name, text, runtime, built_program, args, backend) {
-            Ok(pair) => pair,
-            Err(code) => return code,
-        };
-    wait_for_child(format, &exe, &mut child)
-}
-
 fn spawn_fallback(
-    format: &Format,
-    name: &str,
-    text: &str,
-    runtime: &Path,
+    ctx: &RunContext<'_>,
     built_program: Option<&Program>,
-    args: &[OsString],
-    backend: &Backend,
 ) -> Result<(Child, PathBuf), ExitCode> {
     if let Err(message) =
-        crate::check_temp_dir().and_then(|()| link::probe_linker(backend.linker.as_deref()))
+        crate::check_temp_dir().and_then(|()| link::probe_linker(ctx.backend.linker.as_deref()))
     {
-        tool_error_after_summary(format, &message);
+        tool_error_after_summary(ctx.format, &message);
         return Err(ExitCode::FAILURE);
     }
     let owned_program;
     let program = if let Some(program) = built_program {
         program
     } else {
-        let (parsed, _) = front_end::front_end(text);
+        let (parsed, _) = front_end::front_end(ctx.text);
         let Some(parsed) = parsed else {
-            tool_error_after_summary(format, "cannot compile fallback program");
+            tool_error_after_summary(ctx.format, "cannot compile fallback program");
             return Err(ExitCode::FAILURE);
         };
         owned_program = parsed;
@@ -428,31 +424,31 @@ fn spawn_fallback(
     let dir = match private_dir(&std::env::temp_dir(), fresh_names("")) {
         Ok(dir) => dir,
         Err(message) => {
-            tool_error_after_summary(format, &message);
+            tool_error_after_summary(ctx.format, &message);
             return Err(ExitCode::FAILURE);
         }
     };
     let exe = dir.join("program");
     if let Err(message) = compile(
         program,
-        name,
-        text,
-        runtime,
+        ctx.name,
+        ctx.text,
+        ctx.runtime,
         &exe,
         &dir,
-        backend,
+        ctx.backend,
         &mut Timings::off(),
     ) {
-        tool_error_after_summary(format, &message);
-        remove_dir_after_summary(format, &dir);
+        tool_error_after_summary(ctx.format, &message);
+        remove_dir_after_summary(ctx.format, &dir);
         return Err(ExitCode::FAILURE);
     }
-    let spawned = Command::new(&exe).args(args).spawn();
-    remove_dir_after_summary(format, &dir);
+    let spawned = Command::new(&exe).args(ctx.args).spawn();
+    remove_dir_after_summary(ctx.format, &dir);
     match spawned {
         Ok(child) => Ok((child, exe)),
         Err(e) => {
-            tool_error_after_summary(format, &format!("cannot run {}: {e}", exe.display()));
+            tool_error_after_summary(ctx.format, &format!("cannot run {}: {e}", exe.display()));
             Err(ExitCode::FAILURE)
         }
     }
