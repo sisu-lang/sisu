@@ -13,7 +13,7 @@
 
 use std::rc::Rc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use super::assoc::{Choices, record_stuck_in};
 use super::attribute::Deprecation;
@@ -26,12 +26,14 @@ use super::{
     TypeScope, UnknownForm, built_in_type, own_args, tail, value_span,
 };
 use crate::ast;
-use crate::conformance::normalize_noting_memo;
+use crate::conformance::{
+    CHOICE_DEPTH_LIMIT, NormalizeMemo, normalize_choice_memo, normalize_noting_memo,
+};
 use crate::diagnostic::{Definition, NestingForm};
 use crate::graph::{components, cycle_through};
 use crate::source::Span;
 use crate::symbol::Symbol;
-use crate::tir::{Conformances, InterfaceId, Type, TypeArgs, TypeKind};
+use crate::tir::{Conformance, Conformances, InterfaceId, Type, TypeArgs, TypeKind};
 use crate::types::SharedMemo;
 
 /// The deepest type a use of an alias may build, as the parser's limit for a written type.
@@ -1199,7 +1201,7 @@ impl Checker<'_> {
         let mut norm = DeclNormalizer {
             conformances: &self.conformances,
             loops: &self.loops,
-            memo: FxHashMap::default(),
+            memo: NormalizeMemo::default(),
             none: FxHashSet::default(),
         };
 
@@ -1215,7 +1217,7 @@ impl Checker<'_> {
                 if let Some(ty) = ty
                     && ty.has_assoc()
                 {
-                    let new = norm.ty(ty);
+                    let new = norm.choice(conformance, interface, index, k, ty);
                     if new != Some(ty) {
                         assoc_updates.push((interface, index, k, new));
                     }
@@ -1300,17 +1302,17 @@ impl Checker<'_> {
 struct DeclNormalizer<'a> {
     conformances: &'a Conformances,
     loops: &'a std::cell::RefCell<StuckChoices>,
-    memo: FxHashMap<Type, Type>,
+    memo: NormalizeMemo,
     none: FxHashSet<Type>,
 }
 
 impl DeclNormalizer<'_> {
-    fn ty(&mut self, ty: Type) -> Option<Type> {
+    fn ty_with_steps(&mut self, ty: Type) -> Option<(Type, u16)> {
         if !ty.has_assoc() {
-            return Some(ty);
+            return Some((ty, 0));
         }
-        if let Some(&done) = self.memo.get(&ty) {
-            return Some(done);
+        if let Some(&entry) = self.memo.get(&ty) {
+            return Some(entry);
         }
         if self.none.contains(&ty) {
             return None;
@@ -1325,6 +1327,40 @@ impl DeclNormalizer<'_> {
         );
         record_stuck_in(self.loops, stuck);
         done
+    }
+
+    fn choice(
+        &mut self,
+        conformance: &Conformance,
+        interface: InterfaceId,
+        index: usize,
+        k: usize,
+        chosen: Type,
+    ) -> Option<Type> {
+        let slot =
+            u32::try_from(k).expect("an interface should have fewer than 2^32 associated types");
+        let assoc_ty = Type::intern(TypeKind::Assoc(
+            conformance.target,
+            interface,
+            conformance.args,
+            slot,
+        ));
+        let mut stuck = Vec::new();
+        let done = normalize_choice_memo(
+            self.conformances,
+            assoc_ty,
+            (interface, index, k),
+            chosen,
+            &mut stuck,
+            &mut self.memo,
+            &mut self.none,
+        );
+        record_stuck_in(self.loops, stuck);
+        done
+    }
+
+    fn ty(&mut self, ty: Type) -> Option<Type> {
+        self.ty_with_steps(ty).map(|(done, _)| done)
     }
 
     fn opt(&mut self, ty: Option<Type>) -> Option<Type> {
@@ -1348,7 +1384,14 @@ impl DeclNormalizer<'_> {
             let list =
                 Rc::get_mut(choices).expect("no body should hold choices before body checking");
             for choice in list.iter_mut() {
-                choice.ty = self.opt(choice.ty);
+                if let Some(ty) = choice.ty
+                    && ty.has_assoc()
+                {
+                    choice.ty = self
+                        .ty_with_steps(ty)
+                        .filter(|&(_, steps)| usize::from(steps) < CHOICE_DEPTH_LIMIT)
+                        .map(|(done, _)| done);
+                }
             }
         }
     }

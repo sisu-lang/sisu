@@ -13,7 +13,7 @@ use super::reports::Reported;
 use super::{Checker, Definition, DiagnosticKind, Holder, Symbol, built_in_type};
 use crate::ast;
 use crate::conformance::{
-    BudgetExhausted, Cause, Stuck, normalize_failing, normalize_failing_budgeted,
+    BudgetExhausted, Cause, NormalizeMemo, Stuck, normalize_failing, normalize_failing_budgeted,
     normalize_open_budgeted, normalize_open_memo, normalize_open_noting,
 };
 use crate::diagnostic::{CannotExtendForm, UnknownForm, WideKind};
@@ -112,7 +112,7 @@ impl Checker<'_> {
     pub(super) fn normalize_open_with_memo(
         &self,
         ty: Type,
-        memo: &mut FxHashMap<Type, Type>,
+        memo: &mut NormalizeMemo,
     ) -> Option<Type> {
         if !ty.has_assoc() {
             return Some(ty);
