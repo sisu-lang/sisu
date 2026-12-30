@@ -4933,3 +4933,477 @@ fn an_associated_type_alias_choice_past_the_limit_should_not_cascade_bound_error
     let got: Vec<_> = ds.iter().map(Diagnostic::code).collect();
     assert_eq!(got, vec![Code::UnknownType]);
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn a_closed_enum_alias_in_a_generic_function_should_build_variants() {
+    let rows = [
+        (
+            "positional closed enum alias in generic fn",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn f<U>(x: U) {
+    let _ok: Wrap<U> = MW<U>.One(x)
+}
+fn main() {}
+",
+        ),
+        (
+            "unit closed enum alias in generic fn",
+            "\
+enum Wrap<T> {
+    One(T)
+    Empty
+}
+type MW<T> = Wrap<T>
+fn f<U>() {
+    let _ok: Wrap<U> = MW<U>.Empty
+}
+fn main() {}
+",
+        ),
+        (
+            "labeled closed enum alias in generic fn",
+            "\
+enum Wrap<T> {
+    Named(v: T)
+}
+type MW<T> = Wrap<T>
+fn f<U>(x: U) {
+    let _ok: Wrap<U> = MW<U>.Named(v: x)
+}
+fn main() {}
+",
+        ),
+        (
+            "multi-param closed enum alias",
+            "\
+enum Pair<A, B> {
+    Both(A, B)
+}
+type MP<A, B> = Pair<A, B>
+fn f<U, V>(x: U, y: V) {
+    let _ok: Pair<U, V> = MP<U, V>.Both(x, y)
+}
+fn main() {}
+",
+        ),
+        (
+            "second type param closed enum alias",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn f<A, B>(_x: A, y: B) {
+    let _ok: Wrap<B> = MW<B>.One(y)
+}
+fn main() {}
+",
+        ),
+        (
+            "nested closed enum alias",
+            "\
+enum Wrap<T> {
+    One(T)
+    Empty
+}
+type MW<T> = Wrap<T>
+type MW2<T> = MW<T>
+fn f<U>(x: U) {
+    let _a: Wrap<U> = MW2<U>.One(x)
+    let _b: Wrap<U> = MW2<U>.Empty
+}
+fn main() {}
+",
+        ),
+        (
+            "associated-type closed alias",
+            "\
+interface Has {
+    type Item
+}
+enum Wrap<T> {
+    One(T)
+    Empty
+}
+type MA<T> = Wrap<T.Item>
+fn f<U: Has>(x: U.Item) {
+    let _a: Wrap<U.Item> = MA<U>.One(x)
+    let _b: Wrap<U.Item> = MA<U>.Empty
+}
+fn main() {}
+",
+        ),
+        (
+            "enum with associated-type payload",
+            "\
+interface Has {
+    type Item
+}
+enum Wrap<T: Has> {
+    One(T.Item)
+    Empty
+}
+type MW<T> = Wrap<T>
+fn f<U: Has>(x: U.Item) {
+    let _a: Wrap<U> = MW<U>.One(x)
+    let _b: Wrap<U> = MW<U>.Empty
+}
+fn main() {}
+",
+        ),
+        (
+            "bounded generic enum closed alias",
+            "\
+interface Tag {}
+enum Tagged<T: Tag> {
+    Hold(T)
+    None_
+}
+type MT<T> = Tagged<T>
+fn f<U: Tag>(x: U) {
+    let _a: Tagged<U> = MT<U>.Hold(x)
+    let _b: Tagged<U> = MT<U>.None_
+}
+fn main() {}
+",
+        ),
+        (
+            "closed enum alias inside generic call and optional wrap",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn id<T>(v: T) -> T {
+    v
+}
+fn f<U>(x: U) {
+    let _a: Wrap<U> = id(MW<U>.One(x))
+    let _b: Wrap<U>? = MW<U>.One(x)
+}
+fn main() {}
+",
+        ),
+        (
+            "closed enum alias inside generic struct method",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+struct Box<T> {
+    v: T
+}
+extend<A> Box<A> {
+    fn m<B>(self, y: B) -> Wrap<B> {
+        MW<B>.One(y)
+    }
+}
+fn main() {}
+",
+        ),
+        (
+            "partially fixed enum alias",
+            "\
+enum Pair<A, B> {
+    Both(A, B)
+}
+type WithInt<T> = Pair<i64, T>
+fn f<U>(x: U) {
+    let _ok: Pair<i64, U> = WithInt<U>.Both(1, x)
+}
+fn main() {}
+",
+        ),
+        (
+            "closed enum alias with None and empty array payloads",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn f<U>() {
+    let _a: Wrap<U?> = MW<U?>.One(None)
+    let _b: Wrap<[U]> = MW<[U]>.One([])
+}
+fn main() {}
+",
+        ),
+    ];
+    for (row, src) in rows {
+        codes_row(row, src, &[]);
+    }
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn a_closed_enum_alias_in_a_generic_function_should_report_bad_arguments() {
+    let rows: [(&str, &str, &[Wanted]); 7] = [
+        (
+            "wrong payload type on positional closed alias",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn f<U>(_x: U) {
+    let _a = MW<U>.One(1)
+}
+fn main() {}
+",
+            &[(Code::Mismatch, (6, 24))],
+        ),
+        (
+            "wrong payload type on labeled closed alias",
+            "\
+enum Wrap<T> {
+    Named(v: T)
+}
+type MW<T> = Wrap<T>
+fn f<U>(_x: U) {
+    let _a = MW<U>.Named(v: 1)
+}
+fn main() {}
+",
+            &[(Code::Mismatch, (6, 29))],
+        ),
+        (
+            "unwanted label on positional closed alias",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn f<U>(x: U) {
+    let _a = MW<U>.One(v: x)
+}
+fn main() {}
+",
+            &[(Code::LabeledArgument, (6, 24))],
+        ),
+        (
+            "variant type arguments on closed alias",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn f<U>(x: U) {
+    let _a = MW<U>.One<U>(x)
+}
+fn main() {}
+",
+            &[(Code::TypeArguments, (6, 23))],
+        ),
+        (
+            "mut argument on closed enum alias",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn f<U>(mut x: U) {
+    let _a = MW<U>.One(mut x)
+}
+fn main() {}
+",
+            &[(Code::MutMarkerNotMut, (6, 24))],
+        ),
+        (
+            "poisoned field type in generic enum through closed alias",
+            "\
+enum Bad<T> {
+    One(NoSuchType, T)
+}
+type MB<T> = Bad<T>
+fn f<U>(x: U) {
+    let _a = MB<U>.One(1, x)
+}
+fn main() {}
+",
+            &[(Code::UnknownType, (2, 9))],
+        ),
+        (
+            "downstream mismatch after failed payload preserves typed poison",
+            "\
+enum Wrap<T> {
+    One(T)
+}
+type MW<T> = Wrap<T>
+fn take(_w: Wrap<i64>) {}
+fn f<U>(_x: U) {
+    take(MW<U>.One(1))
+}
+fn main() {}
+",
+            &[(Code::Mismatch, (7, 10)), (Code::Mismatch, (7, 20))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn closed_enum_alias_neighbours_should_stay_unchanged() {
+    let rows: [(&str, &str, &[Wanted]); 9] = [
+        (
+            "open alias of non-generic enum, unchanged",
+            "\
+enum Color {
+    Red
+}
+type C<T> = Color
+fn main() {
+    let _c = C.Red
+}
+",
+            &[(Code::CannotInfer, (6, 14))],
+        ),
+        (
+            "closed alias of non-generic enum, unchanged",
+            "\
+enum Color {
+    Red
+}
+type C<T> = Color
+fn f<U>() {
+    let _c: Color = C<U>.Red
+}
+fn main() {}
+",
+            &[],
+        ),
+        (
+            "open alias of generic enum, unchanged",
+            "\
+enum Wrap<T> {
+    One(T)
+    Empty
+}
+type MW<T> = Wrap<T>
+fn f<U>(x: U) {
+    let _a: Wrap<U> = MW.One(x)
+    let _b: Wrap<U> = MW.Empty
+}
+fn main() {}
+",
+            &[],
+        ),
+        (
+            "direct applied generic enum, unchanged",
+            "\
+enum Wrap<T> {
+    One(T)
+    Empty
+}
+fn f<U>(x: U) {
+    let _a: Wrap<U> = Wrap<U>.One(x)
+    let _b: Wrap<U> = Wrap<U>.Empty
+}
+fn main() {}
+",
+            &[],
+        ),
+        (
+            "closed struct alias in generic fn, unchanged",
+            "\
+struct Box<T> {
+    v: T
+}
+type MB<T> = Box<T>
+fn f<U>(x: U) {
+    let _a: Box<U> = MB<U>(v: x)
+}
+fn main() {}
+",
+            &[],
+        ),
+        (
+            "closed optional alias in generic fn, unchanged",
+            "\
+type MO<T> = T?
+fn f<U>(x: U) {
+    let _a: U? = MO<U>.Some(x)
+    let _b: U? = MO<U>.None
+}
+fn main() {}
+",
+            &[],
+        ),
+        (
+            "bounded closed enum alias without bound, unchanged",
+            "\
+interface Tag {}
+enum Tagged<T: Tag> {
+    Hold(T)
+    Empty
+}
+type MT<T> = Tagged<T>
+fn f<U>(x: U) {
+    let _a = MT<U>.Hold(x)
+}
+fn main() {}
+",
+            &[(Code::NotConform, (8, 14))],
+        ),
+        (
+            "closed enum alias count form and label shape errors, unchanged",
+            "\
+enum Wrap<T> {
+    One(T)
+    Empty
+    Named(v: T)
+}
+type MW<T> = Wrap<T>
+fn f<U>(x: U) {
+    let _a = MW<U>.One(x, x)
+    let _b = MW<U>.Empty(1)
+    let _c = MW<U>.One
+    let _d = MW<U>.Named(x)
+    let _e = MW<U>.Named(bad: x)
+}
+fn main() {}
+",
+            &[
+                (Code::ArgumentCount, (8, 14)),
+                (Code::VariantForm, (9, 25)),
+                (Code::VariantForm, (10, 20)),
+                (Code::ArgumentNeedsLabel, (11, 26)),
+                (Code::NoMember, (12, 26)),
+            ],
+        ),
+        (
+            "concrete associated-type closed enum alias, unchanged",
+            "\
+interface Has {
+    type Item
+}
+struct S: Has {
+    type Item = i64
+}
+enum Wrap<T> {
+    One(T)
+    Empty
+}
+type IntWrap = Wrap<i64>
+type MA<T> = Wrap<T.Item>
+fn main() {
+    let _a = IntWrap.One(1)
+    let _b = MA<S>.One(42)
+    let _c = MA<S>.One(\"bad\")
+}
+",
+            &[(Code::Mismatch, (16, 24))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, src, expected);
+    }
+}

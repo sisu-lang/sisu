@@ -189,3 +189,5 @@ check/infer/unify.rs	<sisuc::check::infer::Table>::unify_speculative
 check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end
 ## Only a call with two `mut` arguments sharing a struct-field prefix on one root reaches `Step::eq`. The generator does not emit sibling `mut` paths under one field. `plain_receiver_should_borrow_nocopy_receivers.sisu` reaches it.
 check/mut_args.rs	<sisuc::check::mut_args::Step as core::cmp::PartialEq>::eq
+## Only an open generic type alias constructing a struct, enum variant, or `Option` reaches `use_checks_in_call`. Random generic aliases cover `[T]`, `T?`, and `[[T]]` in type positions, and `GapLists<i64>.Some([4])` is closed. No seed emits an open generic alias in a value position. `aliases.sisu` reaches it.
+check/alias.rs	<sisuc::check::Checker>::use_checks_in_call

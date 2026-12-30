@@ -2282,6 +2282,10 @@ impl Checker<'_> {
         expected: Expectation,
         parts: &mut MutParts,
     ) -> Result<(Vec<Checked>, TypeArgs, Option<Type>), Poisoned> {
+        debug_assert!(
+            !sig.declared.is_empty(),
+            "generic call should have at least one declared type parameter"
+        );
         self.ranked(|c| c.infer_call(span, sig, written, args, expected, parts))
     }
 
