@@ -418,10 +418,10 @@ impl Checker<'_> {
                 let built = if v.labels.iter().all(Option::is_some) {
                     let named: Vec<_> = v.labels.iter().flatten().copied().zip(fields).collect();
                     // A mismatch shows a field's alias as written.
-                    let shown = v.shown.clone();
-                    for ((arg, text), (_, want)) in args.iter().zip(&shown).zip(&named) {
-                        if let (Some(want), Some(text)) = (want, text) {
-                            self.show(arg.value.span, *want, text);
+                    for (i, (arg, (_, want))) in args.iter().zip(&named).enumerate() {
+                        let text = self.enums[id.0].variants[variant].shown[i].clone();
+                        if let (Some(want), Some(text)) = (*want, text) {
+                            self.show(arg.value.span, want, &text);
                         }
                     }
                     let origin = |field| Origin::Payload {
@@ -510,9 +510,6 @@ impl Checker<'_> {
         let TypeKind::Enum(_, list) = through.ty.kind() else {
             unreachable!("an alias that builds a variant should name an enum");
         };
-        if list.get().is_empty() {
-            return fields.clone();
-        }
         (fields.iter())
             .map(|ty| ty.and_then(|ty| self.subst(ty, list.get())))
             .collect()
