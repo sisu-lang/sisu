@@ -857,9 +857,10 @@ impl Checker<'_> {
         let bounds = self.interfaces[id.0].bounds.clone();
         self.body.types.set_bounds(0, bounds);
         self.put_assoc_in_scope(id, this.args);
-        self.resolve_interface_bound_bindings(interface, id);
-        let bounds = self.interfaces[id.0].bounds.clone();
-        self.body.types.set_bounds(0, bounds);
+        if self.resolve_interface_bound_bindings(interface, id) {
+            let bounds = self.interfaces[id.0].bounds.clone();
+            self.body.types.set_bounds(0, bounds);
+        }
         // Checks queued in Loop 1 or during on-demand resolution waited without final bounds.
         self.rescope(head.queued);
         let pending_queued = self
@@ -3715,8 +3716,14 @@ impl Checker<'_> {
     }
 
     /// Resolves associated type bindings on `interface`'s type parameters and associated types
-    /// after Pass 1b Loop 1 has filled every interface's `assoc` and `inherits`.
-    fn resolve_interface_bound_bindings(&mut self, interface: &ast::Interface, id: InterfaceId) {
+    /// after Pass 1b Loop 1 has filled every interface's `assoc` and `inherits`. Returns whether
+    /// any parameter bound changed.
+    fn resolve_interface_bound_bindings(
+        &mut self,
+        interface: &ast::Interface,
+        id: InterfaceId,
+    ) -> bool {
+        let mut param_changed = false;
         for (i, param) in interface.type_params.iter().enumerate() {
             let place = 1 + i;
             let place32 =
@@ -3746,6 +3753,7 @@ impl Checker<'_> {
                     failed |= b_failed;
                 }
             }
+            param_changed |= !bindings.is_empty() || failed;
             self.interfaces[id.0].bounds[place].bindings = bindings;
             self.interfaces[id.0].bounds[place].failed |= failed;
         }
@@ -3789,6 +3797,7 @@ impl Checker<'_> {
             self.interfaces[id.0].assoc[k].bounds.bindings = bindings;
             self.interfaces[id.0].assoc[k].bounds.failed |= failed;
         }
+        param_changed
     }
 
     /// Resolves `written` bindings on `bound` for `this` at `site`, rejecting disallowed

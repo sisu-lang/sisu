@@ -689,48 +689,90 @@ pub(super) fn reduce_assoc_with(
     scope_bounds: &[super::interface::Bounds],
     ty: Type,
 ) -> Type {
-    if !ty.has_assoc() {
-        return ty;
-    }
-    let mut active = rustc_hash::FxHashSet::default();
-    let mut steps = 0;
-    reduce_step(interfaces, scope_bounds, ty, &mut active, &mut steps)
+    reduce_assoc_budgeted(interfaces, scope_bounds, ty, &mut None)
+        .expect("unbounded reduce_assoc should not hit a budget")
 }
 
-fn reduce_step(
+/// `reduce_assoc_with`, charging visited nodes to `budget`.
+pub(super) fn reduce_assoc_budgeted(
     interfaces: &[super::interface::InterfaceInfo],
     scope_bounds: &[super::interface::Bounds],
     ty: Type,
-    active: &mut rustc_hash::FxHashSet<Type>,
-    steps: &mut usize,
-) -> Type {
-    if !ty.has_assoc() || *steps >= REDUCE_STEP_LIMIT {
-        return ty;
+    budget: &mut Option<&mut usize>,
+) -> Result<Type, BudgetExhausted> {
+    if !ty.has_assoc() {
+        return Ok(ty);
     }
-    crate::conformance::ensure_stack(|| {
-        let current =
-            ty.map_children(|child| reduce_step(interfaces, scope_bounds, child, active, steps));
-        let TypeKind::Assoc(next_base, iface, next_args, k) = current.kind() else {
-            return current;
-        };
-        let Some(rhs) = match_assoc_binding(
-            interfaces,
-            scope_bounds,
-            next_base,
-            iface,
-            next_args,
-            k as usize,
-        ) else {
-            return current;
-        };
-        if rhs == current || !active.insert(current) {
-            return current;
+    let mut reducer = AssocReducer {
+        interfaces,
+        scope_bounds,
+        active: rustc_hash::FxHashSet::default(),
+        memo: FxHashMap::default(),
+        steps: 0,
+        exhausted: false,
+        budget: budget.as_deref_mut(),
+    };
+    let result = reducer.step(ty);
+    if reducer.exhausted {
+        Err(BudgetExhausted)
+    } else {
+        Ok(result)
+    }
+}
+
+struct AssocReducer<'a, 'b> {
+    interfaces: &'a [super::interface::InterfaceInfo],
+    scope_bounds: &'a [super::interface::Bounds],
+    active: rustc_hash::FxHashSet<Type>,
+    memo: FxHashMap<Type, Type>,
+    steps: usize,
+    exhausted: bool,
+    budget: Option<&'b mut usize>,
+}
+
+impl AssocReducer<'_, '_> {
+    fn step(&mut self, ty: Type) -> Type {
+        if self.exhausted || !ty.has_assoc() || self.steps >= REDUCE_STEP_LIMIT {
+            return ty;
         }
-        *steps += 1;
-        let reduced = reduce_step(interfaces, scope_bounds, rhs, active, steps);
-        active.remove(&current);
-        reduced
-    })
+        if crate::conformance::spend_budget(&mut self.budget, 1).is_err() {
+            self.exhausted = true;
+            return ty;
+        }
+        if let Some(&done) = self.memo.get(&ty) {
+            return done;
+        }
+        let result = crate::conformance::ensure_stack(|| {
+            let current = ty.map_children(|child| self.step(child));
+            if self.exhausted {
+                return ty;
+            }
+            let TypeKind::Assoc(next_base, iface, next_args, k) = current.kind() else {
+                return current;
+            };
+            let Some(rhs) = match_assoc_binding(
+                self.interfaces,
+                self.scope_bounds,
+                next_base,
+                iface,
+                next_args,
+                k as usize,
+            ) else {
+                return current;
+            };
+            if rhs == current || !self.active.insert(current) {
+                return current;
+            }
+            self.steps += 1;
+            let reduced = self.step(rhs);
+            self.active.remove(&current);
+            reduced
+        });
+        if !self.exhausted && self.steps < REDUCE_STEP_LIMIT && self.active.is_empty() {
+            self.memo.insert(ty, result);
+        }
+        result
+    }
 }
 
 fn match_assoc_binding(
@@ -790,7 +832,7 @@ pub(super) fn normalize_unify_budgeted(
     if !ty.has_assoc() {
         return Ok(None);
     }
-    let reduced = reduce_assoc_with(interfaces, scope_bounds, ty);
+    let reduced = reduce_assoc_budgeted(interfaces, scope_bounds, ty, budget)?;
     let mut stuck = Vec::new();
     let normal = if reduced.holds_infer() {
         normalize_open_budgeted(conformances, reduced, &mut stuck, budget)?
@@ -799,11 +841,12 @@ pub(super) fn normalize_unify_budgeted(
         normalize_failing_budgeted(conformances, reduced, None, &mut stuck, budget)?
             .map(|done| {
                 if done != reduced && done.has_assoc() {
-                    reduce_assoc_with(interfaces, scope_bounds, done)
+                    reduce_assoc_budgeted(interfaces, scope_bounds, done, budget)
                 } else {
-                    done
+                    Ok(done)
                 }
             })
+            .transpose()?
             .filter(|&done| done != ty)
     };
     record_stuck_in(loops, stuck);
