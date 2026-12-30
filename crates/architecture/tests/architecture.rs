@@ -4473,13 +4473,27 @@ fn synthetic_gap_index() -> GapIndex {
                  pub struct Key;
                  pub trait Memo {
                      fn get(&self);
-                     fn charge(&self) {}
+                     fn charge(&self) {
+                         fn step() {}
+                         step();
+                     }
+                     #[cfg(test)]
+                     fn test_default(&self) {}
                  }
                  pub trait Payloads {
                      fn each(&self);
                  }
+                 impl Memo for Key {
+                     fn get(&self) {
+                         fn own() {}
+                         own();
+                     }
+                 }
                  impl Memo for FxHashMap<u32, u32> {
-                     fn get(&self) {}
+                     fn get(&self) {
+                         fn far() {}
+                         far();
+                     }
                  }
                  impl Payloads for [Key] {
                      fn each(&self) {}
@@ -4537,8 +4551,12 @@ check/infer.rs\t<sisuc::check::infer::Key as core::clone::Clone>::clone
 check/infer.rs\t<sisuc::check::infer::inner::Helper>::run
 check/infer.rs\tsisuc::check::infer::outer::inner_fn
 check/infer.rs\t<sisuc::check::infer::Table>::outer_method::at
+check/infer.rs\t<sisuc::check::infer::Key as sisuc::check::infer::Memo>::charge
+check/infer.rs\t<sisuc::check::infer::Key as sisuc::check::infer::Memo>::get::own
 check/infer.rs\t<std::collections::hash::map::HashMap as sisuc::check::infer::Memo>::get
+check/infer.rs\t<std::collections::hash::map::HashMap as sisuc::check::infer::Memo>::get::far
 check/infer.rs\t<std::collections::hash::map::HashMap as sisuc::check::infer::Memo>::charge
+check/infer.rs\t<std::collections::hash::map::HashMap as sisuc::check::infer::Memo>::charge::step
 check/infer.rs\t<[sisuc::check::infer::Key] as sisuc::check::infer::Payloads>::each
 check/infer/sub.rs\t<sisuc::check::infer::Table>::moved_method
 check/infer/sub.rs\t<sisuc::check::infer::sub::Moved>::work
@@ -4562,6 +4580,7 @@ check/infer/sub.rs\t<sisuc::check::infer::Moved>::work
 check/infer.rs\t<sisuc::check::Key as core::cmp::PartialEq>::eq
 check/infer.rs\t<std::collections::hash::map::HashMap as sisuc::check::Memo>::get
 check/infer.rs\t<std::collections::hash::map::HashMap as sisuc::check::infer::Memo>::missing
+check/infer.rs\t<std::collections::hash::map::HashMap as sisuc::check::infer::Memo>::test_default
 check/infer/sub.rs\tsisuc::check::infer::moved_free
 check/infer.rs\t<sisuc::check::infer::Key as core::hash::Hash>::hash
 check/infer.rs\t<sisuc::check::infer::Key as core::clone::Clone>::no_such_method
@@ -4569,7 +4588,7 @@ check/infer/sub.rs\tsisuc::check::infer::sub::moved_free
 check/infer/sub.rs\tsisuc::check::infer::sub::moved_free
 ";
     let errors = check_known_gaps(stale, &index);
-    assert_eq!(errors.len(), 18, "unexpected errors: {errors:?}");
+    assert_eq!(errors.len(), 19, "unexpected errors: {errors:?}");
     assert!(errors[0].contains("before any `##`"));
     assert!(errors[1].contains("needs a reason"));
     assert!(errors[2].contains("<file><TAB><symbol>"));
@@ -4584,8 +4603,9 @@ check/infer/sub.rs\tsisuc::check::infer::sub::moved_free
     assert!(errors[11].contains("sisuc::check::Key"));
     assert!(errors[12].contains("sisuc::check::Memo"));
     assert!(errors[13].contains("Memo::missing"));
-    assert!(errors[14].contains("sisuc::check::infer::moved_free"));
-    assert!(errors[15].contains("Hash::hash"));
-    assert!(errors[16].contains("Clone::no_such_method"));
-    assert!(errors[17].contains("duplicate"));
+    assert!(errors[14].contains("Memo::test_default"));
+    assert!(errors[15].contains("sisuc::check::infer::moved_free"));
+    assert!(errors[16].contains("Hash::hash"));
+    assert!(errors[17].contains("Clone::no_such_method"));
+    assert!(errors[18].contains("duplicate"));
 }
