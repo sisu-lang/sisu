@@ -2499,7 +2499,7 @@ fn f() {
 }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0050
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [0: plain associated type argument after receiver settlement] ===
 === source ===

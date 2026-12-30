@@ -6,6 +6,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0063 3:14 "summ"
+no-fixes
+
 === case suggestions_keep_to_their_kind [0] ===
 === source ===
 fn main() {
@@ -14,6 +16,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0052 3:5 "totl"
+no-fixes
+
 === case suggestions_keep_to_their_kind [1] ===
 === source ===
 fn total() {}
@@ -22,3 +26,4 @@ fn main() {
 }
 === expect diagnostic ===
 E0033 3:11 "totl"
+no-fixes

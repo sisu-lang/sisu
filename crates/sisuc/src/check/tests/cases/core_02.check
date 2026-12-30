@@ -1295,6 +1295,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0033 5:11 "totl"
+no-fixes
+
 === case field_should_suggest_no_method_and_method_no_field [0] ===
 === source ===
 struct Point {
@@ -1307,6 +1309,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0063 7:13 "dept"
+no-fixes
+
 === case field_should_suggest_no_method_and_method_no_field [1] ===
 === source ===
 struct Point {
@@ -1319,6 +1323,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0063 7:13 "nrm"
+no-fixes
+
 === case unknown_name_should_suggest_nothing_when_far [0] ===
 === source ===
 fn total() {}
@@ -1327,6 +1333,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0052 3:11 "sum"
+no-fixes
+
 === case unknown_name_should_suggest_nothing_when_far [1] ===
 === source ===
 fn main() {
@@ -1335,6 +1343,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0033 3:11 "price"
+no-fixes
+
 === case unknown_name_should_suggest_nothing_when_far [2] ===
 === source ===
 struct Point {
@@ -1344,6 +1354,8 @@ fn f(p: Number) {}
 fn main() {}
 === expect diagnostic ===
 E0030 4:9 "Number"
+no-fixes
+
 === case unknown_name_should_suggest_nothing_when_far [3] ===
 === source ===
 struct Point {
@@ -1355,6 +1367,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0063 6:13 "height"
+no-fixes
+
 === case unknown_name_should_suggest_nothing_when_far [4] ===
 === source ===
 fn main() {
@@ -1363,6 +1377,8 @@ fn main() {
 }
 === expect diagnostic ===
 E0063 3:14 "count"
+no-fixes
+
 === case members_of_a_memberless_type_suggest_nothing [0] ===
 === source ===
 fn main() {
@@ -1371,3 +1387,4 @@ fn main() {
 }
 === expect diagnostic ===
 E0063 3:13 "lenn"
+no-fixes

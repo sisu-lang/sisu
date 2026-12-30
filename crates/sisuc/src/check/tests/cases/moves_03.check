@@ -54,7 +54,7 @@ fn foo_mut_k(mut x: i64, k: i64) -> i64 { x += k; x }
 fn foo_km(k: i64, mut x: i64) -> i64 { x += k; x }
 fn two_mut_k(mut a: i64, mut b: i64, k: i64) -> i64 { a += b + k; a }
 fn main() { let idx = 0; let mut xs = [1]; print(two_mut_k(mut xs[idx], mut xs[idx], { let _ = move idx; 1 })) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0171
 === case move_only_receiver_should_reject_overlapping_mut_arg [0] ===
 === source ===
@@ -74,7 +74,7 @@ struct S {
     fn done_str(move self, mut out: string, x: i64) -> i64 { out = "{self.s}-m"; self.n + x }
 }
 fn main() { let mut f = File(name: "hi"); print(f.close_with(mut f.name)) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0188
 === case move_only_receiver_should_reject_overlapping_mut_arg [1] ===
 === source ===
@@ -94,7 +94,7 @@ struct S {
     fn done_str(move self, mut out: string, x: i64) -> i64 { out = "{self.s}-m"; self.n + x }
 }
 fn main() { let mut c = Conn(f: File(name: "hi"), xs: [1]); print(c.close_f(mut c.f)) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0188
 === case move_only_receiver_should_reject_overlapping_mut_arg [2] ===
 === source ===
@@ -114,7 +114,7 @@ struct S {
     fn done_str(move self, mut out: string, x: i64) -> i64 { out = "{self.s}-m"; self.n + x }
 }
 fn main() { let mut c = Conn(f: File(name: "hi"), xs: [1]); print(c.close_x(mut c.xs[0])) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0188
 === case move_only_receiver_should_reject_overlapping_mut_arg [3] ===
 === source ===
@@ -134,7 +134,7 @@ struct S {
     fn done_str(move self, mut out: string, x: i64) -> i64 { out = "{self.s}-m"; self.n + x }
 }
 fn main() { let mut fs = [File(name: "hi")]; print(fs[0].close_with(mut fs[0].name)) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0185
 === case move_only_receiver_should_reject_overlapping_mut_arg [4] ===
 === source ===
@@ -154,7 +154,7 @@ struct S {
     fn done_str(move self, mut out: string, x: i64) -> i64 { out = "{self.s}-m"; self.n + x }
 }
 fn main() { let mut s = S(n: 1, s: "hi"); print(s.done_str(mut s.s, 5)) }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_mut_move_only_should_require_owned_scrutinee [0] ===
 === source ===
 struct File: NoCopy {
@@ -169,7 +169,7 @@ struct BoxOpt: NoCopy {
 }
 fn make_opt() -> File? { File(name: "tmp") }
 fn main() { let opts: [File?] = [File(name: "hi")]; let mut f = opts[0] else { return }; f.name = "x"; print(f.size()) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0185
 === case let_else_mut_move_only_should_require_owned_scrutinee [1] ===
 === source ===
@@ -185,7 +185,7 @@ struct BoxOpt: NoCopy {
 }
 fn make_opt() -> File? { File(name: "tmp") }
 fn main() { let b = BoxOpt(opt: File(name: "hi")); let mut f = b.opt else { return }; f.name = "x"; print(f.size()) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0183
 === case let_else_mut_move_only_should_require_owned_scrutinee [2] ===
 === source ===
@@ -201,7 +201,7 @@ struct BoxOpt: NoCopy {
 }
 fn make_opt() -> File? { File(name: "tmp") }
 fn main() { let opt: File? = File(name: "hi"); let mut f = opt else { return }; f.name = "x"; print(f.size()) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0183
 === case let_else_mut_move_only_should_require_owned_scrutinee [3] ===
 === source ===
@@ -217,7 +217,7 @@ struct BoxOpt: NoCopy {
 }
 fn make_opt() -> File? { File(name: "tmp") }
 fn main() { let opts: [Handle?] = [Handle(fd: 7)]; let mut h = opts[0] else { return }; h.fd = 9; print(h.fd) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0185
 === case let_else_mut_move_only_should_require_owned_scrutinee [4] ===
 === source ===
@@ -233,7 +233,7 @@ struct BoxOpt: NoCopy {
 }
 fn make_opt() -> File? { File(name: "tmp") }
 fn main() { let opt: File? = File(name: "hi"); let mut f = move opt else { return }; f.name = "x"; print(f.size()) }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_mut_move_only_should_require_owned_scrutinee [5] ===
 === source ===
 struct File: NoCopy {
@@ -248,7 +248,7 @@ struct BoxOpt: NoCopy {
 }
 fn make_opt() -> File? { File(name: "tmp") }
 fn main() { let mut b = BoxOpt(opt: File(name: "hi")); let mut f = move b.opt else { return }; f.name = "x"; print(f.size()) }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_mut_move_only_should_require_owned_scrutinee [6] ===
 === source ===
 struct File: NoCopy {
@@ -263,7 +263,7 @@ struct BoxOpt: NoCopy {
 }
 fn make_opt() -> File? { File(name: "tmp") }
 fn main() { let mut f = make_opt() else { return }; f.name = "x"; print(f.size()) }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_mut_move_only_should_require_owned_scrutinee [7] ===
 === source ===
 struct File: NoCopy {
@@ -278,11 +278,11 @@ struct BoxOpt: NoCopy {
 }
 fn make_opt() -> File? { File(name: "tmp") }
 fn main() { let opts: [File?] = [File(name: "hi")]; let f = opts[0] else { return }; print(f.size()) }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_mut_move_only_should_require_owned_scrutinee [8] ===
 === source ===
 fn main() { let opt: string? = "hi"; let mut x = opt else { return }; x = "yo"; print(x) }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_binding_moved_in_loop_should_not_report_use_after_move [0] ===
 === source ===
 
@@ -330,7 +330,7 @@ enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn opt_file(i: i64) -> File? { if i == 0 { open() } else { None } }
 fn main() { let mut i = 0; while i < 2 { let mut f = opt_file(i) else { break }; g(move f); i += 1 } }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_binding_moved_in_loop_should_not_report_use_after_move [1] ===
 === source ===
 
@@ -378,7 +378,7 @@ enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn opt_file(i: i64) -> File? { if i == 0 { open() } else { None } }
 fn main() { let mut i = 0; while i < 2 { let f = opt_file(i) else { break }; g(move f); i += 1 } }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_binding_moved_in_loop_should_not_report_use_after_move [2] ===
 === source ===
 
@@ -426,7 +426,7 @@ enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn opt_file(i: i64) -> File? { if i == 0 { open() } else { None } }
 fn main() { let mut i = 0; while i < 2 { let opt = opt_file(i); let f = opt else { break }; g(move f); i += 1 } }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0185
 === case let_else_binding_moved_in_loop_should_not_report_use_after_move [3] ===
 === source ===
@@ -475,7 +475,7 @@ enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn opt_file(i: i64) -> File? { if i == 0 { open() } else { None } }
 fn main() { let mut i = 0; while i < 2 { let Res.Good(f) = make_res(i) else { break }; g(move f); i += 1 } }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case let_else_binding_moved_in_loop_should_not_report_use_after_move [4] ===
 === source ===
 
@@ -523,7 +523,7 @@ enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn opt_file(i: i64) -> File? { if i == 0 { open() } else { None } }
 fn main() { let mut i = 0; while i < 2 { let mut f = opt_file(i) else { break }; g(move f); g(move f); i += 1 } }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0184
 === case match_binding_moved_with_continue_in_loop_should_not_report_use_after_move [0] ===
 === source ===
@@ -571,7 +571,7 @@ fn next_file() -> File? { None }
 enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn main() { let mut i = 0; while i < 2 { i += 1; match make_res(i) { Res.Good(f) => { g(move f); continue }; Res.Bad => {} } } }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case match_binding_moved_with_continue_in_loop_should_not_report_use_after_move [1] ===
 === source ===
 
@@ -618,7 +618,7 @@ fn next_file() -> File? { None }
 enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn main() { let mut i = 0; while i < 2 { i += 1; match make_res(i) { Res.Good(f) => { g(move f); g(move f); continue }; Res.Bad => {} } } }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0184
 === case match_binding_moved_with_continue_in_loop_should_not_report_use_after_move [2] ===
 === source ===
@@ -666,7 +666,7 @@ fn next_file() -> File? { None }
 enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn main() { let mut i = 0; while i < 2 { i += 1; match make_res(i) { Res.Good(f) if f.size() > 0 => { g(move f); continue }; _ => {} } } }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case match_binding_moved_with_continue_in_loop_should_not_report_use_after_move [3] ===
 === source ===
 
@@ -715,7 +715,7 @@ fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 enum BoxRes { Good(Holder); Bad }
 fn make_box(i: i64) -> BoxRes { if i == 0 { BoxRes.Good(make_holder()) } else { BoxRes.Bad } }
 fn main() { let mut i = 0; while i < 2 { i += 1; match make_box(i) { BoxRes.Good(b) if b.o != None => { if let f = move b.o { g(move f) }; continue }; _ => {} } } }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case match_binding_moved_with_continue_in_loop_should_not_report_use_after_move [4] ===
 === source ===
 
@@ -762,7 +762,7 @@ fn next_file() -> File? { None }
 enum Res { Good(File); Bad }
 fn make_res(i: i64) -> Res { if i == 0 { Res.Good(open()) } else { Res.Bad } }
 fn main() { let mut i = 0; while i < 2 { i += 1; let r = make_res(i); match move r { Res.Good(f) if f.size() > 0 => { g(move f); continue }; _ => {} } } }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case escaped_break_after_refill_should_keep_outer_use_after_move [0] ===
 === source ===
 
@@ -808,7 +808,7 @@ fn next_file() -> File? { None }
 
 struct BoxF { f: File }
 fn main() { let mut f = open(); g(move f); let mut i = 0; outer: while i < 1 { i += 1; let mut j = 0; while j < 1 { j += 1; f = open(); if p() { break outer } } }; g(move f) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0184
 === case escaped_break_after_refill_should_keep_outer_use_after_move [1] ===
 === source ===
@@ -855,7 +855,7 @@ fn next_file() -> File? { None }
 
 struct BoxF { f: File }
 fn main() { let mut f = open(); g(move f); let mut i = 0; outer: while i < 1 { i += 1; for _ in [1] { f = open(); if p() { break outer } } }; g(move f) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0184
 === case escaped_break_after_refill_should_keep_outer_use_after_move [2] ===
 === source ===
@@ -902,7 +902,7 @@ fn next_file() -> File? { None }
 
 struct BoxF { f: File }
 fn main() { let mut b = BoxF(f: open()); g(move b.f); let mut i = 0; outer: while i < 1 { i += 1; let mut j = 0; while j < 1 { j += 1; b.f = open(); if p() { break outer } } }; g(move b.f) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0184
 === case escaped_break_after_refill_should_keep_outer_use_after_move [3] ===
 === source ===
@@ -949,7 +949,7 @@ fn next_file() -> File? { None }
 
 struct BoxF { f: File }
 fn main() { let mut f = open(); g(move f); let mut i = 0; outer: while i < 1 { i += 1; let mut j = 0; while j < 1 { j += 1; let mut k = 0; while k < 1 { k += 1; f = open(); if p() { break outer } } } }; g(move f) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0184
 === case overlapping_move_only_and_copyable_mut_args_should_report_overlap [0] ===
 === source ===
@@ -963,7 +963,7 @@ fn two_sr(mut s: string, mut r: Row) { s = "s"; r.s = "r" }
 fn two_rs(mut r: Row, mut s: string) { r.s = "r"; s = "s" }
 fn two_sf(mut s: string, mut f: File) { s = "s"; f.name = "f" }
 fn main() { let mut rows = [Row(f: File(name: "a"), s: "b"), Row(f: File(name: "c"), s: "d")]; let i = 0; let j = 0; two_sr(mut rows[j].s, mut rows[i]) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0188
 === case overlapping_move_only_and_copyable_mut_args_should_report_overlap [1] ===
 === source ===
@@ -977,7 +977,7 @@ fn two_sr(mut s: string, mut r: Row) { s = "s"; r.s = "r" }
 fn two_rs(mut r: Row, mut s: string) { r.s = "r"; s = "s" }
 fn two_sf(mut s: string, mut f: File) { s = "s"; f.name = "f" }
 fn main() { let mut rows = [Row(f: File(name: "a"), s: "b"), Row(f: File(name: "c"), s: "d")]; let i = 0; let j = 0; two_rs(mut rows[i], mut rows[j].s) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0188
 === case overlapping_move_only_and_copyable_mut_args_should_report_overlap [2] ===
 === source ===
@@ -991,7 +991,7 @@ fn two_sr(mut s: string, mut r: Row) { s = "s"; r.s = "r" }
 fn two_rs(mut r: Row, mut s: string) { r.s = "r"; s = "s" }
 fn two_sf(mut s: string, mut f: File) { s = "s"; f.name = "f" }
 fn main() { let mut rows = [Row(f: File(name: "a"), s: "b"), Row(f: File(name: "c"), s: "d")]; let i = 0; let j = 0; rows[i].bump(mut rows[j].s) }
-=== expect error-codes ===
+=== expect diag-codes ===
 E0188
 === case overlapping_move_only_and_copyable_mut_args_should_report_overlap [3] ===
 === source ===
@@ -1005,7 +1005,7 @@ fn two_sr(mut s: string, mut r: Row) { s = "s"; r.s = "r" }
 fn two_rs(mut r: Row, mut s: string) { r.s = "r"; s = "s" }
 fn two_sf(mut s: string, mut f: File) { s = "s"; f.name = "f" }
 fn main() { let mut rows = [Row(f: File(name: "a"), s: "b"), Row(f: File(name: "c"), s: "d")]; two_sr(mut rows[0].s, mut rows[1]) }
-=== expect error-codes ===
+=== expect diag-codes ===
 === case overlapping_move_only_and_copyable_mut_args_should_report_overlap [4] ===
 === source ===
 struct File: NoCopy { name: string }
@@ -1018,4 +1018,4 @@ fn two_sr(mut s: string, mut r: Row) { s = "s"; r.s = "r" }
 fn two_rs(mut r: Row, mut s: string) { r.s = "r"; s = "s" }
 fn two_sf(mut s: string, mut f: File) { s = "s"; f.name = "f" }
 fn main() { let mut r = Row(f: File(name: "a"), s: "b"); two_sf(mut r.s, mut r.f) }
-=== expect error-codes ===
+=== expect diag-codes ===

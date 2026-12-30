@@ -428,7 +428,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = [put(1), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [1] ===
 === source ===
@@ -450,7 +450,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = [os, put(1)] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [2] ===
 === source ===
@@ -472,7 +472,7 @@ struct Named: Source, Eq {
 fn f(c: bool, os: Named?) { let _a = if c { put(1) } else { os } }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [3] ===
 === source ===
@@ -494,7 +494,7 @@ struct Named: Source, Eq {
 fn f(k: i64, os: Named?) { let _a = match k { 0 => put(1); _ => os } }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [4] ===
 === source ===
@@ -516,7 +516,7 @@ struct Named: Source, Eq {
 fn f(c: bool, os: Named?) { let _a = loop { if c { break put(1) }; break os } }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [5] ===
 === source ===
@@ -538,7 +538,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = put(1) == os }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [6] ===
 === source ===
@@ -560,7 +560,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = os ?? put(1) }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [7] ===
 === source ===
@@ -582,7 +582,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = pick(put(1), os) }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [8] ===
 === source ===
@@ -604,7 +604,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let mut x = None; x = put(1); x = os }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [9] ===
 === source ===
@@ -626,7 +626,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let mut a = []; a.push(put(1)); a.push(os) }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [10] ===
 === source ===
@@ -652,7 +652,7 @@ extend Caller {
 fn f(os: Named?) { let _a = [Caller().put(1), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [11] ===
 === source ===
@@ -677,7 +677,7 @@ struct Box<S: Source> {
 fn f(b: Box<Named>) { let _a = [Box(v: Some(1)), b] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [12] ===
 === source ===
@@ -703,7 +703,7 @@ enum E<S: Source> {
 fn f(e: E<Named>) { let _a = [E.A(1), e] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [13] ===
 === source ===
@@ -728,7 +728,7 @@ struct CBox<S: Source> {
 fn f(b: CBox<Named>) { let _a = [CBox(v: Some(1)), b] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [14] ===
 === source ===
@@ -750,7 +750,7 @@ struct Named: Source {
 fn f(os: Named?) { let _a = [put(1), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [15] ===
 === source ===
@@ -772,7 +772,7 @@ struct Named: Source {
 fn f(os: Named?) { let _a = [put(1), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [16] ===
 === source ===
@@ -792,7 +792,7 @@ fn f(x: Broken2?) {
 }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [17] ===
 === source ===
@@ -812,7 +812,7 @@ struct Bad: Source {}
 fn f(x: Bad?) { let _a = [put(1), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0152
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [18] ===
 === source ===
@@ -832,7 +832,7 @@ struct Bad: Source {}
 fn f(x: Bad?) { let y = None; let _a = [put(y), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0152
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [19] ===
 === source ===
@@ -856,7 +856,7 @@ fn f(x: WrapBad?) {
 }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [20] ===
 === source ===
@@ -878,7 +878,7 @@ fn put_i<T: I>(_v: T.A) -> T? {
 fn f(x: W<Leaf>?) { let _a = [put_i(1), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [21] ===
 === source ===
@@ -901,7 +901,7 @@ fn f(x: W<Leaf>?) { let y = None; let _a = [put_i(y), x] }
 fn g(x: W<Leaf>?) { let y = None; let _a = [put_i(y), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [22] ===
 === source ===
@@ -929,7 +929,7 @@ fn put_b<T: Base>(_v: T.B) -> T? {
 fn f(x: W<Outer<Seed>>?) { let _a = [put_b(1), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [23] ===
 === source ===
@@ -957,7 +957,7 @@ fn put_b<T: Base>(_v: T.B) -> T? {
 fn f(x: W<Outer<Seed>>?) { let y = None; let _a = [put_b(y), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [24] ===
 === source ===
@@ -982,7 +982,7 @@ extend Wrap<i64>: Source {
 fn f() { let _a = [put(1), Some(Wrap(v: 1))] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [25] ===
 === source ===
@@ -1007,7 +1007,7 @@ extend Wrap<u8>: Source {
 fn f(u: u8) { let _a = [put(1), Some(Wrap(v: u))] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [26] ===
 === source ===
@@ -1029,7 +1029,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = [put(None), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [27] ===
 === source ===
@@ -1051,7 +1051,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = [put([]), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [28] ===
 === source ===
@@ -1073,7 +1073,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = [put(id(None)), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [29] ===
 === source ===
@@ -1095,7 +1095,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let y = None; let _a = [put(y), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [30] ===
 === source ===
@@ -1117,7 +1117,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = [put(put(1)), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [31] ===
 === source ===
@@ -1139,7 +1139,7 @@ struct Named: Source, Eq {
 fn f(os: Named?) { let _a = [put(put(None)), os] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [32] ===
 === source ===
@@ -1159,7 +1159,7 @@ struct Plain {}
 fn f(x: Plain?) { let y = None; let _a = [put(y), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0154
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [0] ===
 === source ===
@@ -1181,7 +1181,7 @@ struct Named: Source {
 fn f(p: Pair?, os: Named?) { let mut y = None; let _a = [put({ y = put(true); 1 }), { y = p; os }] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [1] ===
 === source ===
@@ -1203,7 +1203,7 @@ struct Named: Source {
 fn f(p: Pair?, os: Named?) { let mut y = None; let _a = [put({ y = put(true); 1 }), os]; y = p }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [2] ===
 === source ===
@@ -1237,7 +1237,7 @@ fn put_i<T: I>(_v: T.A) -> T? {
 fn f(p: Pair?, x: W<Leaf>?) { let mut y = None; let _a = [put_i({ y = put(true); 1 }), x]; y = p }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [3] ===
 === source ===
@@ -1277,7 +1277,7 @@ fn put_b<T: Base>(_v: T.B) -> T? {
 fn f(p: Pair?, x: W<Outer<Seed>>?) { let mut y = None; let _a = [put_b({ y = put(true); 1 }), x]; y = p }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [4] ===
 === source ===
@@ -1296,7 +1296,7 @@ fn put<S: Source>(_v: S.Item) -> S? {
 fn f(p: Pair?) { let mut y = None; let _a = [put({ y = put(true); 1 }), Some(Wrap(v: 1))]; y = p }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0154
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [5] ===
 === source ===
@@ -1315,7 +1315,7 @@ fn put<S: Source>(_v: S.Item) -> S? {
 fn f(p: Pair?) { let z = None; let mut y = None; let _a = [put({ y = put(true); z }), Some(Wrap(v: 1))]; y = p }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0154
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [6] ===
 === source ===
@@ -1334,7 +1334,7 @@ fn put<S: Source>(_v: S.Item) -> S? {
 fn f(p: Pair?) { let mut x = None; let mut y = None; x = put({ y = put(true); 1 }); y = p }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0050
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [0] ===
 === source ===
@@ -1357,7 +1357,7 @@ struct Named: Source {
 fn f(p: Pair?, os: Named?) { let mut y = None; let _a = [put({ y = put("wrong"); 1 }), os]; y = p }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 E0032
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [1] ===
@@ -1381,7 +1381,7 @@ struct Named: Source {
 fn f(os: Named?) { let mut x = None; x = os; x = put(1) }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [2] ===
 === source ===
@@ -1404,7 +1404,7 @@ struct Named: Source {
 fn f(os: Named?) { let mut a = []; a.push(os); a.push(put(1)) }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [3] ===
 === source ===
@@ -1424,7 +1424,7 @@ fn put<S: Source>(_v: S.Item) -> S? {
 fn f<T: Source>(v: T.Item, x: T?) { let _a = [put(v), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [4] ===
 === source ===
 interface Source {
@@ -1443,7 +1443,7 @@ fn put<S: Source>(_v: S.Item) -> S? {
 fn f(x: IntPair?) { let _a = [put("bad"), x] }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0032
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [5] ===
 === source ===
@@ -1466,7 +1466,7 @@ struct Named: Source {
 fn f() -> Named? { put(1) }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0030
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [6] ===
 === source ===
@@ -1486,7 +1486,7 @@ fn put<S: Source>(_v: S.Item) -> S? {
 fn f() -> Plain? { let y = None; put(y) }
 fn main() {}
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0154
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [0] ===
 === source ===
@@ -1525,7 +1525,7 @@ fn main() {
     let _b = [put(n1), Some(HopB(v: n2))]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [1] ===
 === source ===
 interface Source {
@@ -1557,7 +1557,7 @@ fn main() {
     print(x)
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [2] ===
 === source ===
 interface Source {
@@ -1602,7 +1602,7 @@ fn main() {
     print(x)
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [3] ===
 === source ===
 interface Source {
@@ -1639,7 +1639,7 @@ fn main() {
     let _a = [put(42), Some(Clash(v: n1))]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0154
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [4] ===
 === source ===
@@ -1672,7 +1672,7 @@ fn main() {
     let _b = [put(n1), Some(HopB(v: n2))]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0033
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [5] ===
 === source ===
@@ -1711,7 +1711,7 @@ fn main() {
     let _b = [put(n1), Some(HopB(v: n2))]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0033
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [6] ===
 === source ===
@@ -1749,7 +1749,7 @@ fn main() {
     let _b = [put("hi"), Some(OnlyU8(v: n1))]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0154
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [7] ===
 === source ===
@@ -1782,7 +1782,7 @@ fn main() {
     let _a = [put(42), Some(Clash(v: n1))]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0032
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [8] ===
 === source ===
@@ -1821,7 +1821,7 @@ fn main() {
     let _d2 = [opt2, Some(ConstF64())]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 E0032
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [9] ===
 === source ===
@@ -1862,7 +1862,7 @@ fn main() {
     let _c = [opt, Some(Wrap(v: n1))]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [10] ===
 === source ===
 interface Source {
@@ -1892,7 +1892,7 @@ fn main() {
     let _c = [opt2, Some(ConstOpt())]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [11] ===
 === source ===
 interface Source {
@@ -1923,7 +1923,7 @@ fn main() {
     let _b = [put(n1), Some(HopB(v: n2))]
 }
 
-=== expect error-codes ===
+=== expect diag-codes ===
 === case final_held_default_should_wake_on_closed_children_and_union_bind_batches [0] ===
 === source ===
 interface Source {
