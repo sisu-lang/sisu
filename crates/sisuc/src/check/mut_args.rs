@@ -1583,7 +1583,7 @@ impl Checker<'_> {
         let mut pre_lets = Vec::new();
         let mut lets = Vec::new();
         let mut safe_place: Option<tir::Place> = None;
-        let mut safe_cover: Option<Box<tir::BranchCover>> = None;
+        let mut safe_cover: Vec<tir::BranchCover> = Vec::new();
         let mut root_parts: FxHashMap<LocalId, Vec<usize>> = FxHashMap::default();
         let mut root_order: Vec<LocalId> = Vec::new();
         let mut root_ok: FxHashMap<LocalId, bool> = FxHashMap::default();
@@ -1663,8 +1663,9 @@ impl Checker<'_> {
                     bound.push(self.hide_index(index, &mut pre_lets, hide_locals));
                 }
                 safe_cover = shape
-                    .first_some_span()
-                    .map(|op| Box::new(super::place::optional_chain_cover(at, span, op)));
+                    .some_spans()
+                    .map(|op| super::place::optional_chain_cover(at, span, op))
+                    .collect();
                 let place = build(shape.path(bound));
                 let read = local(temp, part_ty, at);
                 safe_place = Some(place);
@@ -1721,7 +1722,7 @@ impl Checker<'_> {
                 place,
                 value: local(temp, part_ty, at),
                 span: at,
-                cover: None,
+                cover: Vec::new(),
             };
             back.push(match in_range {
                 None => store,

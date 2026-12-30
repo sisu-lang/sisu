@@ -493,8 +493,8 @@ fn walk_stmt(map: &mut CoverageMap, stmt: &mut tir::Stmt) {
             cover,
         } => {
             walk_place(map, place);
-            if let Some(cover) = cover {
-                number_branch(map, cover);
+            for entry in cover {
+                number_branch(map, entry);
             }
             walk_expr(map, value);
         }
@@ -940,8 +940,8 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
                     cover,
                 } = &mut **safe;
                 walk_place(map, place);
-                if let Some(cover) = cover {
-                    number_branch(map, cover);
+                for entry in cover {
+                    number_branch(map, entry);
                 }
                 walk_block(map, lets);
             }
@@ -1747,8 +1747,8 @@ fn t() {
             .iter()
             .filter(|p| p.kind == CoverageKind::OptionalChainNone)
             .collect();
-        assert_eq!(chain_present.len(), 2);
-        assert_eq!(chain_absent.len(), 2);
+        assert_eq!(chain_present.len(), 3);
+        assert_eq!(chain_absent.len(), 3);
         for pt in chain_present.into_iter().chain(chain_absent) {
             assert_eq!(
                 cov_bytes[pt.id as usize],
@@ -1801,13 +1801,13 @@ fn t() {
             .collect();
         assert_eq!(
             present_pts.len(),
-            1,
-            "c?.xs?.push should emit one optional_chain_some point"
+            2,
+            "c?.xs?.push should emit two optional_chain_some points"
         );
         assert_eq!(
             absent_pts.len(),
-            1,
-            "c?.xs?.push should emit one optional_chain_none point"
+            2,
+            "c?.xs?.push should emit two optional_chain_none points"
         );
         let outer_some = present_pts
             .iter()
@@ -1816,6 +1816,14 @@ fn t() {
         assert_eq!(
             slice(src, outer_some.body_span.unwrap()),
             "xs?.push(\n    1\n  )"
+        );
+        let inner_some = present_pts
+            .iter()
+            .find(|p| pos(src, p.span) == "3:8")
+            .expect("inner ?. should be at 3:8");
+        assert_eq!(
+            slice(src, inner_some.body_span.unwrap()),
+            "push(\n    1\n  )"
         );
     }
 

@@ -98,15 +98,15 @@ pub(super) struct Shape {
 }
 
 impl Shape {
-    pub(super) fn first_some_span(&self) -> Option<Span> {
-        self.steps.iter().find_map(|step| match *step {
+    pub(super) fn some_spans(&self) -> impl Iterator<Item = Span> + '_ {
+        self.steps.iter().filter_map(|step| match *step {
             ShapeStep::Some(op_span) => Some(op_span),
             ShapeStep::Field(_) | ShapeStep::Index => None,
         })
     }
 
     fn has_some(&self) -> bool {
-        self.first_some_span().is_some()
+        self.some_spans().next().is_some()
     }
 
     /// The path again, with `operands` in the order that `Path::split` gave them.
@@ -1043,16 +1043,16 @@ impl Checker<'_> {
                 .pop()
                 .expect("`spill` should return one operand per input");
         }
-        let first_some = shape.first_some_span();
+        let mut cover: Vec<tir::BranchCover> = shape
+            .some_spans()
+            .map(|op| optional_chain_cover(receiver_span, span, op))
+            .collect();
         let mut place = build(shape.path(operands));
-        let op_span = first_some.or_else(|| {
-            some.then(|| {
-                self.source
-                    .token_in_gap(Span::new(receiver_span.end(), span.end()), "?.")
-            })
-        });
-        let cover = op_span.map(|op| Box::new(optional_chain_cover(receiver_span, span, op)));
         if some {
+            let op = self
+                .source
+                .token_in_gap(Span::new(receiver_span.end(), span.end()), "?.");
+            cover.push(optional_chain_cover(receiver_span, span, op));
             place = tir::Place::Some(Box::new(place));
         }
         stmts.push(tir::Stmt::Push {
@@ -1192,10 +1192,12 @@ impl Checker<'_> {
         };
         let (op, rhs) = unwrap_compound_rhs(value);
         let (shape, operands) = path.split();
-        let first_some = shape.first_some_span();
+        let cover: Vec<tir::BranchCover> = shape
+            .some_spans()
+            .map(|op| optional_chain_cover(target.span, span, op))
+            .collect();
         let (mut stmts, operands) = self.spill_place_before(operands, rhs.exits());
         let place_tir = build(shape.path(operands));
-        let cover = first_some.map(|op| Box::new(optional_chain_cover(target.span, span, op)));
         let stmt = match op {
             None => tir::Stmt::Append {
                 place: place_tir,
@@ -2463,8 +2465,11 @@ impl Checker<'_> {
     /// instead; nothing in it can exit, so nothing spills.
     fn write(&mut self, span: Span, place_span: Span, path: Path, value: tir::Expr) -> tir::Stmt {
         let (shape, mut operands) = path.split();
-        let first_some = shape.first_some_span();
-        let has_some = first_some.is_some();
+        let cover: Vec<tir::BranchCover> = shape
+            .some_spans()
+            .map(|op| optional_chain_cover(place_span, span, op))
+            .collect();
+        let has_some = !cover.is_empty();
         let (mut stmts, value) = if has_some {
             let (stmts, ops) = self.spill_place_before(operands, value.exits());
             operands = ops;
@@ -2484,7 +2489,6 @@ impl Checker<'_> {
         let append = !matches!(place, tir::Place::Local(_))
             && matches!(&value.kind, ExprKind::Concat { lhs, rhs }
                 if !rhs.exits() && same_place(&place, lhs));
-        let cover = first_some.map(|op| Box::new(optional_chain_cover(place_span, span, op)));
         let assign = match value.kind {
             ExprKind::Concat { rhs, .. } if append => tir::Stmt::Append {
                 place,

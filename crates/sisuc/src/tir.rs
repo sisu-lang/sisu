@@ -605,18 +605,18 @@ pub(crate) enum Stmt {
         place: Place,
         value: Expr,
         span: Span,
-        cover: Option<Box<BranchCover>>,
+        cover: Vec<BranchCover>,
     },
     Append {
         place: Place,
         value: Expr,
-        cover: Option<Box<BranchCover>>,
+        cover: Vec<BranchCover>,
     },
     Push {
         place: Place,
         value: Expr,
         span: Span,
-        cover: Option<Box<BranchCover>>,
+        cover: Vec<BranchCover>,
     },
     /// `place op= value` where `place` contains a `Some` step: reads the old value after the
     /// first `?.` test, evaluates `value`, re-tests each `?.`, and runs `op` only when present.
@@ -625,7 +625,7 @@ pub(crate) enum Stmt {
         op: BinaryOp,
         value: Expr,
         span: Span,
-        cover: Option<Box<BranchCover>>,
+        cover: Vec<BranchCover>,
     },
     /// `let pattern = scrutinee else { else_block }`: when `test` fails, `else_block` runs, and it
     /// does not finish. When it passes, the locals that `test` binds are in scope to the end of
@@ -1172,7 +1172,7 @@ pub(crate) struct SafeReceiver {
     /// removes `muts[0]`.
     pub(crate) plain: Option<LocalId>,
     /// Optional-chain coverage points for this `?.` `mut self` call.
-    pub(crate) cover: Option<Box<BranchCover>>,
+    pub(crate) cover: Vec<BranchCover>,
 }
 
 /// One run-time index test between the `mut` parts at `first` and `second` in `MutCall::muts`.
@@ -3565,7 +3565,7 @@ mod tests {
                             place: Place::Local(LocalId(1)),
                             value: x_plus_1,
                             span: Span::new(0, 0),
-                            cover: None,
+                            cover: Vec::new(),
                         },
                         Stmt::Let {
                             local: LocalId(2),
@@ -4493,7 +4493,7 @@ mod tests {
                 index: int(0),
             },
             value: expr(ExprKind::Str("x".into()), Type::STRING),
-            cover: None,
+            cover: Vec::new(),
         };
         let program = Program {
             enums: vec![],
@@ -4544,7 +4544,7 @@ mod tests {
             place: Place::Local(LocalId(0)),
             value: int(2),
             span: Span::new(0, 0),
-            cover: None,
+            cover: Vec::new(),
         };
         let program = Program {
             enums: vec![],
@@ -4886,12 +4886,12 @@ mod tests {
                     place,
                     value: int(4),
                     span: Span::new(0, 0),
-                    cover: None,
+                    cover: Vec::new(),
                 },
                 Stmt::Append {
                     place: Place::Local(LocalId(0)),
                     value: int(5),
-                    cover: None,
+                    cover: Vec::new(),
                 },
                 Stmt::LetElse {
                     scrutinee: int(6),
