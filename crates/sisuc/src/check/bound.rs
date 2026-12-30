@@ -137,11 +137,12 @@ impl Checker<'_> {
         owner.extend_from_slice(iargs.get());
         Checker::stamp_mut_params(args, &requirement.modes, &mut self.body.memos.mut_values);
         if params.len() != args.len() {
-            return Err(
-                self.failed_counted_call((ret, &declared, &owner, &bounds), site, |c| {
-                    c.wrong_count(span, name, params.len(), args)
-                }),
-            );
+            let reported = self.wrong_count(span, name, params.len(), args);
+            return Err(self.failed_counted_call(
+                (ret, &declared, &owner, &bounds),
+                site,
+                reported,
+            ));
         }
         let mut_site = MutSite {
             callee: &name,

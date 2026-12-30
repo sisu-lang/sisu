@@ -667,3 +667,12 @@ fn a_held_argument_in_a_function_with_a_signature_error_should_not_panic() {
     );
     codes(&ok_ret, &[(UnknownType, (12, 14))]);
 }
+
+/// GIVEN a function value whose return type names an outer type parameter
+/// WHEN a call passes the wrong argument count and assigns the result to a different type
+/// THEN the call reports both the argument count error and the type mismatch without panicking
+#[test]
+fn call_value_wrong_count_should_keep_outer_param_return_type() {
+    let src = "fn f<T>(t: T, k: (T) -> [T]) {\n    let _x: i64 = k(t, t)\n}\nfn main() {}";
+    codes(src, &[(ArgumentCount, (2, 19)), (Mismatch, (2, 19))]);
+}

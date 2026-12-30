@@ -1695,7 +1695,7 @@ impl Checker<'_> {
         let mut parts = MutParts::default();
         if param_list.len() != args.len() {
             let reported = self.wrong_count(span, callee_name.to_string(), param_list.len(), args);
-            return Err(Poisoned::typed(ret, reported));
+            return Err(self.failed_call((None, true, reported), (Some(ret), 0, &[], &[]), &[]));
         }
         let params_opt: Vec<Option<Type>> = param_list.iter().copied().map(Some).collect();
         let checked: Vec<Checked> = args
@@ -1886,11 +1886,8 @@ impl Checker<'_> {
                 Some(ty) => self.method_name(ty, site.name.name.as_str()),
                 None => name,
             };
-            return Err(
-                self.failed_counted_call((ret, &declared, owner, &bounds), site, |c| {
-                    c.wrong_count(span, name, params.len(), args)
-                }),
-            );
+            let reported = self.wrong_count(span, name, params.len(), args);
+            return Err(self.failed_counted_call((ret, &declared, owner, &bounds), site, reported));
         }
         let checked = if declared.is_empty() {
             let checked = args
@@ -2139,7 +2136,7 @@ impl Checker<'_> {
                 return Err(self.failed_counted_call(
                     (Some(ret), &declared, &[], bounds),
                     site,
-                    |_| reported,
+                    reported,
                 ));
             }
             let params: Vec<_> = fields.iter().map(|(_, ty)| *ty).collect();
@@ -2180,7 +2177,6 @@ impl Checker<'_> {
                     if self.table.open_at_span(span).is_some() {
                         self.table.forget_open(span);
                     }
-                    // No argument settles a parameter in a call with a failed part.
                     let written = written_args(site, list.get(), 0);
                     Err(self.failed_call(
                         (None, true, failed.reported()),

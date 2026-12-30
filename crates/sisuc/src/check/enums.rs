@@ -542,7 +542,7 @@ impl Checker<'_> {
                 return Err(self.failed_counted_call(
                     (Some(ret), &declared, &[], &bounds),
                     site,
-                    |_| reported,
+                    reported,
                 ));
             }
         };
@@ -580,7 +580,6 @@ impl Checker<'_> {
                 let reported = (args.err().map(|failed| failed.reported()))
                     .or(refused)
                     .expect("a variant that fails should have a failed part");
-                // No argument settles a parameter in a call with a failed part.
                 let written = written_args(site, list.get(), 0);
                 Err(self.failed_call(
                     (None, true, reported),

@@ -74,7 +74,7 @@ impl Checker<'_> {
                 return Err(self.failed_counted_call(
                     (Some(ret), &declared, &[], &[]),
                     site,
-                    |_| reported,
+                    reported,
                 ));
             }
         };
@@ -196,7 +196,6 @@ impl Checker<'_> {
                 let reported = (arg.err().map(|failed| failed.reported()))
                     .or(labeled)
                     .expect("a `Some` that fails should have a failed part");
-                // No argument settles the payload in a call with a failed part.
                 if let Some(ty) = closed_alias(through) {
                     return Err(Poisoned::typed(ty, reported));
                 }

@@ -1463,8 +1463,7 @@ pub(super) struct Site<'a> {
 }
 
 /// The type arguments after the first `owner` of `found`, which inference found for a callee,
-/// when `site` writes them. Else none: no argument settles a parameter in a call with a failed
-/// part.
+/// when `site` writes them. Else none (see `Checker::failed_call`).
 pub(super) fn written_args<'t>(site: Site<'_>, found: &'t [Type], owner: usize) -> &'t [Type] {
     if site.written.is_empty() {
         &[]
@@ -2296,8 +2295,6 @@ impl Checker<'_> {
     /// for `named`. `None` too when such a bound exists and `named` is empty: the arguments would
     /// bind it. The corrected call is `Error` in both cases. This reports nothing. A call that
     /// inference checked passes no `bounds`.
-    ///
-    /// `Checker::failed_call` is the sole caller.
     fn fixed_result(
         &mut self,
         ret: Option<Type>,
@@ -2308,7 +2305,7 @@ impl Checker<'_> {
     ) -> Option<Type> {
         let ret = ret?;
         let bounded = bounds.iter().any(|b| !b.list.is_empty());
-        if !bounded && !ret.has_param() {
+        if !bounded && (declared == 0 || !ret.has_param()) {
             return Some(ret);
         }
         let mut bindings = Bindings::new(declared, owner);
@@ -2344,9 +2341,9 @@ impl Checker<'_> {
     }
 
     /// The poison of a failed call to a callee with `declared` type parameters and the result
-    /// `ret`. `owner` is the receiver's type arguments, `bounds` those of its own parameters,
-    /// `written` the type arguments that the call writes, and `solved` what inference found.
-    /// `reported` proves the failure.
+    /// `ret`. `owner` holds the receiver's type arguments. `bounds` holds the bounds of the
+    /// callee's own parameters. `written` holds the type arguments that the call writes.
+    /// `solved` is what inference found, and `reported` proves the failure.
     ///
     /// When only the receiver failed (`parted` is false), the receiver is typed and reads as its
     /// type, so `solved` stands. Otherwise the call has a failed part, and no argument settles a
@@ -2366,43 +2363,34 @@ impl Checker<'_> {
         }
     }
 
-    /// The poison of a call at `site` that fails on its count or shape. `declared` holds the
-    /// callee's type parameters, and `owner` holds the receiver's type arguments. `ret` is its
-    /// result type, and `bounds` holds the bounds of its own parameters.
+    /// The poison of a call at `site` that fails on its count or shape. `reported` proves that
+    /// failure. `declared` holds the callee's type parameters, `owner` the receiver's type
+    /// arguments, `ret` the result type, and `bounds` the bounds of the callee's own parameters.
     ///
-    /// This resolves `site.written` via `type_args` before it calls `make_reported`. That keeps
-    /// type argument errors before the count or shape error. When the list fails, the result is
-    /// untyped.
+    /// When `site` writes type arguments for the callee's own parameters, `type_args` checks
+    /// them here. The caller reports the count or shape error first. When the list fails, the
+    /// result is untyped.
     pub(super) fn failed_counted_call(
         &mut self,
         (ret, declared, owner, bounds): (Option<Type>, &[Symbol], &[Type], &[Bounds]),
         site: Site<'_>,
-        make_reported: impl FnOnce(&mut Self) -> Reported,
+        reported: Reported,
     ) -> Poisoned {
         let own = declared.get(owner.len()..).unwrap_or_default();
         // A list on a callee with no parameter of its own is reported elsewhere.
-        if site.written.is_empty() || own.is_empty() {
-            let reported = make_reported(self);
-            return self.failed_call(
-                (None, true, reported),
-                (ret, declared.len(), owner, bounds),
-                &[],
-            );
-        }
-        let named = self.type_args(site.name, own, site.written, site.angles);
-        let reported = make_reported(self);
-        match named {
-            Ok(named) => self.failed_call(
-                (None, true, reported),
-                (ret, declared.len(), owner, bounds),
-                named.get(),
-            ),
-            Err(_) => self.failed_call(
-                (None, true, reported),
-                (None, declared.len(), owner, &[]),
-                &[],
-            ),
-        }
+        let named = if site.written.is_empty() || own.is_empty() {
+            TypeArgs::NONE
+        } else {
+            let Ok(named) = self.type_args(site.name, own, site.written, site.angles) else {
+                return Poisoned::untyped(reported);
+            };
+            named
+        };
+        self.failed_call(
+            (None, true, reported),
+            (ret, declared.len(), owner, bounds),
+            named.get(),
+        )
     }
 
     /// `generic_call`, before what ranking kept is dropped. The closed form follows. Each own type
@@ -3917,9 +3905,8 @@ impl Checker<'_> {
             if let Some((held, _)) = conflict {
                 self.diagnostics.restore(held);
             }
-            // No argument settles a parameter in a failed call: the receiver and the written
-            // type arguments bind the result, or it is untyped. A written type argument that its
-            // bound rejects is `REJECTED` there, and binds no parameter.
+            // See `Checker::failed_call`. A written type argument that its bound rejects is
+            // `REJECTED` there, and binds no parameter.
             let named: Vec<Type> = call.bindings.found[owned..owned + named]
                 .iter()
                 .map(|ty| ty.unwrap_or(*REJECTED))
