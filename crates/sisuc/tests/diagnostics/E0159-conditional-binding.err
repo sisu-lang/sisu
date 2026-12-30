@@ -1,11 +1,11 @@
 error[E0159]: `Wrap<I>` has no `==`
- --> E0159-conditional-binding.sisu:5:72
+ --> E0159-conditional-binding.sisu:5:71
   |
 2 | extend<I: Iterator<Item = i64>> Wrap<I>: Eq {
   |           -------------------- this conformance needs `I: Iterator<Item = i64>`
 ...
 5 | fn same<I: Iterator<Item = string>>(a: Wrap<I>, b: Wrap<I>) -> bool { a == b }
-  |                                                                        ^
+  |                                                                       ^ this has type `Wrap<I>`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0159

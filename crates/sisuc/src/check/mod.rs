@@ -2949,6 +2949,8 @@ impl Checker<'_> {
         let facts = self.attributes(&f.attrs, target, &f.name);
         let type_params = self.type_params(owner, &f.type_params);
         self.body.types.set_type_scope(&type_params, owner_bounds);
+        // Record `any` interfaces named in bounds as well as parameters and return type.
+        self.signature_anys = Some(Vec::new());
         let bounds = self.declare_bounds(
             owner.len(),
             Vec::new(),
@@ -2958,7 +2960,6 @@ impl Checker<'_> {
         let func = tir::FuncId(self.signatures.len());
         // A mismatch shows an alias as written only where the type is the declaration's own: it
         // names no type parameter, which a call can give another type.
-        self.signature_anys = Some(Vec::new());
         let (params, param_shown): (Vec<_>, Vec<_>) = (f.params.iter().enumerate())
             .map(|(i, p)| {
                 let from = self.queued();

@@ -364,6 +364,70 @@ pub(super) struct BoundBinding {
     pub(super) at: Span,
 }
 
+type BindingList = Option<Rc<[BoundBinding]>>;
+
+fn same_bindings(a: Option<&[BoundBinding]>, b: Option<&[BoundBinding]>) -> bool {
+    let (a, b) = (a.unwrap_or(&[]), b.unwrap_or(&[]));
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.declarer == y.declarer && x.iargs == y.iargs && x.k == y.k && x.ty == y.ty
+        })
+}
+
+fn reduce_bound_list(
+    interfaces: &[InterfaceInfo],
+    scope_bounds: &[Bounds],
+    list: &mut [Bound],
+) -> bool {
+    let mut changed = false;
+    let reduce_args = |args: TypeArgs| -> (TypeArgs, bool) {
+        if !args.has_assoc() {
+            return (args, false);
+        }
+        let slice = args.get();
+        let mut out: Option<Vec<Type>> = None;
+        for (idx, &arg) in slice.iter().enumerate() {
+            let next = super::assoc::reduce_assoc_with(interfaces, scope_bounds, arg);
+            if let Some(v) = &mut out {
+                v.push(next);
+            } else if next != arg {
+                let mut v = Vec::with_capacity(slice.len());
+                v.extend_from_slice(&slice[..idx]);
+                v.push(next);
+                out = Some(v);
+            }
+        }
+        match out {
+            Some(v) => (TypeArgs::intern(&v), true),
+            None => (args, false),
+        }
+    };
+    for bound in list {
+        let (next_args, args_changed) = reduce_args(bound.args);
+        if args_changed {
+            bound.args = next_args;
+            changed = true;
+        }
+        if let Some(bindings) = &bound.bindings {
+            let mut b_changed = false;
+            let updated: Vec<BoundBinding> = bindings
+                .iter()
+                .map(|eq| {
+                    let (iargs, ia_changed) = reduce_args(eq.iargs);
+                    let ty = super::assoc::reduce_assoc_with(interfaces, scope_bounds, eq.ty);
+                    b_changed |= ia_changed || ty != eq.ty;
+                    BoundBinding { iargs, ty, ..*eq }
+                })
+                .collect();
+            if b_changed {
+                bound.bindings = Some(updated.into());
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Whether a binding lives on a type parameter bound or an associated type bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AssocBindingSite {
@@ -1820,37 +1884,17 @@ impl Checker<'_> {
         changed
     }
 
-    /// Reduces `bound.args`, `eq.iargs`, and `eq.ty` across sibling parameters after every
-    /// sibling's bindings are populated so `(S, T)` and `(T, S)` orders produce identical bounds.
+    /// Reduces `bound.args`, `eq.iargs`, and `eq.ty` across sibling parameters to a fixpoint after
+    /// every sibling's bindings are populated so chains in any order produce canonical bounds.
     fn reduce_sibling_bounds(&self, bounds: &mut [Bounds], head_len: usize) {
-        let snapshot = bounds.to_vec();
-        let reduce_args = |args: TypeArgs| -> TypeArgs {
-            if !args.has_assoc() {
-                return args;
+        for _ in 0..super::assoc::REDUCE_CHAIN_LIMIT {
+            let snapshot = bounds.to_vec();
+            let mut changed = false;
+            for param_bounds in &mut bounds[head_len..] {
+                changed |= reduce_bound_list(&self.interfaces, &snapshot, &mut param_bounds.list);
             }
-            let next: Vec<Type> = args
-                .get()
-                .iter()
-                .map(|&arg| super::assoc::reduce_assoc_with(&self.interfaces, &snapshot, arg))
-                .collect();
-            TypeArgs::intern(&next)
-        };
-        for param_bounds in &mut bounds[head_len..] {
-            for bound in &mut param_bounds.list {
-                bound.args = reduce_args(bound.args);
-                if let Some(list) = &bound.bindings {
-                    let updated: Vec<BoundBinding> = list
-                        .iter()
-                        .map(|eq| BoundBinding {
-                            declarer: eq.declarer,
-                            iargs: reduce_args(eq.iargs),
-                            k: eq.k,
-                            ty: super::assoc::reduce_assoc_with(&self.interfaces, &snapshot, eq.ty),
-                            at: eq.at,
-                        })
-                        .collect();
-                    bound.bindings = Some(updated.into());
-                }
+            if !changed {
+                break;
             }
         }
     }
@@ -3292,9 +3336,10 @@ impl Checker<'_> {
         leaf: Type,
         interface: InterfaceId,
         args: TypeArgs,
-    ) -> Option<(Type, InterfaceId, TypeArgs)> {
+    ) -> Option<(Type, InterfaceId, TypeArgs, BindingList)> {
         let mut seen = FxHashSet::default();
         let mut part = (leaf, interface, args);
+        let mut bindings = None;
         let mut blocked = false;
         while let Some((k, stands)) = find(&self.conformances, part.1, part.0, part.2)
             .filter(|&(k, stands)| !self.record_holds(part.1, k, stands))
@@ -3307,7 +3352,7 @@ impl Checker<'_> {
             let (_, bounds) = (self.conformance_bounds.get(&(part.1, k)))
                 .expect("a conformance that a type does not meet should have bounds")
                 .clone();
-            let mut next = None;
+            let mut next: Option<((Type, InterfaceId, TypeArgs), BindingList)> = None;
             for (i, bound) in
                 (bounds.iter().enumerate()).flat_map(|(i, b)| b.list.iter().map(move |b| (i, b)))
             {
@@ -3321,17 +3366,22 @@ impl Checker<'_> {
                     bound.interface,
                     args,
                 );
-                if next.is_some_and(|next| next != step) {
+                let step_bindings = applied.bindings.clone();
+                if next.as_ref().is_some_and(|(prev, prev_b)| {
+                    *prev != step || !same_bindings(prev_b.as_deref(), step_bindings.as_deref())
+                }) {
                     return None;
                 }
-                next = Some(step);
+                next = Some((step, step_bindings));
             }
             // A plain generic conformance that fails because a parameter lacks `NoCopy` has no
             // failing interface bound to walk.
-            part = next?;
+            let (step, step_bindings) = next?;
+            part = step;
+            bindings = step_bindings;
             blocked = true;
         }
-        blocked.then_some(part)
+        blocked.then_some((part.0, part.1, part.2, bindings))
     }
 
     /// Closes the strongly connected component that is on `walk.stack` from `from`: each of its
@@ -3363,8 +3413,11 @@ impl Checker<'_> {
         let leaf = self.failing_leaf(ty, interface, TypeArgs::NONE);
         // A part behind the bound of a written conformance is the part to change.
         let blocked = self.blocked_part(leaf, interface, TypeArgs::NONE);
-        let (fix, wants, wants_args) = blocked.unwrap_or((leaf, interface, TypeArgs::NONE));
-        let add = self.add_bound(fix, wants);
+        let (fix, wants, wants_args, wants_bindings) =
+            blocked
+                .clone()
+                .unwrap_or((leaf, interface, TypeArgs::NONE, None));
+        let add = self.add_bound_with(fix, wants, wants_bindings.as_deref());
         // A blocked parameter with no help to write keeps the `needs` label of E0159, which is
         // the only text that names the bound.
         if is_parameter(fix) && (blocked.is_none() || add.is_some()) {
@@ -3582,12 +3635,26 @@ impl Checker<'_> {
 
     /// `interface` with `args`, as a program writes a bound.
     pub(super) fn bound_text(&self, interface: InterfaceId, args: TypeArgs) -> String {
+        self.bound_with_bindings_text(interface, args, None)
+    }
+
+    /// `interface` with `args` and associated type `bindings`, as a program writes a bound.
+    pub(super) fn bound_with_bindings_text(
+        &self,
+        interface: InterfaceId,
+        args: TypeArgs,
+        bindings: Option<&[BoundBinding]>,
+    ) -> String {
         let name = self.interfaces[interface.0].name.name.as_str();
-        let args: Vec<String> = args.get().iter().map(|&ty| self.type_name(ty)).collect();
-        if args.is_empty() {
+        let mut parts: Vec<String> = args.get().iter().map(|&ty| self.type_name(ty)).collect();
+        for eq in bindings.into_iter().flatten() {
+            let assoc = self.interfaces[eq.declarer.0].assoc[eq.k].name.name;
+            parts.push(format!("{assoc} = {}", self.type_name(eq.ty)));
+        }
+        if parts.is_empty() {
             name.to_string()
         } else {
-            format!("{name}<{}>", args.join(", "))
+            format!("{name}<{}>", parts.join(", "))
         }
     }
 
@@ -3904,20 +3971,16 @@ impl Checker<'_> {
         self.check_copy_param(at, on, bounds, param, &owner, help)
     }
 
-    /// Returns whether `ty` conforms to the pre-substituted `bound`, including any associated type
-    /// bindings on `bound`.
-    pub(super) fn conforms_applied(&mut self, ty: Type, bound: &AppliedBound) -> bool {
-        let args = self.resolve_applied_args(bound);
-        if !self.conforms(ty, bound.interface, args) {
-            return false;
-        }
-        let Some(bindings) = &bound.bindings else {
-            return true;
-        };
+    fn first_binding_mismatch(
+        &mut self,
+        ty: Type,
+        bound: &AppliedBound,
+    ) -> Option<(BoundBinding, Type, Type)> {
+        let bindings = bound.bindings.as_ref()?;
         if self.is_unknown(ty) {
-            return true;
+            return None;
         }
-        for eq in bindings.iter() {
+        for &eq in bindings.iter() {
             let expected = self.resolve_applied_arg(eq.ty);
             let iargs = self.resolve_applied_type_args(eq.iargs);
             let k = u32::try_from(eq.k).expect("an interface should have fewer than 2^32 types");
@@ -3926,10 +3989,17 @@ impl Checker<'_> {
                 continue;
             };
             if !actual.holds_infer() && !expected.holds_infer() && actual != expected {
-                return false;
+                return Some((eq, actual, expected));
             }
         }
-        true
+        None
+    }
+
+    /// Returns whether `ty` conforms to the pre-substituted `bound`, including any associated type
+    /// bindings on `bound`.
+    pub(super) fn conforms_applied(&mut self, ty: Type, bound: &AppliedBound) -> bool {
+        let args = self.resolve_applied_args(bound);
+        self.conforms(ty, bound.interface, args) && self.first_binding_mismatch(ty, bound).is_none()
     }
 
     /// Returns whether `bound` on `on` is closed and fails conformance without reporting.
@@ -3973,12 +4043,8 @@ impl Checker<'_> {
                 param_changed = true;
             }
         }
-        if param_changed {
-            let mut bounds = self.interfaces[id.0].bounds.clone();
-            self.reduce_sibling_bounds(&mut bounds, 1);
-            self.interfaces[id.0].bounds = bounds;
-        }
         let own_assoc = self.body.types.assoc.clone();
+        let mut assoc_changed = false;
         for assoc in &interface.assoc {
             let Some(k) = self.interfaces[id.0]
                 .assoc
@@ -3998,6 +4064,35 @@ impl Checker<'_> {
                 AssocBindingSite::AssocType(id),
             ) {
                 self.interfaces[id.0].assoc[k].bounds = target;
+                assoc_changed = true;
+            }
+        }
+        if param_changed || assoc_changed {
+            for _ in 0..super::assoc::REDUCE_CHAIN_LIMIT {
+                let mut changed = false;
+                let scope_bounds = self.interfaces[id.0].bounds.clone();
+                let mut bounds = scope_bounds.clone();
+                let mut head_changed = false;
+                for param_bounds in &mut bounds[1..] {
+                    head_changed |=
+                        reduce_bound_list(&self.interfaces, &scope_bounds, &mut param_bounds.list);
+                }
+                if head_changed {
+                    self.interfaces[id.0].bounds = bounds;
+                    param_changed = true;
+                    changed = true;
+                }
+                let assoc_len = self.interfaces[id.0].assoc.len();
+                for k in 0..assoc_len {
+                    let mut list = self.interfaces[id.0].assoc[k].bounds.list.clone();
+                    if reduce_bound_list(&self.interfaces, &scope_bounds, &mut list) {
+                        self.interfaces[id.0].assoc[k].bounds.list = list;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
             }
         }
         param_changed
@@ -4143,45 +4238,27 @@ impl Checker<'_> {
         if self.conforms(ty, bound.interface, args) {
             self.probe_associated(ty, bound.interface, args);
             self.record_shown(ty, bound.interface);
-            if let Some(bindings) = &bound.bindings
-                && !self.is_unknown(ty)
-            {
-                for eq in bindings.iter() {
-                    let expected = self.resolve_applied_arg(eq.ty);
-                    let iargs = self.resolve_applied_type_args(eq.iargs);
-                    let k = u32::try_from(eq.k)
-                        .expect("an interface should have fewer than 2^32 types");
-                    let actual_assoc = Type::intern(TypeKind::Assoc(ty, eq.declarer, iargs, k));
-                    let Some(actual) = self.normalize(actual_assoc) else {
-                        continue;
-                    };
-                    if actual == expected || actual.holds_infer() || expected.holds_infer() {
-                        continue;
-                    }
-                    let assoc_name = self.interfaces[eq.declarer.0].assoc[eq.k]
-                        .name
-                        .name
-                        .to_string();
-                    let expected_name = self.type_name(expected);
-                    let found_name = self.type_name(actual);
-                    let base_iface = self.bound_text(bound.interface, args);
-                    let interface = if let Some(prefix) = base_iface.strip_suffix('>') {
-                        format!("{prefix}, {assoc_name} = {expected_name}>")
-                    } else {
-                        format!("{base_iface}<{assoc_name} = {expected_name}>")
-                    };
-                    return Err(self.error(DiagnosticKind::NotConform {
-                        ty: self.type_name(ty),
-                        interface,
-                        at,
-                        form: NotConformForm::BindingMismatch {
-                            assoc: assoc_name,
-                            expected: expected_name,
-                            found: found_name,
-                            bound: (!eq.at.in_prelude()).then_some(eq.at),
-                        },
-                    }));
-                }
+            if let Some((eq, actual, expected)) = self.first_binding_mismatch(ty, bound) {
+                let assoc_name = self.interfaces[eq.declarer.0].assoc[eq.k]
+                    .name
+                    .name
+                    .to_string();
+                let expected_name = self.type_name(expected);
+                let found_name = self.type_name(actual);
+                let failing = BoundBinding { ty: expected, ..eq };
+                let interface =
+                    self.bound_with_bindings_text(bound.interface, args, Some(&[failing]));
+                return Err(self.error(DiagnosticKind::NotConform {
+                    ty: self.type_name(ty),
+                    interface,
+                    at,
+                    form: NotConformForm::BindingMismatch {
+                        assoc: assoc_name,
+                        expected: expected_name,
+                        found: found_name,
+                        bound: (!eq.at.in_prelude()).then_some(eq.at),
+                    },
+                }));
             }
             return Ok(());
         }
@@ -4275,9 +4352,9 @@ impl Checker<'_> {
         let leaf = self.failing_leaf(ty, interface, args);
         // A class or an enum that writes a conformance whose bound fails is not the part to
         // change: the help is for the part behind that bound.
-        let (fix, wants, wants_args) =
-            (self.blocked_part(leaf, interface, args)).unwrap_or((leaf, interface, args));
-        let add = self.add_bound(fix, wants);
+        let (fix, wants, wants_args, wants_bindings) =
+            (self.blocked_part(leaf, interface, args)).unwrap_or((leaf, interface, args, None));
+        let add = self.add_bound_with(fix, wants, wants_bindings.as_deref());
         // `none` is for the label: `make_for` decides the help to write a conformance.
         let none = matches!(leaf.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
             && find(&self.conformances, interface, leaf, args).is_none();
@@ -4375,6 +4452,18 @@ impl Checker<'_> {
     /// `None` unless `ty` is a type parameter in scope, or an associated type that the user's
     /// program declares, and `interface` takes no type parameters.
     pub(super) fn add_bound(&self, ty: Type, interface: InterfaceId) -> Option<AddBound> {
+        self.add_bound_with(ty, interface, None)
+    }
+
+    /// `add_bound`, carrying associated type `bindings` when a conditional conformance needs them.
+    /// Merges into an existing bound for `interface` instead of duplicating it. Returns `None`
+    /// when `ty` already carries that bound without missing bindings or with a conflict.
+    pub(super) fn add_bound_with(
+        &self,
+        ty: Type,
+        interface: InterfaceId,
+        wants_bindings: Option<&[BoundBinding]>,
+    ) -> Option<AddBound> {
         if self.interfaces[interface.0].type_params.len() != 1 {
             return None;
         }
@@ -4407,9 +4496,37 @@ impl Checker<'_> {
         };
         let mut bounds: Vec<String> = have
             .iter()
-            .map(|b| self.bound_text(b.interface, b.args))
+            .map(|b| self.bound_with_bindings_text(b.interface, b.args, b.bindings.as_deref()))
             .collect();
-        bounds.push(self.bound_text(interface, TypeArgs::NONE));
+        if let Some(pos) = have
+            .iter()
+            .position(|b| b.interface == interface && b.args == TypeArgs::NONE)
+        {
+            let existing = have[pos].bindings.as_deref().unwrap_or(&[]);
+            let wanted = wants_bindings.unwrap_or(&[]);
+            if wanted.is_empty() {
+                return None;
+            }
+            let mut merged = existing.to_vec();
+            for &w in wanted {
+                if let Some(e) = merged
+                    .iter()
+                    .find(|e| e.declarer == w.declarer && e.iargs == w.iargs && e.k == w.k)
+                {
+                    if e.ty != w.ty {
+                        return None;
+                    }
+                } else {
+                    merged.push(w);
+                }
+            }
+            if merged.len() == existing.len() {
+                return None;
+            }
+            bounds[pos] = self.bound_with_bindings_text(interface, TypeArgs::NONE, Some(&merged));
+        } else {
+            bounds.push(self.bound_with_bindings_text(interface, TypeArgs::NONE, wants_bindings));
+        }
         Some(AddBound { site, bounds })
     }
 

@@ -5171,7 +5171,7 @@ const EQ_IF_ARGUMENT: &str = "struct Node { d: any Display }\nstruct Pair<A> {\n
 fn blocked_of(src: &str, (params, ty): (&str, &str), interface: &str) -> Option<(String, String)> {
     with_probe(src, (params, ty), interface, |checker, ty, interface| {
         let leaf = checker.failing_leaf(ty, interface, TypeArgs::NONE);
-        let (part, interface, args) = checker.blocked_part(leaf, interface, TypeArgs::NONE)?;
+        let (part, interface, args, _) = checker.blocked_part(leaf, interface, TypeArgs::NONE)?;
         Some((checker.type_name(part), checker.bound_text(interface, args)))
     })
 }

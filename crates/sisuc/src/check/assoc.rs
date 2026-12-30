@@ -691,7 +691,7 @@ impl Checker<'_> {
     }
 }
 
-const REDUCE_CHAIN_LIMIT: usize = 512;
+pub(super) const REDUCE_CHAIN_LIMIT: usize = 512;
 
 #[cfg(test)]
 thread_local! {
@@ -780,18 +780,13 @@ impl AssocReducer<'_, '_> {
             let TypeKind::Assoc(next_base, iface, next_args, k) = current.kind() else {
                 return (current, child_tainted);
             };
-            let Some(rhs) = match_assoc_binding(
-                self.interfaces,
-                self.scope_bounds,
-                next_base,
-                iface,
-                next_args,
-                k as usize,
-            ) else {
-                return (current, child_tainted);
+            let (rhs, match_tainted) =
+                self.match_assoc_binding(current, next_base, iface, next_args, k as usize);
+            let Some(rhs) = rhs else {
+                return (current, child_tainted || match_tainted);
             };
             if rhs == current {
-                return (current, child_tainted);
+                return (current, child_tainted || match_tainted);
             }
             if !self.active.insert(current) {
                 return (current, true);
@@ -800,46 +795,112 @@ impl AssocReducer<'_, '_> {
             let (reduced, rhs_tainted) = self.step(rhs);
             self.chain_depth -= 1;
             self.active.remove(&current);
-            (reduced, child_tainted || rhs_tainted)
+            (reduced, child_tainted || match_tainted || rhs_tainted)
         });
         if !tainted {
             self.memo.insert(ty, result);
         }
         (result, tainted)
     }
-}
 
-fn match_assoc_binding(
-    interfaces: &[super::interface::InterfaceInfo],
-    scope_bounds: &[super::interface::Bounds],
-    base: Type,
-    iface: InterfaceId,
-    iargs: TypeArgs,
-    k: usize,
-) -> Option<Type> {
-    if let TypeKind::Param(_, place) = base.kind() {
-        let bounds = scope_bounds.get(place as usize)?;
-        return bounds
-            .list
-            .iter()
-            .flat_map(Bound::bindings_iter)
-            .find(|b| b.declarer == iface && b.k == k && b.iargs == iargs)
-            .map(|b| b.ty);
+    fn reduce_args(&mut self, args: TypeArgs) -> (TypeArgs, bool) {
+        if !args.has_assoc() {
+            return (args, false);
+        }
+        let slice = args.get();
+        let mut tainted = false;
+        let mut changed: Option<Vec<Type>> = None;
+        for (idx, &arg) in slice.iter().enumerate() {
+            let (next, t) = self.step(arg);
+            tainted |= t;
+            if let Some(out) = &mut changed {
+                out.push(next);
+            } else if next != arg {
+                let mut out = Vec::with_capacity(slice.len());
+                out.extend_from_slice(&slice[..idx]);
+                out.push(next);
+                changed = Some(out);
+            }
+            if self.exhausted {
+                return (args, true);
+            }
+        }
+        let out = changed.map_or(args, |v| TypeArgs::intern(&v));
+        (out, tainted)
     }
-    if let TypeKind::Assoc(owner, owner_iface, owner_args, owner_k) = base.kind() {
-        let assoc = interfaces.get(owner_iface.0)?.assoc.get(owner_k as usize)?;
-        let mut with = Vec::with_capacity(1 + owner_args.get().len());
-        with.push(owner);
-        with.extend_from_slice(owner_args.get());
-        return assoc
-            .bounds
-            .list
-            .iter()
-            .flat_map(Bound::bindings_iter)
-            .find(|b| b.declarer == iface && b.k == k && b.iargs.subst(&with) == iargs)
-            .map(|b| b.ty.subst(&with));
+
+    fn match_assoc_binding(
+        &mut self,
+        current: Type,
+        base: Type,
+        iface: InterfaceId,
+        iargs: TypeArgs,
+        k: usize,
+    ) -> (Option<Type>, bool) {
+        let mut lazy = Vec::new();
+        {
+            let (list, with): (&[Bound], Option<Vec<Type>>) = if let TypeKind::Param(_, place) =
+                base.kind()
+            {
+                let Some(bounds) = self.scope_bounds.get(place as usize) else {
+                    return (None, false);
+                };
+                (&bounds.list, None)
+            } else if let TypeKind::Assoc(owner, owner_iface, owner_args, owner_k) = base.kind() {
+                let Some(assoc) = self
+                    .interfaces
+                    .get(owner_iface.0)
+                    .and_then(|i| i.assoc.get(owner_k as usize))
+                else {
+                    return (None, false);
+                };
+                let mut with = Vec::with_capacity(1 + owner_args.get().len());
+                with.push(owner);
+                with.extend_from_slice(owner_args.get());
+                (&assoc.bounds.list, Some(with))
+            } else {
+                return (None, false);
+            };
+            for b in list.iter().flat_map(Bound::bindings_iter) {
+                if b.declarer != iface || b.k != k || b.iargs.get().len() != iargs.get().len() {
+                    continue;
+                }
+                let (cand_iargs, cand_ty) = match &with {
+                    Some(with) => (b.iargs.subst(with), b.ty.subst(with)),
+                    None => (b.iargs, b.ty),
+                };
+                if cand_iargs == iargs {
+                    return (Some(cand_ty), false);
+                }
+                if cand_iargs.has_assoc() {
+                    lazy.push((cand_iargs, cand_ty));
+                }
+            }
+        }
+        if lazy.is_empty() {
+            return (None, false);
+        }
+        if !self.active.insert(current) {
+            return (None, true);
+        }
+        self.chain_depth += 1;
+        let mut found = None;
+        let mut tainted = false;
+        for (cand_iargs, cand_ty) in lazy {
+            let (reduced, t) = self.reduce_args(cand_iargs);
+            tainted |= t;
+            if self.exhausted {
+                break;
+            }
+            if reduced == iargs {
+                found = Some(cand_ty);
+                break;
+            }
+        }
+        self.chain_depth -= 1;
+        self.active.remove(&current);
+        (found, tainted)
     }
-    None
 }
 
 /// Normalizes `ty` for unification using disjoint checker fields so callers may borrow

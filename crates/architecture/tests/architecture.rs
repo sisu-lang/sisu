@@ -2739,7 +2739,7 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/infer/shape.rs", "can_fill_clash", 2),
     ("check/infer/unify.rs", "Table::conflict_pair", 1),
     ("check/infer/unify.rs", "Table::unify_work_item", 1),
-    ("check/interface.rs", "Checker::add_bound", 1),
+    ("check/interface.rs", "Checker::add_bound_with", 1),
     ("check/interface.rs", "Checker::bound", 1),
     ("check/interface.rs", "Checker::conforms", 1),
     ("check/interface.rs", "Checker::leaf", 1),

@@ -567,9 +567,20 @@ impl Solver<'_> {
     /// `ty` with `args` for its type parameters and each associated type of a known type
     /// replaced (see `Checker::subst`). A type that does not normalize keeps its form.
     fn subst(&self, ty: Type, args: &[Type]) -> Type {
-        let ty = ty.subst(args);
-        let ty = super::assoc::reduce_assoc_with(self.interfaces, self.scope_bounds, ty);
-        crate::conformance::normalize(self.conformances, ty).unwrap_or(ty)
+        let mut cur = ty.subst(args);
+        if !cur.has_assoc() {
+            return cur;
+        }
+        for _ in 0..super::assoc::REDUCE_CHAIN_LIMIT {
+            let reduced = super::assoc::reduce_assoc_with(self.interfaces, self.scope_bounds, cur);
+            let normal =
+                crate::conformance::normalize(self.conformances, reduced).unwrap_or(reduced);
+            if normal == reduced || !normal.has_assoc() {
+                return normal;
+            }
+            cur = normal;
+        }
+        cur
     }
 
     fn pat(&mut self, pat: Pat) -> PatId {

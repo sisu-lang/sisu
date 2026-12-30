@@ -4,7 +4,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::extend::holder_of;
-use super::interface::{Bound, Bounds, RequirementInfo};
+use super::interface::{Bound, BoundBinding, Bounds, RequirementInfo};
 use super::{Body, Checker, Choice, Choices, Declared, Holder, SelfType, own_args};
 use crate::ast;
 use crate::conformance::{self, find, find_with};
@@ -1104,9 +1104,11 @@ impl Checker<'_> {
             Some((k, bound)) => {
                 needs = self.failed_bound(interface, k, bound);
                 let blocked = self.blocked_part(target, interface, args);
-                add = blocked.and_then(|(part, interface, _)| self.add_bound(part, interface));
+                add = blocked.as_ref().and_then(|(part, interface, _, bindings)| {
+                    self.add_bound_with(*part, *interface, bindings.as_deref())
+                });
                 make = blocked
-                    .and_then(|(part, interface, args)| self.make_for(part, interface, args));
+                    .and_then(|(part, interface, args, _)| self.make_for(part, interface, args));
             }
             None => extend = block.map(|b| self.extend_help(b, &ty, &inherited)),
         }
@@ -1159,7 +1161,10 @@ impl Checker<'_> {
         let (i, b, _) = self.first_failing_bound(interface, index, bound)?;
         let param = self.conformance_bounds[&(interface, index)].0[i];
         Some((
-            format!("{param}: {}", self.bound_text(b.interface, b.args)),
+            format!(
+                "{param}: {}",
+                self.bound_with_bindings_text(b.interface, b.args, b.bindings.as_deref())
+            ),
             b.at,
         ))
     }
@@ -1171,7 +1176,9 @@ impl Checker<'_> {
         let params: Vec<String> = (ext.type_params.iter().zip(&ext.bounds))
             .map(|(name, bounds)| {
                 let bounds: Vec<String> = (bounds.list.iter())
-                    .map(|b| self.bound_text(b.interface, b.args))
+                    .map(|b| {
+                        self.bound_with_bindings_text(b.interface, b.args, b.bindings.as_deref())
+                    })
                     .collect();
                 if bounds.is_empty() {
                     name.to_string()
@@ -1242,8 +1249,22 @@ impl Checker<'_> {
         let mut changed = renamed;
         for b in requirement.bounds.iter().flat_map(|b| &b.list) {
             let args = b.args.subst(&with);
-            if args != b.args {
-                changed.push((b.at, self.bound_text(b.interface, args)));
+            let mut bindings_changed = false;
+            let bindings = b.bindings.as_deref().map(|list| {
+                list.iter()
+                    .map(|eq| {
+                        let iargs = eq.iargs.subst(&with);
+                        let ty = eq.ty.subst(&with);
+                        bindings_changed |= iargs != eq.iargs || ty != eq.ty;
+                        BoundBinding { iargs, ty, ..*eq }
+                    })
+                    .collect::<Vec<_>>()
+            });
+            if args != b.args || bindings_changed {
+                changed.push((
+                    b.at,
+                    self.bound_with_bindings_text(b.interface, args, bindings.as_deref()),
+                ));
             }
         }
         for (at, ty) in written {
