@@ -32,6 +32,7 @@ source.rs	<sisuc::source::LineIndex>::line_start
 source.rs	<sisuc::source::LineIndex>::render_line
 ## Only a program with no generic item and no recorded prelude use reaches these fast-path checks and names. No fixed seed is one. In one sample, 6 of 6257 generated inputs were, and `tests/run` reaches them.
 mono.rs	sisuc::mono::prelude_method_of_outside_type
+tir.rs	<sisuc::tir::Conformances>::prune_above
 types.rs	sisuc::types::write_method
 ## Only a value over 256 bytes reaches these: it stays in memory (ADR 0048). The generator makes no type that large; the `wide_enum` cases of `tests/run` reach them.
 codegen/layout.rs	<sisuc::codegen::Codegen>::pair_field
@@ -45,7 +46,6 @@ check/generic.rs	<sisuc::check::Checker>::resolve_open_wait_type
 check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
 ## Only a bounded generic call or bounded generic type alias that opens in a join or expected-type check reaches these helpers. The generator does not emit that shape. `generic_join_any_and_bounded_alias_should_run.sisu` reaches them.
 check/interface.rs	<sisuc::check::Checker>::applied_bound_has_local_arg
-check/interface.rs	<sisuc::check::Checker>::conforms_applied
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
 ## Valid programs reach this helper only on a line-initial `{`, as in `nested_held_argument_should_keep_inner_and_outer_values.sisu:198`. The generator never starts a line with `{`.
@@ -156,6 +156,7 @@ check/operator.rs	<sisuc::check::Checker>::plan_deferred_equal_align
 check/operator.rs	<sisuc::check::Checker>::report_binary_op
 check/operator.rs	<sisuc::check::Checker>::report_compare
 check/operator.rs	<sisuc::check::Checker>::report_equal
+check/operator.rs	sisuc::check::operator::is_fn_like
 check/operator.rs	<sisuc::check::Checker>::settle_deferred_own_joins
 check/operator.rs	<sisuc::check::Checker>::warn_deferred_nan
 conformance.rs	sisuc::conformance::normalize_open_memo
