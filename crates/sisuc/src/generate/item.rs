@@ -2778,7 +2778,6 @@ fn fv_call_str(cb: (string) -> i64, s: string) -> i64 {
         self.w.text(
             r#"interface ItGreet {
     fn tag(self) -> string
-    fn keep(self, xs: [i64]) -> i64
 }
 extend ItGreet {
     fn loud(self) -> string {
@@ -2790,11 +2789,17 @@ struct ItA: ItGreet {
     fn tag(self) -> string {
         self.name
     }
-    fn keep(self, xs: [i64]) -> i64 {
-        let mut held = xs
-        held.push(1)
-        held.len()
+}
+struct ItShow: Display {
+    name: string
+    fn to_string(self) -> string {
+        let mut xs: [ItShow] = [self]
+        xs.push(self)
+        xs[0].name
     }
+}
+struct ItShowWrap {
+    s: ItShow
 }
 struct ItWrap<T>: Iterable {
     type Item = i64
@@ -2886,8 +2891,8 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
             ("let it_a = ItA(name: \"hi\")", None),
             ("let it_any: any ItGreet = it_a", None),
             (
-                "{it_a.loud()} {it_any.loud()} {it_any.keep([1, 2])}",
-                Some("hi! hi! 3"),
+                "{it_a.loud()} {it_any.loud()} {ItShowWrap(s: ItShow(name: \"ok\"))}",
+                Some("hi! hi! ItShowWrap(s: ok)"),
             ),
             ("let it_nb = ItNumBox(v: 6)", None),
             ("let it_sb = ItStrBox(s: \"abc\")", None),
