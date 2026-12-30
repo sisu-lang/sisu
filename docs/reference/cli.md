@@ -53,6 +53,15 @@ sisu run -e 'fn main(args: [string]) { print(args) }' -- -x --flag
 - `--sanitize address` works only on Linux and conflicts with `--allocator mimalloc`.
 - `check` and `verify` also accept `--format text|json`.
 
+## Flags for `run`
+
+| Flag | Meaning |
+| --- | --- |
+| `--no-cache` | Bypass the cache once without replacing a stored entry |
+| `-v`, `--verbose` | Print cache status lines to stderr (conflicts with `--format json`) |
+
+`sisu run` caches compiled executables for unchanged files and inline programs without warnings. The cache key omits `cc` and `PATH`. If an external `cc`, libc, or `libasan` upgrade breaks a cached binary, `--no-cache` bypasses the cache once without replacing the stored entry. Delete the cache directory, or point `SISU_CACHE_DIR` at a new directory, to clear stale entries.
+
 ## Flags for `build` and `check`
 
 | Flag | Command | Meaning |
@@ -88,4 +97,12 @@ sisu run -e 'fn main(args: [string]) { print(args) }' -- -x --flag
 
 `sisu run` exits with `1` or `2` when compilation fails, and otherwise exits with the compiled program's own exit code.
 
-Set `NO_COLOR` in the environment to disable coloured diagnostic output on stderr.
+## Environment variables
+
+| Variable | Meaning |
+| --- | --- |
+| `NO_COLOR` | Disable coloured diagnostic output on stderr |
+| `SISU_CACHE_DIR` | Override the `sisu run` cache root (stores entries in `$SISU_CACHE_DIR/run`) |
+| `SISU_CACHE_MAX_SIZE` | Set the `sisu run` cache size cap (default: `1 GiB`; accepts `unlimited`, `0`, bytes, binary `K`/`KiB`–`T`/`TiB`, or decimal `KB`–`TB`) |
+
+Without `SISU_CACHE_DIR`, `sisu run` uses `$XDG_CACHE_HOME/sisu/run` when `XDG_CACHE_HOME` is absolute. Otherwise it uses `~/Library/Caches/sisu/run` on macOS and `~/.cache/sisu/run` on Linux.

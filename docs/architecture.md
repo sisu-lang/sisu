@@ -19,8 +19,8 @@ the terms.
 
 **Driver** (`crates/sisuc/src/lib.rs`). Reads the command line, runs the
 stages in order and prints diagnostics. `args.rs` parses the command line with clap into a `Mode`, one per subcommand plus `--version`
-and the usage. `run/mod.rs` runs clean programs from cache or builds in a private temporary
-directory, runs them, and removes the directory. The `sisu` binary (`main.rs`) runs it on a thread with a 64 MiB
+and the usage. `run/mod.rs` and `run/cache.rs` run clean programs from the executable cache,
+or build in a private temporary directory, run them, and remove it. The `sisu` binary (`main.rs`) runs it on a thread with a 64 MiB
 stack, and allocates with mimalloc. It reads at most 1 GiB of source,
 so every span offset fits in a `u32`; a larger file is a tool error. The
 commands `check` and `build` (without `--emit`) do not free the typed program,
