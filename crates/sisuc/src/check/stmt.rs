@@ -205,6 +205,14 @@ impl Checker<'_> {
             {
                 self.table_state.open_let_span = Some(e.span);
             }
+            let outer_some = self.body.hints.flags.some_payload;
+            if last
+                && let Some((s, p)) = outer_some
+                && p == block.span
+                && let StmtKind::Expr(e) = &stmt.kind
+            {
+                self.body.hints.flags.some_payload = Some((s, e.span));
+            }
             let (checked, invalid_jump) = if last
                 && let StmtKind::Expr(e) = &stmt.kind
                 && let Some((ty, allow)) = self.pick_guide(block.span)
@@ -215,6 +223,7 @@ impl Checker<'_> {
             } else {
                 self.jumps(|c| c.stmt(stmt, want))
             };
+            self.body.hints.flags.some_payload = outer_some;
             self.table_state.open_let_span = outer_open;
             let stmt_ty = match checked {
                 Ok(lowered) => {

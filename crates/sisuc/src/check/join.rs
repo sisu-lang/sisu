@@ -496,16 +496,18 @@ impl Checker<'_> {
         }) {
             return None;
         }
-        let has_open_value_loop = self.body.state.loops.iter().any(|ctx| {
-            matches!(
-                ctx,
-                super::LoopContext::Body(frame) if matches!(frame.kind, super::LoopKind::Loop)
-            )
-        });
+        let in_closing_value_loop = matches!(site.form, JoinForm::Loop);
+        let has_open_value_loop = in_closing_value_loop
+            || self.body.state.loops.iter().any(|ctx| {
+                matches!(
+                    ctx,
+                    super::LoopContext::Body(frame) if matches!(frame.kind, super::LoopKind::Loop)
+                )
+            });
         if has_open_value_loop
             && members.iter_mut().any(|m| {
                 m.value.as_mut().is_ok_and(|e| {
-                    e.exits() && has_outer_value_loop_break(e, &self.body.state.loops)
+                    has_outer_value_loop_break(e, &self.body.state.loops, in_closing_value_loop)
                 })
             })
         {
@@ -723,7 +725,7 @@ impl Checker<'_> {
     /// Re-runs a deferred unannotated join once its watched open local associated types settle.
     #[expect(
         clippy::too_many_lines,
-        reason = "deferred join settlement coordinates re-watch, expectation check, and placement"
+        reason = "deferred join settlement coordinates re-watch, join replay, and placement"
     )]
     pub(super) fn report_deferred_join(&mut self, id: super::infer::ObligationId) {
         #[cfg(test)]
@@ -888,43 +890,6 @@ impl Checker<'_> {
             .zip(&metas)
             .map(|(value, &(_, at, label, _))| JoinMember { value, at, label })
             .collect();
-        let top_level_result = !matches!(site.form, JoinForm::Array)
-            && !matches!(site.form, JoinForm::Call { .. } if site.heading.returns.is_some());
-        let constrained = !res_reported
-            && (!self.bare_variable(resolved_res) || self.optional_open_number(resolved_res));
-        let expected = if constrained && top_level_result {
-            let mark = self.candidate_snapshot();
-            let own_converts =
-                match self.join_members_raw(&mut join_members, site.hole, site.fixed, None) {
-                    Ok(Joined::Typed(own_ty)) => {
-                        let own_ty = self.resolve_and_normalize_deferred_type(
-                            own_ty,
-                            &mut resolve_memo,
-                            &mut norm_memo,
-                        );
-                        self.conversion(own_ty, resolved_res).is_some()
-                    }
-                    Ok(Joined::Never | Joined::Untyped) | Err(_) => false,
-                };
-            self.rollback_candidate(mark);
-            let accepts = if own_converts {
-                let mark = self.candidate_snapshot();
-                let ok = self
-                    .join_members_raw(&mut join_members, site.hole, site.fixed, Some(resolved_res))
-                    .is_ok();
-                self.rollback_candidate(mark);
-                ok
-            } else {
-                false
-            };
-            if accepts {
-                Expectation::Required(resolved_res, super::Origin::None)
-            } else {
-                Expectation::None
-            }
-        } else {
-            Expectation::None
-        };
         let returns_ty = site.heading.returns;
         let outcome = self.with_expr_flags(
             |f| f.dropped_join = dropped,
@@ -933,7 +898,7 @@ impl Checker<'_> {
                     site.form,
                     (site.heading, |_| returns_ty),
                     &mut join_members,
-                    (expected, binding),
+                    (Expectation::None, binding),
                     false,
                     false,
                 )
@@ -4083,8 +4048,13 @@ pub(super) fn put_back(e: &mut tir::Expr, at: Span, value: &mut Option<tir::Expr
     value.is_none()
 }
 
-/// Whether `e` contains a `break` targeting an enclosing `LoopKind::Loop` frame in `loops`.
-fn has_outer_value_loop_break(e: &mut tir::Expr, loops: &[super::LoopContext]) -> bool {
+/// Whether `e` contains a `break` targeting an enclosing `LoopKind::Loop` frame in `loops` or
+/// the closing `Loop` frame when `in_closing_value_loop` is true.
+fn has_outer_value_loop_break(
+    e: &mut tir::Expr,
+    loops: &[super::LoopContext],
+    in_closing_value_loop: bool,
+) -> bool {
     let mut found = false;
     each_loop_break_expr_mut(
         e,
@@ -4094,17 +4064,28 @@ fn has_outer_value_loop_break(e: &mut tir::Expr, loops: &[super::LoopContext]) -
             if !found
                 && let ExprKind::Break { depth, .. } = node.kind
                 && let Some(outer_depth) = depth.checked_sub(local_depth)
-                && loops
-                    .iter()
-                    .rev()
-                    .filter_map(|ctx| match ctx {
-                        super::LoopContext::Body(frame) => Some(frame.kind),
-                        super::LoopContext::Header { .. } => None,
-                    })
-                    .nth(outer_depth)
-                    == Some(super::LoopKind::Loop)
             {
-                found = true;
+                let targets_value_loop = if in_closing_value_loop && outer_depth == 0 {
+                    true
+                } else {
+                    let idx = if in_closing_value_loop {
+                        outer_depth - 1
+                    } else {
+                        outer_depth
+                    };
+                    loops
+                        .iter()
+                        .rev()
+                        .filter_map(|ctx| match ctx {
+                            super::LoopContext::Body(frame) => Some(frame.kind),
+                            super::LoopContext::Header { .. } => None,
+                        })
+                        .nth(idx)
+                        == Some(super::LoopKind::Loop)
+                };
+                if targets_value_loop {
+                    found = true;
+                }
             }
         },
         &mut |_, _| {},

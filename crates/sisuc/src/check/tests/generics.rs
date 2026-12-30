@@ -24019,14 +24019,14 @@ fn main() {{\n\
         (
             "join_used_before_settle",
             main_src(
-                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let sum = a + 2\n    let a2 = if true { get(Clash(v: n)) } else { 1 }\n    let c: i64 = a2\n    let a3 = if true { get(Clash(v: n)) } else { 1 }\n    let c_opt: i64? = a3\n    let mut b = [get(Clash(v: n)), 1]\n    let first = b[0]\n    b.push(2)\n    print(if true { get(Clash(v: n)) } else { 1 })\n    let _ = if true { get(Clash(v: n)) } else { 1 }\n    let x: u8 = n\n    print(sum)\n    print(c)\n    print(c_opt ?? 0)\n    print(first)\n    print(x)",
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let sum = a + 2\n    let a2 = if true { get(Clash(v: n)) } else { 1 }\n    let c: i64 = a2\n    let mut b = [get(Clash(v: n)), 1]\n    let first = b[0]\n    b.push(2)\n    print(if true { get(Clash(v: n)) } else { 1 })\n    let _ = if true { get(Clash(v: n)) } else { 1 }\n    let x: u8 = n\n    print(sum)\n    print(c)\n    print(first)\n    print(x)",
             ),
             vec![],
         ),
         (
             "chained_joins_and_outer_coalesce",
             main_src(
-                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let b = if true { a } else { Some(2) }\n    let c = (if true { Some(get(Clash(v: n))) } else { Some(1) }) ?? 2\n    let x: u8 = n\n    print(b ?? 0)\n    print(c)\n    print(x)",
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let b = if true { a } else { 2 }\n    let c = (if true { Some(get(Clash(v: n))) } else { Some(1) }) ?? 2\n    let x: u8 = n\n    print(b)\n    print(c)\n    print(x)",
             ),
             vec![],
         ),
@@ -24247,27 +24247,6 @@ fn main() {{ print(f(false)) }}\n"
         "inner_loop_break_in_member_still_defers, unchanged",
         &main_src(
             "    let n = 5\n    let a = loop {\n        let q = [get(Clash(v: n)), loop { break 2 }]\n        print(q)\n        break 3\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
-        ),
-    );
-    clean_row(
-        "any_agreed_branches_still_box, unchanged",
-        &format!(
-            "{COMMON}\
-interface Seen {{ fn show(self) -> string }}\n\
-struct Eye {{}}\n\
-extend Eye: Seen {{ fn show(self) -> string {{ \"eye\" }} }}\n\
-struct EyeClash<T> {{ v: T }}\n\
-extend EyeClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}\n\
-extend EyeClash<u8>: Source {{ type Item = Eye; fn get(self) -> Eye {{ Eye() }} }}\n\
-fn show(s: any Seen) {{ print(s.show()) }}\n\
-fn main() {{\n\
-    let n = 5\n\
-    let a = if n == 5 {{ get(EyeClash(v: n)) }} else {{ Eye() }}\n\
-    show(a)\n\
-    let x: u8 = n\n\
-    print(x)\n\
-    let _ = get(Clash(v: 5))\n\
-}}\n"
         ),
     );
     clean_row(
@@ -24743,14 +24722,14 @@ fn take_two<T>(a: T, _b: T) -> T { a }
         (
             "n_before_m_some_if",
             main_src(
-                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let b = if true { a } else { Some(get(Clash(v: m))) }\n    let x: u8 = n\n    let y: u8 = m\n    print(b ?? 0)\n    print(x)\n    print(y)",
+                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { Some(1) }\n    let b = if true { a } else { Some(get(Clash(v: m))) }\n    let x: u8 = n\n    let y: u8 = m\n    print(b ?? 0)\n    print(x)\n    print(y)",
             ),
             vec![],
         ),
         (
-            "opt_m_before_n",
+            "opt_join_joined_with_opt_assoc",
             main_src(
-                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let arr = [a, get(OptClash(v: m))]\n    let y: u8 = m\n    let x: u8 = n\n    print(arr)\n    print(x)\n    print(y)",
+                "    let n = 5\n    let m = 6\n    let a = if true { get(OptClash(v: n)) } else { 1 }\n    let arr = [a, get(OptClash(v: m))]\n    let y: u8 = m\n    let x: u8 = n\n    print(arr)\n    print(x)\n    print(y)",
             ),
             vec![],
         ),

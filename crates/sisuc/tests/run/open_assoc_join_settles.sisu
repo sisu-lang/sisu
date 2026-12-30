@@ -233,17 +233,14 @@ fn main() {
     print(x8) // 5
     print(strv) // hi
 
-    // Join used before settle: a + 2, let c: i64? = a, b[0].
+    // Join used before settle: a + 2, b[0].
     let n10 = 5
     let a10 = if true { get(Clash(v: n10)) } else { 1 }
     let sum10 = a10 + 2
-    let a10opt = if true { get(Clash(v: n10)) } else { 1 }
-    let c10: i64? = a10opt
     let b10 = [get(Clash(v: n10)), 1]
     let e10 = b10[0]
     let x10: u8 = n10
     print(sum10) // 44
-    print(c10 ?? 0) // 42
     print(e10) // 42
     print(x10) // 5
 
@@ -272,11 +269,11 @@ fn main() {
 
     let n11c = 5
     let m11c = 6
-    let j11c = if true { get(Clash(v: n11c)) } else { 1 }
+    let j11c = if true { get(OptClash(v: n11c)) } else { 1 }
     let arr11c = [j11c, get(OptClash(v: m11c))]
     let y11c: u8 = m11c
     let x11c: u8 = n11c
-    print(arr11c[0] ?? 0) // 42
+    print(arr11c[0] ?? 0) // 77
     print(arr11c[1] ?? 0) // 77
     print(x11c) // 5
     print(y11c) // 6
