@@ -1,0 +1,52 @@
+SIDE_EFFECT_RAN
+42
+i1
+i2
+42
+A
+B
+35
+25
+99
+42
+99
+20
+A
+B
+35
+25
+7
+42
+outer
+inner
+38
+setup_inner
+17
+counted
+9 abc_one-8 abc_one
+abc_two-9 abc_two
+true
+unit_idx
+touch 15
+10
+touch 16
+true
+false
+35
+20
+A
+B
+35
+25
+A
+-1
+A
+B
+20
+abc! abc_left
+A
+-1
+2
+3
+5
+7

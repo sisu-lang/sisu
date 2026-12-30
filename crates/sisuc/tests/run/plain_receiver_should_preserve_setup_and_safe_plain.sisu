@@ -1,0 +1,280 @@
+// GIVEN generic `mut self` calls whose concrete conformances take plain `self`
+// WHEN indexed receivers, exiting setups, nested calls, and `?.` receivers run
+// THEN every setup runs once in order, `?.` skips prelude reads, and controls match
+
+struct Handle: NoCopy {
+    v: i64
+}
+
+struct Item {
+    n: i64
+}
+
+struct Named {
+    name: string
+}
+
+interface StepMove {
+    fn step(mut self, move h: Handle) -> i64
+}
+
+extend Item: StepMove {
+    fn step(self, move h: Handle) -> i64 {
+        self.n + h.v
+    }
+}
+
+interface StepWithMut {
+    fn step_mut(mut self, mut other: Self, move h: Handle) -> i64
+}
+
+extend Item: StepWithMut {
+    fn step_mut(self, mut other: Item, move h: Handle) -> i64 {
+        other.n += h.v
+        self.n + other.n
+    }
+}
+
+extend Named: StepWithMut {
+    fn step_mut(self, mut other: Named, move h: Handle) -> i64 {
+        other.name += "!"
+        self.name.len() + other.name.len() + h.v
+    }
+}
+
+interface StepExtra {
+    fn step_with(mut self, extra: i64, move h: Handle) -> i64
+    fn idx_step(mut self, move h: Handle) -> i64
+}
+
+extend Item: StepExtra {
+    fn step_with(self, extra: i64, move h: Handle) -> i64 {
+        self.n + extra + h.v
+    }
+
+    fn idx_step(self, move h: Handle) -> i64 {
+        self.n - self.n + h.v - h.v
+    }
+}
+
+interface CloneSelf {
+    fn clone_with(mut self, move h: Handle) -> Self
+}
+
+extend Named: CloneSelf {
+    fn clone_with(self, move h: Handle) -> Named {
+        Named(name: "{self.name}-{h.v}")
+    }
+}
+
+interface TouchUnit {
+    fn touch(mut self, move h: Handle)
+}
+
+extend Item: TouchUnit {
+    fn touch(self, move h: Handle) {
+        print("touch {self.n + h.v}")
+    }
+}
+
+interface ReadBeforeMove {
+    fn step_read(mut self, a: Handle, move b: Handle) -> i64
+}
+
+extend Item: ReadBeforeMove {
+    fn step_read(self, a: Handle, move b: Handle) -> i64 {
+        self.n + a.v + b.v
+    }
+}
+
+interface AliasControl {
+    fn step_alias(mut self, mut other: Self) -> i64
+    fn step_apart(mut self, mut x: Item, mut y: Item) -> i64
+}
+
+extend Item: AliasControl {
+    fn step_alias(self, mut other: Item) -> i64 {
+        other.n += 1
+        self.n
+    }
+
+    fn step_apart(self, mut x: Item, mut y: Item) -> i64 {
+        x.n += 1
+        y.n += 2
+        self.n + x.n + y.n
+    }
+}
+
+fn side_effect() -> i64 {
+    print("SIDE_EFFECT_RAN")
+    0
+}
+
+fn side(tag: string) -> i64 {
+    print(tag)
+    0
+}
+
+fn idx_from_handle(move h: Handle) -> i64 {
+    print(h.v)
+    0
+}
+
+fn run_indexed_move<T: StepMove>(mut arr: [T], move h: Handle) -> i64 {
+    arr[side_effect()].step(move h)
+}
+
+fn run_multi_index<T: StepMove>(mut arr: [[T]], move h: Handle) -> i64 {
+    arr[side("i1")][side("i2")].step(move h)
+}
+
+fn run_sibling_mut<T: StepWithMut>(mut a: [T], mut b: [T], move h: Handle) -> i64 {
+    a[side("A")].step_mut(mut b[side("B")], move h)
+}
+
+fn run_exiting_setup<T: StepMove>(mut arr: [T], early: bool, move h: Handle) -> i64 {
+    arr[if early { return 99 } else { 0 }].step(move h)
+}
+
+fn run_exiting_setup_with_mut<T: StepWithMut>(mut a: [T], mut b: [T], early: bool, move h: Handle) -> i64 {
+    a[if early { return 99 } else { side("A") }].step_mut(mut b[side("B")], move h)
+}
+
+fn run_move_in_setup<T: StepMove>(mut arr: [T], move h1: Handle, move h2: Handle) -> i64 {
+    arr[idx_from_handle(move h1)].step(move h2)
+}
+
+fn run_nested_in_arg<T: StepExtra>(mut outer: [T], mut inner: [T], move h1: Handle, move h2: Handle) -> i64 {
+    outer[side("outer")].step_with(inner[side("inner")].step_with(1, move h1), move h2)
+}
+
+fn run_nested_in_setup<T: StepExtra>(mut outer: [T], mut inner: [T], move h1: Handle, move h2: Handle) -> i64 {
+    outer[inner[side("setup_inner")].idx_step(move h1)].step_with(2, move h2)
+}
+
+fn run_counted_clone<T: CloneSelf>(mut arr: [T], move h: Handle) -> T {
+    arr[side("counted")].clone_with(move h)
+}
+
+fn run_safe_counted_clone<T: CloneSelf>(mut opt: T?, move h: Handle) -> T? {
+    opt?.clone_with(move h)
+}
+
+fn run_unit_indexed<T: TouchUnit>(mut arr: [T], move h: Handle) {
+    arr[side("unit_idx")].touch(move h)
+}
+
+fn run_unit_safe<T: TouchUnit>(mut opt: T?, move h: Handle) -> unit? {
+    opt?.touch(move h)
+}
+
+fn run_safe_read_before_move<T: ReadBeforeMove>(mut opt: T?, a: Handle, move b: Handle) -> i64? {
+    opt?.step_read(a, move b)
+}
+
+fn run_safe_sibling_mut<T: StepWithMut>(mut a: [T?], mut b: [T], move h: Handle) -> i64? {
+    a[side("A")]?.step_mut(mut b[side("B")], move h)
+}
+
+fn run_alias_control<T: AliasControl>(mut arr: [T], i: i64, j: i64) -> i64 {
+    arr[i].step_alias(mut arr[j])
+}
+
+fn run_safe_apart_control<T: AliasControl>(mut opt: T?, mut xs: [Item], i: i64, j: i64) -> i64? {
+    opt?.step_apart(mut xs[i], mut xs[j])
+}
+
+fn main() {
+    let seed = read_line() ?? "abc"
+    let yes = seed.len() > 0
+    let no = seed.len() < 0
+
+    // Indexed copyable receiver with move argument.
+    let mut arr1 = [Item(n: 10)]
+    print(run_indexed_move(mut arr1, Handle(v: 32))) // SIDE_EFFECT_RAN, 42
+
+    // Multi-index copyable receiver with move argument.
+    let mut grid = [[Item(n: 10)]]
+    print(run_multi_index(mut grid, Handle(v: 32))) // i1, i2, 42
+
+    // Copyable receiver with sibling mut and move argument.
+    let mut a3 = [Item(n: 10)]
+    let mut b3 = [Item(n: 20)]
+    print(run_sibling_mut(mut a3, mut b3, Handle(v: 5))) // A, B, 35
+    print(b3[0].n) // 25
+
+    // Exiting index setup alone.
+    let mut arr4 = [Item(n: 10)]
+    print(run_exiting_setup(mut arr4, yes, Handle(v: 32))) // 99
+    print(run_exiting_setup(mut arr4, no, Handle(v: 32))) // 42
+
+    // Exiting index setup with sibling mut.
+    let mut a5 = [Item(n: 10)]
+    let mut b5 = [Item(n: 20)]
+    print(run_exiting_setup_with_mut(mut a5, mut b5, yes, Handle(v: 5))) // 99
+    print(b5[0].n) // 20
+    print(run_exiting_setup_with_mut(mut a5, mut b5, no, Handle(v: 5))) // A, B, 35
+    print(b5[0].n) // 25
+
+    // Move inside receiver index setup.
+    let mut arr6 = [Item(n: 10)]
+    print(run_move_in_setup(mut arr6, Handle(v: 7), Handle(v: 32))) // 7, 42
+
+    // Nested plain_receiver calls in argument and in setup.
+    let mut o7 = [Item(n: 10)]
+    let mut i7 = [Item(n: 20)]
+    print(run_nested_in_arg(mut o7, mut i7, Handle(v: 3), Handle(v: 4))) // outer, inner, 38
+    print(run_nested_in_setup(mut o7, mut i7, Handle(v: 3), Handle(v: 5))) // setup_inner, 17
+
+    // Copyable counted struct returning Self.
+    let mut c8 = [Named(name: "{seed}_one")]
+    let cloned = run_counted_clone(mut c8, Handle(v: 8))
+    print("{cloned.name.len()} {cloned.name} {c8[0].name}") // counted, 9 abc_one-8 abc_one
+    let mut c8_opt: Named? = Named(name: "{seed}_two")
+    let cloned_opt = run_safe_counted_clone(mut c8_opt, Handle(v: 9))
+    print("{cloned_opt?.name ?? ""} {c8_opt?.name ?? ""}") // abc_two-9 abc_two
+    let mut c8_none: Named? = None
+    print(run_safe_counted_clone(mut c8_none, Handle(v: 9)) == None) // true
+
+    // Unit-returning plain_receiver and safe.plain.
+    let mut u9 = [Item(n: 10)]
+    run_unit_indexed(mut u9, Handle(v: 5)) // unit_idx, touch 15
+    print(u9[0].n) // 10
+    let mut u9_some: Item? = Item(n: 10)
+    print(run_unit_safe(mut u9_some, Handle(v: 6)) != None) // touch 16, true
+    let mut u9_none: Item? = None
+    print(run_unit_safe(mut u9_none, Handle(v: 6)) != None) // false
+
+    // Safe receiver with NoCopy read before move.
+    let mut opt10: Item? = Item(n: 10)
+    let keep10 = Handle(v: 20)
+    print(run_safe_read_before_move(mut opt10, keep10, Handle(v: 5)) ?? -1) // 35
+    print(keep10.v) // 20
+
+    // Safe receiver with sibling mut setup and move on uncounted struct.
+    let mut sa11: [Item?] = [Item(n: 10)]
+    let mut sb11 = [Item(n: 20)]
+    print(run_safe_sibling_mut(mut sa11, mut sb11, Handle(v: 5)) ?? -1) // A, B, 35
+    print(sb11[0].n) // 25
+    let mut sa11_none: [Item?] = [None]
+    print(run_safe_sibling_mut(mut sa11_none, mut sb11, Handle(v: 5)) ?? -1) // A, -1
+
+    // Safe receiver with sibling mut setup and move on counted struct.
+    let mut ca12: [Named?] = [Named(name: "{seed}_left")]
+    let mut cb12 = [Named(name: "{seed}")]
+    print(run_safe_sibling_mut(mut ca12, mut cb12, Handle(v: 8)) ?? -1) // A, B, 20
+    print("{cb12[0].name} {ca12[0]?.name ?? ""}") // abc! abc_left
+    let mut ca12_none: [Named?] = [None]
+    print(run_safe_sibling_mut(mut ca12_none, mut cb12, Handle(v: 8)) ?? -1) // A, -1
+
+    // Unchanged control: copyable aliasing sibling mut.
+    let mut alias_arr = [Item(n: 2)]
+    print(run_alias_control(mut alias_arr, 0, 0)) // 2
+    print(alias_arr[0].n) // 3
+
+    // Unchanged control: safe receiver apart test on copyable sibling muts.
+    let mut apart_opt: Item? = Item(n: 0)
+    let mut apart_xs = [Item(n: 1), Item(n: 1)]
+    print(run_safe_apart_control(mut apart_opt, mut apart_xs, 0, 1) ?? -1) // 5
+    print(run_safe_apart_control(mut apart_opt, mut apart_xs, 0, 0) ?? -1) // 7
+}

@@ -745,3 +745,383 @@ fn place_writes_with_exiting_move_rhs_should_lower_and_certify() {
         );
     }
 }
+
+/// Returns the non-normalized MIR text of `name` so tests can track exact local ids.
+fn raw_function<'a>(printed: &'a str, name: &str) -> &'a str {
+    let head = format!("fn {name}(");
+    let start = printed
+        .match_indices(&head)
+        .map(|(at, _)| at)
+        .find(|&at| at == 0 || printed[..at].ends_with('\n'))
+        .unwrap_or_else(|| panic!("no function {name} in {printed}"));
+    let rest = &printed[start..];
+    let end = rest.find("\n}").map_or(rest.len(), |at| at + 2);
+    &rest[..end]
+}
+
+/// Returns true when `haystack` mentions `token` as a whole identifier.
+fn mentions_local(haystack: &str, token: &str) -> bool {
+    haystack.match_indices(token).any(|(at, _)| {
+        let before = haystack[..at].chars().next_back();
+        let after = haystack[at + token.len()..].chars().next();
+        let is_id = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '#';
+        !before.is_some_and(is_id) && !after.is_some_and(is_id)
+    })
+}
+
+/// GIVEN generic `mut self` calls lowered to plain `self` with receiver index setups
+/// WHEN indexed, multi-index, sibling `mut`, and exiting setup calls build MIR
+/// THEN each receiver setup call runs into its index local before the array index read
+#[test]
+fn plain_receiver_should_keep_receiver_setup_before_read() {
+    let rows = [
+        (
+            "indexed receiver with move",
+            "struct Handle: NoCopy { v: i64 }\n\
+             interface I { fn step(mut self, move h: Handle) -> i64 }\n\
+             struct S { n: i64 }\n\
+             extend S: I { fn step(self, move h: Handle) -> i64 { self.n + h.v } }\n\
+             fn side_effect() -> i64 { 0 }\n\
+             fn run<T: I>(mut arr: [T], move h: Handle) -> i64 { arr[side_effect()].step(move h) }\n\
+             fn main() { let mut arr = [S(n: 10)]; print(run(mut arr, Handle(v: 32))) }",
+            "run<S>",
+            &["= call side_effect()"][..],
+            "arr#0[",
+        ),
+        (
+            "multi-index receiver with move",
+            "struct Handle: NoCopy { v: i64 }\n\
+             interface I { fn step(mut self, move h: Handle) -> i64 }\n\
+             struct S { n: i64 }\n\
+             extend S: I { fn step(self, move h: Handle) -> i64 { self.n + h.v } }\n\
+             fn side1() -> i64 { 0 }\n\
+             fn side2() -> i64 { 0 }\n\
+             fn run<T: I>(mut arr: [[T]], move h: Handle) -> i64 { arr[side1()][side2()].step(move h) }\n\
+             fn main() { let mut arr = [[S(n: 10)]]; print(run(mut arr, Handle(v: 32))) }",
+            "run<S>",
+            &["= call side1()", "= call side2()"][..],
+            "arr#0[",
+        ),
+        (
+            "sibling mut with receiver setup and move",
+            "struct Handle: NoCopy { v: i64 }\n\
+             interface I { fn step(mut self, mut other: Self, move h: Handle) -> i64 }\n\
+             struct S { n: i64 }\n\
+             extend S: I { fn step(self, mut other: S, move h: Handle) -> i64 { other.n += h.v; self.n + other.n } }\n\
+             fn side(tag: string) -> i64 { print(tag); 0 }\n\
+             fn run<T: I>(mut a: [T], mut b: [T], move h: Handle) -> i64 { a[side(\"A\")].step(mut b[side(\"B\")], move h) }\n\
+             fn main() { let mut a = [S(n: 10)]; let mut b = [S(n: 20)]; print(run(mut a, mut b, Handle(v: 5))) }",
+            "run<S>",
+            &["= call side("][..],
+            "a#0[",
+        ),
+        (
+            "exiting setup with sibling mut",
+            "struct Handle: NoCopy { v: i64 }\n\
+             interface I { fn step(mut self, mut other: Self, move h: Handle) -> i64 }\n\
+             struct S { n: i64 }\n\
+             extend S: I { fn step(self, mut other: S, move h: Handle) -> i64 { other.n += h.v; self.n + other.n } }\n\
+             fn side(tag: string) -> i64 { print(tag); 0 }\n\
+             fn run<T: I>(mut a: [T], mut b: [T], early: bool, move h: Handle) -> i64 {\n\
+                 a[if early { return 99 } else { side(\"A\") }].step(mut b[side(\"B\")], move h)\n\
+             }\n\
+             fn main() { let mut a = [S(n: 10)]; let mut b = [S(n: 20)]; print(run(mut a, mut b, false, Handle(v: 5))) }",
+            "run<S>",
+            &["= call side("][..],
+            "a#0[",
+        ),
+    ];
+    for (row, src, fn_name, calls, index_prefix) in rows {
+        let printed = built(src);
+        let f = raw_function(&printed, fn_name);
+        let read_pos = f
+            .find(index_prefix)
+            .unwrap_or_else(|| panic!("row `{row}` missing `{index_prefix}`:\n{f}"));
+        let idx_rest = &f[read_pos + index_prefix.len()..];
+        let idx_end = idx_rest
+            .find(']')
+            .unwrap_or_else(|| panic!("row `{row}` missing closing `]`:\n{f}"));
+        let idx_local = &idx_rest[..idx_end];
+        let before_read = &f[..read_pos];
+        for call_pat in calls {
+            assert!(
+                before_read.contains(call_pat),
+                "row `{row}` should emit `{call_pat}` before `{index_prefix}`:\n{f}"
+            );
+        }
+        assert!(
+            before_read.contains(&format!("{idx_local} = ")),
+            "row `{row}` should assign index local `{idx_local}` before `{index_prefix}`:\n{f}"
+        );
+    }
+}
+
+/// GIVEN generic `T: I & NoCopy` calls whose concrete methods take plain `self`
+/// WHEN indexed, field, wrapper, phantom, and enum receivers build MIR
+/// THEN each call passes the receiver place directly with no `copy ` and no `move_out `
+#[test]
+fn plain_receiver_should_borrow_counted_nocopy_receiver_in_place() {
+    let rows = [
+        (
+            "indexed counted NoCopy",
+            "struct S: NoCopy { name: string }\n\
+             interface I { fn step(mut self) -> i64 }\n\
+             extend S: I { fn step(self) -> i64 { self.name.len() } }\n\
+             fn run<T: I & NoCopy>(mut arr: [T]) -> i64 { arr[0].step() }\n\
+             fn main() { let mut arr = [S(name: \"hello\" + \" world\")]; print(run(mut arr)); print(arr[0].name) }",
+            "run<S>",
+            "call S.I.step(arr#0[0])",
+        ),
+        (
+            "indexed counted NoCopy with setup and move",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S: NoCopy { name: string }\n\
+             interface I { fn step(mut self, move h: Handle) -> i64 }\n\
+             extend S: I { fn step(self, move h: Handle) -> i64 { self.name.len() + h.v } }\n\
+             fn side() -> i64 { 0 }\n\
+             fn run<T: I & NoCopy>(mut arr: [T], move h: Handle) -> i64 { arr[side()].step(move h) }\n\
+             fn main() { let mut arr = [S(name: \"hello\" + \" world\")]; print(run(mut arr, Handle(v: 1))); print(arr[0].name) }",
+            "run<S>",
+            "call S.I.step(arr#0[_],",
+        ),
+        (
+            "generic Holder field",
+            "struct S: NoCopy { name: string }\n\
+             struct Holder<T: NoCopy> { item: T }\n\
+             interface I { fn step(mut self) -> i64 }\n\
+             extend S: I { fn step(self) -> i64 { self.name.len() } }\n\
+             fn run<T: I & NoCopy>(mut h: Holder<T>) -> i64 { h.item.step() }\n\
+             fn main() { let mut h = Holder<S>(item: S(name: \"hello\" + \" world\")); print(run(mut h)); print(h.item.name) }",
+            "run<S>",
+            "call S.I.step(h#0.item)",
+        ),
+        (
+            "disjoint Pair fields with sibling mut",
+            "struct S: NoCopy { name: string }\n\
+             struct Pair<T: NoCopy> { a: T; b: T }\n\
+             interface I { fn step(mut self, mut other: Self) -> i64 }\n\
+             extend S: I { fn step(self, mut other: S) -> i64 { other.name += \"!\"; self.name.len() + other.name.len() } }\n\
+             fn run<T: I & NoCopy>(mut p: Pair<T>) -> i64 { p.a.step(mut p.b) }\n\
+             fn main() { let mut p = Pair<S>(a: S(name: \"hi\" + \"!\"), b: S(name: \"hi\" + \"yo\")); print(run(mut p)); print(p.a.name); print(p.b.name) }",
+            "run<S>",
+            "call S.I.step(p#0.a, move _)",
+        ),
+        (
+            "generic wrapper Wrap<S>",
+            "struct S: NoCopy { name: string }\n\
+             struct Wrap<T: NoCopy> { item: T }\n\
+             interface I { fn step(mut self) -> i64 }\n\
+             extend Wrap<S>: I { fn step(self) -> i64 { self.item.name.len() } }\n\
+             fn run<T: I & NoCopy>(mut arr: [T]) -> i64 { arr[0].step() }\n\
+             fn main() { let mut arr = [Wrap<S>(item: S(name: \"hello\" + \" world\"))]; print(run(mut arr)); print(arr[0].item.name) }",
+            "run<Wrap<S>>",
+            "call Wrap<S>.I.step(arr#0[0])",
+        ),
+        (
+            "phantom NoCopy wrapper Phantom<S>",
+            "struct S: NoCopy { name: string }\n\
+             struct Phantom<T: NoCopy> { label: string }\n\
+             interface I { fn step(mut self) -> i64 }\n\
+             extend Phantom<S>: I { fn step(self) -> i64 { self.label.len() } }\n\
+             fn run<T: I & NoCopy>(mut arr: [T]) -> i64 { arr[0].step() }\n\
+             fn main() {\n\
+                 let _s = S(name: \"a\")\n\
+                 let mut arr = [Phantom<S>(label: \"hello\" + \" world\")]\n\
+                 print(run(mut arr))\n\
+                 print(arr[0].label)\n\
+             }",
+            "run<Phantom<S>>",
+            "call Phantom<S>.I.step(arr#0[0])",
+        ),
+        (
+            "enum holding NoCopy",
+            "struct S: NoCopy { name: string }\n\
+             enum E { One(S); Empty }\n\
+             interface I { fn step(mut self) -> i64 }\n\
+             extend E: I { fn step(self) -> i64 { match self { E.One(s) => s.name.len(); E.Empty => 0 } } }\n\
+             fn run<T: I & NoCopy>(mut arr: [T]) -> i64 { arr[0].step() }\n\
+             fn main() { let mut arr = [E.One(S(name: \"hello\" + \" world\")), E.Empty]; print(run(mut arr)) }",
+            "run<E>",
+            "call E.I.step(arr#0[0])",
+        ),
+    ];
+    for (row, src, fn_name, call_pat) in rows {
+        let printed = built(src);
+        let f = function(&printed, fn_name);
+        assert!(
+            f.contains(call_pat),
+            "row `{row}` should pass place directly via `{call_pat}`:\n{f}"
+        );
+        assert!(!f.contains("copy "), "row `{row}` should not copy:\n{f}");
+        assert!(
+            !f.contains("move_out "),
+            "row `{row}` should not move_out:\n{f}"
+        );
+    }
+}
+
+/// Checks that a `safe.plain` function does not mention its receiver local before the second
+/// `test_present`.
+fn assert_safe_plain_skips_prelude(row: &str, src: &str, fn_name: &str, marker: &str) {
+    let printed = built(src);
+    let f = raw_function(&printed, fn_name);
+    let tests: Vec<usize> = f.match_indices("test_present ").map(|(i, _)| i).collect();
+    assert!(
+        tests.len() >= 2,
+        "row `{row}` should emit two test_present checks:\n{f}"
+    );
+    let second_test = tests[1];
+    let after_second = &f[second_test..];
+    let plain_line = after_second
+        .lines()
+        .find(|line| line.contains(marker) && line.contains(" = "))
+        .unwrap_or_else(|| panic!("row `{row}` missing receiver assign after second test:\n{f}"));
+    let plain_local = plain_line
+        .split(" = ")
+        .next()
+        .expect("receiver assign should have lhs")
+        .trim();
+    let before_second = &f[..second_test];
+    assert!(
+        !mentions_local(before_second, plain_local),
+        "row `{row}` should not read `{plain_local}` before second test_present:\n{f}"
+    );
+}
+
+/// Checks that a counted `NoCopy` `safe.plain` function borrows and ends the receiver in place.
+fn assert_safe_plain_borrows_nocopy(
+    row: &str,
+    src: &str,
+    fn_name: &str,
+    store_after_end: Option<&str>,
+) {
+    let printed = built(src);
+    let f = raw_function(&printed, fn_name);
+    let borrow_line = f
+        .lines()
+        .find(|line| line.contains("= borrow ("))
+        .unwrap_or_else(|| panic!("row `{row}` should emit `= borrow (`:\n{f}"));
+    let plain_local = borrow_line
+        .split(" = borrow (")
+        .next()
+        .expect("borrow line should have lhs")
+        .trim();
+    let end_pat = format!("end {plain_local}");
+    let end_pos = f
+        .find(&end_pat)
+        .unwrap_or_else(|| panic!("row `{row}` should emit `{end_pat}`:\n{f}"));
+    assert!(!f.contains("copy "), "row `{row}` should not copy:\n{f}");
+    assert!(
+        !f.contains("move_out "),
+        "row `{row}` should not move_out:\n{f}"
+    );
+    assert!(
+        !f.contains(&format!("release {plain_local}")),
+        "row `{row}` should not release `{plain_local}`:\n{f}"
+    );
+    if let Some(store_pat) = store_after_end {
+        let store_pos = f
+            .find(store_pat)
+            .unwrap_or_else(|| panic!("row `{row}` missing `{store_pat}`:\n{f}"));
+        assert!(
+            end_pos < store_pos,
+            "row `{row}` should emit `{end_pat}` before `{store_pat}`:\n{f}"
+        );
+    }
+}
+
+/// GIVEN `?.` `mut self` calls lowered to `safe.plain`
+/// WHEN prelude-sensitive calls and counted `NoCopy` `?.` calls build MIR
+/// THEN prelude skips the receiver local and counted `NoCopy` receivers borrow and end in place
+#[test]
+fn safe_plain_receiver_should_skip_prelude_read_and_borrow_nocopy() {
+    let prelude_rows = [
+        (
+            "opt?.step(a, move b)",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S { n: i64 }\n\
+             interface I { fn step(mut self, a: Handle, move b: Handle) -> i64 }\n\
+             extend S: I { fn step(self, a: Handle, move b: Handle) -> i64 { self.n + a.v + b.v } }\n\
+             fn run<T: I>(mut opt: T?, a: Handle, move b: Handle) -> i64? { opt?.step(a, move b) }\n\
+             fn main() { let mut opt: S? = S(n: 10); let a = Handle(v: 20); print(run(mut opt, a, Handle(v: 5)) ?? -1) }",
+            "run<S>",
+            "as some)",
+        ),
+        (
+            "uncounted safe receiver with sibling mut and move",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S { n: i64 }\n\
+             interface I { fn step(mut self, mut other: Self, move h: Handle) -> i64 }\n\
+             extend S: I { fn step(self, mut other: S, move h: Handle) -> i64 { other.n += h.v; self.n + other.n } }\n\
+             fn side(tag: string) -> i64 { print(tag); 0 }\n\
+             fn run<T: I>(mut a: [T?], mut b: [T], move h: Handle) -> i64? { a[side(\"A\")]?.step(mut b[side(\"B\")], move h) }\n\
+             fn main() { let mut a: [S?] = [S(n: 10)]; let mut b = [S(n: 20)]; print(run(mut a, mut b, Handle(v: 5)) ?? -1) }",
+            "run<S>",
+            "as some)",
+        ),
+        (
+            "counted safe receiver with sibling mut and move",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S { name: string }\n\
+             interface I { fn step(mut self, mut other: Self, move h: Handle) -> i64 }\n\
+             extend S: I { fn step(self, mut other: S, move h: Handle) -> i64 { other.name += \"!\"; self.name.len() + other.name.len() + h.v } }\n\
+             fn side(tag: string) -> i64 { print(tag); 0 }\n\
+             fn run<T: I>(mut a: [T?], mut b: [T], move h: Handle) -> i64? { a[side(\"A\")]?.step(mut b[side(\"B\")], move h) }\n\
+             fn main() { let mut a: [S?] = [S(name: \"hi\")]; let mut b = [S(name: \"abc\")]; print(run(mut a, mut b, Handle(v: 5)) ?? -1) }",
+            "run<S>",
+            "as some)",
+        ),
+    ];
+    for (row, src, fn_name, marker) in prelude_rows {
+        assert_safe_plain_skips_prelude(row, src, fn_name, marker);
+    }
+
+    let borrow_rows = [
+        (
+            "x?.step() on counted NoCopy",
+            "struct S: NoCopy { name: string }\n\
+             interface I { fn step(mut self) -> i64 }\n\
+             extend S: I { fn step(self) -> i64 { self.name.len() } }\n\
+             fn run<T: I & NoCopy>(mut x: T?) -> i64? { x?.step() }\n\
+             fn main() { let mut x: S? = S(name: \"hello\" + \" world\"); print(run(mut x) ?? -1); print(x?.name ?? \"\") }",
+            "run<S>",
+            None,
+        ),
+        (
+            "x?.step(move h) on counted NoCopy",
+            "struct Handle: NoCopy { label: string }\n\
+             struct S: NoCopy { name: string }\n\
+             interface I { fn step(mut self, move h: Handle) -> i64 }\n\
+             extend S: I { fn step(self, move h: Handle) -> i64 { self.name.len() + h.label.len() } }\n\
+             fn run<T: I & NoCopy>(mut x: T?, move h: Handle) -> i64? { x?.step(move h) }\n\
+             fn main() { let mut x: S? = S(name: \"hello\" + \" world\"); print(run(mut x, Handle(label: \"ab\")) ?? -1); print(x?.name ?? \"\") }",
+            "run<S>",
+            None,
+        ),
+        (
+            "b?.item?.step() on counted NoCopy",
+            "struct S: NoCopy { name: string }\n\
+             struct BoxOpt<T: NoCopy> { item: T? }\n\
+             interface I { fn step(mut self) -> i64 }\n\
+             extend S: I { fn step(self) -> i64 { self.name.len() } }\n\
+             fn run<T: I & NoCopy>(mut b: BoxOpt<T>?) -> i64? { b?.item?.step() }\n\
+             fn main() { let mut b: BoxOpt<S>? = BoxOpt<S>(item: S(name: \"hello\" + \"!\")); print(run(mut b) ?? -1) }",
+            "run<S>",
+            None,
+        ),
+        (
+            "same-root p.a?.step(mut p.b) on counted NoCopy",
+            "struct S: NoCopy { name: string }\n\
+             struct OptPair<T: NoCopy> { a: T?; b: T }\n\
+             interface I { fn step(mut self, mut other: Self) -> i64 }\n\
+             extend S: I { fn step(self, mut other: S) -> i64 { other.name += \"!\"; self.name.len() + other.name.len() } }\n\
+             fn run<T: I & NoCopy>(mut p: OptPair<T>) -> i64? { p.a?.step(mut p.b) }\n\
+             fn main() { let mut p = OptPair<S>(a: S(name: \"hi\" + \"!\"), b: S(name: \"hi\" + \"yo\")); print(run(mut p) ?? -1); print(p.b.name) }",
+            "run<S>",
+            Some("p#0.b = move"),
+        ),
+    ];
+    for (row, src, fn_name, store_after_end) in borrow_rows {
+        assert_safe_plain_borrows_nocopy(row, src, fn_name, store_after_end);
+    }
+}
