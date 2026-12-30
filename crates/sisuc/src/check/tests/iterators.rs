@@ -333,3 +333,254 @@ fn main() {
 ";
     codes(write_src, &[(Code::AssignToExpression, (4, 5))]);
 }
+
+const MOVE_ONLY_ITER_PRELUDE: &str = "\
+struct Lines: NoCopy, Iterator {
+    type Item = string
+    done: bool
+
+    fn next(mut self) -> string? {
+        None
+    }
+}
+
+fn open_lines() -> Lines {
+    Lines(done: false)
+}
+
+struct Bag: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    count: i64
+
+    fn iter(self) -> Range<i64> {
+        0..self.count
+    }
+}
+
+struct CopyBag: Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    count: i64
+
+    fn iter(self) -> Range<i64> {
+        0..self.count
+    }
+}
+
+struct File: NoCopy {
+    fd: i64
+}
+";
+
+fn move_iter_line(rel: usize) -> usize {
+    MOVE_ONLY_ITER_PRELUDE.lines().count() + 1 + rel
+}
+
+#[test]
+fn for_move_only_iterator_should_require_move_on_movable_places() {
+    let cases = [
+        (
+            "let mut variable",
+            "fn main() {\n    let mut lines = open_lines()\n    for s in lines { print(s) }\n}",
+            vec![(Code::MoveRequired, (move_iter_line(3), 14))],
+        ),
+        (
+            "let variable",
+            "fn main() {\n    let lines = open_lines()\n    for s in lines { print(s) }\n}",
+            vec![(Code::MoveRequired, (move_iter_line(3), 14))],
+        ),
+        (
+            "mut parameter",
+            "fn read(mut lines: Lines) {\n    for s in lines { print(s) }\n}\nfn main() {}",
+            vec![(Code::MoveRequired, (move_iter_line(2), 14))],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let ds = diags(&src);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(got, want, "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn for_move_only_iterator_should_reject_non_movable_places() {
+    let cases = [
+        (
+            "plain param",
+            "fn show(ls: Lines) {\n    for s in ls { print(s) }\n}\nfn main() {}",
+            vec![(Code::CannotMove, (move_iter_line(2), 14))],
+        ),
+        (
+            "plain self",
+            "extend Lines {\n    fn dump(self) {\n        for s in self { print(s) }\n    }\n}\nfn main() {}",
+            vec![(Code::CannotMove, (move_iter_line(3), 18))],
+        ),
+        (
+            "if let read binding",
+            "fn show(o: Lines?) {\n    if let Some(ls) = o {\n        for s in ls { print(s) }\n    }\n}\nfn main() {}",
+            vec![(Code::CannotMove, (move_iter_line(3), 18))],
+        ),
+        (
+            "array element",
+            "fn show(xs: [Lines]) {\n    for s in xs[0] { print(s) }\n}\nfn main() {}",
+            vec![(Code::CannotMove, (move_iter_line(2), 14))],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let ds = diags(&src);
+        let got: Vec<_> = ds
+            .iter()
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(got, want, "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn for_move_source_should_mark_iterator_moved() {
+    let cases = [
+        (
+            "move-only iterator used after loop",
+            "fn main() {\n    let mut lines = open_lines()\n    for s in move lines {}\n    let _ = lines.next()\n}",
+            vec![(Code::UseAfterMove, (move_iter_line(4), 13))],
+        ),
+        (
+            "copyable range iterator used after move loop",
+            "fn main() {\n    let r = 0..3\n    for x in move r {}\n    print(r)\n}",
+            vec![(Code::UseAfterMove, (move_iter_line(4), 11))],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let ds = diags(&src);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(got, want, "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn for_over_move_only_iterator_and_move_sources_should_follow_rules() {
+    let cases = [
+        (
+            "move array with move-only elements",
+            "fn main() {\n    let files = [File(fd: 1)]\n    for f in move files { print(f.fd) }\n}",
+            vec![(Code::CannotMove, (move_iter_line(3), 14))],
+        ),
+        (
+            "move move-only iterable",
+            "fn main() {\n    let bag = Bag(count: 2)\n    for x in move bag { print(x) }\n}",
+            vec![(Code::CannotMove, (move_iter_line(3), 14))],
+        ),
+        (
+            "move copyable iterable",
+            "fn main() {\n    let bag = CopyBag(count: 2)\n    for x in move bag { print(x) }\n}",
+            vec![(Code::CannotMove, (move_iter_line(3), 14))],
+        ),
+        (
+            "move temporary move-only iterator",
+            "fn main() {\n    for s in move open_lines() {}\n}",
+            vec![(Code::CannotMove, (move_iter_line(2), 14))],
+        ),
+        (
+            "move temporary copyable iterator",
+            "fn main() {\n    for x in move (0..3) {}\n}",
+            vec![(Code::CannotMove, (move_iter_line(2), 14))],
+        ),
+        (
+            "bare move-only iterable stays live",
+            "fn main() {\n    let bag = Bag(count: 2)\n    for x in bag { print(x) }\n    print(bag.count)\n}",
+            vec![],
+        ),
+        (
+            "bare temporary move-only iterator moves automatically",
+            "fn main() {\n    for s in open_lines() { print(s) }\n}",
+            vec![],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let ds = diags(&src);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(got, want, "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn for_over_generic_move_only_iterator_should_require_move() {
+    let plain_src = "\
+fn drain<I: NoCopy & Iterator<Item = i64>>(it: I) {
+    for x in it { print(x) }
+}
+fn main() {}
+";
+    codes(plain_src, &[(Code::CannotMove, (2, 14))]);
+
+    let move_param_src = "\
+fn drain<I: NoCopy & Iterator<Item = i64>>(move it: I) {
+    for x in it { print(x) }
+}
+fn main() {}
+";
+    codes(move_param_src, &[(Code::MoveRequired, (2, 14))]);
+
+    let moved_src = "\
+fn drain<I: NoCopy & Iterator<Item = i64>>(move it: I) {
+    for x in move it { print(x) }
+}
+fn main() {}
+";
+    clean(moved_src);
+}
+
+#[test]
+fn open_receivers_and_for_sources_should_preserve_inference() {
+    let optional_open = "\
+fn main() {
+    let x = None
+    for y in x { print(y) }
+}
+";
+    codes(optional_open, &[(Code::MayBeNone, (3, 14))]);
+
+    let struct_open = "\
+struct Box<T> {
+    v: T
+}
+
+fn main() {
+    let b = Box(v: 1)
+    for x in b { print(x) }
+}
+";
+    codes(struct_open, &[(Code::ForNeedsArray, (7, 14))]);
+
+    let int_open = "\
+fn main() {
+    let n = 3
+    for x in n { print(x) }
+}
+";
+    let ds = diags(int_open);
+    let [d] = ds.as_slice() else {
+        panic!("expected one diagnostic: {ds:?}");
+    };
+    assert_eq!(d.code(), Code::ForNeedsArray);
+    assert_eq!(line_col(int_open, d.span().start()), (3, 14));
+    assert!(!d.fixes().is_empty(), "expected 0.. fix: {d:?}");
+    assert_eq!(d.fixes()[0].edits()[0].replacement(), "0..");
+}

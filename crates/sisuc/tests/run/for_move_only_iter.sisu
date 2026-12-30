@@ -1,0 +1,69 @@
+// GIVEN a move-only `Iterator` (`Lines`) and a move-only `Iterable` (`Bag`)
+// WHEN `for` loops over a temporary `open_lines()`, `move lines`, early `break`, early `return`, and `bag`
+// THEN each loop yields the expected values, drops cleanly, and keeps `bag` live
+
+struct Lines: NoCopy, Iterator {
+    type Item = string
+    items: [string]
+    idx: i64
+
+    fn next(mut self) -> string? {
+        if self.idx >= self.items.len() {
+            return None
+        }
+        let s = self.items[self.idx]
+        self.idx += 1
+        Some(s)
+    }
+}
+
+fn open_lines() -> Lines {
+    Lines(items: ["alpha", "beta", "gamma"], idx: 0)
+}
+
+fn first_line() -> string {
+    for s in open_lines() {
+        return s
+    }
+    ""
+}
+
+struct Bag: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    count: i64
+
+    fn iter(self) -> Range<i64> {
+        0..self.count
+    }
+}
+
+fn main() {
+    for s in open_lines() {
+        print(s)
+    }
+
+    let mut lines = open_lines()
+    for s in move lines {
+        print(s)
+    }
+
+    let mut early = open_lines()
+    for s in move early {
+        print(s)
+        break
+    }
+
+    for s in open_lines() {
+        print(s)
+        break
+    }
+
+    print(first_line())
+
+    let bag = Bag(count: 3)
+    for x in bag {
+        print(x)
+    }
+    print(bag.count)
+}

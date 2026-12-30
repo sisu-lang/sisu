@@ -1,0 +1,18 @@
+// GIVEN a `let mut` variable holding a move-only `Iterator`
+// WHEN `for` uses it without `move`
+// THEN it reports E0183 suggesting `move` or `while let`
+
+struct Lines: NoCopy, Iterator {
+    type Item = string
+
+    fn next(mut self) -> string? {
+        None
+    }
+}
+
+fn main() {
+    let mut lines = Lines()
+    for s in lines {
+        print(s)
+    }
+}
