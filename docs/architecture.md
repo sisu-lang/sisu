@@ -774,7 +774,7 @@ target checks that no fix shown makes the syntax worse. A test applies each fix 
 fixture shows, and fails when the result has a syntax error that the source does not have. The explanations in
 [`docs/diagnostics`](diagnostics/README.md) are what `sisu explain` prints.
 
-**Module order.** `crates/sisuc/tests/architecture.rs` puts the top-level
+**Module order.** `crates/architecture/tests/architecture.rs` puts the top-level
 modules of `crates/sisuc/src` in layers, in `LAYERS`. The shared modules,
 such as `source` and `diagnostic`, come first. The stages and the IR
 modules they share come next, in pipeline order. The modules that run the
