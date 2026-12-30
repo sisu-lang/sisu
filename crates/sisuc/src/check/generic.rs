@@ -5059,7 +5059,8 @@ impl Checker<'_> {
         self.bound_breaks_applied(on, applied, 0)
     }
 
-    /// Watches `watch` for `id` and keeps a snapshot so the watch survives rollback.
+    /// Watches `watch` for `id`, draining immediately if `watch` is closed outside an outer
+    /// snapshot.
     pub(super) fn watch_obligation(&mut self, watch: Type, id: ObligationId) {
         let snapshot = self.table.snapshot();
         self.table.obligation(watch, id);

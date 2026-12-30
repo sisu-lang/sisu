@@ -9366,5 +9366,17 @@ fn watch_obligation_should_keep_snapshot_and_wake_waiting_checks() {
         // THEN the waking check reports `CannotDisplay`
         let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
         assert_eq!(codes, [Code::CannotDisplay]);
+
+        // WHEN a `Display` check watches an already-closed non-`Display` type with no later unify
+        c.queue_obligation(
+            tys[0],
+            generic::DeferredCheck::Display(generic::DisplayObligation {
+                at: span,
+                on: tys[0],
+            }),
+        );
+        // THEN `watch_obligation` drains it immediately and reports a second `CannotDisplay`
+        let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, [Code::CannotDisplay, Code::CannotDisplay]);
     });
 }
