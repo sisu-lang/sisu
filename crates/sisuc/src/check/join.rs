@@ -20,7 +20,7 @@ use super::infer::{
 use super::parts::{each_loop_break_block_mut, each_loop_break_expr_mut, part_at};
 use super::reports::{Held, Reported};
 use super::{Checked, Checker, Expectation, Poisoned, WaitKey, as_optional, is_failed_some};
-use crate::conformance::ensure_stack;
+use crate::conformance::{NormalizeMemo, ensure_stack};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
@@ -698,7 +698,7 @@ impl Checker<'_> {
         &self,
         ty: Type,
         resolve_memo: &mut FxHashMap<Type, Type>,
-        norm_memo: &mut FxHashMap<Type, Type>,
+        norm_memo: &mut NormalizeMemo,
     ) -> Type {
         if !ty.holds_infer() && !ty.has_assoc() {
             return ty;
@@ -756,7 +756,7 @@ impl Checker<'_> {
                 | None => return,
             };
         let mut resolve_memo: FxHashMap<Type, Type> = FxHashMap::default();
-        let mut norm_memo: FxHashMap<Type, Type> = FxHashMap::default();
+        let mut norm_memo: NormalizeMemo = NormalizeMemo::default();
         let resolved_res =
             self.resolve_and_normalize_deferred_type(result_ty, &mut resolve_memo, &mut norm_memo);
         let res_reported = self.table.reported_open(resolved_res);

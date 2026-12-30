@@ -1,0 +1,16 @@
+error[E0154]: `Box<BadVal>` does not conform to `Marker`
+  --> assoc_alias_conformance_bound_label.sisu:21:17
+   |
+17 | extend<T: Has<It<Good>>> Box<T>: Marker {}
+   |           ------------- this conformance needs `T: Has<i64>`
+18 | struct BadVal {}
+19 | fn need_marker<T: Marker>(_x: T) {}
+   |                   ------ required by this bound
+20 | fn main() {
+21 |     need_marker(Box(v: BadVal()))
+   |                 ^^^^^^^^^^^^^^^^
+   |
+   = help: make `BadVal` conform to `Has<i64>`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0154

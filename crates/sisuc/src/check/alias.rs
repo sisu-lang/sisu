@@ -15,21 +15,25 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
 
+use super::assoc::{Choices, record_stuck_in};
 use super::attribute::Deprecation;
 use super::expr::{bare_none, none_literal};
 use super::generic::Site;
-use super::interface::{Bound, Slot};
+use super::interface::{Bound, Bounds, Slot, normalize_args_with, normalize_bounds_with};
 use super::reports::Reported;
 use super::{
-    Body, Checked, Checker, Declared, DiagnosticKind, Expectation, Origin, Poisoned, TypeScope,
-    UnknownForm, built_in_type, own_args, tail, value_span,
+    Body, Checked, Checker, Declared, DiagnosticKind, Expectation, Origin, Poisoned, StuckChoices,
+    TypeScope, UnknownForm, built_in_type, own_args, tail, value_span,
 };
 use crate::ast;
+use crate::conformance::{
+    CHOICE_DEPTH_LIMIT, NormalizeMemo, normalize_choice_memo, normalize_noting_memo,
+};
 use crate::diagnostic::{Definition, NestingForm};
 use crate::graph::{components, cycle_through};
 use crate::source::Span;
 use crate::symbol::Symbol;
-use crate::tir::{InterfaceId, Type, TypeArgs, TypeKind};
+use crate::tir::{Conformance, Conformances, InterfaceId, Type, TypeArgs, TypeKind};
 use crate::types::SharedMemo;
 
 /// The deepest type a use of an alias may build, as the parser's limit for a written type.
@@ -1185,45 +1189,211 @@ impl Checker<'_> {
         }
     }
 
-    /// Replaces known associated types kept in signatures, classes, structs and enums. An alias
-    /// such as `type X<T> = T.Item` leaves an associated type before conformances resolve. Without
-    /// an alias, no declaration holds one, so the pass does nothing. Returns whether any field or
-    /// payload type changed.
+    /// Replaces known associated types across declarations, choices, bounds, scopes, and pending
+    /// checks. An alias such as `type X<T> = T.Item` leaves an associated type before conformances
+    /// resolve. Without an alias, no declaration holds one, so the pass does nothing. Returns
+    /// whether any field or payload type changed.
     pub(super) fn normalize_declarations(&mut self) -> bool {
         if self.aliases.infos.is_empty() {
             return false;
         }
         let mut changed = false;
-        let known = |checker: &Self, ty: Option<Type>| ty.and_then(|ty| checker.normalize(ty));
-        for i in 0..self.signatures.len() {
-            let params: Vec<_> = (self.signatures[i].params.iter())
-                .map(|&ty| known(self, ty))
-                .collect();
-            self.signatures[i].ret = known(self, self.signatures[i].ret);
-            self.signatures[i].params = params;
-        }
-        for i in 0..self.structs.len() {
-            for k in 0..self.structs[i].fields.len() {
-                let old = self.structs[i].fields[k].ty;
-                let new = known(self, old);
-                if new != old {
-                    changed = true;
+        let mut norm = DeclNormalizer {
+            conformances: &self.conformances,
+            loops: &self.loops,
+            memo: NormalizeMemo::default(),
+            none: FxHashSet::default(),
+        };
+
+        // Phase 1: snapshot-normalize while `&self.conformances` stays immutable so looping
+        // choices report consistently and share `memo` and `none`.
+        let mut seen = vec![0_usize; self.interfaces.len()];
+        let mut assoc_updates = Vec::new();
+        let mut bound_updates = Vec::new();
+        for (interface, conformance) in self.conformances.iter() {
+            let index = seen[interface.0];
+            seen[interface.0] += 1;
+            for (k, &ty) in conformance.assoc.iter().enumerate() {
+                if let Some(ty) = ty
+                    && ty.has_assoc()
+                {
+                    let new = norm.choice(conformance, interface, index, k, ty);
+                    if new != Some(ty) {
+                        assoc_updates.push((interface, index, k, new));
+                    }
                 }
-                self.structs[i].fields[k].ty = new;
+            }
+            for (p, param_bounds) in conformance.bounds.iter().enumerate() {
+                for (b, bound) in param_bounds.iter().enumerate() {
+                    if bound.args.has_assoc() {
+                        let new = norm.args(bound.args);
+                        if new != bound.args {
+                            bound_updates.push((interface, index, p, b, new));
+                        }
+                    }
+                }
             }
         }
-        for i in 0..self.enums.len() {
-            for v in 0..self.enums[i].variants.len() {
-                let fields: Vec<_> = (self.enums[i].variants[v].fields.iter())
-                    .map(|&ty| known(self, ty))
-                    .collect();
-                if fields != self.enums[i].variants[v].fields {
-                    changed = true;
-                }
-                self.enums[i].variants[v].fields = fields;
+        for sig in &mut self.signatures {
+            for ty in &mut sig.params {
+                *ty = norm.opt(*ty);
             }
+            sig.ret = norm.opt(sig.ret);
+            norm.bounds(&mut sig.bounds);
+        }
+        for info in &mut self.structs {
+            norm.choices(&mut info.assoc);
+            norm.bounds(&mut info.bounds);
+            for field in &mut info.fields {
+                let new = norm.opt(field.ty);
+                if new != field.ty {
+                    changed = true;
+                    field.ty = new;
+                }
+            }
+        }
+        for info in &mut self.enums {
+            norm.choices(&mut info.assoc);
+            norm.bounds(&mut info.bounds);
+            for variant in &mut info.variants {
+                for ty in &mut variant.fields {
+                    let new = norm.opt(*ty);
+                    if new != *ty {
+                        changed = true;
+                        *ty = new;
+                    }
+                }
+            }
+        }
+        for ext in &mut self.extensions {
+            norm.choices(&mut ext.assoc);
+            norm.bounds(&mut ext.bounds);
+        }
+        for info in &mut self.interfaces {
+            norm.bounds(&mut info.bounds);
+            for assoc in &mut info.assoc {
+                norm.bounds(std::slice::from_mut(&mut assoc.bounds));
+            }
+        }
+        for (_, bounds) in self.conformance_bounds.values_mut() {
+            norm.bounds(bounds);
+        }
+        for scope in &mut self.scopes {
+            scope.normalize_bounds(&mut |ty| norm.keep(ty));
+        }
+        if let Some(pending) = &mut self.pending_bounds {
+            for bound in pending {
+                bound.normalize_with(&mut |ty| norm.keep(ty));
+            }
+        }
+
+        // Phase 2: write the normalized choices and bounds back to `self.conformances`.
+        for (interface, index, k, new) in assoc_updates {
+            self.conformances.get_mut(interface, index).assoc[k] = new;
+        }
+        for (interface, index, p, b, new) in bound_updates {
+            self.conformances.get_mut(interface, index).bounds[p][b].args = new;
         }
         changed
+    }
+}
+
+/// Snapshot normalizer shared across all declaration tables in `Checker::normalize_declarations`.
+struct DeclNormalizer<'a> {
+    conformances: &'a Conformances,
+    loops: &'a std::cell::RefCell<StuckChoices>,
+    memo: NormalizeMemo,
+    none: FxHashSet<Type>,
+}
+
+impl DeclNormalizer<'_> {
+    fn ty_with_steps(&mut self, ty: Type) -> Option<(Type, u16)> {
+        if !ty.has_assoc() {
+            return Some((ty, 0));
+        }
+        if let Some(&entry) = self.memo.get(&ty) {
+            return Some(entry);
+        }
+        if self.none.contains(&ty) {
+            return None;
+        }
+        let mut stuck = Vec::new();
+        let done = normalize_noting_memo(
+            self.conformances,
+            ty,
+            &mut stuck,
+            &mut self.memo,
+            &mut self.none,
+        );
+        record_stuck_in(self.loops, stuck);
+        done
+    }
+
+    fn choice(
+        &mut self,
+        conformance: &Conformance,
+        interface: InterfaceId,
+        index: usize,
+        k: usize,
+        chosen: Type,
+    ) -> Option<Type> {
+        let slot =
+            u32::try_from(k).expect("an interface should have fewer than 2^32 associated types");
+        let assoc_ty = Type::intern(TypeKind::Assoc(
+            conformance.target,
+            interface,
+            conformance.args,
+            slot,
+        ));
+        let mut stuck = Vec::new();
+        let done = normalize_choice_memo(
+            self.conformances,
+            assoc_ty,
+            (interface, index, k),
+            chosen,
+            &mut stuck,
+            &mut self.memo,
+            &mut self.none,
+        );
+        record_stuck_in(self.loops, stuck);
+        done
+    }
+
+    fn ty(&mut self, ty: Type) -> Option<Type> {
+        self.ty_with_steps(ty).map(|(done, _)| done)
+    }
+
+    fn opt(&mut self, ty: Option<Type>) -> Option<Type> {
+        ty.and_then(|ty| self.ty(ty))
+    }
+
+    fn keep(&mut self, ty: Type) -> Type {
+        self.ty(ty).unwrap_or(ty)
+    }
+
+    fn args(&mut self, args: TypeArgs) -> TypeArgs {
+        normalize_args_with(args, &mut |ty| self.keep(ty))
+    }
+
+    fn bounds(&mut self, bounds: &mut [Bounds]) {
+        normalize_bounds_with(bounds, &mut |ty| self.keep(ty));
+    }
+
+    fn choices(&mut self, choices: &mut Rc<Choices>) {
+        if choices.iter().any(|c| c.ty.is_some_and(Type::has_assoc)) {
+            let list =
+                Rc::get_mut(choices).expect("no body should hold choices before body checking");
+            for choice in list.iter_mut() {
+                if let Some(ty) = choice.ty
+                    && ty.has_assoc()
+                {
+                    choice.ty = self
+                        .ty_with_steps(ty)
+                        .filter(|&(_, steps)| usize::from(steps) < CHOICE_DEPTH_LIMIT)
+                        .map(|(done, _)| done);
+                }
+            }
+        }
     }
 }
 

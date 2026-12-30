@@ -2380,17 +2380,16 @@ fn depths_and_assoc(ty: Type, count: usize) -> (Vec<Option<i64>>, Vec<AssocUse>)
                     stack.extend(args.get().iter().map(|&a| (a, depth)));
                     root = inner;
                 }
-                let TypeKind::Param(_, q) = root.kind() else {
-                    unreachable!(
-                        "an associated type of a type parameter should be written through one"
-                    );
-                };
-                chain.reverse();
-                uses.push(AssocUse {
-                    param: q as usize,
-                    chain,
-                    depth,
-                });
+                // An unnormalizable `Assoc` on a generic nominal type stays unreduced after
+                // normalization.
+                if let TypeKind::Param(_, q) = root.kind() {
+                    chain.reverse();
+                    uses.push(AssocUse {
+                        param: q as usize,
+                        chain,
+                        depth,
+                    });
+                }
             }
             _ => unreachable!("only a part that names a parameter is walked"),
         }
@@ -2842,5 +2841,43 @@ mod tests {
             assert_eq!(into(3), hub, "{row}: the hub");
             assert_eq!(into(5), generated, "{row}: the generated node");
         }
+    }
+
+    #[test]
+    fn depths_and_assoc_should_skip_non_param_assoc_root_and_stay_iterative() {
+        let iface = tir::InterfaceId(0);
+        let bad = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&[param(0)])));
+        let assoc_bad = Type::intern(TypeKind::Assoc(bad, iface, TypeArgs::NONE, 0));
+        let (depths, uses) = depths_and_assoc(assoc_bad, 1);
+        assert_eq!(depths, vec![None]);
+        assert!(uses.is_empty());
+
+        let concrete = Type::intern(TypeKind::Struct(StructId(1), TypeArgs::NONE));
+        let assoc_iface_arg = Type::intern(TypeKind::Assoc(
+            concrete,
+            iface,
+            TypeArgs::intern(&[param(1)]),
+            0,
+        ));
+        let (depths, uses) = depths_and_assoc(assoc_iface_arg, 2);
+        assert_eq!(depths, vec![None, Some(0)]);
+        assert!(uses.is_empty());
+
+        // 10_000 levels is ~10x the ~1_000-frame recursion limit of a 64 KiB stack.
+        let levels = 10_000;
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let mut ty = assoc_bad;
+                for _ in 0..levels {
+                    ty = Type::intern(TypeKind::Array(ty));
+                }
+                let (depths, uses) = depths_and_assoc(ty, 1);
+                assert_eq!(depths, vec![None]);
+                assert!(uses.is_empty());
+            })
+            .expect("the thread should start")
+            .join()
+            .expect("the walk should not overflow the stack");
     }
 }

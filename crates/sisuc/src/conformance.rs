@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::components;
 use crate::symbol::Symbol;
@@ -149,7 +149,7 @@ pub(crate) fn interface_closure<I: IntoIterator<Item = (InterfaceId, TypeArgs)>>
     limit: usize,
     mut tick: impl FnMut(),
 ) -> Vec<(InterfaceId, TypeArgs)> {
-    let mut seen = rustc_hash::FxHashSet::default();
+    let mut seen = FxHashSet::default();
     let mut out = Vec::new();
     let mut stack = vec![root];
     let mut with = Vec::new();
@@ -999,10 +999,11 @@ pub(crate) fn normalize(conformances: &Conformances, ty: Type) -> Option<Type> {
 /// limit, and not a loop, ends such a walk. It is the recursion limit of Rust, and it bounds the
 /// depth of the walk, and so its stack.
 ///
-/// The count is of the choices in progress, not of the steps that a type needs in all: a type that
-/// the walk has done already (`memo`) ends a chain at once, so the same type can be within the
-/// limit after another type of the same walk and past it alone.
+/// Each memo entry stores its choice-step depth, so reuse stays within `CHOICE_DEPTH_LIMIT`.
 pub(crate) const CHOICE_DEPTH_LIMIT: usize = 128;
+
+/// Cached normalizations across calls: each type maps to `(normalized, choice_steps)`.
+pub(crate) type NormalizeMemo = FxHashMap<Type, (Type, u16)>;
 
 /// The first type found for each choice that a walk stopped at, with why.
 pub(crate) type StuckChoices = FxHashMap<ChoicePlace, (Type, Cause)>;
@@ -1055,28 +1056,91 @@ pub(crate) fn normalize_open_memo(
     conformances: &Conformances,
     ty: Type,
     stuck: &mut Vec<Stuck>,
-    memo: &mut FxHashMap<Type, Type>,
+    memo: &mut NormalizeMemo,
 ) -> Option<Type> {
+    normalize_memo(conformances, ty, true, None, stuck, memo, None).map(|(done, _)| done)
+}
+
+/// `normalize_noting`, reusing `memo` and clean-failure `none` across calls so shared type DAGs
+/// normalize once. Returns the normalized type and its maximum choice-step depth.
+pub(crate) fn normalize_noting_memo(
+    conformances: &Conformances,
+    ty: Type,
+    stuck: &mut Vec<Stuck>,
+    memo: &mut NormalizeMemo,
+    none: &mut FxHashSet<Type>,
+) -> Option<(Type, u16)> {
+    normalize_memo(conformances, ty, false, None, stuck, memo, Some(none))
+}
+
+/// Normalizes `chosen` for `seed_assoc` at `place`, counting `seed_assoc` as step 1 toward
+/// `CHOICE_DEPTH_LIMIT` and caching its depth in `memo`.
+pub(crate) fn normalize_choice_memo(
+    conformances: &Conformances,
+    seed_assoc: Type,
+    place: (InterfaceId, usize, usize),
+    chosen: Type,
+    stuck: &mut Vec<Stuck>,
+    memo: &mut NormalizeMemo,
+    none: &mut FxHashSet<Type>,
+) -> Option<Type> {
+    if !chosen.has_assoc() {
+        return Some(chosen);
+    }
+    let (done, child_s) = normalize_memo(
+        conformances,
+        chosen,
+        false,
+        Some((seed_assoc, place)),
+        stuck,
+        memo,
+        Some(none),
+    )?;
+    memo.insert(seed_assoc, (done, child_s.saturating_add(1)));
+    Some(done)
+}
+
+fn normalize_memo(
+    conformances: &Conformances,
+    ty: Type,
+    keep_infer: bool,
+    seed: Option<(Type, (InterfaceId, usize, usize))>,
+    stuck: &mut Vec<Stuck>,
+    memo: &mut NormalizeMemo,
+    none: Option<&mut FxHashSet<Type>>,
+) -> Option<(Type, u16)> {
     if !ty.has_assoc() {
-        return Some(ty);
+        return Some((ty, 0));
     }
-    if let Some(&done) = memo.get(&ty) {
-        return Some(done);
+    let active_len = usize::from(seed.is_some());
+    if let Some(&(done, steps)) = memo.get(&ty)
+        && active_len + usize::from(steps) <= CHOICE_DEPTH_LIMIT
+    {
+        return Some((done, steps));
     }
+    if none.as_deref().is_some_and(|none| none.contains(&ty)) {
+        return None;
+    }
+    let mut active = FxHashMap::default();
+    let start = seed.map(|(seed_assoc, place)| {
+        active.insert(seed_assoc, place);
+        seed_assoc
+    });
     let mut normalizer = Normalizer {
         conformances,
         memo: std::mem::take(memo),
-        active: FxHashMap::default(),
-        start: None,
+        none,
+        active,
+        start,
         failed: None,
-        keep_infer: true,
+        keep_infer,
         select: None,
         stuck,
         budget: None,
     };
     let result = normalizer
         .walk(ty)
-        .expect("unbounded open normalization should not hit a budget");
+        .expect("unbounded memoized normalization should not hit a budget");
     *memo = normalizer.memo;
     result
 }
@@ -1094,6 +1158,7 @@ pub(crate) fn normalize_open_budgeted(
     Normalizer {
         conformances,
         memo: FxHashMap::default(),
+        none: None,
         active: FxHashMap::default(),
         start: None,
         failed: None,
@@ -1103,6 +1168,7 @@ pub(crate) fn normalize_open_budgeted(
         budget: budget.as_deref_mut(),
     }
     .walk(ty)
+    .map(|opt| opt.map(|(done, _)| done))
 }
 
 /// `normalize_noting`, choosing `keep_infer` and selecting each conformance with `select`.
@@ -1119,6 +1185,7 @@ pub(crate) fn normalize_with(
     Normalizer {
         conformances,
         memo: FxHashMap::default(),
+        none: None,
         active: FxHashMap::default(),
         start: None,
         failed: None,
@@ -1129,6 +1196,7 @@ pub(crate) fn normalize_with(
     }
     .walk(ty)
     .expect("unbounded custom normalization should not hit a budget")
+    .map(|(done, _)| done)
 }
 
 /// `normalize_noting`, with `failed` in place of each associated type that has no type and holds
@@ -1157,6 +1225,7 @@ pub(crate) fn normalize_failing_budgeted(
     Normalizer {
         conformances,
         memo: FxHashMap::default(),
+        none: None,
         active: FxHashMap::default(),
         start: None,
         failed,
@@ -1166,6 +1235,7 @@ pub(crate) fn normalize_failing_budgeted(
         budget: budget.as_deref_mut(),
     }
     .walk(ty)
+    .map(|opt| opt.map(|(done, _)| done))
 }
 
 type ConformanceSelector<'a> =
@@ -1174,8 +1244,10 @@ type ConformanceSelector<'a> =
 /// The state of one `normalize`.
 struct Normalizer<'a> {
     conformances: &'a Conformances,
-    /// The result for each type done.
-    memo: FxHashMap<Type, Type>,
+    /// The result and maximum choice-step depth for each type done.
+    memo: NormalizeMemo,
+    /// Non-cyclic types whose normalization already returned `None`.
+    none: Option<&'a mut FxHashSet<Type>>,
     /// The associated types whose choice the walk is in, each with the place of that choice.
     active: FxHashMap<Type, (InterfaceId, usize, usize)>,
     /// The first of the associated types in `active`: the one that the chain in progress began at.
@@ -1196,48 +1268,63 @@ impl Normalizer<'_> {
         spend_budget(&mut self.budget, cost)
     }
 
-    fn walk(&mut self, ty: Type) -> Result<Option<Type>, BudgetExhausted> {
+    fn walk(&mut self, ty: Type) -> Result<Option<(Type, u16)>, BudgetExhausted> {
         if !ty.has_assoc() {
-            return Ok(Some(ty));
+            return Ok(Some((ty, 0)));
         }
         self.spend(1)?;
-        if let Some(&done) = self.memo.get(&ty) {
-            return Ok(Some(done));
+        if let Some(&(done, steps)) = self.memo.get(&ty)
+            && self.active.len() + usize::from(steps) <= CHOICE_DEPTH_LIMIT
+        {
+            return Ok(Some((done, steps)));
+        }
+        if self.none.as_deref().is_some_and(|none| none.contains(&ty)) {
+            return Ok(None);
         }
         #[cfg(test)]
         NORMALIZED.set(NORMALIZED.get() + 1);
-        let done = ensure_stack(|| -> Result<Option<Type>, BudgetExhausted> {
+        let done = ensure_stack(|| -> Result<Option<(Type, u16)>, BudgetExhausted> {
             Ok(match ty.kind() {
-                TypeKind::Array(element) => self.walk(element)?.map(Type::array),
-                TypeKind::Optional(payload) => self.walk(payload)?.map(Type::optional),
+                TypeKind::Array(element) => self
+                    .walk(element)?
+                    .map(|(element, steps)| (Type::array(element), steps)),
+                TypeKind::Optional(payload) => self
+                    .walk(payload)?
+                    .map(|(payload, steps)| (Type::optional(payload), steps)),
                 TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
                     let (head, args) = types::nominal_of(ty);
                     self.all(args)?
-                        .map(|args| types::intern_nominal(head, args))
+                        .map(|(args, steps)| (types::intern_nominal(head, args), steps))
                 }
                 TypeKind::Function(params, ret, modes) => {
                     match (self.all(params)?, self.walk(ret)?) {
-                        (Some(params), Some(ret)) => {
-                            Some(Type::intern(TypeKind::Function(params, ret, modes)))
-                        }
+                        (Some((params, arg_steps)), Some((ret, ret_steps))) => Some((
+                            Type::intern(TypeKind::Function(params, ret, modes)),
+                            arg_steps.max(ret_steps),
+                        )),
                         _ => None,
                     }
                 }
                 TypeKind::Assoc(base, interface, args, k) => {
                     match (self.assoc(base, interface, args, k)?, self.failed) {
                         (Some(done), _) => Some(done),
-                        (None, Some(failed)) if !ty.holds_hole() => Some(failed),
+                        (None, Some(failed)) if !ty.holds_hole() => Some((failed, 0)),
                         (None, _) => None,
                     }
                 }
                 _ => unreachable!("only a kind with a child can hold an associated type"),
             })
         })?;
-        let Some(done) = done else {
+        let Some((done, steps)) = done else {
+            if self.stuck.is_empty()
+                && let Some(none) = &mut self.none
+            {
+                none.insert(ty);
+            }
             return Ok(None);
         };
-        self.memo.insert(ty, done);
-        Ok(Some(done))
+        self.memo.insert(ty, (done, steps));
+        Ok(Some((done, steps)))
     }
 
     /// The associated type `k` of `base` for `interface` with `args`, normalized.
@@ -1247,41 +1334,45 @@ impl Normalizer<'_> {
         interface: InterfaceId,
         args: TypeArgs,
         k: u32,
-    ) -> Result<Option<Type>, BudgetExhausted> {
-        let Some(base) = self.walk(base)? else {
+    ) -> Result<Option<(Type, u16)>, BudgetExhausted> {
+        let Some((base, base_s)) = self.walk(base)? else {
             return Ok(None);
         };
-        let Some(args) = self.all(args)? else {
+        let Some((args, args_s)) = self.all(args)? else {
             return Ok(None);
         };
+        let outer_s = base_s.max(args_s);
         let assoc = Type::intern(TypeKind::Assoc(base, interface, args, k));
         Ok(match base.kind() {
-            TypeKind::Struct(..) | TypeKind::Enum(..) => self.choice(assoc)?.or_else(|| {
-                (self.stuck.is_empty()
+            TypeKind::Struct(..) | TypeKind::Enum(..) => match self.choice(assoc)? {
+                Some((done, choice_s)) => Some((done, outer_s.max(choice_s))),
+                None => (self.stuck.is_empty()
                     && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
-                .then_some(assoc)
-            }),
-            TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
-            _ => (self.keep_infer && assoc.holds_infer()).then_some(assoc),
+                .then_some((assoc, outer_s)),
+            },
+            TypeKind::Param(..) | TypeKind::Assoc(..) => Some((assoc, outer_s)),
+            _ => (self.keep_infer && assoc.holds_infer()).then_some((assoc, outer_s)),
         })
     }
 
-    fn all(&mut self, args: TypeArgs) -> Result<Option<TypeArgs>, BudgetExhausted> {
+    fn all(&mut self, args: TypeArgs) -> Result<Option<(TypeArgs, u16)>, BudgetExhausted> {
         self.spend(args.get().len())?;
         let mut list = Vec::with_capacity(args.get().len());
+        let mut max_steps = 0_u16;
         for &ty in args.get() {
-            let Some(done) = self.walk(ty)? else {
+            let Some((done, steps)) = self.walk(ty)? else {
                 return Ok(None);
             };
+            max_steps = max_steps.max(steps);
             list.push(done);
         }
-        Ok(Some(TypeArgs::intern(&list)))
+        Ok(Some((TypeArgs::intern(&list), max_steps)))
     }
 
     /// The type that the conformance of `assoc`'s base chooses for it, normalized. `assoc` is in
     /// progress while its choice is walked: meeting it there is a loop, and one that would be the
     /// `CHOICE_DEPTH_LIMIT + 1`th is too deep.
-    fn choice(&mut self, assoc: Type) -> Result<Option<Type>, BudgetExhausted> {
+    fn choice(&mut self, assoc: Type) -> Result<Option<(Type, u16)>, BudgetExhausted> {
         let TypeKind::Assoc(base, interface, args, k) = assoc.kind() else {
             unreachable!("only an associated type should have a choice");
         };
@@ -1346,7 +1437,8 @@ impl Normalizer<'_> {
         self.active.insert(assoc, (interface, index, k));
         let done = self.walk(chosen);
         self.active.remove(&assoc);
-        done
+        Ok(done?
+            .map(|(done, child_s)| (done, child_s.saturating_add(u16::from(chosen.has_assoc())))))
     }
 }
 
@@ -3792,5 +3884,351 @@ mod tests {
         let mut u3 = Unifier::new(0);
         let fn_mut = Type::function(&[Type::I64], Type::I64, &[crate::ast::ParamMode::Mut]);
         assert!(!u3.unify(val, fn_mut));
+    }
+
+    #[test]
+    fn normalize_noting_memo_should_reuse_valid_and_failing_dags_without_poisoning_loops() {
+        let iface = InterfaceId(0);
+        let item = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let (good, bad) = (class(CIRCLE, &[]), class(PILE + 30, &[]));
+        let (loop_a, loop_b) = (class(PILE + 31, &[]), class(PILE + 32, &[]));
+        let (tag_a, tag_b, bad_wrap) = (
+            class(PILE + 33, &[]),
+            class(PILE + 34, &[]),
+            class(PILE + 35, &[]),
+        );
+        let pair = |a, b| class(PAIR, &[a, b]);
+        let nest = |mut ty| {
+            for _ in 0..8 {
+                ty = boxed(ty);
+            }
+            ty
+        };
+
+        let mut all = Conformances::default();
+        for (target, assoc) in [
+            (good, vec![Some(Type::I64)]),
+            (loop_a, vec![Some(item(loop_b))]),
+            (loop_b, vec![Some(item(loop_a))]),
+            (bad_wrap, vec![Some(boxed(item(bad)))]),
+        ] {
+            all.add(
+                iface,
+                Conformance {
+                    type_params: 0,
+                    target,
+                    args: TypeArgs::NONE,
+                    methods: Vec::<FuncId>::new(),
+                    assoc,
+                    bounds: Vec::new(),
+                    no_copy: Vec::new(),
+                },
+            );
+        }
+
+        let mut memo = NormalizeMemo::default();
+        let mut none = FxHashSet::default();
+        let mut run = |ty| {
+            let mut stuck = Vec::new();
+            NORMALIZED.set(0);
+            let out = normalize_noting_memo(&all, ty, &mut stuck, &mut memo, &mut none);
+            assert_eq!(stuck, Vec::new());
+            (out, NORMALIZED.get())
+        };
+        assert_eq!(run(Type::I64), (Some((Type::I64, 0)), 0));
+
+        // Shared valid DAG: first call walks all nodes; second root reuses `memo`.
+        let (shared_valid, expected_valid) = (nest(item(good)), nest(Type::I64));
+        let (valid_first, valid_second) = (pair(tag_a, shared_valid), pair(tag_b, shared_valid));
+        assert_eq!(
+            run(valid_first),
+            (Some((pair(tag_a, expected_valid), 0)), 10)
+        );
+        assert_eq!(
+            run(valid_second),
+            (Some((pair(tag_b, expected_valid), 0)), 1)
+        );
+        assert_eq!(
+            run(valid_second),
+            (Some((pair(tag_b, expected_valid), 0)), 0)
+        );
+
+        // Shared failing chain: first call walks all nodes; second root reuses `none`.
+        let shared_bad = nest(item(bad));
+        let (bad_first, bad_second) = (pair(tag_a, shared_bad), pair(tag_b, shared_bad));
+        assert_eq!(run(bad_first), (None, 10));
+        assert_eq!(run(bad_second), (None, 1));
+        assert_eq!(run(bad_second), (None, 0));
+
+        // Failing choice body runs with active non-empty, then caches outer assoc on unwind.
+        assert_eq!(run(item(bad_wrap)).0, None);
+        assert!(none.contains(&item(bad_wrap)));
+
+        // Mutual loop: neither side enters `none`, so both report `Cause::Loops`.
+        for (target, index) in [(loop_a, 1), (loop_b, 2)] {
+            let mut loop_stuck = Vec::new();
+            assert_eq!(
+                normalize_noting_memo(&all, item(target), &mut loop_stuck, &mut memo, &mut none),
+                None,
+            );
+            assert_eq!(
+                loop_stuck,
+                vec![Stuck {
+                    assoc: item(target),
+                    interface: iface,
+                    index,
+                    k: 0,
+                    cause: Cause::Loops,
+                }],
+            );
+            assert!(!none.contains(&item(loop_a)));
+            assert!(!none.contains(&item(loop_b)));
+        }
+    }
+
+    fn choice_chain_fixture(len: usize) -> (Conformances, Vec<Type>) {
+        let iface = InterfaceId(0);
+        let item = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let chain: Vec<Type> = (0..=len).map(|i| class(PILE + 100 + i, &[])).collect();
+        let mut all = Conformances::default();
+        for (i, &target) in chain.iter().enumerate() {
+            let rhs = if i == 0 {
+                Type::I64
+            } else {
+                item(chain[i - 1])
+            };
+            all.add(
+                iface,
+                Conformance {
+                    type_params: 0,
+                    target,
+                    args: TypeArgs::NONE,
+                    methods: Vec::<FuncId>::new(),
+                    assoc: vec![Some(rhs)],
+                    bounds: Vec::new(),
+                    no_copy: Vec::new(),
+                },
+            );
+        }
+        (all, chain)
+    }
+
+    #[test]
+    fn normalize_memo_should_enforce_choice_depth_limit_across_shared_calls() {
+        let iface = InterfaceId(0);
+        let item = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let limit = CHOICE_DEPTH_LIMIT;
+        let limit_u16 = u16::try_from(limit).expect("choice depth limit should fit in u16");
+        let (all, chain) = choice_chain_fixture(limit + 1);
+        let (mut memo, mut none, mut stuck) =
+            (NormalizeMemo::default(), FxHashSet::default(), Vec::new());
+
+        // Fast path: non-assoc choice returns without walking.
+        NORMALIZED.set(0);
+        assert_eq!(
+            normalize_choice_memo(
+                &all,
+                item(chain[0]),
+                (iface, 0, 0),
+                Type::I64,
+                &mut stuck,
+                &mut memo,
+                &mut none,
+            ),
+            Some(Type::I64),
+        );
+        assert_eq!((NORMALIZED.get(), stuck.as_slice()), (0, &[][..]));
+
+        // Bottom-up seeding up to `CHOICE_DEPTH_LIMIT` hits `memo` when `1 + steps <= limit`.
+        for i in 1..=limit {
+            NORMALIZED.set(0);
+            let out = normalize_choice_memo(
+                &all,
+                item(chain[i]),
+                (iface, i, 0),
+                item(chain[i - 1]),
+                &mut stuck,
+                &mut memo,
+                &mut none,
+            );
+            let expected_steps = u16::try_from(i).expect("step count should fit in u16");
+            assert_eq!(
+                (out, stuck.as_slice()),
+                (Some(Type::I64), &[][..]),
+                "step {i}"
+            );
+            assert_eq!(
+                memo.get(&item(chain[i])),
+                Some(&(Type::I64, expected_steps))
+            );
+            if i >= 2 {
+                assert_eq!(NORMALIZED.get(), 0, "step {i} should hit memo");
+            }
+        }
+
+        // At `active.len() == 0`, `CHOICE_DEPTH_LIMIT` hits `memo` cleanly.
+        NORMALIZED.set(0);
+        assert_eq!(
+            normalize_noting_memo(&all, item(chain[limit]), &mut stuck, &mut memo, &mut none),
+            Some((Type::I64, limit_u16)),
+        );
+        assert_eq!((NORMALIZED.get(), stuck.as_slice()), (0, &[][..]));
+
+        // At `CHOICE_DEPTH_LIMIT + 1`, `1 + limit > limit` misses `memo` and reports `TooDeep`.
+        let expected_stuck = [Stuck {
+            assoc: item(chain[limit + 1]),
+            interface: iface,
+            index: 1,
+            k: 0,
+            cause: Cause::TooDeep,
+        }];
+        assert_eq!(
+            normalize_choice_memo(
+                &all,
+                item(chain[limit + 1]),
+                (iface, limit + 1, 0),
+                item(chain[limit]),
+                &mut stuck,
+                &mut memo,
+                &mut none,
+            ),
+            None,
+        );
+        assert_eq!(stuck, expected_stuck);
+        assert_eq!(memo.get(&item(chain[limit])), Some(&(Type::I64, limit_u16)));
+        assert!(!none.contains(&item(chain[limit])));
+
+        stuck.clear();
+        assert_eq!(
+            normalize_noting_memo(
+                &all,
+                item(chain[limit + 1]),
+                &mut stuck,
+                &mut memo,
+                &mut none,
+            ),
+            None,
+        );
+        assert_eq!(stuck, expected_stuck);
+    }
+
+    #[test]
+    fn normalize_memo_should_propagate_max_choice_depth_through_compound_types() {
+        let iface = InterfaceId(0);
+        let item = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let pair = |a, b| class(PAIR, &[a, b]);
+        let limit = CHOICE_DEPTH_LIMIT;
+        let limit_u16 = u16::try_from(limit).expect("choice depth limit should fit in u16");
+        let (mut all, chain) = choice_chain_fixture(limit);
+        all.add(
+            iface,
+            Conformance {
+                type_params: 1,
+                target: boxed(param(0)),
+                args: TypeArgs::NONE,
+                methods: Vec::<FuncId>::new(),
+                assoc: vec![Some(param(0))],
+                bounds: Vec::new(),
+                no_copy: Vec::new(),
+            },
+        );
+        let (mut memo, mut none, mut stuck) =
+            (NormalizeMemo::default(), FxHashSet::default(), Vec::new());
+
+        let plain = [crate::ast::ParamMode::Plain];
+        let fn_i64 = Type::function(&[Type::I64], Type::I64, &plain);
+        for (ty, expected) in [
+            (
+                pair(item(chain[1]), item(chain[limit])),
+                pair(Type::I64, Type::I64),
+            ),
+            (
+                pair(item(chain[limit]), item(chain[1])),
+                pair(Type::I64, Type::I64),
+            ),
+            (
+                Type::function(&[item(chain[limit])], item(chain[1]), &plain),
+                fn_i64,
+            ),
+            (
+                Type::function(&[item(chain[1])], item(chain[limit]), &plain),
+                fn_i64,
+            ),
+            (
+                Type::array(Type::optional(item(chain[limit]))),
+                Type::array(Type::optional(Type::I64)),
+            ),
+            (item(boxed(item(chain[limit]))), Type::I64),
+            (
+                Type::intern(TypeKind::Assoc(
+                    param(0),
+                    InterfaceId(1),
+                    TypeArgs::intern(&[item(chain[limit])]),
+                    0,
+                )),
+                Type::intern(TypeKind::Assoc(
+                    param(0),
+                    InterfaceId(1),
+                    TypeArgs::intern(&[Type::I64]),
+                    0,
+                )),
+            ),
+        ] {
+            assert_eq!(
+                normalize_noting_memo(&all, ty, &mut stuck, &mut memo, &mut none),
+                Some((expected, limit_u16)),
+            );
+        }
+        assert_eq!(stuck, Vec::new());
+    }
+
+    #[test]
+    fn normalize_choice_memo_should_cache_clean_failures_when_seeded() {
+        let iface = InterfaceId(0);
+        let item = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let pair = |a, b| class(PAIR, &[a, b]);
+        let bad = class(PILE + 400, &[]);
+        let bad_wrap = class(PILE + 401, &[]);
+        let tag = class(PILE + 402, &[]);
+
+        let mut all = Conformances::default();
+        all.add(
+            iface,
+            Conformance {
+                type_params: 0,
+                target: bad_wrap,
+                args: TypeArgs::NONE,
+                methods: Vec::<FuncId>::new(),
+                assoc: vec![Some(boxed(item(bad)))],
+                bounds: Vec::new(),
+                no_copy: Vec::new(),
+            },
+        );
+
+        let (mut memo, mut none, mut stuck) =
+            (NormalizeMemo::default(), FxHashSet::default(), Vec::new());
+        let bad_box = boxed(item(bad));
+        assert_eq!(
+            normalize_choice_memo(
+                &all,
+                item(bad_wrap),
+                (iface, 0, 0),
+                bad_box,
+                &mut stuck,
+                &mut memo,
+                &mut none,
+            ),
+            None,
+        );
+        assert_eq!(stuck, Vec::new());
+        assert!(none.contains(&bad_box));
+        assert!(none.contains(&item(bad)));
+
+        NORMALIZED.set(0);
+        assert_eq!(
+            normalize_noting_memo(&all, pair(tag, bad_box), &mut stuck, &mut memo, &mut none),
+            None,
+        );
+        assert_eq!((NORMALIZED.get(), stuck.as_slice()), (1, &[][..]));
     }
 }

@@ -1,0 +1,22 @@
+// GIVEN a conditional conformance whose bound uses an associated-type alias
+// WHEN `sisu check` runs on a call with a non-conforming type argument
+// THEN it reports E0154 at 21:17 with the normalized bound label
+
+interface Source {
+    type Item
+}
+interface Has<X> {}
+interface Marker {}
+type It<T> = T.Item
+struct Good: Source {
+    type Item = i64
+}
+struct Box<T> {
+    v: T
+}
+extend<T: Has<It<Good>>> Box<T>: Marker {}
+struct BadVal {}
+fn need_marker<T: Marker>(_x: T) {}
+fn main() {
+    need_marker(Box(v: BadVal()))
+}
