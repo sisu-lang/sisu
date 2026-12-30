@@ -1413,6 +1413,17 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         self.builder.build_return(None).expect(POSITIONED);
     }
 
+    /// Loads `boxed`'s count, checks it under `--rc-checks`, and returns `count == 1`.
+    fn box_is_unique(&self, boxed: PointerValue<'ctx>) -> IntValue<'ctx> {
+        let count = self.load_count(boxed, "count");
+        self.check_loaded_count(count, RC_FAULT_RELEASE);
+        self.int_compare(
+            IntPredicate::EQ,
+            count,
+            self.context.i64_type().const_int(1, false),
+        )
+    }
+
     /// `@sisu_rc.unbox.<F>(slot, out) -> ptr`: `slot` holds a box of `F`, never `null`. Copies
     /// the box's value to `out` and stores `null` into `slot`. A box with count 1 is returned,
     /// its value moved out. A shared box keeps its value: `out` is retained, the box loses the
@@ -1434,18 +1445,13 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .build_load(ptr_type, slot, "box")
             .expect(POSITIONED)
             .into_pointer_value();
+        let one = self.box_is_unique(boxed);
         let value_ty = self
             .llvm_type(type_of(id))
             .expect("an enum or a struct should have a value type");
         let value = self.value_at(value_ty, self.box_value(id, boxed), "value");
         self.store(out, value);
         self.store(slot, ptr_type.const_null().into());
-        let count = self.load_count(boxed, "count");
-        let one = self.int_compare(
-            IntPredicate::EQ,
-            count,
-            self.context.i64_type().const_int(1, false),
-        );
         self.branch_on(one, unique, shared);
         self.builder.position_at_end(unique);
         self.builder.build_return(Some(&boxed)).expect(POSITIONED);
@@ -1521,13 +1527,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .build_return(Some(&null_ptr))
             .expect(POSITIONED);
         self.builder.position_at_end(live);
-        let count = self.load_count(boxed, "count");
-        self.check_loaded_count(count, RC_FAULT_RELEASE);
-        let one = self.int_compare(
-            IntPredicate::EQ,
-            count,
-            self.context.i64_type().const_int(1, false),
-        );
+        let one = self.box_is_unique(boxed);
         self.branch_on(one, unique, shared);
         self.builder.position_at_end(unique);
         self.call(
@@ -1562,13 +1562,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .build_load(ptr_type, slot, "box")
             .expect(POSITIONED)
             .into_pointer_value();
-        let count = self.load_count(boxed, "count");
-        self.check_loaded_count(count, RC_FAULT_RELEASE);
-        let one = self.int_compare(
-            IntPredicate::EQ,
-            count,
-            self.context.i64_type().const_int(1, false),
-        );
+        let one = self.box_is_unique(boxed);
         self.branch_on(one, done, shared);
         self.builder.position_at_end(shared);
         let copy = self.alloc_box(id).into_pointer_value();
