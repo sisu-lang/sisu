@@ -8992,3 +8992,75 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
         conformance::NORMALIZED.get()
     });
 }
+
+fn choice_chain_src(len: usize, descending: bool, generic: bool) -> String {
+    let mut src = String::from("interface Source {\n    type Item\n}\ntype It<T> = T.Item\n");
+    let order: Box<dyn Iterator<Item = usize>> = if descending {
+        Box::new((0..=len).rev())
+    } else {
+        Box::new(0..=len)
+    };
+    for i in order {
+        if generic {
+            if i == 0 {
+                src.push_str("struct C0<T>: Source {\n    type Item = T\n    v: T\n}\n");
+            } else {
+                let _ = writeln!(
+                    src,
+                    "struct C{i}<T>: Source {{\n    type Item = It<C{}<T>>\n    v: T\n}}",
+                    i - 1,
+                );
+            }
+        } else if i == 0 {
+            src.push_str("struct C0: Source {\n    type Item = i64\n}\n");
+        } else {
+            let _ = writeln!(
+                src,
+                "struct C{i}: Source {{\n    type Item = It<C{}>\n}}",
+                i - 1,
+            );
+        }
+    }
+    if generic {
+        let _ = writeln!(
+            src,
+            "fn main() {{\n    let x: It<C{len}<i64>> = 42\n    print(x)\n}}"
+        );
+    } else {
+        let _ = writeln!(
+            src,
+            "fn f(x: It<C{len}>) {{\n    print(x)\n}}\nfn main() {{\n    f(1)\n}}"
+        );
+    }
+    src
+}
+
+#[test]
+fn an_associated_type_alias_choice_chain_at_the_limit_should_stay_unchanged() {
+    let limit = conformance::CHOICE_DEPTH_LIMIT;
+    for (row, descending, generic) in [
+        ("concrete ascending at limit, unchanged", false, false),
+        ("concrete descending at limit, unchanged", true, false),
+        ("generic ascending at limit, unchanged", false, true),
+        ("generic descending at limit, unchanged", true, true),
+    ] {
+        codes_row(row, &choice_chain_src(limit, descending, generic), &[]);
+    }
+}
+
+#[test]
+fn an_associated_type_alias_choice_chain_should_obey_choice_depth_limit_in_either_order() {
+    let limit = conformance::CHOICE_DEPTH_LIMIT;
+    for (kind, generic) in [("concrete", false), ("generic", true)] {
+        for len in [limit + 1, 150] {
+            let expected = vec![Code::UnknownType; len - limit];
+            for (order, descending) in [("ascending", false), ("descending", true)] {
+                let row = format!("{kind} {order} len={len}");
+                let src = choice_chain_src(len, descending, generic);
+                let (_, ds) = checked(&src);
+                let got: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+                assert_eq!(got, expected, "{row}");
+            }
+        }
+    }
+}
