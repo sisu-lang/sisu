@@ -369,7 +369,7 @@ pub(crate) fn lex_clean(source: &str) -> Result<Vec<Token>, Diagnostic> {
 /// `base`, so that the spans of two texts never meet. A text with a base is the prelude, which
 /// must lex without a diagnostic or a warning: the first of them is the error.
 pub(crate) fn lex_at(text: &str, base: usize) -> Result<Lexed<'_>, Diagnostic> {
-    let mut lexed = lex(text)?;
+    let mut lexed = lex_inner(text, base != 0)?;
     if base == 0 {
         return Ok(lexed);
     }
@@ -398,6 +398,11 @@ pub(crate) fn lex_at(text: &str, base: usize) -> Result<Lexed<'_>, Diagnostic> {
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
 pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
+    lex_inner(source, false)
+}
+
+#[inline(never)]
+fn lex_inner(source: &str, allow_hidden: bool) -> Result<Lexed<'_>, Diagnostic> {
     let (mut tokens, mut diagnostics) = (Vec::new(), Vec::new());
     let (mut comments, mut breaks) = (Vec::new(), Vec::new());
     let mut brackets = Brackets::default();
@@ -437,7 +442,7 @@ pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
                 while chars.next_if(|&(_, n)| n != '\n').is_some() {}
                 continue;
             }
-            c if c.is_ascii_alphabetic() || c == '_' => {
+            c if c.is_ascii_alphabetic() || c == '_' || (allow_hidden && c == '$') => {
                 let end = take_while(&mut chars, source, |c| {
                     c.is_ascii_alphanumeric() || c == '_'
                 });
@@ -5419,7 +5424,10 @@ mod tests {
     /// is the error. At base 0 it is a user's text, whose diagnostics stay.
     #[test]
     fn lex_at_should_refuse_a_diagnostic_or_a_warning_when_the_base_is_not_zero() {
-        for (text, kind) in [("enum P { A } $", "error"), ("x\n    y;\n", "warning")] {
+        for (text, kind) in [
+            ("enum P { A } \u{00a0}", "error"),
+            ("x\n    y;\n", "warning"),
+        ] {
             assert!(lex_at(text, 10).is_err(), "{kind}");
             let lexed = lex_at(text, 0).expect("a user's text lexes");
             assert_eq!(lexed.diagnostics.len() + lexed.warnings.len(), 1, "{kind}");

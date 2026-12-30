@@ -59,10 +59,17 @@ enum Idiom {
 
 impl Checker<'_> {
     /// `callee(args)`, which `site` writes with its type arguments.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches every resolved callee kind including prelude-only `$type_name` in one place"
+    )]
     pub(super) fn call(&mut self, span: Span, site: Site<'_>, args: &[ast::Arg]) -> Checked {
         let callee = site.name;
         let at = names::Site::new(Position::Callee, false);
         let answer = self.meaning(callee.name, at);
+        if callee.span.in_prelude() && callee.name.as_str() == "$type_name" {
+            return self.prelude_type_name(span, site.written, args);
+        }
         match answer {
             // A broken or rejected name, a constant's included, poisons every use, a built-in's
             // too. The item's own error is reported; its arguments may hold more.
@@ -1077,6 +1084,60 @@ impl Checker<'_> {
                 }
                 // A method of the prelude's `extend` of an array type or `i64` answers before the
                 // methods the compiler writes.
+                Some(ty) if matches!(ty.kind(), TypeKind::Array(_)) => {
+                    if let Some(func) = self.prelude_method(ty, method.name) {
+                        self.finish_defaulted(defaulted, true, span);
+                        self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
+                        return self.invoke(
+                            span,
+                            func,
+                            Some(receiver),
+                            site,
+                            args,
+                            MutParts::default(),
+                        );
+                    }
+                    self.conforming_methods(ty, method.name);
+                    match self.candidates[..] {
+                        [(func, ..)] => {
+                            self.finish_defaulted(defaulted, true, span);
+                            self.read_parked_for(
+                                parked.take(),
+                                &receiver,
+                                receiver_expr,
+                                safe_method,
+                            );
+                            return self.invoke(
+                                span,
+                                func,
+                                Some(receiver),
+                                site,
+                                args,
+                                MutParts::default(),
+                            );
+                        }
+                        [] => {
+                            if let Some((at, _)) = self.failed_block {
+                                self.finish_defaulted(defaulted, false, span);
+                                self.read_parked(parked.take(), &receiver, receiver_expr);
+                                self.labels(args);
+                                self.stray(args);
+                                let reported =
+                                    self.report_block_bound(at, ty, span, method.name.as_str());
+                                return Err(Poisoned::untyped(reported));
+                            }
+                        }
+                        _ => {}
+                    }
+                    if !open || matches!(method.name.as_str(), "len" | "is_empty") {
+                        self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
+                        self.refuse_builtin(receiver_expr, ty, method, args);
+                        let result =
+                            self.array_method(span, (receiver, receiver_expr), ty, method, args);
+                        self.finish_defaulted(defaulted, result.is_ok(), span);
+                        return result;
+                    }
+                }
                 Some(ty) if let Some(func) = self.prelude_method(ty, method.name) => {
                     self.finish_defaulted(defaulted, true, span);
                     self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
@@ -1088,17 +1149,6 @@ impl Checker<'_> {
                         args,
                         MutParts::default(),
                     );
-                }
-                Some(ty)
-                    if matches!(ty.kind(), TypeKind::Array(_))
-                        && (!open || matches!(method.name.as_str(), "len" | "is_empty")) =>
-                {
-                    self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
-                    self.refuse_builtin(receiver_expr, ty, method, args);
-                    let result =
-                        self.array_method(span, (receiver, receiver_expr), ty, method, args);
-                    self.finish_defaulted(defaulted, result.is_ok(), span);
-                    return result;
                 }
                 Some(Type::STRING) => {
                     self.refuse_builtin(receiver_expr, Type::STRING, method, args);
@@ -1262,6 +1312,21 @@ impl Checker<'_> {
                 }
                 Ok(Found::GeneratedDisplay { listed }) => {
                     self.generated_display(span, receiver, site, args, listed)
+                }
+                Ok(Found::GeneratedIter) => {
+                    if !args.is_empty() {
+                        let reported = self.error(DiagnosticKind::ArgumentCount {
+                            name: "iter".to_string(),
+                            want: 0,
+                            want_max: None,
+                            found: args.len(),
+                            at: span,
+                        });
+                        self.stray(args);
+                        return Err(Poisoned::untyped(reported));
+                    }
+                    self.labels(args);
+                    receiver
                 }
                 Err((reported, suggested)) => {
                     self.stamp_failed_call(ty, receiver_expr, method.name, suggested, args);

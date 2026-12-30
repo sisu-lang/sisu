@@ -32,3 +32,11 @@ interface Iterable {
     type Iter: Iterator<Item = Item>
     fn iter(self) -> Iter
 }
+
+// A range value built by `..` and `..=`.
+struct Range<T> {
+    start: T
+    end: T
+    inclusive: bool
+    done: bool
+}

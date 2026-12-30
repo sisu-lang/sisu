@@ -99,6 +99,34 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("ast::AttrValue::Word", "only a mistake has one"),
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
     (
+        "tir::ExprKind::TypeName",
+        "prelude-only `$type_name<T>()` folded in mono; removed from EXCLUDED in Task 5",
+    ),
+    (
+        "types::Head::Array",
+        "prelude-only array conformance head; removed from EXCLUDED in Task 5",
+    ),
+    (
+        "prelude method $ArrayIter<T>.next",
+        "hidden array iterator method; removed from EXCLUDED in Task 5",
+    ),
+    (
+        "prelude method $ArrayIter<T>.to_string",
+        "hidden array iterator method; removed from EXCLUDED in Task 5",
+    ),
+    (
+        "prelude method Range<T>.to_string",
+        "hidden range Display method; removed from EXCLUDED in Task 5",
+    ),
+    (
+        "prelude method Range<i64>.next",
+        "hidden range Iterator method; removed from EXCLUDED in Task 5",
+    ),
+    (
+        "prelude method [T].iter",
+        "hidden array Iterable method; removed from EXCLUDED in Task 5",
+    ),
+    (
         "types::Step::FnRest",
         "a private worklist item of `types::write_steps`, which is no type",
     ),
@@ -4314,6 +4342,7 @@ impl Walk {
                 self.tir_expr(message, Parent::Other);
             }
             tir::ExprKind::ReadLine => self.mark("tir::ExprKind::ReadLine"),
+            tir::ExprKind::TypeName(_) => self.mark("tir::ExprKind::TypeName"),
             tir::ExprKind::ArrayLit(elements) => {
                 self.mark("tir::ExprKind::ArrayLit");
                 self.tir_exprs(elements);
@@ -10866,6 +10895,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Break { value: None, .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::FuncRef { .. } => {}
@@ -11056,6 +11086,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
             | tir::ExprKind::Loop { .. }

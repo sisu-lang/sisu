@@ -2810,6 +2810,19 @@ impl Checker<'_> {
             if let Err(k) = wide {
                 self.too_wide(place, k);
             }
+            let copyable = self
+                .body
+                .types
+                .bounds
+                .get(place)
+                .is_none_or(|b| !b.no_copy && !b.poisoned_no_copy);
+            if copyable
+                && self.is_iterator(self.lang.iterator)
+                && out.contains(&(self.lang.iterator, TypeArgs::NONE))
+                && !out.contains(&(self.lang.iterable, TypeArgs::NONE))
+            {
+                out.push((self.lang.iterable, TypeArgs::NONE));
+            }
             // The flag is final once its interface signature is done.
             if self.closure_inherits_failed(&out) && !self.body.types.unknown.contains(&place) {
                 self.body.types.unknown.push(place);
@@ -2980,6 +2993,9 @@ impl Checker<'_> {
             TypeKind::Assoc(..) => self.assoc_conforms(ty, interface, args),
             TypeKind::Any(..) => self.any_conforms(ty, interface, args),
             TypeKind::Enum(..) | TypeKind::Struct(..) => self.conforms_holder(ty, interface, args),
+            TypeKind::Array(_) if self.is_iterable(interface) => {
+                self.conforms_holder(ty, interface, args)
+            }
             _ => match generated(self.lang, ty, interface) {
                 Generated::Holds => true,
                 Generated::Element(part) => {
@@ -3089,12 +3105,14 @@ impl Checker<'_> {
         // conformance checks the types of its parameters, and with none it holds with no part
         // query. A class has no generated rule: only a written conformance reads its parts. A
         // marked struct is as a marked enum.
-        let holder = holder_of(ty).expect("a key of this walk should be a class, enum or struct");
+        let holder = super::extend::method_holder(ty)
+            .expect("a key of this walk should be a class, enum, struct, or array");
         let own = match holder {
             Holder::Enum(id) => self.marked[id.0],
             Holder::Struct(id) => self.marked[self.enums.len() + id.0],
-            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
-                unreachable!("a conforms query keys a struct or an enum")
+            Holder::Array => false,
+            Holder::Number(_) | Holder::Interface(_) => {
+                unreachable!("a conforms query keys a struct, enum, or array")
             }
         };
         let answer = if self.open.depth() > depth_limit() && !own {
@@ -3129,6 +3147,12 @@ impl Checker<'_> {
     fn conforms_expanded(&mut self, ty: Type, interface: InterfaceId, args: TypeArgs) -> bool {
         if let Some((k, stands)) = find(&self.conformances, interface, ty, args) {
             return self.record_holds(interface, k, stands);
+        }
+        if self.is_iterable(interface)
+            && !self.is_move_only(ty)
+            && self.conforms_holder(ty, self.lang.iterator, TypeArgs::NONE)
+        {
+            return true;
         }
         if interface == self.lang.eq && self.is_move_only(ty) {
             return false;
@@ -4279,6 +4303,8 @@ impl Checker<'_> {
         let owner = if prelude { leaf } else { ty };
         let needs = find(&self.conformances, bound.interface, owner, args)
             .and_then(|(k, stands)| self.failed_bound(bound.interface, k, stands));
+        let array_iterator_help =
+            matches!(ty.kind(), TypeKind::Array(_)) && self.is_iterator(bound.interface);
         Err(self.error(DiagnosticKind::NotConform {
             ty: self.type_name(ty),
             interface: self.bound_text(bound.interface, args),
@@ -4293,6 +4319,7 @@ impl Checker<'_> {
                 make: advice.make,
                 add: advice.add,
                 needs,
+                array_iterator_help,
             },
         }))
     }

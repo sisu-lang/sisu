@@ -30,9 +30,13 @@ pub(crate) fn decode(bytes: Vec<u8>) -> Result<String, Box<(String, Diagnostic)>
 /// items come after the user's in every list.
 pub(crate) const PRELUDE_SOURCE: &str = include_str!("prelude.sisu");
 
-/// The language interfaces (`Display`, `Eq`, `Ord` and `AnyObject`): Sisu source that
-/// `prelude_program` puts ahead of every prelude.
+/// The language interfaces (`Display`, `Eq`, `Ord`, `NoCopy`, `Iterator`, `Iterable`) and
+/// `Range<T>`: Sisu source that `prelude_program` puts ahead of every prelude.
 pub(crate) const LANG_SOURCE: &str = include_str!("lang.sisu");
+
+/// The hidden prelude declarations (`$ArrayIter<T>`, `extend<T> [T]: Iterable`, and `Range`
+/// conformances): loaded at `PRELUDE_BASE` right after `LANG_SOURCE`.
+pub(crate) const HIDDEN_SOURCE: &str = include_str!("hidden.sisu");
 
 /// `checked_timed`, with its program instantiated by `mono`. `mono` reports a choice of an
 /// associated type that the checker did not follow. It also reports a choice that an instance
@@ -184,10 +188,11 @@ fn default_prelude() -> &'static PreludeProgram {
     CACHED.get_or_init(|| prelude_program(PRELUDE_SOURCE))
 }
 
-/// The syntax tree of `LANG_SOURCE` followed by `prelude`, whose spans start at `PRELUDE_BASE`,
-/// with their text. Every prelude, an empty one included, declares the language interfaces.
+/// The syntax tree of `LANG_SOURCE`, `HIDDEN_SOURCE` and `prelude`, whose spans start at
+/// `PRELUDE_BASE`, with their text. Every prelude, an empty one included, declares the language
+/// interfaces and hidden helpers.
 pub(crate) fn prelude_program(prelude: &str) -> PreludeProgram {
-    let text = format!("{LANG_SOURCE}\n{prelude}");
+    let text = format!("{LANG_SOURCE}\n{HIDDEN_SOURCE}\n{prelude}");
     let lexed = lexer::lex_at(&text, PRELUDE_BASE as usize).unwrap_or_else(|d| internal_error(&d));
     let parsed = parser::parse(lexed, true);
     if let Some(d) = parsed.diagnostics.first() {
@@ -929,6 +934,11 @@ mod tests {
             [
                 "id",
                 "main",
+                "<iterator of T>.next",
+                "<iterator of T>.to_string",
+                "[T].iter",
+                "Range<i64>.next",
+                "Range<T>.to_string",
                 "i8.min",
                 "i8.max",
                 "i8.clamp",
@@ -4582,7 +4592,19 @@ fn main() {
         let program = program.expect("the program should check");
         assert_eq!(
             names(&program),
-            [vec!["C", "Q"], vec!["E", "P"], vec!["main", "helper"]]
+            [
+                vec!["C", "Range", "$ArrayIter", "Q"],
+                vec!["E", "P"],
+                vec![
+                    "main",
+                    "<iterator of T>.next",
+                    "<iterator of T>.to_string",
+                    "[T].iter",
+                    "Range<i64>.next",
+                    "Range<T>.to_string",
+                    "helper"
+                ]
+            ]
         );
         let prelude = tir::ItemCounts {
             structs: 1,
@@ -4601,7 +4623,10 @@ fn main() {
         let (program, _) = checked_with("fn helper() {}", src);
         let program = program.expect("the program should check");
         assert_eq!(program.prelude.funcs, 3);
-        assert_eq!(program.functions[3].name, "helper");
+        assert_eq!(
+            program.functions.last().map(|f| f.name.as_str()),
+            Some("helper")
+        );
     }
 
     /// `mono` drops what a program does not reach: with no type argument and no generic item of

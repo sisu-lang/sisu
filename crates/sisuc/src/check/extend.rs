@@ -848,6 +848,19 @@ impl<'a> Checker<'_> {
             {
                 return Some(resolved);
             }
+            TypeKind::Array(_)
+                if extend.interface.is_some()
+                    && ty.bare.start()
+                        > crate::source::PRELUDE_BASE as usize
+                            + crate::front_end::LANG_SOURCE.len()
+                    && ty.bare.start()
+                        < crate::source::PRELUDE_BASE as usize
+                            + crate::front_end::LANG_SOURCE.len()
+                            + 1
+                            + crate::front_end::HIDDEN_SOURCE.len() =>
+            {
+                return Some(resolved);
+            }
             TypeKind::Param(..) => CannotExtendForm::TypeParam,
             TypeKind::Any(..) => CannotExtendForm::Any,
             _ => CannotExtendForm::BuiltIn,
@@ -1153,7 +1166,12 @@ impl<'a> Checker<'_> {
                 }
             }
         }
-        for lang_id in [self.lang.display, self.lang.eq, self.lang.ord] {
+        for lang_id in [
+            self.lang.display,
+            self.lang.eq,
+            self.lang.ord,
+            self.lang.iterable,
+        ] {
             if ext_entry.set.contains(&lang_id)
                 && !seen_matched.contains(&(lang_id, TypeArgs::NONE))
             {

@@ -165,6 +165,7 @@ impl Checker<'_> {
         for p in &pending {
             self.check_choices(p);
         }
+        self.check_iterator_iterable_conflicts(&pending, &added);
         self.stray_choices(&lists, &pending);
         for p in pending
             .iter()
@@ -941,6 +942,74 @@ impl Checker<'_> {
         });
     }
 
+    /// Rejects conforming to both `Iterator` and `Iterable` (copyable or move-only) and rejects
+    /// a copyable `Iterator` that defines its own `iter` method.
+    fn check_iterator_iterable_conflicts(&mut self, pending: &[Pending], added: &Added) {
+        if !self.is_iterator(self.lang.iterator) || !self.is_iterable(self.lang.iterable) {
+            return;
+        }
+        let iter_sym = Symbol::intern("iter");
+        for p in pending {
+            if p.at.in_prelude() {
+                continue;
+            }
+            let interface = p.interface.interface;
+            if interface != self.lang.iterator && interface != self.lang.iterable {
+                continue;
+            }
+            let other = if interface == self.lang.iterator {
+                self.lang.iterable
+            } else {
+                self.lang.iterator
+            };
+            let params = self.source_params(p.source).0.len();
+            if let Some((k, _)) = conformance::clash(
+                &self.conformances,
+                other,
+                p.target,
+                params,
+                tir::TypeArgs::NONE,
+            ) {
+                let earlier = added.ats.get(&(other, k)).copied().unwrap_or(p.at);
+                if interface == self.lang.iterable || p.at.start() > earlier.start() {
+                    let name = self.interfaces[interface.0].name.name.to_string();
+                    let owner = Some(self.type_name(p.target));
+                    self.error(DiagnosticKind::DefinedTwice {
+                        name,
+                        kind: crate::diagnostic::Definition::Method,
+                        at: p.at,
+                        first: crate::diagnostic::Earlier::At {
+                            span: earlier,
+                            kind: crate::diagnostic::Definition::Method,
+                            owner,
+                        },
+                        help: None,
+                    });
+                }
+            }
+            if interface == self.lang.iterator
+                && !self.is_move_only(p.target)
+                && let Some(Declared::Known(func)) = self.own_method(p.target, iter_sym)
+            {
+                let at = self.signatures[func.0].span;
+                if !at.in_prelude() {
+                    let owner = Some(self.type_name(p.target));
+                    self.error(DiagnosticKind::DefinedTwice {
+                        name: "iter".to_string(),
+                        kind: crate::diagnostic::Definition::Method,
+                        at,
+                        first: crate::diagnostic::Earlier::At {
+                            span: p.at,
+                            kind: crate::diagnostic::Definition::Method,
+                            owner,
+                        },
+                        help: None,
+                    });
+                }
+            }
+        }
+    }
+
     /// Reports each choice of a class, an enum or an `extend` block that no interface it
     /// conforms to declares: the third form of E0152. `lists` are the declarations that list
     /// interfaces, and `pending` the conformances, which hold the interfaces that a list gets
@@ -1023,6 +1092,9 @@ impl Checker<'_> {
     /// the type may need, and each missing one is its own report. The closure records which entry
     /// inherits each other, so a report reads that and does not search.
     fn inherited_conformances(&mut self, p: &Pending) {
+        if matches!(p.target.kind(), TypeKind::Array(_)) {
+            return;
+        }
         let holder =
             holder_of(p.target).expect("a conformance's target should be a class or an enum");
         // A broken block may have written the conformance.

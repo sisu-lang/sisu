@@ -109,6 +109,7 @@ pub(crate) fn instantiate_with_mode(
         program.functions.truncate(prelude.funcs);
         program.structs.truncate(prelude.structs);
         program.enums.truncate(prelude.enums);
+        program.conformances.prune_above(prelude.funcs);
         // A method of a conformance block has its interface in its symbol.
         for i in 0..program.functions.len() {
             if let Some((mut name, cut)) = program.method_name(&program.functions[i]) {
@@ -142,6 +143,7 @@ fn prelude_method_of_outside_type(program: &Program) -> bool {
         let in_prelude = match head_of(conformance.target) {
             Some(Head::Struct(id)) => id.0 >= prelude.structs,
             Some(Head::Enum(id)) => id.0 >= prelude.enums,
+            Some(Head::Array) => true,
             Some(Head::Interface(_) | Head::Assoc(..)) | None => false,
         };
         !in_prelude && conformance.methods.iter().any(|f| f.0 >= prelude.funcs)
@@ -487,7 +489,7 @@ impl Mono {
                 out_arg.for_each_value_holder(&mut seen, &mut stack, |head| match head {
                     Head::Enum(e) => extra.push((holder, e.0)),
                     Head::Struct(s) => extra.push((holder, count + s.0)),
-                    Head::Interface(_) | Head::Assoc(..) => {}
+                    Head::Interface(_) | Head::Assoc(..) | Head::Array => {}
                 });
             }
         };
@@ -1461,6 +1463,7 @@ impl Mono {
     fn head(&self, head: Head) -> &str {
         match head {
             Head::Assoc(..) => unreachable!("mono should replace every associated type"),
+            Head::Array => "[]",
             Head::Interface(id) => &self.out.interfaces[id.0].name,
             Head::Struct(id) => match &self.struct_decls[id.0] {
                 Some(decl) => &decl.name,
@@ -2004,6 +2007,11 @@ impl Mono {
         }
         let ty = e.ty;
         match &mut e.kind {
+            K::TypeName(ty) => {
+                let concrete = self.ty(*ty, args);
+                let shown = self.out.shown_type_name(concrete);
+                e.kind = K::Str(std::sync::Arc::from(shown));
+            }
             K::Int(_)
             | K::Float(_)
             | K::Bool(_)
@@ -2110,6 +2118,15 @@ impl Mono {
                 }
                 let Some((index, bindings)) = find(&self.conformances, *interface, receiver, rest)
                 else {
+                    // Copyable `Iterator` implies `Iterable` with `iter(self) -> Self`.
+                    if *interface == self.out.lang.iterable && *method == 0 {
+                        let [mut operand]: [Expr; 1] = mem::take(operands)
+                            .try_into()
+                            .expect("a call of `iter` should have one operand");
+                        self.expr(&mut operand, args);
+                        *e = operand;
+                        return;
+                    }
                     // No written conformance covers the receiver: the checker proved that the
                     // compiler writes it, and the operator itself is the call.
                     let lang = self.out.lang;
@@ -3387,7 +3404,11 @@ mod tests {
     fn a_type_parameter_left_behind_should_be_caught() {
         let src = "fn id<T>(x: T) -> T { x }\nfn main() {\n    print(id(1))\n}";
         let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
-        assert_concrete(&program.unwrap_or_else(|| panic!("{diagnostics:?}")));
+        let mut program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        program.structs.truncate(program.prelude.structs);
+        program.enums.truncate(program.prelude.enums);
+        program.functions.truncate(program.prelude.funcs);
+        assert_concrete(&program);
     }
 
     /// A type parameter left only in a nested block's type is caught: in either branch of an
@@ -3489,7 +3510,12 @@ mod tests {
                    fn main() {\n    print(f(E.A(P(x: 1))))\n}";
         let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
         let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
-        let (text, count) = (program.to_string(), program.functions.len());
+        let (mut user_only, _) = check_alone(&parse_ok(src), src, &[]);
+        let user_only = user_only.as_mut().expect("user_only should check");
+        user_only.structs.truncate(user_only.prelude.structs);
+        user_only.enums.truncate(user_only.prelude.enums);
+        user_only.functions.truncate(user_only.prelude.funcs);
+        let (text, count) = (user_only.to_string(), user_only.functions.len());
         let program = instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
         assert_eq!(program.to_string(), text);
         assert_eq!(program.functions.len(), count);

@@ -7,20 +7,20 @@ fn main_with(body: &str) -> String {
     format!("fn main() {{\n    {body}\n}}")
 }
 
-/// GIVEN a range with both bounds in a place that takes no range
+/// GIVEN a range with both bounds in a value position
 /// WHEN the program is checked
-/// THEN it reports E0023 at the whole range
+/// THEN it checks clean as a `Range<i64>` value
 #[test]
-fn range_outside_a_place_should_be_e0023_at_the_whole_range() {
+fn range_with_both_bounds_should_check_clean_as_a_value() {
     let rows = [
-        ("let value", "let r = 0..3", (2, 13)),
-        ("inclusive value", "let r = 0..=3", (2, 13)),
-        ("argument", "print(0..3)", (2, 11)),
+        ("let value", "let r = 0..3\n    print(r)"),
+        ("inclusive value", "let r = 0..=3\n    print(r)"),
+        ("argument", "print(0..3)"),
         // The range binds looser than `+`.
-        ("operand", "print(1 + 0..3)", (2, 11)),
+        ("operand", "print(1 + 0..3)"),
     ];
-    for (row, body, at) in rows {
-        codes_row(row, &main_with(body), &[(Code::RangeOutsideFor, at)]);
+    for (row, body) in rows {
+        clean_row(row, &main_with(body));
     }
 }
 
@@ -58,15 +58,21 @@ fn for_range_with_a_missing_bound_should_check_the_bound_that_is_there() {
     );
 }
 
-/// GIVEN `const r = 1..5`
+/// GIVEN `const r = 1..5` or `const r = 1..`
 /// WHEN the program is checked
-/// THEN it reports E0023, not that the constant is not known
+/// THEN both bounds report `ConstantNotKnown` and missing end reports E0023
 #[test]
-fn range_as_a_constant_value_should_be_e0023() {
-    for (row, value) in [("both bounds", "1..5"), ("missing end", "1..")] {
-        let src = format!("const r = {value}\nfn main() {{}}");
-        codes_row(row, &src, &[(Code::RangeOutsideFor, (1, 11))]);
-    }
+fn range_as_a_constant_value_should_report_constant_or_missing_bound() {
+    codes_row(
+        "both bounds",
+        "const r = 1..5\nfn main() {}",
+        &[(Code::ConstantNotKnown, (1, 11))],
+    );
+    codes_row(
+        "missing end",
+        "const r = 1..\nfn main() {}",
+        &[(Code::RangeOutsideFor, (1, 11))],
+    );
 }
 
 /// GIVEN a range index with no bounds
@@ -496,7 +502,7 @@ fn optional_array_get_with_a_range_should_be_e0062_then_e0032() {
         (
             "other method",
             "fn main() {\n    let o: [i64]? = Some([1, 2])\n    print(o.contains(0..1) ?? 0)\n}",
-            &[(Code::MayBeNone, (3, 11)), (Code::RangeOutsideFor, (3, 22))],
+            &[(Code::MayBeNone, (3, 11)), (Code::Mismatch, (3, 22))],
         ),
         // The inner type is no array, so the range keeps E0023, and `T` has no method `get`.
         (
@@ -540,12 +546,12 @@ fn method_range_argument_should_be_e0023() {
 
 /// GIVEN a range given to the `push` of an array
 /// WHEN the program is checked
-/// THEN it reports E0023 at the range, once
+/// THEN it reports E0032 at the range argument
 #[test]
-fn push_range_argument_should_be_e0023() {
+fn push_range_argument_should_be_e0032() {
     codes(
         &main_with("let mut xs = [1, 2]\n    xs.push(0..1)\n    print(xs)"),
-        &[(Code::RangeOutsideFor, (3, 13))],
+        &[(Code::Mismatch, (3, 13))],
     );
 }
 
@@ -559,27 +565,24 @@ fn method_range_argument_should_not_hide_the_error_of_the_call() {
         (
             "unknown method",
             "xs.nope(0..1)",
-            [(Code::NoMember, (4, 14)), (Code::RangeOutsideFor, (4, 19))],
+            vec![(Code::NoMember, (4, 14))],
         ),
         (
             "too many arguments",
             "xs.contains(1, 0..1)",
-            [
-                (Code::ArgumentCount, (4, 11)),
-                (Code::RangeOutsideFor, (4, 26)),
-            ],
+            vec![(Code::ArgumentCount, (4, 11))],
         ),
         (
             "unknown string method",
             "s.contains(1..)",
-            [(Code::NoMember, (4, 13)), (Code::RangeOutsideFor, (4, 22))],
+            vec![(Code::NoMember, (4, 13)), (Code::RangeOutsideFor, (4, 22))],
         ),
         (
             "safe access on a non-optional",
             "xs?.contains(0..1)",
-            [
+            vec![
                 (Code::SafeAccessNotOptional, (4, 11)),
-                (Code::RangeOutsideFor, (4, 24)),
+                (Code::Mismatch, (4, 24)),
             ],
         ),
     ];
@@ -1165,12 +1168,12 @@ fn a_label_used_in_a_misplaced_range_should_count_as_used() {
         (
             "both bounds",
             main_with("a: loop { let _r = loop { break a }..loop { break a } }"),
-            vec![(Code::RangeOutsideFor, (2, 24))],
+            vec![(Code::NoValue, (2, 24)), (Code::NoValue, (2, 42))],
         ),
         (
             "inclusive",
             main_with("a: loop { let _r = 0..=loop { break a } }"),
-            vec![(Code::RangeOutsideFor, (2, 24))],
+            vec![(Code::NoValue, (2, 28))],
         ),
         (
             "argument",
@@ -1226,19 +1229,23 @@ fn an_error_in_a_misplaced_range_should_be_reported() {
     }
 }
 
-/// GIVEN a range in a place that takes no range, whose bounds are not `i64`, or have no type
+/// GIVEN a range with a missing bound in a value position
 /// WHEN the program is checked
-/// THEN it reports E0023 only: the bounds are no sure `i64`, as a `char` range is a valid pattern
+/// THEN it reports E0023 only, while a range with both `char` bounds reports mismatches
 #[test]
 fn a_misplaced_range_of_another_type_should_report_only_e0023() {
     for (row, body) in [
-        ("char bounds", "let _r = 'a'..'z'"),
         ("char start", "let _r = 'a'.."),
         ("none", "let _r = ..None"),
         ("empty array", "let _r = ..[]"),
     ] {
         codes_row(row, &main_with(body), &[(Code::RangeOutsideFor, (2, 14))]);
     }
+    codes_row(
+        "char bounds",
+        &main_with("let _r = 'a'..'z'"),
+        &[(Code::Mismatch, (2, 14)), (Code::Mismatch, (2, 19))],
+    );
 }
 
 /// GIVEN a range in a place that takes no range, whose bound assigns a variable

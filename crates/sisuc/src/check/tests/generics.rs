@@ -1280,8 +1280,11 @@ fn named_parameters_should_be_found_in_one_walk() {
         "    let r: i64 = id(f())\n    let s: i64 = id(b.keep())\n    let t: Bag<i64> = id(Bag())\n    let u: Pick<i64> = id(Pick.O())\n".repeat(20),
     );
     generic::MARKED.set(0);
+    checked("fn main() {}");
+    let base = generic::MARKED.get();
+    generic::MARKED.set(0);
     checked(&src);
-    assert_eq!(generic::MARKED.get(), 0);
+    assert_eq!(generic::MARKED.get() - base, 0);
     // `Ok` and `Err`, which the prelude declares, too. Its `extend i64` names its target in a
     // walk of its own, which a program with no call adds as well.
     with_prelude();
@@ -1574,8 +1577,11 @@ fn inference_should_check_each_binding_once() {
             vec!["true"; n].join(", ")
         );
         join::CANDIDATES.set(0);
+        clean("fn main() {}");
+        let base = join::CANDIDATES.get();
+        join::CANDIDATES.set(0);
         clean(&src);
-        join::CANDIDATES.get()
+        join::CANDIDATES.get() - base
     };
     assert_eq!(visits(64), 64);
     assert_eq!(visits(128), 128);

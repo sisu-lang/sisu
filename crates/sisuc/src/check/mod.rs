@@ -78,7 +78,9 @@ use infer::{WriteBack, Written};
 use interface::{
     AppliedBound, Bounds, InterfaceInfo, PendingBound, Required, Scope, Slot, Waiting,
 };
-use names::{ConstantId, ItemId, NameMaps, Position, Resolved, is_language_interface};
+use names::{
+    ConstantId, ItemId, NameMaps, Position, Resolved, is_language_interface, is_language_struct,
+};
 use prelude::PRELUDE;
 use reports::{Diagnostics, Reported};
 pub(crate) use unused_names::is_judged;
@@ -2272,6 +2274,8 @@ impl Checker<'_> {
     ) -> (Vec<(&'a ast::Function, SelfType)>, bool) {
         self.collect_names(items, user_items, broken);
         self.lang = self.language_interfaces();
+        self.conformances
+            .set_iterator_iterable(self.lang.iterator, self.lang.iterable);
         self.mark_no_copy_structs(items, user_items);
         self.resolve_aliases();
         self.interface_signatures(items);
@@ -2337,21 +2341,59 @@ impl Checker<'_> {
         }
     }
 
-    /// The language interfaces: the prelude's `Display`, `Eq`, `Ord` and `NoCopy`. A
-    /// prelude that lacks one is the compiler's fault: `prelude_program` puts them in every
-    /// prelude.
+    /// The language interfaces: the prelude's `Display`, `Eq`, `Ord`, `NoCopy`, `Iterator`,
+    /// `Iterable`, and `Range`. A prelude that lacks one is the compiler's fault:
+    /// `prelude_program` puts them in every prelude.
     fn language_interfaces(&self) -> tir::LangInterfaces {
         let find = |name: &str| {
             let at = (self.interfaces.iter())
                 .position(|info| info.name.span.in_prelude() && info.name.name.as_str() == name);
             tir::InterfaceId(at.expect("the prelude should declare the language interfaces"))
         };
+        let find_struct = |name: &str| {
+            let at = (self.structs.iter())
+                .position(|info| info.name.span.in_prelude() && info.name.name.as_str() == name);
+            tir::StructId(at.expect("the prelude should declare Range"))
+        };
         tir::LangInterfaces {
             display: find("Display"),
             eq: find("Eq"),
             ord: find("Ord"),
             no_copy: find("NoCopy"),
+            iterator: find("Iterator"),
+            iterable: find("Iterable"),
+            range: find_struct("Range"),
         }
+    }
+
+    /// Whether `interface` is the language interface `Iterator`.
+    pub(super) fn is_iterator(&self, interface: tir::InterfaceId) -> bool {
+        interface == self.lang.iterator
+            && self.interfaces.get(interface.0).is_some_and(|info| {
+                info.name.span.in_prelude() && info.name.name.as_str() == "Iterator"
+            })
+    }
+
+    /// Whether `interface` is the language interface `Iterable`.
+    pub(super) fn is_iterable(&self, interface: tir::InterfaceId) -> bool {
+        interface == self.lang.iterable
+            && self.interfaces.get(interface.0).is_some_and(|info| {
+                info.name.span.in_prelude() && info.name.name.as_str() == "Iterable"
+            })
+    }
+
+    /// Whether `ty` is `Range<i64>` from `lang.sisu`.
+    pub(super) fn is_range_i64(&self, ty: Type) -> bool {
+        matches!(
+            ty.kind(),
+            TypeKind::Struct(id, args)
+                if id == self.lang.range
+                    && args.get() == [Type::I64]
+                    && self
+                        .structs
+                        .get(id.0)
+                        .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str() == "Range")
+        )
     }
 
     /// Whether `interface` is the language interface `NoCopy`. Checks the declaration name and
@@ -2693,7 +2735,9 @@ impl Checker<'_> {
     /// it, so that its uses do not cascade. The prelude's own declarations take the language
     /// interfaces' names as well, in the interface names.
     fn built_in(&mut self, name: &ast::Ident) -> bool {
-        let kind = if built_in_type(name.name.as_str()).is_some() {
+        let kind = if built_in_type(name.name.as_str()).is_some()
+            || (!name.span.in_prelude() && is_language_struct(name.name.as_str()))
+        {
             Some(BuiltIn::Type)
         } else if !name.span.in_prelude() && is_language_interface(name.name.as_str()) {
             Some(BuiltIn::Interface)
@@ -2759,7 +2803,8 @@ impl Checker<'_> {
             // code reads. A built-in type never gets here: `built_in` keeps a user item of its
             // name out of `first`, as `first_callable` does for a prelude function.
             if name.span.in_prelude() && !span.in_prelude() {
-                return is_language_interface(name.name.as_str());
+                return is_language_interface(name.name.as_str())
+                    || is_language_struct(name.name.as_str());
             }
             self.report_redeclared(first, kind, owner, name);
             return false;
@@ -3766,9 +3811,26 @@ impl Checker<'_> {
     }
 
     fn type_name(&self, ty: Type) -> String {
+        let is_hidden = |id: tir::StructId| {
+            self.structs
+                .get(id.0)
+                .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str().starts_with('$'))
+        };
+        if crate::types::holds_hidden_name(ty, &is_hidden) {
+            return crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden);
+        }
         let mut name = String::new();
         write_type(&mut name, ty, |head| self.head(head));
         name
+    }
+
+    fn holds_hidden_name(&self, ty: Type) -> bool {
+        let is_hidden = |id: tir::StructId| {
+            self.structs
+                .get(id.0)
+                .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str().starts_with('$'))
+        };
+        crate::types::holds_hidden_name(ty, &is_hidden)
     }
 
     /// Where the function `f` writes its return type, and the type as written, when it writes
@@ -3783,9 +3845,10 @@ impl Checker<'_> {
     }
 
     /// The name of `ty` as a program writes it, or `None` when a fix cannot write `ty`.
-    /// Returns `None` for open or hole types, `never`, cut names, and names over `NAME_LIMIT`.
+    /// Returns `None` for open or hole types, `never`, hidden `$` types, cut names, and names over
+    /// `NAME_LIMIT`.
     fn whole_type_name(&self, ty: Type) -> Option<String> {
-        if ty.holds_infer() || ty.holds_hole() || ty == Type::NEVER {
+        if ty.holds_infer() || ty.holds_hole() || ty == Type::NEVER || self.holds_hidden_name(ty) {
             return None;
         }
         let mut name = String::new();
@@ -3803,6 +3866,7 @@ impl Checker<'_> {
                 .name
                 .name
                 .as_str(),
+            Head::Array => "[]",
         }
     }
 

@@ -366,8 +366,15 @@ impl Checker<'_> {
                 false
             }
             ExprKind::Range(range) => {
-                let d = Self::range_outside(range, RangePlace::Elsewhere);
-                self.diagnostics.error(d);
+                if range.start.is_some() && range.end.is_some() {
+                    self.error(DiagnosticKind::ConstantNotKnown {
+                        at: e.span,
+                        interpolation: false,
+                    });
+                } else {
+                    let d = Self::range_outside(range, RangePlace::Elsewhere);
+                    self.diagnostics.error(d);
+                }
                 false
             }
             _ => {

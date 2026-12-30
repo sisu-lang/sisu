@@ -403,6 +403,42 @@ impl fmt::Debug for ModeList {
 /// The bytes of type text that `write_type` writes before it cuts the text.
 pub(crate) const NAME_LIMIT: usize = 256;
 
+/// Whether `ty` holds a prelude-only `$` struct at any depth.
+pub(crate) fn holds_hidden_name(ty: Type, is_hidden_struct: &impl Fn(StructId) -> bool) -> bool {
+    if let TypeKind::Struct(id, _) = ty.kind()
+        && is_hidden_struct(id)
+    {
+        return true;
+    }
+    let mut found = false;
+    let _ = ty.map_children(|child| {
+        if !found && holds_hidden_name(child, is_hidden_struct) {
+            found = true;
+        }
+        child
+    });
+    found
+}
+
+/// Formats `ty` for user-facing display, rendering prelude-only `$` iterators as
+/// `<iterator of T>` via `write_steps` (respecting `NAME_LIMIT`).
+pub(crate) fn format_shown_type<'a>(
+    ty: Type,
+    head: &impl Fn(Head) -> &'a str,
+    is_hidden_struct: &impl Fn(StructId) -> bool,
+) -> String {
+    let mut out = String::new();
+    let _ = write_steps(
+        &mut out,
+        vec![Step::Type(ty)],
+        0,
+        head,
+        |_| None,
+        Some(is_hidden_struct),
+    );
+    out
+}
+
 /// A class, an enum, an interface or an associated type (an interface and the index of the
 /// associated type among its), which a type's text names by its head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -411,6 +447,7 @@ pub(crate) enum Head {
     Enum(EnumId),
     Interface(InterfaceId),
     Assoc(InterfaceId, u32),
+    Array,
 }
 
 #[cfg(test)]
@@ -588,7 +625,7 @@ fn write_type_with<'n>(
     head: impl Fn(Head) -> &'n str,
     named: impl Fn(Type) -> Option<(&'n str, bool)>,
 ) -> bool {
-    write_steps(out, vec![Step::Type(ty)], 0, head, named)
+    write_steps(out, vec![Step::Type(ty)], 0, head, named, None)
 }
 
 /// Writes the name of a method to `out`: the type `owner` it is declared on, the interface of its
@@ -646,7 +683,7 @@ pub(crate) fn write_args_with<'n>(
 ) -> bool {
     let mut steps = Vec::new();
     let owed = push_args(out, &mut steps, args);
-    write_steps(out, steps, owed, head, named)
+    write_steps(out, steps, owed, head, named, None)
 }
 
 /// Writes `steps` to `out`, the last first. One string grows in place, and a stack stands in for
@@ -665,6 +702,7 @@ fn write_steps<'n>(
     mut owed: usize,
     head: impl Fn(Head) -> &'n str,
     named: impl Fn(Type) -> Option<(&'n str, bool)>,
+    hidden_struct: Option<&dyn Fn(StructId) -> bool>,
 ) -> bool {
     let mut cut = false;
     while let Some(step) = steps.pop() {
@@ -740,6 +778,12 @@ fn write_steps<'n>(
         }
         let args = match ty.kind() {
             TypeKind::Struct(id, args) => {
+                if hidden_struct.is_some_and(|f| f(id)) && args.get().len() == 1 {
+                    out.push_str("<iterator of ");
+                    owed += 1;
+                    steps.extend([Step::Close(">"), Step::Type(args.get()[0])]);
+                    continue;
+                }
                 out.push_str(head(Head::Struct(id)));
                 args
             }
@@ -1594,7 +1638,7 @@ mod tests {
             let cut = write_type(&mut out, ty, |head| match head {
                 Head::Struct(_) => &long,
                 Head::Assoc(_, k) => ["B", "C"][k as usize],
-                Head::Enum(_) | Head::Interface(_) => {
+                Head::Enum(_) | Head::Interface(_) | Head::Array => {
                     unreachable!("the type holds no enum and no interface")
                 }
             });
@@ -2453,6 +2497,9 @@ mod tests {
             eq: InterfaceId(1),
             ord: InterfaceId(2),
             no_copy: InterfaceId(3),
+            iterator: InterfaceId(4),
+            iterable: InterfaceId(5),
+            range: StructId(0),
         };
         let fn_ty = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
         // WHEN checking generated conformances

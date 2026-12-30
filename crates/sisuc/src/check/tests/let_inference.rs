@@ -6788,8 +6788,6 @@ fn string_array_range_and_number_edges_should_report_expected_diagnostics() {
                 (Code::ArgumentCount, (4, 14)),
                 (Code::Mismatch, (4, 21)),
                 (Code::RangeOutsideFor, (5, 18)),
-                (Code::RangeOutsideFor, (6, 15)),
-                (Code::RangeOutsideFor, (9, 15)),
                 (Code::NoMember, (11, 16)),
             ],
         ),

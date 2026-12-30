@@ -482,10 +482,21 @@ impl Checker<'_> {
             }
             found.sort_by_key(|&(at, ..)| at);
         }
-        found
+        let mut result: Vec<_> = found
             .into_iter()
             .map(|(_, interface, args, k)| (interface, args, k))
-            .collect()
+            .collect();
+        // Rule 3: copyable `I: Iterator` implies `I: Iterable` with the same `Item`.
+        if result.len() > 1
+            && self.is_iterator(self.lang.iterator)
+            && self.is_iterable(self.lang.iterable)
+            && result
+                .iter()
+                .any(|&(i, a, k)| i == self.lang.iterator && a == TypeArgs::NONE && k == 0)
+        {
+            result.retain(|&(i, a, k)| !(i == self.lang.iterable && a == TypeArgs::NONE && k == 0));
+        }
+        result
     }
 
     /// Resolves `found` for `base_ty.name`, reporting missing or ambiguous declarations.
@@ -501,12 +512,11 @@ impl Checker<'_> {
                 let assoc = Type::intern(TypeKind::Assoc(base_ty, interface, args, k));
                 if self.pass1b.is_none()
                     && (base_ty.has_assoc()
-                        || self
-                            .body
-                            .types
-                            .bounds
-                            .iter()
-                            .any(|b| b.list.iter().any(|x| x.bindings.is_some())))
+                        || self.body.types.bounds.iter().any(|b| {
+                            b.list
+                                .iter()
+                                .any(|x| x.bindings.is_some() || self.is_iterator(x.interface))
+                        }))
                 {
                     Some(reduce_assoc_with(
                         &self.interfaces,
@@ -680,6 +690,16 @@ impl Checker<'_> {
             self.closure_seen = seen;
             if let Err(j) = wide {
                 self.too_wide_assoc(ty, bounds[j].at);
+            }
+            let copyable = !self.interfaces[interface.0].assoc[k as usize]
+                .bounds
+                .poisoned_no_copy;
+            if copyable
+                && self.is_iterator(self.lang.iterator)
+                && out.contains(&(self.lang.iterator, TypeArgs::NONE))
+                && !out.contains(&(self.lang.iterable, TypeArgs::NONE))
+            {
+                out.push((self.lang.iterable, TypeArgs::NONE));
             }
             // The flag is final once its interface signature is done.
             if self.closure_inherits_failed(&out) {
@@ -888,28 +908,36 @@ impl AssocReducer<'_, '_> {
     ) -> (Option<Type>, bool) {
         let mut lazy = Vec::new();
         {
-            let (list, with): (&[Bound], Option<Vec<Type>>) = if let TypeKind::Param(_, place) =
-                base.kind()
-            {
-                let Some(bounds) = self.scope_bounds.get(place as usize) else {
+            let (list, with, allows_no_copy): (&[Bound], Option<Vec<Type>>, bool) =
+                if let TypeKind::Param(_, place) = base.kind() {
+                    let Some(bounds) = self.scope_bounds.get(place as usize) else {
+                        return (None, false);
+                    };
+                    (
+                        &bounds.list,
+                        None,
+                        bounds.no_copy || bounds.poisoned_no_copy,
+                    )
+                } else if let TypeKind::Assoc(owner, owner_iface, owner_args, owner_k) = base.kind()
+                {
+                    let Some(iface_info) = self.interfaces.get(owner_iface.0) else {
+                        return (None, false);
+                    };
+                    let Some(assoc) = iface_info.assoc.get(owner_k as usize) else {
+                        return (None, false);
+                    };
+                    let mut with = Vec::with_capacity(1 + owner_args.get().len());
+                    with.push(owner);
+                    with.extend_from_slice(owner_args.get());
+                    let is_identity = is_identity_subst(&with, &iface_info.type_params);
+                    (
+                        &assoc.bounds.list,
+                        (!is_identity).then_some(with),
+                        assoc.bounds.no_copy || assoc.bounds.poisoned_no_copy,
+                    )
+                } else {
                     return (None, false);
                 };
-                (&bounds.list, None)
-            } else if let TypeKind::Assoc(owner, owner_iface, owner_args, owner_k) = base.kind() {
-                let Some(iface_info) = self.interfaces.get(owner_iface.0) else {
-                    return (None, false);
-                };
-                let Some(assoc) = iface_info.assoc.get(owner_k as usize) else {
-                    return (None, false);
-                };
-                let mut with = Vec::with_capacity(1 + owner_args.get().len());
-                with.push(owner);
-                with.extend_from_slice(owner_args.get());
-                let is_identity = is_identity_subst(&with, &iface_info.type_params);
-                (&assoc.bounds.list, (!is_identity).then_some(with))
-            } else {
-                return (None, false);
-            };
             for b in list.iter().flat_map(Bound::bindings_iter) {
                 if b.declarer != iface || b.k != k || b.iargs.get().len() != iargs.get().len() {
                     continue;
@@ -923,6 +951,29 @@ impl AssocReducer<'_, '_> {
                 }
                 if cand_iargs.has_assoc() {
                     lazy.push((cand_iargs, cand_ty));
+                }
+            }
+            // Rule 3: copyable `I: Iterator` implies `Iterable` with `I.Iter == I` and
+            // `I.Item == I.Iterator.Item`.
+            if !allows_no_copy
+                && iargs == TypeArgs::NONE
+                && self.interfaces.get(iface.0).is_some_and(|info| {
+                    info.name.span.in_prelude() && info.name.name.as_str() == "Iterable"
+                })
+                && let Some(iter_id) = find_iterator_in_bounds(self.interfaces, list)
+            {
+                let rhs = match k {
+                    0 => Some(Type::intern(TypeKind::Assoc(
+                        base,
+                        iter_id,
+                        TypeArgs::NONE,
+                        0,
+                    ))),
+                    1 => Some(base),
+                    _ => None,
+                };
+                if rhs.is_some() {
+                    return (rhs, false);
                 }
             }
         }
@@ -950,6 +1001,35 @@ impl AssocReducer<'_, '_> {
         self.active.remove(&current);
         (found, tainted)
     }
+}
+
+fn find_iterator_in_bounds(
+    interfaces: &[super::interface::InterfaceInfo],
+    list: &[Bound],
+) -> Option<InterfaceId> {
+    let mut stack: Vec<InterfaceId> = list
+        .iter()
+        .filter(|b| b.args == TypeArgs::NONE)
+        .map(|b| b.interface)
+        .collect();
+    let mut seen = rustc_hash::FxHashSet::default();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(info) = interfaces.get(id.0) else {
+            continue;
+        };
+        if info.name.span.in_prelude() && info.name.name.as_str() == "Iterator" {
+            return Some(id);
+        }
+        for b in &info.inherits {
+            if b.args == TypeArgs::NONE {
+                stack.push(b.interface);
+            }
+        }
+    }
+    None
 }
 
 /// Normalizes `ty` for unification using disjoint checker fields so callers may borrow

@@ -84,6 +84,8 @@ pub(super) enum Found {
     /// No written `to_string` answers the call, so the `Display` that the compiler writes does.
     /// `listed` is true when the check of the type arguments has reported the call's list of them.
     GeneratedDisplay { listed: bool },
+    /// Copyable `Iterator` implies `Iterable.iter(self) -> Self`, returning a copy of `self`.
+    GeneratedIter,
 }
 
 /// Outcome of checking a member under `?.` so `member_of` knows whether to wrap the result.
@@ -819,6 +821,14 @@ impl Checker<'_> {
                     // A masked method with no type parameter took the list in `method_args`.
                     let listed = masked.is_some_and(|func| self.signatures[func.0].own == 0);
                     return Ok(Found::GeneratedDisplay { listed });
+                }
+                if name.name.as_str() == "iter"
+                    && self.broken_block(ty).is_none()
+                    && !self.is_move_only(ty)
+                    && self.is_iterator(self.lang.iterator)
+                    && self.conforms(ty, self.lang.iterator, TypeArgs::NONE)
+                {
+                    return Ok(Found::GeneratedIter);
                 }
                 // No conformance answers, and the bounds of the plain block fail for the receiver.
                 if let Some(func) = masked {

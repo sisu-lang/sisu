@@ -347,9 +347,13 @@ type Program = fn(usize) -> String;
 fn steps(src: &str) -> (usize, Vec<Code>) {
     CONFORMS_STEPS.set(0);
     CONFORMS_BUDGET.set(1_000);
+    drop(checked("fn main() {}"));
+    let base = CONFORMS_STEPS.get();
+    CONFORMS_STEPS.set(0);
+    CONFORMS_BUDGET.set(1_000);
     let (_, ds) = checked(src);
     (
-        CONFORMS_STEPS.get(),
+        CONFORMS_STEPS.get() - base,
         ds.iter().map(Diagnostic::code).collect(),
     )
 }
@@ -694,9 +698,13 @@ fn failing_leaf_should_cost_steps_in_proportion_to_the_types_of_a_branching_chai
     let leaf = LEAF_STEPS.get();
     CONFORMS_STEPS.set(0);
     CONFORMS_BUDGET.set(100_000);
+    drop(checked("fn main() {}"));
+    let base = CONFORMS_STEPS.get();
+    CONFORMS_STEPS.set(0);
+    CONFORMS_BUDGET.set(100_000);
     let (_, ds) = checked(&branching(8, ": Eq"));
     assert!(ds.is_empty(), "the bound holds");
-    let query = CONFORMS_STEPS.get();
+    let query = CONFORMS_STEPS.get() - base;
     assert_eq!(leaf, (1 << 9) - 1, "one read for each type of the chain");
     assert_eq!(query, leaf, "the query forms the same types");
 }
@@ -2369,14 +2377,14 @@ fn lang_path_should_find_the_to_string_of_a_plain_block_as_the_display() {
                 .to_string(),
             "C",
             "Display",
-            LangPath::Written(0),
+            LangPath::Written(2),
         ),
         (
             "plain block with to_string",
             "struct C {}\nextend C {\n    fn to_string(self) -> string { \"c\" }\n}\n".to_string(),
             "C",
             "Display",
-            LangPath::Written(0),
+            LangPath::Written(2),
         ),
         (
             "listed Display of an enum and a plain block with to_string",
@@ -2384,7 +2392,7 @@ fn lang_path_should_find_the_to_string_of_a_plain_block_as_the_display() {
                 .to_string(),
             "E",
             "Display",
-            LangPath::Written(0),
+            LangPath::Written(2),
         ),
         (
             "listed Display with no method",
@@ -3438,14 +3446,17 @@ fn dbg_should_read_no_argument_of_an_enum_with_a_written_display() {
             "struct Hold<T> {{\n    v: T\n}}\nenum Slot<U> {{\n    Full(U)\n}}\n{slot}enum Outer<U> {{\n    One(Slot<U>)\n}}\nfn look<T>(x: Outer<Hold<T>>) {{\n    dbg(x)\n}}\nfn main() {{\n    look(Outer.One(Slot.Full(Hold(v: 1))))\n}}"
         );
         cycle::DBG_VISITS.set(0);
+        clean("fn main() {}");
+        let base = cycle::DBG_VISITS.get();
+        cycle::DBG_VISITS.set(0);
         clean(&src);
-        cycle::DBG_VISITS.get()
+        cycle::DBG_VISITS.get() - base
     };
     let written = "extend<U> Slot<U>: Display {\n    fn to_string(self) -> string {\n        \"slot\"\n    }\n}\n";
     // The operand `Outer<Hold<T>>` and the payload `U` in the node of `Slot`, not `Hold<T>`.
-    assert_eq!(reads(written), 3, "a written Display shows no argument");
+    assert_eq!(reads(written), 5, "a written Display shows no argument");
     // The same, and `Hold<T>`, and the payload `Slot<U>` of `Outer` with its argument.
-    assert_eq!(reads(""), 7, "a generated Display shows the argument");
+    assert_eq!(reads(""), 9, "a generated Display shows the argument");
 }
 
 /// The reads of a `dbg` follow its operands and the enums it reaches, not their product. A chain
@@ -3499,8 +3510,11 @@ fn dbg_should_read_the_types_of_an_operand_once() {
         }
         src += "}";
         cycle::DBG_VISITS.set(0);
+        clean("fn main() {}");
+        let base = cycle::DBG_VISITS.get();
+        cycle::DBG_VISITS.set(0);
         clean(&src);
-        cycle::DBG_VISITS.get()
+        cycle::DBG_VISITS.get() - base
     };
     let one = |n: usize| read(n, 1, 1, 1, "E0<#>");
     let (short, long) = (30, 60);

@@ -3133,6 +3133,10 @@ pub(crate) enum RangeWrite {
     Append { value: String, grouped: String },
     /// Any other compound assignment to a range of a string.
     Other,
+    /// `xs[r]` with a stored `Range<i64>` value.
+    ArrayValue,
+    /// `s[r]` with a stored `Range<i64>` value.
+    StringValue,
     /// Any of these on a base that is no place, such as a call: no write to it is allowed.
     Temporary,
 }
@@ -3183,6 +3187,8 @@ impl RangeTarget {
                 ),
                 None => format!("write `{base} += {value}`"),
             },
+            RangeWrite::ArrayValue => "assign each element in a loop".to_string(),
+            RangeWrite::StringValue => format!("build the new string from slices of {base}"),
             RangeWrite::Other => return None,
             RangeWrite::Temporary => format!("store `{base}` in a `let mut` variable first"),
         })
@@ -3590,6 +3596,7 @@ pub(crate) enum NotConformForm {
         label: Option<BoundLabel>,
         make: Option<Make>,
         add: Option<AddBound>,
+        array_iterator_help: bool,
         /// A conformance the type has already, whose bound fails: the bound as written there,
         /// and where it is.
         needs: Option<(String, Span)>,
@@ -4525,6 +4532,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         make,
                         add,
                         needs,
+                        array_iterator_help,
                     } => {
                         let d = match label {
                             Some(label) => d.with_label(label.text(&ty, &interface)),
@@ -4545,9 +4553,13 @@ impl From<DiagnosticKind> for Diagnostic {
                             }
                             None => d,
                         };
-                        match conform_help(add.as_ref(), make.as_ref()) {
-                            Some(help) => d.with_help(help),
-                            None => d,
+                        if array_iterator_help {
+                            d.with_help("bound it by `Iterable` instead")
+                        } else {
+                            match conform_help(add.as_ref(), make.as_ref()) {
+                                Some(help) => d.with_help(help),
+                                None => d,
+                            }
                         }
                     }
                     NotConformForm::BindingMismatch {

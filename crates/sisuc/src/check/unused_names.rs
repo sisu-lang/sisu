@@ -1017,8 +1017,9 @@ impl Checker<'_> {
     fn conformance_methods(&self) -> FxHashMap<Holder, Vec<usize>> {
         let mut conforming: FxHashMap<Holder, Vec<usize>> = FxHashMap::default();
         for (_, conformance) in self.conformances.iter() {
-            let holder = holder_of(conformance.target)
-                .expect("the target of a conformance should be a class or an enum");
+            let Some(holder) = holder_of(conformance.target) else {
+                continue;
+            };
             (conforming.entry(holder).or_default()).extend(conformance.methods.iter().map(|f| f.0));
         }
         conforming
@@ -1067,8 +1068,9 @@ impl Checker<'_> {
     fn chosen_types(&self) -> FxHashMap<Holder, Vec<Type>> {
         let mut chosen: FxHashMap<Holder, Vec<Type>> = FxHashMap::default();
         for (_, conformance) in self.conformances.iter() {
-            let holder = holder_of(conformance.target)
-                .expect("the target of a conformance should be a class or an enum");
+            let Some(holder) = holder_of(conformance.target) else {
+                continue;
+            };
             let types = conformance
                 .assoc
                 .iter()

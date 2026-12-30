@@ -617,6 +617,9 @@ pub(crate) fn holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     }
     ensure_stack(|| match ty.kind() {
         TypeKind::Enum(..) | TypeKind::Struct(..) => holder_holds(cx, src, ty, interface, args),
+        TypeKind::Array(_) if interface == src.lang.iterable => {
+            holder_holds(cx, src, ty, interface, args)
+        }
         // An `any` value has the interface that it is made from, and those that it inherits.
         TypeKind::Any(..) => {
             let closure = cx.any_closures.entry(ty).or_insert_with(|| {
@@ -736,6 +739,12 @@ fn expanded<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     }
     if interface == src.lang.eq && is_move_only(cx, src, ty) {
         return Holds::No;
+    }
+    if interface == src.lang.iterable
+        && !is_move_only(cx, src, ty)
+        && holds(cx, src, ty, src.lang.iterator, TypeArgs::NONE).is_yes()
+    {
+        return Holds::Generated;
     }
     match generated(src.lang, ty, interface) {
         Generated::Holds => Holds::Generated,
@@ -1283,11 +1292,13 @@ impl Normalizer<'_> {
         };
         let assoc = Type::intern(TypeKind::Assoc(base, interface, args, k));
         Ok(match base.kind() {
-            TypeKind::Struct(..) | TypeKind::Enum(..) => self.choice(assoc)?.or_else(|| {
-                (self.stuck.is_empty()
-                    && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
-                .then_some(assoc)
-            }),
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Array(_) => {
+                self.choice(assoc)?.or_else(|| {
+                    (self.stuck.is_empty()
+                        && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
+                    .then_some(assoc)
+                })
+            }
             TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
             _ => (self.keep_infer && assoc.holds_infer()).then_some(assoc),
         })
@@ -1336,6 +1347,27 @@ impl Normalizer<'_> {
             )?
         };
         let Some((index, stands)) = found else {
+            // Rule 3: copyable `Iterator` implies `Iterable` with `Iter = Self` and
+            // `Item = Self.Iterator.Item`.
+            if args == TypeArgs::NONE
+                && let Some((iterator, iterable)) = self.conformances.iterator_iterable()
+                && interface == iterable
+                && find_with_budget(
+                    self.conformances,
+                    iterator,
+                    base,
+                    TypeArgs::NONE,
+                    |_| true,
+                    &mut self.budget,
+                )?
+                .is_some()
+            {
+                return Ok(match k {
+                    0 => self.assoc(base, iterator, TypeArgs::NONE, 0)?,
+                    1 => Some(base),
+                    _ => None,
+                });
+            }
             return Ok(None);
         };
         let Some(&Some(chosen)) = self
@@ -2953,6 +2985,9 @@ mod tests {
             eq: interface,
             ord: InterfaceId(2),
             no_copy: InterfaceId(3),
+            iterator: InterfaceId(4),
+            iterable: InterfaceId(5),
+            range: StructId(0),
         };
         // `enum E { A(S.Item) }` where nothing chooses the `Item` of the struct `S`.
         let s = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));

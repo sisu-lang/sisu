@@ -449,14 +449,18 @@ impl Checker<'_> {
             ExprKind::ArrayFill { value, len } => self.array_fill(e.span, value, len, expected),
             ExprKind::Index { base, index } => self.index(e.span, base, index),
             ExprKind::Range(range) => {
-                let d = Self::range_outside(range, RangePlace::Elsewhere);
-                let reported = self.diagnostics.error(d);
-                // Only the diagnostics of the bounds matter. A bound can hold a `break` that
-                // uses a label.
-                for bound in [&range.start, &range.end].into_iter().flatten() {
-                    drop(self.expr(bound, Expectation::Poisoned));
+                if let (Some(start), Some(end)) = (&range.start, &range.end) {
+                    self.range_value(e.span, range, start, end)
+                } else {
+                    let d = Self::range_outside(range, RangePlace::Elsewhere);
+                    let reported = self.diagnostics.error(d);
+                    // Only the diagnostics of the bounds matter. A bound can hold a `break` that
+                    // uses a label.
+                    for bound in [&range.start, &range.end].into_iter().flatten() {
+                        drop(self.expr(bound, Expectation::Poisoned));
+                    }
+                    Err(Poisoned::untyped(reported))
                 }
-                Err(Poisoned::untyped(reported))
             }
             ExprKind::NoneLit => self.none(e.span, expected),
             ExprKind::Name(name) => self.name(e.span, *name, &[], use_),
@@ -1812,6 +1816,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Panic(_)
         | tir::ExprKind::Assert { .. }
         | tir::ExprKind::ReadLine
+        | tir::ExprKind::TypeName(_)
         | tir::ExprKind::ArrayLit(_)
         | tir::ExprKind::ArrayFill { .. }
         | tir::ExprKind::Index { .. }
@@ -1981,6 +1986,7 @@ impl Checker<'_> {
                 | tir::ExprKind::Print { .. }
                 | tir::ExprKind::Panic(_)
                 | tir::ExprKind::ReadLine
+                | tir::ExprKind::TypeName(_)
                 | tir::ExprKind::Index { .. }
                 | tir::ExprKind::Slice { .. }
                 | tir::ExprKind::Len(_)

@@ -2264,7 +2264,8 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
-            | ExprKind::ReadLine => {}
+            | ExprKind::ReadLine
+            | ExprKind::TypeName(_) => {}
             ExprKind::Move { operand } => {
                 self.prepass_expr(operand, state);
                 if let Some(fp) = Self::extract_field_path(operand) {
@@ -3043,7 +3044,8 @@ impl MoveWalker<'_, '_> {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::FuncRef { .. }
-            | ExprKind::ReadLine => {}
+            | ExprKind::ReadLine
+            | ExprKind::TypeName(_) => {}
             ExprKind::Local(id) => {
                 self.walk_place_expr(expr, *id, &[], demand);
             }
@@ -4982,6 +4984,7 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::None
                 | ExprKind::Unit
                 | ExprKind::ReadLine
+                | ExprKind::TypeName(_)
                 | ExprKind::FuncRef { .. }
                 | ExprKind::Break { value: None, .. }
                 | ExprKind::Continue { .. }

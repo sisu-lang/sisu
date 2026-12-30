@@ -1,0 +1,10 @@
+error[E0032]: expected `i64`, found `<iterator of i64>`
+ --> E0032-array-iter.sisu:6:18
+  |
+6 |     let n: i64 = xs.iter()
+  |            ---   ^^^^^^^^^
+  |            |
+  |            declared as `i64` here
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

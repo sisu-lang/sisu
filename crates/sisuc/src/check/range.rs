@@ -3,9 +3,10 @@
 
 use super::array::must_unwrap;
 use super::call::Dot;
+use super::reports::Reported;
 use super::string::single_term;
 use super::use_kind::Use;
-use super::{Checked, Checker, Expectation, Origin, Poisoned, known_type};
+use super::{Checked, Checker, Expectation, Origin, Poisoned, known_type, type_of};
 use crate::ast::{self, ExprKind};
 use crate::diagnostic::{
     Diagnostic, DiagnosticKind, GetCall, IndexUsage, MissingBound, RangeForm, RangePlace,
@@ -168,6 +169,203 @@ impl Checker<'_> {
         )
     }
 
+    /// Lowers a range literal with both bounds to `Range<i64>(start, end, inclusive, false)`.
+    pub(super) fn range_value(
+        &mut self,
+        span: Span,
+        range: &ast::Range,
+        start: &ast::Expr,
+        end: &ast::Expr,
+    ) -> Checked {
+        let range_id = self.lang.range;
+        let ty = Type::intern(TypeKind::Struct(
+            range_id,
+            tir::TypeArgs::intern(&[Type::I64]),
+        ));
+        self.record(super::unused_names::Used::Struct(range_id), span);
+        self.instantiates |= !span.in_prelude();
+        let (start_checked, _) =
+            self.operand(start, Expectation::Required(Type::I64, Origin::None));
+        let (end_checked, _) = self.operand(end, Expectation::Required(Type::I64, Origin::None));
+        let operands = match (start_checked, end_checked) {
+            (Ok(s), Ok(e)) => vec![s, e],
+            (Err(f), _) | (_, Err(f)) => return Err(Poisoned::new(Some(ty), f.reported())),
+        };
+        Ok(self.spilled(span, ty, operands, |ops| {
+            let mut it = ops.into_iter();
+            let s = it.next().expect("`spilled` should return start");
+            let e = it.next().expect("`spilled` should return end");
+            tir::ExprKind::Struct {
+                id: range_id,
+                args: vec![
+                    s,
+                    e,
+                    tir::Expr::new(tir::ExprKind::Bool(range.inclusive), Type::BOOL, span),
+                    tir::Expr::new(tir::ExprKind::Bool(false), Type::BOOL, span),
+                ],
+            }
+        }))
+    }
+
+    /// Lowers `base[r]` or `base.get(r)` where `r` is a stored `Range<i64>` value. Evaluates `base`
+    /// before `r` through `Checker::spilled`, then branches on `r.done` (`start..start`, exclusive)
+    /// and `r.inclusive` into three `tir::ExprKind::Slice` nodes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks copyability, spills operands in order, and builds the three-way slice branch in one place"
+    )]
+    pub(super) fn slice_by_range_value(
+        &mut self,
+        span: Span,
+        (checked_base, base_ty): (Checked, Type),
+        checked_range: Checked,
+        safe: bool,
+    ) -> Checked {
+        let result = if safe {
+            Type::optional(base_ty)
+        } else {
+            base_ty
+        };
+        if let TypeKind::Array(elem) = base_ty.kind() {
+            let elem = self.table.resolve(elem);
+            if elem.holds_infer() {
+                if self.may_have_move_only() {
+                    self.record_copy_obligation(
+                        super::generic::CopyObligation {
+                            at: span,
+                            on: base_ty,
+                            kind: super::generic::CopyObligationKind::Slice,
+                            call: None,
+                        },
+                        elem,
+                    );
+                }
+            } else if self.is_move_only(elem) {
+                let reported = self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                    ty: self.type_name(base_ty),
+                    at: span,
+                    reason: crate::diagnostic::MoveOnlyReason::Slice,
+                });
+                return Err(Poisoned::new(Some(result), reported));
+            }
+        }
+        let operands = match (checked_base, checked_range) {
+            (Ok(base), Ok(range)) => vec![base, range],
+            (Err(f), _) | (_, Err(f)) => return Err(Poisoned::new(Some(result), f.reported())),
+        };
+        let range_ty = operands[1].ty;
+        let base_local = self.fresh(base_ty);
+        let range_local = self.fresh(range_ty);
+        Ok(self.spilled(span, result, operands, |ops| {
+            let mut it = ops.into_iter();
+            let base_expr = it.next().expect("`spilled` should return base");
+            let range_expr = it.next().expect("`spilled` should return range");
+            let local_expr = |local, ty| tir::Expr::new(tir::ExprKind::Local(local), ty, span);
+            let field = |index, ty| {
+                tir::Expr::new(
+                    tir::ExprKind::StructField {
+                        base: Box::new(local_expr(range_local, range_ty)),
+                        index,
+                    },
+                    ty,
+                    span,
+                )
+            };
+            let slice = |start, end, inclusive| {
+                tir::Expr::new(
+                    tir::ExprKind::Slice {
+                        base: Box::new(local_expr(base_local, base_ty)),
+                        start: Some(Box::new(start)),
+                        end: Some(Box::new(end)),
+                        inclusive,
+                        safe,
+                        span,
+                    },
+                    result,
+                    span,
+                )
+            };
+            let done_branch = slice(field(0, Type::I64), field(0, Type::I64), false);
+            let inc_branch = slice(field(0, Type::I64), field(1, Type::I64), true);
+            let exc_branch = slice(field(0, Type::I64), field(1, Type::I64), false);
+            let kind_branch = tir::Expr::new(
+                tir::ExprKind::If {
+                    cond: Box::new(field(2, Type::BOOL)),
+                    then_block: tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(Box::new(inc_branch)),
+                        ty: result,
+                    },
+                    else_block: Some(Box::new(tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(Box::new(exc_branch)),
+                        ty: result,
+                    })),
+                    cover: None,
+                },
+                result,
+                span,
+            );
+            let branch = tir::Expr::new(
+                tir::ExprKind::If {
+                    cond: Box::new(field(3, Type::BOOL)),
+                    then_block: tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(Box::new(done_branch)),
+                        ty: result,
+                    },
+                    else_block: Some(Box::new(tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(Box::new(kind_branch)),
+                        ty: result,
+                    })),
+                    cover: None,
+                },
+                result,
+                span,
+            );
+            tir::ExprKind::Block(tir::Block {
+                stmts: vec![
+                    tir::Stmt::Let {
+                        local: base_local,
+                        init: base_expr,
+                    },
+                    tir::Stmt::Let {
+                        local: range_local,
+                        init: range_expr,
+                    },
+                ],
+                value: Some(Box::new(branch)),
+                ty: result,
+            })
+        }))
+    }
+
+    /// Reports E0021 for writing through a stored `Range<i64>` index (`xs[r] = ...` or
+    /// `s[r] = ...`).
+    pub(super) fn stored_range_write(
+        &mut self,
+        target_span: Span,
+        base: &ast::Expr,
+        base_ty: Type,
+    ) -> Reported {
+        let write = if base_ty == Type::STRING {
+            RangeWrite::StringValue
+        } else {
+            RangeWrite::ArrayValue
+        };
+        let d = DiagnosticKind::AssignToExpression {
+            at: target_span,
+            range: Some(RangeTarget {
+                base: self.source.line_text(base.span),
+                start: None,
+                end: None,
+                write,
+            }),
+        };
+        self.error(d)
+    }
+
     /// The `Slice` of `range` over `checked`, a string or an array of type `ty`: with `safe`, a
     /// string's `get`, whose type is `ty?`. Each bound is an `i64`.
     fn slice_of(
@@ -264,15 +462,35 @@ impl Checker<'_> {
             return Err(Poisoned::untyped(reported));
         };
         let ExprKind::Range(range) = &arg.value.kind else {
-            // The argument reports its own mistakes, else it is a value that is no range.
-            let (_, failed) = self.checked_alone(&arg.value);
-            let reported = failed.unwrap_or_else(|| {
+            let errors = self.diagnostics.errors();
+            let checked_arg = self.expr(&arg.value, Expectation::Poisoned);
+            if let Ok(expr) = &checked_arg
+                && self.is_range_i64(self.table.resolve(expr.ty))
+            {
+                let sliced =
+                    self.slice_by_range_value(span, (receiver, Type::STRING), checked_arg, true);
+                return match (sliced, labeled) {
+                    (Ok(_), Some(labeled)) => {
+                        Err(Poisoned::typed(Type::optional(Type::STRING), labeled))
+                    }
+                    (sliced, _) => sliced,
+                };
+            }
+            let ty = type_of(&checked_arg);
+            let earlier = errors > 0 || !self.parse_errors.is_empty();
+            let failed = self.diagnostics.errors() > errors || ty.is_none() && earlier;
+            let reported = if failed {
+                match checked_arg {
+                    Err(poisoned) => poisoned.reported(),
+                    Ok(_) => self.proof(arg.value.span), // proof: quiet reader
+                }
+            } else {
                 self.error(DiagnosticKind::StringGetNeedsRange {
                     at: arg.value.span,
                     base: self.source.quote(receiver_expr.span),
                     call,
                 })
-            });
+            };
             return Err(Poisoned::untyped(reported));
         };
         if error_for_good(range) {

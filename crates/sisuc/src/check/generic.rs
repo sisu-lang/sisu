@@ -4016,7 +4016,7 @@ impl Checker<'_> {
             };
             self.table.add_open(span, entry);
         }
-        self.instantiates = true;
+        self.instantiates |= !span.in_prelude();
         let checked = call
             .slots
             .into_iter()
@@ -5232,6 +5232,7 @@ impl Checker<'_> {
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
             | tir::ExprKind::Len(_)
@@ -6361,6 +6362,7 @@ impl Checker<'_> {
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
             | tir::ExprKind::Len(_)
@@ -9006,7 +9008,7 @@ impl Checker<'_> {
             _ => {
                 // Each argument is checked, so this collects into a `Vec` before it gives up.
                 let args: Vec<_> = written.iter().map(|arg| self.type_argument(arg)).collect();
-                self.instantiates |= instantiates;
+                self.instantiates |= instantiates && !name.span.in_prelude();
                 return args
                     .into_iter()
                     .collect::<Result<Vec<_>, Reported>>()
