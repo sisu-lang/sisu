@@ -390,9 +390,9 @@ impl Parser<'_> {
     }
 
     /// The bytes of the item from `start` to `end`, exclusive. An item that ends past its own `}`,
-    /// or past the line break before the next item, ends there. Any other item, and a one-line
-    /// constant, runs to the token that ends it (a line break, a closer or `Eof`). Text skipped
-    /// before that token stays in the item.
+    /// or past the line break before the next item, ends there. Any other item, and each `const`
+    /// or `type` item, runs to the token that ends it (a line break, a closer or `Eof`). Text
+    /// skipped before that token stays in the item.
     pub(super) fn bytes(&self, start: usize, end: usize) -> Range<usize> {
         let line = matches!(self.tokens[start].kind, TokenKind::Const | TokenKind::Type);
         let last = &self.tokens[end - 1];
