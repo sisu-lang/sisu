@@ -197,7 +197,7 @@ fn run_and_cache(
     }
     // shortcut: a Ctrl-C or abort before cleanup leaves a `.tmp-sisu-*` dir in `<cache_dir>`.
     // Later cache writes sweep those leftovers after one hour.
-    let staging_dir = match private_dir(dir, fresh_names("").map(|n| format!(".tmp-{n}"))) {
+    let staging_dir = match private_dir(dir, cache::staging_names()) {
         Ok(staging_dir) => staging_dir,
         Err(reason) => {
             if ctx.verbose {
@@ -348,24 +348,24 @@ fn spawn_staged_then_cleanup(
     }
 }
 
-fn run_uncached(
-    mut reporter: Report,
+enum TempBuildError {
+    Dir(String),
+    Compile {
+        message: String,
+        cleanup: Option<String>,
+    },
+}
+
+fn build_in_temp(
     ctx: &RunContext<'_>,
-    program: Program,
-) -> Result<(Child, PathBuf), ExitCode> {
+    program: &Program,
+) -> Result<(PathBuf, PathBuf), TempBuildError> {
     // shortcut: a Ctrl-C or abort before cleanup leaves the temp dir in TMPDIR.
     // A signal handler would close the Ctrl-C gap, if it ever matters.
-    let dir = match private_dir(&std::env::temp_dir(), fresh_names("")) {
-        Ok(dir) => dir,
-        Err(message) => {
-            reporter.tool_error(&message);
-            reporter.finish();
-            return Err(ExitCode::FAILURE);
-        }
-    };
+    let dir = private_dir(&std::env::temp_dir(), fresh_names("")).map_err(TempBuildError::Dir)?;
     let exe = dir.join("program");
-    let compiled = compile(
-        &program,
+    if let Err(message) = compile(
+        program,
         ctx.name,
         ctx.text,
         ctx.runtime,
@@ -373,30 +373,62 @@ fn run_uncached(
         &dir,
         ctx.backend,
         &mut Timings::off(),
-    );
-    drop(program);
-    if let Err(message) = compiled {
-        reporter.tool_error(&message);
-        if let Err(e) = fs::remove_dir_all(&dir) {
-            reporter.tool_error(&format!("cannot remove {}: {e}", dir.display()));
-        }
-        reporter.finish();
-        return Err(ExitCode::FAILURE);
+    ) {
+        let cleanup = fs::remove_dir_all(&dir)
+            .err()
+            .map(|e| format!("cannot remove {}: {e}", dir.display()));
+        return Err(TempBuildError::Compile { message, cleanup });
     }
-    // The warnings and their summary come before anything the program writes.
-    let complete = reporter.finish();
-    // A report that did not reach stderr stops the run, but the directory still goes.
-    let spawned = complete.then(|| Command::new(&exe).args(ctx.args).spawn());
+    Ok((dir, exe))
+}
+
+fn spawn_and_remove(
+    ctx: &RunContext<'_>,
+    dir: &Path,
+    exe: PathBuf,
+) -> Result<(Child, PathBuf), ExitCode> {
     // `spawn` returns once `exec` has worked, so the running program keeps its inode.
-    remove_dir_after_summary(ctx.format, &dir);
+    let spawned = Command::new(&exe).args(ctx.args).spawn();
+    remove_dir_after_summary(ctx.format, dir);
     match spawned {
-        None => Err(ExitCode::FAILURE),
-        Some(Ok(child)) => Ok((child, exe)),
-        Some(Err(e)) => {
+        Ok(child) => Ok((child, exe)),
+        Err(e) => {
             tool_error_after_summary(ctx.format, &format!("cannot run {}: {e}", exe.display()));
             Err(ExitCode::FAILURE)
         }
     }
+}
+
+fn run_uncached(
+    mut reporter: Report,
+    ctx: &RunContext<'_>,
+    program: Program,
+) -> Result<(Child, PathBuf), ExitCode> {
+    let built = build_in_temp(ctx, &program);
+    drop(program);
+    let (dir, exe) = match built {
+        Ok(pair) => pair,
+        Err(TempBuildError::Dir(message)) => {
+            reporter.tool_error(&message);
+            reporter.finish();
+            return Err(ExitCode::FAILURE);
+        }
+        Err(TempBuildError::Compile { message, cleanup }) => {
+            reporter.tool_error(&message);
+            if let Some(cleanup) = cleanup {
+                reporter.tool_error(&cleanup);
+            }
+            reporter.finish();
+            return Err(ExitCode::FAILURE);
+        }
+    };
+    // The warnings and their summary come before anything the program writes.
+    if !reporter.finish() {
+        // A report that did not reach stderr stops the run, but the directory still goes.
+        remove_dir_after_summary(ctx.format, &dir);
+        return Err(ExitCode::FAILURE);
+    }
+    spawn_and_remove(ctx, &dir, exe)
 }
 
 fn spawn_fallback(
@@ -421,37 +453,21 @@ fn spawn_fallback(
         owned_program = parsed;
         &owned_program
     };
-    let dir = match private_dir(&std::env::temp_dir(), fresh_names("")) {
-        Ok(dir) => dir,
-        Err(message) => {
+    let (dir, exe) = match build_in_temp(ctx, program) {
+        Ok(pair) => pair,
+        Err(TempBuildError::Dir(message)) => {
             tool_error_after_summary(ctx.format, &message);
             return Err(ExitCode::FAILURE);
         }
-    };
-    let exe = dir.join("program");
-    if let Err(message) = compile(
-        program,
-        ctx.name,
-        ctx.text,
-        ctx.runtime,
-        &exe,
-        &dir,
-        ctx.backend,
-        &mut Timings::off(),
-    ) {
-        tool_error_after_summary(ctx.format, &message);
-        remove_dir_after_summary(ctx.format, &dir);
-        return Err(ExitCode::FAILURE);
-    }
-    let spawned = Command::new(&exe).args(ctx.args).spawn();
-    remove_dir_after_summary(ctx.format, &dir);
-    match spawned {
-        Ok(child) => Ok((child, exe)),
-        Err(e) => {
-            tool_error_after_summary(ctx.format, &format!("cannot run {}: {e}", exe.display()));
-            Err(ExitCode::FAILURE)
+        Err(TempBuildError::Compile { message, cleanup }) => {
+            tool_error_after_summary(ctx.format, &message);
+            if let Some(cleanup) = cleanup {
+                tool_error_after_summary(ctx.format, &cleanup);
+            }
+            return Err(ExitCode::FAILURE);
         }
-    }
+    };
+    spawn_and_remove(ctx, &dir, exe)
 }
 
 fn remove_dir_after_summary(format: &Format, dir: &Path) {

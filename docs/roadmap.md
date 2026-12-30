@@ -683,8 +683,8 @@ so it does not wait for later horizons:
   "Modules"), when per-file objects are worth keeping. `sisu run` caches its
   built executable, done as a standalone early-tooling task. An unchanged file
   or inline program starts without a rebuild. The cache lives under
-  `XDG_CACHE_HOME/sisu/run` or `~/.cache/sisu/run` on Linux, and
-  `~/Library/Caches/sisu/run` on macOS. `SISU_CACHE_DIR` overrides the location,
+  `$XDG_CACHE_HOME/sisu/run` when `XDG_CACHE_HOME` is absolute, else
+  `~/.cache/sisu/run` on Linux or `~/Library/Caches/sisu/run` on macOS. `SISU_CACHE_DIR` overrides the location,
   and `SISU_CACHE_MAX_SIZE` sets the size cap (default 1 GiB). Its key hashes
   source kind, path and bytes, build flags, compiler identity, and runtime
   archive identity. Writes use atomic renames and LRU eviction. Builds with

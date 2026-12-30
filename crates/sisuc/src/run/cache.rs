@@ -70,6 +70,7 @@ pub(super) struct CacheKeyInput<'a> {
     pub(super) backend: &'a Backend,
     pub(super) is_inline: bool,
     pub(super) display_path: &'a str,
+    // shortcut: hashes the entry file only, hash every imported file when modules land.
     pub(super) source: &'a str,
 }
 
@@ -428,6 +429,11 @@ pub(super) fn is_hex_key(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Yields candidate staging directory names that `is_stale_tmp_name` matches.
+pub(super) fn staging_names() -> impl Iterator<Item = String> {
+    crate::fresh_names("").map(|n| format!(".tmp-{n}"))
 }
 
 /// Reports whether `name` matches `.tmp-sisu-<ascii-digits>-<ascii-digits>`.
@@ -981,14 +987,17 @@ mod tests {
                 .is_err_and(|err| err.contains("not a directory"))
         );
 
-        let world_dir = root.join("world_dir");
-        fs::create_dir(&world_dir).expect("creates world dir");
-        fs::set_permissions(&world_dir, Permissions::from_mode(0o777)).expect("sets 0o777");
-        let world_dir_meta = fs::metadata(&world_dir).expect("stats world dir");
-        assert!(
-            check_dir_trust(&world_dir_meta, uid, &world_dir)
-                .is_err_and(|err| err.contains("group-writable or world-writable"))
-        );
+        for (name, mode) in [("group_dir", 0o720), ("world_dir", 0o702)] {
+            let dir = root.join(name);
+            fs::create_dir(&dir).expect("creates writable dir");
+            fs::set_permissions(&dir, Permissions::from_mode(mode)).expect("sets dir mode");
+            let meta = fs::metadata(&dir).expect("stats writable dir");
+            assert!(
+                check_dir_trust(&meta, uid, &dir)
+                    .is_err_and(|err| err.contains("group-writable or world-writable")),
+                "{name} mode {mode:o}"
+            );
+        }
 
         let symlink = root.join("sym");
         std::os::unix::fs::symlink(&not_a_dir, &symlink).expect("creates symlink");
@@ -1010,11 +1019,17 @@ mod tests {
         let no_exec_meta = fs::symlink_metadata(&no_exec).expect("stats non-exec file");
         assert!(check_entry_trust(&no_exec_meta, uid, &no_exec).is_err());
 
-        let world_file = root.join("world_file");
-        fs::write(&world_file, b"bin").expect("writes world file");
-        fs::set_permissions(&world_file, Permissions::from_mode(0o777)).expect("sets 0o777");
-        let world_file_meta = fs::symlink_metadata(&world_file).expect("stats world file");
-        assert!(check_entry_trust(&world_file_meta, uid, &world_file).is_err());
+        for (name, mode) in [("group_file", 0o720), ("world_file", 0o702)] {
+            let file = root.join(name);
+            fs::write(&file, b"bin").expect("writes writable file");
+            fs::set_permissions(&file, Permissions::from_mode(mode)).expect("sets file mode");
+            let meta = fs::symlink_metadata(&file).expect("stats writable file");
+            assert!(
+                check_entry_trust(&meta, uid, &file)
+                    .is_err_and(|err| err.contains("group-writable or world-writable")),
+                "{name} mode {mode:o}"
+            );
+        }
 
         fs::remove_dir_all(&root).expect("removes test dir");
     }
@@ -1088,6 +1103,9 @@ mod tests {
 
     #[test]
     fn is_stale_tmp_name_should_match_only_pid_and_nanos() {
+        for name in staging_names().take(4) {
+            assert!(is_stale_tmp_name(&name), "name = {name:?}");
+        }
         assert!(is_stale_tmp_name(".tmp-sisu-12-34"));
         for bad in [
             ".tmp-other-1-1",
@@ -1135,6 +1153,34 @@ mod tests {
         assert!(!a_exists, "lexically smaller tied entry should be evicted");
         assert!(b_exists, "lexically larger tied entry should remain");
         assert!(c_exists, "keep_name entry should remain");
+
+        let non_file_root =
+            std::env::temp_dir().join(format!("sisu-cache-nonfile-{}", std::process::id()));
+        drop(fs::remove_dir_all(&non_file_root));
+        fs::create_dir_all(&non_file_root).expect("creates non-file test dir");
+        let target = non_file_root.join("target");
+        fs::write(&target, b"keep").expect("writes target file");
+        let sym_key = "d".repeat(64);
+        let dir_key = "e".repeat(64);
+        let sym_path = non_file_root.join(&sym_key);
+        let dir_path = non_file_root.join(&dir_key);
+        std::os::unix::fs::symlink(&target, &sym_path).expect("creates 64-hex symlink");
+        fs::create_dir(&dir_path).expect("creates 64-hex dir");
+        let non_file_report = evict_and_sweep(
+            &non_file_root,
+            SizeLimit::Bytes(0),
+            "",
+            fixed,
+            STALE_TMP_AGE,
+        )
+        .expect("eviction ignores non-file entries");
+        let sym_intact =
+            fs::symlink_metadata(&sym_path).is_ok_and(|meta| meta.file_type().is_symlink());
+        let dir_intact = fs::symlink_metadata(&dir_path).is_ok_and(|meta| meta.is_dir());
+        fs::remove_dir_all(&non_file_root).expect("removes non-file test dir");
+        assert_eq!(non_file_report, EvictionReport::default());
+        assert!(sym_intact, "64-hex symlink should remain intact");
+        assert!(dir_intact, "64-hex directory should remain intact");
 
         let missing = root.join("missing");
         assert!(evict_and_sweep(&missing, SizeLimit::Unlimited, "", fixed, STALE_TMP_AGE).is_err());

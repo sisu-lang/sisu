@@ -5419,6 +5419,83 @@ fn run_verbose_should_log_each_cache_decision() {
     }
 }
 
+/// GIVEN a dangling `run` symlink, a mode `0o500` `run` dir, and a mode `0o300` `run` dir
+/// WHEN `sisu run -v` runs a clean program against each cache path
+/// THEN each run exits 0, prints program output, and logs the expected fallback or eviction line
+#[test]
+fn run_verbose_should_log_dir_and_eviction_fallbacks() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = scratch_path::empty_dir("run_verbose_dir_fallbacks_tmp");
+    let code = "fn main() { print(5) }";
+
+    let dangling_cache = scratch_path::empty_dir("run_verbose_dangling_cache");
+    std::os::unix::fs::symlink(
+        dangling_cache.join("missing-target"),
+        dangling_cache.join("run"),
+    )
+    .expect("creates dangling symlink");
+    let dangling = sisu_run_cached(&dangling_cache, &tmp)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let dangling_err = String::from_utf8_lossy(&dangling.stderr);
+    assert_eq!(dangling.status.code(), Some(0), "{dangling_err}");
+    assert_eq!(String::from_utf8_lossy(&dangling.stdout), "5\n");
+    assert!(
+        dangling_err.contains("sisu: cache: fallback (cannot access cache directory "),
+        "{dangling_err}"
+    );
+
+    let ro_run_cache = scratch_path::empty_dir("run_verbose_0500_cache");
+    let ro_run_dir = ro_run_cache.join("run");
+    fs::create_dir(&ro_run_dir).expect("creates run dir");
+    fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o500)).expect("sets 0o500 mode");
+    let probe_500 = ro_run_dir.join("probe");
+    if fs::write(&probe_500, "").is_ok() {
+        fs::remove_file(&probe_500).expect("removes probe");
+        fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o700))
+            .expect("restores 0o700 mode");
+    } else {
+        let fallback_500 = sisu_run_cached(&ro_run_cache, &tmp)
+            .args(["-v", "-e", code])
+            .output()
+            .expect("sisu starts");
+        fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o700))
+            .expect("restores 0o700 mode");
+        let err_500 = String::from_utf8_lossy(&fallback_500.stderr);
+        assert_eq!(fallback_500.status.code(), Some(0), "{err_500}");
+        assert_eq!(String::from_utf8_lossy(&fallback_500.stdout), "5\n");
+        assert!(
+            err_500.contains("sisu: cache: fallback (cannot create "),
+            "{err_500}"
+        );
+    }
+
+    let wo_run_cache = scratch_path::empty_dir("run_verbose_0300_cache");
+    let wo_run_dir = wo_run_cache.join("run");
+    fs::create_dir(&wo_run_dir).expect("creates run dir");
+    fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o300)).expect("sets 0o300 mode");
+    if fs::read_dir(&wo_run_dir).is_err() {
+        let evict_fail = sisu_run_cached(&wo_run_cache, &tmp)
+            .args(["-v", "-e", code])
+            .output()
+            .expect("sisu starts");
+        fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o700))
+            .expect("restores 0o700 mode");
+        let evict_err = String::from_utf8_lossy(&evict_fail.stderr);
+        assert_eq!(evict_fail.status.code(), Some(0), "{evict_err}");
+        assert_eq!(String::from_utf8_lossy(&evict_fail.stdout), "5\n");
+        assert!(
+            evict_err.contains("sisu: cache: eviction failed ("),
+            "{evict_err}"
+        );
+    } else {
+        fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o700))
+            .expect("restores 0o700 mode");
+    }
+}
+
 /// GIVEN stderr redirected to `/dev/full`
 /// WHEN `sisu run -v` runs on a miss and on a warm hit
 /// THEN both exit 1 with empty stdout and leave zero `.tmp-sisu-*` directories
@@ -6008,6 +6085,102 @@ fn run_should_report_missing_cc_after_cached_spawn_error() {
     }
     assert_eq!(summary_count, 1, "{json_fail_err}");
     assert!(tool_error_found, "{json_fail_err}");
+    assert_empty(&tmp);
+}
+
+/// GIVEN a fake `cc` that writes a broken shebang on call 1 and fails or repeats on call 2
+/// WHEN `sisu run` falls back in text mode and in `--format json` mode
+/// THEN it exits 1, reports the error after one JSON summary, and leaves `TMPDIR` empty
+#[test]
+fn run_should_report_fallback_compile_and_spawn_failures() {
+    let tmp = scratch_path::empty_dir("run_fallback_fail_tmp");
+    let state_dir = scratch_path::empty_dir("run_fallback_fail_state");
+    let state = state_dir.join("called");
+    let code = "fn main() { print(\"unreachable\") }";
+
+    let fail_second_cc = custom_cc(
+        "run_fallback_fail_second_cc",
+        "if [ \"$1\" = \"--version\" ]; then exec \"$REAL_CC\" \"$@\"; fi\n\
+         out=''\n\
+         prev=''\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$prev\" = \"-o\" ]; then out=$arg; fi\n\
+           prev=$arg\n\
+         done\n\
+         if [ ! -f \"$FAKE_STATE\" ]; then\n\
+           : > \"$FAKE_STATE\"\n\
+           printf '#!/nonexistent/x\\n' > \"$out\"\n\
+           chmod 700 \"$out\"\n\
+           exit 0\n\
+         fi\n\
+         exit 1",
+    );
+
+    let text_cache = scratch_path::empty_dir("run_fallback_fail_second_text_cache");
+    let text_out = sisu_run_cached(&text_cache, &tmp)
+        .env("PATH", &fail_second_cc)
+        .env("FAKE_STATE", &state)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let text_err = String::from_utf8_lossy(&text_out.stderr);
+    assert_eq!(text_out.status.code(), Some(1), "{text_err}");
+    assert!(text_err.contains("cc failed"), "{text_err}");
+    assert_empty(&tmp);
+
+    fs::remove_file(&state).expect("resets fake cc state");
+    let json_cache = scratch_path::empty_dir("run_fallback_fail_second_json_cache");
+    let json_out = sisu_run_cached(&json_cache, &tmp)
+        .env("PATH", &fail_second_cc)
+        .env("FAKE_STATE", &state)
+        .args(["--format", "json", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let json_err = String::from_utf8_lossy(&json_out.stderr);
+    assert_eq!(json_out.status.code(), Some(1), "{json_err}");
+    let mut summary_index = None;
+    let mut summary_count = 0usize;
+    let mut tool_error_after_summary_found = false;
+    for (idx, line) in json_err.lines().enumerate() {
+        let value: serde_json::Value = serde_json::from_str(line).expect("stderr line is JSON");
+        if value["kind"] == "summary" {
+            summary_count += 1;
+            summary_index = Some(idx);
+        }
+        if value["kind"] == "tool_error"
+            && value["message"]
+                .as_str()
+                .is_some_and(|msg| msg.contains("cc failed"))
+            && summary_index.is_some_and(|s| idx > s)
+        {
+            tool_error_after_summary_found = true;
+        }
+    }
+    assert_eq!(summary_count, 1, "{json_err}");
+    assert!(tool_error_after_summary_found, "{json_err}");
+    assert_empty(&tmp);
+
+    let always_bad_cc = custom_cc(
+        "run_fallback_always_bad_cc",
+        "if [ \"$1\" = \"--version\" ]; then exec \"$REAL_CC\" \"$@\"; fi\n\
+         out=''\n\
+         prev=''\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$prev\" = \"-o\" ]; then out=$arg; fi\n\
+           prev=$arg\n\
+         done\n\
+         printf '#!/nonexistent/x\\n' > \"$out\"\n\
+         chmod 700 \"$out\"",
+    );
+    let spawn_cache = scratch_path::empty_dir("run_fallback_always_bad_cache");
+    let spawn_out = sisu_run_cached(&spawn_cache, &tmp)
+        .env("PATH", &always_bad_cc)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let spawn_err = String::from_utf8_lossy(&spawn_out.stderr);
+    assert_eq!(spawn_out.status.code(), Some(1), "{spawn_err}");
+    assert!(spawn_err.contains("cannot run"), "{spawn_err}");
     assert_empty(&tmp);
 }
 

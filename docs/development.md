@@ -1503,9 +1503,9 @@ $ ./fib
 ```
 
 `sisu run` caches clean executables (builds with no warnings) for files and
-inline programs. On a miss, or when caching is disabled or unavailable, it
-builds into a private temporary directory, runs the program, and removes the
-directory. The cache lives in `$SISU_CACHE_DIR/run`, else in
+inline programs. On a miss, it builds in a staging directory inside the cache,
+moves the executable into place, and runs it. When a build has warnings, or
+caching is disabled or unavailable, it builds in a private temporary directory. The cache lives in `$SISU_CACHE_DIR/run`, else in
 `$XDG_CACHE_HOME/sisu/run` when `XDG_CACHE_HOME` is absolute, else in
 `~/Library/Caches/sisu/run` on macOS or `~/.cache/sisu/run` on Linux.
 `SISU_CACHE_MAX_SIZE` sets the LRU size cap (default 1 GiB) and accepts

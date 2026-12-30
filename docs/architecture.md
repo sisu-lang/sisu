@@ -665,7 +665,8 @@ threads.
 
 **Link step** (`link.rs`). Before it reads the source, the driver checks
 that the runtime archive exists, and that the output's directory and the
-temporary directory exist. The temporary directory must be writable. For the
+temporary directory exist. `sisu run` reads the source first, and a cache hit
+skips the checks of the temporary directory and `cc`. The temporary directory must be writable. For the
 output, either the existing file or its directory must be writable, and a
 symbolic link is not checked. On macOS, the existing file must be writable,
 because Apple's `ld64` does not replace it. If its directory cannot be
