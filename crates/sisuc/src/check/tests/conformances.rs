@@ -5598,10 +5598,8 @@ fn listed_conformances_should_reject_an_associated_type_argument() {
         ),
         (
             "aliased associated type argument",
-            format!(
-                "{head}type ItemOf<X> = X.Item\nstruct NodeAlias<U: Has>: I<ItemOf<U>> {{\n    u: U\n}}\nfn main() {{}}\n"
-            ),
-            vec![(Code::CannotExtend, (6, 27))],
+            "interface HasPart {\n    type Part\n}\ninterface I<U> {}\ntype ItemOf<X> = X.Part\nstruct NodeAlias<U: HasPart>: I<ItemOf<U>> {\n    u: U\n}\nfn main() {}\n".to_string(),
+            vec![(Code::CannotExtend, (6, 31))],
         ),
         (
             "associated type on bounded interface without bound on Item",

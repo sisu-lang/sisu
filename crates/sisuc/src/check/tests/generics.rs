@@ -12923,10 +12923,10 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
     ] {
         let src = format!(
-            "interface Has {{ type Item }}\n\
-             struct Wrap<T>: Has {{ v: T; type Item = T }}\n\
+            "interface Has {{ type Part }}\n\
+             struct Wrap<T>: Has {{ v: T; type Part = T }}\n\
              struct Two<A, B> {{ a: A?; b: B? }}\n\
-             type TwoItem<T> = Two<T, T.Item>\n\
+             type TwoItem<T> = Two<T, T.Part>\n\
              fn main() {{\n\
                  let _xs = {array_expr}\n\
              }}\n"
@@ -13331,10 +13331,10 @@ fn openable_call_controls_should_stay_unchanged() {
         ),
         (
             "two_item_implicit_wrap_literal_rejected, unchanged",
-            "interface Has { type Item }\n\
-             struct Wrap<T>: Has { v: T; type Item = T }\n\
+            "interface Has { type Part }\n\
+             struct Wrap<T>: Has { v: T; type Part = T }\n\
              struct Two<A, B> { a: A?; b: B? }\n\
-             type TwoItem<T> = Two<T, T.Item>\n\
+             type TwoItem<T> = Two<T, T.Part>\n\
              fn main() {\n\
                  let _xs = [TwoItem(a: Some(Wrap(v: 1)), b: 1), Two<Wrap<i64?>, i64?>(a: None, b: None)]\n\
              }\n",
@@ -13845,10 +13845,10 @@ fn openable_call_should_reject_explicit_some_with_optional_payload() {
         ),
         (
             "two_item_nested_some_triple_wrap",
-            "interface Has { type Item }\n\
-             struct Wrap<T>: Has { v: T; type Item = T }\n\
+            "interface Has { type Part }\n\
+             struct Wrap<T>: Has { v: T; type Part = T }\n\
              struct Two<A, B> { a: A?; b: B? }\n\
-             type TwoItem<T> = Two<T, T.Item>\n\
+             type TwoItem<T> = Two<T, T.Part>\n\
              fn main() {\n\
                  let _xs = [TwoItem(a: Some(Wrap(v: Some(1))), b: Some(1)), Two<Wrap<i64??>, i64??>(a: None, b: None)]\n\
              }\n",
@@ -16330,12 +16330,12 @@ fn applied_bound_should_preserve_semantics_across_deferred_paths() {
         ),
         (
             "deferred implied alias bound conforms after open base settles",
-            "interface Elem { type Item }\nstruct Good: Elem { type Item = i64 }\nstruct Two<A, B> { a: A?; b: B? }\ntype TwoItem<T> = Two<T, T.Item>\nfn main() {\n    let t = None\n    let _x = TwoItem(a: t, b: None)\n    let _k: Good? = t\n}",
+            "interface Elem { type Part }\nstruct Good: Elem { type Part = i64 }\nstruct Two<A, B> { a: A?; b: B? }\ntype TwoItem<T> = Two<T, T.Part>\nfn main() {\n    let t = None\n    let _x = TwoItem(a: t, b: None)\n    let _k: Good? = t\n}",
             &[],
         ),
         (
             "deferred implied alias bound reports E0154 after open base settles",
-            "interface Elem { type Item }\nstruct Bad {}\nstruct Two<A, B> { a: A?; b: B? }\ntype TwoItem<T> = Two<T, T.Item>\nfn main() {\n    let t = None\n    let _x = TwoItem(a: t, b: None)\n    let _k: Bad? = t\n}",
+            "interface Elem { type Part }\nstruct Bad {}\nstruct Two<A, B> { a: A?; b: B? }\ntype TwoItem<T> = Two<T, T.Part>\nfn main() {\n    let t = None\n    let _x = TwoItem(a: t, b: None)\n    let _k: Bad? = t\n}",
             &[(Code::NotConform, "TwoItem(a: t, b: None)")],
         ),
         (

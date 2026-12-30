@@ -5135,7 +5135,7 @@ const QUEUED_CHECK_ROWS: [(&str, &str, &[Wanted]); 3] = [
     ),
     (
         "q1, an alias that reads a member",
-        "interface Has {\n    type Item\n}\ninterface G<X> {}\ntype Al<T> = T.Item\ninterface J<T: Has>: G<Al<T>> {}\nfn main() {}",
+        "interface Has {\n    type Part\n}\ninterface G<X> {}\ntype Al<T> = T.Part\ninterface J<T: Has>: G<Al<T>> {}\nfn main() {}",
         &[(Code::InheritedArgument, (6, 24))],
     ),
     (
