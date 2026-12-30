@@ -1915,6 +1915,13 @@ fn move_required_while_held_by_read_binding_should_omit_safe_fix() {
             ),
             true,
         ),
+        (
+            "disjoint field in open call, unchanged",
+            format!(
+                "{PREAMBLE}\nfn take_two(a: File, move b: File) {{ print(a.size() + b.close()) }}\nfn main() {{ let c = make_conn(); take_two(c.f, c.g) }}"
+            ),
+            true,
+        ),
     ];
     for (label, src, expect_safe) in &cases {
         let (_, ds) = checked(src);
