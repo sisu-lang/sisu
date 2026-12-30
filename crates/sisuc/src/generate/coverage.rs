@@ -647,6 +647,7 @@ const GAP_POINTS: &[&str] = &[
     "finish_deferred_formats",
     "finish_deferred_ops",
     "unify_unit_return",
+    "function_field",
 ];
 
 /// The joins that `Gen::gap_forms` writes in both orders of their members, each with how to find
@@ -8841,6 +8842,59 @@ fn main() {
         (
             "bare return in a unit function does not call unify_unit_return",
             "fn f() {\n    return\n}\nfn main() {\n    f()\n}",
+            &[],
+        ),
+        (
+            "open generic struct calling a function field marks function_field",
+            r#"struct GapFnBox<T> {
+    xs: [T]
+    cb: (i64) -> i64
+}
+fn gap_fn_inc(x: i64) -> i64 { x + 1 }
+fn main() {
+    let mut b = GapFnBox(xs: [], cb: gap_fn_inc)
+    let out = b.cb(1)
+    b.xs.push("a")
+    print("{out} {b.xs.len()}")
+}"#,
+            &["function_field"],
+        ),
+        (
+            "closed non-generic struct calling a function field does not mark function_field",
+            "struct Box {\n    cb: (i64) -> i64\n}\nfn inc(x: i64) -> i64 { x + 1 }\nfn main() {\n    let b = Box(cb: inc)\n    print(b.cb(1))\n}",
+            &[],
+        ),
+        (
+            "open generic struct calling its own method does not mark function_field",
+            r#"struct Box<T> {
+    xs: [T]
+    fn cb(self, x: i64) -> i64 { x + 1 }
+}
+fn main() {
+    let mut b = Box(xs: [])
+    let out = b.cb(1)
+    b.xs.push("a")
+    print("{out} {b.xs.len()}")
+}"#,
+            &[],
+        ),
+        (
+            "open generic struct calling a conformance method does not mark function_field",
+            r#"interface I {
+    fn cb(self, x: i64) -> i64
+}
+struct Box<T> {
+    xs: [T]
+}
+extend<T> Box<T>: I {
+    fn cb(self, x: i64) -> i64 { x + 1 }
+}
+fn main() {
+    let mut b = Box(xs: [])
+    let out = b.cb(1)
+    b.xs.push("a")
+    print("{out} {b.xs.len()}")
+}"#,
             &[],
         ),
     ];
