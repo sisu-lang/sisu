@@ -9924,4 +9924,9 @@ fn main() {{\n    let b = f1(Big({args}))\n    print(b.a0 + f2(1))\n}}\n"
         codegen.memory_values.borrow().is_empty(),
         "f2 should start with an empty memory_values map"
     );
+    assert_eq!(
+        codegen.memory_values.borrow().capacity(),
+        0,
+        "f2 should not keep f1's memory_values table capacity"
+    );
 }
