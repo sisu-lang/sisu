@@ -761,14 +761,14 @@ The compiler is fuzzed in two stages:
 
 Status: agreed 2026-12-29 ([ADR 0027](adr/0027-what-sisu-is-for.md)). Sisu
 grows through four capability horizons instead of rushing a premature 1.0
-release. High-scale I/O, `Arena`, advanced `sisu verify` gates, `const fn`,
+release. High-scale I/O, advanced `sisu verify` gates, `const fn`,
 static reflection, and self-hosting all land before any stability freeze.
 
 | Horizon | Focus | Key deliverables |
 | --- | --- | --- |
 | Immediate standalone | Fast script iteration | `sisu run` build caching (`XDG` cache, atomic writes, size cap, skip on warnings, `--no-cache`) |
 | Horizon 1 | Core language and correctness | `M9` -> `M12` -> `NoCopy` implicit `drop` -> `M10` -> core language completeness -> `M11` incremental-ready modules and core primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) |
-| Horizon 2 | Systems and application bring-up | `@cfg`, `is` patterns, `let`-chains, `Arena<T>`, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
+| Horizon 2 | Systems and application bring-up | `@cfg`, `is` patterns, `let`-chains, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
 | Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, offline Z3 verifier, `--report-*`, `--emit api`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
 | Horizon 4 | Stability and maturity | Formal specification (100% [ADR 0050](adr/0050-reference-rules-have-ids-that-tests-name.md) rule IDs + grammar), stability and editions policy, stable release promotion |
 
@@ -1382,17 +1382,16 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 
 ### Systems data and performance
 
-- **`Arena<T>` with generational IDs.** Value semantics removed classes and
-  `weak` ([ADR 0046](adr/0046-structs-replace-classes.md)). A standard library
-  `Arena<T>` gives memory-safe handle-based graphs, ASTs, caches, and game
-  entities without raw pointers or cycles. Per ADR 0046, a copied arena cannot
-  catch a stale ID from its sibling copy.
-- **`FixedArray<T, N>`.** Inline fixed-size arrays on the stack or inside
-  structs with no header, count, or heap allocation
-  ([docs/register.md](register.md)). Generic code over `N` joins once
-  Horizon 3 adds `const fn` evaluation.
-- **Portable SIMD (`Simd<T, N>`).** Fixed-width vector values (such as
-  `Simd<f32, 4>` or `Simd<u8, 16>`) lowered directly to LLVM vector IR.
+- **`FixedArray<T, N>` and portable `Simd<T, N>`.** Proposed in
+  [ADR 0065](adr/0065-fixed-arrays-and-portable-simd-are-inline-value-types.md)
+  (2026-12-30). `FixedArray<T, N>` stores inline fixed-size arrays with no
+  header, count, or heap allocation. It supports `NoCopy` elements, C
+  `extern struct` fields, and expected-type `[...]` and `[v; N]` literals.
+  `Simd<T, N>` and `SimdMask<N>` lower portable vectors (up to 64 bytes)
+  directly to LLVM vector IR, with IEEE 754 float lanes and wrapping integer
+  lanes. Generic code over `N` joins once Horizon 3 adds `const fn` evaluation.
+  `Arena<T>` stays on hold until real programs require it
+  ([ADR 0046](adr/0046-structs-replace-classes.md)).
 - **Runtime and LLVM performance.** Make `lld` the default linker when
   installed (`--linker lld` already ships) and evaluate hot-runtime IR inlining
   or LTO. Keep `mir` optimizations measured by benchmarks: ADR 0029 borrowed
@@ -1633,8 +1632,11 @@ on real systems software and self-hosting:
   and Horizon 2 adds task-isolated panic unwinding before full file handles.
 - **`Map` iteration order.** Open before milestone 11 part 2: decide whether
   `Map` keeps insertion order or leaves iteration order unspecified.
-- **`FixedArray<T, N>` literal syntax.** Open before Horizon 2: Rust's
-  `[i64; 3]` clashes with today's `[x; n]` growable array fill syntax.
+- **`FixedArray<T, N>` literal syntax.** Proposed in
+  [ADR 0065](adr/0065-fixed-arrays-and-portable-simd-are-inline-value-types.md)
+  (2026-12-30): expected-type `[...]` and `[v; N]` build `FixedArray<T, N>`
+  inline, while untyped literals remain `[T]` and explicit `FixedArray(...)`
+  infers `N`.
 - **Same-scope shadowing.** Resolved in milestone 4: allowed. `let n = n.trim()`
   in the same scope declares a new binding, and the old one stays visible to
   its own right-hand side.

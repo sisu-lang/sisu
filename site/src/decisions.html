@@ -4,9 +4,9 @@ The design decisions behind Sisu, each written down as a short record with its r
   <section class="ph"><div class="w">
     <h1>Design decisions</h1>
     <p class="lede">Every design choice in Sisu is written down with its reasons, as a short decision record. This page lists them all.</p>
-    <p class="meta">{{adr-count}} records · at commit aa17507d</p>
+    <p class="meta">{{adr-count}} records · at commit 86b21c7c</p>
   </div></section>
-  <!-- source: docs/adr/ (64 files, 0001 to 0064), README.md ("Read why a design choice was made") -->
+  <!-- source: docs/adr/ (65 files, 0001 to 0065), README.md ("Read why a design choice was made") -->
 
   <div class="w doc">
     <nav class="toc" aria-label="On this page"><details open><summary>On this page</summary><ol>
@@ -103,8 +103,9 @@ The design decisions behind Sisu, each written down as a short record with its r
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0052-a-join-takes-the-type-of-one-of-its-members.md"><span class="num">0052</span><b>A join takes the type of one of its members<small>amended by 0056</small></b><span>The branches, elements, <code>break</code> values, operands and generic call arguments of a join get the type of one member, which each other member converts to, in each order.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0053-a-type-comes-from-the-uses-in-its-body.md"><span class="num">0053</span><b>A type comes from the uses in its body<small>amended by 0056</small></b><span>A <code>let</code> without a type keeps its inference variables open so later uses in the same body settle them, while signatures stay written.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0056-number-types-convert-only-when-written.md"><span class="num">0056</span><b>Number types convert only when written</b><span>Ten built-in number types convert directly with <code>T(x)</code> or <code>T(wrapping: x)</code>, literal arguments take the target type, and no conversion is implicit.</span></a></li>
+        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0065-fixed-arrays-and-portable-simd-are-inline-value-types.md"><span class="num">0065</span><b>Fixed arrays and portable SIMD are inline value types<small>proposed</small></b><span><code>FixedArray&lt;T, N&gt;</code>, <code>Simd&lt;T, N&gt;</code>, and <code>SimdMask&lt;N&gt;</code> live inline with compile-time lengths, expected-type array literals, and portable LLVM vector lowering.</span></a></li>
       </ul>
-      <!-- source: docs/adr/0014-strings-are-utf-8-values.md, docs/adr/0017-floats-follow-ieee-754.md, docs/adr/0018-a-conversion-that-can-fail-returns-an-optional.md, docs/adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md, docs/adr/0024-optionals-nest.md, docs/adr/0032-while-true-without-break-is-never.md, docs/adr/0034-loop-and-loop-labels.md, docs/adr/0036-every-type-prints-and-printing-an-optional-warns.md, docs/adr/0037-assignment-through-optional-chaining.md, docs/adr/0052-a-join-takes-the-type-of-one-of-its-members.md, docs/adr/0053-a-type-comes-from-the-uses-in-its-body.md, docs/adr/0056-number-types-convert-only-when-written.md -->
+      <!-- source: docs/adr/0014-strings-are-utf-8-values.md, docs/adr/0017-floats-follow-ieee-754.md, docs/adr/0018-a-conversion-that-can-fail-returns-an-optional.md, docs/adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md, docs/adr/0024-optionals-nest.md, docs/adr/0032-while-true-without-break-is-never.md, docs/adr/0034-loop-and-loop-labels.md, docs/adr/0036-every-type-prints-and-printing-an-optional-warns.md, docs/adr/0037-assignment-through-optional-chaining.md, docs/adr/0052-a-join-takes-the-type-of-one-of-its-members.md, docs/adr/0053-a-type-comes-from-the-uses-in-its-body.md, docs/adr/0056-number-types-convert-only-when-written.md, docs/adr/0065-fixed-arrays-and-portable-simd-are-inline-value-types.md -->
 
       <h2 id="errors">Errors and diagnostics</h2>
       <ul class="rows">
