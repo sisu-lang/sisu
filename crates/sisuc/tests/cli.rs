@@ -502,7 +502,7 @@ fn run_should_take_codegen_units() {
     let code = "fn one() -> i64 {\n    1\n}\n\nfn main() {\n    print(one() + 1)\n}\n";
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
-        .args(["run", "--codegen-units", "2", "-e", code])
+        .args(["run", "--no-cache", "--codegen-units", "2", "-e", code])
         .output()
         .expect("sisu starts");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -539,7 +539,7 @@ fn main() {
 ";
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
-        .args(["run", "--codegen-units", "2", "-e", code])
+        .args(["run", "--no-cache", "--codegen-units", "2", "-e", code])
         .output()
         .expect("sisu starts");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -599,7 +599,7 @@ fn main() {
 ";
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
-        .args(["run", "--codegen-units", "2", "-e", code])
+        .args(["run", "--no-cache", "--codegen-units", "2", "-e", code])
         .output()
         .expect("sisu starts");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -2718,7 +2718,7 @@ fn build_and_run_should_accept_an_empty_temporary_directory() {
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(&dir)
         .env("TMPDIR", "")
-        .args(["run", "one.sisu"])
+        .args(["run", "--no-cache", "one.sisu"])
         .output()
         .expect("sisu starts");
     assert_eq!(
@@ -3046,7 +3046,8 @@ fn sisu_run(tmp: &Path) -> Command {
     command
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests"))
         .env("TMPDIR", tmp)
-        .arg("run");
+        .arg("run")
+        .arg("--no-cache");
     command
 }
 
@@ -3574,7 +3575,7 @@ fn run_should_succeed_and_leave_nothing_under_a_restrictive_umask() {
     let out = Command::new("sh")
         .args(["-c", "umask 0200; exec \"$@\"", "sh"])
         .arg(env!("CARGO_BIN_EXE_sisu"))
-        .args(["run", "-e", "fn main() { print(42) }"])
+        .args(["run", "--no-cache", "-e", "fn main() { print(42) }"])
         .env("TMPDIR", &tmp)
         .output()
         .expect("sh starts");
@@ -4312,29 +4313,59 @@ fn run_should_reject_timings() {
 }
 
 /// GIVEN a program that runs
-/// WHEN a command gets a flag of the root command, such as `-v` or `--version`, in any place
+/// WHEN a command gets a flag of the root command or `sisu run` in any place
 /// THEN the exit code is 2
-/// AND standard error says that the command does not take the flag
-/// AND standard error says that only `sisu` with no command takes it
+/// AND standard error names the command that takes the flag
 /// AND standard error has no `--` tip for the flag
 #[test]
 fn commands_should_reject_a_root_flag_with_no_tip_for_a_value() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     fs::write(dir.join("root_flag.sisu"), CLEAN).expect("writes");
-    let rows: [(&[&str], &str, &str); 7] = [
-        (&["check", "-v", "root_flag.sisu"], "check", "-v"),
+    let rows: [(&[&str], &str, &str, &str); 7] = [
+        (
+            &["check", "-v", "root_flag.sisu"],
+            "check",
+            "-v",
+            "`sisu run` takes it",
+        ),
         (
             &["check", "--verbose", "root_flag.sisu"],
             "check",
             "--verbose",
+            "`sisu run` takes it",
         ),
-        (&["build", "-V", "root_flag.sisu"], "build", "-V"),
-        (&["run", "--version", "root_flag.sisu"], "run", "--version"),
-        (&["check", "root_flag.sisu", "-v"], "check", "-v"),
-        (&["explain", "-v", "E0001"], "explain", "-v"),
-        (&["check", "-vV", "root_flag.sisu"], "check", "-v"),
+        (
+            &["build", "-V", "root_flag.sisu"],
+            "build",
+            "-V",
+            "only `sisu` with no command takes it",
+        ),
+        (
+            &["run", "--version", "root_flag.sisu"],
+            "run",
+            "--version",
+            "only `sisu` with no command takes it",
+        ),
+        (
+            &["check", "root_flag.sisu", "-v"],
+            "check",
+            "-v",
+            "`sisu run` takes it",
+        ),
+        (
+            &["explain", "-v", "E0001"],
+            "explain",
+            "-v",
+            "`sisu run` takes it",
+        ),
+        (
+            &["check", "-vV", "root_flag.sisu"],
+            "check",
+            "-v",
+            "`sisu run` takes it",
+        ),
     ];
-    for (args, command, flag) in rows {
+    for (args, command, flag, owner) in rows {
         let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
             .current_dir(dir)
             .args(args)
@@ -4342,9 +4373,7 @@ fn commands_should_reject_a_root_flag_with_no_tip_for_a_value() {
             .expect("sisu starts");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
-        let want = format!(
-            "`sisu {command}` does not take `{flag}`; only `sisu` with no command takes it"
-        );
+        let want = format!("`sisu {command}` does not take `{flag}`; {owner}");
         assert!(stderr.contains(&want), "{args:?}: {stderr}");
         assert!(
             !stderr.contains(&format!("-- {flag}")),
@@ -4709,4 +4738,91 @@ fn adding_test_should_not_hide_mono_error_in_unused_function() {
     assert_eq!(build.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(stderr.contains("E0163"), "stderr: {stderr}");
+}
+
+/// GIVEN an inline program that prints 1
+/// WHEN `sisu run` runs with `--format json` and either `--verbose` or `-v`
+/// THEN the exit code is 2
+/// AND standard error says that `--verbose` does not work with `--format json`
+#[test]
+fn run_should_reject_verbose_with_json_format() {
+    for flag in ["--verbose", "-v"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .args([
+                "run",
+                flag,
+                "--format",
+                "json",
+                "-e",
+                "fn main() { print(1) }",
+            ])
+            .output()
+            .expect("sisu starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{flag}: {stderr}");
+        assert!(
+            stderr.contains("`--verbose` does not work with `--format json`"),
+            "{flag}: {stderr}"
+        );
+    }
+}
+
+/// GIVEN commands other than `sisu run`
+/// WHEN they get `--no-cache` or `-v`
+/// THEN the exit code is 2 and standard error names `sisu run` as the command that takes it
+/// AND `sisu -vV` still exits 0 and prints `commit:`, `host:`, and `llvm:`
+#[test]
+fn run_cache_flags_should_be_rejected_by_other_commands() {
+    let rows: [(&[&str], &str, &str); 3] = [
+        (&["build", "--no-cache"], "build", "--no-cache"),
+        (&["check", "--no-cache"], "check", "--no-cache"),
+        (&["build", "-v"], "build", "-v"),
+    ];
+    for (args, command, flag) in rows {
+        let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .args(args)
+            .output()
+            .expect("sisu starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        let want = format!("`sisu {command}` does not take `{flag}`; `sisu run` takes it");
+        assert!(stderr.contains(&want), "{args:?}: {stderr}");
+    }
+    let version = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .arg("-vV")
+        .output()
+        .expect("sisu starts");
+    let stdout = String::from_utf8_lossy(&version.stdout);
+    let stderr = String::from_utf8_lossy(&version.stderr);
+    assert_eq!(version.status.code(), Some(0), "{stderr}");
+    assert!(stdout.contains("commit: "), "{stdout}");
+    assert!(stdout.contains("host: "), "{stdout}");
+    assert!(stdout.contains("llvm: "), "{stdout}");
+}
+
+/// GIVEN an inline program that prints `args.len()`
+/// WHEN `sisu run -e` runs with trailing `-v` and `--no-cache`
+/// THEN the exit code is 0 and standard output is `2`
+#[test]
+fn run_should_pass_trailing_cache_flags_to_main() {
+    let cache = scratch_path::empty_dir("run_trailing_cache_flags_cache");
+    let tmp = scratch_path::empty_dir("run_trailing_cache_flags_tmp");
+    let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env("SISU_CACHE_DIR", &cache)
+        .env("TMPDIR", &tmp)
+        .args([
+            "run",
+            "-e",
+            "fn main(args: [string]) { print(args.len()) }",
+            "-v",
+            "--no-cache",
+        ])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n", "{stderr}");
 }

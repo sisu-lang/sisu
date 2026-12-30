@@ -11,7 +11,9 @@ use std::process::{Command, ExitCode, ExitStatus};
 
 use crate::report::{Format, tool_error_after_summary};
 use crate::timings::Timings;
-use crate::{Backend, Report, Source, compile, fresh_names, front_end, link, read_source};
+use crate::{
+    Backend, Report, RunOptions, Source, compile, fresh_names, front_end, link, read_source,
+};
 
 /// Compiles `source` and runs it with `args`, its stdin, stdout and stderr those of `sisu`.
 /// Finishes `reporter`, which writes in `format`, before the program starts.
@@ -21,7 +23,11 @@ pub(crate) fn run(
     source: &Source,
     args: &[OsString],
     backend: &Backend,
+    options: RunOptions,
 ) -> ExitCode {
+    if options.no_cache && options.verbose {
+        reporter.raw_line("sisu: cache: disabled (--no-cache)");
+    }
     let built = build(&mut reporter, source, backend);
     // The warnings and their summary come before anything the program writes.
     let complete = reporter.finish();
