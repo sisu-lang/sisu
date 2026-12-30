@@ -846,3 +846,21 @@ fn a_closed_enum_alias_labeled_variant_should_give_field_origin() {
         ),
     );
 }
+
+#[test]
+fn a_non_generic_labeled_variant_should_give_field_origin() {
+    origin_rows(&[(
+        "direct non-generic labeled variant with alias field",
+        "type Age = i64\nenum E {\n    Named(v: Age, w: i64)\n}\nfn main() {\n    let _a = E.Named(v: \"s\", w: 1)\n}\n",
+        (6, 25),
+        Explained::Label(3, 14),
+    )]);
+    assert_eq!(
+        parity::parity_found(
+            "type Age = i64\nenum E {\n    Named(v: Age, w: i64)\n}\nfn main() {\n    let _a = E.Named(v: \"s\", w: 1)\n}\n"
+        ),
+        parity::parity_found(
+            "type Age = i64\nenum E<T> {\n    Named(v: Age, w: T)\n}\nfn main() {\n    let _a = E.Named(v: \"s\", w: 1)\n}\n"
+        ),
+    );
+}
