@@ -388,6 +388,22 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
         // The out pointers of the entry go on to the method, in the order they came.
         forwarded.extend(entry.out_ptrs.into_iter().flatten());
+        // The caller borrows a plain move-only argument (`DynArgMode::MoveOnlyRead`), so the entry
+        // retains it when the concrete method expects an owned parameter.
+        for (i, local) in function.locals[..function.params]
+            .iter()
+            .enumerate()
+            .skip(1)
+        {
+            if !function.borrowed[i]
+                && !function.muts[i]
+                && !function.move_params[i]
+                && local.counted
+                && local.move_only
+            {
+                self.retain(method_args[i].0, local.ty);
+            }
+        }
         let result = self
             .emit_call(
                 CallTarget::Direct(method),
@@ -406,15 +422,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .enumerate()
             .skip(1)
         {
-            if function.borrowed[i]
-                && local
-                    .ty
-                    .is_counted(&self.program.enums, &self.program.structs)
-                && !local.ty.is_move_only(
-                    |id| self.program.structs[id.0].move_only,
-                    |id| self.program.enums[id.0].move_only,
-                )
-            {
+            if function.borrowed[i] && local.counted && !local.move_only {
                 self.release(method_args[i].0, local.ty);
             }
         }
