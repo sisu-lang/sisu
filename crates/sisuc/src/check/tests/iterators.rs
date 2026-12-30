@@ -308,6 +308,15 @@ fn main() {
 }
 ";
     codes(unknown, &[(Code::TypeArguments, (3, 19))]);
+
+    let args_src = "\
+fn main() {
+    let r = 0..3
+    let _ = r.iter(1)
+}
+";
+    let found: Vec<_> = diags(args_src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(found, [Code::ArgumentCount]);
 }
 
 #[test]
@@ -746,29 +755,8 @@ fn main() {{
 }
 
 #[test]
-fn generated_iter_should_reject_arguments_and_type_args() {
-    let args_src = "\
-fn main() {
-    let r = 0..3
-    let _ = r.iter(1)
-}
-";
-    let codes: Vec<_> = diags(args_src).into_iter().map(|d| d.code()).collect();
-    assert_eq!(codes, [Code::ArgumentCount]);
-
-    let ty_args_src = "\
-fn main() {
-    let r = 0..3
-    let _ = r.iter<i64>()
-}
-";
-    let codes: Vec<_> = diags(ty_args_src).into_iter().map(|d| d.code()).collect();
-    assert_eq!(codes, [Code::TypeArguments]);
-}
-
-#[test]
 fn for_move_on_temporary_iterable_should_be_rejected() {
-    let src = "\
+    let arr_src = "\
 fn make() -> [i64] {
     [1, 2]
 }
@@ -779,8 +767,31 @@ fn main() {
     }
 }
 ";
-    let codes: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
-    assert!(codes.contains(&Code::CannotMove), "{codes:?}");
+    let arr_codes: Vec<_> = diags(arr_src).into_iter().map(|d| d.code()).collect();
+    assert!(arr_codes.contains(&Code::CannotMove), "{arr_codes:?}");
+
+    let bag_src = "\
+struct Bag: Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    n: i64
+    fn iter(self) -> Range<i64> {
+        0..self.n
+    }
+}
+
+fn make_bag() -> Bag {
+    Bag(n: 2)
+}
+
+fn main() {
+    for x in move make_bag() {
+        print(x)
+    }
+}
+";
+    let bag_codes: Vec<_> = diags(bag_src).into_iter().map(|d| d.code()).collect();
+    assert!(bag_codes.contains(&Code::CannotMove), "{bag_codes:?}");
 }
 
 #[test]
@@ -800,7 +811,7 @@ fn main() {
     for x in move c {
         print(x)
     }
-    for y in move c {
+    for y in c {
         print(y)
     }
 }
@@ -824,4 +835,99 @@ fn main() {
 ";
     let codes: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
     assert_eq!(codes, [Code::MoveOnlyNeedsCopy]);
+}
+
+#[test]
+fn move_on_generated_iter_should_be_rejected() {
+    let for_src = "\
+fn main() {
+    let r = 0..3
+    for _ in move r.iter() {}
+}
+";
+    let for_codes: Vec<_> = diags(for_src).into_iter().map(|d| d.code()).collect();
+    assert!(for_codes.contains(&Code::CannotMove), "{for_codes:?}");
+
+    let let_src = "\
+fn main() {
+    let r = 0..3
+    let x = move r.iter()
+    print(r)
+    print(x)
+}
+";
+    let let_codes: Vec<_> = diags(let_src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(let_codes, [Code::CannotMove]);
+}
+
+#[test]
+fn user_extend_on_range_should_report_conforms_twice() {
+    let display_src = "\
+struct Pt { x: i64 }
+extend Range<Pt>: Display {
+    fn to_string(self) -> string { \"pts\" }
+}
+fn main() {
+    print(\"x\")
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, display_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::ConformsTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+
+    let iter_src = "\
+extend Range<i64>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, iter_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::ConformsTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+}
+
+#[test]
+fn range_conflicting_with_prelude_iterator_should_be_defined_twice() {
+    let iterable_src = "\
+extend Range<i64>: Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    fn iter(self) -> Range<i64> { self }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, iterable_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::DefinedTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+
+    let method_src = "\
+extend Range<i64> {
+    fn iter(self) -> string { \"nope\" }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, method_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::DefinedTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+}
+
+#[test]
+fn generated_iter_on_move_only_iterator_should_report_move_only_needs_copy() {
+    let src = "\
+struct L: Iterator, NoCopy {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+fn main() {
+    let l = L()
+    let _ = l.iter()
+}
+";
+    let found: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(found, [Code::MoveOnlyNeedsCopy]);
 }

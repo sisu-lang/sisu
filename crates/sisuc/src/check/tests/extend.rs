@@ -938,3 +938,168 @@ fn interface_extension_should_reject_unused_param_and_self_annotation() {
             .any(|(c, _)| c == Code::Expected)
     );
 }
+
+#[test]
+fn interface_extension_should_reject_spurious_type_arguments() {
+    let src = "\
+interface Shape {
+    fn area(self) -> i64
+}
+extend Shape {
+    fn label(self) -> string {
+        \"ext:{self.area()}\"
+    }
+}
+struct Box: Shape {
+    n: i64
+    fn area(self) -> i64 {
+        self.n
+    }
+}
+fn via_bound<T: Shape>(t: T) -> string {
+    t.label<i64>()
+}
+fn main() {
+    let b = Box(n: 5)
+    print(b.label<NonExistentType>())
+    print(via_bound(b))
+    let a: any Shape = b
+    print(a.label<i64>())
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    let found: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| (d.code(), at(src, d.span())))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Code::TypeArguments, (16, 12)),
+            (Code::TypeArguments, (20, 18)),
+            (Code::TypeArguments, (23, 18)),
+        ]
+    );
+}
+
+#[test]
+fn assoc_bound_interface_extension_should_match_generic_receiver() {
+    let single = "\
+interface Source {
+    type Item
+    fn get(self) -> Item
+}
+extend Source<Item = i64> {
+    fn doubled(self) -> i64 {
+        self.get() * 2
+    }
+}
+struct Box<T> {
+    x: T
+}
+extend<T> Box<T>: Source {
+    type Item = i64
+    fn get(self) -> i64 {
+        21
+    }
+}
+fn call_it<T>(b: Box<T>) -> i64 {
+    b.doubled()
+}
+fn main() {
+    print(call_it(Box(x: \"hi\")))
+}
+";
+    let by_head = "\
+interface Source {
+    type Item
+    fn get(self) -> Item
+}
+extend Source<Item = i64> {
+    fn tag(self) -> i64 {
+        self.get()
+    }
+}
+extend Source<Item = string> {
+    fn tag(self) -> i64 {
+        0
+    }
+}
+struct Tagged<T>: Source {
+    type Item = i64
+    n: i64
+    v: T
+    fn get(self) -> i64 {
+        self.n
+    }
+    fn twice(self) -> i64 {
+        self.tag() * 2
+    }
+}
+fn call_tagged<T>(t: Tagged<T>) -> i64 {
+    t.twice()
+}
+fn main() {
+    print(call_tagged(Tagged(n: 4, v: \"a\")))
+}
+";
+    let parametric = "\
+interface Source {
+    type Item
+    fn get(self) -> Item
+}
+extend<U> Source<Item = [U]> {
+    fn count(self) -> i64 {
+        self.get().len()
+    }
+}
+struct Wrap<T>: Source {
+    type Item = [T]
+    items: [T]
+    fn get(self) -> [T] {
+        self.items
+    }
+}
+fn call_wrap<T>(w: Wrap<T>) -> i64 {
+    w.count()
+}
+fn main() {
+    print(call_wrap(Wrap(items: [1, 2])))
+}
+";
+    for (label, src) in [
+        ("single", single),
+        ("by_head", by_head),
+        ("parametric", parametric),
+    ] {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "{label}: {errors:?}");
+    }
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_exact_conformance_specializations() {
+    use std::fmt::Write as _;
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let mut src = String::from(
+            "interface I {}\nextend I { fn m(self) -> i64 { 0 } }\nstruct Box<T> {\n    v: T\n}\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "struct S{i} {{}}");
+            let _ = writeln!(src, "extend Box<S{i}>: I {{}}");
+        }
+        let _ = writeln!(src, "fn main() {{");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _ = Box(v: S{i}()).m()");
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        drop(checked_with(PRELUDE_SOURCE, &src));
+        EXTENSION_PROBES.get()
+    });
+}

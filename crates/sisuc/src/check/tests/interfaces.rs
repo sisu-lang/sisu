@@ -2473,3 +2473,26 @@ fn truncated_result_type_should_omit_broken_e0156_fix() {
         },
     ]);
 }
+
+#[test]
+fn duplicate_assoc_binding_in_bound_should_be_defined_twice() {
+    let bound_src = "\
+fn f<I: Iterator<Item = i64, Item = string>>(mut it: I) {
+    let _ = it.next()
+}
+fn main() {}
+";
+    codes(bound_src, &[(Code::DefinedTwice, (1, 30))]);
+
+    let extend_src = "\
+interface Has {
+    type Item
+    fn get(self) -> Item
+}
+extend Has<Item = i64, Item = string> {
+    fn f(self) -> i64 { 1 }
+}
+fn main() {}
+";
+    codes(extend_src, &[(Code::DefinedTwice, (5, 24))]);
+}
