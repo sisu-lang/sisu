@@ -74,6 +74,7 @@ pub(crate) use crate::tir::{LocalId, Type, UnaryOp};
 mod adapt;
 mod certify;
 mod drops;
+mod effects;
 mod elaborate;
 mod hoist;
 mod liveness;
@@ -686,7 +687,7 @@ impl Statement {
                 function.locals[dest.0].counted
             }
             Statement::Store { value, reuse, .. } => {
-                reuse.is_some() || certify::counted_value(function, value)
+                reuse.is_some() || effects::counted_value(function, value)
             }
             Statement::MakeUnique { .. } | Statement::Push { .. } | Statement::Pop { .. } => true,
             Statement::Release(_)

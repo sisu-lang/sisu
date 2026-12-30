@@ -1,7 +1,7 @@
 //! Borrowed-parameter inference (ADR 0029): a counted parameter is borrowed unless its function
 //! consumes it, and a call passes a borrowed argument in place.
 //!
-//! The walk reads the mir as lowering left it, through the certifier's visitor with `lowered`,
+//! The walk reads lowered mir through `effects` with `MirState::Lowered`,
 //! where a `use` consumes its local as a move does. A local is consumed when it is moved into a
 //! field, an aggregate, a return, a named local, a join's result or an operation that takes its
 //! operand, such as `concat`. One graph covers the whole program. Its nodes are each function's
@@ -38,7 +38,7 @@
 
 use std::mem;
 
-use super::certify::{self, Effect};
+use super::effects::{self, Effect, MirState};
 use super::{Function, LocalId, Operand, Place, Rvalue, Statement, Terminator};
 use crate::graph::components;
 use crate::tir::{self, FuncId};
@@ -374,9 +374,11 @@ impl Walk<'_> {
             let mut mention = |local: LocalId| {
                 spread[local.0] |= *home[local.0].get_or_insert(b) != b;
             };
-            certify::terminator(&block.term, true, &mut |local, _, _| mention(local));
+            effects::terminator(&block.term, MirState::Lowered, &mut |local, _, _| {
+                mention(local);
+            });
             for stmt in &block.stmts {
-                certify::statement(stmt, true, &mut |local, effect, _| {
+                effects::statement(stmt, MirState::Lowered, &mut |local, effect, _| {
                     mention(local);
                     if matches!(effect, Effect::Assign | Effect::AssignBorrowed) {
                         assigned[local.0] += 1;
@@ -429,14 +431,14 @@ impl Walk<'_> {
                         }
                     }
                 } else {
-                    certify::statement(stmt, true, &mut |local, effect, _| {
+                    effects::statement(stmt, MirState::Lowered, &mut |local, effect, _| {
                         if effect == Effect::Consume {
                             self.graph.seed(self.node(local));
                         }
                     });
                 }
             }
-            certify::terminator(&block.term, true, &mut |local, effect, _| {
+            effects::terminator(&block.term, MirState::Lowered, &mut |local, effect, _| {
                 if effect == Effect::Consume {
                     self.graph.seed(self.node(local));
                 }
@@ -463,7 +465,7 @@ impl Walk<'_> {
         if local.0 < function.params {
             self.graph.edge(self.node(local), param);
         } else if function.owners.contains_key(&local) && borrows[local.0] {
-            if let Some(root) = certify::root(function, local)
+            if let Some(root) = effects::root(function, local)
                 && root.0 < function.params
             {
                 self.graph.edge(self.node(root), param);

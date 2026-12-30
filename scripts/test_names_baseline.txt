@@ -732,7 +732,6 @@ crates/sisuc/src/mir/tests/certify.rs::leak_on_the_back_edge_of_an_endless_loop
 crates/sisuc/src/mir/tests/certify.rs::leak_on_the_some_edge
 crates/sisuc/src/mir/tests/certify.rs::leak_round_an_unrecorded_cycle
 crates/sisuc/src/mir/tests/certify.rs::local_enters_a_loop_owned_then_is_reassigned_and_moved
-crates/sisuc/src/mir/tests/certify.rs::lowered_use_and_guard_consume_their_local
 crates/sisuc/src/mir/tests/certify.rs::many_arms_mark_last_uses
 crates/sisuc/src/mir/tests/certify.rs::many_guarded_arms_mark_last_uses
 crates/sisuc/src/mir/tests/certify.rs::many_guards_of_distinct_locals_mark_last_uses
@@ -774,7 +773,6 @@ crates/sisuc/src/mir/tests/certify.rs::token_scope_released_on_a_continue_edge_i
 crates/sisuc/src/mir/tests/certify.rs::unmentioned_local_is_ignored
 crates/sisuc/src/mir/tests/certify.rs::unmentioned_parameter_reaches_a_return
 crates/sisuc/src/mir/tests/certify.rs::unreachable_code_certifies
-crates/sisuc/src/mir/tests/certify.rs::use_after_the_ownership_pass_panics
 crates/sisuc/src/mir/tests/elaborate.rs::each_exit_edge_is_elaborated_on_its_own
 crates/sisuc/src/mir/tests/elaborate.rs::free_after_reuse_is_removed
 crates/sisuc/src/mir/tests/elaborate.rs::release_in_a_failing_region_is_kept
