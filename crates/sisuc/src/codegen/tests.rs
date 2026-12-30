@@ -2279,6 +2279,184 @@ fn rc_checks_should_guard_retain_release_drop_and_exit() {
     assert!(after_check.contains("ret i32 0"), "{main}");
 }
 
+/// GIVEN a program with a recursive enum that unboxes a boxed payload.
+/// WHEN codegen compiles it with `--rc-checks`.
+/// THEN `@sisu_rc.unbox.Expr` checks `count < 1` before loading payload or testing `count == 1`.
+#[test]
+fn rc_checks_should_guard_box_unbox_before_payload_load() {
+    let context = Context::create();
+    let src = "\
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+
+fn swap(e: Expr) -> Expr {
+    match e {
+        Add(l, r) => Expr.Add(r, l)
+        other => other
+    }
+}
+
+fn main() {
+    let c = swap(Expr.Add(Expr.Num(1), Expr.Num(2)))
+    print(c)
+}
+";
+    let ir = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    let body = function_body(&ir, "define internal ptr @sisu_rc.unbox.Expr(ptr");
+    let eq_step = |t: &str| t.starts_with("icmp eq i64 ") && t.ends_with(", 1");
+    assert_count_checked(body, 1, &eq_step);
+
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let (eq_at, _, eq_text) =
+        instruction(&lines, &eq_step).unwrap_or_else(|| panic!("no uniqueness check in\n{body}"));
+    let count_val = i64_operand(eq_text)
+        .unwrap_or_else(|| panic!("{eq_text:?} should use an i64 count in\n{body}"));
+    let box_ptr = count_owner(&lines, eq_text)
+        .unwrap_or_else(|| panic!("{eq_text:?} should use a loaded box count in\n{body}"));
+    let (slt_at, dead, _) = instruction(&lines, &|t| {
+        t.starts_with("icmp slt i64 ")
+            && t.ends_with(", 1")
+            && i64_operand(t) == Some(count_val)
+            && count_owner(&lines, t) == Some(box_ptr)
+    })
+    .unwrap_or_else(|| {
+        panic!("no `< 1` check reusing loaded count {count_val} of {box_ptr} in\n{body}")
+    });
+    let (branch_at, fault_lbl, ok_lbl) =
+        cond_branch(&lines, dead).unwrap_or_else(|| panic!("no branch on {dead} in\n{body}"));
+    assert_eq!(
+        assert_faults_on(&lines, dead, 1, body),
+        branch_at,
+        "fault branch should match conditional branch in\n{body}"
+    );
+    assert!(
+        fault_lbl.starts_with("rc.fault") && ok_lbl.starts_with("rc.ok"),
+        "expected rc.fault/rc.ok targets, got {fault_lbl}/{ok_lbl} in\n{body}"
+    );
+
+    let gep_suffix = format!("ptr {box_ptr}, i32 0, i32 1");
+    let (gep_at, payload_ptr, _) = instruction(&lines, &|t| {
+        t.starts_with("getelementptr ") && t.ends_with(gep_suffix.as_str())
+    })
+    .unwrap_or_else(|| panic!("no payload GEP from {box_ptr} in\n{body}"));
+    let load_prefix = format!("load %sisu.Expr, ptr {payload_ptr},");
+    let (load_at, _, _) = instruction(&lines, &|t| t.starts_with(load_prefix.as_str()))
+        .unwrap_or_else(|| panic!("no payload load from {payload_ptr} in\n{body}"));
+
+    assert!(
+        [slt_at, branch_at, eq_at, gep_at, load_at].is_sorted(),
+        "count check should precede payload load in\n{body}"
+    );
+    assert_eq!(
+        block_of(body, gep_at),
+        Some(ok_lbl),
+        "payload GEP should live in {ok_lbl} in\n{body}"
+    );
+    assert_eq!(
+        block_of(body, load_at),
+        Some(ok_lbl),
+        "payload load should live in {ok_lbl} in\n{body}"
+    );
+}
+
+/// GIVEN a program that generates `unbox`, `drop_box`, and `unique_box` helpers.
+/// WHEN codegen compiles it with and without `--rc-checks`.
+/// THEN checked `drop_box` and `unique_box` guard count, and plain builds omit `@sisu_rc_fault`.
+#[test]
+fn rc_checks_should_keep_box_drop_unique_and_plain_builds_unchanged() {
+    let context = Context::create();
+    let src = "\
+struct Node {
+    val: i64
+    next: Node?
+}
+
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+
+fn swap(e: Expr) -> Expr {
+    match e {
+        Add(l, r) => Expr.Add(r, l)
+        other => other
+    }
+}
+
+fn main() {
+    let mut n = Node(val: 1, next: Node(val: 2, next: None))
+    let m = n
+    n.next?.val = 3
+    n.next = None
+    let c = swap(Expr.Add(Expr.Num(1), Expr.Num(2)))
+    print(m.val)
+    print(c)
+}
+";
+    let checked = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    let eq_step = |t: &str| t.starts_with("icmp eq i64 ") && t.ends_with(", 1");
+    for (label, header) in [
+        (
+            "drop_box_checked, unchanged",
+            "define internal ptr @sisu_rc.drop_box.Node(ptr",
+        ),
+        (
+            "unique_box_checked, unchanged",
+            "define internal void @sisu_rc.unique_box.Node(ptr",
+        ),
+    ] {
+        let body = function_body(&checked, header);
+        assert_count_checked(body, 1, &eq_step);
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        let (_, _, eq_text) = instruction(&lines, &eq_step)
+            .unwrap_or_else(|| panic!("{label}: no uniqueness check in\n{body}"));
+        let count_val = i64_operand(eq_text)
+            .unwrap_or_else(|| panic!("{label}: {eq_text:?} should use an i64 count in\n{body}"));
+        let (_, dead, _) = instruction(&lines, &|t| {
+            t.starts_with("icmp slt i64 ")
+                && t.ends_with(", 1")
+                && i64_operand(t) == Some(count_val)
+        })
+        .unwrap_or_else(|| {
+            panic!("{label}: no `< 1` check reusing loaded count {count_val} in\n{body}")
+        });
+        assert!(
+            cond_branch(&lines, dead).is_some(),
+            "{label}: no branch on {dead} in\n{body}"
+        );
+    }
+
+    let plain = compiled_with(&context, src, false)
+        .print_to_string()
+        .to_string();
+    for (label, header) in [
+        (
+            "unbox_plain, unchanged",
+            "define internal ptr @sisu_rc.unbox.Expr(ptr",
+        ),
+        (
+            "drop_box_plain, unchanged",
+            "define internal ptr @sisu_rc.drop_box.Node(ptr",
+        ),
+        (
+            "unique_box_plain, unchanged",
+            "define internal void @sisu_rc.unique_box.Node(ptr",
+        ),
+    ] {
+        let body = function_body(&plain, header);
+        assert!(
+            !body.contains("@sisu_rc_fault"),
+            "{label}: plain build should emit no @sisu_rc_fault in\n{body}"
+        );
+    }
+}
+
 /// `fn main() { let s = "hi"; take(move s); print(s) }`: the mir of a read after a move, which
 /// the certifier would reject.
 fn print_after_move() -> mir::Function {
