@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::alias::{Through, UseCheck, Via};
 use super::array::innermost;
 use super::expr::{option_written, read_jump};
-use super::infer::{Kind, ObligationId, OpenCall};
+use super::infer::{Kind, ObligationId, OpenCall, PendingWatches};
 use super::interface::{AppliedBound, AppliedScope, Bound, Bounds, Required};
 use super::join::{Heading, JoinForm, JoinMember, Place, exact_part_at, part_at, target};
 use super::member::FieldOwner;
@@ -1526,7 +1526,7 @@ pub(super) struct TiedArgCheck {
     pub(super) tys: [Type; 2],
     pub(super) origin: Origin,
     pub(super) wrapped: bool,
-    pub(super) pending: super::infer::PendingWatches,
+    pub(super) pending: PendingWatches,
 }
 
 /// What triggered a deferred copy check for `E0187`.
@@ -1611,7 +1611,7 @@ impl DeferredCheck {
     }
 
     /// Returns mutable access to the partitioned watch queue for deferred value checks.
-    pub(super) fn pending_watches_mut(&mut self) -> Option<&mut super::infer::PendingWatches> {
+    pub(super) fn pending_watches_mut(&mut self) -> Option<&mut PendingWatches> {
         match self {
             Self::MutArg(entry) => Some(&mut entry.pending),
             Self::TiedArg(entry) => Some(&mut entry.pending),
@@ -5059,15 +5059,48 @@ impl Checker<'_> {
         self.bound_breaks_applied(on, applied, 0)
     }
 
-    /// Queues a deferred tied-argument check watching `watch`.
-    pub(super) fn defer_tied_arg(&mut self, watch: Type, entry: TiedArgCheck) {
-        let id = ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(DeferredCheck::TiedArg(entry));
+    /// Watches `watch` for `id` and keeps a snapshot so the watch survives rollback.
+    pub(super) fn watch_obligation(&mut self, watch: Type, id: ObligationId) {
         let snapshot = self.table.snapshot();
         self.table.obligation(watch, id);
         self.keep_snapshot(snapshot);
+    }
+
+    /// Appends `check` to `obligations` and watches `watch` inside a kept snapshot.
+    pub(super) fn queue_obligation(&mut self, watch: Type, check: DeferredCheck) {
+        let id = ObligationId(self.table_state.obligations.len());
+        self.table_state.obligations.push(check);
+        self.watch_obligation(watch, id);
+    }
+
+    /// Normalizes a deferred pair and re-watches the next open associated type, or returns the
+    /// settled pair.
+    pub(super) fn settled_pair(
+        &mut self,
+        id: ObligationId,
+        first: Type,
+        second: Type,
+        update: impl FnOnce(&mut DeferredCheck, Type, Type, PendingWatches),
+    ) -> Option<(Type, Type)> {
+        let a = self.normalize_for_deferred(first)?;
+        let b = self.normalize_for_deferred(second)?;
+        let mut pending = self.table.open_assocs_to_watch(a, b);
+        if let Some(watch) = pending.take_next(&self.table) {
+            if self.table.pair_reported_open(a, b) {
+                return None;
+            }
+            if let Some(stored) = self.table_state.obligations.get_mut(id.0) {
+                update(stored, a, b, pending);
+            }
+            self.watch_obligation(watch, id);
+            return None;
+        }
+        Some((a, b))
+    }
+
+    /// Queues a deferred tied-argument check watching `watch`.
+    pub(super) fn defer_tied_arg(&mut self, watch: Type, entry: TiedArgCheck) {
+        self.queue_obligation(watch, DeferredCheck::TiedArg(entry));
     }
 
     /// Advances cached open `Assoc` watches for `id`, returning `true` when `id` stays deferred
@@ -5085,9 +5118,7 @@ impl Checker<'_> {
         if self.table.reported_open(watch) {
             return true;
         }
-        let snapshot = self.table.snapshot();
-        self.table.obligation(watch, id);
-        self.keep_snapshot(snapshot);
+        self.watch_obligation(watch, id);
         true
     }
 
@@ -5119,27 +5150,19 @@ impl Checker<'_> {
                 )
                 | None => return,
             };
-        let Some(want) = self.normalize_for_deferred(entry_want) else {
+        let Some((want, arg_ty)) = self.settled_pair(
+            id,
+            entry_want,
+            entry_arg_ty,
+            |stored, want, arg_ty, pending| {
+                if let DeferredCheck::TiedArg(entry) = stored {
+                    entry.tys = [want, arg_ty];
+                    entry.pending = pending;
+                }
+            },
+        ) else {
             return;
         };
-        let Some(arg_ty) = self.normalize_for_deferred(entry_arg_ty) else {
-            return;
-        };
-        let mut pending = self.table.open_assocs_to_watch(want, arg_ty);
-        if let Some(watch) = pending.take_next(&self.table) {
-            if self.table.pair_reported_open(want, arg_ty) {
-                return;
-            }
-            if let Some(DeferredCheck::TiedArg(stored)) = self.table_state.obligations.get_mut(id.0)
-            {
-                stored.tys = [want, arg_ty];
-                stored.pending = pending;
-            }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
-            return;
-        }
         if self.unify_use(want, arg_ty, at).is_ok() {
             return;
         }

@@ -617,10 +617,9 @@ impl Checker<'_> {
                     JoinForm::If | JoinForm::Match | JoinForm::Loop | JoinForm::Coalesce
                 ) && site.heading.whole == p)
         });
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Join(DeferredJoin {
+        self.queue_obligation(
+            watch,
+            super::generic::DeferredCheck::Join(DeferredJoin {
                 site: *site,
                 binding,
                 dropped: self.body.hints.flags.dropped_join,
@@ -629,10 +628,8 @@ impl Checker<'_> {
                 tys,
                 pending,
                 members: Some(held_members),
-            }));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(watch, id);
-        self.keep_snapshot(snapshot);
+            }),
+        );
         Some(JoinOutcome {
             result: Ok(result_ty),
             waiting: None,
@@ -799,9 +796,7 @@ impl Checker<'_> {
                 stored.tys = new_tys;
                 stored.pending = pending;
             }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
+            self.watch_obligation(watch, id);
             return;
         }
         if self.table.slice_reported_open(&member_watch_tys) {
@@ -865,9 +860,7 @@ impl Checker<'_> {
                 stored.pending = pending;
                 stored.members = Some(members);
             }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
+            self.watch_obligation(watch, id);
             return;
         }
         if self.table.slice_reported_open(&leaf_tys) {

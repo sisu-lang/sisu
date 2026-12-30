@@ -9349,3 +9349,22 @@ fn resolve_should_return_reported_err_on_unknown_type_and_failed_self_type() {
         assert_eq!(c.diagnostics.len(), 1);
     });
 }
+
+#[test]
+fn watch_obligation_should_keep_snapshot_and_wake_waiting_checks() {
+    with_params("struct File: NoCopy { n: i64 }\n", "f: File", |c, tys| {
+        // GIVEN a fresh `Any` variable watched by a queued `Display` check
+        c.holds_table = c.holds_table();
+        let span = Span::new(0, 1);
+        let var = c.table.fresh(Kind::Any, span);
+        c.queue_obligation(
+            var,
+            generic::DeferredCheck::Display(generic::DisplayObligation { at: span, on: var }),
+        );
+        // WHEN the variable unifies with a non-`Display` type
+        assert!(c.unify(var, tys[0]));
+        // THEN the waking check reports `CannotDisplay`
+        let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, [Code::CannotDisplay]);
+    });
+}

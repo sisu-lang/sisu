@@ -797,9 +797,7 @@ impl Checker<'_> {
             self.first_open_applied_arg(bound, obligation.arg_cursor.get())
         {
             obligation.arg_cursor.set(next_idx);
-            let snapshot = self.table.snapshot();
-            self.table.obligation(open, id);
-            self.keep_snapshot(snapshot);
+            self.watch_obligation(open, id);
             return;
         }
         let ty = self.resolved(on);
