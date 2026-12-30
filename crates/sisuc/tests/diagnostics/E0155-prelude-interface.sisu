@@ -1,0 +1,11 @@
+// GIVEN a user `extend Iterable` block in user code
+// WHEN `sisu check` runs on it
+// THEN it reports E0155 at 5:8 telling the user to write a generic function
+
+extend Iterable {
+    fn my_sum(self) -> i64 {
+        0
+    }
+}
+
+fn main() {}

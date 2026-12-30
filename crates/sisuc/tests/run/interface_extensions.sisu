@@ -1,0 +1,195 @@
+// GIVEN interfaces with plain, `mut self`, inherited, and associated-type-bound extensions
+// WHEN concrete types, bounded type parameters, and `any` values call them
+// THEN concrete own and conformance methods beat extensions, and bounds and `any` dispatch statically to extensions.
+// AND inherited extensions are visible, requirements beat extensions, and `mut self` extensions copy-on-write on `any`.
+
+interface Tag {
+    fn tag(self) -> i64
+}
+
+extend Tag {
+    fn tag_plus(self) -> i64 {
+        self.tag() + 10
+    }
+}
+
+struct Plain: Tag {
+    fn tag(self) -> i64 {
+        1
+    }
+}
+
+interface Over {
+}
+
+extend Over {
+    fn label(self) -> i64 {
+        2
+    }
+}
+
+struct OwnWins: Over {
+    fn label(self) -> i64 {
+        1
+    }
+}
+
+interface LabelSource {
+    fn label(self) -> i64
+}
+
+struct ConformsWins: Over {
+    x: i64
+}
+
+extend ConformsWins: LabelSource {
+    fn label(self) -> i64 {
+        3
+    }
+}
+
+interface Base {
+    fn base_val(self) -> i64
+}
+
+interface Sub: Base {
+}
+
+extend Base {
+    fn from_base(self) -> i64 {
+        self.base_val() + 20
+    }
+
+    fn clash(self) -> i64 {
+        99
+    }
+}
+
+interface Tally {
+    fn clash(self) -> i64
+}
+
+struct Item: Sub, Tally {
+    fn base_val(self) -> i64 {
+        5
+    }
+
+    fn clash(self) -> i64 {
+        42
+    }
+}
+
+interface Counter {
+    fn get(self) -> i64
+    fn bump(mut self)
+}
+
+extend Counter {
+    fn bump_twice(mut self) {
+        self.bump()
+        self.bump()
+    }
+}
+
+struct TallyBox: Counter {
+    n: i64
+
+    fn get(self) -> i64 {
+        self.n
+    }
+
+    fn bump(mut self) {
+        self.n += 1
+    }
+}
+
+interface Source {
+    type Item
+    fn sample(self) -> Item
+}
+
+extend Source<Item = i64> {
+    fn kind(self) -> i64 {
+        1
+    }
+}
+
+extend Source<Item = f64> {
+    fn kind(self) -> i64 {
+        2
+    }
+}
+
+extend<T> Source<Item = T?> {
+    fn kind(self) -> i64 {
+        3
+    }
+}
+
+struct IntSrc: Source {
+    type Item = i64
+    fn sample(self) -> i64 { 0 }
+}
+
+struct FloatSrc: Source {
+    type Item = f64
+    fn sample(self) -> f64 { 0.0 }
+}
+
+struct OptSrc: Source {
+    type Item = string?
+    fn sample(self) -> string? { None }
+}
+
+fn call_label<T: Over>(t: T) -> i64 {
+    t.label()
+}
+
+fn call_from_base<T: Sub>(t: T) -> i64 {
+    t.from_base()
+}
+
+fn call_clash<T: Base & Tally>(t: T) -> i64 {
+    t.clash()
+}
+
+fn call_kind<S: Source<Item = i64>>(s: S) -> i64 {
+    s.kind()
+}
+
+fn main() {
+    let p = Plain()
+    print(p.tag_plus())
+    let ap: any Tag = p
+    print(ap.tag_plus())
+
+    let o = OwnWins()
+    print(o.label())
+    print(call_label(o))
+    let ao: any Over = o
+    print(ao.label())
+
+    let cw = ConformsWins(x: 0)
+    print(cw.label())
+
+    let it = Item()
+    print(it.from_base())
+    print(call_from_base(it))
+    let asub: any Sub = it
+    print(asub.from_base())
+    print(call_clash(it))
+
+    let mut c1: any Counter = TallyBox(n: 1)
+    let c2 = c1
+    c1.bump_twice()
+    print(c1.get())
+    print(c2.get())
+
+    let isrc = IntSrc()
+    let fsrc = FloatSrc()
+    let osrc = OptSrc()
+    print(isrc.kind())
+    print(fsrc.kind())
+    print(osrc.kind())
+    print(call_kind(isrc))
+}

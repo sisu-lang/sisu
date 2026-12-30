@@ -167,3 +167,265 @@ fn a_prelude_block_of_a_built_in_type_should_be_plain_without_mut_self() {
         }
     }
 }
+
+#[test]
+fn extension_method_should_reject_move_only_receiver() {
+    let head = "\
+interface Named {
+    fn name(self) -> string
+}
+extend Named {
+    fn name_len(self) -> i64 {
+        self.name().len()
+    }
+}
+struct File: NoCopy, Named {
+    fn name(self) -> string { \"a\" }
+}
+struct Wrapper: Named {
+    f: File
+    fn name(self) -> string { self.f.name() }
+}
+";
+    let cases = [
+        (
+            "direct NoCopy struct receiver",
+            format!("{head}fn main() {{\n    let f = File()\n    let _ = f.name_len()\n}}"),
+            vec![(Code::MoveOnlyNeedsCopy, (18, 13))],
+        ),
+        (
+            "transitive move-only struct receiver",
+            format!(
+                "{head}fn main() {{\n    let w = Wrapper(f: File())\n    let _ = w.name_len()\n}}"
+            ),
+            vec![(Code::MoveOnlyNeedsCopy, (18, 13))],
+        ),
+        (
+            "bounded move-only type parameter receiver",
+            format!(
+                "{head}fn call<T: NoCopy & Named>(t: T) -> i64 {{\n    t.name_len()\n}}\nfn main() {{}}"
+            ),
+            vec![(Code::MoveOnlyNeedsCopy, (17, 5))],
+        ),
+    ];
+    for (row, src, want) in cases {
+        let got = codes_over(PRELUDE_SOURCE, &src);
+        assert_eq!(got, want, "row: {row}\nsrc:\n{src}");
+    }
+}
+
+#[test]
+fn extension_heads_should_allow_distinct_outer_types() {
+    let head = "\
+interface Source {
+    type Item
+}
+struct BoxA<T> { v: T }
+enum EnumA<T> { V(T) }
+interface Tag {}
+";
+    let pairs = [
+        ("i64 and f64", "Item = i64", "Item = f64", false),
+        ("i64 and u8", "Item = i64", "Item = u8", false),
+        ("bool and char", "Item = bool", "Item = char", false),
+        ("string and unit", "Item = string", "Item = unit", false),
+        (
+            "struct and enum",
+            "Item = BoxA<i64>",
+            "Item = EnumA<i64>",
+            false,
+        ),
+        ("array and optional", "Item = [T]", "Item = T?", true),
+        (
+            "function and any",
+            "Item = (i64) -> i64",
+            "Item = any Tag",
+            false,
+        ),
+    ];
+    for (row, first, second, generic) in pairs {
+        let kw = if generic { "extend<T>" } else { "extend" };
+        let src = format!(
+            "{head}\n{kw} Source<{first}> {{\n    fn f(self) {{}}\n}}\n{kw} Source<{second}> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+        );
+        let got = codes_over(PRELUDE_SOURCE, &src);
+        assert!(got.is_empty(), "row: {row}, got {got:?}");
+    }
+}
+
+#[test]
+fn extension_heads_should_reject_clashing_extensions() {
+    let head = "\
+interface Source {
+    type Item
+    type Extra
+}
+interface Gen<T> {
+    type Item
+}
+struct BoxA<T> { v: T }
+";
+    let cases = [
+        (
+            "same struct head with different type arguments",
+            format!(
+                "{head}\nextend Source<Item = BoxA<i64>> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = BoxA<string>> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "same array head",
+            format!(
+                "{head}\nextend<T> Source<Item = [T]> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = [i64]> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "same optional head",
+            format!(
+                "{head}\nextend<T> Source<Item = T?> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = i64?> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "same function head",
+            format!(
+                "{head}\nextend Source<Item = (i64) -> i64> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = (string) -> bool> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "unheaded type parameter binding",
+            format!(
+                "{head}\nextend<T> Source<Item = T> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = i64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "mismatched interface arguments",
+            format!(
+                "{head}\nextend<T> Gen<T, Item = i64> {{\n    fn f(self) {{}}\n}}\nextend Gen<i64, Item = f64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "zero versus one associated binding",
+            format!(
+                "{head}\nextend Source {{\n    fn f(self) {{}}\n}}\nextend Source<Item = i64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "two versus one associated binding",
+            format!(
+                "{head}\nextend Source<Item = i64, Extra = bool> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = f64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "different associated types bound",
+            format!(
+                "{head}\nextend Source<Item = i64> {{\n    fn f(self) {{}}\n}}\nextend Source<Extra = f64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+    ];
+    for (row, src) in cases {
+        let got: Vec<Code> = codes_over(PRELUDE_SOURCE, &src)
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect();
+        assert_eq!(got, vec![Code::DefinedTwice], "row: {row}\nsrc:\n{src}");
+    }
+}
+
+#[test]
+fn interface_extension_should_reject_redefining_requirement() {
+    let src = "\
+interface R {
+    fn f(self)
+}
+extend R {
+    fn f(self) {}
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    let [d] = &ds[..] else {
+        panic!("expected one diagnostic, got {ds:?}");
+    };
+    assert_eq!(d.code(), Code::DefinedTwice);
+    assert_eq!(at(src, d.span()), (5, 8));
+    let secondaries: Vec<_> = d.secondary().iter().map(|(s, _)| at(src, *s)).collect();
+    assert_eq!(secondaries, vec![(2, 8)]);
+}
+
+#[test]
+fn interface_extension_should_report_ambiguous_across_interfaces() {
+    let cases = [
+        (
+            "concrete type conforming to two unrelated interfaces",
+            "\
+interface I {}
+interface J {}
+extend I { fn tag(self) -> i64 { 1 } }
+extend J { fn tag(self) -> i64 { 2 } }
+struct S: I, J {}
+fn main() {
+    let s = S()
+    let _ = s.tag()
+}",
+            (8, 15),
+        ),
+        (
+            "bounded type parameter inheriting two extensions",
+            "\
+interface A {}
+interface B: A {}
+extend A { fn tag(self) -> i64 { 1 } }
+extend B { fn tag(self) -> i64 { 2 } }
+fn f<T: B>(t: T) -> i64 {
+    t.tag()
+}
+fn main() {}",
+            (6, 7),
+        ),
+        (
+            "any value inheriting two extensions",
+            "\
+interface A {}
+interface B: A {}
+extend A { fn tag(self) -> i64 { 1 } }
+extend B { fn tag(self) -> i64 { 2 } }
+fn f(a: any B) -> i64 {
+    a.tag()
+}
+fn main() {}",
+            (6, 7),
+        ),
+    ];
+    for (row, src, pos) in cases {
+        assert_eq!(
+            codes_over(PRELUDE_SOURCE, src),
+            vec![(Code::Ambiguous, pos)],
+            "row: {row}"
+        );
+    }
+}
+
+#[test]
+fn interface_extension_should_handle_open_receivers_without_cache_poisoning() {
+    let src = "\
+interface I {}
+extend I {
+    fn tag(self) -> i64 {
+        7
+    }
+}
+struct Box<T>: I {
+    value: T
+}
+fn main() {
+    let a = Box(value: 1)
+    let _ = a.tag()
+    let _x: u8 = a.value
+
+    let b = Box(value: 2)
+    let _ = b.tag()
+    let _y: i64 = b.value
+}
+";
+    let got = codes_over(PRELUDE_SOURCE, src);
+    assert!(got.is_empty(), "expected clean check, got {got:?}");
+}
