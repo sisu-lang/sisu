@@ -145,7 +145,13 @@ before milestone 9.
   conform in an `extend` block, one interface for each block
   (`extend Celsius: Convert<Fahrenheit> { ... }`); `extend<T> Stack<T>` and `extend Stack<i64>` add methods to some
   instantiations, and a plain `extend T { ... }` adds methods that follow no
-  interface. Generic code calls the methods of its bounds, and `S.Item` names
+  interface. `extend I { ... }` adds static methods to every type that conforms
+  to a user-defined interface `I` (including `any I`). Bounds and `extend`
+  targets accept associated type bindings such as `I: Iterator<Item = i64>`.
+  `E0197` rejects disallowed projections. Extensions of one interface may share
+  a method name when they bind the same associated type to different outer type
+  constructors
+  ([ADR 0065](adr/0065-interface-extensions-and-iterators.md)). Generic code calls the methods of its bounds, and `S.Item` names
   an associated type through a bound. A call through a bound is static: `mono`
   replaces it with a call of the conformance's method. A type that does not
   meet its conformance, a conformance twice, an interface used as a type and a
@@ -229,6 +235,14 @@ before milestone 9.
   Number types have direct conversions, wrapping conversions (`T(wrapping: x)`),
   and typed literal arguments (`u32(5)`, `f32(0.1)`)
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
+- `Iterator`, `Iterable`, `Range<T>` values and `for` over iterators: `a..b`
+  and `a..=b` build a `Range<i64>` struct value that conforms to
+  `Iterator<Item = i64>`. Every copyable `Iterator` conforms to `Iterable`, and
+  arrays of copyable elements conform to `Iterable`. `for` walks any
+  `Iterable` or `Iterator` (with explicit `move` for move-only iterators, and
+  `E0035` for non-iterables); `string` and `[File]` are not iterable. Lazy and
+  eager iterator methods (`map`, `filter`, `count`, and the rest) are not built
+  yet ([ADR 0065](adr/0065-interface-extensions-and-iterators.md))
 - arrays such as `[i64]` and `[[bool]]`, built with `[1, 2, 3]` or `[0; n]`,
   read and written by index, compared with `==`, and walked with `for x in xs`
   or `for i in 0..n` (`..=` includes the end); `len`, `sum`, `contains`, `push`,
