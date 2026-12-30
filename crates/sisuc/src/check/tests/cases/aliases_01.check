@@ -1,0 +1,6085 @@
+=== case an_alias_qualifier_that_is_error_should_add_no_error_in_a_pattern ===
+=== source ===
+enum Two<A, B> {
+    V(A)
+    W(B)
+}
+type EA<T> = Missing<T>
+fn h(e: Two<i64, i64>) {
+    match e {
+        EA.W(n) => print(n)
+        _ => {}
+    }
+}
+fn main() {}
+=== expect codes ===
+E0030 5:14
+
+=== case an_alias_qualifier_that_is_error_should_add_no_error_at_a_class_position ===
+=== source ===
+struct C {
+    x: i64
+}
+type OA<T> = Missing<T>
+fn h(o: C?) {
+    match o {
+        OA.Some(n) => {}
+        _ => {}
+    }
+}
+fn main() {}
+=== expect codes ===
+E0030 4:14
+
+=== case an_alias_cycle_should_be_reported_once_at_the_first_alias [0: directly] ===
+=== source ===
+type A = [A]
+fn main() {}
+=== expect diagnostic ===
+E0161 1:6 "A"
+secondary: 1:11
+
+=== case an_alias_cycle_should_be_reported_once_at_the_first_alias [1: through an optional] ===
+=== source ===
+type A = A?
+fn main() {}
+=== expect diagnostic ===
+E0161 1:6 "A"
+secondary: 1:10
+
+=== case an_alias_cycle_should_be_reported_once_at_the_first_alias [2: through another alias] ===
+=== source ===
+type A = B
+type B = [A]
+fn main() {}
+=== expect diagnostic ===
+E0161 1:6 "A"
+secondary: 1:10 2:11
+
+=== case an_alias_cycle_should_be_reported_once_at_the_first_alias [3: through the argument of an alias] ===
+=== source ===
+type P<T> = [T]
+type Q = P<Q>
+fn main() {}
+=== expect diagnostic ===
+E0161 2:6 "Q"
+secondary: 2:12
+
+=== case an_alias_cycle_should_be_reported_once_at_the_first_alias [4: from a later alias that the first uses] ===
+=== source ===
+type B = A
+type A = [B]
+fn main() {}
+=== expect diagnostic ===
+E0161 1:6 "B"
+secondary: 1:10 2:11
+
+=== case an_alias_cycle_should_be_reported_once_at_the_first_alias [5: twice in one body, which closes the same cycle again] ===
+=== source ===
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+type A = Pair<A, A>
+fn main() {}
+=== expect diagnostic ===
+E0161 5:6 "A"
+secondary: 5:15
+
+=== case an_alias_cycle_should_be_reported_once_at_the_first_alias [6: through three aliases] ===
+=== source ===
+type A = B
+type B = C
+type C = [A]
+fn main() {}
+=== expect diagnostic ===
+E0161 1:6 "A"
+secondary: 1:10 2:10 3:11
+
+=== case an_alias_should_report_what_a_signature_names_wrongly [0: a class and an alias of one name, alias first] ===
+=== source ===
+type Grid = [i64]
+struct Grid {}
+fn main() {}
+=== expect codes ===
+E0034 2:8
+
+=== case an_alias_should_report_what_a_signature_names_wrongly [1: a class and an alias of one name, class first] ===
+=== source ===
+struct Grid {}
+type Grid = [i64]
+fn main() {}
+=== expect codes ===
+E0034 2:6
+
+=== case an_alias_should_report_what_a_signature_names_wrongly [2: an alias that takes the name of a built-in type] ===
+=== source ===
+type i64 = bool
+fn main() {}
+=== expect codes ===
+E0026 1:6
+
+=== case an_alias_should_report_what_a_signature_names_wrongly [3: an alias used without its arguments] ===
+=== source ===
+type Pairs<T> = [[T]]
+fn f(p: Pairs) {}
+fn main() {}
+=== expect codes ===
+E0137 2:9
+
+=== case an_alias_should_report_what_a_signature_names_wrongly [4: an alias that takes no arguments, used with one] ===
+=== source ===
+type Grid = [i64]
+fn f(g: Grid<i64>) {}
+fn main() {}
+=== expect codes ===
+E0137 2:13
+
+=== case an_alias_should_report_what_a_signature_names_wrongly [5: an alias of an interface] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+type S = Shape
+fn main() {}
+=== expect codes ===
+E0147 4:10
+
+=== case an_alias_should_report_what_a_signature_names_wrongly [6: an extend block of an alias of a built-in type] ===
+=== source ===
+type Grid = [[char?]]
+extend Grid {}
+fn main() {}
+=== expect codes ===
+E0155 2:8
+
+=== case an_alias_that_nests_too_deep_should_report_the_written_type [0: an alias that doubles the depth, used where it is made] ===
+=== source ===
+type D1<T> = [T]
+type D2<T> = D1<D1<T>>
+type D3<T> = D2<D2<T>>
+type D4<T> = D3<D3<T>>
+type D5<T> = D4<D4<T>>
+type D6<T> = D5<D5<T>>
+type D7<T> = D6<D6<T>>
+type D8<T> = D7<D7<T>>
+type D9<T> = D8<D8<T>>
+type D10<T> = D9<D9<T>>
+type D11<T> = D10<D10<T>>
+type D12<T> = D11<D11<T>>
+type D13<T> = D12<D12<T>>
+type D14<T> = D13<D13<T>>
+type D15<T> = D14<D14<T>>
+type D16<T> = D15<D15<T>>
+type D17<T> = D16<D16<T>>
+type D18<T> = D17<D17<T>>
+type D19<T> = D18<D18<T>>
+type D20<T> = D19<D19<T>>
+type D21<T> = D20<D20<T>>
+type D22<T> = D21<D21<T>>
+type D23<T> = D22<D22<T>>
+type D24<T> = D23<D23<T>>
+type D25<T> = D24<D24<T>>
+type D26<T> = D25<D25<T>>
+type D27<T> = D26<D26<T>>
+type D28<T> = D27<D27<T>>
+type D29<T> = D28<D28<T>>
+type D30<T> = D29<D29<T>>
+type D31<T> = D30<D30<T>>
+type D32<T> = D31<D31<T>>
+type D33<T> = D32<D32<T>>
+type D34<T> = D33<D33<T>>
+type D35<T> = D34<D34<T>>
+type D36<T> = D35<D35<T>>
+type D37<T> = D36<D36<T>>
+type D38<T> = D37<D37<T>>
+type D39<T> = D38<D38<T>>
+type D40<T> = D39<D39<T>>
+fn f(x: D40<i64>) {}
+fn main() {}
+=== expect diagnostic ===
+E0071 10:15 "D9<D9<T>>"
+
+=== case an_alias_that_nests_too_deep_should_report_the_written_type [1: an array around the deepest alias] ===
+=== source ===
+type A1 = [i64]
+type A2 = [A1]
+type A3 = [A2]
+type A4 = [A3]
+type A5 = [A4]
+type A6 = [A5]
+type A7 = [A6]
+type A8 = [A7]
+type A9 = [A8]
+type A10 = [A9]
+type A11 = [A10]
+type A12 = [A11]
+type A13 = [A12]
+type A14 = [A13]
+type A15 = [A14]
+type A16 = [A15]
+type A17 = [A16]
+type A18 = [A17]
+type A19 = [A18]
+type A20 = [A19]
+type A21 = [A20]
+type A22 = [A21]
+type A23 = [A22]
+type A24 = [A23]
+type A25 = [A24]
+type A26 = [A25]
+type A27 = [A26]
+type A28 = [A27]
+type A29 = [A28]
+type A30 = [A29]
+type A31 = [A30]
+type A32 = [A31]
+type A33 = [A32]
+type A34 = [A33]
+type A35 = [A34]
+type A36 = [A35]
+type A37 = [A36]
+type A38 = [A37]
+type A39 = [A38]
+type A40 = [A39]
+type A41 = [A40]
+type A42 = [A41]
+type A43 = [A42]
+type A44 = [A43]
+type A45 = [A44]
+type A46 = [A45]
+type A47 = [A46]
+type A48 = [A47]
+type A49 = [A48]
+type A50 = [A49]
+type A51 = [A50]
+type A52 = [A51]
+type A53 = [A52]
+type A54 = [A53]
+type A55 = [A54]
+type A56 = [A55]
+type A57 = [A56]
+type A58 = [A57]
+type A59 = [A58]
+type A60 = [A59]
+type A61 = [A60]
+type A62 = [A61]
+type A63 = [A62]
+type A64 = [A63]
+type A65 = [A64]
+type A66 = [A65]
+type A67 = [A66]
+type A68 = [A67]
+type A69 = [A68]
+type A70 = [A69]
+type A71 = [A70]
+type A72 = [A71]
+type A73 = [A72]
+type A74 = [A73]
+type A75 = [A74]
+type A76 = [A75]
+type A77 = [A76]
+type A78 = [A77]
+type A79 = [A78]
+type A80 = [A79]
+type A81 = [A80]
+type A82 = [A81]
+type A83 = [A82]
+type A84 = [A83]
+type A85 = [A84]
+type A86 = [A85]
+type A87 = [A86]
+type A88 = [A87]
+type A89 = [A88]
+type A90 = [A89]
+type A91 = [A90]
+type A92 = [A91]
+type A93 = [A92]
+type A94 = [A93]
+type A95 = [A94]
+type A96 = [A95]
+type A97 = [A96]
+type A98 = [A97]
+type A99 = [A98]
+type A100 = [A99]
+type A101 = [A100]
+type A102 = [A101]
+type A103 = [A102]
+type A104 = [A103]
+type A105 = [A104]
+type A106 = [A105]
+type A107 = [A106]
+type A108 = [A107]
+type A109 = [A108]
+type A110 = [A109]
+type A111 = [A110]
+type A112 = [A111]
+type A113 = [A112]
+type A114 = [A113]
+type A115 = [A114]
+type A116 = [A115]
+type A117 = [A116]
+type A118 = [A117]
+type A119 = [A118]
+type A120 = [A119]
+type A121 = [A120]
+type A122 = [A121]
+type A123 = [A122]
+type A124 = [A123]
+type A125 = [A124]
+type A126 = [A125]
+type A127 = [A126]
+type A128 = [A127]
+type A129 = [A128]
+type A130 = [A129]
+type A131 = [A130]
+type A132 = [A131]
+type A133 = [A132]
+type A134 = [A133]
+type A135 = [A134]
+type A136 = [A135]
+type A137 = [A136]
+type A138 = [A137]
+type A139 = [A138]
+type A140 = [A139]
+type A141 = [A140]
+type A142 = [A141]
+type A143 = [A142]
+type A144 = [A143]
+type A145 = [A144]
+type A146 = [A145]
+type A147 = [A146]
+type A148 = [A147]
+type A149 = [A148]
+type A150 = [A149]
+type A151 = [A150]
+type A152 = [A151]
+type A153 = [A152]
+type A154 = [A153]
+type A155 = [A154]
+type A156 = [A155]
+type A157 = [A156]
+type A158 = [A157]
+type A159 = [A158]
+type A160 = [A159]
+type A161 = [A160]
+type A162 = [A161]
+type A163 = [A162]
+type A164 = [A163]
+type A165 = [A164]
+type A166 = [A165]
+type A167 = [A166]
+type A168 = [A167]
+type A169 = [A168]
+type A170 = [A169]
+type A171 = [A170]
+type A172 = [A171]
+type A173 = [A172]
+type A174 = [A173]
+type A175 = [A174]
+type A176 = [A175]
+type A177 = [A176]
+type A178 = [A177]
+type A179 = [A178]
+type A180 = [A179]
+type A181 = [A180]
+type A182 = [A181]
+type A183 = [A182]
+type A184 = [A183]
+type A185 = [A184]
+type A186 = [A185]
+type A187 = [A186]
+type A188 = [A187]
+type A189 = [A188]
+type A190 = [A189]
+type A191 = [A190]
+type A192 = [A191]
+type A193 = [A192]
+type A194 = [A193]
+type A195 = [A194]
+type A196 = [A195]
+type A197 = [A196]
+type A198 = [A197]
+type A199 = [A198]
+type A200 = [A199]
+type A201 = [A200]
+type A202 = [A201]
+type A203 = [A202]
+type A204 = [A203]
+type A205 = [A204]
+type A206 = [A205]
+type A207 = [A206]
+type A208 = [A207]
+type A209 = [A208]
+type A210 = [A209]
+type A211 = [A210]
+type A212 = [A211]
+type A213 = [A212]
+type A214 = [A213]
+type A215 = [A214]
+type A216 = [A215]
+type A217 = [A216]
+type A218 = [A217]
+type A219 = [A218]
+type A220 = [A219]
+type A221 = [A220]
+type A222 = [A221]
+type A223 = [A222]
+type A224 = [A223]
+type A225 = [A224]
+type A226 = [A225]
+type A227 = [A226]
+type A228 = [A227]
+type A229 = [A228]
+type A230 = [A229]
+type A231 = [A230]
+type A232 = [A231]
+type A233 = [A232]
+type A234 = [A233]
+type A235 = [A234]
+type A236 = [A235]
+type A237 = [A236]
+type A238 = [A237]
+type A239 = [A238]
+type A240 = [A239]
+type A241 = [A240]
+type A242 = [A241]
+type A243 = [A242]
+type A244 = [A243]
+type A245 = [A244]
+type A246 = [A245]
+type A247 = [A246]
+type A248 = [A247]
+type A249 = [A248]
+type A250 = [A249]
+type A251 = [A250]
+type A252 = [A251]
+type A253 = [A252]
+type A254 = [A253]
+type A255 = [A254]
+type A256 = [A255]
+type A257 = [A256]
+fn main() {}
+=== expect diagnostic ===
+E0071 257:13 "[A256]"
+
+=== case an_alias_that_nests_too_deep_should_report_the_written_type [2: an alias that names the deepest one with its parameter] ===
+=== source ===
+type D1<T> = [T]
+type D2<T> = D1<D1<T>>
+type D3<T> = D2<D2<T>>
+type D4<T> = D3<D3<T>>
+type D5<T> = D4<D4<T>>
+type D6<T> = D5<D5<T>>
+type D7<T> = D6<D6<T>>
+type D8<T> = D7<D7<T>>
+type D9<T> = D8<D8<T>>
+type Inner<T> = D9<T>
+type D10<T> = D9<Inner<T>>
+fn main() {}
+=== expect diagnostic ===
+E0071 11:15 "D9<Inner<T>>"
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [0: an alias of a bounded class, used with a type that meets it] ===
+=== source ===
+struct Heap<T: Ord> {
+    items: [T]
+}
+type H<T> = Heap<T>
+fn f(h: H<i64>) {}
+fn main() {}
+=== expect codes ===
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [1: an alias of a bounded class, used with a type that fails it] ===
+=== source ===
+struct Heap<T: Ord> {
+    items: [T]
+}
+type H<T> = Heap<T>
+fn f(h: H<bool>) {}
+fn main() {}
+=== expect codes ===
+E0154 5:9
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [2: an alias that names an alias] ===
+=== source ===
+struct Heap<T: Ord> {
+    items: [T]
+}
+type H<T> = Heap<T>
+type H2<T> = H<T>
+fn f(a: H2<i64>, b: H2<bool>) {}
+fn main() {}
+=== expect codes ===
+E0154 6:21
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [3: a bounded class twice in an alias body] ===
+=== source ===
+struct Pair<A, B> {
+    first: A
+    second: B
+}
+struct Heap<T: Ord> {
+    items: [T]
+}
+type HH<T> = Pair<Heap<T>, Heap<T>>
+fn f(h: HH<bool>) {}
+fn main() {}
+=== expect codes ===
+E0154 9:9
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [4: a bounded class with no parameter, in the body] ===
+=== source ===
+struct Heap<T: Ord> {
+    items: [T]
+}
+type H0 = Heap<bool>
+fn f(a: H0, b: H0) {}
+fn main() {}
+=== expect codes ===
+E0154 4:16
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [5: an alias of a bounded enum, used with a type that fails it] ===
+=== source ===
+enum Heap2<T: Ord> {
+    One(T)
+    Zero
+}
+type H<T> = Heap2<T>
+fn f(h: H<bool>) {}
+fn main() {}
+=== expect codes ===
+E0154 6:9
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [6: a constructor of an alias that fails its bound, whose value] ===
+=== source ===
+struct Box<T: Ord> {
+    v: T
+}
+type BX<T> = Box<T>
+fn main() {
+    let c: i64 = BX(v: true)
+}
+=== expect codes ===
+E0154 6:18
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [7: a constructor of an alias whose body takes an associated typ] ===
+=== source ===
+interface Has {
+    type Item
+}
+struct Bad {}
+struct Box<A, B> {
+    a: A
+}
+type Alias<T> = Box<T, T.Item>
+fn main() {
+    let _v = Alias(a: Bad())
+}
+=== expect codes ===
+E0154 10:14
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [8: a variant of an alias whose body takes an associated type of] ===
+=== source ===
+interface Has {
+    type Item
+}
+struct Bad {}
+enum Two<A, B> {
+    V(A)
+    W(B)
+}
+type Alias<T> = Two<T, T.Item>
+fn main() {
+    let _v = Alias.V(Bad())
+}
+=== expect codes ===
+E0154 11:14
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [9: a class of two parameters, whose second one is bounded] ===
+=== source ===
+struct Two<A, B: Ord> {
+    a: A
+    b: B
+}
+type T2<X> = Two<i64, X>
+fn f(x: T2<bool>) {}
+fn main() {}
+=== expect codes ===
+E0154 6:9
+
+=== case a_bound_in_an_alias_body_should_be_checked_at_each_use [10: a bounded class with a parameter inside an array] ===
+=== source ===
+struct Heap<T: Ord> {
+    items: [T]
+}
+type HA<T> = [Heap<[T]>]
+fn f(a: HA<i64>) {}
+fn main() {}
+=== expect codes ===
+E0154 5:9
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [0: a use whose argument conforms, in a signature] ===
+=== source ===
+interface Iter {
+    type Item
+    fn first(self) -> Item
+}
+struct Ints: Iter {
+    type Item = i64
+    n: i64
+    fn first(self) -> Item { self.n }
+}
+type X<T> = T.Item
+fn f(x: X<Ints>) -> i64 { x }
+fn main() {}
+=== expect codes ===
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [1: a use whose argument conforms, in a body] ===
+=== source ===
+interface Iter {
+    type Item
+    fn first(self) -> Item
+}
+struct Ints: Iter {
+    type Item = i64
+    n: i64
+    fn first(self) -> Item { self.n }
+}
+type X<T> = T.Item
+fn main() {
+    let x: X<Ints> = 1
+    print(x)
+}
+=== expect codes ===
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [2: a use through a type parameter that has the bound] ===
+=== source ===
+interface Iter {
+    type Item
+    fn first(self) -> Item
+}
+struct Ints: Iter {
+    type Item = i64
+    n: i64
+    fn first(self) -> Item { self.n }
+}
+type X<T> = T.Item
+fn f<S: Iter>(x: X<S>) -> S.Item { x }
+fn main() {}
+=== expect codes ===
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [3: a use whose argument does not conform] ===
+=== source ===
+interface Iter {
+    type Item
+    fn first(self) -> Item
+}
+struct Ints: Iter {
+    type Item = i64
+    n: i64
+    fn first(self) -> Item { self.n }
+}
+type X<T> = T.Item
+fn f(x: X<string>) {}
+fn main() {}
+=== expect codes ===
+E0154 11:9
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [4: a use in a body whose argument does not conform] ===
+=== source ===
+interface Iter {
+    type Item
+    fn first(self) -> Item
+}
+struct Ints: Iter {
+    type Item = i64
+    n: i64
+    fn first(self) -> Item { self.n }
+}
+type X<T> = T.Item
+fn main() {
+    let x: X<string> = 1
+    print(x)
+}
+=== expect codes ===
+E0154 12:12
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [5: an associated type that no interface declares] ===
+=== source ===
+interface Iter {
+    type Item
+    fn first(self) -> Item
+}
+struct Ints: Iter {
+    type Item = i64
+    n: i64
+    fn first(self) -> Item { self.n }
+}
+type Y<T> = T.Itme
+fn main() {}
+=== expect codes ===
+E0030 10:15
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [6: an associated type that two interfaces declare] ===
+=== source ===
+interface Iter {
+    type Item
+    fn first(self) -> Item
+}
+struct Ints: Iter {
+    type Item = i64
+    n: i64
+    fn first(self) -> Item { self.n }
+}
+interface Keyed {
+    type Item
+}
+type Z<T> = T.Item
+fn main() {}
+=== expect codes ===
+E0156 13:15
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [7: an associated type of an associated type] ===
+=== source ===
+interface Iter {
+    type Item
+    fn first(self) -> Item
+}
+struct Ints: Iter {
+    type Item = i64
+    n: i64
+    fn first(self) -> Item { self.n }
+}
+type Y<T> = T.Item.Item
+fn main() {}
+=== expect codes ===
+E0030 10:13
+
+=== case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [8: an associated type that a generic interface declares] ===
+=== source ===
+interface Gen<K> {
+    type Item
+}
+type G<T> = T.Item
+fn main() {}
+=== expect codes ===
+E0030 4:15
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [0: a constructor of an alias of a class] ===
+prelude: std
+=== source ===
+struct Point {
+    x: f64
+    y: f64
+}
+type P = Point
+fn main() {
+    let p: Point = P(x: 1.0, y: 2.0)
+    print(p.x)
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [1: a constructor of an alias of an alias of a class] ===
+prelude: std
+=== source ===
+struct Point {
+    x: f64
+    y: f64
+}
+type P = Point
+type P2 = P
+fn main() {
+    let p: Point = P2(x: 1.0, y: 2.0)
+    print(p.x)
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [2: a variant of an alias of an enum] ===
+prelude: std
+=== source ===
+enum Expr {
+    Num(i64)
+    Neg(Expr)
+    Nil
+}
+type E = Expr
+fn main() {
+    let e: Expr = E.Num(1)
+    let n: Expr = E.Neg(e)
+    let z: Expr = E.Nil
+    print("{n == z}")
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [3: a pattern of an alias of an enum] ===
+prelude: std
+=== source ===
+enum Expr {
+    Num(i64)
+    Neg(Expr)
+    Nil
+}
+type E = Expr
+fn f(e: Expr) -> i64 {
+    match e {
+        E.Num(n) => n
+        E.Neg(_) => 0
+        E.Nil => 1
+    }
+}
+fn g(e: Expr) -> i64 {
+    if let E.Num(n) = e {
+        return n
+    }
+    0
+}
+fn h(e: Expr) -> i64 {
+    let mut n = 0
+    let mut cur = e
+    while let E.Neg(inner) = cur {
+        n += 1
+        cur = inner
+    }
+    n
+}
+fn main() {}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [4: an alias of a generic class, its parameters inferred] ===
+prelude: std
+=== source ===
+struct Box<T> {
+    value: T
+}
+type B2<T> = Box<T>
+fn main() {
+    let b: Box<i64> = B2(value: 1)
+    let c: Box<i64> = B2<i64>(value: 1)
+    print(b.value + c.value)
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [5: an alias of a generic enum, whose variant waits for the cont] ===
+prelude: std
+=== source ===
+type R2<T, E> = Result<T, E>
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let r: Result<i64, string> = id(R2.Ok(1))
+    print("{r == r}")
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [6: an alias of a generic class, whose constructor waits for the] ===
+prelude: std
+=== source ===
+struct Holder<T> {
+    items: [T]
+}
+type HA<T> = Holder<T>
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let h: Holder<i64> = id(HA(items: []))
+    print(h.items.len())
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [7: an alias of a generic class with a fixed argument] ===
+prelude: std
+=== source ===
+struct Box<T> {
+    value: T
+}
+type B = Box<i64>
+fn main() {
+    let b: Box<i64> = B(value: 1)
+    print(b.value)
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [8: an alias that changes the order of the arguments] ===
+prelude: std
+=== source ===
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+type Swap<A, B> = Pair<B, A>
+fn main() {
+    let p: Pair<string, i64> = Swap<i64, string>(a: "x", b: 1)
+    let q: Pair<string, i64> = Swap(a: "y", b: 2)
+    print(p.a + q.a)
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [9: variants of an alias of a generic enum] ===
+prelude: std
+=== source ===
+type R<T> = Result<T, string>
+type RI = Result<i64, string>
+fn main() {
+    let a: Result<i64, string> = R.Ok(1)
+    let b: Result<i64, string> = RI.Err("e")
+    let c: Result<i64, string> = R<i64>.Ok(2)
+    print("{a == b}")
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [10: the variants of an alias of an optional] ===
+prelude: std
+=== source ===
+type O = i64?
+fn main() {
+    let a: i64? = O.None
+    let b: i64? = O.Some(1)
+    print("{a == b}")
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [11: an alias of a bounded class that meets its bound] ===
+prelude: std
+=== source ===
+struct Heap<T: Ord> {
+    item: T
+}
+type H<T> = Heap<T>
+type H2<T> = H<T>
+fn f(a: H<i64>, b: H2<i64>) -> i64 { a.item + b.item }
+fn main() {
+    let h: Heap<i64> = H(item: 1)
+    print(f(h, h))
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [12: an alias of a number type, its conversion and its constants] ===
+prelude: std
+=== source ===
+type F = f64
+const X: F = F(1)
+const Y: F = F.pi
+fn main() {
+    let a: F = F(3)
+    let b: f64 = F.pi
+    print(a + b + X + Y)
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_in_every_value_position [13: an alias of a type through a parameter that no part names] ===
+prelude: std
+=== source ===
+struct Box<T> {
+    value: T
+}
+type C<T> = Box<i64>
+fn main() {
+    let c: Box<i64> = C<string>(value: 1)
+    print(c.value)
+}
+=== expect clean ===
+
+=== case an_alias_should_report_what_a_value_position_names_wrongly [0: an alias of a type with no constructor] ===
+prelude: std
+=== source ===
+type G = [i64]
+fn main() {
+    let g = G(1)
+}
+=== expect codes ===
+E0105 3:13
+
+=== case an_alias_should_report_what_a_value_position_names_wrongly [1: an alias of an enum, which has no constructor] ===
+prelude: std
+=== source ===
+enum Expr {
+    Nil
+}
+type E = Expr
+fn main() {
+    let g = E(1)
+}
+=== expect codes ===
+E0105 6:13
+
+=== case an_alias_should_report_what_a_value_position_names_wrongly [2: an alias that fixes an argument, built with another] ===
+prelude: std
+=== source ===
+struct Box<T> {
+    value: T
+}
+type B = Box<i64>
+fn main() {
+    let b = B(value: "x")
+}
+=== expect codes ===
+E0032 6:22
+
+=== case an_alias_should_report_what_a_value_position_names_wrongly [3: a variant of an alias that fixes an argument] ===
+prelude: std
+=== source ===
+type R<T> = Result<T, string>
+type RI = Result<i64, string>
+fn main() {
+    let a: R<i64> = R.Err(5)
+    let b: RI = RI.Err(5)
+}
+=== expect codes ===
+E0032 4:27
+E0032 5:24
+
+=== case an_alias_should_report_what_a_value_position_names_wrongly [4: a conversion to an alias of a number type that can fail] ===
+prelude: std
+=== source ===
+type U = u8
+fn main() {
+    let n = 300
+    let x: U = U(n)
+    print(x)
+}
+=== expect codes ===
+E0032 4:16
+
+=== case an_alias_should_report_what_a_value_position_names_wrongly [5: a field that the alias names by the class's parameter] ===
+prelude: std
+=== source ===
+struct Box<T> {
+    value: [T]
+}
+type B2<T> = Box<T>
+fn main() {
+    let b = B2(value: "x")
+}
+=== expect codes ===
+E0032 6:23
+
+=== case an_alias_should_report_what_a_value_position_names_wrongly [6: a bound that the type an alias builds fails] ===
+prelude: std
+=== source ===
+struct Heap<T: Ord> {
+    item: T
+}
+type H<T> = Heap<T>
+fn main() {
+    let h = H(item: true)
+}
+=== expect codes ===
+E0154 6:13
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [0: bounds nested in the body, in a constructor, a variant and a] ===
+=== source ===
+struct Heap<T: Ord> {
+    value: T
+}
+
+struct Box<U> {
+    value: U?
+}
+
+struct Tag<T, K> {
+    first: T
+}
+
+enum HeapE<T: Ord> {
+    Zero
+    One(T)
+}
+
+type A<T> = Box<Heap<T>>
+type H<T> = Heap<T>?
+type E<T> = HeapE<T>
+type TH<T> = Tag<T, Heap<T>>
+
+fn main() {
+    let a = A<bool>(value: None)
+    let b = H<bool>.None
+    let c = H.Some(Heap(value: true))
+    let d = E<bool>.Zero
+    let e = E.One(true)
+    let h = A(value: Heap(value: true))
+    let i = TH(first: true)
+    let f = A<i64>(value: None)
+    let g = E.One(1)
+    print(a.value == None)
+    print(b == None)
+    print(c == None)
+    print(h.value == None)
+    print(i.first)
+    print(f.value == None)
+    print(d == e)
+    print(g == g)
+}
+
+=== expect codes ===
+E0154 24:13
+E0154 25:13
+E0154 26:32
+E0154 27:13
+E0154 28:13
+E0154 29:34
+E0154 30:13
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [1: an annotation that failed its bound is not reported again at] ===
+=== source ===
+enum Heap<T: Ord> {
+    One(T)
+    Zero
+}
+
+type H<T> = Heap<T>
+
+fn main() {
+    let a: H<bool> = H.Zero
+    let b = H<bool>.Zero
+}
+
+=== expect codes ===
+E0154 9:12
+E0154 10:13
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [2: an optional alias binds its parameters from the shape of its] ===
+=== source ===
+type M<T> = [T]?
+
+fn main() {
+    let x: i64? = M.Some(1)
+    let y = M.Some(1)
+    print(x == None)
+    print(y == None)
+}
+
+=== expect codes ===
+E0032 4:26
+E0032 5:20
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [3: an unknown type argument, in a conversion, a qualifier and a] ===
+=== source ===
+type F<T> = f64
+type Pairs<T> = [[T]]
+
+fn main() {
+    print(F<Missing>(3))
+    print(F<Missing>.pi)
+    print(Pairs<Missing>(1))
+}
+
+=== expect codes ===
+E0030 5:13
+E0030 6:13
+E0030 7:17
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [4: too many type arguments] ===
+=== source ===
+type F<T> = f64
+
+fn main() {
+    print(F<i64, string>(3))
+    print(F<i64, string>.pi)
+}
+
+=== expect codes ===
+E0137 4:12
+E0137 5:12
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [5: type arguments for an alias that takes none, which an alias] ===
+=== source ===
+type F<T> = f64
+type G = F<i64>
+
+fn main() {
+    print(G<i64>(3))
+    print(G<i64>.pi)
+}
+
+=== expect codes ===
+E0137 5:12
+E0137 6:12
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [6: a pattern qualifier holds the arguments that the alias fixes] ===
+=== source ===
+enum Tree<T> {
+    Leaf
+    Node(T)
+}
+
+type TS = Tree<string>
+type TW<T> = Tree<[T]>
+type OS = string?
+struct Leafy {
+    size: i64
+}
+
+type TI = Tree<i64>
+type LF = Leafy
+type M<T> = [T]?
+
+fn trees(t: Tree<i64>) -> i64 {
+    match t {
+        TS.Node(n) => 1
+        TS.Leaf => 0
+    }
+}
+
+fn wrapped(t: Tree<i64>) -> i64 {
+    match t {
+        TW.Node(n) => 1
+        TW.Leaf => 0
+    }
+}
+
+fn optionals(o: i64?) -> i64 {
+    match o {
+        OS.Some(n) => 1
+        OS.None => 0
+    }
+}
+
+fn arrays(o: i64?) -> i64 {
+    match o {
+        M.Some(n) => 1
+        M.None => 0
+    }
+}
+
+fn named(o: i64?, t: Tree<i64>) -> i64 {
+    let a = match o {
+        TI.None => 1
+        _ => 0
+    }
+    let b = match t {
+        LF.Node(n) => 1
+        _ => 0
+    }
+    a + b
+}
+
+fn main() {
+    print(trees(Tree.Leaf) + wrapped(Tree.Leaf) + optionals(None) + arrays(None))
+}
+
+=== expect codes ===
+E0032 19:9
+E0032 20:9
+E0032 26:9
+E0032 27:9
+E0032 33:9
+E0032 34:9
+E0032 40:9
+E0032 41:9
+E0032 47:9
+E0032 51:9
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [7: an alias whose parameter nothing binds] ===
+=== source ===
+type U<T> = i64?
+
+fn main() {
+    let a = U.Some(1)
+    let b = U.None
+    print(a == None)
+    print(b == None)
+}
+
+=== expect codes ===
+E0050 4:13
+E0050 5:13
+
+=== case a_value_position_should_check_the_type_that_its_alias_names [8: a constant that reads a member of a value is not known] ===
+=== source ===
+const X: f64 = (1.0).pi
+fn main() {}
+=== expect codes ===
+E0086 1:16
+
+=== case a_value_position_should_report_each_mistake_of_its_alias_once [1: a local cannot take the name of an alias of an optional type] ===
+=== source ===
+type O = i64?
+type M<T> = [T]?
+
+fn first(O: i64) -> i64 {
+    O
+}
+
+fn main() {
+    let M = 3
+    let y: i64? = O.None
+    let w: i64? = 5
+    match w {
+        O.Some(v) => print(v)
+        O.None => print(0)
+    }
+    let z: [i64]? = M.None
+    print(z == None)
+    print(M)
+    print(y == None)
+    print(first(1))
+}
+
+=== expect codes ===
+E0116 4:10
+E0116 9:9
+
+=== case a_value_position_should_report_each_mistake_of_its_alias_once [2: a parameter of an alias that nothing binds, in every value p] ===
+=== source ===
+enum E {
+    A
+    B(i64)
+}
+
+struct P {
+    x: i64
+}
+
+type F<T> = f64
+type S<T> = string
+type N<T> = i64
+type B<T> = u8
+type C<T> = char
+type EU<T> = E
+type PU<T> = P
+
+const X: f64 = F(3)
+const Y: f64 = F.pi
+
+fn main() {
+    print(F(3))
+    print(F.pi)
+    print(S(['a']))
+    print(N(2.5))
+    print(B(3))
+    print(C(65))
+    print(EU.A)
+    print(EU.B(1) == EU.A)
+    print(PU(x: 1).x)
+}
+
+=== expect codes ===
+E0050 18:16
+E0050 19:16
+E0050 22:11
+E0050 23:11
+E0050 24:11
+E0050 25:11
+E0050 26:11
+E0050 27:11
+E0050 28:11
+E0050 29:11
+E0050 29:22
+E0050 30:11
+
+=== case a_value_position_should_report_each_mistake_of_its_alias_once [3: a mistake of the member or of the arguments comes before the] ===
+=== source ===
+enum E {
+    A
+}
+
+type F<T> = f64
+type S<T> = string
+type N<T> = i64
+type EU<T> = E
+
+fn main() {
+    print(F.nope)
+    print(F<i64>.nope)
+    print(N.max)
+    print(S.len)
+    print(EU.Zed)
+    print(EU.A(1))
+    print(S("a", "b"))
+    print(S())
+    print(N("a"))
+}
+
+=== expect codes ===
+E0063 11:13
+E0063 12:18
+E0050 13:11
+E0063 14:13
+E0118 15:14
+E0119 16:15
+E0053 17:11
+E0053 18:11
+E0032 19:13
+
+=== case a_value_position_should_report_each_mistake_of_its_alias_once [4: an annotation that failed its bound is not reported again at] ===
+=== source ===
+struct Box<T: Ord> {
+    v: T
+}
+
+type BX<T> = Box<T>
+
+fn main() {
+    let a: Box<bool> = Box(v: true)
+    let b: BX<bool> = BX(v: true)
+    let c = BX(v: true)
+    print(a.v)
+    print(b.v)
+    print(c.v)
+}
+
+=== expect codes ===
+E0154 8:16
+E0154 9:12
+E0154 10:13
+
+=== case a_value_position_should_report_each_mistake_of_its_alias_once [5: a local cannot take the name of an alias of an enum] ===
+=== source ===
+enum E {
+    A
+    B(i64)
+}
+
+type F = E
+
+fn main() {
+    let F = 3
+    print(F)
+    let v = F.A
+    print(v == E.A)
+}
+
+=== expect codes ===
+E0116 9:9
+
+=== case an_alias_should_stand_for_its_type_where_a_comparison_or_a_constant_reads_it [0: an empty optional through an alias, on either side of ==, an] ===
+prelude: std
+=== source ===
+struct Box<U> {
+    value: U?
+}
+type OP = Box<i64>?
+type M<T> = Box<T>?
+fn main() {
+    let p: Box<i64>? = None
+    print(p == OP.None)
+    print(OP.None != p)
+    print(p == M<i64>.None)
+    print(p == M.None)
+    let xs = [M.None, p]
+    print(xs.len())
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_where_a_comparison_or_a_constant_reads_it [1: an optional alias and a generic one as the argument of a gen] ===
+prelude: std
+=== source ===
+struct Pair<A, B> {
+    first: A
+    second: B
+}
+enum Tree<T> {
+    Leaf
+    Node(T)
+}
+type M<T> = [T]?
+type TG<T> = Tree<T>
+type PG<T> = Pair<T, T>
+fn id<T>(x: T) -> T {
+    x
+}
+fn main() {
+    let a = id(M.Some([1]))
+    let b = id(TG.Node(1))
+    let c = id(PG(first: 1, second: 2))
+    let d: Tree<i64> = id(TG.Leaf)
+    let e: [i64]? = id(M.None)
+    print(a == None)
+    print(c.first)
+    print(e == None)
+    print(b == d)
+}
+=== expect clean ===
+
+=== case an_alias_should_stand_for_its_type_where_a_comparison_or_a_constant_reads_it [2: constants and qualifiers through an alias with a parameter] ===
+prelude: std
+=== source ===
+type F<T> = f64
+type G = F<i64>
+const X: f64 = F<i64>(3)
+const Y: f64 = F<i64>.pi
+const Z: f64 = G(3)
+fn main() {
+    print(F<string>.pi + F<i64>.pi + G.pi + X + Y + Z)
+}
+=== expect clean ===
+
+=== case an_alias_that_fails_its_bound_should_be_error_where_a_body_uses_it [0: an annotation of the failed alias that holds another type] ===
+=== source ===
+struct Heap<T: Ord> {
+    items: [T]
+}
+type H0 = Heap<bool>
+fn main() {
+    let x: H0 = 1
+}
+=== expect codes ===
+E0154 4:16
+
+=== case the_empty_optional_through_an_alias_should_wait_only_where_nothing_fixes_its_type [0: an alias with no parameter fixes the type of an array] ===
+prelude: std
+=== source ===
+type O = i64?
+fn main() {
+    let xs = [O.None]
+    print(xs.len())
+}
+=== expect clean ===
+
+=== case the_empty_optional_through_an_alias_should_wait_only_where_nothing_fixes_its_type [1: an alias with its arguments written fixes the type of an arr] ===
+prelude: std
+=== source ===
+type M<T> = T?
+fn main() {
+    let xs = [M<i64>.None]
+    print(xs.len())
+}
+=== expect clean ===
+
+=== case the_empty_optional_through_an_alias_should_wait_only_where_nothing_fixes_its_type [2: a name that is not None, on an alias of an optional type] ===
+prelude: std
+=== source ===
+type O = i64?
+fn main() {
+    let a: O = O.Some
+}
+=== expect codes ===
+E0119 3:18
+
+=== case the_empty_optional_through_an_alias_should_wait_only_where_nothing_fixes_its_type [3: None on an alias that is not optional] ===
+prelude: std
+=== source ===
+type A = i64
+fn main() {
+    let a = A.None == 1
+}
+=== expect codes ===
+E0063 3:15
+
+=== case a_local_should_hide_an_alias_that_it_shares_a_name_with [0: a member of a local that has the name of an alias that is Er] ===
+=== source ===
+type Bad = Missing
+fn f(Bad: i64) -> i64 { Bad.x }
+fn main() {}
+=== expect codes ===
+E0030 1:12
+E0063 2:29
+
+=== case type_arguments_after_a_built_in_type_should_be_reported_though_no_alias_takes_them [0: in a function] ===
+=== source ===
+fn main() {
+    let x = f64<i64>.pi
+}
+=== expect codes ===
+E0105 2:13
+E0137 2:16
+
+=== case type_arguments_after_a_built_in_type_should_be_reported_though_no_alias_takes_them [1: in a constant] ===
+=== source ===
+const X: f64 = f64<i64>.pi
+fn main() {}
+=== expect codes ===
+E0086 1:16
+
+=== case type_arguments_after_a_built_in_type_should_be_reported_though_no_alias_takes_them [2: after an alias of an array, in a constant] ===
+=== source ===
+type G<T> = [T]
+const X: f64 = G<i64>.pi
+fn main() {}
+=== expect codes ===
+E0086 2:16
+
+=== case an_alias_used_without_its_arguments_should_be_reported_at_its_name ===
+=== source ===
+type Pairs<T> = [[T]]
+fn f(p: Pairs) {}
+fn main() {}
+=== expect diagnostic ===
+E0137 2:9 "Pairs"
+
+=== case a_path_of_an_optional_alias_should_have_its_type_and_name_option [0: the empty optional where another type is wanted] ===
+=== source ===
+type O = i64?
+fn main() {
+    let a: bool? = O.None
+}
+=== expect codes ===
+E0032 3:20
+
+=== case a_path_of_an_optional_alias_should_have_its_type_and_name_option [1: a variant that needs its payload] ===
+=== source ===
+type O = i64?
+fn main() {
+    let a = O.Some
+}
+=== expect codes ===
+E0119 3:15
+
+=== case a_path_of_an_optional_alias_should_have_its_type_and_name_option [2: a variant that Option has not] ===
+=== source ===
+type O = i64?
+fn main() {
+    let a = O.Other
+}
+=== expect codes ===
+E0118 3:15
+
+=== case a_path_of_an_optional_alias_should_have_its_type_and_name_option [3: a payload of the wrong count] ===
+=== source ===
+type O = i64?
+fn main() {
+    let a: O = O.Some(1, 2)
+}
+=== expect codes ===
+E0053 3:16
+
+=== case a_path_of_an_optional_alias_should_have_its_type_and_name_option [4: a payload that None holds not] ===
+=== source ===
+type O = i64?
+fn main() {
+    let a: O = O.None(1)
+}
+=== expect codes ===
+E0119 3:22
+
+=== case a_construction_through_an_alias_should_report_the_outer_call_that_cannot_infer ===
+=== source ===
+struct Box<T> {
+    v: i64
+}
+type BB<T> = Box<T>
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let a = id(BB(v: 1))
+}
+=== expect diagnostic ===
+E0050 7:13 "id"
+
+=== case bound_with_assoc_type_argument_and_multi_param_any_should_check [0: bounded alias with associated type in bound arg] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface Takes<U> {
+    fn take(self, u: U) -> i64
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T> Wrap<T>: Has {
+    type Item = T
+}
+extend<T> Wrap<T>: Takes<T> {
+    fn take(self, u: T) -> i64 { 1 }
+}
+struct Pair<A: Has & Takes<A.Item>, B> {
+    a: A?
+    b: B?
+}
+type BoundAssoc<T> = Pair<T, T.Item>
+fn main() {
+    let w: Wrap<i64> = Wrap(v: 1)
+    let x = [BoundAssoc(a: Some(w), b: None), BoundAssoc(a: None, b: None)]
+}
+
+=== expect clean ===
+
+=== case bound_with_assoc_type_argument_and_multi_param_any_should_check [1: 2-parameter any interface alias join] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+interface TwoI<A: Mark, B> {
+    fn read(self) -> i64
+}
+struct Tag: Mark {
+    fn mark(self) -> i64 { 1 }
+}
+struct Impl: TwoI<Tag, i64> {
+    fn read(self) -> i64 { 1 }
+}
+struct Box<T> {
+    v: T?
+}
+type AnyTwo<A, B> = Box<any TwoI<A, B>>
+fn main() {
+    let b: any TwoI<Tag, i64> = Impl()
+    let _x = [AnyTwo(v: Some(b)), AnyTwo(v: None)]
+}
+
+=== expect clean ===
+
+=== case bounded_local_optional_should_wrap_beside_nested_optional [0: bounded local optional wraps beside Eye??] ===
+=== source ===
+interface Seen {
+    fn v(self) -> i64
+}
+struct Eye: Seen {
+    n: i64
+    fn v(self) -> i64 { self.n }
+}
+fn ns<T: Seen>() -> T? { None }
+fn main() {
+    let c = [1].len() == 2
+    let e2: Eye?? = Some(Some(Eye(n: 1)))
+    let x = ns()
+    let bj = if c { e2 } else { x }
+    let _ = bj == None
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [0: push settles TwoItem then safe method len] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let mut x = [TwoItem(a: None, b: None)]
+    x.push(TwoItem(a: Some(Wrap(v: "q")), b: Some("abc")))
+    print(x[1].b?.len() ?? 0)
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [1: coalesced Wrap<string>.Item method len] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let x = None
+    let p = TwoItem(a: x, b: Some("abc"))
+    let _s: Wrap<string>? = x
+    print((p.b ?? "").len())
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [2: settled Wrap<Pt>.Item field read] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let x = None
+    let p = TwoItem(a: x, b: Some(Pt(px: 7)))
+    let _s: Wrap<Pt>? = x
+    if let Some(b) = p.b {
+        print(b.px)
+    }
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [3: settled Wrap<[i64]>.Item index read] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let x = None
+    let p = TwoItem(a: x, b: Some([10, 20]))
+    let _s: Wrap<[i64]>? = x
+    if let Some(b) = p.b {
+        print(b[1])
+    }
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [4: settled Wrap<[i64]>.Item for loop] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let x = None
+    let p = TwoItem(a: x, b: Some([10, 20]))
+    let _s: Wrap<[i64]>? = x
+    if let Some(b) = p.b {
+        for e in b {
+            print(e)
+        }
+    }
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [5: settled Wrap<Kind>.Item match expression] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let x = None
+    let p = TwoItem(a: x, b: Some(Kind.One))
+    let _s: Wrap<Kind>? = x
+    if let Some(b) = p.b {
+        let _n = match b {
+            Kind.One => 1
+            Kind.Two => 2
+        }
+    }
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [6: settled Wrap<f64>.Item numeric method floor] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let x = None
+    let p = TwoItem(a: x, b: Some(1.5))
+    let _s: Wrap<f64>? = x
+    if let Some(b) = p.b {
+        print(b.floor())
+    }
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [7: plain generic mk_two settled then safe method len] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let p = mk_two()
+    let _q: Two<Wrap<string>, string> = p
+    print(p.b?.len() ?? 0)
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [8: plain generic item_of settled then method len] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let x = None
+    let i = item_of(x)
+    let _s: Wrap<string>? = x
+    print(i.len())
+}
+
+=== expect clean ===
+
+=== case settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups [9: plain generic item_opt settled then safe method len] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
+fn main() {
+    let x = None
+    let i = item_opt(x)
+    let _s: Wrap<string>? = x
+    print(i?.len() ?? 0)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [0: u8 held item in array] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let x: u8 = 7
+    let p = [TwoItem(a: None, b: Some(x)), TwoItem(a: Some(Wrap(v: 1)), b: None)]
+    print(p[0].b ?? 0)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [1: u8 held item in if] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let c = [1].len() == 2
+    let x: u8 = 7
+    let p = if c { TwoItem(a: Some(Wrap(v: 1)), b: None) } else { TwoItem(a: None, b: Some(x)) }
+    print(p.b ?? 0)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [2: u8 held item in plain generic two] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let x: u8 = 7
+    let p = [two(None, Some(x)), two(Some(Wrap(v: 1)), None)]
+    print(p[0].b ?? 0)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [3: u8 held item in non-optional TwoItem2] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let c = [1].len() == 2
+    let x: u8 = 7
+    let p = if c { TwoItem2(a: Some(Wrap(v: 1)), b: 3) } else { TwoItem2(a: None, b: x) }
+    print(p.b)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [4: f64 held item in if] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let c = [1].len() == 2
+    let q = if c { TwoItem(a: Some(Wrap(v: 1)), b: None) } else { TwoItem(a: None, b: Some(2.5)) }
+    print(q.b ?? 0.0)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [5: local Wrap<?integer> in array beside held TwoItem] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let o = TwoItem(a: Some(Wrap(v: 1)), b: None)
+    let p = [o, TwoItem(a: None, b: Some(5))]
+    print(p[1].b ?? 0)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [6: local Wrap<?integer> in if beside held TwoItem] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let c = [1].len() == 2
+    let o = TwoItem(a: Some(Wrap(v: 1)), b: Some(2))
+    let p = if c { o } else { TwoItem(a: None, b: Some(5)) }
+    print(p.b ?? 0)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [7: optional local Wrap<?integer> coalesce beside held TwoItem] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let c = [1].len() == 2
+    let o = if c { Some(TwoItem(a: Some(Wrap(v: 1)), b: None)) } else { None }
+    let p = o ?? TwoItem(a: None, b: Some(5))
+    print(p.b ?? 0)
+}
+
+=== expect clean ===
+
+=== case held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins [8: local plain generic two beside held two] ===
+=== source ===
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct OptHas {
+    v: i64
+}
+extend OptHas: Has {
+    type Item = i64?
+}
+fn item_of<T: Has>(_x: T?) -> T.Item {
+    panic("unreachable")
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
+    a: A
+    b: B
+}
+type CP<A, B> = CheckedPair<A, B>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+fn main() {
+    let o = two(Some(Wrap(v: 1)), None)
+    let p = [o, two(None, Some(5))]
+    print(p[1].b ?? 0)
+}
+
+=== expect clean ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [0: direct generic struct constructor with open parameter, uncha] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: i64? = sfst(SPair(b: o.get(1)), 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [1: generic enum alias variant with open parameter, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _e: i64? = efst(EAlias.P(b: o.get(1)), 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [2: non-generic struct alias constructor, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: SBox = id(SConc(b: o.get(1)))
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [3: generic struct alias with extra field argument, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: i64? = sfst(SAlias(b: o.get(1), extra: 2), 1)
+}
+
+=== expect errors ===
+E0064 75:45
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [4: generic struct alias with open parameter in generic call] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: i64? = sfst(SAlias(b: o.get(1)), 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [5: generic struct alias with reversed argument order] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: i64? = sfst_rev(1, SAlias(b: o.get(1)))
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [6: generic struct alias with swapped type parameters] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: i64? = sfst(SSwap(b: o.get(1)), 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [7: generic struct alias with one fixed type parameter] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: i64? = sfst(SFix(b: o.get(1)), 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [8: chained generic struct alias with open parameter] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: i64? = sfst(SA2(b: o.get(1)), 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [9: generic struct alias carrying u8 integer literal] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _x: u8? = sfst2(SFix2(a: 1, b: o.get(2)))
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [10: generic struct alias carrying f64 integer literal] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _x: f64? = sfst2(SFix2(a: 1, b: o.get(2)))
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [11: generic struct alias carrying waiting call argument] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _x: string?? = sfst2(SFix2(a: none_of(), b: o.get(2)))
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [12: generic struct alias with optional type parameter result] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: string? = sfst_plain(SAOpt(b: o.get(1)), 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [13: generic struct alias in then branch beside None] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let c = true
+    let _s: i64? = sfst_opt(if c { SAlias(b: o.get(1)) } else { None }, 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [14: generic struct alias in else branch beside None] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let c = true
+    let _s: i64? = sfst_opt(if c { None } else { SAlias(b: o.get(1)) }, 1)
+}
+
+=== expect errors ===
+
+=== case generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias [15: generic struct alias inside nested generic id call] ===
+mode: checked_with_prelude
+=== source ===
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic("none") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+fn main() {
+    let o = O()
+    let _s: i64? = sfst(id(SAlias(b: o.get(1))), 1)
+}
+
+=== expect errors ===

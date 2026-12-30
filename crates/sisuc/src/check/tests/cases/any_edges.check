@@ -1,0 +1,1319 @@
+=== case an_any_argument_with_no_type_yet_should_report_cannot_infer [0: an argument of a struct of `any`] ===
+=== source ===
+interface I<T> {}
+struct C<T> { x: T }
+fn f<T>() -> C<T> { loop {} }
+fn g<T>(_x: C<any I<T>>) {}
+fn main() { g(f()) }
+
+=== expect codes ===
+E0050 5:15
+=== case an_any_argument_with_no_type_yet_should_report_cannot_infer [1: an array of `any`] ===
+=== source ===
+interface Source<T> {
+    fn get(self) -> T
+}
+
+struct B: Source<i64> {
+    fn get(self) -> i64 {
+        1
+    }
+}
+
+fn empty<T>() -> [T] {
+    []
+}
+
+fn read<U>(s: [any Source<U>]) -> i64 {
+    s.len()
+}
+
+fn main() {
+    print(read(empty()))
+}
+
+=== expect codes ===
+E0050 20:16
+=== case an_any_argument_with_no_type_yet_should_report_cannot_infer [2: an optional `any`] ===
+=== source ===
+interface Source<T> {
+    fn get(self) -> T
+}
+
+fn nothing<T>() -> T? {
+    None
+}
+
+fn take<U>(s: (any Source<U>)?) -> i64 {
+    0
+}
+
+fn main() {
+    print(take(nothing()))
+}
+
+=== expect codes ===
+E0050 14:16
+=== case a_call_should_wait_for_a_later_argument_that_binds_an_any_argument [0: `Two<any Source<X>, bool>`] ===
+prelude: std
+=== source ===
+interface Source<T> {}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn mka<X>() -> Two<any Source<X>, bool> { panic("e") }
+fn mkr<E>() -> Result<any Source<i64>, E> { panic("e") }
+fn g<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }
+fn main() { print(g(mka(), mkr())) }
+
+=== expect codes ===
+=== case an_interface_whose_inherited_arguments_name_self_should_not_be_any [0: a `let`] ===
+=== source ===
+interface I<T> {}
+interface J: I<Self> {}
+struct C: J {}
+fn main() { let _x: any J = C() }
+
+=== expect codes ===
+E0164 4:25
+=== case an_interface_whose_inherited_arguments_name_self_should_not_be_any [1: the return of a bounded generic function] ===
+=== source ===
+interface I<T> {}
+interface J: I<Self> {}
+struct C: J {}
+fn wrap<T: J>(x: T) -> any J { x }
+fn main() { let _x = wrap(C()) }
+
+=== expect codes ===
+E0164 4:28
+=== case an_alias_of_a_bounded_any_type_should_check_the_bounds_at_each_use [0: an argument that conforms] ===
+=== source ===
+interface I<T: Eq> {}
+type A<T> = any I<T>
+fn main() { let _x: A<i64>? = None }
+
+=== expect codes ===
+=== case an_alias_of_a_bounded_any_type_should_check_the_bounds_at_each_use [1: an argument that does not conform] ===
+=== source ===
+interface I<T: Eq> {}
+struct K { d: any Display }
+type A<T> = any I<T>
+fn main() {
+    let _x: A<i64>? = None
+    let _y: A<K>? = None
+}
+
+=== expect codes ===
+E0154 6:13
+=== case an_alias_of_a_bounded_any_type_should_check_the_bounds_at_each_use [2: through a second alias] ===
+=== source ===
+interface I<T: Eq> {}
+struct K { d: any Display }
+type A<T> = any I<T>
+type B<U> = A<[U]>
+fn main() {
+    let _x: B<i64>? = None
+    let _y: B<K>? = None
+}
+
+=== expect codes ===
+E0154 7:13
+=== case a_bound_of_an_any_argument_should_be_reported_at_the_argument [0: a parameter of a generic function] ===
+=== source ===
+interface I<T: Eq> {}
+fn f<T>(_x: (any I<T>)?) {}
+fn main() {
+    f<i64>(None)
+}
+
+=== expect codes ===
+E0154 2:20
+=== case a_bound_of_an_any_argument_should_be_reported_at_the_argument [1: an alias with no parameter] ===
+=== source ===
+interface I<T: Eq> {}
+struct K { d: any Display }
+type A = any I<K>
+fn main() {
+    let _x: A? = None
+}
+
+=== expect codes ===
+E0154 3:16
+=== case a_bound_of_an_any_argument_should_be_reported_at_the_argument [2: a field of a generic struct] ===
+=== source ===
+interface I<T: Eq> {}
+struct K { d: any Display }
+struct C<T> {
+    x: (any I<T>)?
+}
+fn main() {
+    let _c = C<K>(x: None)
+}
+
+=== expect codes ===
+E0154 4:15
+=== case a_type_that_grows_through_an_any_argument_should_report_the_cycle [0: a field of a struct] ===
+=== source ===
+interface I<T> {}
+struct C<T> {
+    x: (any I<C<[T]>>)?
+}
+fn main() {
+    let c = C<i64>(x: None)
+    print(c.x == None)
+}
+
+=== expect codes ===
+E0140 3:15
+=== case a_type_that_grows_through_an_any_argument_should_report_the_cycle [1: a payload of an enum] ===
+=== source ===
+interface I<T> {}
+enum E<T> {
+    A(any I<E<[T]>>)
+    B
+}
+fn main() {
+    let e = E<i64>.B
+    print(1)
+}
+
+=== expect codes ===
+E0140 3:13
+=== case a_type_that_grows_through_an_any_argument_should_report_the_cycle [2: a compared enum, with no second report] ===
+=== source ===
+interface I<T> {}
+enum E<T> {
+    A(any I<E<[T]>>)
+    B
+}
+fn main() {
+    print(E<i64>.B == E<i64>.B)
+}
+
+=== expect codes ===
+E0140 3:13
+=== case an_associated_type_inside_an_any_argument_should_normalize [0: `any Sink<Item>`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+interface Source {
+    type Item
+    fn sink(self) -> any Sink<Item>
+}
+
+struct Src: Source {
+    type Item = i64
+    c: Cup
+    fn sink(self) -> any Sink<i64> { self.c }
+}
+
+fn go<S: Source>(s: S) -> i64 { 0 }
+
+fn main() {
+    let s = Src(c: Cup(n: 1))
+    print(s.sink().put(2))
+}
+
+=== expect codes ===
+=== case an_extend_of_an_any_argument_should_cover_only_its_interface [0: another interface has no method] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+extend<T> W<any Sink<T>> {
+    fn f(self) -> i64 { 1 }
+}
+
+fn main() {
+    let t: any Tap<i64> = Cup(n: 1)
+    let w = W(v: t)
+    print(w.f())
+}
+
+=== expect codes ===
+E0063 43:13
+=== case an_extend_of_an_any_argument_should_cover_only_its_interface [1: two interfaces] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+extend<T> W<any Sink<T>> {
+    fn f(self) -> i64 { 1 }
+}
+
+extend<T> W<any Tap<T>> {
+    fn f(self) -> i64 { 2 }
+}
+
+fn main() {
+    let t: any Tap<i64> = Cup(n: 1)
+    print(W(v: t).f())
+}
+
+=== expect codes ===
+=== case an_extend_of_an_any_argument_should_cover_only_its_interface [2: a generic block and a plain block] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+extend<T> W<any Sink<T>> {
+    fn f(self) -> i64 { 1 }
+}
+
+extend W<any Sink<i64>> {
+    fn f(self) -> i64 { 2 }
+}
+
+fn main() {
+    let t: any Sink<i64> = Cup(n: 1)
+    print(W(v: t).f())
+}
+
+=== expect codes ===
+E0034 41:8
+=== case an_extend_of_an_any_argument_should_cover_only_its_interface [3: two conformances] ===
+=== source ===
+interface A<T> {}
+interface B<T> {}
+interface Mark {}
+struct Wrap<T> {
+    v: T
+}
+extend<T> Wrap<any A<T>>: Mark {}
+extend<T> Wrap<any B<T>>: Mark {}
+fn main() {}
+
+=== expect codes ===
+=== case a_grouped_type_argument_should_parse [0: `(any Shape)`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let w = W<(any Shape)>(v: Circle(r: 1.0))
+    print(w.v.area())
+}
+
+=== expect codes ===
+=== case a_grouped_type_argument_should_parse [1: `(i64)?`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let w = W<(i64)?>(v: None)
+    print(w.v ?? 3)
+}
+
+=== expect codes ===
+=== case a_grouped_type_argument_should_parse [2: a struct named `any`, optional] ===
+=== source ===
+struct any {
+    x: i64
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let w = W<(any)?>(v: None)
+    print(w.v?.x ?? 3)
+}
+
+=== expect codes ===
+=== case a_grouped_type_argument_should_parse [3: a struct named `any`, a type argument] ===
+=== source ===
+struct any {
+    n: i64
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    print(id<any>(any(n: 3)).n)
+}
+
+=== expect codes ===
+=== case a_branch_array_that_leaves_its_any_type_should_report_at_the_head [0: an element of an array branch] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let b = true
+    let xs: [any Shape] = [Circle(r: 1.0)]
+    let ys = if b { xs } else { [Circle(r: 2.0), None] }
+    print(ys.len())
+}
+
+=== expect codes ===
+E0032 39:14
+=== case a_branch_array_that_leaves_its_any_type_should_report_at_the_head [1: an element beside an `any` element] ===
+=== source ===
+fn main() {
+    let d: any Display = 3
+    let xs = if true { [d] } else { [1, None] }
+    print(xs.len())
+}
+
+=== expect codes ===
+=== case a_branch_array_that_leaves_its_any_type_should_report_at_the_head [2: a `break` of two optionals] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let b = true
+    let a: any Shape = Circle(r: 1.0)
+    let r = loop {
+        if b { break a }
+        break Some(Some(Rock(w: 1.0)))
+    }
+    print(0)
+}
+
+=== expect codes ===
+E0032 39:13
+=== case a_branch_array_that_leaves_its_any_type_should_report_at_the_head [3: an `any` of another interface] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn f<T>(x: any Sink<T>) -> i64 { 1 }
+
+fn main() {
+    let t: any Tap<i64> = Cup(n: 1)
+    print(f(t))
+}
+
+=== expect codes ===
+E0032 40:13
+=== case a_coalesce_should_be_reported_where_its_code_says [0: a default of another class] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let c: Circle? = None
+    let x: i64 = c ?? Rock(w: 1.0)
+    print(x)
+}
+
+=== expect codes ===
+E0032 38:18
+E0032 38:23
+=== case a_coalesce_should_be_reported_where_its_code_says [1: `None` after an optional class] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let c: Circle? = None
+    let r: any Shape = c ?? None
+    print(0)
+}
+
+=== expect codes ===
+E0032 38:29
+=== case a_coalesce_should_be_reported_where_its_code_says [2: `None` after an optional `any` of a child] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+interface Named {
+    fn name(self) -> string
+}
+
+interface Both: Shape, Named {}
+
+fn main() {
+    let c: (any Both)? = None
+    let r: any Shape = c ?? None
+    print(0)
+}
+
+=== expect codes ===
+E0032 44:29
+=== case a_coalesce_should_be_reported_where_its_code_says [3: `None` after an optional `any`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let c: (any Shape)? = None
+    let r: any Shape = c ?? None
+    print(0)
+}
+
+=== expect codes ===
+E0032 38:29
+=== case a_coalesce_should_be_reported_where_its_code_says [4: a default of another conforming class] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let c: Circle? = None
+    let r: any Shape = c ?? Square(s: 2.0)
+    print(r.area())
+}
+
+=== expect codes ===
+=== case a_coalesce_should_be_reported_where_its_code_says [5: a default that does not conform] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let c: Circle? = None
+    let r: any Shape = c ?? Rock(w: 1.0)
+    print(0)
+}
+
+=== expect codes ===
+E0154 38:29
+=== case a_written_any_type_should_convert_each_break_value [0: two classes] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+
+struct Square: Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+
+struct Rock {
+    w: f64
+}
+
+interface Sink<T> {
+    fn put(self, x: T) -> i64
+}
+
+interface Tap<T> {
+    fn put(self, x: T) -> i64
+}
+
+struct Cup: Sink<i64>, Tap<i64> {
+    n: i64
+    fn put(self, x: i64) -> i64 { x + self.n }
+}
+
+struct W<T> {
+    v: T
+}
+
+fn main() {
+    let b = true
+    let r: any Shape = loop {
+        if b { break Circle(r: 1.0) }
+        break Square(s: 2.0)
+    }
+    print(r.area())
+}
+
+=== expect codes ===
+=== case a_branch_array_with_no_any_element_should_report_once_at_the_head [0: two strings after an `i64` array] ===
+=== source ===
+fn main() {
+    let b = true
+    let ys = if b { [1] } else { ["a", "b"] }
+    print(ys)
+}
+
+=== expect codes ===
+E0032 3:14
+=== case a_generic_call_in_an_any_context_should_bind_from_each_argument_of_the_any_type [0: an optional `any` context binds the parameter] ===
+=== source ===
+interface Src<T> {}
+fn mk<T>() -> any Src<T> { panic("e") }
+fn main() {
+    let _x: (any Src<i64>)? = mk()
+}
+
+=== expect codes ===
+=== case a_generic_call_in_an_any_context_should_bind_from_each_argument_of_the_any_type [1: a fixed argument meets a context part that is open] ===
+=== source ===
+interface P<A, B> {}
+struct W<T> {
+    v: T
+}
+fn fix<A>(x: A) -> W<any P<i64, A>> { panic("e") }
+fn h<U, V>(c: V, b: W<any P<U, V>>) {}
+fn main() {
+    h(true, fix("s"))
+}
+
+=== expect codes ===
+E0032 8:5
+=== case a_generic_call_in_an_any_context_should_bind_from_each_argument_of_the_any_type [2: a call decides its own parameters before the context part, w] ===
+=== source ===
+interface P<A, B> {}
+struct W<T> {
+    v: T
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+fn mk<A, B>(a: A, b: B) -> W<any P<A, B>> { panic("e") }
+fn h<U, V>(a: U, b: W<any P<U, Box<V, i64>>>) {}
+fn main() {
+    h(true, mk("s", Box(a: 1, b: "x")))
+}
+
+=== expect codes ===
+E0032 12:13
+=== case a_generic_call_in_an_any_context_should_bind_from_each_argument_of_the_any_type [3: an `any` of another interface gives no context] ===
+=== source ===
+interface P<A, B> {}
+interface Q<A, B> {}
+struct W<T> {
+    v: T
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+fn mk<A, B>(a: A, b: B) -> W<any P<A, B>> { panic("e") }
+fn h<U, V>(a: U, b: W<any Q<U, Box<V, i64>>>) {}
+fn main() {
+    h(true, mk("s", Box(a: 1, b: "x")))
+}
+
+=== expect codes ===
+E0032 13:13
+=== case an_enum_that_holds_an_any_value_should_count_two_words [0: 27 levels] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+enum E0 {
+    End
+    A(E1, E1)
+}
+enum E1 {
+    End
+    A(E2, E2)
+}
+enum E2 {
+    End
+    A(E3, E3)
+}
+enum E3 {
+    End
+    A(E4, E4)
+}
+enum E4 {
+    End
+    A(E5, E5)
+}
+enum E5 {
+    End
+    A(E6, E6)
+}
+enum E6 {
+    End
+    A(E7, E7)
+}
+enum E7 {
+    End
+    A(E8, E8)
+}
+enum E8 {
+    End
+    A(E9, E9)
+}
+enum E9 {
+    End
+    A(E10, E10)
+}
+enum E10 {
+    End
+    A(E11, E11)
+}
+enum E11 {
+    End
+    A(E12, E12)
+}
+enum E12 {
+    End
+    A(E13, E13)
+}
+enum E13 {
+    End
+    A(E14, E14)
+}
+enum E14 {
+    End
+    A(E15, E15)
+}
+enum E15 {
+    End
+    A(E16, E16)
+}
+enum E16 {
+    End
+    A(E17, E17)
+}
+enum E17 {
+    End
+    A(E18, E18)
+}
+enum E18 {
+    End
+    A(E19, E19)
+}
+enum E19 {
+    End
+    A(E20, E20)
+}
+enum E20 {
+    End
+    A(E21, E21)
+}
+enum E21 {
+    End
+    A(E22, E22)
+}
+enum E22 {
+    End
+    A(E23, E23)
+}
+enum E23 {
+    End
+    A(E24, E24)
+}
+enum E24 {
+    End
+    A(E25, E25)
+}
+enum E25 {
+    End
+    A(E26, E26)
+}
+enum E26 {
+    End
+    A(E27, E27)
+}
+enum E27 {
+    End
+    A(any Shape)
+}
+fn main() {
+    let _e = E0.End
+}
+=== expect codes ===
+=== case an_enum_that_holds_an_any_value_should_count_two_words [1: 28 levels] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+enum E0 {
+    End
+    A(E1, E1)
+}
+enum E1 {
+    End
+    A(E2, E2)
+}
+enum E2 {
+    End
+    A(E3, E3)
+}
+enum E3 {
+    End
+    A(E4, E4)
+}
+enum E4 {
+    End
+    A(E5, E5)
+}
+enum E5 {
+    End
+    A(E6, E6)
+}
+enum E6 {
+    End
+    A(E7, E7)
+}
+enum E7 {
+    End
+    A(E8, E8)
+}
+enum E8 {
+    End
+    A(E9, E9)
+}
+enum E9 {
+    End
+    A(E10, E10)
+}
+enum E10 {
+    End
+    A(E11, E11)
+}
+enum E11 {
+    End
+    A(E12, E12)
+}
+enum E12 {
+    End
+    A(E13, E13)
+}
+enum E13 {
+    End
+    A(E14, E14)
+}
+enum E14 {
+    End
+    A(E15, E15)
+}
+enum E15 {
+    End
+    A(E16, E16)
+}
+enum E16 {
+    End
+    A(E17, E17)
+}
+enum E17 {
+    End
+    A(E18, E18)
+}
+enum E18 {
+    End
+    A(E19, E19)
+}
+enum E19 {
+    End
+    A(E20, E20)
+}
+enum E20 {
+    End
+    A(E21, E21)
+}
+enum E21 {
+    End
+    A(E22, E22)
+}
+enum E22 {
+    End
+    A(E23, E23)
+}
+enum E23 {
+    End
+    A(E24, E24)
+}
+enum E24 {
+    End
+    A(E25, E25)
+}
+enum E25 {
+    End
+    A(E26, E26)
+}
+enum E26 {
+    End
+    A(E27, E27)
+}
+enum E27 {
+    End
+    A(E28, E28)
+}
+enum E28 {
+    End
+    A(any Shape)
+}
+fn main() {
+    let _e = E0.End
+}
+=== expect codes ===
+E0160 4:6

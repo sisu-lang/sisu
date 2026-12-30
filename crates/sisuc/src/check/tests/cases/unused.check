@@ -1,0 +1,337 @@
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [0] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    let _ = u8(n)
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [1] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    a?.m()
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [2] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    if c { g() } else { h() }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [3] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    if let v = o { g() }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [4] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    while f() > 0 { g() }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [5] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    while let v = o { g() }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [6] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    for x in xs { g() }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [7] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    if c { panic("x") }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [8] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    let y = if c { 1 } else { 2 }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [9] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    dbg(n)
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [10] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    dbg(f())
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [11] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    dbg(dbg(n))
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [12] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    ({ dbg(n) })
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [13] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    if c { dbg(n) } else { dbg(n) }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [14] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    if c { dbg(n) }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [15] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    if let v = o { dbg(v) } else { dbg(n) }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [16] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    while f() > 0 { dbg(n) }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [17] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    while let v = o { dbg(v) }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [18] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    for x in xs { dbg(x) }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [19] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn g() {}
+fn h() {}
+struct A {
+    fn k(self) -> i64 { 1 }
+    fn m(self) {}
+}
+fn main() {}
+fn t(c: bool, d: bool, n: i64, o: i64?, xs: [i64], a: A?) {
+    match n {
+        0 => dbg(n)
+        _ => { dbg(n) }
+    }
+    g()
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [20] ===
+=== source ===
+fn f() -> i64 { 1 }
+fn main() {}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [21] ===
+=== source ===
+fn main() {
+    panic("x")
+}
+=== expect clean ===
+=== case unused_value_should_not_warn_when_nothing_drops_a_value [22] ===
+=== source ===
+fn main() {
+    panic("x")
+    print(1)
+}
+=== expect codes ===
+W0001 3:5
+=== case unused_value_skips_errors [0] ===
+=== source ===
+fn main() {
+    undefined_name
+}
+=== expect codes ===
+E0033 2:5
+=== case unused_value_skips_errors [1] ===
+=== source ===
+fn main() {
+    undefined_name
+    print(1)
+}
+=== expect codes ===
+E0033 2:5

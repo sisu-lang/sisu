@@ -8,4 +8,8 @@ extend-ignore-re = ["(?Rm)^.*(#|//)\\s*spellchecker:disable-line$", "Yann Collet
 
 [files]
 # The fixtures are compiler input and output, where misspelled names are the point.
-extend-exclude = ["crates/sisuc/tests/diagnostics/", "site/programs/"]
+extend-exclude = [
+    "crates/sisuc/src/check/tests/cases/",
+    "crates/sisuc/tests/diagnostics/",
+    "site/programs/",
+]

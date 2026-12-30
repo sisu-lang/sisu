@@ -1,0 +1,2492 @@
+=== case generic_declarations_should_check_clean [0] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [1] ===
+=== source ===
+fn wrap<T>(x: T) -> [T] { [x] }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [2] ===
+=== source ===
+fn first<T>(xs: [T]) -> T? { if xs.len() == 0 { return None }
+ xs[0] }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [3] ===
+=== source ===
+fn none<T>(x: T?) -> bool { x == None }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [4] ===
+=== source ===
+fn none<T>(x: T?) -> bool { x == Option.None }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [5] ===
+=== source ===
+fn none<T>(x: T?) -> bool { Option.None == x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [6] ===
+=== source ===
+fn none<T>(x: T?) -> bool { x == Option<T>.None }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [7] ===
+=== source ===
+fn none<T>(x: T?) -> bool { Option<T>.None != x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [8] ===
+=== source ===
+struct C {
+    n: i64
+    fn Some(self, _x: i64?) -> i64 { self.n }
+}
+fn f(c: C) -> i64 {
+    let r = id(c.Some(None))
+    r
+}
+fn id<T>(x: T) -> T { x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [9] ===
+=== source ===
+enum Wrap<T> { W(T) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [10] ===
+=== source ===
+struct Queue<T> {
+    front: Cell<T>?
+    fn peek(self) -> Cell<T>? { self.front }
+    fn empty(self) -> bool { self.front == None }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [11] ===
+=== source ===
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [12] ===
+=== source ===
+struct Holder<T> {
+    value: T
+    fn get(self) -> T { self.value }
+    fn pair<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [13] ===
+=== source ===
+fn id<Point>(x: Point) -> Point { x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [14] ===
+=== source ===
+fn f(s: Stack<i64>, t: [Stack<[i64]>]) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [15] ===
+=== source ===
+fn f(s: Stack<[i64?]>) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [16] ===
+=== source ===
+fn f(s: Stack<i64>) -> Cell<i64>? { s.top }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [17] ===
+=== source ===
+struct Box<T> {
+    v: T
+}
+fn f<U>(mut b: Box<U>, u: U) { b.v = u }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [18] ===
+=== source ===
+struct Box<T> {
+    v: T
+}
+fn f(mut b: Box<i64>) { b.v = 1 }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [19] ===
+=== source ===
+struct Box<T> {
+    v: T
+}
+fn f(mut b: Box<i64>) { b.v += 1 }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [20] ===
+=== source ===
+struct Box<T> {
+    v: T
+}
+fn f(mut b: Box<[i64]>) { b.v[0] += 1 }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [21] ===
+=== source ===
+fn f<T>(n: i64) -> [T?] { [None; n] }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [22] ===
+=== source ===
+fn g<T>(xs: [T]) -> [[T]] { [xs; 2] }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [23] ===
+=== source ===
+fn g(a: i64, b: i64, c: i64, d: i64) { f((a < b), c > (d)) }
+fn f(x: bool, y: bool) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [24] ===
+=== source ===
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+fn count<T>(t: Tree<T>) -> i64 {
+    match t {
+        Tree.Leaf => 0
+        Tree.Node(_, _, _) => 1
+    }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_declarations_should_check_clean [25] ===
+=== source ===
+enum Opt<T> {
+    No
+    Yes(T)
+    fn none(self) -> bool {
+        match self {
+            Opt.No => true
+            Opt.Yes(_) => false
+        }
+    }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case type_parameter_lists_should_check_clean_over_many_lines [0] ===
+=== source ===
+fn f<
+    T
+>(x: T) -> T {
+    x
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case type_parameter_lists_should_check_clean_over_many_lines [1] ===
+=== source ===
+struct C<
+    T,
+    U
+> {
+    a: T
+    b: U
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case type_parameter_lists_should_check_clean_over_many_lines [2] ===
+=== source ===
+enum E<
+    T
+> {
+    A(T)
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case type_parameters_should_reach_tir ===
+=== source ===
+struct Holder<T> {
+    value: T
+    fn pair<U>(self, u: U) -> [U] { [u] }
+}
+enum Opt<T> {
+    No
+    Yes(T)
+    fn pick<U>(self, u: U) -> U { u }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect tir ===
+"(struct Holder (value T))"
+"(struct Stack (top Cell<T>?))"
+"(enum Opt<T> No (Yes T))"
+"(fn Holder<T>.pair<U> ((self#0 Holder<T>) (u#1 U)) [U] "
+"(fn Opt<T>.pick<U> ((self#0 Opt<T>) (u#1 U)) U "
+=== case values_of_parameter_types_should_spill [0] ===
+=== source ===
+fn g<T>(x: T, c: bool) {
+    g(x, if c { return } else { false })
+}
+fn main() {}
+=== expect tir ===
+"(let #2 x#0)"
+=== case values_of_parameter_types_should_spill [1] ===
+=== source ===
+enum Wrap<T> { W(T) }
+fn k(w: Wrap<string>, n: i64) {}
+fn h(w: Wrap<string>, c: bool) {
+    k(w, if c { return } else { 0 })
+}
+fn main() {}
+=== expect tir ===
+"(let #2 w#0)"
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [0] ===
+=== source ===
+fn f(s: Stack) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:9
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [1] ===
+=== source ===
+fn f(s: Stack<i64, i64>) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:14
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [2] ===
+=== source ===
+fn f(p: Point<i64>) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:14
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [3] ===
+=== source ===
+fn f(s: Stack<unit>) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [4] ===
+=== source ===
+fn f(s: Stack<never>) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0138 1:15
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [5] ===
+=== source ===
+fn f(s: Stack<Zz>) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0030 1:15
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [6] ===
+=== source ===
+fn f(w: Wrap) {}
+enum Wrap<T> { W(T) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:9
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [7] ===
+=== source ===
+fn f(p: Pair<i64>) {}
+struct Pair<A, B> { a: A }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:13
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [8] ===
+=== source ===
+fn f(p: Pair) {}
+struct Pair<A, B> { a: A }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:9
+=== case type_arguments_that_do_not_fit_a_type_should_be_reported [9] ===
+=== source ===
+fn f(s: Stack?) {}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0137 1:9 "Stack"
+=== case a_struct_qualifier_should_fit_no_enum ===
+=== source ===
+struct K {
+    x: i64
+}
+enum E { A }
+fn f(e: E) -> i64 {
+    match e {
+        K.A => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+E0032 7:9
+=== case a_failed_list_with_a_comma_should_hide_the_count [0] ===
+prelude: std
+=== source ===
+fn f(a: i64, b: i64) -> bool { h(a.max < b, b > (1)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:34
+=== case a_failed_list_with_a_comma_should_hide_the_count [1] ===
+prelude: std
+=== source ===
+fn f(x: f64) -> bool { h(f64.pi < x, x > (1.0)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:26
+=== case a_failed_list_with_a_comma_should_hide_the_count [2] ===
+prelude: std
+=== source ===
+fn f(b: i64) -> bool { h(U.A < b, b > (1)) }
+enum U { A }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:26
+=== case a_failed_list_with_a_comma_should_hide_the_count [3] ===
+prelude: std
+=== source ===
+fn f(s: string, b: i64) -> bool { h(s.len < b, b > (1)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:37
+=== case a_failed_list_with_a_comma_should_hide_the_count [4] ===
+prelude: std
+=== source ===
+fn f(x: f64, b: f64) -> bool { h(x.sqrt < b, b > (1.0)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:34
+=== case a_failed_list_with_a_comma_should_hide_the_count [5] ===
+prelude: std
+=== source ===
+fn f(a: [i64], b: i64) -> bool { h(a.nope < b, b > (1)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0063 1:38
+=== case a_failed_list_with_a_comma_should_hide_the_count [6] ===
+prelude: std
+=== source ===
+fn f(s: string, b: i64) -> bool { h(s.nope < b, b > (1)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0063 1:39
+=== case a_failed_list_with_a_comma_should_hide_the_count [7] ===
+prelude: std
+=== source ===
+fn f(a: [i64], b: i64) -> i64 { a.len<b>() }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:38
+=== case a_failed_list_with_a_comma_should_hide_the_count [8] ===
+prelude: std
+=== source ===
+fn f(k: K, a: bool) { k.m<C, C>(a, a) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:26
+=== case a_failed_list_with_a_comma_should_hide_the_count [9] ===
+prelude: std
+=== source ===
+fn f(b: i64) -> bool { h(undefined < b, b > (1)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0052 1:26
+=== case a_failed_list_with_a_comma_should_hide_the_count [10] ===
+prelude: std
+=== source ===
+fn f(a: [i64], b: i64) -> bool { h(a.len < b, b > (1)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:36
+=== case a_failed_list_with_a_comma_should_hide_the_count [11] ===
+prelude: std
+=== source ===
+fn f() -> bool { h(undefined<i64>(1)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0053 1:18
+E0052 1:20
+=== case a_failed_list_with_a_comma_should_hide_the_count [12] ===
+prelude: std
+=== source ===
+fn f() -> bool { h(two<i64, bool>(1, true)) }
+fn two<T, U>(t: T, u: U) -> bool { true }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0053 1:18
+=== case accepted_type_arguments_should_keep_outer_errors [0] ===
+=== source ===
+fn f() { print(h(two<i64, bool>(1, "x"))) }
+fn h(a: bool, b: bool) -> bool { a }
+fn two<T, U>(t: T, u: U) -> bool { true }
+fn three<T, U, V>(t: T, u: U, v: V) -> bool { true }
+struct C {
+    v: i64
+}
+struct Box<T> {
+    v: T
+    fn two<U, V>(self, u: U, v: V) -> bool { true }
+}
+fn main() {}
+=== expect codes ===
+E0053 1:16
+E0032 1:36
+=== case accepted_type_arguments_should_keep_outer_errors [1] ===
+=== source ===
+fn f() { print(h(two<i64, bool>(1))) }
+fn h(a: bool, b: bool) -> bool { a }
+fn two<T, U>(t: T, u: U) -> bool { true }
+fn three<T, U, V>(t: T, u: U, v: V) -> bool { true }
+struct C {
+    v: i64
+}
+struct Box<T> {
+    v: T
+    fn two<U, V>(self, u: U, v: V) -> bool { true }
+}
+fn main() {}
+=== expect codes ===
+E0053 1:16
+E0053 1:18
+=== case accepted_type_arguments_should_keep_outer_errors [2] ===
+=== source ===
+fn f(b: Box<i64>) { print(h(b.two<i64, bool>(1, "x"))) }
+fn h(a: bool, b: bool) -> bool { a }
+fn two<T, U>(t: T, u: U) -> bool { true }
+fn three<T, U, V>(t: T, u: U, v: V) -> bool { true }
+struct C {
+    v: i64
+}
+struct Box<T> {
+    v: T
+    fn two<U, V>(self, u: U, v: V) -> bool { true }
+}
+fn main() {}
+=== expect codes ===
+E0053 1:27
+E0032 1:49
+=== case accepted_type_arguments_should_keep_outer_errors [3] ===
+=== source ===
+fn f(b: Box<i64>) { print(h(b.two<i64, bool>(1))) }
+fn h(a: bool, b: bool) -> bool { a }
+fn two<T, U>(t: T, u: U) -> bool { true }
+fn three<T, U, V>(t: T, u: U, v: V) -> bool { true }
+struct C {
+    v: i64
+}
+struct Box<T> {
+    v: T
+    fn two<U, V>(self, u: U, v: V) -> bool { true }
+}
+fn main() {}
+=== expect codes ===
+E0053 1:27
+E0053 1:29
+=== case accepted_type_arguments_should_keep_outer_errors [4] ===
+=== source ===
+fn f() { h(two<[i64], [bool]>([1])) }
+fn h(a: bool, b: bool) -> bool { a }
+fn two<T, U>(t: T, u: U) -> bool { true }
+fn three<T, U, V>(t: T, u: U, v: V) -> bool { true }
+struct C {
+    v: i64
+}
+struct Box<T> {
+    v: T
+    fn two<U, V>(self, u: U, v: V) -> bool { true }
+}
+fn main() {}
+=== expect codes ===
+E0053 1:10
+E0053 1:12
+=== case accepted_type_arguments_should_keep_outer_errors [5] ===
+=== source ===
+fn f() {
+    let C = 0
+    h(two<C, C>(1, C))
+}
+fn h(a: bool, b: bool) -> bool { a }
+fn two<T, U>(t: T, u: U) -> bool { true }
+fn three<T, U, V>(t: T, u: U, v: V) -> bool { true }
+struct C {
+    v: i64
+}
+struct Box<T> {
+    v: T
+    fn two<U, V>(self, u: U, v: V) -> bool { true }
+}
+fn main() {}
+=== expect codes ===
+E0053 3:5
+E0032 3:17
+E0032 3:20
+=== case accepted_type_arguments_should_keep_outer_errors [6] ===
+=== source ===
+fn f() {
+    let C = 0
+    h(three<C, bool, C>(1, true, C))
+}
+fn h(a: bool, b: bool) -> bool { a }
+fn two<T, U>(t: T, u: U) -> bool { true }
+fn three<T, U, V>(t: T, u: U, v: V) -> bool { true }
+struct C {
+    v: i64
+}
+struct Box<T> {
+    v: T
+    fn two<U, V>(self, u: U, v: V) -> bool { true }
+}
+fn main() {}
+=== expect codes ===
+E0053 3:5
+E0032 3:25
+E0032 3:34
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [0] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64) -> E { E.A(a < b, c > (d)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:49
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [1] ===
+=== source ===
+fn f(k: K, a: i64, b: i64, c: i64, d: i64) { k.m(a < b, c > (d)) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 1:50
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [2] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64) { g(1, { h(a < b, c > (d))
+ 2 }) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0053 1:40
+E0137 1:49
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [3] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64) { g(1, 2, h(a < b, c > (d))) }
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0053 1:40
+E0137 1:50
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [4] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(true && a < b, c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 2:15
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [5] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(true && (a < b), c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect clean ===
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [6] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(1 + a < b, c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 2:11
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [7] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p((1 + a < b), c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect clean ===
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [8] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(-a < b, c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 2:8
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [9] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p((-a < b), c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect clean ===
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [10] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(!(a == 1) == a < b, c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 2:20
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [11] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(!(a == 1) == (a < b), c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect clean ===
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [12] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(x ?? a < b, c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 2:12
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [13] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(x ?? (a < b), c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect clean ===
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [14] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(0 < a < b, c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 2:11
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [15] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p((0 < a < b), c > (d))
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect clean ===
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [16] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p(1 + a < b, c > (d) && true)
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 2:11
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [17] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    p((1 + a < b), c > (d) && true)
+    C(x: true, y: true)
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect clean ===
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [18] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    C(x: a < b, c > (d))
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect codes ===
+E0137 2:10
+=== case a_misread_comparison_should_hide_only_the_count_of_its_own_list [19] ===
+=== source ===
+fn f(a: i64, b: i64, c: i64, d: i64, x: bool?) -> C {
+    C(x: (a < b), y: c > (d))
+}
+enum E { A(bool, bool) }
+struct K {
+    fn m(self, x: bool, y: bool) {}
+}
+struct C {
+    x: bool
+    y: bool
+}
+fn g(x: i64) -> i64 { x }
+fn h(x: bool, y: bool) -> bool { x }
+fn p(x: bool, y: bool) {}
+fn main() {}
+=== expect clean ===
+=== case values_of_parameter_types_should_have_no_operators [0] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a < b }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0139 1:31
+=== case values_of_parameter_types_should_have_no_operators [1] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a == b }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0139 1:31
+=== case values_of_parameter_types_should_have_no_operators [2] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a != b }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0139 1:31
+=== case values_of_parameter_types_should_have_no_operators [3] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a + b }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0139 1:31
+=== case values_of_parameter_types_should_have_no_operators [4] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> bool { -a }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0139 1:32
+=== case values_of_parameter_types_should_have_no_operators [5] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> bool { [a] == [b] }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0139 1:31
+=== case values_of_parameter_types_should_have_no_operators [6] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: i64) -> bool { b < a }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0047 1:33
+=== case values_of_parameter_types_should_have_no_operators [7] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [T], a: T) -> bool { xs.contains(a) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0154 1:34
+=== case values_of_parameter_types_should_have_no_operators [8] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> i64 { a.len() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 1:32
+=== case values_of_parameter_types_should_have_no_operators [9] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> i64 { a.x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 1:32
+=== case values_of_parameter_types_should_have_no_operators [10] ===
+prelude: std
+=== source ===
+fn f<T>(a: T) -> T {
+    let b = a < a
+    if b { return a }
+    a
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0139 2:13
+=== case values_of_parameter_types_should_have_no_operators [11] ===
+prelude: std
+=== source ===
+fn f<Point>(x: Point) -> i64 { x.x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 1:34
+=== case type_parameter_names_should_not_clash [0] ===
+=== source ===
+fn f<i64>() {}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case type_parameter_names_should_not_clash [1] ===
+=== source ===
+fn f<T, T>() {}
+fn main() {}
+=== expect codes ===
+E0034 1:9
+=== case type_parameter_names_should_not_clash [2] ===
+=== source ===
+struct Holder<T> {
+    value: T
+    fn get<T>(self) -> T { self.value }
+}
+fn main() {}
+=== expect codes ===
+E0034 3:12
+=== case type_parameter_names_should_not_clash [3] ===
+=== source ===
+fn f<T, T>(x: T) -> T { x }
+fn g() {
+    print(f(1))
+}
+fn main() {}
+=== expect codes ===
+E0034 1:9
+=== case type_parameter_names_should_not_clash [4] ===
+=== source ===
+fn f<i64, T>(x: T) -> T { x }
+fn g() {
+    print(f(1))
+}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case type_parameter_names_should_not_clash [5] ===
+=== source ===
+struct Box<T> {
+    v: T
+    fn m<T>(self, x: T) -> T { x }
+}
+fn g(b: Box<i64>) {
+    print(b.m(2))
+}
+fn main() {}
+=== expect codes ===
+E0034 3:10
+=== case type_parameter_names_should_not_clash [6] ===
+=== source ===
+struct Box<T, T> {
+    v: T
+}
+fn g() {
+    print(Box(v: 1).v)
+}
+fn main() {}
+=== expect codes ===
+E0034 1:15
+=== case type_parameter_names_should_not_clash [7] ===
+=== source ===
+enum E<T, T> {
+    A(T)
+}
+fn g() {
+    let e = E.A(1)
+}
+fn main() {}
+=== expect codes ===
+E0034 1:11
+=== case type_parameter_names_should_not_clash [8] ===
+=== source ===
+fn f<i64, T>() -> [T] { [] }
+fn g() {
+    print(f().len())
+}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+E0050 3:11
+=== case type_parameter_names_should_not_clash [9] ===
+=== source ===
+fn main() {}
+struct C<T> {
+    x: T
+}
+const N: T = 1
+=== expect codes ===
+E0030 5:10
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [0] ===
+=== source ===
+enum Two<T> { Both(T, T) }
+enum Expr { Pair(Two<Expr>) }
+fn main() {}
+=== expect codes ===
+E0027 2:6
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [1] ===
+=== source ===
+enum Two<T> { Both(T, T) }
+enum Expr {
+    Lit(i64)
+    Pair(Two<Expr>)
+}
+fn main() {}
+=== expect codes ===
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [2] ===
+=== source ===
+enum Nest<T> { A(Nest<[T]>) }
+fn main() {}
+=== expect codes ===
+E0027 1:6
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [3] ===
+=== source ===
+enum Ignore<T> { A }
+enum Bad { A(Bad) }
+enum E { A(E, Ignore<Bad>) }
+fn main() {}
+=== expect codes ===
+E0027 2:6
+E0027 3:6
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [4] ===
+=== source ===
+enum Opt<T> {
+    No
+    Yes(T)
+}
+enum List {
+    Cons(i64, Opt<List>)
+}
+fn main() {}
+=== expect codes ===
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [5] ===
+=== source ===
+enum Ignore<T> { A }
+enum E { A(Ignore<E>) }
+fn main() {}
+=== expect codes ===
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [6] ===
+=== source ===
+enum E { A(i64) }
+enum Two<T, U> { A(T, U) }
+enum Bad { A(Two<E, E>, Bad) }
+fn main() {}
+=== expect codes ===
+E0027 3:6
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [7] ===
+=== source ===
+enum Pair<T> { P(T, T) }
+enum Tree {
+    Leaf
+    Node(Pair<Tree>)
+}
+fn main() {}
+=== expect codes ===
+=== case generic_enums_should_be_built_only_from_arguments_that_can_be [8] ===
+=== source ===
+enum Ignore<T> { A }
+enum Bad { A(Bad) }
+enum Good { A(Ignore<Bad>) }
+fn main() {}
+=== expect codes ===
+E0027 2:6
+=== case generic_keys_found_after_the_fixed_point_should_be_built_before_they_are_read [0] ===
+=== source ===
+struct Y {
+}
+struct X {
+    y: Y
+}
+struct C<A, B> {
+    y: Y
+}
+struct W<T> {
+    t: T
+}
+struct N {
+    c: C<X, N>
+    w: W<N>
+}
+fn main() {}
+=== expect codes ===
+E0027 12:8
+=== case generic_keys_found_after_the_fixed_point_should_be_built_before_they_are_read [1] ===
+=== source ===
+struct Y {
+}
+struct X {
+    y: Y
+}
+struct C<A, B> {
+}
+struct W<T> {
+    c: C<X, T>
+    t: T
+}
+struct N {
+    w: W<N>
+}
+fn main() {}
+=== expect codes ===
+E0027 12:8
+=== case generic_keys_found_after_the_fixed_point_should_be_built_before_they_are_read [2] ===
+=== source ===
+struct Y {
+}
+struct X {
+    y: Y
+}
+struct C<A, B> {
+    y: Y
+}
+struct W<T> {
+    t: T
+}
+struct Bad {
+    w: W<Bad>
+}
+struct U {
+    c: C<X, Bad>
+    w: W<U>
+}
+fn main() {}
+=== expect codes ===
+E0027 12:8
+E0027 15:8
+=== case generic_keys_found_after_the_fixed_point_should_be_built_before_they_are_read [3] ===
+=== source ===
+struct P {
+}
+struct Q {
+}
+struct K0<T0> {
+    f1: K2<K1<P, Q>, K2<[T0], T0>>
+}
+struct K1<T0, T1> {
+}
+struct K2<T0, T1> {
+}
+struct K3<T0, T1> {
+    f1: K4<K3<T1, K0<T0>>, K1<Q, [T0]>>
+}
+struct K4<T0, T1> {
+    f0: K1<K1<K3<T1, P>, K0<Q>>, K3<T1, T1>>
+    f1: T0
+}
+fn main() {}
+=== expect codes ===
+E0027 12:8
+=== case generic_keys_found_after_the_fixed_point_should_be_built_before_they_are_read [4] ===
+=== source ===
+struct P {
+}
+struct Q {
+}
+struct K0 {
+}
+struct K1<T0, T1, T2> {
+}
+struct K2<T0, T1, T2> {
+    f0: K1<K3<[T1], T2>, K1<K1<T2, T2, T0>, i64, T0>, [K3<T1, T0>]>
+}
+enum K3<T0, T1> {
+}
+struct K4<T0, T1> {
+    f0: T0
+}
+struct K5<T0> {
+    f0: K2<K4<K1<P, P, T0>, K0>, K5<i64>, K1<[Q], [i64], [Q]>>
+    f1: K4<K5<K0>, K1<K3<T0, T0>, [P], K0>>
+}
+fn main() {}
+=== expect codes ===
+E0115 12:6
+E0027 17:8
+=== case never_constructed_should_be_reported_through_an_alias_chain ===
+=== source ===
+enum Bad {
+    V(Bad)
+}
+struct P<A, B> {
+    a: A
+    b: B
+}
+type A0 = P<Bad, Bad>
+type A1 = P<A0, A0>
+type A2 = P<A1, A1>
+type A3 = P<A2, A2>
+type A4 = P<A3, A3>
+struct C {
+    v: A4
+}
+fn main() {}
+=== expect codes ===
+E0027 1:6
+=== case never_constructed_should_ignore_arguments_of_an_application_that_can_be_built ===
+=== source ===
+enum Bad {
+    V(Bad)
+}
+struct W<A> {
+    x: i64
+}
+enum E {
+    V(W<Bad>, E)
+}
+fn main() {}
+=== expect codes ===
+E0027 1:6
+E0027 7:6
+=== case an_unchanged_condition_should_be_reported_on_an_alias_chain_array ===
+unused: keep
+=== source ===
+enum P<A, B> {
+    X(A)
+    Y(B)
+}
+type A0 = P<i64, i64>
+type A1 = P<A0, A0>
+type A2 = P<A1, A1>
+type A3 = P<A2, A2>
+type A4 = P<A3, A3>
+extend<A: Eq, B: Eq> P<A, B>: Eq {
+    fn eq(self, other: P<A, B>) -> bool {
+        false
+    }
+}
+fn h(x: [A4], y: [A4]) -> bool {
+    let mut i = 0
+    while x == y {
+        i = i + 1
+    }
+    i > 0
+}
+fn main() {}
+=== expect codes ===
+W0012 1:6
+W0012 15:4
+W0011 17:11
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [0] ===
+=== source ===
+fn g() { print<i64>(1) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:15
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [1] ===
+=== source ===
+fn g(xs: [i64]) -> i64 { xs.len<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:32
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [2] ===
+=== source ===
+fn g(xs: [i64]) -> i64 { xs<i64>.len() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:26
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [3] ===
+=== source ===
+fn g(p: Point) -> i64 { p<i64>.x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:25
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [4] ===
+=== source ===
+fn h() -> i64 { 1 }
+fn g() -> i64 { h<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 2:18
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [5] ===
+=== source ===
+const N = 1
+fn g(a: i64) -> bool { N<a>(1) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 2:24
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [6] ===
+=== source ===
+struct K {
+    fn m(self) -> i64 { 1 }
+}
+fn g(k: K) -> i64 { k.m<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 4:24
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [7] ===
+=== source ===
+enum E { A }
+fn g() -> E { E<i64>.A }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 2:16
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [8] ===
+=== source ===
+fn g(x: i64) -> f64 { f64<i64>(x) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:26
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [9] ===
+=== source ===
+fn g() -> f64 { math.sqrt<f64>(2.0) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0106 1:17
+E0137 1:26
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [10] ===
+=== source ===
+fn g(b: bool) { b.m<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 1:19
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [11] ===
+=== source ===
+fn g(p: Point) { p.m<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 1:20
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [12] ===
+=== source ===
+fn g() { zz<i64>(1) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0052 1:10
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [13] ===
+=== source ===
+fn g() { zz.m<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0033 1:10
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [14] ===
+=== source ===
+fn g() -> i64 { "s".len<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:24
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [15] ===
+=== source ===
+fn g(xs: [i64]) -> i64 { xs<i64>.len<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:26
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [16] ===
+=== source ===
+fn g() -> i64 { Point<i64>.x }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0105 1:17
+E0137 1:22
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [17] ===
+=== source ===
+enum E { A }
+fn g() { E<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0105 2:10
+E0137 2:11
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [18] ===
+=== source ===
+enum E { A(i64) }
+fn g() -> E { E.A<i64>(1) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 2:18
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [19] ===
+=== source ===
+enum E {
+    A
+    fn m(self) -> i64 { 1 }
+}
+fn g() -> i64 { E<i64>.m<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 5:18
+E0120 5:24
+E0137 5:25
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [20] ===
+=== source ===
+enum E {
+    A
+    fn m(self) -> i64 { 1 }
+}
+fn g(e: E) -> i64 { e.m<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 5:24
+=== case type_arguments_in_expressions_should_be_reported_at_the_list [21] ===
+=== source ===
+enum E {
+    A
+    fn m(self) -> i64 { 1 }
+}
+fn g() -> i64 { E.m<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0120 5:19
+E0137 5:20
+=== case an_unknown_member_should_be_reported_alone [0] ===
+=== source ===
+fn g() { [1].what<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 1:14
+=== case an_unknown_member_should_be_reported_alone [1] ===
+=== source ===
+fn g() { "s".what<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 1:14
+=== case an_unknown_member_should_be_reported_alone [2] ===
+=== source ===
+fn g() { 1.what<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 1:12
+=== case an_unknown_member_should_be_reported_alone [3] ===
+=== source ===
+enum E { A }
+fn g() { E.nope<i64>() }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0118 2:12
+=== case an_unknown_member_should_be_reported_alone [4] ===
+=== source ===
+fn g() { math.nope<f64>(1.0) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0033 1:10
+=== case an_unknown_member_should_be_reported_alone [5] ===
+=== source ===
+fn g() { f64.nope<f64>(1.0) }
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0105 1:10

@@ -1,0 +1,423 @@
+=== case deferred_compound_shift_and_mask_paths_should_check [0] ===
+prelude: std
+=== source ===
+fn main() {
+    let mut x = 1
+    x <<= 2
+    let _b: u8 = x
+}
+
+=== expect clean ===
+=== case deferred_compound_shift_and_mask_paths_should_check [1] ===
+prelude: std
+=== source ===
+struct Box { v: i64 }
+fn main() {
+    let mut o: Box? = Some(Box(v: 1))
+    o?.v <<= 2
+}
+
+=== expect clean ===
+=== case deferred_compound_shift_and_mask_paths_should_check [2] ===
+prelude: std
+=== source ===
+struct OptBox<T> { v: T }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let mut o = Some(OptBox(v: mk()))
+    o?.v <<= 2
+    let _b: u8? = o?.v
+}
+
+=== expect clean ===
+=== case deferred_compound_shift_and_mask_paths_should_check [3] ===
+prelude: std
+=== source ===
+fn main() {
+    let n = 0
+    let mut x = 1
+    x <<= (n & 7)
+    let _b: u8 = x
+}
+
+=== expect clean ===
+=== case deferred_compound_shift_and_mask_paths_should_check [4] ===
+prelude: std
+=== source ===
+fn main() {
+    let n = 0
+    let _ = u8(1) << (n & 15)
+}
+
+=== expect clean ===
+=== case deferred_compound_shift_and_mask_paths_should_check [5] ===
+prelude: std
+=== source ===
+interface Boxed {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T> Wrap<T>: Boxed {
+    type Item = T
+    fn item(self) -> T { self.v }
+}
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let n = 0
+    let b = Wrap(v: mk())
+    let _ = b.item() << (n & 3)
+    let _u: u8 = b.v
+}
+
+=== expect clean ===
+=== case typed_literal_conversion_errors_should_match_se0213 [0] ===
+=== source ===
+fn main() {
+    let a: i8 = i8(-(128))
+    print(a)
+}
+
+=== expect codes ===
+E0032 2:17
+=== case typed_literal_conversion_errors_should_match_se0213 [1] ===
+=== source ===
+fn main() {
+    let x = i8(200)
+    print(x)
+}
+
+=== expect codes ===
+E0040 2:16
+=== case typed_literal_conversion_errors_should_match_se0213 [2] ===
+=== source ===
+fn main() {
+    let x = u8(-1)
+    print(x)
+}
+
+=== expect codes ===
+E0042 2:16
+=== case typed_literal_conversion_errors_should_match_se0213 [3] ===
+=== source ===
+fn main() {
+    let a: u32 = u32(2 + 3)
+    print(a)
+}
+
+=== expect codes ===
+E0032 2:18
+=== case typed_literal_conversion_errors_should_match_se0213 [4] ===
+=== source ===
+fn main() {
+    let x = f64(9007199254740993)
+    print(x)
+}
+
+=== expect codes ===
+E0104 2:17
+=== case typed_literal_conversion_errors_should_match_se0213 [5] ===
+=== source ===
+fn main() {
+    let x: i64 = i64(2.5)
+    print(x)
+}
+
+=== expect codes ===
+E0032 2:18
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [0] ===
+=== source ===
+fn main() { print(f64(-2.5)) }
+
+=== expect clean ===
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [1] ===
+=== source ===
+fn main() { print(f64((-0.0))) }
+
+=== expect clean ===
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [2] ===
+=== source ===
+fn main() { print(f64(-0)) }
+
+=== expect clean ===
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [3] ===
+=== source ===
+fn main() { let x: i64? = i64(-2.5); print(x ?? 0) }
+
+=== expect clean ===
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [4] ===
+=== source ===
+type U = u32
+type F = f64
+const B: U = U(5)
+fn main() {
+    let u = U(5)
+    let f = F(-2.5)
+    let w = U(wrapping: -1)
+    print(B)
+    print(u)
+    print(f)
+    print(w)
+}
+
+=== expect clean ===
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [5] ===
+=== source ===
+fn main() { print(f64(-(2.5))) }
+
+=== expect codes ===
+E0054 1:23
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [6] ===
+=== source ===
+fn main() { let x: i64 = i64(-2.5); print(x) }
+
+=== expect codes ===
+E0032 1:26
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [7] ===
+=== source ===
+const C: u8 = u8(300)
+fn main() { print(C) }
+
+=== expect codes ===
+E0040 1:18
+=== case typed_literal_conversion_should_handle_negative_floats_aliases_and_constants [8] ===
+=== source ===
+const A: u64 = 0
+const C: u8 = u8(9223372036854775808 + A)
+fn main() { print(C) }
+
+=== expect codes ===
+E0100 2:15
+=== case bare_wrapping_literal_above_i64_should_report_e0040 ===
+=== source ===
+fn main() {
+    let x = u32(wrapping: 0xFFFF_FFFF_FFFF_FFFF)
+    print(x)
+}
+
+=== expect codes ===
+E0040 2:27
+=== case for_over_array_should_preserve_for_array ===
+=== source ===
+fn f(xs: [i64]) { for x in xs { print(x) } }
+fn main() {}
+=== expect tir ===
+"(for-array x#1 xs#0 (block (print x#1)))"
+=== case for_over_a_mut_local_should_copy_the_array ===
+=== source ===
+fn f() { let mut xs = [1]
+    for x in xs { xs[0] = x } }
+fn main() {}
+=== expect tir ===
+"(for-array x#1 xs#0 (block (= (index xs#0 0) x#1)))"
+=== case lowers_for_over_range ===
+=== source ===
+fn f(n: i64) { for i in 0..n { print(i) } }
+fn main() {}
+=== expect tir ===
+"(block (let mut #1 0) (let #2 n#0) (loop (block (if (< #1 #2) (block (let i#3 #1) (= #1 (+unchecked #1 1)) (block (print i#3))) (block (break))))))"
+=== case range_bounds_are_i64 ===
+=== source ===
+fn f(b: u8) { for i in 0..b {} }
+fn main() {}
+=== expect codes ===
+E0032 1:27
+=== case range_start_is_i64 ===
+=== source ===
+fn f(b: u8) { for i in b..0 {} }
+fn main() {}
+=== expect codes ===
+E0032 1:24
+=== case loop_variable_has_the_element_type [0] ===
+=== source ===
+fn f(xs: [u8]) { for x in xs { let y: u8 = x } }
+fn main() {}
+=== expect clean ===
+=== case loop_variable_has_the_element_type [1] ===
+=== source ===
+fn f(xs: [u8]) { for x in xs { let y: bool = x } }
+fn main() {}
+=== expect codes ===
+E0032 1:46
+=== case for_needs_array ===
+=== source ===
+fn main() { for x in 5 {} }
+=== expect diagnostic ===
+E0035 1:22 "5"
+=== case loop_variable_is_immutable ===
+=== source ===
+fn f(xs: [i64]) {
+    for x in xs {
+        x = 1
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0001 3:9 "x = 1"
+secondary: 2:9
+=== case loop_variable_ends_with_the_loop ===
+=== source ===
+fn f(xs: [i64]) {
+    for x in xs {}
+    print(x)
+}
+fn main() {}
+=== expect codes ===
+E0033 3:11
+=== case loop_variable_shadows_an_outer_binding ===
+=== source ===
+fn f(xs: [i64]) {
+    let x = true
+    for x in xs {
+        let a: i64 = x
+    }
+    let b: bool = x
+}
+fn main() {}
+=== expect clean ===
+=== case break_and_continue_work_in_for ===
+=== source ===
+fn f(xs: [i64]) {
+    for x in xs {
+        if x == 1 { continue }
+        if x == 2 { break }
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case for_has_no_value ===
+=== source ===
+fn f(xs: [i64]) -> i64 { for x in xs {} }
+fn main() {}
+=== expect codes ===
+E0031 1:41
+=== case for_poison ===
+=== source ===
+fn main() {
+    for x in nope { print(x + true) }
+}
+=== expect codes ===
+E0033 2:14
+=== case bad_range_bound_still_checks_the_body ===
+=== source ===
+fn main() {
+    for i in nope..3 { print(i + true) }
+}
+=== expect codes ===
+E0033 2:14
+E0032 2:34
+=== case for_underscore_declares_no_name ===
+=== source ===
+fn main() {
+    for _ in 0..3 {
+        let _ = 1
+        for _ in 0..3 {}
+    }
+}
+=== expect codes ===
+=== case for_underscore_still_checks_the_source ===
+=== source ===
+fn main() { for _ in 5 {} }
+=== expect diagnostic ===
+E0035 1:22 "5"
+=== case for_inclusive_lowers ===
+=== source ===
+fn f(s: i64, e: i64) { for i in s..=e { print(i) } }
+fn main() {}
+=== expect tir ===
+"(block (let mut #2 s#0) (let #3 e#1) (let mut #4 (<= #2 #3)) (loop (block (if #4 (block (let i#5 #2) (= #4 (!= #2 #3)) (if #4 (block (= #2 (+unchecked #2 1)))) (block (print i#5))) (block (break))))))"
+=== case ignored_params_should_allow_repeated_underscore_in_named_fn ===
+=== source ===
+fn first(x: i64, _: i64, _: string) -> i64 {
+    x
+}
+
+fn main() {
+    let _ = first(1, 2, "a")
+}
+
+=== expect clean ===
+=== case function_value_call_with_exiting_arg_should_check ===
+=== source ===
+fn take(a: string, b: i64) -> i64 {
+    b
+}
+
+fn run(flag: bool) -> i64 {
+    let f: (string, i64) -> i64 = take
+    let s = "hello"
+    f(s, if flag { return 0 } else { 1 })
+}
+
+fn main() {
+    let _ = run(true)
+}
+
+=== expect clean ===
+=== case rhs_sees_old_binding ===
+=== source ===
+fn main() {
+    let n = 1
+    let n = n + 1
+    print(n)
+}
+=== expect tir ===
+"(let n#1 (+ n#0 1))"
+"(print n#1)"
+=== case type_can_change ===
+=== source ===
+fn main() {
+    let line = [1]
+    let line = line.len()
+    print(line)
+}
+=== expect clean ===
+=== case let_mut_shadows_let ===
+=== source ===
+fn main() {
+    let x = 1
+    let mut x = 2
+    x = 3
+    print(x)
+}
+=== expect clean ===
+=== case if_let_binding_shadowed [0] ===
+=== source ===
+fn f(m: i64?) {
+    if let x = m {
+        let x = 1
+        print(x)
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case if_let_binding_shadowed [1] ===
+=== source ===
+fn f(m: i64?) {
+    while let x = m {
+        let x = 1
+        print(x)
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case shadowed_variable_should_warn_unless_reassigned_first [0] ===
+=== source ===
+fn main() {
+    let mut a = 0
+    let a = a + 1
+    print(a)
+}
+=== expect codes ===
+W0002 2:13
+=== case shadowed_variable_should_warn_unless_reassigned_first [1] ===
+=== source ===
+fn main() {
+    let mut a = 0
+    a = 1
+    let a = a + 1
+    print(a)
+}
+=== expect clean ===

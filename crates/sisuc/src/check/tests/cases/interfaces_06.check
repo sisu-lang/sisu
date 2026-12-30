@@ -1,0 +1,77 @@
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [17: s1: self-reading assoc bound keeps earlier applied bound] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Has2<X> {
+    type Inner
+}
+interface I {
+    type A: Has<i64> & Has2<Self.A.Inner>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [18: s14: sibling read of Self.A.Inner after self-reading bound r] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Has2<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface I {
+    type A: Has<i64> & Has2<Self.A.Inner>
+    type B: Conv<Self.A.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0156 10:25
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [19: s22u: non-declaring assoc bound does not block other bound r] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Conv<X> {
+    type Out
+}
+interface I {
+    type C: Has<i64>
+    type A: Has<Self.C.Inner> & Conv<Self.B.Inner>
+    type B: Has<Self.A.Inner>
+    fn f(self, x: Self.B.Inner)
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [20: s22u2: swapped B before A with non-declaring Conv bound chec] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Conv<X> {
+    type Out
+}
+interface I {
+    type C: Has<i64>
+    type B: Has<Self.A.Inner>
+    type A: Has<Self.C.Inner> & Conv<Self.B.Inner>
+    fn f(self, x: Self.B.Inner)
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [21: s4: non-declaring Conv bound on B allows A to resolve and B] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Has2<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface I {
+    type A: Has<Self.B.Inner> & Has2<i64>
+    type B: Has<i64> & Conv<Self.A.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0156 10:36
