@@ -14,6 +14,7 @@ use crate::diagnostic::{
     CannotMoveCause, DiagnosticKind, EmptyReason, ForMoveHelp, MoveOriginKind, OverlapEarlier,
 };
 use crate::source::Span;
+use crate::symbol::Symbol;
 use crate::tir::{
     self, Block, Expr, ExprKind, FuncId, IfSomeOrigin, LetElseTest, LocalId, Place, Stmt, Type,
     TypeKind,
@@ -1637,6 +1638,7 @@ impl Checker<'_> {
         ast_fn: &ast::Function,
         param_modes: &[ParamMode],
         self_mode: ParamMode,
+        for_iter_sources: &FxHashMap<LocalId, Symbol>,
     ) {
         let mut roles = Vec::with_capacity(func.locals.len());
         let mut mut_param_mask = vec![false; func.locals.len()];
@@ -1690,6 +1692,7 @@ impl Checker<'_> {
             loop_depth: 0,
             reported_safe_access: FxHashSet::default(),
             use_index: None,
+            for_iter_sources,
         };
         walker.prepass_block(&func.body);
         walker.walk_block(&func.body, Demand::Return);
@@ -1726,6 +1729,8 @@ struct MoveWalker<'a, 'c> {
     reported_safe_access: FxHashSet<Span>,
     /// Lazily built single-pass use index for safe-fix queries on `E0183` and `E0185`.
     use_index: Option<UseIndex>,
+    /// Hidden `let mut` locals produced by `for` over `Iterator` values in this body.
+    for_iter_sources: &'a FxHashMap<LocalId, Symbol>,
 }
 
 impl MoveWalker<'_, '_> {
@@ -2701,11 +2706,11 @@ impl MoveWalker<'_, '_> {
     fn walk_stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Let { local, init } => {
-                if let Some(item_name) = self.checker.for_iter_sources.get(local).cloned()
+                if let Some(&item_name) = self.for_iter_sources.get(local)
                     && !matches!(init.kind, ExprKind::Move { .. })
                     && self.is_move_only(init.ty)
                 {
-                    self.walk_for_move_only_iter(init, &item_name);
+                    self.walk_for_move_only_iter(init, item_name);
                 } else {
                     self.walk_expr(init, Demand::Own);
                 }
@@ -3417,7 +3422,7 @@ impl MoveWalker<'_, '_> {
         });
     }
 
-    fn walk_for_move_only_iter(&mut self, init: &Expr, item_name: &str) {
+    fn walk_for_move_only_iter(&mut self, init: &Expr, item_name: Symbol) {
         let Some(fp) = Self::extract_field_path(init) else {
             self.walk_expr(init, Demand::Own);
             return;

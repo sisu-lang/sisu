@@ -6,9 +6,7 @@ use super::array::must_unwrap;
 use super::expr::local;
 use super::stmt::lower_loop;
 use super::use_kind::Use;
-use super::{
-    Checker, Expectation, LoopFrame, LoopKind, Poisoned, as_optional, block_expr, type_of,
-};
+use super::{Checker, Expectation, LoopFrame, LoopKind, Poisoned, block_expr, type_of};
 use crate::ast;
 use crate::diagnostic::{CannotMoveCause, DiagnosticKind, UnwrapHelp};
 use crate::source::Span;
@@ -17,11 +15,7 @@ use crate::tir::{self, ExprKind, InterfaceId, Type, TypeArgs, TypeKind};
 /// How a non-array `for` source iterates.
 pub(super) enum IterKind {
     /// Conforms to `Iterator` (copyable or move-only): the source is the iterator directly.
-    Iterator {
-        item_ty: Type,
-        next_method: u32,
-        move_only: bool,
-    },
+    Iterator { item_ty: Type, next_method: u32 },
     /// Conforms only to `Iterable`: call `iter(self)` once into the hidden local, then `next()`.
     Iterable {
         item_ty: Type,
@@ -55,7 +49,9 @@ impl Checker<'_> {
     /// Classifies `ty` as an `Iterator` or `Iterable` `for` source.
     /// Returns `None` when `ty` is a bare open inference variable or conforms to neither
     /// interface. Never caches keys with `holds_infer()` on `Checker` (ADR 0053).
-    pub(super) fn classify_for_iterable(&mut self, ty: Type) -> Option<IterKind> {
+    /// When `ty` still holds open inference variables, records a deferred bound obligation so
+    /// conditional conformance and `NoCopy` rules are re-checked once `ty` settles.
+    pub(super) fn classify_for_iterable(&mut self, ty: Type, span: Span) -> Option<IterKind> {
         let mut resolved = self.table.resolve(ty);
         if self.match_range_i64(resolved) {
             resolved = self.table.resolve(ty);
@@ -66,18 +62,22 @@ impl Checker<'_> {
         let iterator_id = self.lang.iterator;
         let iterable_id = self.lang.iterable;
         if self.is_iterator(iterator_id) && self.conforms(resolved, iterator_id, TypeArgs::NONE) {
+            if resolved.holds_infer() {
+                self.record_iter_obligation(iterator_id, resolved, span);
+            }
             let next_method = self.requirement_index(iterator_id, "next")?;
             let item_assoc =
                 Type::intern(TypeKind::Assoc(resolved, iterator_id, TypeArgs::NONE, 0));
             let item_ty = self.normalize_iter_assoc(item_assoc);
-            let move_only = self.is_move_only_uncached(resolved);
             return Some(IterKind::Iterator {
                 item_ty,
                 next_method,
-                move_only,
             });
         }
         if self.is_iterable(iterable_id) && self.conforms(resolved, iterable_id, TypeArgs::NONE) {
+            if resolved.holds_infer() {
+                self.record_iter_obligation(iterable_id, resolved, span);
+            }
             let iter_method = self.requirement_index(iterable_id, "iter")?;
             let next_method = self.requirement_index(iterator_id, "next")?;
             let item_assoc =
@@ -94,6 +94,21 @@ impl Checker<'_> {
             });
         }
         None
+    }
+
+    fn record_iter_obligation(&mut self, interface: InterfaceId, on: Type, at: Span) {
+        self.record_bound_obligation(
+            super::generic::BoundObligation {
+                at,
+                bound: super::interface::AppliedBound::plain(interface, at),
+                on,
+                arg_cursor: std::cell::Cell::new(0),
+                call: None,
+                need_method: None,
+                implied: None,
+            },
+            on,
+        );
     }
 
     /// Checks `for name in e { body }` for an `Iterable` or `Iterator` source.
@@ -143,7 +158,7 @@ impl Checker<'_> {
                 let reported = c.report_open_use(e.span, ty);
                 return (Err(reported), None);
             }
-            if let Some(kind) = c.classify_for_iterable(ty) {
+            if let Some(kind) = c.classify_for_iterable(ty, e.span) {
                 let resolved = c.table.resolve(ty);
                 return match checked {
                     Ok(expr) => (Ok(expr), Some(ForSourceKind::Iter(resolved, kind))),
@@ -203,12 +218,13 @@ impl Checker<'_> {
                 cover: Some(cover),
             }),
             ForSourceKind::Iter(source_ty, kind) => {
+                // `InterfaceCall` nodes require `mono` to run even in non-generic programs.
+                self.instantiates |= !span.in_prelude();
                 let (iter_ty, init_expr, next_method, track_move) = match kind {
                     IterKind::Iterator {
                         item_ty: _,
                         next_method,
-                        move_only,
-                    } => (source_ty, source_expr, next_method, move_only),
+                    } => (source_ty, source_expr, next_method, true),
                     IterKind::Iterable {
                         item_ty: _,
                         iter_ty,
@@ -255,8 +271,10 @@ impl Checker<'_> {
                 let item_ty = element.expect("an iterator loop should have an element type");
                 let iter_local = self.fresh_var(iter_ty);
                 if track_move {
-                    self.for_iter_sources
-                        .insert(iter_local, name.name.to_string());
+                    self.body
+                        .state
+                        .for_iter_sources
+                        .insert(iter_local, name.name);
                 }
                 let next_expr =
                     self.iter_next_call(iter_local, iter_ty, item_ty, next_method, e.span);
@@ -294,7 +312,7 @@ impl Checker<'_> {
         span: Span,
     ) -> tir::Expr {
         let temp = self.fresh(iter_ty);
-        let opt_ty = as_optional(item_ty);
+        let opt_ty = Type::optional(item_ty);
         let call = tir::Expr::new(
             ExprKind::InterfaceCall {
                 interface: self.lang.iterator,

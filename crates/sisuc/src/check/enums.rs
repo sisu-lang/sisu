@@ -1050,31 +1050,6 @@ impl Checker<'_> {
         held
     }
 
-    /// Whether `ty` is move-only in the current body without caching any key holding inference
-    /// variables on `Checker` (ADR 0053).
-    pub(super) fn is_move_only_uncached(&self, ty: Type) -> bool {
-        if !self.may_have_move_only() {
-            return false;
-        }
-        if !ty.holds_infer() {
-            return self.is_move_only(ty);
-        }
-        if let TypeKind::Array(inner) | TypeKind::Optional(inner) = ty.kind() {
-            return self.is_move_only_uncached(inner);
-        }
-        match super::infer::nominal(ty) {
-            Some((super::infer::Nominal::Struct(id), args)) => {
-                self.holds_table.structs[id.0].move_only
-                    || args.get().iter().any(|&a| self.is_move_only_uncached(a))
-            }
-            Some((super::infer::Nominal::Enum(id), args)) => {
-                self.holds_table.enums[id.0].move_only
-                    || args.get().iter().any(|&a| self.is_move_only_uncached(a))
-            }
-            Some((super::infer::Nominal::Any(..), _)) | None => false,
-        }
-    }
-
     /// Whether `ty` is move-only in the current body: a `NoCopy` struct, a type parameter bounded
     /// by `NoCopy`, or a struct, enum, array, optional or generic instance holding one.
     pub(super) fn is_move_only(&self, ty: Type) -> bool {

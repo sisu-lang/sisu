@@ -322,6 +322,15 @@ pub(super) struct AppliedBound {
 }
 
 impl AppliedBound {
+    pub(super) fn plain(interface: InterfaceId, at: Span) -> Self {
+        Self {
+            interface,
+            args: TypeArgs::NONE,
+            bindings: None,
+            at,
+        }
+    }
+
     pub(super) fn binding_types(&self) -> impl Iterator<Item = Type> + '_ {
         self.bindings
             .as_deref()

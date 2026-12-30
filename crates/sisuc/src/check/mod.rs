@@ -1023,9 +1023,6 @@ struct Checker<'src> {
     /// By the span of an expression, how the program wrote it when the typed tree does not say
     /// so (`Lowered`): the cycle check reads it for its labels.
     spellings: FxHashMap<Span, Lowered>,
-    /// Hidden `let mut` locals produced by `for` over move-only `Iterator`s, mapped to the loop
-    /// variable name for `check::moves` `MoveRequired` helps. Cleared after each function body.
-    for_iter_sources: FxHashMap<tir::LocalId, String>,
 }
 
 /// Deferred W0002 state collected while checking bodies and emitted after all bodies finish.
@@ -1542,6 +1539,9 @@ pub(super) struct BodyState {
     todo: bool,
     /// Set by a `break` or `continue` outside a loop; `scoped_block` reads it per statement.
     invalid_jump: bool,
+    /// Hidden `let mut` locals produced by `for` over `Iterator` values, mapped to the loop
+    /// variable name for `check::moves` `MoveRequired` helps.
+    for_iter_sources: FxHashMap<tir::LocalId, Symbol>,
     /// The last string literal that is `never` because a part is: its span, and the span of the
     /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
     never_part: Option<(Span, Span)>,
@@ -1943,7 +1943,6 @@ impl<'src> Checker<'src> {
             lowered_enums: Vec::new(),
             lowered_structs: Vec::new(),
             spellings: FxHashMap::default(),
-            for_iter_sources: FxHashMap::default(),
             written: None,
             const_infos: Vec::new(),
             aliases: Aliases::default(),
@@ -3673,10 +3672,16 @@ impl Checker<'_> {
         };
         if func.needs_move_check {
             let saved_bounds = std::mem::replace(&mut self.body.types.bounds, state.types.bounds);
-            self.check_moves(id, &func, f, &param_modes, self_mode);
+            self.check_moves(
+                id,
+                &func,
+                f,
+                &param_modes,
+                self_mode,
+                &state.state.for_iter_sources,
+            );
             self.body.types.bounds = saved_bounds;
         }
-        self.for_iter_sources.clear();
         Some(func)
     }
 

@@ -1,0 +1,10 @@
+error[E0183]: `it` is move-only, so this needs `move`
+  --> E0183-for-deferred-move-only.sisu:21:14
+   |
+21 |     for n in it {
+   |              ^^ this would copy `it`, and `it` has no copy
+   |
+   = help: write `for n in move it` to consume it, or `while let n = it.next()` to keep it
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0183
