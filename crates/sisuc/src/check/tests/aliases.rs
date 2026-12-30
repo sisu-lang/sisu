@@ -7998,6 +7998,50 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
                 "fn main() {}\n",
             ),
         ),
+        (
+            "enum choice bound holds through associated-type alias",
+            concat!(
+                "interface Tag {}\n",
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface TB {\n",
+                "    type Out: Tag\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Tagged: Tag {}\n",
+                "struct GT: Source {\n",
+                "    type Item = Tagged\n",
+                "}\n",
+                "enum W: TB {\n",
+                "    type Out = It<GT>\n",
+                "    A\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
+        (
+            "extend choice bound holds through associated-type alias",
+            concat!(
+                "interface Tag {}\n",
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface TB {\n",
+                "    type Out: Tag\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Tagged: Tag {}\n",
+                "struct GT: Source {\n",
+                "    type Item = Tagged\n",
+                "}\n",
+                "struct W {}\n",
+                "extend W: TB {\n",
+                "    type Out = It<GT>\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
     ] {
         codes_row(row, src, &[]);
     }
@@ -8117,6 +8161,25 @@ fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
                 (Code::NotConform, (13, 22)),
                 (Code::InstantiationCycle, (17, 9)),
             ],
+        ),
+        (
+            "enum payload alias normalizes before instantiation cycle check",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct G<T>: Source {\n",
+                "    type Item = T\n",
+                "    n: T\n",
+                "}\n",
+                "enum E<T> {\n",
+                "    A([E<It<G<[T]>>>])\n",
+                "    B\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::InstantiationCycle, (10, 7))],
         ),
     ] {
         codes_row(row, src, &expected);
@@ -8397,8 +8460,75 @@ fn an_associated_type_alias_in_a_method_signature_should_meet_requirements() {
                 "fn main() {}\n",
             ),
         ),
+        (
+            "method parameter using associated-type alias",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "interface C {\n",
+                "    fn put(self, x: i64)\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "struct W: C {\n",
+                "    fn put(self, x: It<Good>) {\n",
+                "        print(x)\n",
+                "    }\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+        ),
     ] {
         codes_row(row, src, &[]);
+    }
+}
+
+#[test]
+fn an_associated_type_alias_in_an_enum_payload_should_normalize_before_derived_eq() {
+    for (row, src, expected) in [
+        (
+            "derived Eq on enum payload alias holding i64 stays clean",
+            concat!(
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct Good: Source {\n",
+                "    type Item = i64\n",
+                "}\n",
+                "enum E: Eq {\n",
+                "    A(It<Good>)\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![],
+        ),
+        (
+            "derived Eq on enum payload alias holding non-Eq type reports E0152",
+            concat!(
+                "interface Tag {}\n",
+                "interface Source {\n",
+                "    type Item\n",
+                "}\n",
+                "type It<T> = T.Item\n",
+                "struct NoEq {\n",
+                "    t: any Tag\n",
+                "}\n",
+                "struct Good: Source {\n",
+                "    type Item = NoEq\n",
+                "}\n",
+                "enum E: Eq {\n",
+                "    A(It<Good>)\n",
+                "}\n",
+                "fn main() {}\n",
+            ),
+            vec![(Code::ConformanceBody, (12, 9))],
+        ),
+    ] {
+        codes_row(row, src, &expected);
     }
 }
 
