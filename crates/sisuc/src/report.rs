@@ -85,6 +85,11 @@ impl<W: Write> Reporter<W> {
         self.errors
     }
 
+    /// Returns the number of warning diagnostics reported so far.
+    pub(crate) fn warning_count(&self) -> usize {
+        self.warnings
+    }
+
     /// Writes one command-specific terminal JSON summary line in place of `kind: "summary"`,
     /// passing `(errors, warnings, sorted_unique_codes)`. Returns false if a write failed,
     /// except `BrokenPipe`.

@@ -896,7 +896,6 @@ crates/sisuc/src/report.rs::text_clean_run_prints_nothing
 crates/sisuc/src/report.rs::text_singular_and_omitted_counts
 crates/sisuc/src/report.rs::text_summary_counts_and_lists_codes
 crates/sisuc/src/report.rs::text_tool_error_line
-crates/sisuc/src/run.rs::private_dir_takes_the_first_free_name_and_is_the_owners_only
 crates/sisuc/src/source.rs::line_col_counts_chars_not_bytes
 crates/sisuc/src/source.rs::line_index_agrees_with_a_scan_at_every_offset
 crates/sisuc/src/source.rs::line_index_pins_first_last_and_post_break_positions
