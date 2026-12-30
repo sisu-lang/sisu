@@ -1,0 +1,3916 @@
+=== case mut_parameter_exits_should_reject_empty_paths [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn f(mut c: File) { g(move c) }
+fn main() {}
+=== expect error-codes ===
+E0186
+=== case mut_parameter_exits_should_reject_empty_paths [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn f(mut c: File, b: bool) { g(move c); if b { return }; c = open() }
+fn main() {}
+=== expect error-codes ===
+E0186
+=== case mut_parameter_exits_should_reject_empty_paths [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn f(mut c: File) { g(move c); c = open() }
+fn main() {}
+=== expect error-codes ===
+=== case mut_parameter_exits_should_reject_empty_paths [3] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn f(mut c: File) { g(move c); panic("x") }
+fn main() {}
+=== expect error-codes ===
+=== case mut_parameter_exits_should_reject_empty_paths [4] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn f(mut c: File, b: bool) { g(move c); if b { panic("x") }; c = open() }
+fn main() {}
+=== expect error-codes ===
+=== case mut_parameter_exits_should_reject_empty_paths [5] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct H { f: File
+ fn m(mut self) { g(move self.f) } }
+fn main() {}
+=== expect error-codes ===
+E0186
+=== case mut_parameter_exits_should_reject_empty_paths [6] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct H { f: File
+ fn m(mut self) { g(move self.f); self.f = open() } }
+fn main() {}
+=== expect error-codes ===
+=== case moves_should_follow_control_flow_and_evaluation_order [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = open(); while p() { g(move c) } }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = open(); while p() { g(move c); break } }
+=== expect error-codes ===
+=== case moves_should_follow_control_flow_and_evaluation_order [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); while p() { g(move c); c = open() } }
+=== expect error-codes ===
+=== case moves_should_follow_control_flow_and_evaluation_order [3] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); while p() { if q() { g(move c); continue }; print(1) } }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [4] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = open(); while t(move c) { } }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [5] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut o: File? = open(); while let Some(f) = move o { g(move f) } }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [6] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); g(move c); while p() { c = open() }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [7] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut d = open(); outer: while p() { print(d.size()); while q() { if q() { continue outer }; d = open(); g(move d) }; d = open() } }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [8] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); g(move c); loop { if p() { c = open(); break }; break }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [9] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); g(move c); let r = q() && { c = open(); true }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [10] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); g(move c); let r = q() || { c = open(); true }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [11] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); g(move c); let n = next_opt() ?? { c = open(); 1 }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [12] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = open(); first(move c, c.size()) }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [13] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = open(); last(c.size(), move c) }
+=== expect error-codes ===
+=== case moves_should_follow_control_flow_and_evaluation_order [14] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn h(a: string, move b: string) {}
+fn main() { let x = "a{1}"; h(x, move x) }
+=== expect error-codes ===
+E0188
+=== case moves_should_follow_control_flow_and_evaluation_order [15] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = make_conn(); g(move c.f); print(c.id) }
+=== expect error-codes ===
+=== case moves_should_follow_control_flow_and_evaluation_order [16] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = make_conn(); g(move c.f); let d = move c }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [17] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = make_conn(); g(move c.f); c.f = open(); let d = move c; print(d.id) }
+=== expect error-codes ===
+=== case moves_should_follow_control_flow_and_evaluation_order [18] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = make_conn(); let _ = h2(move c); c.f = open() }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [19] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = make_conn(); g(move c.f); c.f.write("x") }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [20] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = make_conn(); c.id += into(move c.f) }
+=== expect error-codes ===
+=== case moves_should_follow_control_flow_and_evaluation_order [21] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = make_conn(); c.id += h2(move c) }
+=== expect error-codes ===
+E0184
+=== case moves_should_follow_control_flow_and_evaluation_order [22] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut xs = [open()]; xs[0] = h3(move xs) }
+=== expect error-codes ===
+E0184
+=== case move_rules_should_apply_to_all_types [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn main() { let x = 1; let y = move x; print(x) }
+=== expect error-codes ===
+E0184
+=== case move_rules_should_apply_to_all_types [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn main() { let x = 1; let y = move x; print(y) }
+=== expect error-codes ===
+=== case move_rules_should_apply_to_all_types [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn main() { let y = move 1 }
+=== expect error-codes ===
+E0185
+=== case move_rules_should_apply_to_all_types [3] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn f(x: string) { let y = move x; print(y) }
+fn main() {}
+=== expect error-codes ===
+E0185
+=== case move_rules_should_apply_to_all_types [4] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn main() { let o: string? = "a"; if let Some(s) = o { let y = move s; print(y) } }
+=== expect error-codes ===
+E0185
+=== case move_rules_should_apply_to_all_types [5] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn f(mut xs: [i64]) { let ys = move xs; print(ys) }
+fn main() {}
+=== expect error-codes ===
+E0186
+=== case move_rules_should_apply_to_all_types [6] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn f(mut xs: [i64]) { let ys = move xs; print(ys); xs = [] }
+fn main() {}
+=== expect error-codes ===
+=== case move_rules_should_apply_to_all_types [7] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn main() { let c = make_conn(); print(move c.f.size()) }
+=== expect error-codes ===
+E0185
+=== case move_rules_should_apply_to_all_types [8] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn main() { let c = make_conn(); print((move c).f.size()) }
+=== expect error-codes ===
+=== case move_rules_should_apply_to_all_types [9] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn main() { let s = S(n: 1, x: "a{1}"); print(s.done()); print(s.n) }
+=== expect error-codes ===
+=== case move_rules_should_apply_to_all_types [10] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn main() { let s = S(n: 1, x: "a{1}"); print(s.done_with(s)) }
+=== expect error-codes ===
+=== case move_rules_should_apply_to_all_types [11] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S { n: i64
+ x: string
+ fn done(move self) -> i64 { self.n }
+ fn done_with(move self, o: S) -> i64 { o.n } }
+struct M2: NoCopy { n: i64
+ fn m(move self) { let mut s = move self
+ s.n = 1
+ print(s.n) } }
+fn w(move c: Conn) { c.id = 1 }
+fn main() {}
+=== expect error-codes ===
+E0001
+=== case move_rules_should_apply_to_all_types [12] ===
+=== source ===
+struct M: NoCopy { n: i64; fn m(move self) { self.n = 1 } }
+fn main() {}
+=== expect error-codes ===
+E0001
+=== case mut_and_move_calls_should_preserve_move_ownership [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn swap_file(mut a: File, move b: File) -> File { b }
+struct Boxed: NoCopy { f: File; fn swap(mut self, move g: File) { let old = swap_file(mut self.f, move g); print(old.close()) } }
+fn two_mn_mf(mut n: i64, move f: File) { n += f.close() }
+fn three_i_mn_mf(s: i64, mut n: i64, move f: File) { n += s + f.close() }
+fn two_mf_mf(mut a: File, move b: File) { let old = swap_file(mut a, move b); print(old.close()) }
+fn my_exchange(mut a: File, move b: File) -> File { swap_file(mut a, move b) }
+fn two_mf_i(move f: File, n: i64) { print(f.close() + n) }
+fn main() { let mut n = 0; let f = open(); two_mn_mf(mut n, move f); print(n) }
+=== expect error-codes ===
+=== case mut_and_move_calls_should_preserve_move_ownership [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn swap_file(mut a: File, move b: File) -> File { b }
+struct Boxed: NoCopy { f: File; fn swap(mut self, move g: File) { let old = swap_file(mut self.f, move g); print(old.close()) } }
+fn two_mn_mf(mut n: i64, move f: File) { n += f.close() }
+fn three_i_mn_mf(s: i64, mut n: i64, move f: File) { n += s + f.close() }
+fn two_mf_mf(mut a: File, move b: File) { let old = swap_file(mut a, move b); print(old.close()) }
+fn my_exchange(mut a: File, move b: File) -> File { swap_file(mut a, move b) }
+fn two_mf_i(move f: File, n: i64) { print(f.close() + n) }
+fn main() { let mut n = 0; let f = open(); three_i_mn_mf(f.size(), mut n, move f); print(n) }
+=== expect error-codes ===
+=== case mut_and_move_calls_should_preserve_move_ownership [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn swap_file(mut a: File, move b: File) -> File { b }
+struct Boxed: NoCopy { f: File; fn swap(mut self, move g: File) { let old = swap_file(mut self.f, move g); print(old.close()) } }
+fn two_mn_mf(mut n: i64, move f: File) { n += f.close() }
+fn three_i_mn_mf(s: i64, mut n: i64, move f: File) { n += s + f.close() }
+fn two_mf_mf(mut a: File, move b: File) { let old = swap_file(mut a, move b); print(old.close()) }
+fn my_exchange(mut a: File, move b: File) -> File { swap_file(mut a, move b) }
+fn two_mf_i(move f: File, n: i64) { print(f.close() + n) }
+fn main() { let mut f = open(); two_mf_mf(mut f, open()); print(f.size()) }
+=== expect error-codes ===
+=== case mut_and_move_calls_should_preserve_move_ownership [3] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn swap_file(mut a: File, move b: File) -> File { b }
+struct Boxed: NoCopy { f: File; fn swap(mut self, move g: File) { let old = swap_file(mut self.f, move g); print(old.close()) } }
+fn two_mn_mf(mut n: i64, move f: File) { n += f.close() }
+fn three_i_mn_mf(s: i64, mut n: i64, move f: File) { n += s + f.close() }
+fn two_mf_mf(mut a: File, move b: File) { let old = swap_file(mut a, move b); print(old.close()) }
+fn my_exchange(mut a: File, move b: File) -> File { swap_file(mut a, move b) }
+fn two_mf_i(move f: File, n: i64) { print(f.close() + n) }
+fn main() { let mut f = open(); let g = open(); let old = my_exchange(mut f, move g); print(old.close()); print(f.size()) }
+=== expect error-codes ===
+=== case mut_and_move_calls_should_preserve_move_ownership [4] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn swap_file(mut a: File, move b: File) -> File { b }
+struct Boxed: NoCopy { f: File; fn swap(mut self, move g: File) { let old = swap_file(mut self.f, move g); print(old.close()) } }
+fn two_mn_mf(mut n: i64, move f: File) { n += f.close() }
+fn three_i_mn_mf(s: i64, mut n: i64, move f: File) { n += s + f.close() }
+fn two_mf_mf(mut a: File, move b: File) { let old = swap_file(mut a, move b); print(old.close()) }
+fn my_exchange(mut a: File, move b: File) -> File { swap_file(mut a, move b) }
+fn two_mf_i(move f: File, n: i64) { print(f.close() + n) }
+fn main() { let mut b = Boxed(f: open()); let g = open(); b.swap(move g); print(b.f.size()) }
+=== expect error-codes ===
+=== case mut_and_move_calls_should_preserve_move_ownership [5] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn swap_file(mut a: File, move b: File) -> File { b }
+struct Boxed: NoCopy { f: File; fn swap(mut self, move g: File) { let old = swap_file(mut self.f, move g); print(old.close()) } }
+fn two_mn_mf(mut n: i64, move f: File) { n += f.close() }
+fn three_i_mn_mf(s: i64, mut n: i64, move f: File) { n += s + f.close() }
+fn two_mf_mf(mut a: File, move b: File) { let old = swap_file(mut a, move b); print(old.close()) }
+fn my_exchange(mut a: File, move b: File) -> File { swap_file(mut a, move b) }
+fn two_mf_i(move f: File, n: i64) { print(f.close() + n) }
+fn main() { two_mf_i(open(), if p() { return } else { 1 }) }
+=== expect error-codes ===
+=== case mut_call_should_check_outer_holds_move_self_and_safe_access [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S: NoCopy { f: File; fn write_ret(mut self, s: string) -> i64 { self.f.write(s); 1 }; fn close_mut(move self, mut n: i64) -> i64 { n += 1; self.f.close() }; fn take(mut self, n: i64) -> i64 { n } }
+fn mut_files(mut xs: [File]) -> i64 { xs.len() }
+fn mut_opt(mut o: File?) -> i64 { 0 }
+fn mut_file(mut f: File) -> i64 { f.write("a"); 1 }
+fn two_read_int(f: File, n: i64) -> i64 { f.size() + n }
+fn main() { let mut files = [open()]; for f in files { print(mut_files(mut files)); print(f.size()) } }
+=== expect error-codes ===
+E0188
+=== case mut_call_should_check_outer_holds_move_self_and_safe_access [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S: NoCopy { f: File; fn write_ret(mut self, s: string) -> i64 { self.f.write(s); 1 }; fn close_mut(move self, mut n: i64) -> i64 { n += 1; self.f.close() }; fn take(mut self, n: i64) -> i64 { n } }
+fn mut_files(mut xs: [File]) -> i64 { xs.len() }
+fn mut_opt(mut o: File?) -> i64 { 0 }
+fn mut_file(mut f: File) -> i64 { f.write("a"); 1 }
+fn two_read_int(f: File, n: i64) -> i64 { f.size() + n }
+fn main() { let mut o: File? = open(); if let Some(f) = o { print(mut_opt(mut o)); print(f.size()) } }
+=== expect error-codes ===
+E0188
+=== case mut_call_should_check_outer_holds_move_self_and_safe_access [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S: NoCopy { f: File; fn write_ret(mut self, s: string) -> i64 { self.f.write(s); 1 }; fn close_mut(move self, mut n: i64) -> i64 { n += 1; self.f.close() }; fn take(mut self, n: i64) -> i64 { n } }
+fn mut_files(mut xs: [File]) -> i64 { xs.len() }
+fn mut_opt(mut o: File?) -> i64 { 0 }
+fn mut_file(mut f: File) -> i64 { f.write("a"); 1 }
+fn two_read_int(f: File, n: i64) -> i64 { f.size() + n }
+fn main() { let mut f = open(); print(two_read_int(f, mut_file(mut f))) }
+=== expect error-codes ===
+E0188
+=== case mut_call_should_check_outer_holds_move_self_and_safe_access [3] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S: NoCopy { f: File; fn write_ret(mut self, s: string) -> i64 { self.f.write(s); 1 }; fn close_mut(move self, mut n: i64) -> i64 { n += 1; self.f.close() }; fn take(mut self, n: i64) -> i64 { n } }
+fn mut_files(mut xs: [File]) -> i64 { xs.len() }
+fn mut_opt(mut o: File?) -> i64 { 0 }
+fn mut_file(mut f: File) -> i64 { f.write("a"); 1 }
+fn two_read_int(f: File, n: i64) -> i64 { f.size() + n }
+fn main() { let mut f = S(f: open()); print(two_read_int(f.f, f.write_ret("x"))) }
+=== expect error-codes ===
+E0188
+=== case mut_call_should_check_outer_holds_move_self_and_safe_access [4] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S: NoCopy { f: File; fn write_ret(mut self, s: string) -> i64 { self.f.write(s); 1 }; fn close_mut(move self, mut n: i64) -> i64 { n += 1; self.f.close() }; fn take(mut self, n: i64) -> i64 { n } }
+fn mut_files(mut xs: [File]) -> i64 { xs.len() }
+fn mut_opt(mut o: File?) -> i64 { 0 }
+fn mut_file(mut f: File) -> i64 { f.write("a"); 1 }
+fn two_read_int(f: File, n: i64) -> i64 { f.size() + n }
+fn main() { let mut o: S? = S(f: open()); let mut c = open(); g(move c); let _ = o?.take({ c = open(); 1 }); print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case mut_call_should_check_outer_holds_move_self_and_safe_access [5] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S: NoCopy { f: File; fn write_ret(mut self, s: string) -> i64 { self.f.write(s); 1 }; fn close_mut(move self, mut n: i64) -> i64 { n += 1; self.f.close() }; fn take(mut self, n: i64) -> i64 { n } }
+fn mut_files(mut xs: [File]) -> i64 { xs.len() }
+fn mut_opt(mut o: File?) -> i64 { 0 }
+fn mut_file(mut f: File) -> i64 { f.write("a"); 1 }
+fn two_read_int(f: File, n: i64) -> i64 { f.size() + n }
+fn main() { let s = S(f: open()); let mut n = 0; print(s.close_mut(mut n)); print(n) }
+=== expect error-codes ===
+=== case for_array_and_continue_loops_should_propagate_empties [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = open(); while p() { for x in [1, 2] { print(x) }; g(move c) } }
+=== expect error-codes ===
+E0184
+=== case for_array_and_continue_loops_should_propagate_empties [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let xs = [1, 2]; let mut c = open(); g(move c); for x in xs { c = open(); break }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case for_array_and_continue_loops_should_propagate_empties [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn r() -> bool { false }
+fn main() { let mut c = open(); outer: while p() { print(c.size()); while q() { if r() { continue outer }; c = open(); if p() { g(move c); continue }; c = open() }; c = open() } }
+=== expect error-codes ===
+E0184
+=== case for_array_and_continue_loops_should_propagate_empties [3] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn r() -> bool { false }
+fn main() { let mut c = open(); while p() { print(c.size()); loop { if r() { break }; c = open(); if p() { g(move c); continue }; c = open() } } }
+=== expect error-codes ===
+E0184
+=== case value_producing_read_positions_should_require_move [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn read_opt(o: File?) {}
+fn main() { let a = open(); let b = open(); print(read(if p() { a } else { b })) }
+=== expect error-codes ===
+E0183
+E0183
+=== case value_producing_read_positions_should_require_move [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn read_opt(o: File?) {}
+fn main() { let a = open(); let b = open(); let k = 0; print(read(match k { 1 => a; _ => b })) }
+=== expect error-codes ===
+E0183
+E0183
+=== case value_producing_read_positions_should_require_move [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn read_opt(o: File?) {}
+fn main() { let o: File? = open(); let b = open(); print(read(if let Some(f) = o { f } else { b })) }
+=== expect error-codes ===
+E0185
+E0183
+=== case value_producing_read_positions_should_require_move [3] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn read_opt(o: File?) {}
+fn main() { let a = open(); print(read({ let _ = 1; a })) }
+=== expect error-codes ===
+E0183
+=== case value_producing_read_positions_should_require_move [4] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn read_opt(o: File?) {}
+fn main() { let f = open(); read_opt(f) }
+=== expect error-codes ===
+E0183
+=== case match_guards_and_fills_should_propagate_accurately [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = open(); let k = 1; let _ = match k { 1 if t(move c) => 1; _ => 2 }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case match_guards_and_fills_should_propagate_accurately [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); while p() { g(move c); let k = 1; match k { 1 => { c = open() }; _ => { c = open() } } } }
+=== expect error-codes ===
+=== case temporary_move_self_should_evaluate_left_to_right [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn make_file_from(move c: File) -> File { c }
+fn make_file(n: i64) -> File { open() }
+fn main() { let c = open(); print(make_file_from(move c).close_with(c.size())) }
+=== expect error-codes ===
+E0184
+=== case temporary_move_self_should_evaluate_left_to_right [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn make_file_from(move c: File) -> File { c }
+fn make_file(n: i64) -> File { open() }
+fn main() { let c = open(); print(make_file(c.size()).close_with(if t(move c) { 1 } else { 2 })) }
+=== expect error-codes ===
+=== case safe_chain_with_unrelated_mut_self_method_should_read_in_place ===
+=== source ===
+struct Other { n: i64; fn peek(mut self) -> i64 { self.n += 1; self.n } }
+struct File: NoCopy { name: string; fn peek(self) -> i64 { self.name.len() } }
+struct Conn: NoCopy { f: File }
+fn main() { let o: Conn? = Conn(f: File(name: "a")); let _ = Other(n: 0); print(o?.f?.peek() ?? 0) }
+=== expect clean ===
+=== case prepass_fill_id_should_not_leak_from_outer_loop [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); c = open(); while p() { g(move c); if q() { c = open() } else { c = open() } } }
+=== expect error-codes ===
+=== case prepass_fill_id_should_not_leak_from_outer_loop [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); while p() { print(c.size()); c = open(); g(move c); if q() { c = open() } else { c = open() } } }
+=== expect error-codes ===
+=== case match_guard_refills_should_stay_scoped_to_guard_arm [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); g(move c); let k = 2; match k { 1 if { c = open(); false } => {}; _ => {} }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case match_guard_refills_should_stay_scoped_to_guard_arm [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); g(move c); let k = 2; match k { 1 if { c = open(); false } => {}; _ => { print(c.size()) } }; print(c.size()) }
+=== expect error-codes ===
+E0184
+E0184
+=== case synthetic_temp_move_self_should_succeed [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S: NoCopy { f: File; fn close_mut(move self, mut n: i64) -> i64 { n += 1; self.f.close() } }
+fn mk() -> S { S(f: open()) }
+fn main() { let mut n = 0; print(mk().close_mut(mut n)) }
+=== expect error-codes ===
+=== case synthetic_temp_move_self_should_succeed [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct S: NoCopy { f: File; fn close_mut(move self, mut n: i64) -> i64 { n += 1; self.f.close() } }
+fn mk() -> S { S(f: open()) }
+fn main() { print(open().close_with(if p() { return } else { 1 })) }
+=== expect error-codes ===
+=== case match_guard_single_survivor_and_late_refill_should_be_exact [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let c = open(); let k = 1; match k { 1 if { g(move c); false } => { return }; _ => {} }; print(c.size()) }
+=== expect error-codes ===
+E0184
+=== case match_guard_single_survivor_and_late_refill_should_be_exact [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); let k = 2; match k { 1 => {}; 2 if { g(move c); p() } => { c = open() }; _ => { c = open() } }; print(c.size()) }
+=== expect error-codes ===
+=== case match_guard_single_survivor_and_late_refill_should_be_exact [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+fn main() { let mut c = open(); while p() { let k = 2; match k { 1 => {}; 2 if { g(move c); p() } => { c = open() }; _ => { c = open() } }; print(c.size()) } }
+=== expect error-codes ===
+=== case escaped_loop_jumps_should_respect_ancestor_fills_and_outer_state [0] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct Pair: NoCopy { a: File; b: File }
+fn main() { let mut pr = Pair(a: open(), b: open()); while p() { print(pr.a.size()); loop { if q() { pr = Pair(a: open(), b: open()); break }; pr.a = open(); g(move pr.a); continue } } }
+=== expect error-codes ===
+=== case escaped_loop_jumps_should_respect_ancestor_fills_and_outer_state [1] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct Pair: NoCopy { a: File; b: File }
+fn main() { let mut c = open(); outer: loop { print(c.size()); g(move c); loop { if p() { continue outer }; break }; c = open(); if q() { break } } }
+=== expect error-codes ===
+E0184
+E0184
+=== case escaped_loop_jumps_should_respect_ancestor_fills_and_outer_state [2] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct Pair: NoCopy { a: File; b: File }
+fn main() { let mut c = open(); while p() { print(c.size()); outer: loop { g(move c); loop { break outer } } } }
+=== expect error-codes ===
+E0184
+E0184
+=== case escaped_loop_jumps_should_respect_ancestor_fills_and_outer_state [3] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct Pair: NoCopy { a: File; b: File }
+fn main() { let mut c = open(); while p() { print(c.size()); outer: loop { g(move c); loop { loop { break outer } } } } }
+=== expect error-codes ===
+E0184
+E0184
+=== case escaped_loop_jumps_should_respect_ancestor_fills_and_outer_state [4] ===
+=== source ===
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+    fn write(mut self, line: string) { self.name = "{self.name}{line}" }
+    fn close(move self) -> i64 { self.name.len() }
+    fn close_with(move self, n: i64) -> i64 { n + self.name.len() }
+    fn close_with_file(move self, f: File) -> i64 { f.size() + self.name.len() }
+}
+struct Conn {
+    f: File
+    g: File
+    id: i64
+    name: string
+    maybe_id: i64?
+}
+struct Holder { o: File? }
+struct OptConn { f: File?; name: string }
+struct Fd: NoCopy {
+    fd: i64
+    fn close_with(move self, o: Fd) -> i64 { self.fd + o.fd }
+}
+fn open() -> File { File(name: "f") }
+fn g(move f: File) { print(f.close()) }
+fn read(f: File) -> i64 { f.size() }
+fn t(move f: File) -> bool { f.close() > 0 }
+fn first(move f: File, n: i64) { print(n); g(move f) }
+fn last(n: i64, move f: File) { print(n); g(move f) }
+fn into(move f: File) -> i64 { f.close() }
+fn h2(move c: Conn) -> i64 { c.id }
+fn h3(move xs: [File]) -> File { File(name: "x") }
+fn h_bool(move c: File) -> bool { c.close() > 0 }
+fn h_opt_bool(move c: File?) -> bool { true }
+fn make_conn() -> Conn { Conn(f: open(), g: open(), id: 1, name: "n", maybe_id: 1) }
+fn make_holder() -> Holder { Holder(o: open()) }
+fn make_files() -> [File] { [open()] }
+fn p() -> bool { true }
+fn q() -> bool { false }
+fn next_opt() -> i64? { None }
+fn next_file() -> File? { None }
+
+struct Pair: NoCopy { a: File; b: File }
+fn main() { let mut c = open(); while p() { print(c.size()); g(move c); outer: loop { c = open(); loop { break outer } } } }
+=== expect error-codes ===

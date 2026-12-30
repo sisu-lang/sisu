@@ -1,0 +1,2642 @@
+=== case fill_or_sum_argument_should_take_the_written_context [60: 509id] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let a: [u8] = id([5; 2])
+    print(a)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [61: 557] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let r: Result<u8, i64> = Ok(1 + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [62: fill of None, three layers] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: [u8?]?? = id([None; 2])
+    print(r)
+}
+
+=== expect errors ===
+E0050 7:22
+=== case fill_or_sum_argument_should_take_the_written_context [63: fill of a nested optional, lifted place] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn lift<T>(x: T?) -> T? { x }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: [u8??]?? = lift([Some(None); 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [0: n557_6] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(-loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+E0042 7:33
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [1: n557_20] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([k, loop { break 2 }])
+    print(r)
+}
+
+=== expect errors ===
+E0032 7:36
+E0032 7:39
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [2: a6] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(-id(2))
+    print(r)
+}
+
+=== expect errors ===
+E0042 8:33
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [3: a7] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<i64, u8> = Err(-loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+E0042 8:34
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [4: a10] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + -loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+E0042 8:37
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [5: a20] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + loop { break 300 })
+    print(r)
+}
+
+=== expect errors ===
+E0040 8:50
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [6: a21] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], bool> = Ok([300; 2])
+    print(r)
+}
+
+=== expect errors ===
+E0040 8:37
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [7: a23] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + loop { break k })
+    print(r)
+}
+
+=== expect errors ===
+E0032 8:33
+=== case negated_or_later_argument_should_give_the_error_of_its_twin [8: d17] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: u8 = id(-mk())
+    print(r)
+}
+
+=== expect errors ===
+E0042 7:20
+=== case sum_of_waiting_calls_should_take_its_default_type [0: ctl-1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    print(id(mk() + mk()))
+    print(c)
+}
+
+=== expect errors ===
+=== case sum_of_waiting_calls_should_take_its_default_type [1: ctl-2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = Some(mk() + mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case sum_of_waiting_calls_should_take_its_default_type [2: ctl-3] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = id(mk() - mk() * mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case sum_of_waiting_calls_should_take_its_default_type [3: ctl-4] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = id(id(mk()) + mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case sum_of_waiting_calls_should_take_its_default_type [4: ctl-5] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = id([mk() + mk(); 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case sum_of_waiting_calls_should_take_its_default_type [5: ctl-11] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = id(-(mk() + mk()))
+    print(r)
+}
+
+=== expect errors ===
+=== case sum_of_waiting_calls_should_take_its_default_type [6: ctl-6] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = id([mk(); 2])
+    print(r)
+}
+
+=== expect errors ===
+E0050 7:13
+=== case sum_of_waiting_calls_should_take_its_default_type [7: ctl-7] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = id(-mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case poisoned_join_should_take_the_anchor_type_for_a_sum_or_a_fill [0: ctl-12] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { 1 + id(2) }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+=== case poisoned_join_should_take_the_anchor_type_for_a_sum_or_a_fill [1: ctl-13] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { -id(2) }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0042 7:42
+=== case poisoned_join_should_take_the_anchor_type_for_a_sum_or_a_fill [2: ctl-14] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { [v] } else { [5; 2] }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+=== case poisoned_join_should_take_the_anchor_type_for_a_sum_or_a_fill [3: r1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { -mk() + 1 }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0042 7:42
+=== case poisoned_join_should_take_the_anchor_type_for_a_sum_or_a_fill [4: r2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { k } else { -mk() + 1 }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+=== case poisoned_join_should_report_as_the_join_with_no_context [0: p05] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { [mk(); 2] }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0032 7:19
+=== case poisoned_join_should_report_as_the_join_with_no_context [1: p43] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { -mk() }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0042 7:42
+=== case poisoned_join_should_report_as_the_join_with_no_context [2: p66] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { "s" } else { -mk() }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0032 7:19
+=== case poisoned_join_should_report_as_the_join_with_no_context [3: nested `-`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { -(-mk()) }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0042 7:43
+=== case poisoned_join_should_report_as_the_join_with_no_context [4: fill of `-`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { [-mk(); 2] }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0032 7:19
+=== case poisoned_join_should_report_as_the_join_with_no_context [5: t3] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else if c == 2 { -mk() } else { 3 }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0042 7:52
+=== case poisoned_join_should_report_as_the_join_with_no_context [6: l6] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else if c == 2 { 3 } else { [mk(); 2] }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0032 7:19
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [0: n509_6] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: [u8]? = Some([5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [1: n509_12] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], bool> = Ok([v; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [2: n509_13] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], bool> = Ok([k; 2])
+    print(r)
+}
+
+=== expect errors ===
+E0032 7:37
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [3: n509_16] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = id([5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [4: n509_17] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = if c == 1 { [5; 2] } else { [v; 2] }
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [5: n509_22] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = [5; 2] == [v]
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [6: n557_1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: u8 = 1 + loop { break 2 }
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [7: n557_4] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(v + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [8: n557_9] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(k + 1)
+    print(r)
+}
+
+=== expect errors ===
+E0032 7:33
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [9: n557_10] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok({ loop { break 2 } })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [10: n557_16] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(Bx.B(v: 1) == Bx.B(v: 1) ?? 3)
+    print(r)
+}
+
+=== expect errors ===
+E0032 7:33
+E0048 7:47
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [11: n557_18] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([loop { break 2 }, v])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [12: n557_19] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([2, loop { break 2 }])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [13: n557_21] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = [v, loop { break 2 }]
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [14: n557_26] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(if c == 9 { v } else { 1 + loop { break 2 } })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [15: n557_30] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: u8? = Some(1 + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [16: n557_31] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok((loop { break 2 }))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [17: ctl-10] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = id(mk() + 1)
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [18: a12] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: E = E.P(v: 1 + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [19: a22] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(k * loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+E0032 8:33
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [20: `-` of a call leads a sum] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = -id(2) + v
+    print(r)
+}
+
+=== expect errors ===
+E0042 7:13
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [21: `-` of a call leads a join] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = if c == 1 { -id(2) } else { v }
+    print(r)
+}
+
+=== expect errors ===
+E0042 7:25
+=== case fill_or_sum_argument_should_keep_its_report_before_and_after [22: `-` of a call leads an array] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = [-id(2), v]
+    print(r)
+}
+
+=== expect errors ===
+E0042 7:14
+=== case comparison_argument_should_join_as_a_bool_does [0: integer, then `==`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let v: u8 = 1
+    let r = pick(5, 1 == 2)
+    print(r)
+}
+
+=== expect errors ===
+E0032 4:13
+=== case comparison_argument_should_join_as_a_bool_does [1: integer, then `!=`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let v: u8 = 1
+    let r = pick(5, 1 != 2)
+    print(r)
+}
+
+=== expect errors ===
+E0032 4:13
+=== case comparison_argument_should_join_as_a_bool_does [2: `==`, then a `u8`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let v: u8 = 1
+    let r = pick(1 == 2, v)
+    print(r)
+}
+
+=== expect errors ===
+E0032 4:13
+=== case comparison_argument_should_join_as_a_bool_does [3: integer, then `true`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let v: u8 = 1
+    let r = pick(5, true)
+    print(r)
+}
+
+=== expect errors ===
+E0032 4:13
+=== case poisoned_join_should_negate_the_type_of_a_sum_member [0: sum of `-`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { -mk() + -mk() }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0042 7:42
+E0042 7:50
+=== case poisoned_join_should_negate_the_type_of_a_sum_member [1: difference of `-`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Nope = if c == 1 { v } else { -mk() - -mk() }
+    print(r)
+}
+
+=== expect errors ===
+E0030 7:12
+E0042 7:42
+E0042 7:50
+=== case each_ranking_cause_should_take_the_written_context [0: n509_1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], bool> = Ok([5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case each_ranking_cause_should_take_the_written_context [1: n557_2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case each_ranking_cause_should_take_the_written_context [2: n557_6] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(-loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+E0042 7:33
+=== case each_ranking_cause_should_take_the_written_context [3: n557_17] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([v, loop { break 2 }])
+    print(r)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [0: n428_1] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: G? = first([])
+    print(x ?? g)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [1: n428_10] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: G?? = opt([])
+    print(x ?? g)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [2: n428_14] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: (any Show)? = first([])
+    print(x ?? g)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [3: c6] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G? = pick(make(), make())
+    print(x ?? g)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [4: c9] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G? = id(first([]))
+    print(x ?? g)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [5: c10] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G? = first(id([]))
+    print(x ?? g)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [6: c11] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G? = first([make()])
+    print(x ?? g)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [7: c15] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G? = if k == 1 { first([]) } else { g }
+    print(x ?? g)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_payload_of_a_written_optional [8: 428 line 11] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn main() {
+    let a: G? = first([])
+    print(a)
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [0: r1] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let x: i64? = first(nones(3))
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [1: r2] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let x: i64? = first(mkl())
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [2: r3] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let x: u8? = first(mkl())
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [3: r4] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let y: u8? = o ?? first(mkl())
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [4: r5] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let b: bool = w == first(mkl())
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [5: r6] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let y: u8? = if c == 1 { o } else { first(mkl()) }
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [6: r7] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let r: Result<i64?, bool> = Ok(first(mkl()))
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [7: r8] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let x: i64? = { first(mkl()) }
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [8: r9] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let x: i64? = two(None, first(mkl()))
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [9: r10] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let x: i64? = unb(mkb())
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [10: r11] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let x: i64? = unr(mkr())
+}
+
+=== expect errors ===
+=== case waiting_argument_should_bind_the_whole_optional_when_its_declared_type_holds_one [11: r12] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+fn nones<X>(n: i64) -> [X?] { [None; n] }
+fn mkl<X>() -> [X?] { [None] }
+enum Bx<T> { B(v: T) }
+fn mkb<X>() -> Bx<X?> { mkb() }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn mkr<X>() -> Result<X?, bool> { Ok(None) }
+fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn main() {
+    let c = 1
+    let o: u8? = None
+    let w: u8? = Some(3)
+    let x: i64? = first(if c == 1 { [] } else { mkl() })
+}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_declared_type_holds_one [0: m1] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T) }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+extend<T> Bx<T> {
+    fn mkl<X>(self) -> [X?] { [None] }
+    fn mkb<X>(self) -> Bx<X?> { Bx.B(v: None) }
+}
+interface Mk {
+    fn mkl<X>(self) -> [X?]
+}
+fn f<M: Mk>(m: M, o: u8?) {
+    let b = Bx.B(v: 1)
+    let x: i64? = first(b.mkl())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_declared_type_holds_one [1: m2] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T) }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+extend<T> Bx<T> {
+    fn mkl<X>(self) -> [X?] { [None] }
+    fn mkb<X>(self) -> Bx<X?> { Bx.B(v: None) }
+}
+interface Mk {
+    fn mkl<X>(self) -> [X?]
+}
+fn f<M: Mk>(m: M, o: u8?) {
+    let b = Bx.B(v: 1)
+    let x: i64? = first(m.mkl())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_declared_type_holds_one [2: m3] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T) }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+extend<T> Bx<T> {
+    fn mkl<X>(self) -> [X?] { [None] }
+    fn mkb<X>(self) -> Bx<X?> { Bx.B(v: None) }
+}
+interface Mk {
+    fn mkl<X>(self) -> [X?]
+}
+fn f<M: Mk>(m: M, o: u8?) {
+    let b = Bx.B(v: 1)
+    let y: u8? = o ?? first(m.mkl())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_declared_type_holds_one [3: m4] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T) }
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+extend<T> Bx<T> {
+    fn mkl<X>(self) -> [X?] { [None] }
+    fn mkb<X>(self) -> Bx<X?> { Bx.B(v: None) }
+}
+interface Mk {
+    fn mkl<X>(self) -> [X?]
+}
+fn f<M: Mk>(m: M, o: u8?) {
+    let b = Bx.B(v: 1)
+    let x: i64? = unb(b.mkb())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [0: w1] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: i64? = fst(b.mkp())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [1: w2] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: i64? = o ?? fst(b.mkp())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [2: w3] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: i64? = if o == None { o } else { fst(b.mkp()) }
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [3: w4] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: i64? = fst(first(b.mkl()))
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [4: w5] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: i64? = fst(a.mka())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [5: w6] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: i64? = fst(m.mk())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [6: w7] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let y: T? = fst(c.mkp())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [7: g1] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: u8? = fst(b.mkp())
+}
+fn main() {}
+
+=== expect errors ===
+E0032 19:22
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [8: g2] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: i64? = fst(p.mkb())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_method_should_bind_the_whole_optional_when_its_receiver_gives_one [9: g3] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+enum Pr<A, B> { P(a: A, b: B) }
+extend<T> Bx<T> {
+    fn mkp<X>(self) -> Pr<T, X> { panic("no") }
+    fn mkl<X>(self) -> [Pr<T, X>] { panic("no") }
+}
+extend<T> Bx<[T]> {
+    fn mka<X>(self) -> Pr<T, X> { panic("no") }
+}
+extend<A, B> Pr<A, B> {
+    fn mkb<X>(self) -> Pr<A, X> { panic("no") }
+}
+interface Mk<A> {
+    fn mk<X>(self) -> Pr<A, X>
+}
+fn fst<A>(p: Pr<A, u8>) -> A { match p { Pr.P(a, b) => a } }
+fn f<T, M: Mk<i64?>>(m: M, b: Bx<i64?>, a: Bx<[i64?]>, c: Bx<T?>, p: Pr<i64, u8?>, o: i64?) {
+    let x: i64?? = fst(b.mkp())
+}
+fn main() {}
+
+=== expect errors ===
+=== case waiting_variant_should_bind_the_whole_optional_when_its_alias_holds_one [0: v1] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let x: i64? = unb(BE.B(v: None))
+}
+
+=== expect errors ===
+=== case waiting_variant_should_bind_the_whole_optional_when_its_alias_holds_one [1: v2] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let x: u8? = unb(BE.B(v: None))
+}
+
+=== expect errors ===
+=== case waiting_variant_should_bind_the_whole_optional_when_its_alias_holds_one [2: v3] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let x: i64? = unb(BE.E)
+}
+
+=== expect errors ===
+=== case waiting_variant_should_bind_the_whole_optional_when_its_alias_holds_one [3: v4] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let y: u8? = o ?? unb(BE.B(v: None))
+}
+
+=== expect errors ===
+=== case waiting_variant_should_bind_the_whole_optional_when_its_alias_holds_one [4: v5] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let x: i64? = first([unb(BE.B(v: None))])
+}
+
+=== expect errors ===
+=== case waiting_variant_should_bind_the_whole_optional_when_its_alias_holds_one [5: v6] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let x: i64? = unb(first([BE.B(v: None)]))
+}
+
+=== expect errors ===
+=== case waiting_variant_should_bind_the_whole_optional_when_its_alias_holds_one [6: v7] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let x: i64? = snd(PO.P(a: None, b: None))
+}
+
+=== expect errors ===
+=== case waiting_variant_should_bind_the_whole_optional_when_its_alias_holds_one [7: v8] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let x: i64? = unb(first([BE.E]))
+}
+
+=== expect errors ===
+=== case waiting_variant_should_keep_its_report_when_its_alias_holds_an_unrelated_optional [0: g1] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+enum Bx<T> { B(v: T); E }
+type BE<X> = Bx<X?>
+enum Pr<A, B> { P(a: A, b: B) }
+type PO<X> = Pr<X?, X?>
+type BP<Y> = Pr<i64?, Y>
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v; Bx.E => unb(b) } }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let o: u8? = None
+    let x: i64?? = snd(BP.P(a: None, b: 5))
+}
+
+=== expect errors ===
+E0032 12:20
+=== case an_alias_variant_call_under_an_optional_should_wrap_its_closed_result_once ===
+=== source ===
+enum Bx<T> {
+    B(v: T)
+}
+type BL<X> = Bx<[X?]>
+fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
+fn main() {
+    let x: [i64?]? = unb(BL.B(v: []))
+    print(x == None)
+}
+=== expect call-types unb ===
+["[i64?]", "[i64?]"]
+=== case call_of_literals_should_bind_the_payload_when_its_declared_type_holds_an_unrelated_optional [0: u2] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+enum Pr<A, B> { P(a: A, b: B) }
+fn kp<Y>(y: Y) -> Pr<i64?, Y> { Pr.P(a: None, b: y) }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn kl<Y>(y: Y) -> [Pr<i64?, Y>] { [kp(y)] }
+fn kv<X>(x: X) -> Pr<X?, X> { Pr.P(a: None, b: x) }
+fn main() {
+    let p: Pr<i64?, u8>? = first(kl(5))
+}
+
+=== expect errors ===
+=== case call_of_literals_should_bind_the_payload_when_its_declared_type_holds_an_unrelated_optional [1: u4] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+enum Pr<A, B> { P(a: A, b: B) }
+fn kp<Y>(y: Y) -> Pr<i64?, Y> { Pr.P(a: None, b: y) }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn kl<Y>(y: Y) -> [Pr<i64?, Y>] { [kp(y)] }
+fn kv<X>(x: X) -> Pr<X?, X> { Pr.P(a: None, b: x) }
+fn main() {
+    let x: i64?? = two(snd(kp(5)), None)
+}
+
+=== expect errors ===
+=== case call_of_literals_under_two_more_optionals_should_report_the_second_wrap [0: u1] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+enum Pr<A, B> { P(a: A, b: B) }
+fn kp<Y>(y: Y) -> Pr<i64?, Y> { Pr.P(a: None, b: y) }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn kl<Y>(y: Y) -> [Pr<i64?, Y>] { [kp(y)] }
+fn kv<X>(x: X) -> Pr<X?, X> { Pr.P(a: None, b: x) }
+fn main() {
+    let x: i64?? = snd(kp(5))
+}
+
+=== expect errors ===
+E0032 9:20
+=== case call_of_literals_under_two_more_optionals_should_report_the_second_wrap [1: u3] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn two<T>(a: T, b: T) -> T { b }
+enum Pr<A, B> { P(a: A, b: B) }
+fn kp<Y>(y: Y) -> Pr<i64?, Y> { Pr.P(a: None, b: y) }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn kl<Y>(y: Y) -> [Pr<i64?, Y>] { [kp(y)] }
+fn kv<X>(x: X) -> Pr<X?, X> { Pr.P(a: None, b: x) }
+fn main() {
+    let x: i64?? = snd(kv(5))
+}
+
+=== expect errors ===
+E0032 9:20
+=== case waiting_argument_should_keep_its_report_before_and_after [0: n428_4] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: G?? = first([])
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0154 16:18
+=== case waiting_argument_should_keep_its_report_before_and_after [1: n428_2] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: G?? = make()
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0154 16:18
+=== case waiting_argument_should_keep_its_report_before_and_after [2: n428_5] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: G? = first([None])
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0154 16:17
+=== case waiting_argument_should_keep_its_report_before_and_after [3: n428_11] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: i64?? = k
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0032 16:20
+E0032 17:13
+=== case waiting_argument_should_keep_its_report_before_and_after [4: n428_12] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: G?? = g
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0032 16:18
+=== case waiting_argument_should_keep_its_report_before_and_after [5: n428_13] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let x: G?? = id(g)
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0032 16:21
+=== case waiting_argument_should_keep_its_report_before_and_after [6: c1] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G? = first([o])
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0154 17:17
+=== case waiting_argument_should_keep_its_report_before_and_after [7: c2] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G? = first([Some(g)])
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0154 17:17
+=== case waiting_argument_should_keep_its_report_before_and_after [8: c7] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G? = pick(make(), o)
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0154 17:30
+=== case waiting_argument_should_keep_its_report_before_and_after [9: c12] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn id<T>(x: T) -> T { x }
+fn pick<S: Show>(a: S, b: S) -> S { a }
+fn opt<S: Show>(xs: [S]) -> S? { None }
+fn main() {
+    let g = G.N(1)
+    let k = 5
+    let o: G? = None
+    let x: G?? = pick(make(), o)
+    print(x ?? g)
+}
+
+=== expect errors ===
+E0154 17:31
+=== case waiting_argument_should_keep_its_report_before_and_after [10: 428 line 12] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+enum G: Show {
+    N(i64)
+    fn show(self) -> string { "g" }
+}
+fn first<S: Show>(xs: [S]) -> S { xs[0] }
+fn make<S: Show>() -> S { panic("x") }
+fn main() {
+    let a = 1
+    let b: G?? = make()
+    print(b)
+}
+
+=== expect errors ===
+E0154 12:18
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [0: n499_1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = v == loop { break 1 }
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [1: n499_2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = v == id(loop { break 1 })
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [2: n499_3] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = v == id(1)
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [3: n499_4] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x: u8? = id(loop { break 1 })
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [4: n499_5] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x: u8 = id(loop { break 1 })
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [5: n499_6] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x: u8? = first(ys)
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:24
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [6: n499_7] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x: u8 = first(ys)
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:23
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [7: n499_8] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = v == first(ys)
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:15
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [8: n499_9] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = first(ys) == v
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:23
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [9: n499_10] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = if c { v } else { first(ys) }
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:13
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [10: n499_11] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = if c { v } else { id(loop { break 1 }) }
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [11: n499_12] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = o ?? first(ys)
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:15
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [12: n499_13] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = o ?? id(loop { break 1 })
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [13: n499_14] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = [v, first(ys)]
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:13
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [14: n499_15] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = v + first(ys)
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:15
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [15: n499_16] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = if c { v } else { first([None]) }
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [16: n499_17] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let ys: [i64] = [1]
+    let x = if c { o } else { first(ys) }
+    print(x)
+}
+
+=== expect errors ===
+E0032 8:13
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [17: b2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = v < first(ys)
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:15
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [18: b3] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = v >= first(ys)
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:15
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [19: b7] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = v < id(loop { break 1 })
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [20: b17] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x: i64? = if c { q } else { v }
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:37
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [21: b18] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = if c { q } else if c { v } else { q }
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:13
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [22: b23] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = v == first([1, 2])
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [23: b26] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = q == id(v) ?? q
+    print(x)
+}
+
+=== expect errors ===
+E0048 10:18

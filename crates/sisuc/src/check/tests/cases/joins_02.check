@@ -1,0 +1,5642 @@
+=== case a_closed_call_whose_known_part_clashes_should_blame_its_argument [3: closed call beside a bound that breaks] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+interface It5 {}
+fn none<T>() -> T? { None }
+fn py<X, Y>(_y: Y, _x: X) -> Two<X, Y> { panic("no") }
+fn g0<T>(_a: Two<T, i64>) {}
+fn gn<T>(_a: Two<T?, i64>, _b: T) {}
+fn gb<T: It5>(_a: Two<T?, i64>, _b: T) {}
+fn main() {
+    let k = 2
+    gb(py(true, 2), 1)
+}
+
+=== expect errors ===
+E0032 13:11
+E0154 13:21
+=== case a_failed_late_argument_should_add_no_report_for_its_siblings [0: array with a wrong element] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let c = [1].len() == 1
+    let a = pick([1, "s"], [None])
+}
+
+=== expect errors ===
+E0032 4:13
+=== case a_failed_late_argument_should_add_no_report_for_its_siblings [1: array with an unknown function] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let c = [1].len() == 1
+    let b = pick([nope()], [None])
+}
+
+=== expect errors ===
+E0052 4:19
+=== case a_failed_late_argument_should_add_no_report_for_its_siblings [2: if with a wrong branch] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let c = [1].len() == 1
+    let a = pick(if c { 1 } else { "s" }, if c { None } else { None })
+}
+
+=== expect errors ===
+E0032 4:13
+=== case a_failed_late_argument_should_add_no_report_for_its_siblings [3: nested picks of None] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let c = [1].len() == 1
+    let v = pick([pick([pick([pick([1], [None])], [None])], [None])], [None])
+}
+
+=== expect errors ===
+=== case two_wraps_through_a_part_should_report_at_the_call [0: closed part from a literal] ===
+mode: checked_with_prelude
+=== source ===
+enum Pr<A, B> { P(a: A, b: B) }
+fn kp<Y>(y: Y) -> Pr<i64?, Y> { Pr.P(a: None, b: y) }
+fn kv<X>(x: X) -> Pr<X?, X> { Pr.P(a: None, b: x) }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let k = 5
+    let x: i64?? = snd(kp(5))
+}
+
+=== expect errors ===
+E0032 7:20
+=== case two_wraps_through_a_part_should_report_at_the_call [1: open part] ===
+mode: checked_with_prelude
+=== source ===
+enum Pr<A, B> { P(a: A, b: B) }
+fn kp<Y>(y: Y) -> Pr<i64?, Y> { Pr.P(a: None, b: y) }
+fn kv<X>(x: X) -> Pr<X?, X> { Pr.P(a: None, b: x) }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let k = 5
+    let y: i64?? = snd(kv(5))
+}
+
+=== expect errors ===
+E0032 7:20
+=== case two_wraps_through_a_part_should_report_at_the_call [2: closed part from a local] ===
+mode: checked_with_prelude
+=== source ===
+enum Pr<A, B> { P(a: A, b: B) }
+fn kp<Y>(y: Y) -> Pr<i64?, Y> { Pr.P(a: None, b: y) }
+fn kv<X>(x: X) -> Pr<X?, X> { Pr.P(a: None, b: x) }
+fn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }
+fn main() {
+    let k = 5
+    let z: i64?? = snd(kp(k))
+}
+
+=== expect errors ===
+E0032 7:20
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [0: id(first(b.make(true))) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id(first(b.make(true))) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [1: o == id(first(b.make(true)))] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = o == id(first(b.make(true)))
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [2: id(first(b.make(true))) != o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id(first(b.make(true))) != o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [3: id(id(first(b.make(true)))) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id(id(first(b.make(true)))) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [4: (o ?? id(first(b.make(true)))) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = (o ?? id(first(b.make(true)))) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [5: o ?? id(first(b.make(true)))] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = o ?? id(first(b.make(true)))
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [6: id(b.opt(true)) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id(b.opt(true)) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [7: pick(b.get(), b.get()) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = pick(b.get(), b.get()) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [8: pick(b.opt(true), b.opt(true)) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = pick(b.opt(true), b.opt(true)) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [9: o == pick(b.opt(true), b.opt(true))] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = o == pick(b.opt(true), b.opt(true))
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [10: pick(b.opt(true), b.opt(true)) != o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = pick(b.opt(true), b.opt(true)) != o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [11: o ?? pick(b.opt(true), b.opt(true))] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = o ?? pick(b.opt(true), b.opt(true))
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [12: Some(pick(b.opt(true), b.opt(true))) == Some(o)] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = Some(pick(b.opt(true), b.opt(true))) == Some(o)
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [13: pick(first(b.make(true)), None) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = pick(first(b.make(true)), None) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [14: [id(first(b.make(true))), o]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = [id(first(b.make(true))), o]
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [15: if c { id(first(b.make(true))) } else { o }] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = if c { id(first(b.make(true))) } else { o }
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [16: if c { pick(b.opt(true), b.opt(true)) } else { o }] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = if c { pick(b.opt(true), b.opt(true)) } else { o }
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [17: [id(first(b.make(true)))] == [o]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = [id(first(b.make(true)))] == [o]
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [18: id(first(b.make(true))) == Some(3)] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id(first(b.make(true))) == Some(3)
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [19: [pick(b.opt(true), b.opt(true)), o]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = [pick(b.opt(true), b.opt(true)), o]
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [20: pick(b.make(true), b.make(true)) == [o]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = pick(b.make(true), b.make(true)) == [o]
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [21: id(first(make(true))) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id(first(make(true))) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [22: id({ b.opt(true) }) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id({ b.opt(true) }) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [23: id({ let r = w; r.b.opt(true) }) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id({ let r = w; r.b.opt(true) }) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [24: id(first({ let r = w; r.b.make(true) })) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id(first({ let r = w; r.b.make(true) })) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [25: o ?? id({ let r = w; r.b.opt(c) })] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = o ?? id({ let r = w; r.b.opt(c) })
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [26: pick(b.opt(true), { b.opt(true) }) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = pick(b.opt(true), { b.opt(true) }) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [27: id({ id(b.opt(true)) }) == o] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = id({ id(b.opt(true)) }) == o
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [28: [id({ b.opt(true) }), o]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let _x = [id({ b.opt(true) }), o]
+    print(c)
+    print(w.b.v)
+}
+=== expect clean ===
+=== case a_call_inside_a_member_call_should_take_its_type_from_the_join [29] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn make<T>(c: bool) -> [T] { [] }
+struct B {
+    v: i64
+    fn make<T>(self, c: bool) -> [T] { [] }
+fn opt<T>(self, c: bool) -> T? { None }
+    fn get<T>(self) -> T? { None }
+}
+struct W {
+    b: B
+}
+fn main() {
+    let b = B(v: 1)
+    let w = W(b: b)
+let o: u8? = None
+    let c = b.v == 1
+    let x = id(first(b.make(true)))
+    print(x)
+    print(w.b.v)
+}
+=== expect codes ===
+E0050 19:13
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [0: id(s.name()) == "a"] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = id(s.name()) == "a"
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [1: "a" == id(s.name())] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = "a" == id(s.name())
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [2: id(s.name()) != t] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = id(s.name()) != t
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [3: o ?? id(s.name())] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = o ?? id(s.name())
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [4: id(id(s.name())) == t] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = id(id(s.name())) == t
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [5: t == id(id(s.name()))] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = t == id(id(s.name()))
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [6: id({ s.name() }) == t] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = id({ s.name() }) == t
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [7: (o ?? id(s.name())) == t] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = (o ?? id(s.name())) == t
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [8: pick(s.name(), t)] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = pick(s.name(), t)
+    print(o == t)
+}
+=== expect clean ===
+=== case a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side [9] ===
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let s = S()
+    let o: string? = None
+    let t = "a"
+    let _x = id(s.name()) == true
+    print(o == t)
+}
+=== expect codes ===
+E0156 21:19
+=== case an_argument_at_a_place_of_two_parameters_should_keep_its_own_check [0: h52(dbg(if c { G2<bool?, i64>.V48(v) } else { G2<bool?, i64>] ===
+=== source ===
+struct G0<T> {
+    g45: T
+}
+enum G2<T, U> {
+    V48(U)
+V49(G2<T, U>, T?, [U])
+}
+fn h52<T, U>(v53: G2<T, U>, v54: T, v55: G0<char>) -> T { v54 }
+fn main() {
+    let c = true
+    let v: i64 = 3
+    let _x = h52(dbg(if c { G2<bool?, i64>.V48(v) } else { G2<bool?, i64>.V48(v) }), None, G0(g45: ' ')) ?? true
+    print(c)
+}
+=== expect clean ===
+=== case an_argument_at_a_place_of_two_parameters_should_keep_its_own_check [1: h52(dbg((if c { G2<bool?, i64>.V48(v) } else { None }) ?? G2] ===
+=== source ===
+struct G0<T> {
+    g45: T
+}
+enum G2<T, U> {
+    V48(U)
+V49(G2<T, U>, T?, [U])
+}
+fn h52<T, U>(v53: G2<T, U>, v54: T, v55: G0<char>) -> T { v54 }
+fn main() {
+    let c = true
+    let v: i64 = 3
+    let _x = h52(dbg((if c { G2<bool?, i64>.V48(v) } else { None }) ?? G2<bool?, i64>.V48(v)), if c { false } else { None }, G0(g45: ' ')) ?? true
+    print(c)
+}
+=== expect clean ===
+=== case failed_operand_should_report_only_its_own_error [0: let x: i64 = -{ missing 2 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: i64 = -{
+        missing
+        2
+    }
+}
+
+=== expect errors ===
+E0033 64:9
+=== case failed_operand_should_report_only_its_own_error [1: let x: i64? = -(if c { 8 } else { missing() 2 })] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: i64? = -(if c { 8 } else {
+        missing()
+        2
+    })
+}
+
+=== expect errors ===
+E0052 64:9
+=== case failed_operand_should_report_only_its_own_error [2: let x: u8 = -{ missing 2 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: u8 = -{
+        missing
+        2
+    }
+}
+
+=== expect errors ===
+E0042 63:17
+E0033 64:9
+=== case failed_operand_should_report_only_its_own_error [3: let x: u8 = o ?? { print(1) if c { (if c { a } else { a }) }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: u8 = o ?? {
+        print(1)
+        if c { (if c { a } else { a }) } else if c { a } else { missing }
+    }
+}
+
+=== expect errors ===
+E0033 65:65
+=== case failed_operand_should_report_only_its_own_error [4: let x: u8 = id({ print(1) if c { (if c { a } else { a }) } e] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: u8 = id({
+        print(1)
+        if c { (if c { a } else { a }) } else if c { a } else { missing }
+    })
+}
+
+=== expect errors ===
+E0033 65:65
+=== case failed_operand_should_report_only_its_own_error [5: let x = pick(a, { print(1) if c { (if c { a } else { a }) }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = pick(a, {
+        print(1)
+        if c { (if c { a } else { a }) } else if c { a } else { missing }
+    })
+}
+
+=== expect errors ===
+E0033 65:65
+=== case failed_operand_should_report_only_its_own_error [6: let x = [{ print(1) if c { (if c { a } else { a }) } else if] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [{
+        print(1)
+        if c { (if c { a } else { a }) } else if c { a } else { missing }
+    }][0]
+}
+
+=== expect errors ===
+E0033 65:65
+=== case failed_operand_should_report_only_its_own_error [7: let x = a == { print(1) if c { (if c { a } else { a }) } els] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = a == {
+        print(1)
+        if c { (if c { a } else { a }) } else if c { a } else { missing }
+    }
+}
+
+=== expect errors ===
+E0033 65:65
+=== case failed_some_in_a_join_should_make_the_join_optional [0: let a = if c { "s" } else { Some(missing) } print(a ?? "u")] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = if c { "s" } else { Some(missing) }
+    print(a ?? "u")
+}
+
+=== expect errors ===
+E0033 63:38
+=== case failed_some_in_a_join_should_make_the_join_optional [1: let a = if c { "s" } else if c { Some(missing) } else { "t"] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = if c { "s" } else if c { Some(missing) } else { "t" }
+    print(a ?? "u")
+}
+
+=== expect errors ===
+E0033 63:43
+=== case failed_some_in_a_join_should_make_the_join_optional [2: let a = match 1 { 0 => "s"; _ => Some(missing) } print(a ??] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = match 1 { 0 => "s"; _ => Some(missing) }
+    print(a ?? "u")
+}
+
+=== expect errors ===
+E0033 63:43
+=== case failed_some_in_a_join_should_make_the_join_optional [3: let a = ["s", Some(missing)] print(a[0] ?? "u")] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = ["s", Some(missing)]
+    print(a[0] ?? "u")
+}
+
+=== expect errors ===
+E0033 63:24
+=== case failed_some_in_a_join_should_make_the_join_optional [4: print((if c { "s" } else { Some(missing) }) ?? "u")] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    print((if c { "s" } else { Some(missing) }) ?? "u")
+}
+
+=== expect errors ===
+E0033 63:37
+=== case failed_some_in_a_join_should_make_the_join_optional [5: let a = if c { 1.5 } else { Some(missing) } print(a ?? 2.0)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = if c { 1.5 } else { Some(missing) }
+    print(a ?? 2.0)
+}
+
+=== expect errors ===
+E0033 63:38
+=== case failed_some_in_a_join_should_make_the_join_optional [6: let a = if c { "s" } else { Some(Some(missing)) } print(a ??] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = if c { "s" } else { Some(Some(missing)) }
+    print(a ?? "u")
+}
+
+=== expect errors ===
+E0033 63:43
+=== case failed_some_in_a_join_should_make_the_join_optional [7: let a = if c { e } else { Some(missing) } print((a ?? e).see] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = if c { e } else { Some(missing) }
+    print((a ?? e).seen())
+}
+
+=== expect errors ===
+E0033 63:36
+=== case failed_some_in_a_join_should_make_the_join_optional [8: let a = if c { 1 } else { Some(missing) } print(a ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = if c { 1 } else { Some(missing) }
+    print(a ?? 0)
+}
+
+=== expect errors ===
+E0033 63:36
+=== case failed_some_in_a_join_should_make_the_join_optional [9: let a = loop { if c { break "s" }; break Some(missing) } pri] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = loop { if c { break "s" }; break Some(missing) }
+    print(a ?? "u")
+}
+
+=== expect errors ===
+E0033 63:51
+=== case failed_some_in_a_join_should_make_the_join_optional [10: let a = pick("s", Some(missing)) print(a ?? "u")] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = pick("s", Some(missing))
+    print(a ?? "u")
+}
+
+=== expect errors ===
+E0033 63:28
+=== case failed_some_in_a_join_should_make_the_join_optional [11: let a = if c { "s" } else { missing } print(a + 1)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = if c { "s" } else { missing }
+    print(a + 1)
+}
+
+=== expect errors ===
+E0033 63:33
+E0032 64:15
+=== case failed_some_in_a_join_should_make_the_join_optional [12: let a = if c { "s" } else { Some("t") } print(a ?? "u")] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = if c { "s" } else { Some("t") }
+    print(a ?? "u")
+}
+
+=== expect errors ===
+=== case failed_some_of_a_struct_defined_twice_should_make_the_array_optional [0: array of Lid] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let a = [e, Eye(v: 17), Some(Lid(v: 18))]
+    print((a[2] ?? e).seen())
+}
+
+=== expect errors ===
+E0034 53:8
+=== case array_of_ifs_at_a_place_of_two_parameters_should_join_beside_none ===
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn fk<T, U>(x: [Two<T, U>], y: T, z: U) -> T { y }
+fn main() {
+    let c = [1].len() == 1
+    let x = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)
+}
+
+=== expect clean ===
+=== case compound_assignment_should_report_the_value_not_the_place [0: let mut x: i64 = 1 x += Some(1)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let mut x: i64 = 1
+    x += Some(1)
+}
+
+=== expect errors ===
+E0032 64:10
+=== case compound_assignment_should_report_the_value_not_the_place [1: let mut x = 1 x += none()] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let mut x = 1
+    x += none()
+}
+
+=== expect errors ===
+E0032 64:10
+=== case unit_leaves_of_a_failed_join_should_each_get_their_report [0: let x: i64 = if c { u(1) } else { 1 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: i64 = if c { u(1) } else { 1 }
+}
+
+=== expect errors ===
+E0053 63:25
+E0043 63:25
+=== case unit_leaves_of_a_failed_join_should_each_get_their_report [1: let x = [u(1), 1]] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [u(1), 1]
+}
+
+=== expect errors ===
+E0053 63:14
+E0043 63:14
+=== case unit_leaves_of_a_failed_join_should_each_get_their_report [2: let x = [u(), 1, nope]] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [u(), 1, nope]
+}
+
+=== expect errors ===
+E0043 63:14
+E0033 63:22
+=== case unit_leaves_of_a_failed_join_should_each_get_their_report [3: let x = [if c { if d { u() } else { 1 } } else { u() }, "s"]] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [if c { if d { u() } else { 1 } } else { u() }, "s"]
+}
+
+=== expect errors ===
+E0043 63:28
+E0043 63:54
+=== case context_picked_method_error_changes_should_report_expected_codes [0: untyped array of id over local block reports E0050 at id] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = [id({ let r = s; r.name() })]
+}
+
+=== expect errors ===
+E0050 40:14
+=== case context_picked_method_error_changes_should_report_expected_codes [1: negated u8 method guided by u8 sibling reports E0042] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = [-s.val(), u]
+}
+
+=== expect errors ===
+E0042 40:14
+=== case ambiguous_method_join_controls_should_stay_unchanged [0: missing type argument on ambiguous generic method, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = s.none() == Some(1)
+}
+
+=== expect errors ===
+E0156 40:15
+=== case ambiguous_method_join_controls_should_stay_unchanged [1: non-matching bool comparison keeps E0156, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = id(s.name()) == true
+}
+
+=== expect errors ===
+E0156 40:18
+=== case ambiguous_method_join_controls_should_stay_unchanged [2: equality of two bare ambiguous calls keeps both E0156, uncha] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = s.name() == s.name()
+}
+
+=== expect errors ===
+E0156 40:15
+E0156 40:27
+=== case ambiguous_method_join_controls_should_stay_unchanged [3: equality of two id-wrapped ambiguous calls keeps both E0050,] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = id(s.name()) == id(s.name())
+}
+
+=== expect errors ===
+E0050 40:13
+E0050 40:29
+=== case ambiguous_method_join_controls_should_stay_unchanged [4: coalesce left side id call keeps E0050 not E0048, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = id(s.name()) ?? "b"
+}
+
+=== expect errors ===
+E0050 40:13
+=== case ambiguous_method_join_controls_should_stay_unchanged [5: coalesce left side non-optional typed call keeps E0048, unch] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = fixed_i64(s.name()) ?? 1
+}
+
+=== expect errors ===
+E0048 40:13
+=== case ambiguous_method_join_controls_should_stay_unchanged [6: typed i64 let does not pick optional-returning method, uncha] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _: i64 = s.none<i64>()
+}
+
+=== expect errors ===
+E0156 40:20
+=== case ambiguous_method_join_controls_should_stay_unchanged [7: later use on untyped let does not pick, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let x = s.name()
+    let _: string = x
+}
+
+=== expect errors ===
+E0156 40:15
+=== case ambiguous_method_join_controls_should_stay_unchanged [8: numeric addition does not pick optional-returning method, un] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = s.none<i64>() + 1
+}
+
+=== expect errors ===
+E0156 40:15
+=== case ambiguous_method_join_controls_should_stay_unchanged [9: mut self ambiguous method in equality keeps E0156, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = s.tick() == "a"
+}
+
+=== expect errors ===
+E0156 40:15
+=== case ambiguous_method_join_controls_should_stay_unchanged [10: mut self ambiguous method in array keeps E0156, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = [s.tick(), "a"]
+}
+
+=== expect errors ===
+E0156 40:16
+=== case ambiguous_method_join_controls_should_stay_unchanged [11: alike return types on bare call keep E0156, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = s.dup() == "a"
+}
+
+=== expect errors ===
+E0156 40:15
+=== case ambiguous_method_join_controls_should_stay_unchanged [12: alike return types inside id keep E0156, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = id(s.dup()) == "a"
+}
+
+=== expect errors ===
+E0156 40:18
+=== case ambiguous_method_join_controls_should_stay_unchanged [13: out-of-scope coalesce left side generic call keeps E0050, un] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = take_opt(s.name()) ?? "a"
+}
+
+=== expect errors ===
+E0050 40:13
+=== case ambiguous_method_join_controls_should_stay_unchanged [14: out-of-scope coalesce left side bare call keeps E0156, uncha] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = s.name() ?? "a"
+}
+
+=== expect errors ===
+E0156 40:15
+=== case ambiguous_method_join_controls_should_stay_unchanged [15: out-of-scope coalesce left side optional chain keeps E0156,] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = os?.name() ?? "b"
+}
+
+=== expect errors ===
+E0156 40:17
+=== case ambiguous_method_join_controls_should_stay_unchanged [16: if under any Display expected type keeps E0156, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _: any Display = if c { s.name() } else { "a" }
+}
+
+=== expect errors ===
+E0156 40:35
+=== case ambiguous_method_join_controls_should_stay_unchanged [17: out-of-scope loop break keeps E0156, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { "a" }
+    fn dup(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let mut s = S()
+    let t: string = "a"
+    let u: u8 = 1
+    let os: S? = Some(s)
+    let c = [1].len() == 1
+    let _ = loop { if c { break opt(s.name()) } else { break t } }
+}
+
+=== expect errors ===
+E0156 40:39
+=== case guided_call_bindings_should_not_leak_table_snapshots [0: overflow after guided pick] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+struct NoTag {}
+fn id<T>(x: T) -> T { x }
+fn need_tag<T: Tag>(x: T) -> i64 { x.tag() }
+fn main() {
+    let s = S()
+    let _ = id(s.name()) == "a"; let n = 300; let u: u8 = n; print(u)
+}
+
+=== expect codes ===
+E0040 22:42
+=== case guided_call_bindings_should_not_leak_table_snapshots [1: array overflow after guided pick] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+struct NoTag {}
+fn id<T>(x: T) -> T { x }
+fn need_tag<T: Tag>(x: T) -> i64 { x.tag() }
+fn main() {
+    let s = S()
+    let _ = id(s.name()) == "a"; let u: u8 = 1; let _ = [300, u]
+}
+
+=== expect codes ===
+E0040 22:58
+=== case guided_call_bindings_should_not_leak_table_snapshots [2: unsigned negation after guided pick] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+struct NoTag {}
+fn id<T>(x: T) -> T { x }
+fn need_tag<T: Tag>(x: T) -> i64 { x.tag() }
+fn main() {
+    let s = S()
+    let _ = id(s.name()) == "a"; let n = 1; let neg = -n; let u: u8 = neg; print(u)
+}
+
+=== expect codes ===
+E0042 22:55
+=== case guided_call_bindings_should_not_leak_table_snapshots [3: missing interface bound after guided pick] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+struct NoTag {}
+fn id<T>(x: T) -> T { x }
+fn need_tag<T: Tag>(x: T) -> i64 { x.tag() }
+fn main() {
+    let s = S()
+    let _ = id(s.name()) == "a"; let mut xs = []; let _ = [need_tag(xs[0]), 1]; xs.push(NoTag())
+}
+
+=== expect codes ===
+E0154 22:60
+=== case unguided_generic_and_unit_pick_edges_should_report_expected_errors [0: array of two unguided id calls on ambiguous method reports E] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let _ = [id(s.name()), id(s.name())]
+}
+
+=== expect codes ===
+E0050 56:14
+E0050 56:28
+=== case unguided_generic_and_unit_pick_edges_should_report_expected_errors [1: non-member id of non-ambiguous open generic method reports E] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let r = Rh(); let _ = id(r.opt(None))
+}
+
+=== expect codes ===
+E0050 56:27
+=== case unguided_generic_and_unit_pick_edges_should_report_expected_errors [2: bounded ambiguous method inside unguided id reports E0050 on] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn use_fail<U: Label & Code>(u: U) {
+    let _ = id(u.name())
+}
+fn main() {}
+
+=== expect codes ===
+E0050 46:13
+=== case unguided_generic_and_unit_pick_edges_should_report_expected_errors [3: pick with failing if condition reports single unknown name e] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let _ = pick(if nope { s.name() } else { "a" }, "b")
+}
+
+=== expect codes ===
+E0033 56:21
+=== case unguided_generic_and_unit_pick_edges_should_report_expected_errors [4: array with pick and failing if condition reports single unkn] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let _ = [pick(if nope { s.name() } else { "a" }, "b"), "c"]
+}
+
+=== expect codes ===
+E0033 56:22
+=== case unguided_generic_and_unit_pick_edges_should_report_expected_errors [5: unit early array element leaves waiting method ambiguous] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let _ = [print(1), s.name()]
+}
+
+=== expect codes ===
+E0156 56:26
+=== case unguided_generic_and_unit_pick_edges_should_report_expected_errors [6: unit early array element leaves waiting id call unguided] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let _ = [print(1), id(s.name())]
+}
+
+=== expect codes ===
+E0050 56:24
+=== case unguided_generic_and_unit_pick_edges_should_report_expected_errors [7: unit early if branch does not override string outer pick gui] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let _ = [if c { print(1) } else { s.name() }, "a"]
+}
+
+=== expect codes ===
+E0043 56:21
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [0: plus of two waiting calls under bool context leaves both amb] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let x: bool = s.name() + s.name()
+}
+
+=== expect codes ===
+E0156 56:21
+E0156 56:32
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [1: u8 required sum reports overflow on out-of-range left litera] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let v: u8 = 300 + 1
+}
+
+=== expect codes ===
+E0040 56:17
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [2: u8 required sum reports overflow on both out-of-range litera] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let v: u8 = 300 + 400
+}
+
+=== expect codes ===
+E0040 56:17
+E0040 56:23
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [3: u8 required nested sum reports overflow on inner literal] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let v: u8 = (1 + 300) + 1
+}
+
+=== expect codes ===
+E0040 56:22
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [4: u8 required nested sum reports overflow on inner and outer l] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let v: u8 = (1 + 300) + 400
+}
+
+=== expect codes ===
+E0040 56:22
+E0040 56:29
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [5: double optional u8 coalesce reports overflow on u8 default] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let n: u8?? = None; let x: u8? = n ?? 300
+}
+
+=== expect codes ===
+E0040 56:43
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [6: single optional u8 coalesce under optional u8 reports overfl] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let n1: u8? = None; let x: u8? = n1 ?? 300
+}
+
+=== expect codes ===
+E0040 56:44
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [7: single optional u8 coalesce under string reports mismatch ra] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let n1: u8? = None; let x: string = n1 ?? 300
+}
+
+=== expect codes ===
+E0032 56:41
+=== case operator_and_coalesce_pick_edges_should_report_expected_errors [8: double optional u8 coalesce under optional string blames lhs] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { "foo" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic("no") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some("hi")
+    "a"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some("hi")
+    1
+}
+fn main() {
+    let s = S()
+    let foo = Foo()
+    let rh: Rh? = Some(Rh())
+    let c = [1].len() == 1
+    let k: i64 = 0
+    let u: u8 = 1
+    let o: string? = Some("a")
+    let o2: string?? = Some(Some("a"))
+    let oi: i64? = Some(1)
+    let oi2: i64?? = Some(Some(1))
+    let n2: u8?? = None; let x: string? = n2 ?? 1
+}
+
+=== expect codes ===
+E0032 56:43
+=== case unary_negation_on_safe_call_should_pick_before_rejecting_optional [0: safe call under i64 picks i64 and reports optional mismatch] ===
+prelude: std
+=== source ===
+interface AI {
+    fn name(self) -> i64
+    fn num(self) -> i64
+    fn neg_iu(self) -> i64
+    fn tri(self) -> i64
+    fn inum(self) -> i64
+}
+interface AS {
+    fn name(self) -> string
+    fn fnum(self) -> string
+    fn tri(self) -> string
+    fn opti(self) -> string
+}
+interface AF {
+    fn fnum(self) -> f64
+    fn num(self) -> f64
+    fn tri(self) -> f64
+}
+interface AU {
+    fn neg_iu(self) -> u8
+}
+interface AO {
+    fn inum(self) -> i64?
+    fn opti(self) -> i64?
+}
+interface Both: AI, AS {}
+interface MutI {
+    fn mname(mut self) -> i64
+}
+interface MutS {
+    fn mname(mut self) -> string
+}
+struct S {}
+extend S: AI {
+    fn name(self) -> i64 { 1 }
+    fn num(self) -> i64 { 2 }
+    fn neg_iu(self) -> i64 { 3 }
+    fn tri(self) -> i64 { 4 }
+    fn inum(self) -> i64 { 5 }
+}
+extend S: AS {
+    fn name(self) -> string { "a" }
+    fn fnum(self) -> string { "b" }
+    fn tri(self) -> string { "c" }
+    fn opti(self) -> string { "d" }
+}
+extend S: AF {
+    fn fnum(self) -> f64 { 1.5 }
+    fn num(self) -> f64 { 2.5 }
+    fn tri(self) -> f64 { 3.5 }
+}
+extend S: AU {
+    fn neg_iu(self) -> u8 { 3 }
+}
+extend S: AO {
+    fn inum(self) -> i64? { Some(5) }
+    fn opti(self) -> i64? { Some(6) }
+}
+extend S: Both {}
+extend S: MutI {
+    fn mname(mut self) -> i64 { 7 }
+}
+extend S: MutS {
+    fn mname(mut self) -> string { "m" }
+}
+struct NegBox {
+    x: i64
+    y: i64?
+    z: f64
+    w: f64?
+}
+enum NegE {
+    One(i64)
+    Opt(i64?)
+}
+fn id<T>(x: T) -> T { x }
+fn take_i64(x: i64) -> i64 { x }
+fn take_opt_i64(x: i64?) -> i64? { x }
+fn take_f64(x: f64) -> f64 { x }
+fn take_opt_f64(x: f64?) -> f64? { x }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let oi: i64? = Some(1)
+    let u: u8 = 1
+    let k: i64 = 7
+    let nums: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _x: i64 = -os?.name()
+}
+
+=== expect codes ===
+E0032 89:20
+=== case unary_negation_on_safe_call_should_pick_before_rejecting_optional [1: safe call under optional i64 picks i64 and reports optional] ===
+prelude: std
+=== source ===
+interface AI {
+    fn name(self) -> i64
+    fn num(self) -> i64
+    fn neg_iu(self) -> i64
+    fn tri(self) -> i64
+    fn inum(self) -> i64
+}
+interface AS {
+    fn name(self) -> string
+    fn fnum(self) -> string
+    fn tri(self) -> string
+    fn opti(self) -> string
+}
+interface AF {
+    fn fnum(self) -> f64
+    fn num(self) -> f64
+    fn tri(self) -> f64
+}
+interface AU {
+    fn neg_iu(self) -> u8
+}
+interface AO {
+    fn inum(self) -> i64?
+    fn opti(self) -> i64?
+}
+interface Both: AI, AS {}
+interface MutI {
+    fn mname(mut self) -> i64
+}
+interface MutS {
+    fn mname(mut self) -> string
+}
+struct S {}
+extend S: AI {
+    fn name(self) -> i64 { 1 }
+    fn num(self) -> i64 { 2 }
+    fn neg_iu(self) -> i64 { 3 }
+    fn tri(self) -> i64 { 4 }
+    fn inum(self) -> i64 { 5 }
+}
+extend S: AS {
+    fn name(self) -> string { "a" }
+    fn fnum(self) -> string { "b" }
+    fn tri(self) -> string { "c" }
+    fn opti(self) -> string { "d" }
+}
+extend S: AF {
+    fn fnum(self) -> f64 { 1.5 }
+    fn num(self) -> f64 { 2.5 }
+    fn tri(self) -> f64 { 3.5 }
+}
+extend S: AU {
+    fn neg_iu(self) -> u8 { 3 }
+}
+extend S: AO {
+    fn inum(self) -> i64? { Some(5) }
+    fn opti(self) -> i64? { Some(6) }
+}
+extend S: Both {}
+extend S: MutI {
+    fn mname(mut self) -> i64 { 7 }
+}
+extend S: MutS {
+    fn mname(mut self) -> string { "m" }
+}
+struct NegBox {
+    x: i64
+    y: i64?
+    z: f64
+    w: f64?
+}
+enum NegE {
+    One(i64)
+    Opt(i64?)
+}
+fn id<T>(x: T) -> T { x }
+fn take_i64(x: i64) -> i64 { x }
+fn take_opt_i64(x: i64?) -> i64? { x }
+fn take_f64(x: f64) -> f64 { x }
+fn take_opt_f64(x: f64?) -> f64? { x }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let oi: i64? = Some(1)
+    let u: u8 = 1
+    let k: i64 = 7
+    let nums: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _y: i64? = -os?.name()
+}
+
+=== expect codes ===
+E0032 89:21
+=== case coalesce_lhs_guided_generic_late_join_should_reject_incompatible_arguments [0: first with plain if branch and s.opt reports E0156] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _x: i64 = first(if c { s.val() } else { 1 }, s.opt()) ?? 0
+}
+
+=== expect codes ===
+E0156 145:56

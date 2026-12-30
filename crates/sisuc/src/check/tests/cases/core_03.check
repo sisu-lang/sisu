@@ -1,0 +1,24 @@
+=== case members_of_a_memberless_type_suggest_nothing [1] ===
+=== source ===
+fn main() {
+    let xs = [1]
+    print(xs.summ)
+}
+=== expect diagnostic ===
+E0063 3:14 "summ"
+=== case suggestions_keep_to_their_kind [0] ===
+=== source ===
+fn main() {
+    let total = 1
+    totl()
+}
+=== expect diagnostic ===
+E0052 3:5 "totl"
+=== case suggestions_keep_to_their_kind [1] ===
+=== source ===
+fn total() {}
+fn main() {
+    print(totl)
+}
+=== expect diagnostic ===
+E0033 3:11 "totl"

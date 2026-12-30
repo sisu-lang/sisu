@@ -1,0 +1,6278 @@
+=== case associated_types_should_normalize_through_generic_code [11] ===
+=== source ===
+interface Deep {
+    type Item: Deep
+}
+struct Chain<T> {
+    value: T
+}
+extend<T: Deep> Chain<T>: Deep {
+    type Item = Chain<T.Item.Item>
+}
+struct Rows<T> {
+    value: T
+}
+extend<T> Rows<T>: Deep {
+    type Item = Rows<[T?]>
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [12] ===
+=== source ===
+extend Tag: Convert<Tag> {
+    fn convert(self) -> Tag { self }
+}
+fn conv<S: Source, T: Convert<S.Item>>(s: S, t: T) -> S.Item { t.convert() }
+fn conv2<T: Convert<S.Item>, S: Source>(t: T, s: S) -> S.Item? { s.next() }
+fn t() {
+    let a: Tag = conv(Countdown(n: 1), Tag(id: 2))
+    let b: Tag? = conv2(Tag(id: 2), Countdown(n: 1))
+}
+fn arr<T: Convert<[S.Item]>, S: Source>(_t: T, _s: S) {}
+fn nest<T: Convert<Wrap<S.Item>>, S: Source>(_t: T, _s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [13] ===
+=== source ===
+interface Keyed {
+    type Key: Same
+    fn key(self) -> Key
+}
+interface Bag {
+    type Elem: Keyed
+    fn pick(self) -> Elem
+}
+interface Two<A, B> {}
+fn deep<T: Convert<B.Elem.Key>, B: Bag>(_t: T, _b: B) {}
+fn mixed<T: Two<i64, S.Item>, S: Source>(_t: T, _s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [14] ===
+=== source ===
+interface Holds<Y> {
+    type Item
+}
+fn chain<S: Holds<T.Item>, U: Convert<S.Item>, T: Source>(_s: S, _t: T, u: U) -> S.Item { u.convert() }
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [15] ===
+=== source ===
+interface Has {
+    type Out
+}
+fn own<S: Source & Convert<S.Item>>(s: S) -> S.Item { s.convert() }
+fn has<T: Has & Convert<T.Out>>(_t: T) {}
+fn both<S: Source & Convert<S.Item> & Wrap2<S.Item>>(_s: S) {}
+interface Wrap2<X> {}
+fn later<S: Holds2<T.Item> & Convert<S.Item>, T: Source>(_s: S, _t: T) {}
+interface Holds2<Y> {
+    type Item
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [16] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+fn waits<U: Convert<S.Item>, S: Holds2<T.Item>, T: Source>(u: U, _s: S, _t: T) -> S.Item { u.convert() }
+interface Wrap2<X> {}
+interface Wrap3<X> {}
+struct H<O> {
+    fn f<S: Source & Convert<S.Item> & Wrap2<S.Item> & Wrap3<S.Item>>(self, s: S) -> S.Item { s.convert() }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [17] ===
+=== source ===
+interface A<X, Y> {
+    type P
+}
+interface B<X> {
+    type Q
+}
+fn later<T: A<S.Q, R.Item>, S: B<R.Item>, R: Source>(_t: T, _s: S, _r: R) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [18] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+interface HasOut<X> {
+    type Out
+}
+fn retry<U: HasOut<S.Item>, S: Holds2<T.Item> & Convert<U.Out> & Convert<U.Out>, T: Source>(_u: U, _s: S, _t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [19] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+interface Two<A, B> {}
+fn two<U: Two<S.Item, T.Item>, S: Holds2<R.Item>, T: Holds2<R.Item>, R: Source>(_u: U, _s: S, _t: T, _r: R) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [20] ===
+=== source ===
+interface Base2 {
+    type Key
+}
+interface L2: Base2 {}
+interface R2: Base2 {}
+interface BothG<X>: L2, R2 {}
+fn diamond<S: Source & BothG<T.Item>, V: Convert<S.Item>, U: Convert<S.Key>, T: Source>(_s: S, _v: V, _u: U, _t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [21] ===
+=== source ===
+interface First<X>: Source {}
+interface Second<X>: Source {}
+fn same<S: Source & First<S.Item> & Second<S.Item>>(_s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [22] ===
+=== source ===
+interface A0 {
+    type N0
+}
+interface A1 {
+    type N1
+}
+fn two<S: A0 & A1>(_x: S.N1, _y: S.N1, _z: S.N0) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [23] ===
+=== source ===
+interface Base3<Y> {
+    type Item
+}
+interface First3<X, Y>: Base3<Y> {}
+interface Second3<X, Y>: Base3<Y> {}
+fn diamond3<S: Base3<R.Item> & First3<S.Item, R.Item> & Second3<S.Item, R.Item>, R: Source>(_s: S, _r: R) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [24] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+fn scoped<S: Holds2<i64>, U: Convert<S.Item>>(u: U) -> S.Item { u.convert() }
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [25] ===
+=== source ===
+interface First<X>: Source {}
+fn group<S: First<R.Item> & First<R.Item>, U: Convert<S.Item>, R: Source>(u: U) -> S.Item { u.convert() }
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [26] ===
+=== source ===
+interface Rich {
+    type Item: Same & Named
+    fn get(self) -> Item
+}
+interface Richer: Rich {}
+fn show<R: Richer>(r: R) -> string { r.get().name() }
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [27] ===
+=== source ===
+fn first_of<S: Source>(s: S) -> S.Item? { s.next() }
+fn t() {
+    let a: Tag? = first_of(Countdown(n: 1))
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect tir ===
+"(fn first_of<S> ((s#0 S)) S.Item? "
+"(fn t () unit (block (let a#0 (call first_of<Countdown> (struct Countdown 1)))))"
+=== case associated_types_should_report_what_they_cannot_take [0] ===
+=== source ===
+struct Bare: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 1:14
+=== case associated_types_should_report_what_they_cannot_take [1] ===
+=== source ===
+struct Bad: Source {
+    type Item = Node
+    n: i64
+    fn next(self) -> Node? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0154 2:17
+=== case associated_types_should_report_what_they_cannot_take [2] ===
+=== source ===
+fn f<S>(x: S.Item) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 1:14
+=== case associated_types_should_report_what_they_cannot_take [3] ===
+=== source ===
+fn f(x: Countdown.Item) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 1:9
+=== case associated_types_should_report_what_they_cannot_take [4] ===
+=== source ===
+struct Bad2: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Self.Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 4:22
+=== case associated_types_should_report_what_they_cannot_take [5] ===
+=== source ===
+interface Feed2: Convert<Item> {
+    type Item
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0151 1:26
+=== case associated_types_should_report_what_they_cannot_take [6] ===
+=== source ===
+fn t() {
+    let node = Node(id: 1)
+    let a = pass(node, 0)
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0154 3:18
+=== case associated_types_should_report_what_they_cannot_take [7] ===
+=== source ===
+extend<T: Marker> Wrap<T>: Source {
+    type Item = Tag
+    fn next(self) -> Item? { None }
+}
+fn t() {
+    let node = Node(id: 1)
+    let a = pass(Wrap(value: node), "x")
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0154 7:18
+=== case associated_types_should_report_what_they_cannot_take [8] ===
+=== source ===
+fn t() {
+    let c = Countdown(n: 1)
+    let a = pass(c, "a")
+    let b = pass2("a", c)
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0032 3:21
+E0032 4:19
+=== case associated_types_should_report_what_they_cannot_take [9] ===
+=== source ===
+interface Feed {
+    type Item
+}
+fn f<S: Source & Feed>(x: S.Item) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 4:29
+=== case associated_types_should_report_what_they_cannot_take [10] ===
+=== source ===
+fn need<T: Marker>(t: T) {}
+fn f<S: Source>(x: S.Item) {
+    need(x)
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0154 3:10
+=== case associated_types_should_report_what_they_cannot_take [11] ===
+=== source ===
+interface Feed {
+    type Item
+}
+struct Dup: Feed {
+    type Item = i64
+    type Item = i64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0034 6:10
+=== case associated_types_should_report_what_they_cannot_take [12] ===
+=== source ===
+struct Gone: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 2:17
+=== case associated_types_should_report_what_they_cannot_take [13] ===
+=== source ===
+struct Odd: Source {
+    type Item = Tag
+    type Other = i64
+    n: i64
+    fn next(self) -> Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 3:10
+=== case associated_types_should_report_what_they_cannot_take [14] ===
+=== source ===
+fn f(x: Missing.Item) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 1:9
+=== case associated_types_should_report_what_they_cannot_take [15] ===
+=== source ===
+interface Feed {
+    type Item
+}
+fn f<S>(x: S.Item) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 4:14
+=== case associated_types_should_report_what_they_cannot_take [16] ===
+=== source ===
+extend Node: Marker {
+    type Item = i64
+    fn mark(self) -> i64 { 1 }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 2:10
+=== case associated_types_should_report_what_they_cannot_take [17] ===
+=== source ===
+interface Feed {
+    type Item
+}
+struct Own: Feed {
+    type Item = [Item]
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:18
+=== case associated_types_should_report_what_they_cannot_take [18] ===
+=== source ===
+interface Two {
+    type A
+    type B
+}
+struct Own: Two {
+    type A = B
+    type B = A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 6:14
+E0030 7:14
+=== case associated_types_should_report_what_they_cannot_take [19] ===
+=== source ===
+extend<S: Source> Wrap<S.Item> {
+    fn a(self) -> i64 { 1 }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0155 1:19
+=== case associated_types_should_report_what_they_cannot_take [20] ===
+=== source ===
+extend<S: Source> Peek<S>: Convert<S.Item> {
+    fn convert(self) -> S.Item { self.inner.next() ?? self.inner.next() }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0155 1:28
+=== case associated_types_should_report_what_they_cannot_take [21] ===
+=== source ===
+interface Again {
+    type Item
+    type Item
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0034 3:10
+=== case associated_types_should_report_what_they_cannot_take [22] ===
+=== source ===
+interface Feed {
+    type Item
+}
+interface Sub: Feed {
+    type Item
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0034 5:10
+=== case a_requirement_with_an_unknown_type_should_be_listed_for_a_conformance_that_lacks_it ===
+=== source ===
+interface Q {
+    fn f(self, x: Missing)
+}
+struct C: Q {}
+fn main() {}
+=== expect codes ===
+E0030 2:19
+E0152 4:11
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [0: (ConformanceBody, (4, 13)) let a = pass(Bad(n: 1), 5)] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = pass(Bad(n: 1), 5)
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [1: (ConformanceBody, (4, 13)) let a = pass2(5, Bad(n: 1))] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = pass2(5, Bad(n: 1))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [2: (ConformanceBody, (4, 13)) let a: Holder<Bad> = Holder(item:] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a: Holder<Bad> = Holder(item: 3)
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [3: (ConformanceBody, (4, 13)) let a = wrapped(Bad(n: 1), Wrap(v] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = wrapped(Bad(n: 1), Wrap(value: 5))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [4: (ConformanceBody, (4, 13)) let a = wrapped2(Wrap(value: 5),] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = wrapped2(Wrap(value: 5), Bad(n: 1))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [5: (ConformanceBody, (4, 13)) let a: Boxed<Bad> = Boxed(item: W] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a: Boxed<Bad> = Boxed(item: Wrap(value: 3))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [6: (ConformanceBody, (4, 13)) let a: Got<Bad> = Got.Got(Wrap(va] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a: Got<Bad> = Got.Got(Wrap(value: 3))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [7: (ConformanceBody, (4, 13)) let a = listed(Bad(n: 1), [Wrap(v] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = listed(Bad(n: 1), [Wrap(value: 5)])
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [8: (ConformanceBody, (4, 13)) let a = paired(Two(a: Bad(n: 1),] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = paired(Two(a: Bad(n: 1), b: Wrap(value: 5)))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [9: (ConformanceBody, (4, 13)) let a = pairs([Two(a: Bad(n: 1),] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = pairs([Two(a: Bad(n: 1), b: Wrap(value: 1)), Two(a: Bad(n: 2), b: Wrap(value: 2))])
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [10: (ConformanceBody, (4, 13)) let a = mixed(Bad(n: 1), Two(a: 5] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = mixed(Bad(n: 1), Two(a: 5, b: Wrap(value: 6)))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [11: (ConformanceBody, (4, 13)) let a = mixed_opt(Bad(n: 1), Two(] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = mixed_opt(Bad(n: 1), Two(a: 5, b: Wrap(value: 6)))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0152 4:13
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [12: (UnknownType, (5, 17)) let a = pass(Bad(n: 1), 5)] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = pass(Bad(n: 1), 5)
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [13: (UnknownType, (5, 17)) let a = pass2(5, Bad(n: 1))] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = pass2(5, Bad(n: 1))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [14: (UnknownType, (5, 17)) let a: Holder<Bad> = Holder(item: 3)] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a: Holder<Bad> = Holder(item: 3)
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [15: (UnknownType, (5, 17)) let a = wrapped(Bad(n: 1), Wrap(value] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = wrapped(Bad(n: 1), Wrap(value: 5))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [16: (UnknownType, (5, 17)) let a = wrapped2(Wrap(value: 5), Bad(] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = wrapped2(Wrap(value: 5), Bad(n: 1))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [17: (UnknownType, (5, 17)) let a: Boxed<Bad> = Boxed(item: Wrap(] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a: Boxed<Bad> = Boxed(item: Wrap(value: 3))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [18: (UnknownType, (5, 17)) let a: Got<Bad> = Got.Got(Wrap(value:] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a: Got<Bad> = Got.Got(Wrap(value: 3))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [19: (UnknownType, (5, 17)) let a = listed(Bad(n: 1), [Wrap(value] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = listed(Bad(n: 1), [Wrap(value: 5)])
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [20: (UnknownType, (5, 17)) let a = paired(Two(a: Bad(n: 1), b: W] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = paired(Two(a: Bad(n: 1), b: Wrap(value: 5)))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [21: (UnknownType, (5, 17)) let a = pairs([Two(a: Bad(n: 1), b: W] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = pairs([Two(a: Bad(n: 1), b: Wrap(value: 1)), Two(a: Bad(n: 2), b: Wrap(value: 2))])
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [22: (UnknownType, (5, 17)) let a = mixed(Bad(n: 1), Two(a: 5, b:] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = mixed(Bad(n: 1), Two(a: 5, b: Wrap(value: 6)))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_call_through_a_conformance_without_its_choice_should_fail_after_the_one_report [23: (UnknownType, (5, 17)) let a = mixed_opt(Bad(n: 1), Two(a: 5] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+}
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+fn t() {
+    let a = mixed_opt(Bad(n: 1), Two(a: 5, b: Wrap(value: 6)))
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+enum Got<S: Source> {
+    Got(Wrap<S.Item>)
+    Nothing
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn listed<S: Source>(s: S, x: [Wrap<S.Item>]) -> i64 { 1 }
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 5:17
+=== case a_faulty_argument_through_a_failed_choice_should_report_only_its_own_fault [0: let a = wrapped(Bad(n: 1), Wrap(value: nowhere))] ===
+=== source ===
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn t() {
+    let a = wrapped(Bad(n: 1), Wrap(value: nowhere))
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 2:17
+E0033 12:44
+=== case a_faulty_argument_through_a_failed_choice_should_report_only_its_own_fault [1: let a = wrapped2(Wrap(value: nowhere), Bad(n: 1))] ===
+=== source ===
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn t() {
+    let a = wrapped2(Wrap(value: nowhere), Bad(n: 1))
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 2:17
+E0033 12:34
+=== case a_faulty_argument_through_a_failed_choice_should_report_only_its_own_fault [2: let a: Boxed<Bad> = Boxed(item: Wrap(value: nowhere))] ===
+=== source ===
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn t() {
+    let a: Boxed<Bad> = Boxed(item: Wrap(value: nowhere))
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 2:17
+E0033 12:49
+=== case a_faulty_argument_through_a_failed_choice_should_report_only_its_own_fault [3: let a = pairs([Two(a: Bad(n: 1), b: Wrap(value: 1)), Two(a:] ===
+=== source ===
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn t() {
+    let a = pairs([Two(a: Bad(n: 1), b: Wrap(value: 1)), Two(a: Bad(n: 2), b: Wrap(value: nowhere))])
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 2:17
+E0033 12:91
+=== case a_faulty_argument_through_a_failed_choice_should_report_only_its_own_fault [4: let a = mixed(Bad(n: 1), Two(a: 5, b: Wrap(value: nowhere)))] ===
+=== source ===
+struct Bad: Source {
+    type Item = Missing
+    n: i64
+    fn next(self) -> Tag? { None }
+}
+struct Boxed<S: Source> {
+    item: Wrap<S.Item>
+}
+fn wrapped<S: Source>(s: S, x: Wrap<S.Item>) -> i64 { 1 }
+fn wrapped2<S: Source>(x: Wrap<S.Item>, s: S) -> i64 { 1 }
+fn t() {
+    let a = mixed(Bad(n: 1), Two(a: 5, b: Wrap(value: nowhere)))
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn paired<S: Source>(x: Two<S, Wrap<S.Item>>) -> i64 { 1 }
+fn pairs<S: Source>(x: [Two<S, Wrap<S.Item>>]) -> i64 { 1 }
+fn mixed<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>>) -> T { x.a }
+fn mixed_opt<S: Source, T>(s: S, x: Two<T, Wrap<S.Item>?>) -> T { x.a }
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 2:17
+E0033 12:55
+=== case an_any_context_should_check_the_bound_of_the_parameter_it_binds [0: let a: any Show = mk(Wrap(value: 5))] ===
+=== source ===
+interface Source {
+    type Item
+    fn next(self) -> Item?
+}
+interface Show {
+    fn show(self) -> string
+}
+struct Wrap<T> {
+    value: T
+}
+fn mk<S: Source>(x: Wrap<S.Item>) -> S { panic("x") }
+fn mk_opt<S: Source>(x: Wrap<S.Item>) -> S? { panic("x") }
+fn mk_plain<S: Source>(x: Wrap<i64>) -> S { panic("x") }
+fn take(s: any Show) {}
+fn main() {
+    let a: any Show = mk(Wrap(value: 5))
+}
+
+=== expect codes ===
+E0154 16:23
+=== case an_any_context_should_check_the_bound_of_the_parameter_it_binds [1: let a: any Show = mk(Wrap(value: Wrap(value: 5)))] ===
+=== source ===
+interface Source {
+    type Item
+    fn next(self) -> Item?
+}
+interface Show {
+    fn show(self) -> string
+}
+struct Wrap<T> {
+    value: T
+}
+fn mk<S: Source>(x: Wrap<S.Item>) -> S { panic("x") }
+fn mk_opt<S: Source>(x: Wrap<S.Item>) -> S? { panic("x") }
+fn mk_plain<S: Source>(x: Wrap<i64>) -> S { panic("x") }
+fn take(s: any Show) {}
+fn main() {
+    let a: any Show = mk(Wrap(value: Wrap(value: 5)))
+}
+
+=== expect codes ===
+E0154 16:23
+=== case an_any_context_should_check_the_bound_of_the_parameter_it_binds [2: let a: (any Show)? = mk_opt(Wrap(value: 5))] ===
+=== source ===
+interface Source {
+    type Item
+    fn next(self) -> Item?
+}
+interface Show {
+    fn show(self) -> string
+}
+struct Wrap<T> {
+    value: T
+}
+fn mk<S: Source>(x: Wrap<S.Item>) -> S { panic("x") }
+fn mk_opt<S: Source>(x: Wrap<S.Item>) -> S? { panic("x") }
+fn mk_plain<S: Source>(x: Wrap<i64>) -> S { panic("x") }
+fn take(s: any Show) {}
+fn main() {
+    let a: (any Show)? = mk_opt(Wrap(value: 5))
+}
+
+=== expect codes ===
+E0154 16:26
+=== case an_any_context_should_check_the_bound_of_the_parameter_it_binds [3: take(mk(Wrap(value: 5)))] ===
+=== source ===
+interface Source {
+    type Item
+    fn next(self) -> Item?
+}
+interface Show {
+    fn show(self) -> string
+}
+struct Wrap<T> {
+    value: T
+}
+fn mk<S: Source>(x: Wrap<S.Item>) -> S { panic("x") }
+fn mk_opt<S: Source>(x: Wrap<S.Item>) -> S? { panic("x") }
+fn mk_plain<S: Source>(x: Wrap<i64>) -> S { panic("x") }
+fn take(s: any Show) {}
+fn main() {
+    take(mk(Wrap(value: 5)))
+}
+
+=== expect codes ===
+E0154 16:10
+=== case an_any_context_should_check_the_bound_of_the_parameter_it_binds [4: let a: any Show = mk_plain(Wrap(value: 5))] ===
+=== source ===
+interface Source {
+    type Item
+    fn next(self) -> Item?
+}
+interface Show {
+    fn show(self) -> string
+}
+struct Wrap<T> {
+    value: T
+}
+fn mk<S: Source>(x: Wrap<S.Item>) -> S { panic("x") }
+fn mk_opt<S: Source>(x: Wrap<S.Item>) -> S? { panic("x") }
+fn mk_plain<S: Source>(x: Wrap<i64>) -> S { panic("x") }
+fn take(s: any Show) {}
+fn main() {
+    let a: any Show = mk_plain(Wrap(value: 5))
+}
+
+=== expect codes ===
+E0154 16:23
+=== case a_call_through_a_choice_that_fails_its_bound_should_fail_after_the_one_report [0: let a = deep(Two(a: H(n: 1), b: Wrap(value: 5)))] ===
+=== source ===
+interface Source {
+    type Item
+}
+interface Outer {
+    type Inner: Source
+}
+struct Wrap<T> {
+    value: T
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+struct H: Outer {
+    type Inner = i64
+    n: i64
+}
+fn deep<O: Outer>(x: Two<O, Wrap<O.Inner.Item>>) -> i64 { 1 }
+fn deep2<O: Outer>(o: O, x: Wrap<O.Inner.Item>) -> i64 { 1 }
+fn main() {
+    let a = deep(Two(a: H(n: 1), b: Wrap(value: 5)))
+}
+
+=== expect codes ===
+E0154 15:18
+=== case a_call_through_a_choice_that_fails_its_bound_should_fail_after_the_one_report [1: let a = deep2(H(n: 1), Wrap(value: 5))] ===
+=== source ===
+interface Source {
+    type Item
+}
+interface Outer {
+    type Inner: Source
+}
+struct Wrap<T> {
+    value: T
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+struct H: Outer {
+    type Inner = i64
+    n: i64
+}
+fn deep<O: Outer>(x: Two<O, Wrap<O.Inner.Item>>) -> i64 { 1 }
+fn deep2<O: Outer>(o: O, x: Wrap<O.Inner.Item>) -> i64 { 1 }
+fn main() {
+    let a = deep2(H(n: 1), Wrap(value: 5))
+}
+
+=== expect codes ===
+E0154 15:18
+=== case an_optional_any_context_should_bind_the_parameter_to_its_payload [0: let _b: (any Show)? = mk()] ===
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+struct Wrap<T> {
+    value: T
+}
+fn mk<S: Show>() -> S { panic("x") }
+fn mk_wrap<S: Show>(x: Wrap<i64>) -> S { panic("x") }
+fn main() {
+    let _b: (any Show)? = mk()
+}
+
+=== expect codes ===
+=== case an_optional_any_context_should_bind_the_parameter_to_its_payload [1: let _b: (any Show)? = mk_wrap(Wrap(value: 5))] ===
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+struct Wrap<T> {
+    value: T
+}
+fn mk<S: Show>() -> S { panic("x") }
+fn mk_wrap<S: Show>(x: Wrap<i64>) -> S { panic("x") }
+fn main() {
+    let _b: (any Show)? = mk_wrap(Wrap(value: 5))
+}
+
+=== expect codes ===
+=== case an_associated_type_that_needs_itself_should_be_reported_once [0] ===
+=== source ===
+interface I {
+    type A: I
+    fn a(self) -> A
+}
+struct Leaf: I {
+    type A = W<Leaf>
+    fn a(self) -> A { panic("leaf") }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+    fn a(self) -> A { panic("wrapped") }
+}
+fn get<S: I>(s: S) -> S.A { s.a() }
+fn bare<S: I>(_s: S) {}
+fn keep<T>(t: T) {}
+fn main() {
+    keep(get(W(value: Leaf())))
+    keep(get(W(value: Leaf())))
+}
+
+=== expect codes ===
+E0030 13:14
+=== case an_associated_type_that_needs_itself_should_be_reported_once [1] ===
+=== source ===
+interface I {
+    type A: I
+    fn a(self) -> A
+}
+struct Leaf: I {
+    type A = W<Leaf>
+    fn a(self) -> A { panic("leaf") }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+    fn a(self) -> A { panic("wrapped") }
+}
+fn get<S: I>(s: S) -> S.A { s.a() }
+fn bare<S: I>(_s: S) {}
+fn keep<T>(t: T) {}
+fn main() {
+    bare(W(value: Leaf()))
+}
+
+=== expect codes ===
+E0030 13:14
+=== case an_associated_type_that_needs_itself_should_be_reported_once [2] ===
+=== source ===
+interface I {
+    type A: I
+    fn a(self) -> A
+}
+struct Leaf: I {
+    type A = Leaf
+    fn a(self) -> A { panic("leaf") }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+    fn a(self) -> A { panic("wrapped") }
+}
+fn get<S: I>(s: S) -> S.A { s.a() }
+fn bare<S: I>(_s: S) {}
+fn keep<T>(t: T) {}
+fn main() {
+    keep(get(W(value: Leaf())))
+    keep(get(W(value: Leaf())))
+}
+
+=== expect codes ===
+=== case an_associated_type_that_needs_itself_should_be_reported_once [3] ===
+=== source ===
+interface I {
+    type A: I
+    fn a(self) -> A
+}
+struct Leaf: I {
+    type A = Leaf
+    fn a(self) -> A { panic("leaf") }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+    fn a(self) -> A { panic("wrapped") }
+}
+fn get<S: I>(s: S) -> S.A { s.a() }
+fn bare<S: I>(_s: S) {}
+fn keep<T>(t: T) {}
+fn main() {
+    bare(W(value: Leaf()))
+}
+
+=== expect codes ===
+=== case an_associated_type_that_needs_itself_should_be_reported_once [4] ===
+=== source ===
+interface I {
+    type A: I
+    fn a(self) -> A
+}
+struct Leaf: I {
+    type A = W<Leaf>
+    fn a(self) -> A { panic("leaf") }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+    fn a(self) -> A { panic("wrapped") }
+}
+fn get<S: I>(s: S) -> S.A { s.a() }
+fn bare<S: I>(_s: S) {}
+fn keep<T>(t: T) {}
+fn main() {
+    let w: W<Leaf> = W(value: Leaf())
+    keep(pairs([Two(a: w, b: W(value: 5)), Two(a: w, b: W(value: 6))]))
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn pairs<S: I>(x: [Two<S, W<S.A>>]) -> i64 { 1 }
+
+=== expect codes ===
+E0030 13:14
+=== case an_associated_type_that_needs_itself_should_be_reported_once [5] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {
+    n: i64
+}
+extend Leaf: Base {
+    type B = W<Leaf>
+}
+extend Leaf: Holder {}
+struct W<T> {
+    value: T
+}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B] = []
+}
+fn main() {
+    get(W(value: Leaf(n: 1)))
+}
+=== expect codes ===
+E0030 16:14
+=== case an_associated_type_that_needs_itself_should_be_reported_once [6] ===
+=== source ===
+interface Base<X> {
+    type B: Holder
+}
+interface Holder: Base<Self> {}
+struct Leaf {
+    n: i64
+}
+extend Leaf: Base<Leaf> {
+    type B = W<Leaf>
+}
+extend Leaf: Holder {}
+struct W<T> {
+    value: T
+}
+extend<T: Holder> W<T>: Base<W<T>> {
+    type B = T.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B] = []
+}
+fn main() {
+    get(W(value: Leaf(n: 1)))
+}
+=== expect codes ===
+E0030 16:14
+=== case an_associated_type_that_needs_itself_should_be_reported_once [7] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Leaf>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case an_associated_type_that_needs_itself_should_be_reported_once [8] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Leaf>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+=== case an_associated_type_that_needs_itself_should_be_reported_once [9] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = W<Leaf>
+}
+extend Leaf: Holder {}
+struct W<T> {}
+extend<T> W<T>: Base {
+    type B = W<W<T>>
+}
+extend<T> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+=== case an_associated_type_that_needs_itself_should_be_reported_once [10] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = W<Leaf>
+}
+extend Leaf: Holder {}
+struct W<T> {}
+extend<T> W<T>: Base {
+    type B = W<[T]>
+}
+extend<T> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+=== case an_associated_type_that_needs_itself_should_be_reported_once [11] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = W<Leaf>
+}
+extend Leaf: Holder {}
+struct W<T> {}
+extend<T> W<T>: Base {
+    type B = W<W<T>?>
+}
+extend<T> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+=== case a_loop_that_closes_after_many_choices_should_be_reported_at_the_bound [0: 15 levels, direct] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_loop_that_closes_after_many_choices_should_be_reported_at_the_bound [1: 15 levels, through a generic function] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn pass<S: Holder>(s: S) {
+    get(s)
+}
+fn main() {
+    pass(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_loop_that_closes_after_many_choices_should_be_reported_at_the_bound [2: 17 levels, direct] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_loop_that_closes_after_many_choices_should_be_reported_at_the_bound [3: 17 levels, through a generic function] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn pass<S: Holder>(s: S) {
+    get(s)
+}
+fn main() {
+    pass(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_loop_that_closes_after_many_choices_should_be_reported_at_the_bound [4: 40 levels, direct] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_loop_that_closes_after_many_choices_should_be_reported_at_the_bound [5: 40 levels, through a generic function] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn pass<S: Holder>(s: S) {
+    get(s)
+}
+fn main() {
+    pass(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_loop_that_closes_after_many_choices_should_be_reported_at_the_bound [6: 100 levels, direct] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_loop_that_closes_after_many_choices_should_be_reported_at_the_bound [7: 100 levels, through a generic function] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn pass<S: Holder>(s: S) {
+    get(s)
+}
+fn main() {
+    pass(Leaf())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_type_nested_past_the_probe_should_pass_the_check ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Outer<Leaf>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<T>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B.B] = []
+}
+fn main() {
+    get(Leaf())
+}
+=== expect codes ===
+=== case a_chain_of_growing_types_should_be_reported_at_the_choice_once_the_limit_ends_it [0] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Leaf
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<Outer<Outer<T>>>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B] = []
+}
+fn main() {
+    get(Outer<Leaf>())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_chain_of_growing_types_should_be_reported_at_the_choice_once_the_limit_ends_it [1] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Leaf
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<Outer<Outer<T>>>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B] = []
+}
+fn main() {
+    get(Outer<Outer<Leaf>>())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_chain_of_growing_types_should_be_reported_at_the_choice_once_the_limit_ends_it [2] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Leaf
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<Outer<Outer<T>>>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B] = []
+}
+fn main() {
+    get(Outer<Leaf>())
+}
+=== expect codes ===
+=== case a_chain_of_growing_types_beside_a_field_that_holds_one_should_be_reported_once ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Leaf {}
+extend Leaf: Base {
+    type B = Leaf
+}
+extend Leaf: Holder {}
+struct Outer<T> {}
+extend<T: Holder> Outer<T>: Base {
+    type B = W<Outer<Outer<T>>>
+}
+extend<T: Holder> Outer<T>: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B] = []
+}
+struct Keep<S: Holder> {
+    b: [S.B.B]
+}
+fn main() {
+    get(Outer<Leaf>())
+}
+=== expect codes ===
+E0030 17:14
+=== case a_chain_of_choices_that_ends_within_the_limit_should_pass_the_check [0: 100 levels] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Done {}
+extend Done: Base {
+    type B = Done
+}
+extend Done: Holder {}
+struct Start {}
+extend Start: Base {
+    type B = W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<Done>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+}
+extend Start: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B] = []
+}
+fn main() {
+    get(Start())
+}
+=== expect codes ===
+=== case a_chain_of_choices_that_ends_within_the_limit_should_pass_the_check [1: 128 levels] ===
+=== source ===
+interface Base {
+    type B: Holder
+}
+interface Holder: Base {}
+struct Done {}
+extend Done: Base {
+    type B = Done
+}
+extend Done: Holder {}
+struct Start {}
+extend Start: Base {
+    type B = W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<Done>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+}
+extend Start: Holder {}
+struct W<T> {}
+extend<T: Holder> W<T>: Base {
+    type B = T.B
+}
+extend<T: Holder> W<T>: Holder {}
+fn get<S: Holder>(_s: S) {
+    let _x: [S.B.B] = []
+}
+fn main() {
+    get(Start())
+}
+=== expect codes ===
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [0] ===
+=== source ===
+fn f<S, T: Convert<S.Item>>(s: S, t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 1:22
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [1] ===
+=== source ===
+interface Holds<Y> {
+    type Item
+}
+fn f<S: Holds<S.Item>>(_s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 4:17
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [2] ===
+=== source ===
+interface A<X> {
+    type P
+}
+interface B<X> {
+    type Q
+}
+fn f<T: A<S.Q>, S: B<T.P>, U: Convert<S.Q>>(t: T, s: S, u: U) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 7:13
+E0030 7:24
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [3] ===
+=== source ===
+interface Wrap2<X> {}
+fn f<U: Convert<S.Item>, S: Wrap2<T.Item>, T: Source>(u: U, s: S, t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 2:19
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [4] ===
+=== source ===
+interface A<X, Y> {
+    type P
+}
+interface B<X> {
+    type Q
+}
+fn f<T: A<S.Q, R.Item>, S: B<T.P>, R: Source, V: A<S.Q, R.Item>, W: Convert<V.P>>(t: T, s: S, r: R, v: V, w: W) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 7:13
+E0030 7:32
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [5] ===
+=== source ===
+interface A<X> {
+    type P
+}
+interface B<X, Y> {
+    type Q
+}
+struct H<O: Source> {
+    fn f<T: A<S.Q>, S: B<T.P, O.Item>>(self, t: T, s: S) {}
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 8:17
+E0030 8:28
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [6] ===
+=== source ===
+interface A<X, Y> {
+    type P
+}
+interface B<X> {
+    type Q
+}
+fn f<T: A<S.Q, R.Item>, S: B<T.P>, R: Source>(t: T, s: S, r: R) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 7:13
+E0030 7:32
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [7] ===
+=== source ===
+interface First<X>: Source {}
+interface Second<X>: Source {}
+fn f<S: First<S.Item> & Second<S.Item>>(_s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 3:17
+E0030 3:34
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [8] ===
+=== source ===
+interface Add2<X> {
+    type Item
+}
+interface Src2<X> {
+    type Item
+}
+fn f<T: Add2<T.Item> & Src2<R.Item>, U: Convert<T.Item>, R: Source>(_t: T, _u: U, _r: R) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 7:51
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [9] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+fn f<S: Holds2<i64> & Holds2<S.Item> & Holds2<T.Item>, T: Source>(_s: S, _t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 4:32
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [10] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+fn f<S: Holds2<T.Item> & Holds2<S.Item> & Holds2<i64>, T: Source>(_s: S, _t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 4:35
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [11] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+fn f<S: Holds2<S.Item, i64>>(_s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0137 4:15
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [12] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+fn f<S: Holds2<S.Item> & Holds2<S.Item> & Holds2<i64>>(_s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0030 4:18
+E0030 4:35
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [13] ===
+=== source ===
+fn f<S: Source, T: Wrap<S.Item>, U: Convert<T.Out>>(_s: S, _t: T, _u: U) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0148 1:20
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [14] ===
+=== source ===
+fn f<S: Source, T, U: T<S.Item>, V: Convert<U.Out>>(_s: S, _t: T, _u: U, _v: V) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0148 1:23
+E0137 1:24
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [15] ===
+=== source ===
+fn f<S: Source, U: [Convert<S.Item>], V: Convert<U.Out>>(_s: S, _u: U, _v: V) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0148 1:20
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [16] ===
+=== source ===
+interface Holds2<Y> {
+    type Item
+}
+interface Holds3<Y> {
+    type Item
+}
+fn f<U: Convert<S.Item>, S: Holds2<R.Item> & Holds3<R.Item>, R: Source>(_u: U, _s: S, _r: R) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 7:19
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [17] ===
+=== source ===
+fn f<S: Source, U: Convert<S.Item>?, V: Convert<U.Out>>(_s: S, _u: U, _v: V) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0148 1:20
+=== case a_bound_should_see_the_bounds_of_its_siblings_and_the_arguments_it_waits_for [18] ===
+=== source ===
+interface GSource<T> {
+    type Item
+}
+extend<U: Marker> Wrap<U>: GSource<i64> {
+    type Item = i64
+}
+fn gpass<S: GSource<T>, T>(s: S, x: S.Item, y: T) {}
+fn t() {
+    let node = Node(id: 1)
+    gpass(Wrap(value: node), "x", 5)
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0154 10:11
+=== case a_bound_should_meet_every_declaration_of_a_name_whatever_the_order_of_the_parameters [0] ===
+=== source ===
+interface Add<X> {
+    type Item
+}
+interface Use<X> {}
+fn f<U: Use<S.Item>, S: Source & Add<T.Item>, T: Source>(_u: U, _s: S, _t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 5:15
+=== case a_bound_should_meet_every_declaration_of_a_name_whatever_the_order_of_the_parameters [1] ===
+=== source ===
+interface Add<X> {
+    type Item
+}
+interface Use<X> {}
+fn f<S: Source & Add<T.Item>, U: Use<S.Item>, T: Source>(_u: U, _s: S, _t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 5:40
+=== case a_bound_should_meet_every_declaration_of_a_name_whatever_the_order_of_the_parameters [2] ===
+=== source ===
+interface Add<X> {
+    type Item
+}
+interface Use<X> {}
+fn f<T: Source, S: Source & Add<T.Item>, U: Use<S.Item>>(_u: U, _s: S, _t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 5:51
+=== case a_bound_should_meet_every_declaration_of_a_name_whatever_the_order_of_the_parameters [3] ===
+=== source ===
+interface Add<X> {
+    type Item
+}
+interface Use<X> {}
+fn f<U: Use<S.Item>, T: Source, S: Add<T.Item> & Source>(_u: U, _s: S, _t: T) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0156 5:15
+=== case a_bound_that_writes_an_associated_type_should_give_at_most_the_limit_of_interfaces [0] ===
+=== source ===
+fn f<U: Convert<S.Item>, S: Source & Big<T.Item>, T: Source>(_u: U, _s: S, _t: T) {}
+interface Big<X>: C257 {}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0157 1:38

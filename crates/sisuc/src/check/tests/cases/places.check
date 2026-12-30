@@ -1,0 +1,735 @@
+=== case lowers_element_writes [0] ===
+=== source ===
+fn f() {
+    let mut xs = [0]
+    xs[0] = 9
+}
+fn main() {}
+=== expect tir ===
+"(= (index xs#0 0) 9)"
+=== case lowers_element_writes [1] ===
+=== source ===
+fn f(y: i64, x: i64) {
+    let mut grid = [[false]]
+    grid[y][x] = true
+}
+fn main() {}
+=== expect tir ===
+"(= (index (index grid#2 y#0) x#1) true)"
+=== case lowers_element_writes [2] ===
+=== source ===
+struct C {
+    cells: [i64]
+    fn set(mut self, i: i64) { self.cells[i] = 0 }
+}
+fn main() {}
+=== expect tir ===
+"(= (index (. self#0 cells) i#1) 0)"
+=== case compound_element_writes_should_lower [0] ===
+=== source ===
+fn f(i: i64) {
+    let mut xs = [0]
+    xs[i] += 1
+}
+fn main() {}
+=== expect tir ===
+"(block (= (index xs#1 i#0) (+ (index xs#1 i#0) 1)))"
+=== case compound_element_writes_should_lower [1] ===
+=== source ===
+fn f(i: i64) {
+    let mut j = i
+    let mut xs = [0]
+    xs[j] += 1
+    j += 1
+}
+fn main() {}
+=== expect tir ===
+"(block (let #3 j#1) (= (index xs#2 #3) (+ (index xs#2 #3) 1)))"
+=== case compound_element_writes_should_lower [2] ===
+=== source ===
+struct C {
+    cells: [i64]
+    fn set(mut self, i: i64) { self.cells[i] = 0 }
+}
+fn g() {
+    let mut c = C(cells: [0])
+    c.cells[0] += 1
+}
+fn main() {}
+=== expect tir ===
+"(block (let #1 0) (= (index (. c#0 cells) #1) (+ (index (. c#0 cells) #1) 1)))"
+=== case compound_element_writes_should_lower [3] ===
+=== source ===
+fn n() -> i64 { 0 }
+fn g() {
+    let mut grid = [[0]]
+    grid[n()][n()] += 1
+}
+fn main() {}
+=== expect tir ===
+"(block (let #1 (call n)) (let #2 (call n)) (= (index (index grid#0 #1) #2) (+ (index (index grid#0 #1) #2) 1)))"
+=== case element_write_should_lower_on_struct_param ===
+=== source ===
+struct A {
+    f: [i64]
+}
+fn g(mut a: A, i: i64, c: bool) -> i64 {
+    a.f[i] = if c { return 0 } else { 1 }
+    0
+}
+fn main() {}
+=== expect tir ===
+"(fn g ((mut a#0 A) (i#1 i64) (c#2 bool)) i64 (block (= (index (. a#0 f) i#1) (if c#2 (block (return 0)) (block 1))) 0))"
+=== case element_type_is_expected_of_the_value [0] ===
+=== source ===
+fn f() {
+    let mut xs: [[i64]] = [[1]]
+    xs[0] = []
+}
+fn main() {}
+=== expect tir ===
+"(= (index xs#0 0) (array))"
+=== case element_type_is_expected_of_the_value [1] ===
+=== source ===
+fn f(i: i64) {
+    let mut bytes: [u8] = [0]
+    bytes[i] += 1
+}
+fn main() {}
+=== expect tir ===
+"(+ (index bytes#1 i#0) 1u8)"
+=== case element_write_counts_as_reassigning ===
+=== source ===
+fn main() {
+    let mut xs = [0]
+    xs[0] = 1
+}
+=== expect clean ===
+=== case element_of_a_parameter ===
+=== source ===
+fn f(xs: [i64]) { xs[0] = 1 }
+fn main() {}
+=== expect diagnostic ===
+E0001 1:19 "xs[0] = 1"
+secondary: 1:6
+=== case element_of_an_if_let_binding ===
+=== source ===
+fn f(m: [i64]?) { if let xs = m { xs[0] = 1 } }
+fn main() {}
+=== expect diagnostic ===
+E0001 1:35 "xs[0] = 1"
+secondary: 1:26
+=== case element_of_a_for_variable ===
+=== source ===
+fn f(grid: [[i64]]) { for row in grid { row[0] = 1 } }
+fn main() {}
+=== expect diagnostic ===
+E0001 1:41 "row[0] = 1"
+secondary: 1:27
+=== case element_of_a_while_let_binding ===
+=== source ===
+fn f(m: [i64]?) { while let xs = m { xs[0] = 1 } }
+fn main() {}
+=== expect diagnostic ===
+E0001 1:38 "xs[0] = 1"
+secondary: 1:29
+=== case element_value_of_the_wrong_type ===
+=== source ===
+fn main() {
+    let mut xs = [0]
+    xs[0] = true
+}
+=== expect codes ===
+E0032 3:13
+=== case element_of_a_non_array ===
+=== source ===
+fn main() {
+    let mut n = 1
+    n[0] = 2
+}
+=== expect diagnostic ===
+E0068 3:5 "n"
+=== case element_of_an_unknown_name ===
+=== source ===
+fn main() {
+    nope[0] = 1
+}
+=== expect codes ===
+E0033 2:5
+=== case element_index_of_the_wrong_type ===
+=== source ===
+fn f(b: u8) {
+    let mut xs = [0]
+    xs[b] = 1
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 3:8 "b"
+=== case push_should_check_clean_onto_a_place_that_can_change [0: let mut local] ===
+=== source ===
+fn main() {
+    let mut xs = [1]
+    xs.push(2)
+    print(xs)
+}
+=== expect clean ===
+=== case push_should_check_clean_onto_a_place_that_can_change [1: mut field of self] ===
+=== source ===
+struct Bag {
+    items: [i64]
+    fn add(mut self, x: i64) { self.items.push(x) }
+}
+fn main() {}
+=== expect clean ===
+=== case push_should_check_clean_onto_a_place_that_can_change [2: element of a local] ===
+=== source ===
+fn main() {
+    let mut xss = [[1]]
+    xss[0].push(2)
+}
+=== expect clean ===
+=== case push_should_check_clean_onto_a_place_that_can_change [3: element of an array in a mut field] ===
+=== source ===
+struct Rows {
+    grid: [[i64]]
+    fn add(mut self, x: i64) { self.grid[0].push(x) }
+}
+fn main() {}
+=== expect clean ===
+=== case push_should_check_clean_onto_a_place_that_can_change [4: optional element type] ===
+=== source ===
+fn main() {
+    let mut xs: [i64?] = [None]
+    xs.push(1)
+    xs.push(None)
+}
+=== expect clean ===
+=== case push_should_check_clean_onto_a_place_that_can_change [5: the Stack of the spec] ===
+=== source ===
+struct Stack<T> {
+    items: [T]
+    fn push(mut self, x: T) { self.items.push(x) }
+}
+fn main() {}
+=== expect clean ===
+=== case push_should_lower_to_a_statement_over_its_place [0] ===
+=== source ===
+fn main() {
+    let mut xs = [1]
+    xs.push(2)
+}
+=== expect tir ===
+"(push xs#0 2)"
+=== case push_should_lower_to_a_statement_over_its_place [1] ===
+=== source ===
+fn main() {
+    let mut xss = [[1]]
+    xss[0].push(2)
+}
+=== expect tir ===
+"(push (index xss#0 0) 2)"
+=== case push_should_lower_to_a_statement_over_its_place [2] ===
+=== source ===
+fn main() {
+    let mut xs: [i64?] = [None]
+    xs.push(1)
+}
+=== expect tir ===
+"(push xs#0 (wrap 1))"
+=== case push_should_lower_to_a_statement_over_its_place [3] ===
+=== source ===
+struct A {
+    f: [i64]
+}
+fn g(mut a: A, c: bool) -> i64 {
+    a.f.push(if c { return 0 } else { 1 })
+    0
+}
+fn main() {}
+=== expect tir ===
+"(fn g ((mut a#0 A) (c#1 bool)) i64 (block (block (push (. a#0 f) (if c#1 (block (return 0)) (block 1)))) 0))"
+=== case push_should_report_a_receiver_that_cannot_change [0: let local] ===
+=== source ===
+fn main() {
+    let xs = [1]
+    xs.push(2)
+}
+=== expect codes ===
+E0001 3:5
+=== case push_should_report_a_receiver_that_cannot_change [1: field without mut] ===
+=== source ===
+struct C {
+    items: [i64]
+    fn add(self) { self.items.push(1) }
+}
+fn main() {}
+=== expect codes ===
+E0001 3:20
+=== case push_should_report_a_receiver_that_cannot_change [2: parameter] ===
+=== source ===
+fn f(xs: [i64]) { xs.push(1) }
+fn main() {}
+=== expect codes ===
+E0001 1:19
+=== case push_should_report_a_receiver_that_cannot_change [3: element of a let] ===
+=== source ===
+fn main() {
+    let xss = [[1]]
+    xss[0].push(2)
+}
+=== expect codes ===
+E0001 3:5
+=== case push_should_report_a_receiver_that_is_no_place [0: call result] ===
+=== source ===
+fn f() -> [i64] { [1] }
+fn main() { f().push(1) }
+=== expect codes ===
+E0021 2:13
+=== case push_should_report_a_receiver_that_is_no_place [1: literal] ===
+=== source ===
+fn main() { [1].push(2) }
+=== expect codes ===
+E0021 1:13
+=== case push_should_report_a_receiver_that_is_no_place [2: element of a call] ===
+=== source ===
+fn f() -> [[i64]] { [[1]] }
+fn main() { f()[0].push(1) }
+=== expect codes ===
+E0021 2:13
+=== case push_should_report_a_receiver_that_is_no_place [3: element of a call, two levels] ===
+=== source ===
+fn make() -> [[i64]] { [[1]] }
+fn main() { make()[0].push(2) }
+=== expect codes ===
+E0021 2:13
+=== case push_should_report_a_receiver_that_is_no_place [4: element of a literal] ===
+=== source ===
+fn main() { [[1]][0].push(2) }
+=== expect codes ===
+E0021 1:13
+=== case push_should_give_a_unit [0: value of the call] ===
+=== source ===
+fn main() {
+    let mut xs = [1]
+    let r = xs.push(1)
+}
+=== expect codes ===
+=== case push_should_be_no_method_of_a_string [0: string receiver] ===
+=== source ===
+fn main() {
+    let s = "a"
+    s.push('a')
+}
+=== expect codes ===
+E0063 3:7
+=== case push_should_check_clean_through_a_safe_access [0: let mut optional array] ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = [1]
+    xs?.push(2)
+    print(xs ?? [])
+}
+=== expect clean ===
+=== case push_should_check_clean_through_a_safe_access [1: array field of an optional object, as the fix of E0062 write] ===
+=== source ===
+struct C {
+    items: [i64]
+}
+fn f(mut c: C?) { c?.items?.push(1) }
+fn main() {}
+=== expect clean ===
+=== case push_should_check_clean_through_a_safe_access [2: optional array field of an optional object] ===
+=== source ===
+struct C {
+    items: [i64]?
+}
+fn f(mut c: C?) { c?.items?.push(1) }
+fn main() {}
+=== expect clean ===
+=== case push_should_check_clean_through_a_safe_access [3: optional array field of an object] ===
+=== source ===
+struct C {
+    items: [i64]?
+}
+fn f(mut c: C) { c.items?.push(1) }
+fn main() {}
+=== expect clean ===
+=== case push_should_check_clean_through_a_safe_access [4: optional array field of self] ===
+=== source ===
+struct C {
+    maybe: [i64]?
+    fn add(mut self) { self.maybe?.push(1) }
+}
+fn main() {}
+=== expect clean ===
+=== case push_should_check_clean_through_a_safe_access [5: optional element of an array] ===
+=== source ===
+fn main() {
+    let mut gs: [[i64]?] = [[1], None]
+    gs[0]?.push(2)
+    print(gs[1] ?? [])
+}
+=== expect clean ===
+=== case push_should_check_clean_through_a_safe_access [6: optional struct with a push method of its own] ===
+=== source ===
+struct Pile {
+    n: i64
+    fn push(mut self, x: i64) { self.n += x }
+}
+fn f(mut p: Pile?) { p?.push(1) }
+fn main() {}
+=== expect clean ===
+=== case push_should_check_clean_through_a_safe_access [7: struct with a push method of its own, in a field of an optio] ===
+=== source ===
+struct Pile {
+    n: i64
+    fn push(mut self, x: i64) { self.n += x }
+}
+struct Heap {
+    pile: Pile
+}
+fn f(mut h: Heap?) { h?.pile?.push(1) }
+fn main() {}
+=== expect clean ===
+=== case push_should_report_a_mistake_through_a_safe_access [0: let optional array] ===
+=== source ===
+fn main() {
+    let xs: [i64]? = [1]
+    xs?.push(2)
+}
+=== expect codes ===
+E0001 3:5
+=== case push_should_report_a_mistake_through_a_safe_access [1: parameter optional array] ===
+=== source ===
+fn f(m: [i64]?) { m?.push(1) }
+fn main() {}
+=== expect codes ===
+E0001 1:19
+=== case push_should_report_a_mistake_through_a_safe_access [2: element of a parameter] ===
+=== source ===
+fn f(m: [[i64]?]) { m[0]?.push(1) }
+fn main() {}
+=== expect codes ===
+E0001 1:21
+=== case push_should_report_a_mistake_through_a_safe_access [3: field without mut] ===
+=== source ===
+struct C {
+    items: [i64]
+}
+fn f(c: C?) { c?.items?.push(1) }
+fn main() {}
+=== expect codes ===
+E0001 4:15
+=== case push_should_report_a_mistake_through_a_safe_access [4: call result] ===
+=== source ===
+fn f() -> [i64]? { [1] }
+fn main() { f()?.push(1) }
+=== expect codes ===
+E0021 2:13
+=== case push_should_report_a_mistake_through_a_safe_access [5: value of the call] ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = [1]
+    let r = xs?.push(1)
+}
+=== expect codes ===
+=== case push_should_report_a_mistake_through_a_safe_access [6: argument of the wrong type] ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = [1]
+    xs?.push("a")
+}
+=== expect codes ===
+E0032 3:14
+=== case push_should_report_a_mistake_through_a_safe_access [7: type arguments] ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = [1]
+    xs?.push<i64>(1)
+}
+=== expect codes ===
+E0137 3:13
+=== case push_should_report_a_mistake_through_a_safe_access [8: object that is no optional] ===
+=== source ===
+struct C {
+    items: [i64]
+}
+fn f(mut c: C) { c?.items?.push(1) }
+fn main() {}
+=== expect codes ===
+E0049 4:18
+=== case push_should_report_a_mistake_through_a_safe_access [9: array field read without `?.`] ===
+=== source ===
+struct C {
+    items: [i64]
+}
+fn f(mut c: C?) { c?.items.push(1) }
+fn main() {}
+=== expect codes ===
+E0062 4:19
+=== case push_should_report_a_mistake_through_a_safe_access [10: index of an optional array] ===
+=== source ===
+struct C {
+    rows: [[i64]]
+}
+fn f(mut c: C?) { c?.rows[0]?.push(1) }
+fn main() {}
+=== expect codes ===
+E0062 4:19
+E0049 4:19
+=== case push_should_leave_a_safe_access_on_no_optional_to_its_own_error [0: safe call on an array that is no optional] ===
+=== source ===
+fn f(m: [i64]) { m?.push(1) }
+fn main() {}
+=== expect codes ===
+E0049 1:18
+=== case push_should_write_its_place_whatever_else_it_gets_wrong [0: argument of a call that takes an i64] ===
+=== source ===
+fn h(a: i64) {}
+fn main() {
+    let mut xs = [1]
+    h(xs.push(1))
+    print(xs)
+}
+=== expect codes ===
+E0043 4:7
+=== case push_should_write_its_place_whatever_else_it_gets_wrong [1: element as the argument of a generic call] ===
+=== source ===
+fn f<T>(x: T, y: T) {}
+fn main() {
+    let mut xss = [[1]]
+    f(xss[0].push(1), 2)
+    print(xss)
+}
+=== expect codes ===
+E0043 4:7
+=== case push_should_write_its_place_whatever_else_it_gets_wrong [2: name that is not found] ===
+=== source ===
+fn main() {
+    let y = nope.push(1)
+}
+=== expect codes ===
+E0033 2:13
+=== case push_should_write_its_place_whatever_else_it_gets_wrong [3: function that is not found] ===
+=== source ===
+fn main() {
+    let y = undefined_fn().push(1)
+}
+=== expect codes ===
+E0052 2:13
+=== case push_should_write_its_place_whatever_else_it_gets_wrong [4: name that is not found, in an argument] ===
+=== source ===
+fn main() {
+    print(nope.push(1))
+}
+=== expect codes ===
+E0033 2:11
+=== case push_should_write_its_place_whatever_else_it_gets_wrong [5: field that is not found] ===
+=== source ===
+struct C {
+    n: i64
+}
+fn main() {
+    let mut c = C(n: 1)
+    let y = c.nope.push(1)
+}
+=== expect codes ===
+E0063 6:15
+=== case push_should_write_its_place_whatever_else_it_gets_wrong [6: index that is not found] ===
+=== source ===
+fn main() {
+    let mut xss = [[1]]
+    xss[nope].push(1)
+    print(xss)
+}
+=== expect codes ===
+E0033 3:9
+=== case push_should_wrap_a_break_in_its_value_and_in_its_index [0] ===
+=== source ===
+fn main() {
+    let mut xs = [1]
+    let y: i64? = loop {
+        xs.push(if true { break 1 } else { 2 })
+        break None
+    }
+    print(y ?? 0)
+}
+=== expect tir ===
+"(push xs#0 (if true (block (break (wrap 1))) (block 2)))"
+=== case push_should_wrap_a_break_in_its_value_and_in_its_index [1] ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = [1]
+    let y: i64? = loop {
+        xs?.push(if true { break 1 } else { 2 })
+        break None
+    }
+    print(y ?? 0)
+}
+=== expect tir ===
+"(push (some xs#0) (if true (block (break (wrap 1))) (block 2)))"
+=== case push_should_wrap_a_break_in_its_value_and_in_its_index [2] ===
+=== source ===
+fn main() {
+    let mut xss = [[5]]
+    let z: i64? = loop {
+        xss[if true { break 2 } else { 0 }].push(3)
+        break None
+    }
+    print(z ?? 0)
+}
+=== expect tir ===
+"(push (index xss#0 (if true (block (break (wrap 2))) (block 0))) 3)"
+=== case push_through_a_safe_access_should_stay_in_the_value_that_a_field_appends ===
+=== source ===
+struct T {
+    text: string
+}
+fn f(mut t: T) {
+    let mut xs: [i64]? = [1]
+    t.text += {
+        xs?.push(1)
+        "x"
+    }
+}
+fn main() {}
+=== expect tir ===
+"(push (some xs#1) 1)"
+=== case a_failed_push_should_count_as_a_change_of_its_receiver [0: optional array] ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = [1]
+    xs.push(2)
+}
+=== expect codes ===
+E0062 3:5
+=== case a_failed_push_should_count_as_a_change_of_its_receiver [1: optional array with a bad value] ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = [1]
+    xs.push("s")
+}
+=== expect codes ===
+E0062 3:5
+E0032 3:13
+=== case a_failed_push_should_count_as_a_change_of_its_receiver [2: optional array with two arguments] ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = [1]
+    xs.push(2, 3)
+}
+=== expect codes ===
+E0062 3:5
+E0053 3:5
+=== case a_failed_push_should_count_as_a_change_of_its_receiver [3: element that is an optional array] ===
+=== source ===
+fn main() {
+    let mut xss: [[i64]?] = [[1]]
+    xss[0].push(2)
+}
+=== expect codes ===
+E0062 3:5
+=== case a_failed_push_should_count_as_a_change_of_its_receiver [4: string] ===
+=== source ===
+fn main() {
+    let mut s = "a"
+    s.push("b")
+}
+=== expect codes ===
+E0063 3:7
+=== case a_failed_push_should_count_as_a_change_of_its_receiver [5: integer] ===
+=== source ===
+fn main() {
+    let mut n = 1
+    n.push(2)
+}
+=== expect codes ===
+E0063 3:7
+=== case a_push_that_may_be_a_method_should_not_stamp_its_receiver [0] ===
+=== source ===
+interface P { fn push(self, x: i64) }
+fn g<U: P>(u: U) {
+    let mut v = u
+    v.push(1)
+}
+fn main() {}
+=== expect codes ===
+W0002 3:13
+=== case a_push_that_may_be_a_method_should_not_stamp_its_receiver [1] ===
+=== source ===
+enum E { A; B }
+fn main() {
+    let mut e = E.A
+    e.push(1)
+}
+=== expect codes ===
+W0002 3:13
+E0063 4:7
+=== case an_element_target_of_an_optional_number_should_not_be_an_optional_array ===
+=== source ===
+fn main() {
+    let mut n: i64? = 1
+    n[0] = 2
+}
+=== expect codes ===
+E0068 3:5
+=== case dot_push_through_safe_access_should_check_the_write_rule ===
+=== source ===
+struct Node {
+    ys: [i64]
+}
+fn f(c: Node?) {
+    c?.ys.push(1)
+}
+fn main() {}
+=== expect codes ===
+E0001 5:5
+=== case dot_push_on_optional_local_should_report_the_held_write ===
+=== source ===
+fn f(xs: [i64]?) {
+    xs.push(1)
+}
+fn main() {}
+=== expect codes ===
+E0062 2:5
+E0001 2:5
+=== case dot_push_on_optional_array_should_check_the_element ===
+=== source ===
+fn main() {
+    let mut xs: [i64]? = None
+    xs.push("a")
+}
+=== expect codes ===
+E0062 3:5
+E0032 3:13
+=== case dot_push_on_optional_temporary_should_report_the_temporary ===
+=== source ===
+fn mko() -> [i64]? { None }
+fn main() {
+    mko().push("a")
+}
+=== expect codes ===
+E0062 3:5
+E0021 3:5
+=== case push_on_failed_array_receiver_should_report_the_temporary ===
+=== source ===
+fn g(n: i64) -> [string] {
+    []
+}
+fn main() {
+    g(nope).push("a")
+}
+=== expect codes ===
+E0021 5:5
+E0033 5:7
+=== case write_to_a_field_with_no_type_should_report_only_the_declaration ===
+=== source ===
+struct C {
+    f: Nope
+}
+fn main() {
+    let mut c = C(f: 1)
+    c.f += 2
+}
+=== expect codes ===
+E0030 2:8

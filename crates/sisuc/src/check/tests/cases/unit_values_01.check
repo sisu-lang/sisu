@@ -1,0 +1,2860 @@
+=== case none_beside_a_unit_branch_should_join_to_an_optional_unit [0] ===
+=== source ===
+fn g() {}
+fn h(a: i64) -> i64 { a }
+enum U {
+    A
+    fn log(self) {}
+}
+fn main() {
+    let c = true
+    let x: i64? = None
+    let o: U? = None
+    let n = 1
+    let u = if c { g() } else { None }
+    let w: unit? = u
+}
+=== expect tir ===
+"(let w#5 u#4)"
+=== case none_beside_a_unit_branch_should_join_to_an_optional_unit [1] ===
+=== source ===
+fn g() {}
+fn h(a: i64) -> i64 { a }
+enum U {
+    A
+    fn log(self) {}
+}
+fn main() {
+    let c = true
+    let x: i64? = None
+    let o: U? = None
+    let n = 1
+    let u = o?.log()
+    let w: unit? = u
+}
+=== expect tir ===
+"(let w#6 u#5)"
+=== case a_program_that_printed_a_unit_should_check_clean [0: print] ===
+=== source ===
+fn greet() {
+    print(1)
+}
+
+fn main() {
+    print(greet())
+}
+
+=== expect clean ===
+=== case a_program_that_printed_a_unit_should_check_clean [1: dbg] ===
+=== source ===
+fn greet() {
+    print(1)
+}
+
+fn main() {
+    dbg(greet())
+}
+
+=== expect clean ===
+=== case a_program_that_printed_a_unit_should_check_clean [2: eprint] ===
+=== source ===
+fn greet() {
+    print(1)
+}
+
+fn main() {
+    eprint(greet())
+}
+
+=== expect clean ===
+=== case a_program_that_printed_a_unit_should_check_clean [3: interpolation] ===
+=== source ===
+fn greet() {
+    print("hi")
+}
+
+fn main() {
+    print("{greet()}")
+}
+
+=== expect clean ===
+=== case a_program_that_printed_a_unit_should_check_clean [4: type argument] ===
+=== source ===
+struct Cell<T> {
+    value: T
+}
+
+fn size(c: Cell<unit>) -> i64 {
+    0
+}
+
+fn main() {}
+
+=== expect clean ===
+=== case a_safe_call_of_a_unit_method_should_bind_an_optional_unit [0] ===
+=== source ===
+fn g() {}
+fn h(a: i64) -> i64 { a }
+fn id<T>(x: T) -> T { x }
+fn k<T>(xs: [T?]) {}
+enum U {
+    A
+    fn log(self) {}
+}
+fn main() {
+    let c = true
+    let x: i64? = None
+    let o: U? = None
+    let n = 1
+    let u = { o?.log() }
+    let w: unit? = u
+}
+=== expect tir ===
+"(let w#6 u#5)"
+=== case a_safe_call_of_a_unit_method_should_bind_an_optional_unit [1] ===
+=== source ===
+fn g() {}
+fn h(a: i64) -> i64 { a }
+fn id<T>(x: T) -> T { x }
+fn k<T>(xs: [T?]) {}
+enum U {
+    A
+    fn log(self) {}
+}
+fn main() {
+    let c = true
+    let x: i64? = None
+    let o: U? = None
+    let n = 1
+    let u = id(o?.log())
+    let w: unit? = u
+}
+=== expect tir ===
+"(let w#6 u#5)"
+=== case a_safe_call_of_a_unit_method_should_bind_an_optional_unit [2] ===
+=== source ===
+fn g() {}
+fn h(a: i64) -> i64 { a }
+fn id<T>(x: T) -> T { x }
+fn k<T>(xs: [T?]) {}
+enum U {
+    A
+    fn log(self) {}
+}
+fn main() {
+    let c = true
+    let x: i64? = None
+    let o: U? = None
+    let n = 1
+    let u = if c { o?.log() } else { g() }
+    let w: unit? = u
+}
+=== expect tir ===
+"(let w#6 u#5)"
+=== case a_bare_break_of_an_inner_loop_should_keep_no_value ===
+prelude: std
+=== source ===
+enum U {
+    A
+    B
+    fn log(self) {}
+}
+fn g() {}
+fn main() {
+    let o: U? = None
+    let c = true
+    let n = 1
+    let u = U.A
+    loop { if c { break g() }; loop { break }; break }
+}
+=== expect tir ===
+"(loop (block (break)))"
+=== case the_unit_cause_should_name_the_call_in_dbg [0] ===
+prelude: std
+=== source ===
+fn g() {}
+fn main() {
+    let u = g()
+    let y: i64 = g()
+    print(u)
+    print(y)
+}
+=== expect found ===
+E0043 4:18 | 1:4
+=== case the_unit_cause_should_name_the_call_in_dbg [1] ===
+prelude: std
+=== source ===
+fn g() {}
+fn main() {
+    let u = g()
+    let y: i64 = dbg(g())
+    print(u)
+    print(y)
+}
+=== expect found ===
+E0043 4:18 | 1:4
+=== case the_unit_cause_should_name_the_call_in_dbg [2] ===
+prelude: std
+=== source ===
+fn g() {}
+fn main() {
+    let u = g()
+    let y: i64 = dbg(dbg(g()))
+    print(u)
+    print(y)
+}
+=== expect found ===
+E0043 4:18 | 1:4
+=== case the_unit_cause_should_name_the_call_in_dbg [3] ===
+prelude: std
+=== source ===
+fn g() {}
+fn main() {
+    let u = g()
+    let y: i64 = dbg(u)
+    print(u)
+    print(y)
+}
+=== expect found ===
+E0043 4:18
+=== case a_unit_call_with_one_argument_should_name_its_function_in_the_cause ===
+prelude: std
+=== source ===
+fn k(x: i64) {}
+fn main() {
+    let y: i64 = k(1)
+}
+=== expect found ===
+E0043 3:18 | 1:4
+=== case unit_elements_should_bind_an_open_optional_element_type [0: g1([print(1), print(2)])] ===
+=== source ===
+fn g1<T>(xs: [T?]) {}
+fn main() {
+    g1([print(1), print(2)])
+}
+=== expect codes ===
+=== case unit_elements_should_bind_an_open_optional_element_type [1: g1([print(1), None])] ===
+=== source ===
+fn g1<T>(xs: [T?]) {}
+fn main() {
+    g1([print(1), None])
+}
+=== expect codes ===
+=== case unit_elements_should_bind_an_open_optional_element_type [2: g1([print(1), 2])] ===
+=== source ===
+fn g1<T>(xs: [T?]) {}
+fn main() {
+    g1([print(1), 2])
+}
+=== expect codes ===
+E0043 3:9
+=== case unit_elements_should_bind_an_open_optional_element_type [3: g1([2, print(1)])] ===
+=== source ===
+fn g1<T>(xs: [T?]) {}
+fn main() {
+    g1([2, print(1)])
+}
+=== expect codes ===
+E0043 3:12
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [0] ===
+prelude: std
+=== source ===
+fn g() {}
+fn f() {
+    return g()
+}
+fn main() { f() }
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [1] ===
+prelude: std
+=== source ===
+fn g() {}
+fn f() -> unit {
+    return g()
+}
+fn main() { f() }
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [2] ===
+prelude: std
+=== source ===
+type U = unit
+fn g() {}
+fn f() -> U {
+    return g()
+}
+fn main() { f() }
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [3] ===
+prelude: std
+=== source ===
+fn g() {}
+fn main() {
+    return g()
+}
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [4] ===
+prelude: std
+=== source ===
+fn g() {}
+fn main() -> unit {
+    return g()
+}
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [5] ===
+prelude: std
+=== source ===
+fn g() {}
+fn f(c: bool) {
+    return if c { g() }
+}
+fn main() { f(true) }
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [6] ===
+prelude: std
+=== source ===
+fn g() {}
+fn f(c: bool) {
+    return if c { g() } else { g() }
+}
+fn main() { f(true) }
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [7] ===
+prelude: std
+=== source ===
+fn main() {
+    let a = None
+    if let x = a { return x }
+    let _: unit? = a
+}
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [8] ===
+prelude: std
+=== source ===
+fn main() {
+    let a = None
+    let _: unit? = a
+    if let x = a { return x }
+}
+=== expect found ===
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [9] ===
+prelude: std
+=== source ===
+fn main() {
+    let a = None
+    if let x = a { return x }
+    let _: i64? = a
+}
+=== expect found ===
+E0032 4:19 | 3:27
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [10] ===
+prelude: std
+=== source ===
+interface Show {
+    fn show(self)
+}
+fn need_show<T: Show>(_x: T?) {}
+fn main() {
+    let a = None
+    need_show(a)
+    if let x = a { return x }
+}
+=== expect found ===
+E0154 7:5 | 4:17
+=== case return_unit_value_should_be_accepted_and_settle_open_locals [11] ===
+prelude: std
+=== source ===
+fn g(x: i64) {}
+fn f() {
+    return g("bad")
+}
+fn main() {}
+=== expect found ===
+E0032 3:14 | 1:9
+=== case unit_return_should_guide_generic_calls_and_methods [0: class generic method in unit return] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(c: C) -> unit { return c.get() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [1: free generic function in unit return] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return make() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [2: omitted return type] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() { return make() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [3: main without return type] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn main() { return make() }
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [4: unit type alias] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+type U = unit
+fn f() -> U { return make() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [5: struct generic method] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(s: S) -> unit { return s.get() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [6: enum generic method] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(e: E) -> unit { return e.get() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [7: interface bound generic method] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f<X: I>(x: X) -> unit { return x.get() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [8: nested generic calls] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return id(make()) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [9: generic taking None] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return from_opt(None) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [10: generic taking empty array] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return from_arr([]) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [11: generic taking Some of generic call] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return from_opt(Some(make())) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [12: generic taking two calls] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return pair(make(), make()) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [13: if else of generic calls] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(c: bool) -> unit { return if c { make() } else { make() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [14: if let else of generic calls] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(o: i64?) -> unit { return if let Some(_v) = o { make() } else { make() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [15: match of generic calls] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(c: bool) -> unit { return match c { true => make(); false => make() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [16: loop break of generic call] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return loop { break make() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [17: dbg of generic call] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return dbg(make()) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [18: block of generic call] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return { make() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [19: parenthesized block of generic call] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return ({ make() }) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [20: coalesce with None] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return None ?? make() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [21: optional chain with coalesce] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(opt_c: C?) -> unit { return opt_c?.get() ?? make() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [22: nested return inside if] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(c: bool) -> unit { return if c { return make() } else { make() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [23: return inside let block] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(c: bool) -> unit { let _x = { if c { return make() }; 1 } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [24: return inside open let block] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(c: bool) -> unit { let x = { if c { return make() }; None }; let _: i64? = x }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [25: return inside open let coalesce restores open let span] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { let x = None ?? return make(); let _: i64 = x }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_guide_generic_calls_and_methods [26: generic call satisfying Eq bound] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return make_eq() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [0: direct bound method] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & B>(x: X) -> unit { return x.m() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [1: bound method in generic call] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & B>(x: X) -> unit { return id(x.m()) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [2: bound method in coalesce with open local] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & B>(x: X) -> unit { let o = None; return o ?? x.m() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [3: bound method in coalesce with None] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & B>(x: X) -> unit { return None ?? x.m() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [4: bound method in if else with generic call] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & B>(x: X, c: bool) -> unit { return if c { x.m() } else { make() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [5: bound method in match with generic call] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & B>(x: X, c: bool) -> unit { return match c { true => x.m(); false => make() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [6: bound method in dbg] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & B>(x: X) -> unit { return dbg(x.m()) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [7: bound method in block] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & B>(x: X) -> unit { return { x.m() } }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_disambiguate_bound_methods_via_pick_guide [8: bound method prefers unit over optional unit] ===
+prelude: std
+=== source ===
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic("") }
+fn f<X: A & AU>(x: X) -> unit { return x.m() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_should_check_bounds_when_inferred_as_unit [0: direct make_show] ===
+prelude: std
+=== source ===
+interface Show {
+    fn show(self)
+}
+interface Has {
+    type Item
+}
+fn make_show<T: Show>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt_show<T: Show>(_x: T?) -> T { panic("") }
+fn take_assoc<T: Has>(_x: T.Item) -> T { panic("") }
+fn f() -> unit { return make_show() }
+fn main() {}
+=== expect codes ===
+E0154 11:25
+=== case unit_return_should_check_bounds_when_inferred_as_unit [1: nested id of make_show] ===
+prelude: std
+=== source ===
+interface Show {
+    fn show(self)
+}
+interface Has {
+    type Item
+}
+fn make_show<T: Show>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt_show<T: Show>(_x: T?) -> T { panic("") }
+fn take_assoc<T: Has>(_x: T.Item) -> T { panic("") }
+fn f() -> unit { return id(make_show()) }
+fn main() {}
+=== expect codes ===
+E0154 11:28
+=== case unit_return_should_check_bounds_when_inferred_as_unit [2: dbg of make_show] ===
+prelude: std
+=== source ===
+interface Show {
+    fn show(self)
+}
+interface Has {
+    type Item
+}
+fn make_show<T: Show>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt_show<T: Show>(_x: T?) -> T { panic("") }
+fn take_assoc<T: Has>(_x: T.Item) -> T { panic("") }
+fn f() -> unit { return dbg(make_show()) }
+fn main() {}
+=== expect codes ===
+E0154 11:29
+=== case unit_return_should_check_bounds_when_inferred_as_unit [3: from_opt_show of None] ===
+prelude: std
+=== source ===
+interface Show {
+    fn show(self)
+}
+interface Has {
+    type Item
+}
+fn make_show<T: Show>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt_show<T: Show>(_x: T?) -> T { panic("") }
+fn take_assoc<T: Has>(_x: T.Item) -> T { panic("") }
+fn f() -> unit { return from_opt_show(None) }
+fn main() {}
+=== expect codes ===
+E0154 11:25
+=== case unit_return_should_check_bounds_when_inferred_as_unit [4: take_assoc with Has bound] ===
+prelude: std
+=== source ===
+interface Show {
+    fn show(self)
+}
+interface Has {
+    type Item
+}
+fn make_show<T: Show>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt_show<T: Show>(_x: T?) -> T { panic("") }
+fn take_assoc<T: Has>(_x: T.Item) -> T { panic("") }
+fn f() -> unit { return take_assoc(1) }
+fn main() {}
+=== expect codes ===
+E0154 11:25
+=== case unit_return_should_check_bounds_when_inferred_as_unit [5: if else of make_show] ===
+prelude: std
+=== source ===
+interface Show {
+    fn show(self)
+}
+interface Has {
+    type Item
+}
+fn make_show<T: Show>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt_show<T: Show>(_x: T?) -> T { panic("") }
+fn take_assoc<T: Has>(_x: T.Item) -> T { panic("") }
+fn f(c: bool) -> unit { return if c { make_show() } else { make_show() } }
+fn main() {}
+=== expect codes ===
+E0154 11:39
+E0154 11:60
+=== case unit_return_failed_head_open_joins_should_report_only_head_error [0: if failed head with generic calls] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return if nope { make() } else { make() } }
+fn main() {}
+=== expect codes ===
+E0033 22:28
+=== case unit_return_failed_head_open_joins_should_report_only_head_error [1: if failed head with None] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return if nope { None } else { None } }
+fn main() {}
+=== expect codes ===
+E0033 22:28
+=== case unit_return_failed_head_open_joins_should_report_only_head_error [2: match failed head with generic call] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return match nope { _ => make() } }
+fn main() {}
+=== expect codes ===
+E0033 22:31
+=== case unit_return_failed_head_open_joins_should_report_only_head_error [3: if let failed head with generic calls] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { return if let Some(_v) = nope { make() } else { make() } }
+fn main() {}
+=== expect codes ===
+E0033 22:43
+=== case unit_return_clean_controls_should_stay_clean [0: coalesce with open local, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f() -> unit { let o = None; return o ?? make() }
+fn main() {}
+=== expect clean ===
+=== case unit_return_clean_controls_should_stay_clean [1: generic from_mut on unit binding, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+fn f(mut u: unit) -> unit { return from_mut(mut u) }
+fn main() {}
+=== expect clean ===
+=== case unit_return_error_controls_should_keep_existing_diagnostics [0: return None, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return None }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [1: return empty array, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return [] }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [2: return Option.None, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return Option.None }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [3: return make_box, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return make_box() }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [4: return Some of generic call, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return Some(make()) }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [5: return Option.Some of generic call, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return Option.Some(make()) }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [6: return array of generic call, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return [make()] }
+fn main() {}
+=== expect codes ===
+E0050 31:26
+=== case unit_return_error_controls_should_keep_existing_diagnostics [7: return if else with make and None, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f(c: bool) -> unit { return if c { make() } else { None } }
+fn main() {}
+=== expect codes ===
+E0050 31:39
+=== case unit_return_error_controls_should_keep_existing_diagnostics [8: return optional chain generic method, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f(opt_c: C?) -> unit { return opt_c?.get() }
+fn main() {}
+=== expect codes ===
+E0050 31:41
+=== case unit_return_error_controls_should_keep_existing_diagnostics [9: return Ok of generic call, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return Ok(make()) }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [10: return two-parameter generic pair, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return pair2() }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [11: return generic with non-result parameter, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return get_ab() }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [12: return generic with associated type projection, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return take_assoc_proj(1) }
+fn main() {}
+=== expect codes ===
+E0050 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [13: discarded generic call tail in unit return, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { make() }
+fn main() {}
+=== expect codes ===
+E0050 31:18
+=== case unit_return_error_controls_should_keep_existing_diagnostics [14: discarded generic call tail in omitted return, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() { make() }
+fn main() {}
+=== expect codes ===
+E0050 31:10
+=== case unit_return_error_controls_should_keep_existing_diagnostics [15: return if without else of generic call, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f(c: bool) -> unit { return if c { make() } }
+fn main() {}
+=== expect codes ===
+E0050 31:39
+=== case unit_return_error_controls_should_keep_existing_diagnostics [16: return if without else of integer, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f(c: bool) -> unit { return if c { 1 } }
+fn main() {}
+=== expect codes ===
+E0043 31:32
+=== case unit_return_error_controls_should_keep_existing_diagnostics [17: return dbg of if without else, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f(c: bool) -> unit { return dbg(if c { 1 }) }
+fn main() {}
+=== expect codes ===
+E0043 31:36
+=== case unit_return_error_controls_should_keep_existing_diagnostics [18: return conflicting generic pair arguments, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return pair(1, "hi") }
+fn main() {}
+=== expect codes ===
+E0032 31:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [19: return if with failed sibling branch, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f(c: bool) -> unit { return if c { nope } else { make() } }
+fn main() {}
+=== expect codes ===
+E0033 31:39
+=== case unit_return_error_controls_should_keep_existing_diagnostics [20: return generic bounded integer failing Show, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return id_show(1) }
+fn main() {}
+=== expect codes ===
+E0154 31:33
+=== case unit_return_error_controls_should_keep_existing_diagnostics [21: return block with open local Int array before make_box, unch] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return { let _a = [make(), 1]; make_box() } }
+fn main() {}
+=== expect codes ===
+E0050 31:49
+=== case unit_return_error_controls_should_keep_existing_diagnostics [22: return block with settled string array before make_box, unch] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return { let _a = [make(), "x"]; make_box() } }
+fn main() {}
+=== expect codes ===
+E0050 31:51
+=== case unit_return_error_controls_should_keep_existing_diagnostics [23: return if with failed head and integer branches, unchanged] ===
+prelude: std
+=== source ===
+struct C {
+    fn get<T>(self) -> T { panic("") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic("") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic("") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic("") }
+fn make_eq<T: Eq>() -> T { panic("") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic("") }
+fn from_arr<T>(_xs: [T]) -> T { panic("") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic("") }
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic("") }
+fn pair2<A, B>() -> Pair<A, B> { panic("") }
+fn get_ab<A, B>() -> B { panic("") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic("") }
+fn id_show<T: Show>(x: T) -> T { x }
+fn f() -> unit { return if nope { 1 } else { 2 } }
+fn main() {}
+=== expect codes ===
+E0037 31:25
+E0033 31:28
+=== case unit_return_error_controls_should_keep_existing_diagnostics [24: return overflow positive literal, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn f() -> unit { return 99999999999999999999999999 }
+fn main() {}
+=== expect errors ===
+E0009 1:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [25: return overflow negative literal, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn f() -> unit { return -9223372036854775809 }
+fn main() {}
+=== expect errors ===
+E0009 1:25
+=== case unit_return_error_controls_should_keep_existing_diagnostics [26: return overflow literal in addition, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn f() -> unit { return 1 + 99999999999999999999999999 }
+fn main() {}
+=== expect errors ===
+E0009 1:29
+=== case unit_return_error_controls_should_keep_existing_diagnostics [27: return overflow literal in array, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn f() -> unit { return [99999999999999999999999999] }
+fn main() {}
+=== expect errors ===
+E0009 1:26
+=== case unit_return_error_controls_should_keep_existing_diagnostics [28: return overflow literal in Some, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn f() -> unit { return Some(99999999999999999999999999) }
+fn main() {}
+=== expect errors ===
+E0009 1:30
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [0: primary no-else if wrapping loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:78
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [1: bare break before valueless break] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { loop { if b { break } else { break if c { if d { 1 } } else { g() } } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:102
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [2: valueless break before bare break] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { loop { if b { break if c { if d { 1 } } else { g() } } else { break } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:87
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [3: return wrapping no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) -> unit { return if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:84
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [4: dbg wrapping no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = dbg(if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }) }
+fn main() {}
+=== expect codes ===
+E0043 4:82
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [5: coalesce right side wrapping no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool, u: unit?) { let _u = u ?? (if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }) }
+fn main() {}
+=== expect codes ===
+E0043 4:94
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [6: generic identity wrapping no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = id(if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }) }
+fn main() {}
+=== expect codes ===
+E0043 4:81
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [7: open local array push of no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let mut _xs = []; _xs.push(if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }) }
+fn main() {}
+=== expect codes ===
+E0043 4:96
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [8: if let Some wrapping loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(o: i64?, c: bool, d: bool) { let _u = if let Some(_v) = o { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:93
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [9: enum if let wrapping loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(e: E, c: bool, d: bool) { let _u = if let E.A(_v) = e { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:89
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [10: inner if let Some inside break] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, o: i64?) { let _u = if a { loop { if c { break if c { if let Some(_x) = o { 1 } } else { g() } } else { break g() } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:78
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [11: inner enum if let inside break] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, e: E) { let _u = if a { loop { if c { break if c { if let E.A(_x) = e { 1 } } else { g() } } else { break g() } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:75
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [12: member-mode loop inside if-else] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } else { g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:94
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [13: member-mode loop inside match] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { match b {
+ true => loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } }
+ false => g()
+} } }
+fn main() {}
+=== expect codes ===
+E0043 5:37
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [14: member-mode loop inside if let Some else] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, o: i64?, c: bool, d: bool) { let _u = if a { if let Some(_v) = o { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } else { g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:109
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [15: member-mode loop inside enum if let else] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, e: E, c: bool, d: bool) { let _u = if a { if let E.A(_v) = e { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } else { g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:105
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [16: member-mode loop with bare break inside if-else] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break } else { break if c { if d { 1 } } else { g() } } } } else { g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:109
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [17: nested loop inside loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { loop { if b { break loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } else { break g() } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:107
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [18: labeled break in nested loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { outer: loop { loop { if b { break outer if c { if d { 1 } } else { g() } } else { break outer g() } } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:107
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [19: labeled break inside nested while inside loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = if a { outer: loop { while c { break outer if c { if d { 1 } } else { g() } }; break outer g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:94
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [20: valued outer loop breaking no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = loop { if c { break if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } } else { break g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:98
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [21: array literal wrapping no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = [if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }] }
+fn main() {}
+=== expect codes ===
+E0043 4:79
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [22: nested array literal wrapping no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = [[if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }]] }
+fn main() {}
+=== expect codes ===
+E0043 4:80
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [23: array fill wrapping no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = [if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }; 2] }
+fn main() {}
+=== expect codes ===
+E0043 4:79
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [24: array literal inside if-else join] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { [if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }] } else { [g()] } }
+fn main() {}
+=== expect codes ===
+E0043 4:95
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [25: array fill inside if-else join] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { [if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }; 2] } else { [g()] } }
+fn main() {}
+=== expect codes ===
+E0043 4:95
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [26: array literal lifted against None] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { [if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }] } else { None } }
+fn main() {}
+=== expect codes ===
+E0043 4:95
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [27: array element member-mode loop in if-else] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { [if a { if c { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } else { g() } }] } else { [g()] } }
+fn main() {}
+=== expect codes ===
+E0043 4:102
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [28: open loop directly in array literal in if-else] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { [loop { if c { break if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } } else { break g() } }] } else { [g()] } }
+fn main() {}
+=== expect codes ===
+E0043 4:115
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [29: open loop directly in array fill in if-else] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { [loop { if c { break if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } } else { break g() } }; 2] } else { [g()] } }
+fn main() {}
+=== expect codes ===
+E0043 4:115
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [30: dropped statement wrapping array of no-else if loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { if b { [if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }] } }
+fn main() {}
+=== expect codes ===
+E0043 4:86
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [31: two-element array with no-else if loop first] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = [if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }, g()] }
+fn main() {}
+=== expect codes ===
+E0043 4:79
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [32: two-element array with no-else if loop second] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = [g(), if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }] }
+fn main() {}
+=== expect codes ===
+E0043 4:84
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [33: outer if-else wrapping no-else if loop first] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } } else { g() } }
+fn main() {}
+=== expect codes ===
+E0043 4:94
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [34: outer if-else wrapping no-else if loop reversed] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { g() } else { if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:107
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [35: three-branch else if ending in concrete unit] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } } else if c { if a { g() } } else { g() } }
+fn main() {}
+=== expect codes ===
+E0043 4:94
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [36: diverging panic sibling in loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = if a { loop { if c { break if c { if d { 1 } } else { g() } } else { panic("boom") } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:78
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [37: unit-branch if before valueless if in direct loop] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { loop { if b { break if d { g() } } else { break if c { if d { 1 } } else { g() } } } } }
+fn main() {}
+=== expect codes ===
+E0043 4:115
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [38: member-mode loop with unit-if break before valueless break] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break if d { g() } } else { break if c { if d { 1 } } else { g() } } } } else { g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:122
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [39: member-mode loop with open break before second break] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break if c { if d { 1 } } else { g() } } else { break if c { if d { 2 } } else { g() } } } } else { g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:94
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [40: member-mode loop with open break and unit break] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break if c { if d { 1 } } else { g() } } else { break if d { g() } } } } else { g() } } }
+fn main() {}
+=== expect codes ===
+E0043 4:94

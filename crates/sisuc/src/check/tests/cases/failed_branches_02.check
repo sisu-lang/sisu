@@ -1,0 +1,27 @@
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [15: a generic call of an `if let` that also reads an unknown nam] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(if let Some(v) = nope { v } else { v })
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:33
+E0033 5:51
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [16: two `Some` around an `if let`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = Some(Some(if let Some(v) = nope { v } else { 0 }))
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:40

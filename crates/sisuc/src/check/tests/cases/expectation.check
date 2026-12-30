@@ -1,0 +1,1899 @@
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [0: arg if] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get([if c { "a" } else { [] }])
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [1: arg if let] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get([if let Some(v) = o { "a" } else { [] }])
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [2: let if] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [if c { "a" } else { [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [3: let if let] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [if let Some(v) = o { "a" } else { [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [4: let loop empty] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [loop { if c { break "a" }; break [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [5: let loop mismatch] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [loop { if c { break 1 }; break "x" }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [6: let loop none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [loop { if c { break 1 }; break None }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [7: second if] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [1, if c { "a" } else { [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [8: second if let] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [1, if let Some(v) = o { "a" } else { [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [9: second loop empty] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [1, loop { if c { break "a" }; break [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [10: second loop mismatch] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [1, loop { if c { break 1 }; break "x" }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [11: second loop none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [1, loop { if c { break 1 }; break None }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [12: operand if] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    print(missing + [if c { "a" } else { [] }])
+}
+fn main() {}
+
+=== expect errors ===
+E0033 4:11
+E0032 4:21
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [13: operand if let] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    print(missing + [if let Some(v) = o { "a" } else { [] }])
+}
+fn main() {}
+
+=== expect errors ===
+E0033 4:11
+E0032 4:21
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [14: operand loop empty] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    print(missing + [loop { if c { break "a" }; break [] }])
+}
+fn main() {}
+
+=== expect errors ===
+E0033 4:11
+E0032 4:21
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [15: operand loop mismatch] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    print(missing + [loop { if c { break 1 }; break "x" }])
+}
+fn main() {}
+
+=== expect errors ===
+E0033 4:11
+E0032 4:21
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [16: operand loop none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    print(missing + [loop { if c { break 1 }; break None }])
+}
+fn main() {}
+
+=== expect errors ===
+E0033 4:11
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [17: arg loop none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get([loop { if c { break 1 }; break None }])
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [18: arg loop empty] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get([loop { if c { break "a" }; break [] }])
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_later_mistake_in_a_failed_array_should_be_reported_at_its_head [19: arg loop mismatch] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get([loop { if c { break 1 }; break "x" }])
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_mismatch_with_a_loop_in_a_failed_array_should_be_reported_as_with_no_loop [0: branch loop] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [if c { loop { break 1 } } else { true }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_mismatch_with_a_loop_in_a_failed_array_should_be_reported_as_with_no_loop [1: nested loop break] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [loop { if c { break loop { break 1 } }; break "a" }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_mismatch_with_a_loop_in_a_failed_array_should_be_reported_as_with_no_loop [2: loop then bool] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [loop { break 1 }, true]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_mismatch_with_a_loop_in_a_failed_array_should_be_reported_as_with_no_loop [3: bool then loop] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [1, true, loop { break 2 }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case a_nested_branch_mismatch_in_a_failed_array_should_be_at_the_outer_array [0: nested if] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: Missing = [if c { [1] } else { ["a"] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:13
+E0032 4:23
+=== case an_array_that_did_not_fail_should_keep_its_mistake [0: no failure if] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x = [if c { "a" } else { [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:14
+=== case an_array_that_did_not_fail_should_keep_its_mistake [1: no failure second] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x = [1, if c { "a" } else { [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:14
+=== case an_array_that_did_not_fail_should_keep_its_mistake [2: no failure loop] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x = [loop { if c { break 1 }; break "x" }]
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:14
+=== case an_array_that_did_not_fail_should_keep_its_mistake [3: typed] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _x: [string] = [if c { "a" } else { [] }]
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:45
+=== case a_string_get_with_no_range_should_report_it [0: none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get(None)
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [1: empty] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get([])
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [2: array none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get([None])
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [3: some none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get(Some(None))
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [4: nested empty] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get([[]])
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [5: id none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get(id(None))
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [6: block empty] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get({ [] })
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [7: if empty] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get(if c { [] } else { [] })
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [8: block none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get({ None })
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_no_range_should_report_it [9: if none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get(if true { None } else { None })
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:15
+=== case a_string_get_with_a_failed_argument_should_wait [0: negated if] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    "abc".get(-(if c { 1 } else { "x" }))
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:17
+=== case a_string_get_after_an_error_should_wait ===
+=== source ===
+fn f() {
+    print(missing)
+    let _a = "abc".get(None)
+}
+fn main() {}
+
+=== expect codes ===
+E0033 2:11
+=== case a_failed_self_should_give_no_error_of_its_own [0: extend i64] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self) -> i64 { self }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_should_give_no_error_of_its_own [1: extend Self] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self) -> Self { self }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_should_give_no_error_of_its_own [2: extend param] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self, o: Self) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_should_give_no_error_of_its_own [3: extend field] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self) -> i64 { self.x + true }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_should_give_no_error_of_its_own [4: extend mut] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(mut self) { self = 1 }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_should_give_no_error_of_its_own [5: extend unused] ===
+mode: checked_with_prelude
+=== source ===
+extend<T> i64 {
+    fn m(self) -> i64 { self }
+}
+fn main() {}
+
+=== expect errors ===
+E0155 1:11
+=== case a_failed_self_should_give_no_error_of_its_own [6: extend interface] ===
+mode: checked_with_prelude
+=== source ===
+extend i64: Missing {
+    fn m(self) -> i64 { self }
+}
+fn main() {}
+
+=== expect errors ===
+E0155 1:8
+E0030 1:13
+=== case a_failed_self_should_give_no_error_of_its_own [7: self outside] ===
+mode: checked_with_prelude
+=== source ===
+fn f() -> i64 { self }
+fn main() {}
+
+=== expect errors ===
+E0041 1:17
+=== case a_failed_self_should_give_no_error_of_its_own [8: Self outside] ===
+mode: checked_with_prelude
+=== source ===
+fn f(x: Self) {}
+fn main() {}
+
+=== expect errors ===
+E0149 1:9
+=== case a_failed_self_should_give_no_error_of_its_own [9: main in failed extend] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn main() {}
+}
+
+=== expect errors ===
+E0028 1:1
+E0030 1:8
+E0017 2:8
+=== case a_rejected_main_should_not_be_reported_missing [0: main twice] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {}
+fn main() {}
+
+=== expect errors ===
+E0034 2:4
+=== case a_rejected_main_should_not_be_reported_missing [1: main method of a failed block] ===
+mode: checked_with_prelude
+=== source ===
+extend i64 {
+    fn main(self) {}
+}
+
+=== expect errors ===
+E0028 1:1
+E0155 1:8
+=== case a_rejected_main_should_not_be_reported_missing [2: main and a main method of a failed block] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {}
+extend i64 {
+    fn main(self) {}
+}
+
+=== expect errors ===
+E0155 2:8
+=== case a_rejected_main_should_not_be_reported_missing [3: main method of an enum] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A }
+extend E {
+    fn main(self) {}
+}
+
+=== expect errors ===
+E0028 1:1
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [0: member param] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self, x: Self.Item) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [1: member return] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self) -> Self.Item { self }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [2: member array] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self, x: [Self.Item]) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [3: member optional] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self, x: Self.Item?) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [4: member nested] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m(self, x: Self.Item.Other) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [5: bound] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m<T: Self>(self, x: T) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [6: bound optional] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m<T: Self?>(self, x: T) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [7: bound array] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m<T: [Self]>(self, x: T) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [8: bound member] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing {
+    fn m<T: Self.Item>(self, x: T) {}
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [9: optional target] ===
+mode: checked_with_prelude
+=== source ===
+extend Missing? {
+    fn m(self, o: Self.Item) -> Self { self }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 1:8
+=== case a_failed_self_in_a_signature_should_give_no_error_of_its_own [10: failed type argument] ===
+mode: checked_with_prelude
+=== source ===
+struct Bq<T> { v: T }
+extend Bq<Missing> {
+    fn m(self, o: Self) -> Self.Item { o }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 2:11
+=== case an_expectation_should_reach_exactly_its_value [0: none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { None }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [1: nested none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { if d { 2 } else { None } }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [2: tail] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { if d { "a" } else { None } }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:14
+=== case an_expectation_should_reach_exactly_its_value [3: tail in match block] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = match c {
+        true => 1
+        false => { if d { "a" } else { None } }
+    }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:14
+=== case an_expectation_should_reach_exactly_its_value [4: match block none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = match c {
+        true => 1
+        false => { None }
+    }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [5: coalesce neg] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = o ?? -if d { None } else { "a" }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:20
+=== case an_expectation_should_reach_exactly_its_value [6: neg none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { -None }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:33
+=== case an_expectation_should_reach_exactly_its_value [7: coalesce add] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = o ?? 1 + if d { None } else { "a" }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:23
+=== case an_expectation_should_reach_exactly_its_value [8: coalesce dbg] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = o ?? dbg(if d { None } else { "a" })
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:16
+=== case an_expectation_should_reach_exactly_its_value [9: dbg none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { dbg(None) }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [10: empty] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { [] }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:14
+=== case an_expectation_should_reach_exactly_its_value [11: loop none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = loop { if c { break 1 }; break None }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [12: loop value] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { loop { break "a" } }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:14
+=== case an_expectation_should_reach_exactly_its_value [13: coalesce none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = o ?? None
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [14: coalesce empty] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = o ?? []
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:16
+=== case an_expectation_should_reach_exactly_its_value [15: eq empty] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = o == []
+}
+fn main() {}
+
+=== expect errors ===
+E0047 6:14
+=== case an_expectation_should_reach_exactly_its_value [16: generic none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { id(None) }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [17: generic empty] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { 1 } else { id([]) }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:14
+=== case an_expectation_should_reach_exactly_its_value [18: beside any none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = [a, None]
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [19: beside any empty] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = [a, []]
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:14
+=== case an_expectation_should_reach_exactly_its_value [20: some none] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { Some(1) } else { Some(None) }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [21: any array] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { [a] } else { [] }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [22: any array class] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+fn id<T>(x: T) -> T { x }
+fn f(c: bool, d: bool, o: i64?, p: P, a: any I) {
+    let _a = if c { [a] } else { [p] }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [23: alias none] ===
+mode: checked_with_prelude
+=== source ===
+type O = i64?
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _a = if c { 1 } else { O.None }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [24: alias str] ===
+mode: checked_with_prelude
+=== source ===
+type O = i64?
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _a = if c { "a" } else { O.None }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 5:14
+=== case an_expectation_should_reach_exactly_its_value [25: alias some] ===
+mode: checked_with_prelude
+=== source ===
+type O = i64?
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _a = if c { 1 } else { O.Some(2) }
+}
+fn main() {}
+
+=== expect errors ===
+=== case an_expectation_should_reach_exactly_its_value [26: alias some str] ===
+mode: checked_with_prelude
+=== source ===
+type O = i64?
+fn id<T>(x: T) -> T { x }
+struct P {}
+fn f(c: bool, d: bool, o: i64?, p: P) {
+    let _a = if c { "a" } else { O.Some("b") }
+}
+fn main() {}
+
+=== expect errors ===
+E0032 5:14
+E0032 5:41
+=== case an_expectation_should_reach_exactly_its_value [27: alias takes no type from a sibling] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct P: I {}
+struct Q: I {}
+type O = P?
+fn f(a: any I, q: Q) {
+    let _a: bool = [a, O.Some(q)]
+}
+fn main() {}
+
+=== expect errors ===
+E0032 6:20
+E0032 6:31
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [0: an `if` element] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([if c { a } else { 1 }], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [1: a `match` element] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([match e { E.A => a; _ => 1 }], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [2: an `if let` element] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([if let Some(q) = p { q } else { 1 }], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [3: an `if` of arrays] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([if c { [a] } else { [1] }], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [4: two `if` elements] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([if c { a } else { 1 }, if c { a } else { 1 }], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [5: an `if` element, then a typed element] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([if c { a } else { 1 }, a], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [6: a typed element, then an `if` element] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([a, if c { a } else { 1 }], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [7: a typed element, then a literal] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([a, 1], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [8: an `if` element in the second argument] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([], [if c { a } else { 1 }])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [9: an `if` of `None` and a value] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([if c { None } else { a }], [])
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [10: an `if` of `Some` values beside `one(None)`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([if c { Some(a) } else { Some(1) }], one(None))
+    dbg(x)
+}
+
+=== expect errors ===
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [11: a generic call whose arguments conflict] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([pick(a, "s")], [])
+    dbg(x)
+}
+
+=== expect errors ===
+E0032 9:19
+=== case a_join_under_an_open_element_type_should_take_its_branches_type [12: an `if` with an unknown name] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn one<T>(x: T) -> [T] { [x] }
+enum E { A; B }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let e = E.B
+    let p: u8? = None
+    let x = pick([if c { nope } else { 1 }], [])
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 9:26
+=== case a_nested_join_of_unit_values_should_be_unit [0: an `if` of `unit` values in an arm, in an array] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = [match e { E.A => if c { u() } else { u() }; _ => u() }]
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [1: an `if` of `unit` values in an arm, in `dbg`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    dbg(match e { E.A => if c { u() } else { u() }; _ => u() })
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [2: an `if` of `unit` values in a branch, in an array] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = [if c { if c { u() } else { u() } } else { u() }]
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [3: an `if` of `unit` values in a branch, in `dbg`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    dbg(if c { if c { u() } else { u() } } else { u() })
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [4: an `if` of `unit` values in a branch, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = if c { if c { u() } else { u() } } else { u() }
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [5: an `if let` of `unit` values in an arm, in an array] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = [match e { E.A => if let E.A = e { u() } else { u() }; _ => u() }]
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [6: an `if let` of `unit` values in an arm, in `dbg`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    dbg(match e { E.A => if let E.A = e { u() } else { u() }; _ => u() })
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [7: an `if let` of `unit` values in an arm, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = match e { E.A => if let E.A = e { u() } else { u() }; _ => u() }
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [8: an `if` of `unit` values in an arm, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = match e { E.A => if c { u() } else { u() }; _ => u() }
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [9: a `match` of `unit` values in an arm, in an array] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = [match e { E.A => match e { _ => u() }; _ => u() }]
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [10: a `match` of `unit` values in an arm, in `dbg`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    dbg(match e { E.A => match e { _ => u() }; _ => u() })
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [11: a `match` of `unit` values in an arm, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = match e { E.A => match e { _ => u() }; _ => u() }
+}
+
+=== expect errors ===
+=== case a_nested_join_of_unit_values_should_be_unit [12: an `if` with no `else`, a true E0043, in an arm, in an array] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = [match e { E.A => if c { 1 }; _ => u() }]
+}
+
+=== expect errors ===
+E0043 6:31
+=== case a_nested_join_of_unit_values_should_be_unit [13: an `if` with no `else`, a true E0043, in an arm, in `dbg`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    dbg(match e { E.A => if c { 1 }; _ => u() })
+}
+
+=== expect errors ===
+E0043 6:26
+=== case a_nested_join_of_unit_values_should_be_unit [14: an `if` with no `else`, a true E0043, in an arm, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+fn u() {}
+fn main() {
+    let e = E.B
+    let c = [1].len() == 2
+    let x = match e { E.A => if c { 1 }; _ => u() }
+}
+
+=== expect errors ===
+E0043 6:30
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [0: a held conflict that `any Seen` opens, beside a literal] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = pick(if c { pick(Eye(v: 1), Lid(v: 2)) } else { 1 }, s)
+}
+
+=== expect errors ===
+E0032 15:14
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [1: a held conflict that `any Seen` opens, beside `any Seen`] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = pick(if c { pick(Eye(v: 1), Lid(v: 2)) } else { s }, s)
+}
+
+=== expect errors ===
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [2: a held conflict that no candidate opens, beside a literal] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = pick(pick(Eye(v: 1), Lid(v: 2)), 1)
+}
+
+=== expect errors ===
+E0032 15:19
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [3: a held conflict of a `u8` and a `string`, beside literals] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = pick(if c { pick(a, "s") } else { 1 }, 2)
+}
+
+=== expect errors ===
+E0032 15:26
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [4: a held conflict of a `u8` and a `string`, beside a literal] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = pick(pick(a, "s"), 1)
+}
+
+=== expect errors ===
+E0032 15:19
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [5: a held conflict in a branch, beside a literal] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = if c { pick(Eye(v: 1), Lid(v: 2)) } else { 1 }
+}
+
+=== expect errors ===
+E0032 15:21
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [6: an element with a held conflict, first] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = [pick(Eye(v: 1), Lid(v: 2)), s, 1]
+}
+
+=== expect errors ===
+E0032 15:14
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [7: an element with a held conflict, second] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = [s, pick(Eye(v: 1), Lid(v: 2)), 1]
+}
+
+=== expect errors ===
+E0032 15:14
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [8: an element with a held conflict, last] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = [1, s, pick(Eye(v: 1), Lid(v: 2))]
+}
+
+=== expect errors ===
+E0032 15:14
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [9: an element with a held conflict, beside `any Seen` only] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = [pick(Eye(v: 1), Lid(v: 2)), s]
+}
+
+=== expect errors ===
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [10: an element with a held conflict, after `any Seen` only] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = [s, pick(Eye(v: 1), Lid(v: 2))]
+}
+
+=== expect errors ===
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [11: an element with a held conflict, beside `None` and `any Seen] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = [pick(Eye(v: 1), Lid(v: 2)), None, s]
+}
+
+=== expect errors ===
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [12: an array argument with a held conflict, beside a literal] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = pick([pick(Eye(v: 1), Lid(v: 2)), s, 1], [])
+}
+
+=== expect errors ===
+E0032 15:14
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [13: an array argument with a held conflict, beside `[]`] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = pick([pick(Eye(v: 1), Lid(v: 2)), s], [])
+}
+
+=== expect errors ===
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [14: a nested element with a held conflict, beside a literal] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = [[pick(Eye(v: 1), Lid(v: 2))], [s], [1]]
+}
+
+=== expect errors ===
+E0032 15:14
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [15: an element with a held conflict, in a branch beside a litera] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = if c { [pick(Eye(v: 1), Lid(v: 2))] } else if c { [s] } else { [1] }
+}
+
+=== expect errors ===
+E0032 15:14
+=== case a_held_conflict_that_the_join_opens_should_give_way_to_its_report [16: a fill with a held conflict] ===
+mode: checked_with_prelude
+=== source ===
+interface Seen { fn seen(self) -> i64 }
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v + 100 }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let a: u8 = 3
+    let c = [1].len() == 2
+    let s: any Seen = Eye(v: 1)
+    let _x = [pick(Eye(v: 1), Lid(v: 2)); 2]
+}
+
+=== expect errors ===
+E0032 15:15

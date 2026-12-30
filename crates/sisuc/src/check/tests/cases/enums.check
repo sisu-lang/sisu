@@ -1,0 +1,1560 @@
+=== case enum_declarations_should_lower [0] ===
+=== source ===
+enum Shape {
+    Circle(radius: i64)
+    Rect(w: i64, h: i64)
+}
+fn main() {}
+=== expect tir ===
+"(enum Shape (Circle i64) (Rect i64 i64))"
+=== case enum_declarations_should_lower [1] ===
+=== source ===
+struct C { n: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+fn main() {}
+=== expect tir ===
+"(enum State Idle (Running C))"
+=== case enum_declarations_should_lower [2] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+fn main() {}
+=== expect tir ===
+"(enum Expr (Num i64) (Add (box Expr) (box Expr)))"
+=== case enum_declarations_should_lower [3] ===
+=== source ===
+enum Shape {
+    Rect(w: i64, h: i64)
+    Square(w: i64)
+}
+fn main() {}
+=== expect tir ===
+"(enum Shape (Rect i64 i64) (Square i64))"
+=== case enum_declaration_errors_should_report_their_codes [0] ===
+=== source ===
+enum D {
+    north
+}
+fn main() {}
+=== expect codes ===
+E0113 2:5
+=== case enum_declaration_errors_should_report_their_codes [1] ===
+=== source ===
+enum M {
+    Move(i64, to: i64)
+}
+fn main() {}
+=== expect codes ===
+E0114 2:15
+=== case enum_declaration_errors_should_report_their_codes [2] ===
+=== source ===
+enum Empty {}
+fn main() {}
+=== expect codes ===
+E0115 1:6
+=== case enum_declaration_errors_should_report_their_codes [3] ===
+=== source ===
+enum E {
+    A
+    A
+}
+fn main() {}
+=== expect codes ===
+E0034 3:5
+=== case enum_declaration_errors_should_report_their_codes [4] ===
+=== source ===
+enum E {
+    V(x: i64, x: i64)
+}
+fn main() {}
+=== expect codes ===
+E0034 2:15
+=== case enum_declaration_errors_should_report_their_codes [5] ===
+=== source ===
+enum E {
+    V(Nope)
+}
+fn main() {}
+=== expect codes ===
+E0030 2:7
+=== case enum_declaration_errors_should_report_their_codes [6] ===
+=== source ===
+enum E { A }
+struct E {}
+fn main() {}
+=== expect codes ===
+E0034 2:8
+=== case enum_declaration_errors_should_report_their_codes [7] ===
+=== source ===
+struct E {}
+enum E { A }
+fn main() {}
+=== expect codes ===
+E0034 2:6
+=== case enum_declaration_errors_should_report_their_codes [8] ===
+=== source ===
+enum E {
+    A
+    fn A(self) {}
+}
+fn main() {}
+=== expect codes ===
+E0034 3:8
+=== case reserved_names_should_be_reported_where_they_are_declared [0] ===
+=== source ===
+struct Result {}
+fn main() {}
+=== expect codes ===
+E0026 1:8
+=== case reserved_names_should_be_reported_where_they_are_declared [1] ===
+=== source ===
+fn Option() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case reserved_names_should_be_reported_where_they_are_declared [2] ===
+=== source ===
+enum E {
+    Ok(i64)
+}
+fn main() {}
+=== expect codes ===
+E0026 2:5
+=== case reserved_names_should_be_reported_where_they_are_declared [3] ===
+=== source ===
+fn g() {
+    let Some = 1
+}
+fn main() {}
+=== expect codes ===
+E0026 2:9
+=== case reserved_names_should_be_reported_where_they_are_declared [4] ===
+=== source ===
+fn f(Err: i64) {}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case reserved_names_should_be_reported_where_they_are_declared [5] ===
+=== source ===
+struct C {
+    Ok: i64
+    fn Some(self) {}
+}
+fn main() {}
+=== expect codes ===
+=== case reserved_names_should_be_reported_where_they_are_declared [6] ===
+=== source ===
+struct Result {}
+fn f(r: Result) {}
+fn main() {}
+=== expect codes ===
+E0026 1:8
+E0030 2:9
+=== case reserved_names_should_be_reported_where_they_are_declared [7] ===
+=== source ===
+fn g() {
+    let Err = 1
+    print(Err)
+}
+fn main() {}
+=== expect codes ===
+E0026 2:9
+=== case enum_named_local [0] ===
+=== source ===
+enum Shape { Dot }
+fn g() {
+    let Shape = 1
+    print(Shape)
+}
+fn main() {}
+=== expect codes ===
+E0116 3:9
+=== case enum_named_local [1] ===
+=== source ===
+enum Shape { Dot }
+fn f(Shape: i64) {}
+fn main() {}
+=== expect codes ===
+E0116 2:6
+=== case enum_named_local [2] ===
+=== source ===
+enum Shape { Dot }
+fn g() {
+    for Shape in [1] {}
+}
+fn main() {}
+=== expect codes ===
+E0116 3:9
+=== case never_built_enums_should_be_reported [0] ===
+=== source ===
+enum Bad { Wrap(Bad) }
+fn main() {}
+=== expect codes ===
+E0027 1:6
+=== case never_built_enums_should_be_reported [1] ===
+=== source ===
+enum Bad { Wrap(Nope, Bad) }
+fn main() {}
+=== expect codes ===
+E0027 1:6
+E0030 1:17
+=== case never_built_enums_should_be_reported [2] ===
+=== source ===
+enum Bad { Wrap(i64, Fine, Bad) }
+enum Fine { A }
+fn main() {}
+=== expect codes ===
+E0027 1:6
+=== case never_built_enums_should_be_reported [3] ===
+=== source ===
+enum D { Q(K, K) }
+struct K {
+    d: D
+    x: Nope
+}
+fn main() {}
+=== expect codes ===
+E0027 1:6
+E0030 4:8
+=== case never_built_enums_should_be_reported [4] ===
+=== source ===
+enum D { Q(K) }
+struct K { d: D }
+fn main() {}
+=== expect codes ===
+E0027 1:6
+=== case never_built_enums_should_be_reported [5] ===
+=== source ===
+enum C { Z(Bad) }
+enum Bad { Wrap(Bad) }
+fn main() {}
+=== expect codes ===
+E0027 2:6
+=== case never_built_enums_should_be_reported [6] ===
+=== source ===
+enum E {}
+enum F { G(E) }
+fn main() {}
+=== expect codes ===
+E0115 1:6
+=== case never_built_enums_should_be_reported [7] ===
+=== source ===
+struct C { n: i64 }
+enum A { X }
+enum E {}
+enum F { G(E) }
+fn main() {}
+=== expect codes ===
+E0115 3:6
+=== case never_built_enums_should_be_reported [8] ===
+=== source ===
+enum A { X(B) }
+enum B {
+    Y(A)
+    Z
+}
+fn main() {}
+=== expect codes ===
+=== case never_built_enums_should_be_reported [9] ===
+=== source ===
+enum L { Cons([L]) }
+fn main() {}
+=== expect codes ===
+=== case never_built_enums_should_be_reported [10] ===
+=== source ===
+enum L { Cons(L?) }
+fn main() {}
+=== expect codes ===
+=== case enum_construction_should_lower [0] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Expr.Num(2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect tir ===
+"(variant Expr.Num 2)"
+=== case enum_construction_should_lower [1] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Expr.Add(Expr.Num(2), Expr.Num(3))
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect tir ===
+"(variant Expr.Add (variant Expr.Num 2) (variant Expr.Num 3))"
+=== case enum_construction_should_lower [2] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = State.Idle
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect tir ===
+"(variant State.Idle)"
+=== case enum_construction_should_lower [3] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Shape.Rect(w: 2, h: 3)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect tir ===
+"(variant Shape.Rect 2 3)"
+=== case enum_construction_should_lower [4] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Shape.Boxed(Size(width: 2, height: 3))
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect tir ===
+"(variant Shape.Boxed (struct Size 2 3))"
+=== case enum_construction_should_lower [5] ===
+=== source ===
+struct Num {}
+fn main() {
+    let _ = Num()
+    let _ = Expr.Num(1)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+=== expect tir ===
+"(struct Num) (variant Expr.Num 1)"
+=== case construction_spills ===
+=== source ===
+fn f(xs: [i64], c: bool) -> i64 {
+    let _ = Shape.Pair(xs, if c { return 1 } else { 2 })
+    0
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect tir ===
+"(block (let #2 xs#0) (let #3 (if c#1 (block (return 1)) (block 2))) (variant Shape.Pair #2 #3))"
+=== case construction_errors [0] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Num(2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0117 2:13
+=== case construction_errors [1] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Idle
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0117 2:13
+=== case construction_errors [2] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Expr.Nmu(2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0118 2:18
+=== case construction_errors [3] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = State.Idle()
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0119 2:23
+=== case construction_errors [4] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Expr.Num
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0119 2:18
+=== case construction_errors [5] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Expr.Num(n: 2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0055 2:22
+=== case construction_errors [6] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Expr.Num(1, 2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0053 2:13
+=== case construction_errors [7] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Shape.Rect(h: 3, w: 2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0066 2:24
+=== case construction_errors [8] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Shape.Rect(w: 2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0056 2:13
+=== case construction_errors [9] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Shape.Rect(2, 3)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0065 2:24
+=== case construction_errors [10] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Shape.Rect(w: 2, h: 3, d: 4)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0064 2:36
+=== case construction_errors [11] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Shape.Rect(w: 2, x: 3)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 2:30
+=== case construction_errors [12] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = e.Num(1)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0120 2:15
+=== case construction_errors [13] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Expr.eval(e)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0120 2:18
+=== case construction_errors [14] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = s.w
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0121 2:15
+=== case construction_errors [15] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    s.w = 5
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0121 2:7
+=== case construction_errors [16] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = e.eval
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0057 2:15
+=== case construction_errors [17] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = e.nope()
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0063 2:15
+=== case construction_errors [18] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = nope
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0033 2:13
+=== case construction_errors [19] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Shape
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0105 2:13
+=== case a_failed_construction_should_keep_its_type [0] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _: bool = Shape.Rect(w: 2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0056 2:19
+E0032 2:19
+=== case a_failed_construction_should_keep_its_type [1] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _: bool = Expr.Num(n: 2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0032 2:19
+E0055 2:28
+=== case a_failed_construction_should_keep_its_type [2] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _: bool = Expr.Num(nope)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0032 2:19
+E0033 2:28
+=== case a_failed_construction_should_keep_its_type [3] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _: bool = Size(width: nope, height: 1)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0032 2:19
+E0033 2:31
+=== case bare_variant_should_yield_to_items [0] ===
+=== source ===
+fn main() {
+    let _ = Size
+}
+enum V {
+    Size
+    Shape
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+=== expect codes ===
+E0105 2:13
+=== case bare_variant_should_yield_to_items [1] ===
+=== source ===
+fn main() {
+    let _ = Shape
+}
+enum V {
+    Size
+    Shape
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+=== expect codes ===
+E0105 2:13
+=== case bare_variant_should_yield_to_items [2] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let Idle = 1
+    let _ = Idle(2)
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0052 3:13
+=== case bare_variant_should_yield_to_items [3] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let Idle = 1
+    let _ = Idle
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+=== case bare_variant_should_yield_to_items [4] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Idle
+}
+fn Idle() {
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+=== case bare_variant_should_yield_to_items [5] ===
+=== source ===
+fn g(e: Expr, s: Shape) {
+    let _ = Idle()
+}
+const Idle = 1
+fn h() {
+}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    fn eval(self) -> i64 {
+        0
+    }
+}
+enum State {
+    Idle
+    Running(i64)
+}
+enum Light {
+    Idle
+    On
+}
+enum Shape {
+    Rect(w: i64, h: i64)
+    Boxed(Size)
+    Pair([i64], i64)
+}
+struct Size {
+    width: i64
+    height: i64
+}
+fn main() {}
+=== expect codes ===
+E0052 2:13
+=== case enum_named_math ===
+=== source ===
+enum Math {
+    Pi
+}
+fn main() {
+    let _ = Math.sqrt(2)
+}
+=== expect codes ===
+E0118 5:18
+=== case mixed_labels_poison_construction ===
+=== source ===
+enum E {
+    V(a: i64, bool)
+}
+fn main() {
+    let _: bool = E.V(1, nope)
+}
+=== expect codes ===
+E0114 2:15
+E0033 5:26
+=== case enum_methods [0] ===
+=== source ===
+enum E {
+    A
+    B(i64)
+    fn same(self, o: E) -> bool { self == o }
+}
+fn main() {
+    let _ = E.A.same(E.B(1))
+}
+=== expect tir ===
+"(call E.same (variant E.A) (variant E.B 1))"
+=== case enum_methods [1] ===
+=== source ===
+enum E {
+    A
+    fn f(self) -> E { self }
+}
+fn main() {}
+=== expect clean ===
+=== case enum_name_shadowed ===
+=== source ===
+enum Shape {
+    Dot
+    Circle(i64)
+}
+fn main() {
+    let Shape = 1
+    let _ = Shape.Dot
+    let _ = Shape.Circle(2)
+}
+=== expect codes ===
+E0116 6:9
+=== case enum_value_rules_should_give_an_enum_the_value_codes [0] ===
+=== source ===
+fn g(e: E, f: F) {
+    let _ = e < e
+}
+enum E {
+    A(string)
+    B
+}
+enum F { C }
+fn main() {}
+=== expect codes ===
+E0159 2:13
+=== case enum_value_rules_should_give_an_enum_the_value_codes [1] ===
+=== source ===
+fn g(e: E, f: F) {
+    let _ = e == f
+}
+enum E {
+    A(string)
+    B
+}
+enum F { C }
+fn main() {}
+=== expect codes ===
+E0047 2:13
+=== case enum_value_rules_should_give_an_enum_the_value_codes [2] ===
+=== source ===
+const S = State.Idle
+enum State { Idle }
+fn main() {}
+=== expect codes ===
+E0086 1:11

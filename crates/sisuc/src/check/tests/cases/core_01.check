@@ -1,0 +1,1300 @@
+=== case duplicate_function ===
+=== source ===
+fn main() {}
+fn main() {}
+=== expect diagnostic ===
+E0034 2:4 "main"
+secondary: 1:4
+=== case main_signatures [0] ===
+=== source ===
+fn main() {}
+=== expect codes ===
+=== case main_signatures [1] ===
+=== source ===
+fn main(args: [string]) {}
+=== expect codes ===
+=== case main_signatures [2] ===
+=== source ===
+fn main(xs: [string]) {}
+=== expect codes ===
+=== case main_signatures [3] ===
+=== source ===
+fn main(argc: i64, argv: [string]) {}
+=== expect codes ===
+E0029 1:4
+=== case main_signatures [4] ===
+=== source ===
+fn main() -> i64 { 0 }
+=== expect codes ===
+E0029 1:4
+=== case main_signatures [5] ===
+=== source ===
+fn main(args: [i64]) {}
+=== expect codes ===
+E0029 1:4
+=== case main_signatures [6] ===
+=== source ===
+fn main(x: i64) {}
+=== expect codes ===
+E0029 1:4
+=== case main_signatures [7] ===
+=== source ===
+fn main(args: [string]?) {}
+=== expect codes ===
+E0029 1:4
+=== case main_signatures [8] ===
+=== source ===
+fn main(args: [Bogus]) {}
+=== expect codes ===
+E0030 1:16
+=== case main_signatures [9] ===
+=== source ===
+fn main() -> Bogus {}
+=== expect codes ===
+E0030 1:14
+=== case unknown_type ===
+=== source ===
+fn main() { let x: str = 1 }
+=== expect diagnostic ===
+E0030 1:20 "str"
+=== case unknown_name ===
+=== source ===
+fn main() { print(y) }
+=== expect diagnostic ===
+E0033 1:19 "y"
+=== case unknown_function ===
+=== source ===
+fn main() { g() }
+=== expect diagnostic ===
+E0052 1:13 "g"
+=== case shadow_in_block ===
+=== source ===
+fn main() {
+    let x = 1
+    let x = 2
+}
+=== expect tir ===
+"(let x#0 1)"
+"(let x#1 2)"
+=== case repeated_param ===
+=== source ===
+fn f(a: i64, a: i64) {}
+fn main() {}
+=== expect diagnostic ===
+E0039 1:14 "a"
+secondary: 1:6
+=== case repeated_param_is_poisoned ===
+=== source ===
+fn f(a: i64, a: i64) {
+    a = 1
+    print(a + true)
+}
+fn main() {}
+=== expect codes ===
+E0039 1:14
+=== case functions_should_resolve_in_any_order ===
+=== source ===
+fn main() { print(f(1)) }
+fn f(n: i64) -> i64 { n }
+=== expect clean ===
+=== case variable_may_shadow_a_param ===
+=== source ===
+fn f(n: i64) {
+    let mut n = n
+    n = 1
+}
+fn main() {}
+=== expect clean ===
+=== case every_error_in_one_run ===
+=== source ===
+fn main() {
+    print(a)
+    let b: bool = 1
+    print(1 + true)
+}
+=== expect codes ===
+E0033 2:11
+E0032 3:19
+E0032 4:15
+=== case poisoned_binding_reports_once ===
+=== source ===
+fn main() {
+    let x = nope
+    print(x + 1)
+}
+=== expect codes ===
+E0033 2:13
+=== case poisoned_operand_checks_siblings ===
+=== source ===
+fn f(a: i64, b: i64) {}
+fn main() {
+    f(nope, 1 + true)
+}
+=== expect codes ===
+E0033 3:7
+E0032 3:17
+=== case an_if_with_a_failed_branch_should_be_untyped ===
+=== source ===
+fn main() {
+    let y = if true { nope } else { 1 }
+    print(y + true)
+}
+=== expect codes ===
+E0033 2:23
+=== case unknown_let_type_poisons ===
+=== source ===
+fn main() {
+    let x: str = 1
+    print(x + true)
+}
+=== expect codes ===
+E0030 2:12
+=== case unknown_param_type_still_checks_body ===
+=== source ===
+fn f(a: str) -> i64 { true }
+fn main() { let _ = f(1) }
+=== expect codes ===
+E0030 1:9
+E0032 1:23
+=== case duplicate_checked_against_own_signature ===
+=== source ===
+fn f(a: i64) {}
+fn f(b: bool) -> bool { b }
+fn main() {}
+=== expect codes ===
+E0034 2:4
+=== case duplicate_call_resolves_to_first ===
+=== source ===
+fn f(a: i64) -> i64 { a }
+fn f(b: bool) -> bool { b }
+fn main() {
+    print(f(1))
+}
+=== expect codes ===
+E0034 2:4
+=== case failed_call_still_checks_arguments [0] ===
+=== source ===
+fn main() {
+    g(1 + true)
+}
+=== expect codes ===
+E0052 2:5
+E0032 2:11
+=== case failed_call_still_checks_arguments [1] ===
+=== source ===
+fn f(a: i64) {}
+fn main() {
+    f(1 + true, 2)
+}
+=== expect codes ===
+E0053 3:5
+E0032 3:11
+=== case failed_call_still_checks_arguments [2] ===
+=== source ===
+fn main() {
+    print(1 + true, 2)
+}
+=== expect codes ===
+E0059 2:5
+E0032 2:15
+=== case duplicate_body_still_checked ===
+=== source ===
+fn f() {}
+fn f() { print(nope) }
+fn main() {}
+=== expect codes ===
+E0034 2:4
+E0033 2:16
+=== case missing_main_and_body_error ===
+=== source ===
+fn f() { print(nope) }
+=== expect codes ===
+E0028 1:1
+E0033 1:16
+=== case duplicate_body_uses_own_return_type ===
+=== source ===
+fn f() -> i64 { 1 }
+fn f() -> bool { true }
+fn main() {}
+=== expect codes ===
+E0034 2:4
+=== case if_with_failed_and_never_branches_is_error ===
+=== source ===
+fn main() {
+    let c = true
+    let x = if c { nope } else { return }
+    print(1)
+}
+=== expect codes ===
+E0033 3:20
+=== case failed_rule_should_make_its_expression_error [0] ===
+prelude: std
+=== source ===
+fn main() {
+    let x = -true
+    print(x == false)
+}
+=== expect codes ===
+E0032 2:14
+=== case failed_rule_should_make_its_expression_error [1] ===
+prelude: std
+=== source ===
+fn main() {
+    let x = true + 1
+    print(x == false)
+}
+=== expect codes ===
+E0032 2:13
+=== case failed_rule_should_make_its_expression_error [2] ===
+prelude: std
+=== source ===
+fn main() {
+    let x = 1 + true
+    print(x == false)
+}
+=== expect codes ===
+E0032 2:17
+=== case failed_rule_should_make_its_expression_error [3] ===
+prelude: std
+=== source ===
+fn main() {
+    let x = true < false
+    print(x + 1)
+}
+=== expect codes ===
+E0159 2:13
+=== case failed_rule_should_make_its_expression_error [4] ===
+prelude: std
+=== source ===
+fn main() {
+    let x = 1 == true
+    print(x + 1)
+}
+=== expect codes ===
+E0047 2:13
+=== case failed_rule_should_make_its_expression_error [5] ===
+prelude: std
+=== source ===
+fn main() {
+    let x = if true { 1 } else { false }
+    print(x == false)
+}
+=== expect codes ===
+E0032 2:13
+=== case warning_only_program_lowers ===
+=== source ===
+fn main() {
+    let mut x = 1
+    print(x)
+}
+=== expect codes ===
+W0002 2:13
+=== case warning_and_error_in_position_order ===
+=== source ===
+fn main() {
+    let mut x = 1
+    print(nope)
+}
+=== expect codes ===
+W0002 2:13
+E0033 3:11
+=== case jump_should_be_an_error_when_no_loop_holds_it [0: break] ===
+=== source ===
+fn main() { break }
+=== expect codes ===
+E0038 1:13
+=== case jump_should_be_an_error_when_no_loop_holds_it [1: continue] ===
+=== source ===
+fn main() { continue }
+=== expect codes ===
+E0038 1:13
+=== case jump_should_be_an_error_when_no_loop_holds_it [2: break after a while] ===
+=== source ===
+fn f(c: bool) {
+    while c { break }
+    break
+}
+fn main() {}
+=== expect codes ===
+E0038 3:5
+=== case jump_should_be_an_error_when_no_loop_holds_it [3: break after a while let] ===
+=== source ===
+fn f(n: i64?) {
+    while let x = n {}
+    break
+}
+fn main() {}
+=== expect codes ===
+E0038 3:5
+=== case a_block_should_take_the_value_and_type_of_its_tail [0] ===
+=== source ===
+fn main() {
+    let a: u8 = { let w = 2
+ 3 }
+}
+=== expect tir ===
+"(block (let w#0 2) 3u8)"
+=== case a_block_should_take_the_value_and_type_of_its_tail [1] ===
+=== source ===
+fn main() {
+    let u = { print(1) }
+}
+=== expect clean ===
+=== case block_joins_never ===
+=== source ===
+fn f(c: bool) -> i64 {
+    let x = { if c { return 1 } else { 2 } }
+    x
+}
+fn main() {}
+=== expect clean ===
+=== case block_ending_in_never [0] ===
+=== source ===
+fn f(c: bool) -> i64 {
+    let x: i64 = { return 1 }
+    x
+}
+fn main() {}
+=== expect codes ===
+E0043 2:18
+=== case block_ending_in_never [1] ===
+=== source ===
+fn f(c: bool) -> i64 {
+    let x: i64 = if c { return 1 } else { return 2 }
+    x
+}
+fn main() {}
+=== expect codes ===
+E0043 2:18
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [0: repro] ===
+=== source ===
+enum Only {
+    One(i64)
+}
+
+fn main() {
+    let w: Only = Only.One("x")
+    let One(n) = w
+    print(n)
+}
+=== expect codes ===
+E0032 6:28
+E0174 7:9
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [1: use_i64] ===
+=== source ===
+enum Only {
+    One(i64)
+}
+
+fn main() {
+    let w: Only = Only.One("x")
+    let q: i64 = w
+    print(q)
+}
+=== expect codes ===
+E0032 6:28
+E0032 7:18
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [2: direct_mismatch] ===
+=== source ===
+fn main() {
+    let w: i64 = "x"
+    let q: string = w
+    print(q)
+}
+=== expect codes ===
+E0032 2:18
+E0032 3:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [3: unknown_name] ===
+=== source ===
+fn main() {
+    let w: i64 = nope
+    let q: string = w
+    print(q)
+}
+=== expect codes ===
+E0033 2:18
+E0032 3:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [4: mut_unknown] ===
+=== source ===
+fn main() {
+    let mut w: i64 = nope
+    w = "s"
+    print(w)
+}
+=== expect codes ===
+E0033 2:22
+E0032 3:9
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [5: mut_assign] ===
+=== source ===
+fn main() {
+    let mut w: i64 = "x"
+    w = "y"
+    print(w)
+}
+=== expect codes ===
+E0032 2:22
+E0032 3:9
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [6: optional] ===
+=== source ===
+fn main() {
+    let w: i64? = nope
+    let q: i64 = w
+    print(q)
+}
+=== expect codes ===
+E0033 2:19
+E0032 3:18
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [7: if_let] ===
+=== source ===
+fn main() {
+    let w: i64? = nope
+    if let Some(v) = w {
+        let s: string = v
+        print(s)
+    }
+}
+=== expect codes ===
+E0033 2:19
+E0032 4:25
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [8: method] ===
+=== source ===
+struct Node {
+    v: i64
+}
+
+fn main() {
+    let n: Node = Node(v: "x")
+    print(n.w)
+}
+=== expect codes ===
+E0032 6:27
+E0063 7:13
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [9: never] ===
+=== source ===
+fn f() -> i64 {
+    let x: i64 = return 1
+    let s: string = x
+    0
+}
+
+fn main() {
+    print(f())
+}
+=== expect codes ===
+E0043 2:18
+E0032 3:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [10: branch_other] ===
+=== source ===
+fn main() {
+    let w: i64 = if true { nope } else { "s" }
+    let q: string = w
+    print(q)
+}
+=== expect codes ===
+E0033 2:28
+E0032 2:42
+E0032 3:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [11: if_branch] ===
+=== source ===
+fn main() {
+    let w: i64 = if true { nope } else { 2 }
+    let q: string = w
+    print(q)
+}
+=== expect codes ===
+E0033 2:28
+E0032 3:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [12: unannotated] ===
+=== source ===
+fn main() {
+    let w = nope
+    let q: string = w
+    print(q)
+}
+=== expect codes ===
+E0033 2:13
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [13: const] ===
+=== source ===
+const X: i64 = "x"
+
+fn main() {
+    let q: string = X
+    print(q)
+}
+=== expect codes ===
+E0032 1:16
+E0032 4:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [14: unresolved_annotation] ===
+=== source ===
+fn main() {
+    let w: Nope = 1
+    let q: string = w
+    print(q)
+}
+=== expect codes ===
+E0030 2:12
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [15: underscore] ===
+=== source ===
+fn main() {
+    let _: i64 = "x"
+}
+=== expect codes ===
+E0032 2:18
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [16: in_method] ===
+=== source ===
+struct C {
+    fn m(self) {
+        let w: i64 = "x"
+        let q: string = w
+        print(q)
+    }
+}
+
+fn main() {
+    C().m()
+}
+=== expect codes ===
+E0032 3:22
+E0032 4:25
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [17: nested_block] ===
+=== source ===
+fn main() {
+    if true {
+        let w: i64 = "x"
+        let q: string = w
+        print(q)
+    }
+}
+=== expect codes ===
+E0032 3:22
+E0032 4:25
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [18: match_arm] ===
+=== source ===
+fn main() {
+    let k = 1
+    match k {
+        0 => {
+            let w: i64 = "x"
+            let q: string = w
+            print(q)
+        }
+        _ => {}
+    }
+}
+=== expect codes ===
+E0032 5:26
+E0032 6:29
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [19: generic_array] ===
+=== source ===
+fn main() {
+    let xs: [i64] = nope
+    let s: string = xs
+    print(s)
+}
+=== expect codes ===
+E0033 2:21
+E0032 3:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [20: class_method_call] ===
+=== source ===
+struct Node {
+    v: i64
+    fn get(self) -> i64 { self.v }
+}
+
+fn main() {
+    let n: Node = Node(v: "x")
+    let s: string = n.get()
+    print(s)
+}
+=== expect codes ===
+E0032 7:27
+E0032 8:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [21: any_type] ===
+=== source ===
+interface Named {
+    fn name(self) -> string
+}
+struct Rock {}
+
+fn main() {
+    let n: any Named = Rock()
+    let i: i64 = n.name()
+    print(i)
+}
+=== expect codes ===
+E0154 7:24
+E0032 8:18
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [22: type_param] ===
+=== source ===
+fn g<T>(v: T) {
+    let w: T = nope
+    let s: string = w
+    print(s)
+}
+
+fn main() {
+    g(1)
+}
+=== expect codes ===
+E0033 2:16
+E0032 3:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [23: shadow] ===
+=== source ===
+fn main() {
+    let w = "s"
+    let w: i64 = nope
+    let q: string = w
+    print(q)
+}
+=== expect codes ===
+E0033 3:18
+E0032 4:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [24: never_branch] ===
+=== source ===
+fn f(c: bool) -> i64 {
+    let x: i64 = if c { return 1 } else { nope }
+    let s: string = x
+    0
+}
+
+fn main() {
+    print(f(true))
+}
+=== expect codes ===
+E0033 2:43
+E0032 3:21
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [25: never_after] ===
+=== source ===
+fn f() -> i64 {
+    let x: i64 = return 1
+    print(x)
+    0
+}
+
+fn main() {
+    print(f())
+}
+=== expect codes ===
+E0043 2:18
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [26: correct_use] ===
+=== source ===
+fn main() {
+    let w: i64 = "x"
+    let w2 = w + 1
+    print(w2)
+}
+=== expect codes ===
+E0032 2:18
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [27: let_else] ===
+=== source ===
+fn main() {
+    let Some(v) = nope else { return }
+    let s: string = v
+    print(s)
+}
+=== expect codes ===
+E0033 2:19
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [28: wrong_annotation] ===
+=== source ===
+fn main() {
+    let w: string = 5
+    print(w + 1)
+}
+=== expect codes ===
+E0032 2:21
+E0032 3:15
+=== case failed_value_of_an_annotated_let_should_keep_the_declared_type [29: array_literal] ===
+=== source ===
+fn main() {
+    let x: [i64] = [true]
+    print(x + true)
+}
+=== expect codes ===
+E0032 2:21
+E0032 3:11
+=== case break_in_loop_inside_header ===
+=== source ===
+fn main() {
+    while { loop { break }
+ true } { break }
+}
+=== expect clean ===
+=== case statement_after_break ===
+=== source ===
+fn main() {
+    loop {
+        break
+        print(1)
+    }
+}
+=== expect codes ===
+W0001 4:9
+=== case while_true_without_break_is_never ===
+=== source ===
+fn f() -> i64 {
+    while true {}
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+=== case parenthesized_true_is_endless ===
+=== source ===
+fn f() -> i64 {
+    while (true) {}
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+=== case code_after_endless_loop_is_unreachable ===
+=== source ===
+fn main() {
+    while true {}
+    print(1)
+}
+=== expect codes ===
+W0009 2:5
+W0001 3:5
+=== case return_from_endless_loop [0] ===
+=== source ===
+fn first_zero(xs: [i64]) -> i64 {
+    let mut i = 0
+    while true {
+        if xs[i] == 0 {
+            return i
+        }
+        i += 1
+    }
+}
+fn main() {}
+=== expect codes ===
+W0009 3:5
+=== case return_from_endless_loop [1] ===
+=== source ===
+fn f() -> i64 {
+    while true { panic("x") }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+=== case todo_in_endless_loop ===
+=== source ===
+fn f() -> i64 {
+    while true { todo }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+W0003 2:18
+=== case continue_in_endless_loop ===
+=== source ===
+fn f() -> i64 {
+    while true { continue }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+=== case inner_break_leaves_only_the_inner_loop ===
+=== source ===
+fn f(c: bool, xs: [i64], o: i64?) -> i64 {
+    while true {
+        while c { break }
+        while let y = o { break }
+        for x in xs { break }
+    }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+=== case break_makes_endless_loop_unit ===
+=== source ===
+fn f(c: bool) -> i64 {
+    while true {
+        if c { break }
+    }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+E0031 5:1
+=== case break_in_a_value_makes_endless_loop_unit ===
+=== source ===
+fn f(c: bool) -> i64 {
+    while true {
+        let x = if c { break } else { 1 }
+    }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+E0031 5:1
+=== case unreachable_break_still_counts ===
+=== source ===
+fn f() -> i64 {
+    while true {
+        return 1
+        break
+    }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+W0001 4:9
+E0031 6:1
+=== case only_the_literal_is_endless [0] ===
+=== source ===
+fn f() -> i64 {
+    while 1 == 1 { return 1 }
+}
+fn main() {}
+=== expect codes ===
+E0031 3:1
+=== case only_the_literal_is_endless [1] ===
+=== source ===
+const T = true
+fn f() -> i64 {
+    while T { return 1 }
+}
+fn main() {}
+=== expect codes ===
+E0031 4:1
+=== case failed_endless_body_reports_no_missing_value ===
+=== source ===
+fn f() -> i64 {
+    while true { missing }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+E0033 2:18
+=== case failed_body_with_break_stays_unit ===
+=== source ===
+fn f() -> i64 {
+    while true {
+        missing
+        break
+    }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+E0033 3:9
+E0031 6:1
+=== case break_in_inner_header_does_not_count ===
+=== source ===
+fn f() -> i64 {
+    while true {
+        while { break
+ true } {}
+    }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+E0082 3:17
+=== case loop_without_break_is_never ===
+=== source ===
+fn f() -> i64 {
+    loop {}
+}
+fn main() {}
+=== expect clean ===
+=== case loop_value_is_its_breaks_type ===
+=== source ===
+fn f(c: bool) -> i64 {
+    loop {
+        if c { break 1 }
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case expected_type_checks_every_break ===
+=== source ===
+fn f(c: bool) -> i64? {
+    loop {
+        if c { break None }
+        break 5
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case loop_after_coalesce_is_its_values_type ===
+=== source ===
+fn opt() -> i64? { None }
+fn main() {
+    let x: i64 = opt() ?? loop { break 7 }
+    print(x)
+}
+=== expect clean ===
+=== case loop_in_a_later_branch_is_its_values_type ===
+=== source ===
+fn main() {
+    let c = true
+    let q = if c { loop { break 1 } } else { loop { break 2 } }
+    print(q + 1)
+}
+=== expect clean ===
+=== case string_loop_in_a_later_branch_is_not_optional ===
+=== source ===
+fn main() {
+    let c = true
+    let s = if c { "a" } else { loop { break "b" } }
+    print(s.len())
+}
+=== expect clean ===
+=== case loop_in_a_later_match_arm_is_its_values_type ===
+=== source ===
+fn main() {
+    let c = true
+    let m = match c {
+        true => loop { break 3 }
+        false => loop { break 4 }
+    }
+    print(m + 1)
+}
+=== expect clean ===
+=== case never_values_make_loop_never ===
+=== source ===
+fn f() -> i64 {
+    loop { break panic("x") }
+    1
+}
+fn main() {}
+=== expect codes ===
+W0001 3:5
+=== case break_never_value_is_allowed ===
+=== source ===
+fn f(c: bool) -> i64 {
+    loop {
+        if c { break panic("x") }
+        break 1
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case failed_value_reports_once ===
+=== source ===
+fn f() -> i64 {
+    loop { break missing }
+}
+fn main() {}
+=== expect codes ===
+E0033 2:18
+=== case unknown_return_type_should_check_no_break_value_against_it [0] ===
+=== source ===
+fn f(c: bool) -> Missing {
+    loop {
+        if c { break 1 }
+        break "x"
+    }
+}
+fn main() {}
+=== expect codes ===
+E0030 1:18
+E0032 2:5
+=== case unknown_return_type_should_check_no_break_value_against_it [1] ===
+=== source ===
+fn f(c: bool) -> Missing {
+    loop {
+        if c { break 1 }
+        break 2
+    }
+}
+fn main() {}
+=== expect codes ===
+E0030 1:18
+=== case labeled_break_targets_outer_loop ===
+=== source ===
+fn f(xs: [i64]) {
+    outer: for x in xs {
+        for y in xs { break outer }
+    }
+}
+fn main() {}
+=== expect tir ===
+"(break ^1)"
+=== case labeled_continue_depth ===
+=== source ===
+fn f(xs: [i64]) {
+    outer: for x in xs {
+        for y in xs { continue outer }
+    }
+}
+fn main() {}
+=== expect tir ===
+"(continue ^1)"
+=== case labeled_break_value_from_inner_loop [0] ===
+=== source ===
+fn f(xs: [i64]) {
+    let v = rows: loop {
+        for x in xs {
+            if x > 0 { break rows x }
+        }
+    }
+    let w: i64 = v
+}
+fn main() {}
+=== expect clean ===
+=== case labeled_break_value_from_inner_loop [1] ===
+=== source ===
+fn f(xs: [i64]) {
+    let v = rows: loop {
+        for x in xs {
+            if x > 0 { break rows x }
+        }
+    }
+    let w: i64 = v
+}
+fn main() {}
+=== expect tir ===
+"(break ^1 x#"
+=== case labeled_break_counts_for_outer_never ===
+=== source ===
+fn f(xs: [i64]) -> i64 {
+    outer: loop {
+        for x in xs { break outer }
+    }
+}
+fn main() {}
+=== expect codes ===
+E0031 5:1
+=== case continue_to_missing_label_in_header_is_missing_label ===
+=== source ===
+fn main() {
+    while { continue nope; true } { }
+}
+=== expect codes ===
+E0144 2:22
+=== case labeled_continue_outside_loop ===
+=== source ===
+fn main() {
+    continue nope
+}
+=== expect codes ===
+E0038 2:5
+=== case break_name_is_a_label_only_near_one [0] ===
+=== source ===
+fn f() {
+    outer: for x in [1] {
+        break nope
+    }
+}
+fn main() {}
+=== expect codes ===
+E0141 3:15
+=== case break_name_is_a_label_only_near_one [1] ===
+=== source ===
+fn f() {
+    let outr = 1
+    outer: for x in [1] {
+        break outr
+    }
+}
+fn main() {}
+=== expect codes ===
+E0141 4:15
+=== case a_skipped_break_value_should_fail_only_the_loops_its_breaks_can_give_a_value [0] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let a = loop { while c { break 2 }; break 1 }
+    print(a + true)
+}
+=== expect codes ===
+E0141 3:36
+E0032 4:15
+=== case a_skipped_break_value_should_fail_only_the_loops_its_breaks_can_give_a_value [1] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let a = outer: loop { while c { break (if c { break outer 3 } else { 2 }) }; break 1 }
+    print(a + true)
+}
+=== expect codes ===
+E0141 3:43
+=== case a_skipped_break_value_should_fail_only_the_loops_its_breaks_can_give_a_value [2] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    w: while c {
+        let a = loop { break w (if c { break 2 } else { 3 }) }
+        print(a + 1)
+    }
+}
+=== expect codes ===
+E0141 4:32
+=== case header_jump_leaves_target_untyped ===
+=== source ===
+fn main() {
+    loop {
+        while { break; true } { }
+    }
+    print(1)
+}
+=== expect codes ===
+E0082 3:17
+=== case unknown_type_in_signature ===
+=== source ===
+fn f(a: str) {}
+fn main() {}
+=== expect diagnostic ===
+E0030 1:9 "str"
+=== case comparison_should_be_an_error_when_its_sides_have_different_types ===
+=== source ===
+fn main() { print(1 == true) }
+=== expect diagnostic ===
+E0047 1:19 "1 == true"
+=== case wrong_type_should_be_reported_at_the_value_that_has_it [0: if condition] ===
+=== source ===
+fn main() { if 1 { } }
+=== expect codes ===
+E0032 1:16
+=== case wrong_type_should_be_reported_at_the_value_that_has_it [1: while condition] ===
+=== source ===
+fn main() { while 1 { } }
+=== expect codes ===
+E0032 1:19
+=== case wrong_type_should_be_reported_at_the_value_that_has_it [2: arithmetic operand] ===
+=== source ===
+fn main() { print(1 + true) }
+=== expect codes ===
+E0032 1:23
+=== case wrong_type_should_be_reported_at_the_value_that_has_it [3: not operand] ===
+=== source ===
+fn main() { print(!1) }
+=== expect codes ===
+E0032 1:20
+=== case wrong_type_should_be_reported_at_the_value_that_has_it [4: argument] ===
+=== source ===
+fn f(a: i64) {}
+fn main() { f(true) }
+=== expect codes ===
+E0032 2:15
+=== case arity [0] ===
+=== source ===
+fn f(a: i64) {}
+fn main() { f() }
+=== expect diagnostic ===
+E0053 2:13 "f()"
+=== case arity [1] ===
+=== source ===
+fn f(a: i64, b: i64) {}
+fn main() { f(1) }
+=== expect diagnostic ===
+E0053 2:13 "f(1)"
+=== case print_should_take_exactly_one_value [0: no argument] ===
+=== source ===
+fn main() { print() }
+=== expect codes ===
+E0059 1:13
+=== case print_should_take_exactly_one_value [1: two arguments] ===
+=== source ===
+fn main() { print(1, 2) }
+=== expect codes ===
+E0059 1:13
+=== case print_should_take_exactly_one_value [2: argument with no value] ===
+=== source ===
+fn main() { print(if true { 1 }) }
+=== expect codes ===
+E0043 1:19
+=== case binding_a_unit_should_check_clean ===
+=== source ===
+fn g() {}
+fn main() { let x = g() }
+=== expect clean ===
+=== case if_without_else_has_no_value ===
+=== source ===
+fn main() {
+    let x = if true { 1 }
+}
+=== expect codes ===
+E0043 2:13
+=== case if_branches_of_two_types_should_report_at_the_if ===
+=== source ===
+fn main() {
+    let x = if true { 1 } else { false }
+}
+=== expect codes ===
+E0032 2:13
+=== case body_value_type ===
+=== source ===
+fn f() -> i64 {
+    true
+}
+fn main() {}
+=== expect codes ===
+E0032 2:5
+=== case return_value_type ===
+=== source ===
+fn f() -> i64 {
+    return true
+}
+fn main() {}
+=== expect codes ===
+E0032 2:12
+=== case return_needs_value ===
+=== source ===
+fn f() -> i64 {
+    return
+}
+fn main() {}
+=== expect codes ===
+E0036 2:5
+=== case return_value_in_unit_fn ===
+=== source ===
+fn main() {
+    return 1
+}
+=== expect codes ===
+E0037 2:12
+=== case all_paths_return_is_fine ===
+=== source ===
+fn sign(n: i64) -> i64 {
+    if n < 0 { return -1 } else { return 1 }
+}
+fn main() {}
+=== expect clean ===
+=== case all_paths_of_if_let_return_is_fine ===
+=== source ===
+fn f(x: i64?) -> i64 {
+    if let v = x { return v } else { return 0 }
+}
+fn main() {}
+=== expect clean ===
+=== case never_as_return_value ===
+=== source ===
+fn f(c: bool) -> i64 {
+    return if c { return 1 } else { return 2 }
+}
+fn main() {}
+=== expect codes ===
+E0043 2:12
+=== case annotated_let_type ===
+=== source ===
+fn main() { let x: bool = 1 }
+=== expect codes ===
+E0032 1:27
+=== case annotated_let_matches ===
+=== source ===
+fn main() {
+    let x: bool = true
+    print(x)
+}
+=== expect clean ===
+=== case never_as_initializer ===
+=== source ===
+fn f(c: bool) -> i64 {
+    let x = if c { return 1 } else { return 2 }
+    x
+}
+fn main() {}
+=== expect codes ===
+E0043 2:13
+=== case never_as_condition ===
+=== source ===
+fn f(c: bool) -> i64 {
+    while if c { return 1 } else { return 2 } {}
+    1
+}
+fn main() {}
+=== expect codes ===
+E0043 2:11

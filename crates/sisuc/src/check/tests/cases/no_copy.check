@@ -1,0 +1,730 @@
+=== case move_marks_should_match_requirement [0: move self on plain self requirement] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { name: string }
+interface R { fn read(self) }
+struct S: R { fn read(move self) {} }
+fn main() {}
+=== expect errors ===
+E0152 3:18
+=== case move_marks_should_match_requirement [1: move param on plain param requirement] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { name: string }
+interface P { fn put(self, f: File) }
+struct S: P { fn put(self, move f: File) {} }
+fn main() {}
+=== expect errors ===
+E0152 3:18
+=== case move_marks_should_match_requirement [2: plain param on move param requirement] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { name: string }
+interface P { fn put(self, move f: File) }
+struct S: P { fn put(self, f: File) {} }
+fn main() {}
+=== expect errors ===
+E0152 3:18
+=== case move_marks_should_match_requirement [3: matching move param requirement] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { name: string }
+interface P { fn put(self, move f: File) }
+struct S: P { fn put(self, move f: File) {} }
+fn main() {}
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [0: extend struct] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+extend File: NoCopy {}
+fn main() {}
+=== expect errors ===
+E0190 4:14
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [1: enum declaration] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+enum E: NoCopy { A }
+fn main() {}
+=== expect errors ===
+E0190 4:9
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [2: interface inherit] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+interface I: NoCopy {}
+fn main() {}
+=== expect errors ===
+E0190 4:14
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [3: any NoCopy param] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+fn f(x: any NoCopy) {}
+fn main() {}
+=== expect errors ===
+E0190 4:13
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [4: any NoCopy value gives single error] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+fn main() {
+    let a: any NoCopy = File()
+}
+=== expect errors ===
+E0190 5:16
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [5: extend enum] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+enum E { A }
+extend E: NoCopy {}
+fn main() {}
+=== expect errors ===
+E0190 5:11
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [6: associated type bound] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+interface I { type A: NoCopy }
+fn main() {}
+=== expect errors ===
+E0190 4:23
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [7: interface type param] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+interface I<T: NoCopy> { fn m(self, x: T) }
+fn main() {}
+=== expect errors ===
+E0190 4:16
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [8: extend primitive] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+extend i64: NoCopy {}
+fn main() {}
+=== expect errors ===
+E0155 4:8
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [9: extend interface] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+extend R: NoCopy {}
+fn main() {}
+=== expect errors ===
+E0147 4:8
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [10: any R & NoCopy] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+fn f(x: any R & NoCopy) {}
+fn main() {}
+=== expect errors ===
+E0165 4:15
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [11: NoCopy as type] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+fn f(x: NoCopy) {}
+fn main() {}
+=== expect errors ===
+E0147 4:9
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [12: NoCopy as value] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+fn f() { let x = NoCopy() }
+fn main() {}
+=== expect errors ===
+E0105 4:18
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [13: struct NoCopy redeclares language interface] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+struct NoCopy {}
+fn main() {}
+=== expect errors ===
+E0026 4:8
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [14: beside conformance] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+struct S: NoCopy, K {}
+fn main() {}
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [15: beside bound] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+fn f<T: NoCopy & R>(x: T) -> i64 { x.n() }
+fn main() {}
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [16: interface requirement] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+interface I { fn m<T: NoCopy>(self, x: T) }
+fn main() {}
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [17: enum type param] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+enum E<T: NoCopy> { A(T) }
+fn main() {}
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [18: extend type param] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+struct B<T: NoCopy> { v: T }
+extend<T: NoCopy> B<T> { fn m(self) {} }
+fn main() { B(v: File()).m() }
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [19: primitive meets NoCopy] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+interface R { fn n(self) -> i64 }
+fn f<T: NoCopy>(x: T) {}
+fn main() { f(1) }
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [20: let NoCopy is valid] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let NoCopy = 1
+    print(NoCopy)
+}
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [21: type alias to any NoCopy] ===
+mode: checked_with_prelude
+=== source ===
+type Bad = any NoCopy
+fn main() {}
+=== expect errors ===
+E0190 1:16
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [22: type alias to any Display is valid] ===
+mode: checked_with_prelude
+=== source ===
+type Shown = any Display
+fn f(x: Shown) { print(x) }
+fn main() { f(1) }
+=== expect errors ===
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [23: bound does not give copy] ===
+mode: checked_with_prelude
+=== source ===
+fn p<T>(x: T) {}
+fn f<T: NoCopy>(x: T) { p(x) }
+fn main() {}
+=== expect errors ===
+E0187 2:27
+=== case no_copy_should_be_allowed_only_on_structs_and_valid_bounds [24: uncounted NoCopy struct needs move] ===
+mode: checked_with_prelude
+=== source ===
+struct D: NoCopy { n: i64 }
+fn main() {
+    let a = D(n: 1)
+    let b = a
+}
+=== expect errors ===
+E0183 4:13
+=== case mut_move_arg_and_move_self_annotation_should_be_e0011 [0: f(mut move x)] ===
+mode: checked_with_prelude
+=== source ===
+fn f(mut x: i64) {}
+fn main() {
+    let mut a = 1
+    f(mut move a)
+}
+=== expect errors ===
+E0011 4:11
+=== case mut_move_arg_and_move_self_annotation_should_be_e0011 [1: f(mut x: move c)] ===
+mode: checked_with_prelude
+=== source ===
+fn f(mut x: i64) {}
+fn main() {
+    let mut a = 1
+    f(mut x: move a)
+}
+=== expect errors ===
+E0011 4:14
+=== case mut_move_arg_and_move_self_annotation_should_be_e0011 [2: f(x: mut move c)] ===
+mode: checked_with_prelude
+=== source ===
+fn f(mut x: i64) {}
+fn main() {
+    let mut a = 1
+    f(x: mut move a)
+}
+=== expect errors ===
+E0011 4:14
+=== case mut_move_arg_and_move_self_annotation_should_be_e0011 [3: move self with type annotation] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    fn close(move self: S) {}
+}
+fn main() {}
+=== expect errors ===
+E0011 2:23
+=== case mut_move_arg_and_move_self_annotation_should_be_e0011 [4: move self with type annotation in extend] ===
+mode: checked_with_prelude
+=== source ===
+struct S {}
+extend S {
+    fn close(move self: S) {}
+}
+fn main() {}
+=== expect errors ===
+E0011 3:23
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [0: struct alias] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+fn f<T: NoCopy>(x: A<T>) {}
+fn main() {}
+=== expect errors ===
+E0187 3:20
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [1: enum alias] ===
+mode: checked_with_prelude
+=== source ===
+enum E<T> { V(T) }
+type A<T> = E<T>
+fn f<T: NoCopy>(x: A<T>) {}
+fn main() {}
+=== expect errors ===
+E0187 3:20
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [2: compound NoCopy bound] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+fn f<T: Eq & NoCopy>(x: A<T>) {}
+fn main() {}
+=== expect errors ===
+E0187 3:25
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [3: struct type param] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+struct S<T: NoCopy> { x: A<T> }
+fn main() {}
+=== expect errors ===
+E0187 3:26
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [4: struct method] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+struct S {
+    fn m<T: NoCopy>(self, x: A<T>) {}
+}
+fn main() {}
+=== expect errors ===
+E0187 4:30
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [5: enum type param] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+enum E<T: NoCopy> { V(A<T>) }
+fn main() {}
+=== expect errors ===
+E0187 3:23
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [6: enum method] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+enum E {
+    V
+    fn m<T: NoCopy>(self, x: A<T>) {}
+}
+fn main() {}
+=== expect errors ===
+E0187 5:30
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [7: extend method] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+struct W {}
+extend W {
+    fn m<T: NoCopy>(self, x: A<T>) {}
+}
+fn main() {}
+=== expect errors ===
+E0187 5:30
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [8: extend type param] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+extend<T: NoCopy> B<T> {
+    fn m(self, x: A<T>) {}
+}
+fn main() {}
+=== expect errors ===
+E0187 4:19
+=== case alias_in_program_without_no_copy_structs_should_keep_applied_check [9: interface method] ===
+mode: checked_with_prelude
+=== source ===
+struct B<T> { v: T }
+type A<T> = B<T>
+interface I {
+    fn m<T: NoCopy>(self, x: A<T>)
+}
+fn main() {}
+=== expect errors ===
+E0187 4:30
+=== case open_vars_settled_to_move_only_should_report_copy_and_display_errors [0: open array print] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+fn main() {
+    let mut xs = []
+    print(xs)
+    xs.push(File())
+}
+=== expect errors ===
+E0191 4:11
+=== case open_vars_settled_to_move_only_should_report_copy_and_display_errors [1: open array interpolate] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+fn main() {
+    let mut xs = []
+    let _ = "{xs}"
+    xs.push(File())
+}
+=== expect errors ===
+E0191 4:15
+=== case open_vars_settled_to_move_only_should_report_copy_and_display_errors [2: open array slice] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+fn main() {
+    let mut xs = []
+    let _ = xs[0..0]
+    xs.push(File())
+}
+=== expect errors ===
+E0187 4:13
+=== case open_vars_settled_to_move_only_should_report_copy_and_display_errors [3: open array fill] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+fn main() {
+    let mut xs = []
+    let _ = [xs; 2]
+    xs.push(File())
+}
+=== expect errors ===
+E0187 4:14
+=== case open_vars_settled_to_move_only_should_report_copy_and_display_errors [4: open array dbg] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+fn main() {
+    let mut xs = []
+    let _ = dbg(xs)
+    xs.push(File())
+}
+=== expect errors ===
+E0187 4:17
+=== case open_vars_settled_to_move_only_should_report_copy_and_display_errors [5: open array plain extend method] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+struct B<T: NoCopy> { v: T }
+extend<T> B<T> { fn m(self) {} }
+fn main() {
+    let mut xs = []
+    B(v: xs).m()
+    xs.push(File())
+}
+=== expect errors ===
+E0187 6:5
+E0183 6:10
+=== case open_vars_settled_to_move_only_should_report_copy_and_display_errors [6: open optional print] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+fn main() {
+    let mut o = None
+    print(o)
+    o = File()
+}
+=== expect errors ===
+E0191 4:11
+=== case open_vars_settled_to_move_only_should_report_copy_and_display_errors [7: open optional interpolate] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+fn main() {
+    let mut o = None
+    let _ = "{o}"
+    o = File()
+}
+=== expect errors ===
+E0191 4:15
+=== case pop_should_mark_receiver_read_and_skip_w0016 [0: while let pop local array] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    while let Some(x) = xs.pop() {
+        print(x)
+    }
+}
+=== expect errors ===
+=== case pop_should_mark_receiver_read_and_skip_w0016 [1: if let pop struct field] ===
+mode: checked_with_prelude
+=== source ===
+struct Holder { xs: [i64] }
+fn main() {
+    let mut s = Holder(xs: [1, 2])
+    if let Some(x) = s.xs.pop() {
+        print(x)
+    }
+}
+=== expect errors ===
+=== case pop_should_mark_receiver_read_and_skip_w0016 [2: pop on copy of element skips W0016] ===
+mode: checked_with_prelude
+=== source ===
+struct Bank { accounts: [[i64]] }
+fn main() {
+    let bank = Bank(accounts: [[1, 2]])
+    let mut a = bank.accounts[0]
+    print(a.pop().to_string())
+}
+=== expect errors ===
+=== case pop_should_mark_receiver_read_and_skip_w0016 [3: is_empty on open empty array] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut xs = []
+    print(xs.is_empty())
+    xs.push(1)
+}
+=== expect errors ===
+=== case copy_requiring_positions_should_report_e0180 [0: conversion to any] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+extend File: K {}
+fn main() {
+    let _a: any K = File()
+}
+=== expect errors ===
+E0187 5:21
+=== case copy_requiring_positions_should_report_e0180 [1: slice] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+extend File: K {}
+fn main() {
+    let xs = [File()]
+    let _s = xs[0..1]
+}
+=== expect errors ===
+E0187 6:14
+=== case copy_requiring_positions_should_report_e0180 [2: array fill] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+extend File: K {}
+fn main() {
+    let _ys = [File(); 2]
+}
+=== expect errors ===
+E0187 5:16
+=== case copy_requiring_positions_should_report_e0180 [3: dbg] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+extend File: K {}
+fn main() {
+    let _ = dbg(File())
+}
+=== expect errors ===
+E0187 5:17
+=== case copy_requiring_positions_should_report_e0180 [4: array fill of None for optional move-only is valid] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy {}
+interface K {}
+extend File: K {}
+fn main() {
+    let _ys: [File?] = [None; 2]
+}
+=== expect errors ===
+=== case move_only_type_should_have_no_generated_conformance [0: no generated eq] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+fn main() {
+    let _ = File(n: 1) == File(n: 1)
+}
+=== expect errors ===
+E0159 3:13
+=== case move_only_type_should_have_no_generated_conformance [1: written File Eq does not generate array Eq] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+extend File: Eq {
+    fn eq(self, other: File) -> bool { self.n == other.n }
+}
+fn main() {
+    let _ = [File(n: 1)] == [File(n: 1)]
+}
+=== expect errors ===
+E0159 6:13
+=== case move_only_type_should_have_no_generated_conformance [2: no generated print] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+fn main() {
+    print(File(n: 1))
+}
+=== expect errors ===
+E0191 3:11
+=== case move_only_type_should_have_no_generated_conformance [3: no generated eprint] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+fn main() {
+    eprint(File(n: 1))
+}
+=== expect errors ===
+E0191 3:12
+=== case move_only_type_should_have_no_generated_conformance [4: written Display allows print] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+extend File: Display {
+    fn to_string(self) -> string { "File" }
+}
+fn main() {
+    print(File(n: 1))
+}
+=== expect errors ===
+=== case move_only_type_should_have_no_generated_conformance [5: no generated Display in interpolation] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+fn main() {
+    let _ = "{File(n: 1)}"
+}
+=== expect errors ===
+E0191 3:15
+=== case move_only_type_should_have_no_generated_conformance [6: dbg is E0187] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+fn main() {
+    let _ = dbg(File(n: 1))
+}
+=== expect errors ===
+E0187 3:17
+=== case move_only_type_should_have_no_generated_conformance [7: optional None comparison stays valid] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+fn main() {
+    let o: File? = None
+    print(o == None)
+}
+=== expect errors ===
+=== case move_only_type_should_have_no_generated_conformance [8: typed const of struct type is E0085] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+const F: File = File(n: 1)
+fn main() {}
+=== expect errors ===
+E0085 2:10
+=== case move_only_type_should_have_no_generated_conformance [9: untyped const of struct type is E0086] ===
+mode: checked_with_prelude
+=== source ===
+struct File: NoCopy { n: i64 }
+const F = File(n: 1)
+fn main() {}
+=== expect errors ===
+E0086 2:11
+=== case array_pop_on_immutable_root_should_be_e0001 [0: immutable let binding] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    let _ = xs.pop()
+}
+=== expect errors ===
+E0001 3:13
+=== case array_pop_on_immutable_root_should_be_e0001 [1: temporary array literal] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let _ = [1, 2].pop()
+}
+=== expect errors ===
+E0021 2:13
+=== case array_pop_on_immutable_root_should_be_e0001 [2: user pop method stays allowed on immutable struct] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    fn pop(self) -> i64 { 1 }
+}
+fn main() {
+    let s = S()
+    print(s.pop())
+}
+=== expect errors ===

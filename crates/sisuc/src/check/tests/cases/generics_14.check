@@ -1,0 +1,2969 @@
+=== case open_assoc_compare_equal_should_report_settled_errors [9: lt_own_join_conflict] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = (if true { 1 } else { "a" }) < get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect codes ===
+E0032 11:14
+=== case open_assoc_compare_equal_should_report_settled_errors [10: eq_own_join_conflict] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = (if true { 1 } else { "a" }) == get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect codes ===
+E0032 11:14
+=== case open_assoc_compare_equal_controls_should_keep_existing_behavior [0: nonlocal_compare_and_eq_valid, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let a = get(Clash(v: 5)) < get(Clash(v: 5))
+    let b = get(Clash(v: 5)) == get(Clash(v: 5))
+    print(a)
+    print(b)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_controls_should_keep_existing_behavior [1: nonlocal_compare_mismatch, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let a = get(Clash(v: 5)) < 1
+    print(a)
+}
+
+=== expect codes ===
+E0032 10:30
+=== case open_assoc_compare_equal_controls_should_keep_existing_behavior [2: eq_default_never_none, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(1) } }
+fn main() {
+let n = 5
+let a = get(OptClash(v: n)) == None
+print(a)
+let _ = get(Clash(v: 5))
+}
+
+=== expect codes ===
+E0044 14:9
+=== case open_assoc_compare_equal_controls_should_keep_existing_behavior [3: lt_unit_vs_number_settled, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn make_unit() {}
+fn main() {
+let n = 5
+let a = make_unit() < get(Clash(v: n))
+let x: u8 = n
+print(a)
+print(x)
+}
+
+=== expect codes ===
+E0043 12:9
+=== case open_assoc_compare_equal_controls_should_keep_existing_behavior [4: arith_compound_assoc_still_eager, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = [get(Clash(v: n))] + [get(Clash(v: n))]
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect codes ===
+E0032 11:13
+=== case open_assoc_compare_equal_controls_should_keep_existing_behavior [5: lt_settled_param_vs_i64, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct GenClash<T, U> { v: T; p: U }
+extend<U> GenClash<i64, U>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend<U> GenClash<u8, U>: Source { type Item = U; fn get(self) -> U { self.p } }
+fn cmp_param<U>(u: U) {
+let n = 5
+let a = get(GenClash(v: n, p: u)) < 1
+let x: u8 = n
+print(a)
+print(x)
+}
+fn main() {
+cmp_param(1)
+let _ = get(Clash(v: 5))
+}
+
+=== expect codes ===
+E0047 14:9
+=== case open_assoc_compare_equal_should_cover_assert_unit_and_rewatch_shapes [0: lt_if_own_join_operand] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = (if true { 1 } else { 2 }) < get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_cover_assert_unit_and_rewatch_shapes [1: assert_compare_le_gt_ge] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    assert(get(Clash(v: n)) <= 100)
+    assert(get(Clash(v: n)) > 1)
+    assert(get(Clash(v: n)) >= 42)
+    let x: u8 = n
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_cover_assert_unit_and_rewatch_shapes [2: assert_custom_ord_and_eq_ne] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct Custom { v: i64 }
+extend Custom: Eq { fn eq(self, other: Custom) -> bool { self.v == other.v } }
+extend Custom: Ord { fn less(self, other: Custom) -> bool { self.v < other.v } }
+struct CustomClash<T> { v: T }
+extend CustomClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CustomClash<u8>: Source { type Item = Custom; fn get(self) -> Custom { Custom(v: 7) } }
+fn main() {
+let n = 5
+assert(get(CustomClash(v: n)) < get(CustomClash(v: n)))
+assert(get(CustomClash(v: n)) == get(CustomClash(v: n)))
+assert(get(CustomClash(v: n)) != get(CustomClash(v: n)))
+let x: u8 = n
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_cover_assert_unit_and_rewatch_shapes [3: chained_two_local_assoc_compare_and_equal] ===
+=== source ===
+interface Inner {
+    type Val
+    fn val(self) -> Self.Val
+}
+struct BoxIn<U> { u: U }
+extend BoxIn<i64>: Inner { type Val = string; fn val(self) -> string { "hi" } }
+extend BoxIn<u8>: Inner { type Val = i64; fn val(self) -> i64 { 42 } }
+interface Outer {
+    type Mid
+    fn mid(self) -> Self.Mid
+}
+struct BoxOut<T, U> { t: T; u: U }
+extend<U> BoxOut<i64, U>: Outer { type Mid = string; fn mid(self) -> string { "no" } }
+extend<U: Inner> BoxOut<u8, U>: Outer { type Mid = U.Val; fn mid(self) -> U.Val { self.u.val() } }
+fn outer_get<O: Outer>(o: O) -> O.Mid { o.mid() }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = outer_get(BoxOut(t: n, u: BoxIn(u: m))) < 100
+    let b = outer_get(BoxOut(t: n, u: BoxIn(u: m))) == 42
+    let x: u8 = n
+    let y: u8 = m
+    print(a)
+    print(b)
+    print(x)
+    print(y)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_cover_assert_unit_and_rewatch_shapes [4: compare_unit_with_open_any_local] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn make_unit() {}
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+let n = 5
+let y = mk()
+let a = make_unit() < get(UnitClash(v: n)) < y
+let x: u8 = n
+print(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_preserve_sibling_unification [0: eq_sibling_array_elem] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let ys = []
+    let a = P(a: get(Clash(v: n)), b: ys) == P(a: get(Clash(v: n)), b: ["abc"])
+    for y in ys { print(y.len()) }
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_preserve_sibling_unification [1: lt_sibling_array_elem] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let ys = []
+    let a = P(a: get(Clash(v: n)), b: ys) < P(a: get(Clash(v: n)), b: ["abc"])
+    for y in ys { print(y.len()) }
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_preserve_sibling_unification [2: assert_eq_sibling_array_elem] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let ys = []
+    assert(P(a: get(Clash(v: n)), b: ys) == P(a: get(Clash(v: n)), b: ["abc"]))
+    for y in ys { print(y.len()) }
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_preserve_sibling_unification [3: eq_sibling_none_payload] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let opt = None
+    let a = P(a: get(Clash(v: n)), b: opt) == P(a: get(Clash(v: n)), b: Some("abc"))
+    if let Some(s) = opt { print(s.len()) }
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_preserve_sibling_unification [4: eq_sibling_optional_wrap] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let ys = []
+    let a = P(a: get(Clash(v: n)), b: ys) == Some(P(a: get(Clash(v: n)), b: ["abc"]))
+    for y in ys { print(y.len()) }
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_preserve_sibling_unification [5: eq_distinct_locals_not_unified, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct ClashSame<T> { v: T }
+extend ClashSame<i64>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend ClashSame<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = get(ClashSame(v: n)) == get(ClashSame(v: m))
+    let x: u8 = n
+    let y: i64 = m
+    print(a)
+    print(x)
+    print(y)
+}
+
+=== expect clean ===
+=== case open_assoc_eager_unify_should_write_back_normalized_expr_types [0: derived_eq_settles_n] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct D<A, B> {
+    a: A
+    b: B
+}
+struct Q<A, B> {
+    a: A
+    b: B
+}
+extend<A: Eq, B: Eq> Q<A, B>: Eq {
+    fn eq(self, other: Q<A, B>) -> bool { self.a == other.a && self.b == other.b }
+}
+extend<A: Ord, B: Ord> Q<A, B>: Ord {
+    fn less(self, other: Q<A, B>) -> bool { self.a < other.a }
+}
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let x: u8 = 5
+    let a = D(a: get(Clash(v: n)), b: n) == D(a: get(Clash(v: n)), b: x)
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_eager_unify_should_write_back_normalized_expr_types [1: bounded_lt_settles_n] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct D<A, B> {
+    a: A
+    b: B
+}
+struct Q<A, B> {
+    a: A
+    b: B
+}
+extend<A: Eq, B: Eq> Q<A, B>: Eq {
+    fn eq(self, other: Q<A, B>) -> bool { self.a == other.a && self.b == other.b }
+}
+extend<A: Ord, B: Ord> Q<A, B>: Ord {
+    fn less(self, other: Q<A, B>) -> bool { self.a < other.a }
+}
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let x: u8 = 5
+    let a = Q(a: get(Clash(v: n)), b: n) < Q(a: get(Clash(v: n)), b: x)
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_eager_unify_should_write_back_normalized_expr_types [2: assert_eq_and_lt_settle_n] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct D<A, B> {
+    a: A
+    b: B
+}
+struct Q<A, B> {
+    a: A
+    b: B
+}
+extend<A: Eq, B: Eq> Q<A, B>: Eq {
+    fn eq(self, other: Q<A, B>) -> bool { self.a == other.a && self.b == other.b }
+}
+extend<A: Ord, B: Ord> Q<A, B>: Ord {
+    fn less(self, other: Q<A, B>) -> bool { self.a < other.a }
+}
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let m = 5
+    let x: u8 = 5
+    assert(Q(a: get(Clash(v: n)), b: n) == Q(a: get(Clash(v: n)), b: x))
+    assert(Q(a: get(Clash(v: m)), b: m) < Q(a: get(Clash(v: m)), b: x))
+}
+
+=== expect clean ===
+=== case open_assoc_eager_unify_should_write_back_normalized_expr_types [3: nested_some_array_and_chain_settle_n] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct D<A, B> {
+    a: A
+    b: B
+}
+struct Q<A, B> {
+    a: A
+    b: B
+}
+extend<A: Eq, B: Eq> Q<A, B>: Eq {
+    fn eq(self, other: Q<A, B>) -> bool { self.a == other.a && self.b == other.b }
+}
+extend<A: Ord, B: Ord> Q<A, B>: Ord {
+    fn less(self, other: Q<A, B>) -> bool { self.a < other.a }
+}
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n1 = 5
+    let n2 = 5
+    let n3 = 5
+    let x: u8 = 5
+    let a = Some(Q(a: get(Clash(v: n1)), b: n1)) == Some(Q(a: get(Clash(v: n1)), b: x))
+    let b = [Q(a: get(Clash(v: n2)), b: n2)] == [Q(a: get(Clash(v: n2)), b: x)]
+    let c = Q(a: get(Clash(v: n3)), b: n3) < Q(a: get(Clash(v: n3)), b: x) < Q(a: get(Clash(v: n3)), b: x)
+    print(a)
+    print(b)
+    print(c)
+}
+
+=== expect clean ===
+=== case open_assoc_sibling_unification_should_cover_optional_none_and_open_var [0: opt_rhs_double_unwrap] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+    let n = 5
+    let ys = []
+    let a = Some(P(a: get(Clash(v: n)), b: ys)) == Some(Some(P(a: get(Clash(v: n)), b: ["abc"])))
+    for y in ys { print(y.len()) }
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_sibling_unification_should_cover_optional_none_and_open_var [1: local_none_eq_struct] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+    let n = 5
+    let opt = None
+    let a = opt == P(a: get(Clash(v: n)), b: ["abc"])
+    if let Some(p) = opt {
+        for s in p.b { print(s.len()) }
+    }
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_sibling_unification_should_cover_optional_none_and_open_var [2: struct_eq_local_none] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+    let n = 5
+    let opt = None
+    let a = P(a: get(Clash(v: n)), b: ["abc"]) == opt
+    if let Some(p) = opt {
+        for s in p.b { print(s.len()) }
+    }
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_sibling_unification_should_cover_optional_none_and_open_var [3: open_var_eq_struct] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+    let n = 5
+    let y = mk()
+    if false {
+        let a = y == P(a: get(Clash(v: n)), b: ["abc"])
+        for s in y.b { print(s.len()) }
+        print(a)
+    }
+}
+
+=== expect clean ===
+=== case open_assoc_sibling_unification_should_cover_optional_none_and_open_var [4: open_var_lt_struct] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+    let n = 5
+    let y = mk()
+    if false {
+        let a = y < P(a: get(Clash(v: n)), b: ["abc"])
+        for s in y.b { print(s.len()) }
+        print(a)
+    }
+}
+
+=== expect clean ===
+=== case open_assoc_sibling_unification_should_cover_optional_none_and_open_var [5: open_var_middle_chain_lt] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+    let n = 5
+    let ys = []
+    let y = mk()
+    if false {
+        let a = P(a: get(Clash(v: n)), b: ys) < y < P(a: get(Clash(v: n)), b: ["abc"])
+        for s in ys { print(s.len()) }
+        print(a)
+    }
+}
+
+=== expect clean ===
+=== case open_assoc_sibling_unification_should_cover_optional_none_and_open_var [6: opt_lhs_single_unwrap, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct P<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> P<A, B>: Eq { fn eq(self, other: P<A, B>) -> bool { true } }
+extend<A, B> P<A, B>: Ord { fn less(self, other: P<A, B>) -> bool { false } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+    let n = 5
+    let ys = []
+    let a = Some(P(a: get(Clash(v: n)), b: ys)) == P(a: get(Clash(v: n)), b: ["abc"])
+    for y in ys { print(y.len()) }
+    print(a)
+}
+
+=== expect clean ===
+=== case generic_and_associated_function_types_should_check_without_panicking [0: generic param in function type] ===
+mode: checked_with_prelude
+=== source ===
+fn apply<T>(f: (T) -> T, x: T) -> T { x }
+fn g(f: (i64) -> i64) -> i64 { apply(f, 1) }
+fn main() {}
+
+=== expect errors ===
+=== case generic_and_associated_function_types_should_check_without_panicking [1: assoc type in function type] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn apply(self, f: (Item) -> unit)
+}
+struct S: Source {
+    type Item = i64
+    fn apply(self, f: (i64) -> unit) {}
+}
+fn main() {}
+
+=== expect errors ===
+=== case generic_and_associated_function_types_should_check_without_panicking [2: cycle assoc with function type] ===
+mode: checked_with_prelude
+=== source ===
+interface Source { type Item }
+struct Box<T> { x: T }
+extend<T> Box<T>: Source { type Item = (T) -> unit }
+fn main() {}
+
+=== expect errors ===
+=== case function_type_unification_object_safety_and_cycles_should_be_sound [0: unify function types] ===
+mode: checked_with_prelude
+=== source ===
+struct Hold<T> { cb: (T) -> unit }
+fn make<T>() -> Hold<T> { panic("x") }
+fn run_fn(f: (i64) -> unit) {
+    let h = make()
+    let a = [h.cb, f]
+    let _ = a
+}
+fn main() {}
+
+=== expect errors ===
+=== case function_type_unification_object_safety_and_cycles_should_be_sound [1: any interface rejects Self in function type] ===
+mode: checked_with_prelude
+=== source ===
+interface Bad { fn run(self, f: () -> Self) }
+fn takes(x: any Bad) {}
+fn main() {}
+
+=== expect errors ===
+E0164 2:17
+=== case function_type_unification_object_safety_and_cycles_should_be_sound [2: infinite instantiation through function type] ===
+mode: checked_with_prelude
+=== source ===
+type FnT<T> = () -> T
+fn recur<T>(n: i64) { if n > 0 { recur<FnT<T>>(n - 1) } }
+fn main() { recur<i64>(1) }
+
+=== expect errors ===
+E0140 2:34
+=== case function_type_join_should_not_misblame_fitting_open_leaf ===
+=== source ===
+fn make<A>() -> (A) -> unit { panic("x") }
+fn sink<T>(a: [(T?) -> unit], b: [(T?) -> unit]) {}
+fn run(g: (i64?) -> unit, h: (string?) -> unit) {
+    sink([make(), g], [h])
+}
+fn main() {}
+
+=== expect diagnostic ===
+E0032 4:5 "sink"
+secondary: 4:19 4:24
+=== case open_assoc_join_should_defer_and_settle [0: repro_if_and_array_assoc_beside_lit] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let b = [get(Clash(v: n)), 1]
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [1: reversed_if_and_array_lit_beside_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { 1 } else { get(Clash(v: n)) }
+    let b = [1, get(Clash(v: n))]
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [2: concrete_i64_sibling_if_and_array] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let k: i64 = 1
+    let a = if true { get(Clash(v: n)) } else { k }
+    let b = [get(Clash(v: n)), k]
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [3: concrete_string_sibling_defaulted_via_final_kahn] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { "yo" }
+    let b = [get(Clash(v: n)), "yo"]
+    print(a)
+    print(b)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [4: u8_item_literal_and_float_literal_sibling] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+fn main() {
+let n = 5
+let a = if true { get(U8Clash(v: n)) } else { 10 }
+let b = if true { get(F64Clash(v: n)) } else { 1.5 }
+let x: u8 = n
+print(a)
+print(b)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [5: optional_some_sibling_wraps_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { Some(1) }
+    let b = [get(Clash(v: n)), Some(1)]
+    let x: u8 = n
+    print(a ?? 0)
+    print(b[0] ?? 0)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [6: optional_assoc_item_wraps_literal] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn main() {
+let n = 5
+let a = if true { get(OptClash(v: n)) } else { 1 }
+let b = [get(OptClash(v: n)), 1]
+let x: u8 = n
+print(a ?? 0)
+print(b[0] ?? 0)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [7: optional_assoc_item_beside_some_no_double_wrap] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn main() {
+let n = 5
+let a = if true { get(OptClash(v: n)) } else { Some(1) }
+let b = [get(OptClash(v: n)), Some(1)]
+let x: u8 = n
+let check_a: i64? = a
+let check_b: [i64?] = b
+print(check_a ?? 0)
+print(check_b[0] ?? 0)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [8: three_element_array_assoc_lit_some] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let b = [get(Clash(v: n)), 1, Some(2)]
+    let x: u8 = n
+    let check: [i64?] = b
+    print(check[0] ?? 0)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [9: match_arms_assoc_beside_lit] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = match 1 { 1 => get(Clash(v: n))
+ _ => 1 }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [10: if_let_else_assoc_beside_lit] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let opt: i64? = Some(1)
+    let a = if let Some(v) = opt { get(Clash(v: n)) + v } else { 1 }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [11: loop_break_values_assoc_beside_lit] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = loop {
+        if true { break get(Clash(v: n)) }
+        break 1
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [12: coalesce_some_assoc_beside_lit] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = Some(get(Clash(v: n))) ?? 1
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [13: nested_if_and_nested_array_and_if_of_array] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { if false { get(Clash(v: n)) } else { 1 } } else { 2 }
+    let b = [[get(Clash(v: n)), 1], [2]]
+    let c = if true { [get(Clash(v: n))] } else { [1] }
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(c)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [14: nested_optional_array_lift] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let b = [[get(Clash(v: n))], [Some(1)]]
+    let x: u8 = n
+    let check: [[i64?]] = b
+    print(check[0][0] ?? 0)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [15: openable_struct_wrapper_in_join] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct Box<T> { v: T }
+fn main() {
+let n = 5
+let a = if true { Box(v: get(Clash(v: n))) } else { Box(v: 1) }
+let b = if true { Box(v: get(Clash(v: n))) } else { Box(v: Some(1)) }
+let x: u8 = n
+let check_a: Box<i64> = a
+let check_b: Box<i64?> = b
+print(check_a.v)
+print(check_b.v ?? 0)
+print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [16: any_interface_sibling_boxes_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+interface Show { fn show(self) -> string }
+struct S1 {}
+struct S2 {}
+extend S1: Show { fn show(self) -> string { "s1" } }
+extend S2: Show { fn show(self) -> string { "s2" } }
+struct ShowClash<T> { v: T }
+extend ShowClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend ShowClash<u8>: Source { type Item = S1; fn get(self) -> S1 { S1() } }
+fn main() {
+let n = 5
+let s: any Show = S2()
+let a = if true { get(ShowClash(v: n)) } else { s }
+let x: u8 = n
+print(a.show())
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [17: two_distinct_open_locals_in_join] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { get(Clash(v: m)) }
+    let b = [get(Clash(v: n)), get(Clash(v: m))]
+    let x: u8 = n
+    let y: u8 = m
+    print(a)
+    print(b)
+    print(x)
+    print(y)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [18: two_stage_nested_assoc_in_join] ===
+mode: checked_with_prelude
+=== source ===
+interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }
+struct Fixed {}
+extend Fixed: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { "no" } }
+extend Fixed: Inner<u8> { type Out = string; fn out(self, _v: u8) -> string { "no" } }
+struct M {}
+extend M: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { "no" } }
+extend M: Inner<u8> { type Out = i64; fn out(self, _v: u8) -> i64 { 42 } }
+interface Outer { type Mid; fn mid(self) -> Self.Mid }
+struct Two<U> { u: U }
+extend Two<i64>: Outer { type Mid = Fixed; fn mid(self) -> Fixed { Fixed() } }
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { step2(step1(Two(u: n)), m) } else { 1 }
+    let x: u8 = n
+    let y: u8 = m
+    print(a)
+    print(x)
+    print(y)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [19: generic_call_id_some_box_of_if] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct Box<T> { v: T }
+fn id<T>(x: T) -> T { x }
+fn main() {
+let n = 5
+let a = id(if true { get(Clash(v: n)) } else { 1 })
+let b = Some(if true { get(Clash(v: n)) } else { 1 })
+let c = Box(v: if true { get(Clash(v: n)) } else { 1 })
+let x: u8 = n
+print(a)
+print(b ?? 0)
+print(c.v)
+print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [20: generic_call_take_two_and_take_arr_and_void_drop_two] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+fn take_arr<T>(a: [T], _b: [T]) -> [T] { a }
+fn drop_two<T>(_a: T, _b: T) {}
+fn main() {
+let n = 5
+let a = take_two(get(Clash(v: n)), 1)
+let b = take_arr([get(Clash(v: n))], [1])
+drop_two(get(Clash(v: n)), 1)
+let x: u8 = n
+print(a)
+print(b)
+print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [21: generic_call_multi_param] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pick_first<A, B>(x: A, _y: A, _z: B) -> A { x }
+fn main() {
+let n = 5
+let a = pick_first(get(Clash(v: n)), 1, "ok")
+let x: u8 = n
+print(a)
+print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [22: join_used_before_settle] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let sum = a + 2
+    let a2 = if true { get(Clash(v: n)) } else { 1 }
+    let c: i64 = a2
+    let mut b = [get(Clash(v: n)), 1]
+    let first = b[0]
+    b.push(2)
+    print(if true { get(Clash(v: n)) } else { 1 })
+    let _ = if true { get(Clash(v: n)) } else { 1 }
+    let x: u8 = n
+    print(sum)
+    print(c)
+    print(first)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [23: chained_joins_and_outer_coalesce] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let b = if true { a } else { 2 }
+    let c = (if true { Some(get(Clash(v: n))) } else { Some(1) }) ?? 2
+    let x: u8 = n
+    print(b)
+    print(c)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [24: nested_if_in_compare_and_equal] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let eq = (if true { get(Clash(v: n)) } else { 1 }) == 42
+    let lt = (if true { get(Clash(v: n)) } else { 1 }) < 100
+    let x: u8 = n
+    print(eq)
+    print(lt)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [25: side_effecting_cond_and_ambiguous_interface_in_scope] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+interface Alpha { fn tag(self) -> i64 }
+interface Beta { fn tag(self) -> string }
+struct Dual { v: i64 }
+extend Dual: Alpha { fn tag(self) -> i64 { self.v } }
+extend Dual: Beta { fn tag(self) -> string { "b" } }
+fn side_cond() -> bool { print("cond"); true }
+fn main() {
+let n = 5
+let a = if side_cond() { get(Clash(v: n)) } else { 1 }
+let x: u8 = n
+print(a)
+print(x)
+let d = Dual(v: 1)
+let _: i64 = d.tag()
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [26: three_branch_if_else_if_and_diverging_panic_branch] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else if false { 1 } else { 2 }
+    let b = if true { get(Clash(v: n)) } else if false { panic("boom") } else { 1 }
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [27: spilled_array_with_exiting_element] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn run_default(flag: bool) {
+let n = 5
+let b = [get(Clash(v: n)), { if flag { return }
+ "yo" }]
+print(b)
+}
+fn run_u8(flag: bool) {
+let n = 5
+let b = [get(Clash(v: n)), { if flag { return }
+ 1 }]
+let x: u8 = n
+print(b)
+print(x)
+}
+fn main() {
+run_default(false)
+run_u8(false)
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [28: borrowed_nocopy_place_beside_exiting_deferred_join_arg] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct NcBox<T>: NoCopy { v: T }
+fn take_nc<T: NoCopy>(_a: T, _b: T) -> i64 { 1 }
+fn helper(flag: bool) -> i64 {
+let n = 5
+let nb = NcBox(v: 1)
+let r = take_nc(nb, if flag { return 0 } else { NcBox(v: get(Clash(v: n))) })
+let x: u8 = n
+print(nb.v)
+print(x)
+r
+}
+fn main() { print(helper(false)) }
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [29: dropped_unit_clash_if_without_else] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn check(c: bool) {
+let n = 5
+if true { get(UnitClash(v: n)) } else { if c { print(1) } }
+let x: u8 = n
+print(x)
+}
+fn main() {
+check(true)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+=== case open_assoc_join_should_defer_and_settle [30: u8_literal_overflow_after_settle] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 7 } }
+fn main() {
+let n = 5
+let a = if true { get(U8Clash(v: n)) } else { 256 }
+let x: u8 = n
+print(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+E0040 14:47
+=== case open_assoc_join_should_defer_and_settle [31: f64_inexact_literal_after_settle] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+fn main() {
+let n = 5
+let a = if true { get(F64Clash(v: n)) } else { 9007199254740993 }
+let x: u8 = n
+print(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+E0104 14:48
+=== case open_assoc_join_should_defer_and_settle [32: unconstrained_any_local_reports_single_e0050] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct OptBox<T> { v: T? }
+extend OptBox<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend OptBox<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn main() {
+let n = OptBox(v: None)
+let a = if true { get(n) } else { 1 }
+print(a)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+E0050 13:9
+=== case open_assoc_join_should_defer_and_settle [33: post_join_conflicting_type_use] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let c: u8 = a
+    let x: u8 = n
+    print(c)
+    print(x)
+}
+
+=== expect diagnostic ===
+E0032 11:13 "if true { get(Clash(v: n)) } else { 1 }"
+secondary: 12:17
+=== case open_assoc_join_controls_should_stay_unchanged [0: if_none_sibling, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { None }
+    let x: u8 = n
+    print(a ?? 0)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_join_controls_should_stay_unchanged [1: if_same_assoc, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { get(Clash(v: n)) }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_join_controls_should_stay_unchanged [2: return_in_loop_still_defers, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn f(flag: bool) -> i64 {
+let n = 5
+let a = loop {
+let q = [get(Clash(v: n)), if flag { return 1 } else { 2 }]
+print(q)
+break 3
+}
+let x: u8 = n
+print(x)
+a
+}
+fn main() { print(f(false)) }
+
+=== expect clean ===
+=== case open_assoc_join_controls_should_stay_unchanged [3: inner_loop_break_in_member_still_defers, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = loop {
+        let q = [get(Clash(v: n)), loop { break 2 }]
+        print(q)
+        break 3
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_join_controls_should_stay_unchanged [4: some_unit_array_matches_concrete_twin, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn main() {
+let n = 5
+let c = true
+let a = Some([get(UnitClash(v: n)), if c { print(1) }])
+let x: u8 = n
+if let Some(_) = a { print("ok") }
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_join_controls_should_stay_unchanged [5: arm1_block_stmt_not_tail_control, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn main() {
+let n = 5
+let c = true
+let mut a = None
+a = Some({ if true { get(UnitClash(v: n)) } else { if c { print(1) } }; 1 })
+let x: u8 = n
+if let Some(v) = a { print(v) }
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_join_controls_should_stay_unchanged [6: annotated_let_if_and_array, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a: i64 = if true { get(Clash(v: n)) } else { 1 }
+    let b: [i64] = [get(Clash(v: n)), 1]
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+
+=== expect codes ===
+E0032 11:28
+E0032 12:21
+=== case open_assoc_join_controls_should_stay_unchanged [7: bare_assoc_coalesce_e0048, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) ?? 1
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect codes ===
+E0048 11:13
+=== case open_assoc_join_controls_should_stay_unchanged [8: issue_972_pair_field_order, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct Pair<A, B> { a: A; b: B }
+fn main() {
+let n = 5
+let q: Pair<i64, u8> = Pair(a: get(Clash(v: n)), b: n)
+print(q.a)
+print(q.b)
+}
+
+=== expect codes ===
+E0032 12:32
+=== case open_assoc_join_controls_should_stay_unchanged [9: valueless_if_without_else_in_deferred_join, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn check(c: bool) {
+let n = 5
+let a = if true { get(Clash(v: n)) } else { if c { 1 } }
+let x: u8 = n
+print(a)
+print(x)
+}
+fn main() { check(true) }
+
+=== expect codes ===
+E0043 11:45
+=== case open_assoc_join_controls_should_stay_unchanged [10: loop_break_valueless_if_in_deferred_join, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn check(c: bool) {
+let n = 5
+let a = loop {
+if c { break get(UnitClash(v: n)) }
+break if c { 1 }
+}
+let x: u8 = n
+let _ = a
+print(x)
+}
+fn main() {
+check(true)
+let _ = get(Clash(v: 5))
+}
+
+=== expect codes ===
+E0043 16:7
+=== case open_assoc_join_controls_should_stay_unchanged [11: double_opt_let_still_rejects_e0032, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let c: i64?? = a
+    let x: u8 = n
+    let _ = c
+    print(x)
+}
+
+=== expect codes ===
+E0032 11:13
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [0: array_with_valued_break_in_loop] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = loop {
+        let q = [get(Clash(v: n)), if n == 9 { break 1 } else { 2 }]
+        print(q)
+        break 3
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+E0032 13:17
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [1: if_with_valued_break_in_loop] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = loop {
+        let q = if yes() { get(Clash(v: n)) } else { if n == 9 { break 1 } else { 2 } }
+        print(q)
+        break 3
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+E0032 13:17
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [2: coalesce_with_valued_break_in_loop] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = loop {
+        let q = Some(get(Clash(v: n))) ?? if n == 9 { break 1 } else { 2 }
+        print(q)
+        break 3
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+E0032 13:40
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [3: labeled_break_inside_while_in_outer_loop] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = outer: loop {
+        while yes() {
+            let q = [get(Clash(v: n)), if n == 9 { break outer 1 } else { 2 }]
+            print(q)
+            break
+        }
+        break 3
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+E0032 14:21
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [4: bare_break_in_deferred_array_unit_opt] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = if yes() {
+        loop {
+            let q = [get(Clash(v: n)), if n == 5 { break } else { 2 }]
+            print(q)
+            break
+        }
+    } else {
+        None
+    }
+    if let Some(_) = a { print("some") } else { print("none") }
+    let xx: u8 = n
+    print(xx)
+}
+
+=== expect errors ===
+E0032 14:21
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [5: self_loop_break_in_break_value] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = loop {
+        if yes() { break get(Clash(v: n)) }
+        break if n == 9 { break 1 } else { 2 }
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+E0032 12:13
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [6: loop_in_loop_break_outer] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = outer: loop {
+        let b = loop {
+            if yes() { break get(Clash(v: n)) }
+            break if n == 9 { break outer 1 } else { 2 }
+        }
+        print(b)
+        break 3
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+E0032 13:17
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [7: loop_in_loop_bare_break_taken] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = if yes() {
+        outer: loop {
+            let b = loop {
+                if !yes() { break get(Clash(v: n)) }
+                break if n == 5 { break outer } else { 2 }
+            }
+            print(b)
+            break
+        }
+    } else {
+        None
+    }
+    if let Some(_) = a { print("some") } else { print("none") }
+    let xx: u8 = n
+    print(xx)
+}
+
+=== expect errors ===
+E0032 14:21
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [8: safemutcall_break_in_array] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+struct Counter { v: i64 }
+extend Counter { fn add(mut self, y: i64) -> i64 { self.v = self.v + y; self.v } }
+fn main() {
+let n = 5
+let mut c: Counter? = Some(Counter(v: 1))
+let a = loop {
+let q = [Some(get(Clash(v: n))), c?.add(if n == 9 { break 1 } else { 2 })]
+print(q)
+break 3
+}
+let x: u8 = n
+print(a)
+print(x)
+let _ = yes()
+}
+
+=== expect errors ===
+E0032 16:9
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [9: while_outer_loop_inner_loop_break] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    while yes() {
+        let a = outer: loop {
+            let b = loop {
+                if yes() { break get(Clash(v: n)) }
+                break if n == 9 { break outer 1 } else { 2 }
+            }
+            print(b)
+            break 3
+        }
+        print(a)
+        break
+    }
+    let x: u8 = n
+    print(x)
+}
+
+=== expect errors ===
+E0032 14:21
+=== case open_assoc_join_loop_break_should_not_panic_or_miscompile [10: loop_break_return_control] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+fn main() {
+    let n = 5
+    let a = loop {
+        if yes() { break get(Clash(v: n)) }
+        break {
+            if !yes() { return }
+            2
+        }
+    }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+=== case open_assoc_join_post_use_should_not_invent_type [0: any_accept_disagreeing_branches] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+interface Seen { fn show(self) -> string }
+struct Eye {}
+struct Lid {}
+extend Eye: Seen { fn show(self) -> string { "eye" } }
+extend Lid: Seen { fn show(self) -> string { "lid" } }
+struct EyeClash<T> { v: T }
+extend EyeClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend EyeClash<u8>: Source { type Item = Eye; fn get(self) -> Eye { Eye() } }
+fn show(s: any Seen) { print(s.show()) }
+fn main() {
+let n = 5
+let a = if n == 5 { get(EyeClash(v: n)) } else { Lid() }
+show(a)
+let x: u8 = n
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+E0032 20:9
+=== case open_assoc_join_post_use_should_not_invent_type [1: push_opt_on_deferred_array] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let mut a = [get(Clash(v: n)), 1]
+    a.push(Some(4))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect errors ===
+E0032 11:17
+=== case open_assoc_join_post_use_should_not_invent_type [2: arr_opt_let_on_deferred_array] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = [get(Clash(v: n)), 1]
+    let c: [i64?] = a
+    let x: u8 = n
+    print(c)
+    print(x)
+}
+
+=== expect errors ===
+E0032 11:13
+=== case open_assoc_join_post_use_should_not_invent_type [3: call_returning_arr_push_opt] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_arr_ret<T>(a: [T], _b: [T]) -> [T] { a }
+fn main() {
+let n = 5
+let mut a = take_arr_ret([get(Clash(v: n))], [1])
+a.push(Some(4))
+let x: u8 = n
+print(a)
+print(x)
+}
+
+=== expect errors ===
+E0032 12:13
+=== case open_assoc_join_post_use_should_not_invent_type [4: mut_if_assign_some] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let mut a = if true { get(Clash(v: n)) } else { 1 }
+    a = Some(4)
+    let x: u8 = n
+    print(a ?? 0)
+    print(x)
+}
+
+=== expect errors ===
+E0032 11:17
+=== case open_assoc_join_post_use_should_not_invent_type [5: mut_if_assign_lid_after_show] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+interface Seen { fn show(self) -> string }
+struct Eye {}
+struct Lid {}
+extend Eye: Seen { fn show(self) -> string { "eye" } }
+extend Lid: Seen { fn show(self) -> string { "lid" } }
+struct EyeClash<T> { v: T }
+extend EyeClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend EyeClash<u8>: Source { type Item = Eye; fn get(self) -> Eye { Eye() } }
+fn show(s: any Seen) { print(s.show()) }
+fn main() {
+let n = 5
+let mut a = if n == 5 { get(EyeClash(v: n)) } else { Eye() }
+show(a)
+a = Lid()
+let x: u8 = n
+show(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+E0032 20:13
+=== case open_assoc_join_post_use_should_not_invent_type [6: deferred_eye_to_opt_any] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+interface Seen { fn show(self) -> string }
+struct Eye {}
+struct Lid {}
+extend Eye: Seen { fn show(self) -> string { "eye" } }
+extend Lid: Seen { fn show(self) -> string { "lid" } }
+struct EyeClash<T> { v: T }
+extend EyeClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend EyeClash<u8>: Source { type Item = Eye; fn get(self) -> Eye { Eye() } }
+fn show_opt(s: (any Seen)?) { if let Some(v) = s { print(v.show()) } }
+fn main() {
+let n = 5
+let mut a = if n == 5 { get(EyeClash(v: n)) } else { Eye() }
+show_opt(a)
+a = Some(Lid())
+let x: u8 = n
+show_opt(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+E0032 20:13
+=== case open_assoc_join_post_use_should_not_invent_type [7: if_let_some_on_concrete_join] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    if let Some(v) = a { let y: i64 = v; print(y) }
+    let x: u8 = n
+    print(x)
+}
+
+=== expect errors ===
+E0032 11:13
+=== case open_assoc_join_post_use_should_not_invent_type [8: arr_of_a_then_arr_opt] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let arr = [a]
+    let b: [i64?] = arr
+    let x: u8 = n
+    print(b)
+    print(x)
+}
+
+=== expect errors ===
+E0032 11:13
+=== case open_assoc_join_post_use_should_not_invent_type [9: box_of_a_then_box_opt] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct Box<T> { v: T }
+fn main() {
+let n = 5
+let a = if true { get(Clash(v: n)) } else { 1 }
+let mut b = Box(v: a)
+b = Box(v: Some(4))
+let x: u8 = n
+print(b.v ?? 0)
+print(x)
+}
+
+=== expect errors ===
+E0032 12:9
+=== case open_assoc_join_post_use_should_not_invent_type [10: if_unit_to_opt_let_reports_e0032_not_e0043] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn main() {
+let n = 5
+let c = true
+let a = if true { get(UnitClash(v: n)) } else { if c { print(1) } }
+let b: unit? = a
+let x: u8 = n
+if let Some(_) = b { print("ok") }
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect errors ===
+E0032 15:9
+=== case open_assoc_join_result_ty_should_normalize_and_rewatch [0: both_default] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { "x" }
+    let arr = [a, get(Clash(v: m))]
+    print(arr)
+}
+
+=== expect errors ===
+=== case open_assoc_join_result_ty_should_normalize_and_rewatch [1: n_before_m] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let arr = [a, get(Clash(v: m))]
+    let x: u8 = n
+    let y: u8 = m
+    print(arr)
+    print(x)
+    print(y)
+}
+
+=== expect errors ===
+=== case open_assoc_join_result_ty_should_normalize_and_rewatch [2: n_before_m_if] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let b = if true { a } else { get(Clash(v: m)) }
+    let x: u8 = n
+    let y: u8 = m
+    print(b)
+    print(x)
+    print(y)
+}
+
+=== expect errors ===
+=== case open_assoc_join_result_ty_should_normalize_and_rewatch [3: n_before_m_take_two] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let b = take_two(a, get(Clash(v: m)))
+    let x: u8 = n
+    let y: u8 = m
+    print(b)
+    print(x)
+    print(y)
+}
+
+=== expect errors ===
+=== case open_assoc_join_result_ty_should_normalize_and_rewatch [4: n_before_m_some_if] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { Some(1) }
+    let b = if true { a } else { Some(get(Clash(v: m))) }
+    let x: u8 = n
+    let y: u8 = m
+    print(b ?? 0)
+    print(x)
+    print(y)
+}
+
+=== expect errors ===
+=== case open_assoc_join_result_ty_should_normalize_and_rewatch [5: opt_join_joined_with_opt_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { get(OptClash(v: n)) } else { 1 }
+    let arr = [a, get(OptClash(v: m))]
+    let y: u8 = m
+    let x: u8 = n
+    print(arr)
+    print(x)
+    print(y)
+}
+
+=== expect errors ===
+=== case open_assoc_join_result_ty_should_normalize_and_rewatch [6: n_before_m_mismatch] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let arr = [a, get(Clash(v: m))]
+    let x: u8 = n
+    let y: i64 = m
+    print(arr)
+    print(x)
+    print(y)
+}
+
+=== expect diagnostic ===
+E0032 16:13 "if true { get(Clash(v: n)) } else { 1 }"
+secondary: 17:19
+=== case open_assoc_join_in_some_should_reject_valueless_unit_if [0: some_unit_if] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let c = true
+    let a = Some(if true { get(UnitClash(v: n)) } else { if c { print(1) } })
+    let x: u8 = n
+    if let Some(_) = a { print("ok") }
+    print(x)
+}
+
+=== expect errors ===
+E0043 12:58
+=== case open_assoc_join_in_some_should_reject_valueless_unit_if [1: some_unit_match] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let c = true
+    let a = Some(match true { true => get(UnitClash(v: n))
+ false => if c { print(1) } })
+    let x: u8 = n
+    if let Some(_) = a { print("ok") }
+    print(x)
+}
+
+=== expect errors ===
+E0043 13:11
+=== case open_assoc_join_in_some_should_reject_valueless_unit_if [2: some_unit_loop] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let c = true
+    let a = Some(loop {
+        if c { break get(UnitClash(v: n)) }
+        break if c { print(1) }
+    })
+    let x: u8 = n
+    if let Some(_) = a { print("ok") }
+    print(x)
+}
+
+=== expect errors ===
+E0043 14:15
+=== case open_assoc_join_in_some_should_reject_valueless_unit_if [3: some_unit_coalesce] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let c = true
+    let a = Some(Some(get(UnitClash(v: n))) ?? if c { print(1) })
+    let x: u8 = n
+    if let Some(_) = a { print("ok") }
+    print(x)
+}
+
+=== expect errors ===
+E0043 12:48
+=== case open_assoc_join_in_some_should_reject_valueless_unit_if [4: arm1_none_assign_block] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let c = true
+    let mut a = None
+    a = Some({ let z = 1; print(z); if true { get(UnitClash(v: n)) } else { if c { print(1) } } })
+    let x: u8 = n
+    if let Some(_) = a { print("ok") }
+    print(x)
+}
+
+=== expect errors ===
+E0043 13:77
+=== case open_assoc_join_in_some_should_reject_valueless_unit_if [5: arm1_none_assign_dbg] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let c = true
+    let mut a = None
+    a = Some(dbg(if true { get(UnitClash(v: n)) } else { if c { print(1) } }))
+    let x: u8 = n
+    if let Some(_) = a { print("ok") }
+    print(x)
+}
+
+=== expect errors ===
+E0043 13:58
+=== case open_assoc_join_in_some_should_reject_valueless_unit_if [6: arm1_none_assign_nested_block_dbg] ===
+mode: checked_with_prelude
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let c = true
+    let mut a = None
+    a = Some({ dbg({ if true { get(UnitClash(v: n)) } else { if c { print(1) } } }) })
+    let x: u8 = n
+    if let Some(_) = a { print("ok") }
+    print(x)
+}
+
+=== expect errors ===
+E0043 13:62
+=== case open_assoc_join_with_error_member_should_not_defer_or_panic [0: error_member_does_not_defer] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn make_i64(_x: i64) -> i64 { 1 }
+fn main() {
+    let n = 5
+    let _a = if true { get(Clash(v: n)) } else { make_i64(unknown_var) }
+    let _x: u8 = n
+}
+
+=== expect codes ===
+E0032 12:14
+E0033 12:59
+=== case open_assoc_join_call_part_optional_should_preserve_optionality ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_arr<T>(a: [T], _b: [T]) -> T { a[0] }
+fn main() {
+    let n = 5
+    let ys: [i64?] = [Some(1)]
+    let t = take_arr([get(Clash(v: n))], ys)
+    let a = t ?? 2
+    let o: i64? = Some(1)
+    let b = (if true { get(Clash(v: n)) } else { o }) ?? 2
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_join_dropped_loop_valueless_break_should_check_clean ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn check(c: bool, d: bool) {
+    let n = 5
+    loop {
+        if c { break get(UnitClash(v: n)) }
+        break if c { if d { 1 } } else { print(1) }
+    }
+    let x: u8 = n
+    print(x)
+}
+fn main() { check(true, false) }
+
+=== expect clean ===
+=== case open_assoc_join_entry_tys_should_poison_siblings_and_order_final_kahn ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct ToU8<T> { v: T }
+extend ToU8<i64>: Source { type Item = u8; fn get(self) -> u8 { 7 } }
+extend ToU8<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let m = 6
+    let c = if true { get(Clash(v: m)) } else { 1 }
+    let p = if true { get(ToU8(v: n)) } else { m }
+    print(c)
+    print(p)
+}
+
+=== expect clean ===

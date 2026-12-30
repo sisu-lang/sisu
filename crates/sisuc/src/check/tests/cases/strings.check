@@ -1,0 +1,506 @@
+=== case string_values ===
+=== source ===
+fn f(s: string, m: string?) {
+    print(s.len())
+    print(s == "x")
+    print(s < "b" <= s)
+    print(m?.len() ?? 0)
+    let xs: [string] = [s, "y"]
+    let ys = ["a"; 3]
+}
+fn main() {
+    let s = "ab" + "c"
+}
+=== expect tir ===
+"(concat \"ab\" \"c\")"
+"(len s#0)"
+=== case chain_binds_each_operand ===
+=== source ===
+fn f(a: string, b: string, c: string) {
+    print(a < b < c)
+}
+fn main() {}
+=== expect tir ===
+"(print (block (let #3 a#0) (let #4 b#1) (&& (< #3 #4) (block (let #5 c#2) (< #4 #5)))))"
+=== case plus_under_i64_should_report_the_nested_float_against_the_string [0] ===
+=== source ===
+fn main() {
+    let n: i64 = (1.0 + 2.0) + "a"
+    print(n)
+}
+=== expect codes ===
+E0032 2:18
+=== case plus_under_i64_should_report_the_nested_float_against_the_string [1] ===
+=== source ===
+fn main() {
+    let n: i64 = if true { 2.5 } else { 1 } + "x"
+    print(n)
+}
+=== expect codes ===
+E0032 2:18
+=== case interpolating_a_unit_should_print_it [0] ===
+=== source ===
+fn f(xs: [i64], m: [i64]?, n: i64?, p: P) {
+    print("a{print(1)}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect clean ===
+=== case interpolating_a_unit_should_print_it [1] ===
+=== source ===
+fn f(xs: [i64], m: [i64]?, n: i64?, p: P) {
+    print("a{if true { 1 }}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0043 2:14
+=== case interpolating_a_unit_should_print_it [2] ===
+=== source ===
+fn f(xs: [i64], m: [i64]?, n: i64?, p: P) {
+    print("a{nope}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0033 2:14
+=== case interpolating_a_unit_should_print_it [3] ===
+=== source ===
+fn f(xs: [i64], m: [i64]?, n: i64?, p: P) {
+    print("a{ { return } }")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0061 2:15
+=== case a_hash_part_should_keep_its_row_only_if_its_type_may_make_a_group [0] ===
+=== source ===
+fn f(n: i64, s: string, xs: [i64]) {
+    print("{n:#}")
+}
+fn main() {}
+=== expect tir ===
+"(interp n#0)"
+=== case a_hash_part_should_keep_its_row_only_if_its_type_may_make_a_group [1] ===
+=== source ===
+fn f(n: i64, s: string, xs: [i64]) {
+    print("{s:#}")
+}
+fn main() {}
+=== expect tir ===
+"(interp s#1)"
+=== case a_hash_part_should_keep_its_row_only_if_its_type_may_make_a_group [2] ===
+=== source ===
+fn f(n: i64, s: string, xs: [i64]) {
+    print("{xs:#}")
+}
+fn main() {}
+=== expect tir ===
+"(interp (fmt xs#2 \"#\"))"
+=== case a_hash_part_should_keep_its_row_only_if_its_type_may_make_a_group [3] ===
+=== source ===
+fn f(n: i64, s: string, xs: [i64]) {
+    print("{n:5}{xs:#}")
+}
+fn main() {}
+=== expect tir ===
+"(interp (fmt n#0 \">5\") (fmt xs#2 \"#\"))"
+=== case a_hash_part_should_keep_its_row_only_if_its_type_may_make_a_group [4] ===
+=== source ===
+fn g<T>(x: T) {
+    print("{x:#}")
+}
+fn main() {}
+=== expect tir ===
+"(interp (fmt x#0 \"#\"))"
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [0: precision] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print("{f:.2}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0111 2:14
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [1: width and precision] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print("{f:8.2}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0111 2:14
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [2: optional of an optional] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print("{g:.2}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0111 2:14
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [3: optional `i64`] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print("{n:.2}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0111 2:14
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [4: optional `string`] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print("{s:.2}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0111 2:14
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [5: optional class] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print("{p:.2}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0111 2:14
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [6: width only] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print("{f:8}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+W0015 2:13
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [7: print] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print(f)
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+W0015 2:11
+=== case a_precision_on_an_optional_should_give_one_error_and_no_warning [8: default first] ===
+=== source ===
+fn f(f: f64?, g: f64??, n: i64?, s: string?, p: P?) {
+    print("{f ?? 0.0:.2}")
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+=== case interpolation_should_take_every_type ===
+=== source ===
+struct P {
+    _name: string
+}
+enum E {
+    A
+}
+fn f<T>(xs: [i64], p: P, e: E, t: T) {
+    print("{xs}{p}{e:>30}{t}")
+}
+fn main() {}
+=== expect tir ===
+"(interp xs#0 p#1 (fmt e#2 \">30\") t#3)"
+=== case a_none_beside_a_mismatched_string_should_get_the_label ===
+=== source ===
+fn f(s: string) {
+    print({ let x: i64 = true
+ s } + None)
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect found ===
+E0032 2:26 | 2:20
+E0032 3:8 | 2:11
+=== case join_literal_in_element_compound ===
+=== source ===
+fn f() {
+    let mut xs = ["a"]
+    xs[0] += None
+    xs[0] += []
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect found ===
+E0032 3:14 | 3:5
+E0032 4:14 | 4:5
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [0] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    let b: u8 = nope + s
+}
+fn main() {}
+=== expect codes ===
+E0033 2:17
+E0032 2:17
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [1] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    let b: u8 = None + s
+}
+fn main() {}
+=== expect codes ===
+E0032 2:17
+E0032 2:17
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [2] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    let b: u8 = s + nope
+}
+fn main() {}
+=== expect codes ===
+E0032 2:17
+E0033 2:21
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [3] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    let b: u8 = ((1 + n) + s) + s
+}
+fn main() {}
+=== expect codes ===
+E0032 2:17
+E0032 2:18
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [4] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    print(s + 1 + c)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:15
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [5] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    print(s + nope + c)
+}
+fn main() {}
+=== expect codes ===
+E0033 2:15
+E0032 2:22
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [6] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    let t = s + nope
+    print(t - 1)
+}
+fn main() {}
+=== expect codes ===
+E0033 2:17
+E0032 3:11
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [7] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    let t = nope + s
+    print(t - 1)
+}
+fn main() {}
+=== expect codes ===
+E0033 2:13
+E0032 3:11
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [8] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    let t = s + xs
+    print(t - 1)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:17
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [9] ===
+=== source ===
+fn f(s: string, xs: [i64]?, n: i64, c: char) {
+    print(s + "{if true { 1 }}" + c)
+}
+fn main() {}
+=== expect codes ===
+E0043 2:17
+E0032 2:35
+=== case a_join_with_a_failed_operand_should_be_typed_only_by_a_string [10] ===
+=== source ===
+fn f(mut p: P) {
+    p.name += -true
+}
+fn main() {}
+struct P {
+    name: string
+}
+fn g(x: i64) -> i64 {
+    x
+}
+=== expect codes ===
+E0032 2:16
+=== case minus_assign_on_string_field_should_be_reported ===
+=== source ===
+struct P {
+    name: string
+}
+fn f(mut p: P) {
+    p.name -= "x"
+}
+fn main() {}
+=== expect codes ===
+E0032 5:5
+=== case chars_and_bytes_should_be_arrays [0] ===
+prelude: std
+=== source ===
+fn f(s: string, m: string?) {
+    let cs: [char] = s.chars()
+    let bs: [u8] = s.bytes()
+    let o: [char]? = m?.chars()
+    print(s.chars().contains('a'))
+    print(s.bytes().len())
+}
+fn main() {}
+=== expect tir ===
+"(chars s#0)"
+"(bytes s#0)"
+=== case chars_and_bytes_should_be_arrays [1] ===
+prelude: std
+=== source ===
+fn f(s: string) { print(s.chars().sum()) }
+fn main() {}
+=== expect codes ===
+E0069 1:35
+=== case words_lowers ===
+=== source ===
+fn f(s: string) {
+    let ws: [string] = s.words()
+    print(s.words().len())
+}
+fn main() {}
+=== expect tir ===
+"(words s#0)"
+"(len (words s#0))"
+=== case words_takes_no_arguments ===
+=== source ===
+fn f(s: string) { print(s.words(1).len()) }
+fn main() {}
+=== expect codes ===
+E0053 1:25
+=== case string_from_chars ===
+=== source ===
+fn f(s: string, cs: [char]) {
+    let t: string = string(cs)
+    print(string(s.chars()) == s)
+    print(string([]))
+}
+fn main() {}
+=== expect tir ===
+"(string cs#1)"
+"(string (chars s#0))"
+=== case string_built_in_name_should_be_rejected [0] ===
+=== source ===
+fn string() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case string_built_in_name_should_be_rejected [1] ===
+=== source ===
+struct string {}
+fn main() {}
+=== expect codes ===
+E0026 1:8
+=== case string_call_arguments [0] ===
+=== source ===
+fn main() {
+    print(string())
+    print(string([], []))
+}
+=== expect codes ===
+E0053 2:11
+E0053 3:11
+=== case string_call_arguments [1] ===
+=== source ===
+fn main() {
+    print(string(cs: []))
+}
+=== expect codes ===
+E0055 2:18
+=== case string_call_arguments [2] ===
+=== source ===
+fn main() {
+    print(string(nope))
+}
+=== expect codes ===
+E0033 2:18
