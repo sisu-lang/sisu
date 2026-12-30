@@ -412,27 +412,236 @@ fn main() {}",
 #[test]
 fn interface_extension_should_handle_open_receivers_without_cache_poisoning() {
     let src = "\
-interface I {}
-extend I {
+interface Source {
+    type Item
+    fn get(self) -> Item
+}
+extend Source<Item = i64> {
     fn tag(self) -> i64 {
-        7
+        1
     }
 }
-struct Box<T>: I {
+extend Source<Item = f64> {
+    fn tag(self) -> f64 {
+        2.0
+    }
+}
+struct Wrap<T>: Source {
+    type Item = T
     value: T
+    fn get(self) -> T {
+        self.value
+    }
+}
+fn first() -> i64 {
+    let w = Wrap(value: 1)
+    let r: i64 = w.tag()
+    let _v: i64 = w.value
+    r
+}
+fn second() -> f64 {
+    let w = Wrap(value: 1.5)
+    let r: f64 = w.tag()
+    let _v: f64 = w.value
+    r
 }
 fn main() {
-    let a = Box(value: 1)
-    let _ = a.tag()
-    let _x: u8 = a.value
-
-    let b = Box(value: 2)
-    let _ = b.tag()
-    let _y: i64 = b.value
+    let _ = first()
+    let _ = second()
 }
 ";
     let got = codes_over(PRELUDE_SOURCE, src);
     assert!(got.is_empty(), "expected clean check, got {got:?}");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering reordered, nested, Self, and alpha-renamed extension bindings"
+)]
+fn extension_matching_should_bind_reordered_nested_and_self_args() {
+    let cases = [
+        (
+            "extension parameter only in binding before interface arg param",
+            "\
+interface Base<A> {
+    type Item
+    fn get(self) -> Item
+}
+interface Sub<A>: Base<A> {}
+extend<X, Y> Sub<Y, Item = X> {
+    fn tag(self) -> i64 { 42 }
+}
+struct S: Sub<string> {
+    type Item = i64
+    fn get(self) -> i64 { 0 }
+}
+fn main() {
+    let _ = S().tag()
+}",
+        ),
+        (
+            "head-disjoint generic extensions with trailing binding param",
+            "\
+interface Gen<T> {
+    type Item
+    fn get(self) -> Item
+}
+extend<T, U> Gen<T, Item = U?> {
+    fn kind(self) -> i64 { 1 }
+}
+extend<T, U> Gen<T, Item = [U]> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S1: Gen<i64> {
+    type Item = string?
+    fn get(self) -> string? { None }
+}
+struct S2: Gen<i64> {
+    type Item = [bool]
+    fn get(self) -> [bool] { [] }
+}
+fn main() {
+    let _ = S1().kind()
+    let _ = S2().kind()
+}",
+        ),
+        (
+            "reordered interface parameters on inherited associated type",
+            "\
+interface Base<A> {
+    type Item
+    fn get(self) -> Item
+}
+interface Sub<A, B>: Base<A> {}
+extend<T, U> Sub<U, T, Item = i64> {
+    fn kind(self) -> i64 { 1 }
+}
+extend<T, U> Sub<U, T, Item = f64> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S: Sub<string, bool> {
+    type Item = i64
+    fn get(self) -> i64 { 0 }
+}
+fn main() {
+    let _ = S().kind()
+}",
+        ),
+        (
+            "nested interface argument on inherited associated type",
+            "\
+struct Wrap<T> { v: T }
+interface Base<A> {
+    type Item
+    fn get(self) -> Item
+}
+interface Sub<X>: Base<X> {}
+extend<T> Sub<Wrap<T>, Item = i64> {
+    fn kind(self) -> i64 { 1 }
+}
+extend<T> Sub<Wrap<T>, Item = f64> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S: Sub<Wrap<string>> {
+    type Item = i64
+    fn get(self) -> i64 { 0 }
+}
+fn main() {
+    let _ = S().kind()
+}",
+        ),
+        (
+            "inherited Base<Self> with head-disjoint extensions",
+            "\
+interface Base<A> {
+    type Item
+    fn get(self) -> Item
+}
+interface Sub: Base<Self> {}
+extend Sub<Item = i64> {
+    fn kind(self) -> i64 { 1 }
+}
+extend Sub<Item = f64> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S: Sub {
+    type Item = i64
+    fn get(self) -> i64 { 0 }
+}
+fn main() {
+    let _ = S().kind()
+}",
+        ),
+        (
+            "alpha-renamed extension parameters do not clash",
+            "\
+interface Gen<T> {
+    type Item
+    fn get(self) -> Item
+}
+extend<T, U> Gen<T, Item = U?> {
+    fn kind(self) -> i64 { 1 }
+}
+extend<U, T> Gen<T, Item = [U]> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S1: Gen<i64> {
+    type Item = string?
+    fn get(self) -> string? { None }
+}
+struct S2: Gen<i64> {
+    type Item = [bool]
+    fn get(self) -> [bool] { [] }
+}
+fn main() {
+    let _ = S1().kind()
+    let _ = S2().kind()
+}",
+        ),
+    ];
+    for (row, src) in cases {
+        let got = codes_over(PRELUDE_SOURCE, src);
+        assert!(got.is_empty(), "row: {row}, got {got:?}");
+    }
+}
+
+#[test]
+fn generic_extension_method_should_infer_in_generic_calls() {
+    let head = "\
+interface I {}
+extend I {
+    fn make<U>(self) -> U? {
+        None
+    }
+}
+struct S: I {}
+fn pair<T>(a: T, b: T) -> [T] {
+    [a, b]
+}
+";
+    let cases = [
+        (
+            "concrete receiver",
+            format!("{head}fn main() {{\n    let s = S()\n    let _ = pair(s.make(), Some(1))\n}}"),
+        ),
+        (
+            "bounded type parameter receiver",
+            format!(
+                "{head}fn run<A: I>(a: A) -> i64 {{\n    pair(a.make(), Some(1)).len()\n}}\nfn main() {{\n    let _ = run(S())\n}}"
+            ),
+        ),
+        (
+            "any interface receiver",
+            format!(
+                "{head}fn run_any(a: any I) -> i64 {{\n    pair(a.make(), Some(1)).len()\n}}\nfn main() {{\n    let _ = run_any(S())\n}}"
+            ),
+        ),
+    ];
+    for (row, src) in cases {
+        let got = codes_over(PRELUDE_SOURCE, &src);
+        assert!(got.is_empty(), "row: {row}, got {got:?}");
+    }
 }
 
 #[test]
