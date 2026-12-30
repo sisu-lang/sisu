@@ -1,6 +1,6 @@
 // GIVEN functions with open local associated types in unannotated joins
 // WHEN `sisu check` runs on them
-// THEN it reports E0032 at 65:13, 71:13, 79:13, and 87:13, E0040 at 95:51
+// THEN it reports E0032 at 65:13, 71:13, 79:13, 87:13, and 118:13, E0040 at 95:51
 // AND it reports E0043 at 103:49 and a single E0050 at 110:13
 interface Source {
     type Item
@@ -112,6 +112,18 @@ fn unconstrained_any_local() {
     print(a)
 }
 
+fn post_join_assoc_mismatch() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let arr = [a, get(Clash(v: m))]
+    let x: u8 = n
+    let y: i64 = m
+    print(arr)
+    print(x)
+    print(y)
+}
+
 fn main() {
     defaulted_if_mismatch()
     settled_if_mismatch()
@@ -120,4 +132,5 @@ fn main() {
     u8_literal_overflow()
     valueless_if_branch(true)
     unconstrained_any_local()
+    post_join_assoc_mismatch()
 }
