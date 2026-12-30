@@ -2042,6 +2042,46 @@ fn covers_all_none() {
             expected_misses: &[(5, 9)],
         },
         Case {
+            name: "chained_assign_skips_outer_and_inner_none",
+            incomplete: "\
+struct B { c: i64 }
+struct A { b: B? }
+
+fn set_nested(mut a: A?) -> A? {
+    a?.b?.c = 1
+    a
+}
+
+@test
+fn skips_outer_and_inner_none() {
+    let mut some_both: A? = A(b: B(c: 0))
+    assert(set_nested(mut some_both)?.b?.c == 1)
+}
+",
+            complete: "\
+struct B { c: i64 }
+struct A { b: B? }
+
+fn set_nested(mut a: A?) -> A? {
+    a?.b?.c = 1
+    a
+}
+
+@test
+fn covers_all_none() {
+    let mut none_a: A? = None
+    assert(set_nested(mut none_a) == None)
+    let mut inner_none: A? = A(b: None)
+    assert(set_nested(mut inner_none)?.b == None)
+    let mut some_both: A? = A(b: B(c: 0))
+    assert(set_nested(mut some_both)?.b?.c == 1)
+}
+",
+            expected_covered: 3,
+            expected_required: 5,
+            expected_misses: &[(5, 6), (5, 9)],
+        },
+        Case {
             name: "chained_compound_and_append",
             incomplete: "\
 struct B {
