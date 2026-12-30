@@ -79,7 +79,7 @@ perl -0777 -ne '
       crates/sisuc/src/check/tests/reports.rs
     );
     %dk_baseline = (
-      "crates/sisuc/src/check/infer.rs" => 2,
+      "crates/sisuc/src/check/infer/tests/origins_and_edges.rs" => 2,
       "crates/sisuc/src/check/join/join_report.rs" => 8,
       "crates/sisuc/src/check/mut_args.rs" => 1,
       "crates/sisuc/src/check/tests/conformances.rs" => 2,

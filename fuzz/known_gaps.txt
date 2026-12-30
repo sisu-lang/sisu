@@ -52,12 +52,12 @@ check/join.rs	<sisuc::check::Checker>::fill_clash_args
 lexer/mod.rs	sisuc::lexer::last_code
 ## Only unification of an open associated type reaches these deferred-unification helpers. The generator does not emit open associated-type unification. `expected_type_assoc_return.sisu` and `forwarding_assoc_expected_type.sisu` reach them.
 check/assoc.rs	sisuc::check::assoc::assoc_may_normalize_open
-check/infer.rs	<sisuc::check::infer::Table>::decrement_open_parent
-check/infer.rs	<sisuc::check::infer::Table>::defer_assoc
-check/infer.rs	<sisuc::check::infer::Table>::mark_phase2
-check/infer.rs	<sisuc::check::infer::Table>::register_open_type
-check/infer.rs	<sisuc::check::infer::Table>::wake_dirty_assoc
-check/infer.rs	sisuc::check::infer::assoc_side_key
+check/infer/unify.rs	<sisuc::check::infer::Table>::decrement_open_parent
+check/infer/unify.rs	<sisuc::check::infer::Table>::defer_assoc
+check/infer/unify.rs	<sisuc::check::infer::Table>::mark_phase2
+check/infer/unify.rs	<sisuc::check::infer::Table>::register_open_type
+check/infer/unify.rs	<sisuc::check::infer::Table>::wake_dirty_assoc
+check/infer/unify.rs	sisuc::check::infer::unify::assoc_side_key
 ## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
 check/join.rs	sisuc::check::join::put_back_many
 ## Only a deferred `mut`, tied, binary-arithmetic, or join associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu`, `deferred_tied_assoc.sisu`, `open_assoc_arithmetic_settles.sisu`, `open_assoc_join_settles.sisu`, and `final_held_default_settlement_should_run_chained_and_nested_values.sisu` reach them.
@@ -70,38 +70,11 @@ check/generic.rs	<sisuc::check::Checker>::report_tied_arg
 check/generic.rs	<sisuc::check::generic::Bindings>::bind_all
 check/generic.rs	<sisuc::check::generic::DeferredCheck>::pending_watches_mut
 check/generic.rs	<sisuc::check::generic::origins::Origins>::raw
-check/infer.rs	<sisuc::check::Checker>::commit_default_int_roots
-check/infer.rs	<sisuc::check::Checker>::commit_default_ints
-check/infer.rs	<sisuc::check::Checker>::mask_place_for_open_assoc
-check/infer.rs	<sisuc::check::Checker>::mask_place_for_open_assoc_memo
-check/infer.rs	<sisuc::check::Checker>::normalize_place_against
-check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all
-check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all_memo
-check/infer.rs	<sisuc::check::Checker>::normalize_place_for_expr
-check/infer.rs	<sisuc::check::Checker>::normalize_place_pair
-check/infer.rs	<sisuc::check::infer::GenericPatTrie>::insert
-check/infer.rs	<sisuc::check::infer::GenericPatTrie>::query
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
-check/infer.rs	<sisuc::check::infer::PendingWatches>::advance_after_settled
-check/infer.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
-check/infer.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
 check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
-check/infer.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints
-check/infer.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints_in
-check/infer.rs	<sisuc::check::infer::Table>::find_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::find_root
-check/infer.rs	<sisuc::check::infer::Table>::held_watched_and_outside
-check/infer.rs	<sisuc::check::infer::Table>::holds_open_any
-check/infer.rs	<sisuc::check::infer::Table>::mark_local
-check/infer.rs	<sisuc::check::infer::Table>::match_defaulting_type
-check/infer.rs	<sisuc::check::infer::Table>::matches_defaulting
-check/infer.rs	<sisuc::check::infer::Table>::normalize_open_defaulting_with
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
-check/infer.rs	<sisuc::check::infer::Table>::open_all_assocs_in
-check/infer.rs	<sisuc::check::infer::Table>::open_assoc_walk
-check/infer.rs	<sisuc::check::infer::Table>::open_open_assocs
-check/infer.rs	<sisuc::check::infer::Table>::open_open_assocs_in
 check/infer.rs	<sisuc::check::infer::Table>::pair_reported_open
 check/infer.rs	<sisuc::check::infer::Table>::slice_reported_open
 check/infer.rs	<sisuc::check::infer::Table>::take_final_added
@@ -109,9 +82,36 @@ check/infer.rs	<sisuc::check::infer::Table>::take_final_bound
 check/infer.rs	<sisuc::check::infer::Table>::take_final_done
 check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
 check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
-check/infer.rs	<sisuc::check::infer::Table>::walk_assoc_roots
-check/infer.rs	sisuc::check::infer::outside_roots
-check/infer.rs	sisuc::check::infer::push_outside_roots
+check/infer/checker.rs	<sisuc::check::Checker>::commit_default_int_roots
+check/infer/checker.rs	<sisuc::check::Checker>::commit_default_ints
+check/infer/checker.rs	<sisuc::check::Checker>::mask_place_for_open_assoc
+check/infer/checker.rs	<sisuc::check::Checker>::mask_place_for_open_assoc_memo
+check/infer/checker.rs	<sisuc::check::Checker>::normalize_place_against
+check/infer/checker.rs	<sisuc::check::Checker>::normalize_place_against_all
+check/infer/checker.rs	<sisuc::check::Checker>::normalize_place_against_all_memo
+check/infer/checker.rs	<sisuc::check::Checker>::normalize_place_for_expr
+check/infer/checker.rs	<sisuc::check::Checker>::normalize_place_pair
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints_in
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::find_defaulting
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::held_watched_and_outside
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::match_defaulting_type
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::matches_defaulting
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::normalize_open_defaulting_with
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::open_all_assocs_in
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::open_assoc_walk
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::open_open_assocs
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::open_open_assocs_in
+check/infer/defaulting.rs	<sisuc::check::infer::Table>::walk_assoc_roots
+check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::insert
+check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::query
+check/infer/resolve.rs	<sisuc::check::infer::Table>::holds_open_any
+check/infer/resolve.rs	<sisuc::check::infer::Table>::mark_local
+check/infer/shape.rs	<sisuc::check::infer::shape::PendingWatches>::advance_after_settled
+check/infer/shape.rs	sisuc::check::infer::shape::outside_roots
+check/infer/shape.rs	sisuc::check::infer::shape::push_outside_roots
 check/join.rs	<sisuc::check::Checker>::collect_deferred_join_types
 check/join.rs	<sisuc::check::Checker>::drain_final_events
 check/join.rs	<sisuc::check::Checker>::drain_final_unions
@@ -183,7 +183,7 @@ check/generic.rs	sisuc::check::generic::combine_branches
 ## Only printing an open-local field path reaches `ast::dot` on valid programs. The generator prints plain names. `open_assoc_arithmetic_settles.sisu` reaches it.
 ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
-check/infer.rs	<sisuc::check::Checker>::try_unify_speculative
-check/infer.rs	<sisuc::check::infer::Table>::unify_speculative
+check/infer/checker.rs	<sisuc::check::Checker>::try_unify_speculative
+check/infer/unify.rs	<sisuc::check::infer::Table>::unify_speculative
 ## Only `assert` with an interpolated string reaches `AssertTextScan::at_interp_end`. The generator does not emit interpolated strings inside `assert`.
 check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end
