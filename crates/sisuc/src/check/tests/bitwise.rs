@@ -802,7 +802,7 @@ fn known_int_log_should_clear_on_table_state_restore() {
 
     // GIVEN a Checker with a memoized known_int span recorded after a save
     with_checker("fn main() {}\n", |c| {
-        let mark = c.table_state.save();
+        let mark = c.table_state.take_for_speculation();
         let span = Span::new(10, 11);
         let expr = tir::Expr::new(tir::ExprKind::Int(3), IntType::I64.ty(), span);
         assert_eq!(c.known_int(&expr), Some((3, IntType::I64)));

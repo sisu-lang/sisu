@@ -1646,9 +1646,9 @@ fn the_part_at_a_parameter_should_be_found_in_linear_work_on_an_alias_chain() {
             aliases.join("\n"),
             lets.join("\n"),
         );
-        join::PART_STEPS.set(0);
+        parts::PART_STEPS.set(0);
         clean(&src);
-        join::PART_STEPS.get()
+        parts::PART_STEPS.get()
     };
     let (eight, sixteen) = (steps(8), steps(16));
     assert_at_most_doubles(eight, sixteen);
@@ -17392,9 +17392,9 @@ fn part_at_should_scale_linearly_on_one_wrap_optional_alias_dag() {
              }}\n",
             aliases.join("\n"),
         );
-        join::PART_STEPS.set(0);
+        parts::PART_STEPS.set(0);
         clean(&src);
-        join::PART_STEPS.get()
+        parts::PART_STEPS.get()
     };
     assert!(steps(2) > 0, "PART_STEPS should count part_in work");
     // Base 8 checks n = 8, 16, 24, 64, 128, well above exponential detection margins and below
@@ -17418,9 +17418,9 @@ fn part_at_should_scale_linearly_on_repeated_deep_optional_calls() {
              }}\n",
             calls.join("\n"),
         );
-        join::PART_STEPS.set(0);
+        parts::PART_STEPS.set(0);
         clean(&src);
-        join::PART_STEPS.get()
+        parts::PART_STEPS.get()
     };
     // Base 8 checks n = 8, 16, 24, 64, 128, catching quadratic prefix walks while staying below
     // the 255-level optional nesting limit.

@@ -440,7 +440,7 @@ pub(in crate::check) fn leaf_part(
     depth: usize,
 ) -> Option<Type> {
     if depth == 0 {
-        return crate::check::join::part_at(table, place, hole, ty);
+        return crate::check::parts::part_at(table, place, hole, ty);
     }
     ensure_stack(|| match place.kind() {
         TypeKind::Param(name, MARK_INDEX) if name == hole => Some(ty),

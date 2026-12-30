@@ -70,17 +70,19 @@ impl Checker<'_> {
                     && (expected_element(Some(want)).is_some()
                         || self.table.is_open_any(payload(self.table.resolve(want))))
         );
-        let outer_open = self.table_state.open_let_span;
-        if keep_open {
-            self.table_state.open_let_span = Some(span);
-        }
-        let (blocks, element) = self.join_blocks(
-            (JoinForm::Array, heading, binding),
-            blocks,
-            (&spans, false, false),
-            inner,
-        );
-        self.table_state.open_let_span = outer_open;
+        let open_let = if keep_open {
+            Some(span)
+        } else {
+            self.table_state.open_let_span
+        };
+        let (blocks, element) = self.with_open_let(open_let, |c| {
+            c.join_blocks(
+                (JoinForm::Array, heading, binding),
+                blocks,
+                (&spans, false, false),
+                inner,
+            )
+        });
         let checked: Vec<Checked> = (blocks.into_iter())
             .map(|block| {
                 block.map(|block| {
@@ -358,14 +360,14 @@ impl Checker<'_> {
             None if matches!(expected, Expectation::Poisoned | Expectation::Member) => expected,
             None => Expectation::None,
         };
-        let outer_open = self.table_state.open_let_span;
-        if open {
-            self.table_state.open_let_span = Some(value.span);
-        }
+        let open_let = if open {
+            Some(value.span)
+        } else {
+            self.table_state.open_let_span
+        };
         // `operand`, split so the class rule runs between the check and the wrap.
         let close_mark = (hint != Expectation::Member).then(|| self.table.enter_close());
-        let checked = self.element_value_at(value, hint, span);
-        self.table_state.open_let_span = outer_open;
+        let checked = self.with_open_let(open_let, |c| c.element_value_at(value, hint, span));
         let same = if self.none_written(value) {
             None
         } else {
