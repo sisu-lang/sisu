@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::components;
 use crate::symbol::Symbol;
@@ -149,7 +149,7 @@ pub(crate) fn interface_closure<I: IntoIterator<Item = (InterfaceId, TypeArgs)>>
     limit: usize,
     mut tick: impl FnMut(),
 ) -> Vec<(InterfaceId, TypeArgs)> {
-    let mut seen = rustc_hash::FxHashSet::default();
+    let mut seen = FxHashSet::default();
     let mut out = Vec::new();
     let mut stack = vec![root];
     let mut with = Vec::new();
@@ -1057,26 +1057,53 @@ pub(crate) fn normalize_open_memo(
     stuck: &mut Vec<Stuck>,
     memo: &mut FxHashMap<Type, Type>,
 ) -> Option<Type> {
+    normalize_memo(conformances, ty, true, stuck, memo, None)
+}
+
+/// `normalize_noting`, reusing `memo` and clean-failure `none` across calls so shared type DAGs
+/// normalize once.
+pub(crate) fn normalize_noting_memo(
+    conformances: &Conformances,
+    ty: Type,
+    stuck: &mut Vec<Stuck>,
+    memo: &mut FxHashMap<Type, Type>,
+    none: &mut FxHashSet<Type>,
+) -> Option<Type> {
+    normalize_memo(conformances, ty, false, stuck, memo, Some(none))
+}
+
+fn normalize_memo(
+    conformances: &Conformances,
+    ty: Type,
+    keep_infer: bool,
+    stuck: &mut Vec<Stuck>,
+    memo: &mut FxHashMap<Type, Type>,
+    none: Option<&mut FxHashSet<Type>>,
+) -> Option<Type> {
     if !ty.has_assoc() {
         return Some(ty);
     }
     if let Some(&done) = memo.get(&ty) {
         return Some(done);
     }
+    if none.as_deref().is_some_and(|none| none.contains(&ty)) {
+        return None;
+    }
     let mut normalizer = Normalizer {
         conformances,
         memo: std::mem::take(memo),
+        none,
         active: FxHashMap::default(),
         start: None,
         failed: None,
-        keep_infer: true,
+        keep_infer,
         select: None,
         stuck,
         budget: None,
     };
     let result = normalizer
         .walk(ty)
-        .expect("unbounded open normalization should not hit a budget");
+        .expect("unbounded memoized normalization should not hit a budget");
     *memo = normalizer.memo;
     result
 }
@@ -1094,6 +1121,7 @@ pub(crate) fn normalize_open_budgeted(
     Normalizer {
         conformances,
         memo: FxHashMap::default(),
+        none: None,
         active: FxHashMap::default(),
         start: None,
         failed: None,
@@ -1119,6 +1147,7 @@ pub(crate) fn normalize_with(
     Normalizer {
         conformances,
         memo: FxHashMap::default(),
+        none: None,
         active: FxHashMap::default(),
         start: None,
         failed: None,
@@ -1157,6 +1186,7 @@ pub(crate) fn normalize_failing_budgeted(
     Normalizer {
         conformances,
         memo: FxHashMap::default(),
+        none: None,
         active: FxHashMap::default(),
         start: None,
         failed,
@@ -1176,6 +1206,8 @@ struct Normalizer<'a> {
     conformances: &'a Conformances,
     /// The result for each type done.
     memo: FxHashMap<Type, Type>,
+    /// Non-cyclic types whose normalization already returned `None`.
+    none: Option<&'a mut FxHashSet<Type>>,
     /// The associated types whose choice the walk is in, each with the place of that choice.
     active: FxHashMap<Type, (InterfaceId, usize, usize)>,
     /// The first of the associated types in `active`: the one that the chain in progress began at.
@@ -1203,6 +1235,9 @@ impl Normalizer<'_> {
         self.spend(1)?;
         if let Some(&done) = self.memo.get(&ty) {
             return Ok(Some(done));
+        }
+        if self.none.as_deref().is_some_and(|none| none.contains(&ty)) {
+            return Ok(None);
         }
         #[cfg(test)]
         NORMALIZED.set(NORMALIZED.get() + 1);
@@ -1234,6 +1269,12 @@ impl Normalizer<'_> {
             })
         })?;
         let Some(done) = done else {
+            if self.active.is_empty()
+                && self.stuck.is_empty()
+                && let Some(none) = &mut self.none
+            {
+                none.insert(ty);
+            }
             return Ok(None);
         };
         self.memo.insert(ty, done);
@@ -3792,5 +3833,96 @@ mod tests {
         let mut u3 = Unifier::new(0);
         let fn_mut = Type::function(&[Type::I64], Type::I64, &[crate::ast::ParamMode::Mut]);
         assert!(!u3.unify(val, fn_mut));
+    }
+
+    #[test]
+    fn normalize_noting_memo_should_reuse_valid_and_failing_dags_without_poisoning_loops() {
+        let iface = InterfaceId(0);
+        let item = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let (good, bad) = (class(CIRCLE, &[]), class(PILE + 30, &[]));
+        let (loop_a, loop_b) = (class(PILE + 31, &[]), class(PILE + 32, &[]));
+        let (tag_a, tag_b, bad_wrap) = (
+            class(PILE + 33, &[]),
+            class(PILE + 34, &[]),
+            class(PILE + 35, &[]),
+        );
+        let pair = |a, b| class(PAIR, &[a, b]);
+        let nest = |mut ty| {
+            for _ in 0..8 {
+                ty = boxed(ty);
+            }
+            ty
+        };
+
+        let mut all = Conformances::default();
+        for (target, assoc) in [
+            (good, vec![Some(Type::I64)]),
+            (loop_a, vec![Some(item(loop_b))]),
+            (loop_b, vec![Some(item(loop_a))]),
+            (bad_wrap, vec![Some(boxed(item(bad)))]),
+        ] {
+            all.add(
+                iface,
+                Conformance {
+                    type_params: 0,
+                    target,
+                    args: TypeArgs::NONE,
+                    methods: Vec::<FuncId>::new(),
+                    assoc,
+                    bounds: Vec::new(),
+                    no_copy: Vec::new(),
+                },
+            );
+        }
+
+        let mut memo = FxHashMap::default();
+        let mut none = FxHashSet::default();
+        let mut run = |ty| {
+            let mut stuck = Vec::new();
+            NORMALIZED.set(0);
+            let out = normalize_noting_memo(&all, ty, &mut stuck, &mut memo, &mut none);
+            assert_eq!(stuck, Vec::new());
+            (out, NORMALIZED.get())
+        };
+        assert_eq!(run(Type::I64), (Some(Type::I64), 0));
+
+        // Shared valid DAG: first call walks all nodes; second root reuses `memo`.
+        let (shared_valid, expected_valid) = (nest(item(good)), nest(Type::I64));
+        let (valid_first, valid_second) = (pair(tag_a, shared_valid), pair(tag_b, shared_valid));
+        assert_eq!(run(valid_first), (Some(pair(tag_a, expected_valid)), 10));
+        assert_eq!(run(valid_second), (Some(pair(tag_b, expected_valid)), 1));
+        assert_eq!(run(valid_second), (Some(pair(tag_b, expected_valid)), 0));
+
+        // Shared failing chain: first call walks all nodes; second root reuses `none`.
+        let shared_bad = nest(item(bad));
+        let (bad_first, bad_second) = (pair(tag_a, shared_bad), pair(tag_b, shared_bad));
+        assert_eq!(run(bad_first), (None, 10));
+        assert_eq!(run(bad_second), (None, 1));
+        assert_eq!(run(bad_second), (None, 0));
+
+        // Failing choice body runs with active non-empty, then caches outer assoc on unwind.
+        assert_eq!(run(item(bad_wrap)).0, None);
+        assert!(none.contains(&item(bad_wrap)));
+
+        // Mutual loop: neither side enters `none`, so both report `Cause::Loops`.
+        for (target, index) in [(loop_a, 1), (loop_b, 2)] {
+            let mut loop_stuck = Vec::new();
+            assert_eq!(
+                normalize_noting_memo(&all, item(target), &mut loop_stuck, &mut memo, &mut none),
+                None,
+            );
+            assert_eq!(
+                loop_stuck,
+                vec![Stuck {
+                    assoc: item(target),
+                    interface: iface,
+                    index,
+                    k: 0,
+                    cause: Cause::Loops,
+                }],
+            );
+            assert!(!none.contains(&item(loop_a)));
+            assert!(!none.contains(&item(loop_b)));
+        }
     }
 }

@@ -26,7 +26,7 @@ use super::{
     TypeScope, UnknownForm, built_in_type, own_args, tail, value_span,
 };
 use crate::ast;
-use crate::conformance::normalize_failing;
+use crate::conformance::normalize_noting_memo;
 use crate::diagnostic::{Definition, NestingForm};
 use crate::graph::{components, cycle_through};
 use crate::source::Span;
@@ -1199,11 +1199,12 @@ impl Checker<'_> {
         let mut norm = DeclNormalizer {
             conformances: &self.conformances,
             loops: &self.loops,
-            cache: FxHashMap::default(),
+            memo: FxHashMap::default(),
+            none: FxHashSet::default(),
         };
 
         // Phase 1: snapshot-normalize while `&self.conformances` stays immutable so looping
-        // choices report consistently and share `cache`.
+        // choices report consistently and share `memo` and `none`.
         let mut seen = vec![0_usize; self.interfaces.len()];
         let mut assoc_updates = Vec::new();
         let mut bound_updates = Vec::new();
@@ -1299,7 +1300,8 @@ impl Checker<'_> {
 struct DeclNormalizer<'a> {
     conformances: &'a Conformances,
     loops: &'a std::cell::RefCell<StuckChoices>,
-    cache: FxHashMap<Type, Option<Type>>,
+    memo: FxHashMap<Type, Type>,
+    none: FxHashSet<Type>,
 }
 
 impl DeclNormalizer<'_> {
@@ -1307,13 +1309,21 @@ impl DeclNormalizer<'_> {
         if !ty.has_assoc() {
             return Some(ty);
         }
-        if let Some(&done) = self.cache.get(&ty) {
-            return done;
+        if let Some(&done) = self.memo.get(&ty) {
+            return Some(done);
+        }
+        if self.none.contains(&ty) {
+            return None;
         }
         let mut stuck = Vec::new();
-        let done = normalize_failing(self.conformances, ty, None, &mut stuck);
+        let done = normalize_noting_memo(
+            self.conformances,
+            ty,
+            &mut stuck,
+            &mut self.memo,
+            &mut self.none,
+        );
         record_stuck_in(self.loops, stuck);
-        self.cache.insert(ty, done);
         done
     }
 
