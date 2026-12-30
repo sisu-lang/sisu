@@ -502,18 +502,23 @@ impl Mono {
         }
     }
 
-    /// Resolves provisional `MoveOnlyRead` marks on `DynCall` arguments back to `Owned` for
-    /// copyable types, now that `layout_types` and `propagate_phantom_move_only` have finished.
+    /// Finalizes `DynCall` and `CallValue` argument modes and rewrites plain-`self` receivers on
+    /// `MutCall` nodes now that `layout_types` and `propagate_phantom_move_only` have finished.
     fn finalize_dyn_modes(&mut self) {
+        let first_mut = &self.first_mut;
         let structs = &self.out.structs;
         let enums = &self.out.enums;
         for func in self.functions.iter_mut().flatten() {
-            func.body
-                .each_expr_mut(&mut |expr| Self::finalize_dyn_expr(expr, structs, enums));
+            func.body.each_expr_mut(&mut |expr| {
+                Self::finalize_dyn_expr(expr, first_mut, structs, enums);
+            });
         }
     }
 
-    fn finalize_dyn_expr(expr: &mut Expr, structs: &[Struct], enums: &[Enum]) {
+    fn finalize_dyn_expr(expr: &mut Expr, first_mut: &[bool], structs: &[Struct], enums: &[Enum]) {
+        expr.each_child_mut(&mut |child| {
+            Self::finalize_dyn_expr(child, first_mut, structs, enums);
+        });
         if let ExprKind::DynCall { args, modes, .. } = &mut expr.kind {
             for (arg, mode) in args.iter().zip(modes.iter_mut()).skip(1) {
                 if *mode == DynArgMode::MoveOnlyRead
@@ -534,8 +539,9 @@ impl Mono {
                     *mode = DynArgMode::Owned;
                 }
             }
+        } else {
+            Self::plain_receiver(expr, first_mut, structs, enums);
         }
-        expr.each_child_mut(&mut |child| Self::finalize_dyn_expr(child, structs, enums));
     }
 
     fn run(mut self) -> Result<Program, Vec<Diagnostic>> {
@@ -2352,19 +2358,14 @@ impl Mono {
                     }
                 }
                 self.block(back, args);
-                if self.failed() {
-                    return;
-                }
-                self.plain_receiver(e);
             }
         }
     }
 
     /// Rewrites `e`, a `MutCall`, when its receiver is a `mut` part and the callee that mono
-    /// picked takes plain `self`: a plain-`self` method that meets a `mut self` requirement. The
-    /// part's copy-in becomes `let`s before the call, its store-back goes, and the other parts
-    /// stay. The callee has no out slot for its receiver, so the change is nothing to keep.
-    fn plain_receiver(&self, e: &mut Expr) {
+    /// picked takes plain `self`. Moves `part.setup` before the call, drops the store-back, and
+    /// keeps move-only receivers in place on `call.args[0]` so lowering borrows them.
+    fn plain_receiver(e: &mut Expr, first_mut: &[bool], structs: &[Struct], enums: &[Enum]) {
         use ExprKind as K;
         let K::MutCall {
             call,
@@ -2376,14 +2377,14 @@ impl Mono {
         else {
             return;
         };
-        let K::Call { func, args, .. } = &call.kind else {
+        let K::Call { func, args, .. } = &mut call.kind else {
             return;
         };
         let receiver = match (args.first(), muts.first()) {
             (Some(arg), Some(m)) => matches!(arg.kind, K::Local(l) if l == m.temp),
             _ => false,
         };
-        if !receiver || self.first_mut[func.0] {
+        if !receiver || first_mut[func.0] {
             return;
         }
         debug_assert_eq!(
@@ -2402,22 +2403,48 @@ impl Mono {
             true
         });
         if let Some(safe) = safe {
+            debug_assert!(
+                part.setup.is_empty(),
+                "a safe receiver should bind its indexes in the outer block, not `setup`"
+            );
             safe.plain = Some(part.temp);
             return;
         }
-        let stmts = vec![Stmt::Let {
-            local: part.temp,
-            init: part.read,
-        }];
+        let move_only = part
+            .read
+            .ty
+            .is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only);
         let (ty, span) = (e.ty, e.span);
+        let mut stmts = part.setup;
+        if move_only {
+            args[0] = part.read;
+            call.refresh_exits();
+        } else {
+            stmts.push(Stmt::Let {
+                local: part.temp,
+                init: part.read,
+            });
+        }
         // A `MutCall` with no part left is its plain call.
-        let inner = if muts.is_empty() { hole(call) } else { hole(e) };
-        let block = Block {
-            stmts,
-            value: Some(Box::new(inner)),
-            ty,
+        let inner = if muts.is_empty() {
+            hole(call)
+        } else {
+            e.refresh_exits();
+            hole(e)
         };
-        *e = Expr::new(K::Block(block), ty, span);
+        *e = if stmts.is_empty() {
+            inner
+        } else {
+            Expr::new(
+                K::Block(Block {
+                    stmts,
+                    value: Some(Box::new(inner)),
+                    ty,
+                }),
+                ty,
+                span,
+            )
+        };
     }
 
     /// `holds` over the checked program's ids.
