@@ -30,7 +30,7 @@ use crate::conformance::RESOLVE_ALL_CALLS;
 use crate::diagnostic::Severity;
 use crate::front_end::{PRELUDE_SOURCE, front_end, prelude_program};
 use crate::lang::STRING_CHAIN_LINKS;
-use crate::mir::TAIL_ARGUMENTS;
+use crate::mir::{BORROW_ADAPTER_COPIES, TAIL_ARGUMENTS, VALUE_THUNK_COPIES};
 use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::types::{Type, TypeKind};
@@ -8920,6 +8920,8 @@ const LOWERING_POINTS: &[&str] = &[
     "words count",
     "string chain",
     "tail argument",
+    "owned move-only value thunk",
+    "borrow adapter",
 ];
 
 /// The key that marks `point` of `LOWERING_POINTS`.
@@ -8935,6 +8937,8 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
     STRING_CHAIN_LINKS.set(0);
     TAIL_ARGUMENTS.set(0);
     LEN_WORDS.set(0);
+    VALUE_THUNK_COPIES.set(0);
+    BORROW_ADAPTER_COPIES.set(0);
     let (program, diagnostics) = crate::front_end::checked(source);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}\n{source}"));
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
@@ -8971,6 +8975,8 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
         ("words count", LEN_WORDS.get() > 0),
         ("string chain", STRING_CHAIN_LINKS.get() > 0),
         ("tail argument", TAIL_ARGUMENTS.get() > 0),
+        ("owned move-only value thunk", VALUE_THUNK_COPIES.get() > 0),
+        ("borrow adapter", BORROW_ADAPTER_COPIES.get() > 0),
     ] {
         if hit {
             marked.insert(point);
@@ -9197,6 +9203,106 @@ fn main() { print(gap_tail("t", 2)) }"#
 }
 fn main() { print(c("t", 2)) }"#
                 .to_string(),
+            &[],
+        ),
+        (
+            "a function value wraps an owned plain move-only parameter",
+            r#"struct GapMoveFile: NoCopy {
+    name: string
+}
+enum GapMoveRes {
+    Good(f: GapMoveFile)
+    Bad(s: string)
+}
+fn gap_move_show(r: GapMoveRes) -> string {
+    match r {
+        GapMoveRes.Good(f) => f.name
+        GapMoveRes.Bad(s) => s
+    }
+}
+fn gap_move_show_alt(r: GapMoveRes) -> string {
+    match r {
+        GapMoveRes.Good(f) => f.name + "!"
+        GapMoveRes.Bad(s) => s + "!"
+    }
+}
+@noinline
+fn gap_call_move_show(cb: (GapMoveRes) -> string, r: GapMoveRes) -> string {
+    cb(r)
+}
+fn main() {
+    let on = [1].len() == 1
+    let cb: (GapMoveRes) -> string = if on { gap_move_show } else { gap_move_show_alt }
+    let good = GapMoveRes.Good(f: GapMoveFile(name: "a" + if on { "b" } else { "c" }))
+    let bad = GapMoveRes.Bad(s: "d" + if on { "e" } else { "f" })
+    print("{gap_call_move_show(cb, good)} {gap_call_move_show(cb, bad)}")
+}"#
+            .to_string(),
+            &["owned move-only value thunk"],
+        ),
+        (
+            "a function value wraps a borrowed plain move-only parameter",
+            r#"struct BorrowFile: NoCopy {
+    fd: i64
+    tag: string
+}
+fn read_file(f: BorrowFile) -> i64 { f.fd + f.tag.len() }
+fn read_file_alt(f: BorrowFile) -> i64 { f.fd + f.tag.len() + 1 }
+@noinline
+fn call_read(cb: (BorrowFile) -> i64, f: BorrowFile) -> i64 { cb(f) }
+fn main() {
+    let on = [1].len() == 1
+    let cb: (BorrowFile) -> i64 = if on { read_file } else { read_file_alt }
+    let f = BorrowFile(fd: 5, tag: "abc")
+    print(call_read(cb, f))
+}"#
+            .to_string(),
+            &[],
+        ),
+        (
+            "written Display and Eq methods own a counted parameter",
+            r#"struct GapOwnShow: Display, Eq {
+    name: string
+    fn to_string(self) -> string {
+        let mut xs: [GapOwnShow] = []
+        xs.push(self)
+        xs[0].name
+    }
+    fn eq(self, other: GapOwnShow) -> bool {
+        let mut xs: [GapOwnShow] = []
+        xs.push(other)
+        self.name == xs[0].name
+    }
+}
+struct GapOwnWrap {
+    b: GapOwnShow
+}
+fn main() {
+    let on = [1].len() == 1
+    let w1 = GapOwnWrap(b: GapOwnShow(name: "x" + if on { "y" } else { "z" }))
+    let w2 = GapOwnWrap(b: GapOwnShow(name: "x" + if on { "y" } else { "z" }))
+    print("{w1} {w1 == w2}")
+}"#
+            .to_string(),
+            &["borrow adapter"],
+        ),
+        (
+            "written Display and Eq methods borrow a counted parameter",
+            r#"struct GapBorrowShow: Display, Eq {
+    name: string
+    fn to_string(self) -> string { self.name }
+    fn eq(self, other: GapBorrowShow) -> bool { self.name == other.name }
+}
+struct GapBorrowWrap {
+    b: GapBorrowShow
+}
+fn main() {
+    let on = [1].len() == 1
+    let w1 = GapBorrowWrap(b: GapBorrowShow(name: "x" + if on { "y" } else { "z" }))
+    let w2 = GapBorrowWrap(b: GapBorrowShow(name: "x" + if on { "y" } else { "z" }))
+    print("{w1} {w1 == w2}")
+}"#
+            .to_string(),
             &[],
         ),
     ];

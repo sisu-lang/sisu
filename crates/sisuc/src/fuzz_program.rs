@@ -3427,16 +3427,16 @@ mod tests {
         let Run { exit, stdout, .. } = o0_run(&g);
         assert_eq!(exit, Exit::Code(0), "{}", g.program);
         // One line from each pass of the innermost loop: every loop ran to its bound. The
-        // one hundred thirty-seven more lines are these. Two come from `lang_both`. Twelve come
+        // one hundred forty more lines are these. Two come from `lang_both`. Twelve come
         // from `any_mut_self`. Twelve come from `safe_chain_values`. Nine come from
         // `move_only_values`. Ten come from `function_values`. Six come from
         // `iterators_and_extensions`. Two print an `any` value.
         // Eight print what `put` wrote through.
-        // Sixty-two come from `gap_forms`. Three come from `nest`. One prints its result.
+        // Sixty-five come from `gap_forms`. Three come from `nest`. One prints its result.
         // Ten come from the `let` struct checks around calls in `main`.
         assert_eq!(
             String::from_utf8_lossy(&stdout).lines().count(),
-            8 * 8 * 8 + 137
+            8 * 8 * 8 + 140
         );
     }
 

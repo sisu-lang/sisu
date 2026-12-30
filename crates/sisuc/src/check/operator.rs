@@ -2261,12 +2261,7 @@ impl Checker<'_> {
             return Err(Poisoned::untyped(reported));
         }
         // Function values have no equality, except `f == None` / `f != None` via the niche.
-        let inner_ty = if let TypeKind::Optional(inner) = ty.kind() {
-            inner
-        } else {
-            ty
-        };
-        if none.is_none() && matches!(inner_ty.kind(), TypeKind::Function(..)) {
+        if none.is_none() && is_fn_like(ty) {
             let kind = DiagnosticKind::CannotCompare {
                 left: self.open_name(ty),
                 right: self.open_name(ty),

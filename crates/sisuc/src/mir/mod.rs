@@ -85,6 +85,8 @@ mod params;
 mod print;
 mod reuse;
 
+#[cfg(test)]
+pub(crate) use adapt::{BORROW_ADAPTER_COPIES, VALUE_THUNK_COPIES};
 pub(crate) use elaborate::flagged;
 #[cfg(test)]
 pub(crate) use lower::lower;

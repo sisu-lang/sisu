@@ -16,6 +16,15 @@ use super::{
 use crate::source::Span;
 use crate::tir::{self, FuncId, Type};
 
+#[cfg(test)]
+thread_local! {
+    /// How many times `make_value_thunk` has copied an owned plain move-only parameter on this
+    /// thread.
+    pub(crate) static VALUE_THUNK_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times `maybe_borrow_adapter` has copied an owned counted parameter on this thread.
+    pub(crate) static BORROW_ADAPTER_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Rewrites every `Rvalue::FuncRef` to target its thunk and builds borrowing adapters for written
 /// `Display` and `Eq` methods. Returns `(display_adapters, eq_adapters)`.
 pub(super) fn build(
@@ -128,6 +137,8 @@ fn make_value_thunk(
             // Plain move-only parameters are borrowed by the indirect caller and never released.
             // Copy into a temporary when the callee owns the counted parameter.
             if param_counted && !target_borrowed {
+                #[cfg(test)]
+                VALUE_THUNK_COPIES.set(VALUE_THUNK_COPIES.get() + 1);
                 let copy_id = push_copy(&mut locals, &mut stmts, local, param_ty, true);
                 thunk_borrowed[i] = true;
                 args.push(Operand::Move(copy_id));
@@ -229,6 +240,8 @@ fn maybe_borrow_adapter(
         let local = LocalId(i);
         if locals[i].counted && !target.borrowed[i] {
             let ty = locals[i].ty;
+            #[cfg(test)]
+            BORROW_ADAPTER_COPIES.set(BORROW_ADAPTER_COPIES.get() + 1);
             let copy_id = push_copy(&mut locals, &mut stmts, local, ty, false);
             args.push(Operand::Move(copy_id));
         } else {

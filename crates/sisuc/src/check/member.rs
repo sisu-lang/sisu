@@ -701,7 +701,12 @@ impl Checker<'_> {
         let (owner, index, Some(field_ty)) = self.field_hit(ty, name)? else {
             return None;
         };
-        matches!(field_ty.kind(), TypeKind::Function(..)).then_some((owner, index, field_ty))
+        if !matches!(field_ty.kind(), TypeKind::Function(..)) {
+            return None;
+        }
+        #[cfg(test)]
+        super::reached("function_field");
+        Some((owner, index, field_ty))
     }
 
     /// Whether `ty` is one or more `Optional` layers around a function type.
