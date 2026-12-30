@@ -6497,6 +6497,216 @@ fn entry_glue_should_pass_the_out_pointer() {
     );
 }
 
+/// Returns `(line_index, ptr_arg)` for each call to `helper` with one `ptr` argument in `body`.
+fn ptr_calls<'a>(body: &'a str, helper: &str) -> Vec<(usize, &'a str)> {
+    let prefix = format!("call void @{helper}(ptr ");
+    body.lines()
+        .enumerate()
+        .filter_map(|(idx, line)| {
+            let (_, rest) = line.split_once(&prefix)?;
+            let arg = rest.split_once(')')?.0;
+            Some((idx, arg))
+        })
+        .collect()
+}
+
+/// Checks that `body` stores `param` (`<ty> <ssa>`) into `slot` before line `retain_line`.
+fn assert_stored_before(body: &str, param: &str, slot: &str, retain_line: usize) {
+    let expected = format!("store {param}, ptr {slot}");
+    let stored = body
+        .lines()
+        .enumerate()
+        .take(retain_line)
+        .any(|(_, line)| line.contains(&expected));
+    assert!(
+        stored,
+        "expected `{expected}` before line {retain_line} in:\n{body}"
+    );
+}
+
+/// Extracts the trailing SSA name from an LLVM parameter declaration.
+fn param_ssa(param: &str) -> &str {
+    param.rsplit(' ').next().unwrap_or_default()
+}
+
+/// Checks entry glue for a single owned plain `Token: NoCopy` parameter.
+fn assert_plain_nocopy_entry_retain(context: &Context) {
+    let ir = compiled(
+        context,
+        "struct Token: NoCopy { name: string }\n\
+         fn sink(t: Token, n: i64) -> i64 { print(t.name); n }\n\
+         interface Worker { fn work(self, t: Token) -> i64 }\n\
+         struct W: Worker {\n\
+             fn work(self, t: Token) -> i64 { sink(t, if t.name.len() > 0 { 1 } else { 2 }) }\n\
+         }\n\
+         fn main() {\n\
+             let w: any Worker = W()\n\
+             let t = Token(name: \"a\")\n\
+             print(w.work(t))\n\
+         }",
+    )
+    .print_to_string()
+    .to_string();
+    let header = "define internal i64 @sisu_any.entry.W.work(";
+    let params = header_params(&ir, header);
+    assert_eq!(params.len(), 2, "{params:?}");
+    let glue = function_body(&ir, header);
+    let retains = ptr_calls(glue, "sisu_rc.retain.Token");
+    assert_eq!(retains.len(), 1, "expected one Token retain in:\n{glue}");
+    let (retain_line, slot) = retains[0];
+    let call_line = glue
+        .lines()
+        .position(|line| line.contains("call i64 @sisu.W.work("))
+        .unwrap_or_else(|| panic!("no call to @sisu.W.work in:\n{glue}"));
+    assert!(
+        retain_line < call_line,
+        "retain should precede call in:\n{glue}"
+    );
+    assert_stored_before(glue, &params[1], slot, retain_line);
+    assert!(
+        !glue.contains("@sisu_rc.release.Token"),
+        "entry glue should not release Token:\n{glue}"
+    );
+}
+
+/// Checks entry glue for mixed owned, borrowed, `mut`, and `move` parameters.
+fn assert_mixed_entry_retain(context: &Context) {
+    let ir = compiled(
+        context,
+        "struct Token: NoCopy { name: string }\n\
+         fn sink(t: Token, n: i64) -> i64 { print(t.name); n }\n\
+         fn sink_str(s: string, n: i64) -> i64 { print(s); n }\n\
+         interface Mixed { fn mix(self, a: Token, b: string, mut c: Token, move d: Token, e: Token, f: string) -> i64 }\n\
+         struct W: Mixed {\n\
+             fn mix(self, a: Token, b: string, mut c: Token, move d: Token, e: Token, f: string) -> i64 {\n\
+                 let n = sink(a, if a.name.len() > 0 { 1 } else { 2 })\n\
+                 let m = sink_str(f, if f.len() > 0 { 1 } else { 2 })\n\
+                 c.name = c.name + \"!\"\n\
+                 n + m + b.len() + d.name.len() + e.name.len()\n\
+             }\n\
+         }\n\
+         fn main() {\n\
+             let w: any Mixed = W()\n\
+             let a = Token(name: \"a\")\n\
+             let mut c = Token(name: \"c\")\n\
+             let d = Token(name: \"d\")\n\
+             let e = Token(name: \"e\")\n\
+             print(w.mix(a, \"b\", mut c, move d, e, \"f\"))\n\
+             print(c.name)\n\
+         }",
+    )
+    .print_to_string()
+    .to_string();
+    let header = "define internal i64 @sisu_any.entry.W.mix(";
+    let params = header_params(&ir, header);
+    assert_eq!(params.len(), 12, "{params:?}");
+    let glue = function_body(&ir, header);
+    let retains = ptr_calls(glue, "sisu_rc.retain.Token");
+    assert_eq!(retains.len(), 1, "expected one Token retain in:\n{glue}");
+    let (retain_line, slot) = retains[0];
+    let call_line = glue
+        .lines()
+        .position(|line| line.contains("call i64 @sisu.W.mix("))
+        .unwrap_or_else(|| panic!("no call to @sisu.W.mix in:\n{glue}"));
+    assert!(
+        retain_line < call_line,
+        "retain should precede call in:\n{glue}"
+    );
+    assert_stored_before(glue, &params[1], slot, retain_line);
+    for other in [&params[5], &params[6], &params[7]] {
+        let bad = format!("store {other}, ptr {slot}");
+        assert!(
+            !glue.contains(&bad),
+            "glue should not retain {other}:\n{glue}"
+        );
+    }
+    assert!(
+        !glue.contains("@sisu_rc.retain.string"),
+        "entry glue should not retain an owned string:\n{glue}"
+    );
+    let releases = ptr_calls(glue, "sisu_rc.release.string");
+    assert_eq!(releases.len(), 1, "expected one string release in:\n{glue}");
+    assert!(
+        releases[0].0 > call_line,
+        "string release should follow call in:\n{glue}"
+    );
+    assert!(
+        !glue.contains("@sisu_rc.release.Token"),
+        "entry glue should not release Token:\n{glue}"
+    );
+}
+
+/// Checks entry glue for a wide (> 256-byte) owned plain `Big: NoCopy` parameter.
+fn assert_wide_nocopy_entry_retain(context: &Context) {
+    let ir = compiled(
+        context,
+        "struct Pad { a: i64; _b: i64; _c: i64; _d: i64; _e: i64; _f: i64; _g: i64; _h: i64 }\n\
+         struct Big: NoCopy { name: string; p1: Pad; p2: Pad; p3: Pad; p4: Pad }\n\
+         fn sink(b: Big, n: i64) -> i64 { print(b.name); b.p1.a + b.p2.a + b.p3.a + b.p4.a + n }\n\
+         interface BigWorker { fn work(self, b: Big) -> i64 }\n\
+         struct W: BigWorker {\n\
+             fn work(self, b: Big) -> i64 { sink(b, if b.name.len() > 0 { 1 } else { 2 }) }\n\
+         }\n\
+         fn pad() -> Pad { Pad(a: 1, _b: 0, _c: 0, _d: 0, _e: 0, _f: 0, _g: 0, _h: 0) }\n\
+         fn main() {\n\
+             let w: any BigWorker = W()\n\
+             let b = Big(name: \"big\", p1: pad(), p2: pad(), p3: pad(), p4: pad())\n\
+             print(w.work(b))\n\
+         }",
+    )
+    .print_to_string()
+    .to_string();
+    let header = "define internal i64 @sisu_any.entry.W.work(";
+    let params = header_params(&ir, header);
+    assert_eq!(params.len(), 2, "{params:?}");
+    assert!(
+        params[1].starts_with("ptr "),
+        "wide Big parameter should pass by pointer: {params:?}"
+    );
+    let big = param_ssa(&params[1]);
+    let glue = function_body(&ir, header);
+    let retains = ptr_calls(glue, "sisu_rc.retain.Big");
+    assert_eq!(retains.len(), 1, "expected one Big retain in:\n{glue}");
+    assert_eq!(
+        retains[0].1, big,
+        "wide retain should pass incoming pointer {big} directly:\n{glue}"
+    );
+    let call_line = glue
+        .lines()
+        .position(|line| line.contains("call i64 @sisu.W.work("))
+        .unwrap_or_else(|| panic!("no call to @sisu.W.work in:\n{glue}"));
+    assert!(
+        retains[0].0 < call_line,
+        "wide retain should precede call in:\n{glue}"
+    );
+    assert!(
+        !glue.contains("alloca "),
+        "wide retain should not copy into an alloca:\n{glue}"
+    );
+    assert!(
+        !glue.contains("@sisu_rc.release.Big"),
+        "entry glue should not release Big:\n{glue}"
+    );
+}
+
+/// Table entry glue retains an owned plain `NoCopy` counted parameter before calling the method.
+/// It does not retain `mut`, `move`, borrowed `NoCopy`, or copyable parameters.
+///
+/// ```text
+/// GIVEN `any` methods with owned plain `Token: NoCopy`, mixed, and wide `Big: NoCopy` parameters
+/// WHEN each module is compiled before optimization
+/// THEN each entry glue retains only the owned plain `NoCopy` parameter before calling the method
+/// AND the mixed glue releases the borrowed `string` after the call and never releases `Token`
+/// AND the wide `Big` glue retains the incoming pointer directly without an `alloca` copy
+/// ```
+#[test]
+fn entry_glue_should_retain_owned_plain_nocopy_param_only() {
+    let context = Context::create();
+    assert_plain_nocopy_entry_retain(&context);
+    assert_mixed_entry_retain(&context);
+    assert_wide_nocopy_entry_retain(&context);
+}
+
 /// ```gherkin
 /// GIVEN `interface K { fn add(mut self) }` and a struct `S: K` with `count: i64`
 /// WHEN `main` calls `a.add()` on `let mut a: any K = S(count: 0)`
