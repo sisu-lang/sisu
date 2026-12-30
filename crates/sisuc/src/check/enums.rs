@@ -345,6 +345,10 @@ impl Checker<'_> {
     /// built, or an error. Through an alias, the variant has the type that the alias names, and
     /// the alias's parameters are the type arguments that the arguments bind. `typed` is whether
     /// the member is written with type arguments.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "variant lookup, form checks and payload dispatch stay in one match"
+    )]
     pub(super) fn enum_path(
         &mut self,
         span: Span,
@@ -398,26 +402,35 @@ impl Checker<'_> {
             member.name
         );
         let v = &info.variants[variant];
-        let ty = Type::intern(TypeKind::Enum(id, TypeArgs::NONE));
-        let generic = !info.type_params.is_empty();
+        let ty = through.map_or_else(
+            || Type::intern(TypeKind::Enum(id, TypeArgs::NONE)),
+            |t| t.ty,
+        );
+        let generic = !info.type_params.is_empty() && through.is_none_or(|t| !t.params.is_empty());
         let args = match call {
             _ if generic && call.is_some() != v.fields.is_empty() => {
                 return self.generic_variant_args(span, (id, variant), member, call, site, through);
             }
             None if v.fields.is_empty() => Vec::new(),
             Some((args, _)) if !v.fields.is_empty() => {
-                // Checking the arguments needs the whole checker, so the field types are copied.
+                let fields = self.variant_fields(id, variant, through);
+                let v = &self.enums[id.0].variants[variant];
                 let built = if v.labels.iter().all(Option::is_some) {
-                    let named: Vec<_> = v
-                        .labels
-                        .iter()
-                        .flatten()
-                        .copied()
-                        .zip(v.fields.iter().copied())
-                        .collect();
-                    self.construct(span, &path, &named, args, |_| Origin::None)
+                    let named: Vec<_> = v.labels.iter().flatten().copied().zip(fields).collect();
+                    // A mismatch shows a field's alias as written.
+                    for (i, (arg, (_, want))) in args.iter().zip(&named).enumerate() {
+                        let text = self.enums[id.0].variants[variant].shown[i].clone();
+                        if let (Some(want), Some(text)) = (*want, text) {
+                            self.show(arg.value.span, want, &text);
+                        }
+                    }
+                    let origin = |field| Origin::Payload {
+                        enum_: Origin::id(id.0),
+                        variant: Origin::id(variant),
+                        field: Origin::id(field),
+                    };
+                    self.construct(span, &path, &named, args, origin)
                 } else if v.labels.iter().all(Option::is_none) {
-                    let fields = v.fields.clone();
                     self.positional(span, (&path, id, variant), &fields, args)
                 } else {
                     // Mixed labels are reported at the declaration.
@@ -482,6 +495,26 @@ impl Checker<'_> {
         }
     }
 
+    /// The payload types of `variant` of the enum `id`, substituted with the type arguments that
+    /// `through` applies to the enum.
+    fn variant_fields(
+        &self,
+        id: EnumId,
+        variant: usize,
+        through: Option<&Through>,
+    ) -> Vec<Option<Type>> {
+        let fields = &self.enums[id.0].variants[variant].fields;
+        let Some(through) = through else {
+            return fields.clone();
+        };
+        let TypeKind::Enum(_, list) = through.ty.kind() else {
+            unreachable!("an alias that builds a variant should name an enum");
+        };
+        (fields.iter())
+            .map(|ty| ty.and_then(|ty| self.subst(ty, list.get())))
+            .collect()
+    }
+
     /// `Enum.member` or `Enum.member(args)`, the variant `variant` of the generic enum `id`
     /// written in its form, `call` holding the arguments when it has a payload: the variant
     /// built with the type arguments its arguments and `site` bind, or an error.
@@ -494,33 +527,21 @@ impl Checker<'_> {
         site: Site<'_>,
         through: Option<&Through>,
     ) -> Checked {
+        let fields = self.variant_fields(id, variant, through);
         let info = &self.enums[id.0];
-        let v = &info.variants[variant];
         // Built only for a diagnostic.
         let path = format_args!(
             "{}.{}",
             qualifier(site, member, info.name.name),
             member.name
         );
-        let (declared, bounds, ret, fields) = match through {
+        let (declared, bounds, ret) = match through {
             None => (
                 info.type_params.clone(),
                 info.bounds.clone(),
                 Type::intern(TypeKind::Enum(id, own_args(&info.type_params))),
-                v.fields.clone(),
             ),
-            // The payload has the types that the alias's arguments for the enum's parameters
-            // make them.
-            Some(through) => {
-                let TypeKind::Enum(_, list) = through.ty.kind() else {
-                    unreachable!("an alias that builds a variant should name an enum");
-                };
-                let fields = v.fields.clone();
-                let fields = (fields.into_iter())
-                    .map(|ty| ty.and_then(|ty| self.subst(ty, list.get())))
-                    .collect();
-                (through.params.clone(), Vec::new(), through.ty, fields)
-            }
+            Some(through) => (through.params.clone(), Vec::new(), through.ty),
         };
         let v = &self.enums[id.0].variants[variant];
         let (labels, mixed) = (v.labels.clone(), v.mixed);
