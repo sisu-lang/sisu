@@ -670,6 +670,104 @@ fn pair<T>(a: T, b: T) -> [T] {
 }
 
 #[test]
+fn conditional_conformance_on_open_receiver_should_still_report_any_and_eq_errors() {
+    let any_src = "\
+struct Box<T> {
+    v: T
+}
+interface Show {
+    fn show(self) -> string
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+extend<T: Show> Box<T>: Tag {
+    fn tag(self) -> i64 {
+        self.v.show().len()
+    }
+}
+fn take_any(x: any Tag) -> i64 {
+    x.tag()
+}
+fn main() {
+    let b = Box(v: 1)
+    print(take_any(b))
+}
+";
+    let (_, any_ds) = checked_with(PRELUDE_SOURCE, any_src);
+    let any_codes: Vec<Code> = any_ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert_eq!(any_codes, vec![Code::NotConform], "any Tag: {any_ds:?}");
+
+    let eq_src = "\
+interface Marker {}
+struct Box<T> {
+    v: T
+}
+extend<T: Marker> Box<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        true
+    }
+}
+fn main() {
+    let b1 = Box(v: 1)
+    let b2 = Box(v: 2)
+    print(b1 == b2)
+}
+";
+    let (_, eq_ds) = checked_with(PRELUDE_SOURCE, eq_src);
+    let [d] = eq_ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected one error for conditional Eq, got {eq_ds:?}");
+    };
+    assert_eq!(d.code(), Code::NoOperator);
+    assert!(
+        !d.secondary().is_empty(),
+        "expected secondary span naming the failing conformance bound, got {d:?}"
+    );
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_generic_struct_instantiations() {
+    use std::fmt::Write as _;
+    let measure = |hit: bool| {
+        move |n: usize| {
+            let mut src = String::new();
+            let mut list = Vec::with_capacity(n);
+            for i in 0..n {
+                let _ = writeln!(src, "interface I{i} {{}}");
+                let _ = writeln!(src, "struct S{i} {{}}");
+                list.push(format!("I{i}"));
+            }
+            let target = if hit {
+                "I0"
+            } else {
+                let _ = writeln!(src, "interface Other {{}}");
+                "Other"
+            };
+            let _ = writeln!(src, "extend {target} {{ fn m(self) -> i64 {{ 0 }} }}");
+            let _ = writeln!(src, "struct Big<T>: {} {{\n    v: T\n}}", list.join(", "));
+            let _ = writeln!(src, "fn main() {{");
+            for i in 0..n {
+                let _ = writeln!(src, "    let _ = Big(v: S{i}()).m()");
+            }
+            let _ = writeln!(src, "}}");
+            EXTENSION_PROBES.set(0);
+            drop(checked_with(PRELUDE_SOURCE, &src));
+            EXTENSION_PROBES.get()
+        }
+    };
+    assert_near_linear_for_at("generic struct hits: ", 16, measure(true));
+    assert_near_linear_for_at("generic struct misses: ", 16, measure(false));
+}
+
+#[test]
 fn extension_probes_should_stay_linear_on_repeated_calls_across_many_interfaces() {
     use std::fmt::Write as _;
     crate::mir::tests::assert_near_linear_at(16, |n| {
